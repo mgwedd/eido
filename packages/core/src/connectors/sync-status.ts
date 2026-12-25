@@ -57,6 +57,8 @@ export function createSyncStatusBoard(now: () => Date = () => new Date()): {
   records: () => SyncRecord[]
   /** Several runs in a row ended in the index refusing a write, whichever sync it was. */
   indexFailing: () => boolean
+  /** When a connector was last read to the end, also when a later run failed; null when never. */
+  syncedAt: (name: string) => string | null
 } {
   let refusedWrites = 0
   const rows = new Map<string, Row>()
@@ -65,6 +67,7 @@ export function createSyncStatusBoard(now: () => Date = () => new Date()): {
     const last = records.get(name)
     if (last !== undefined) records.set(name, change(last))
   }
+  const syncedAt = new Map<string, string>()
   return {
     started: (name, everyMs) =>
       records.set(name, {
@@ -79,12 +82,10 @@ export function createSyncStatusBoard(now: () => Date = () => new Date()): {
     records: () => [...records.values()],
     recorder: {
       synced: (name) => {
+        const at = now().toISOString()
         refusedWrites = 0
-        rows.set(name, {
-          name,
-          outcome: "synced",
-          at: now().toISOString(),
-        })
+        rows.set(name, { name, outcome: "synced", at })
+        syncedAt.set(name, at)
         note(name, ({ everyMs }) => ({
           name,
           everyMs,
@@ -113,5 +114,6 @@ export function createSyncStatusBoard(now: () => Date = () => new Date()): {
       idle: (name) => note(name, (last) => ({ ...last, idle: true })),
     },
     list: () => [...rows.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    syncedAt: (name) => syncedAt.get(name) ?? null,
   }
 }

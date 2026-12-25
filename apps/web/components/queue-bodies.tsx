@@ -19,16 +19,22 @@ import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
 import { formatMoney } from "@/lib/transactions"
 
-/** What a body may draw from: the payload the passkey signs, never the note beside it. */
+/**
+ * What a body may draw from: the payload the passkey signs, never the note beside it. Who asked and
+ * what the owner's rules leave of the replies to an email are the gate's own words.
+ */
 export type SignedIntent = Pick<
   GatePrepareApproval,
   "intentId" | "kind" | "payload"
->
+> &
+  Partial<Pick<GatePrepareApproval, "party" | "repliesMost">>
 
 export type ApprovalBodyProps = {
   intent: SignedIntent
   /** Who it goes to, when that stands whole on the line above: one person is not named again. */
   said?: string
+  /** What sets how much of the replies is heard, in place of the row that says it. */
+  replies?: React.ReactNode
 }
 
 /** What is known around the payload: the time the list was read, and what Things calls a to-do. */
@@ -37,19 +43,24 @@ const QueueFactsContext = React.createContext<QueueFacts | null>(null)
 export const QueueFactsProvider = QueueFactsContext.Provider
 
 /** The payload's own fields, whatever they are. A kind with no body of its own uses this. */
-function FieldsBody({ intent, said }: ApprovalBodyProps) {
+function FieldsBody({ intent, said, replies }: ApprovalBodyProps) {
   const facts = React.useContext(QueueFactsContext)
-  const view = buildCard(intent.kind, intent.payload, facts?.now)
+  const view = buildCard(intent.kind, intent.payload, facts?.now, intent)
   if (view === undefined) return null
   const act = actOf(intent.kind, intent.payload)
   return (
-    <PayloadFields
-      fields={view.fields.filter(
-        ({ label, value }) => label !== "To" || value !== said
-      )}
-      todos={facts?.todos ?? NO_TODOS}
-      to={act.sends || intent.kind === "email.draft" ? act.to : undefined}
-    />
+    <>
+      <PayloadFields
+        fields={view.fields.filter(
+          (field) =>
+            (field.label !== "To" || field.value !== said) &&
+            (field.replies !== true || replies === undefined)
+        )}
+        todos={facts?.todos ?? NO_TODOS}
+        to={act.sends || intent.kind === "email.draft" ? act.to : undefined}
+      />
+      {replies}
+    </>
   )
 }
 

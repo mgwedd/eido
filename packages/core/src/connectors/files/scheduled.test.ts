@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import type { IndexedDocument } from "../../index/ingest"
+import { openIndex } from "../../index/schema"
 import { createScheduledFiles, FILES_SYNC_EVERY_MS } from "./scheduled"
 
 const document = (sha256: string): IndexedDocument => ({
@@ -21,7 +22,9 @@ function setup(folders: Record<string, string[]>) {
   const ended: string[] = []
   const passedOn: string[][] = []
   const logged: string[] = []
+  const db = openIndex(":memory:")
   const tick = createScheduledFiles({
+    db,
     files: {
       roots: () =>
         state.gateAway
@@ -63,7 +66,7 @@ function setup(folders: Record<string, string[]>) {
     },
     now: () => state.at,
   })
-  return { state, reads, passedOn, logged, ended, tick }
+  return { db, state, reads, passedOn, logged, ended, tick }
 }
 
 describe("scheduled local file reads", () => {

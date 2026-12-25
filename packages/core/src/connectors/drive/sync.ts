@@ -6,6 +6,7 @@ import type { DocumentHeadChange } from "../../index/index"
 import { ingestEntityId } from "../ingest-entity"
 import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount } from "../ingest-entity"
+import { syncBegan, syncBehind, syncEnded } from "../sync-runs"
 import { DriveError, hasText } from "./client"
 import type { DriveChange, DriveClient, ListedDriveFile } from "./client"
 
@@ -114,8 +115,10 @@ export async function syncDrive(options: Options): Promise<DriveSyncResult> {
   const now = options.now ?? Date.now
   const entityId = await ingestEntityId(DRIVE_CONNECTOR, options.account)
   const checked = driveCheckDue(db, options.checkEveryMs ?? 0, now())
+  if (checked) await syncBegan(db, DRIVE_CONNECTOR)
   const listed = checked ? await checkDrive(options, entityId, now) : 0
   const reads = await readWaiting(options, entityId, now)
+  await recordProgress(db)
   return {
     checked,
     read: reads.read,
@@ -123,6 +126,26 @@ export async function syncDrive(options: Options): Promise<DriveSyncResult> {
     failed: reads.failed,
     waiting: waitingFiles(db),
   }
+}
+
+/**
+ * Drive was read up to its last check. Files nobody tried to read yet are a backfill; one that
+ * could not be read is tried again for days and is not waited for.
+ */
+async function recordProgress(db: DatabaseSync): Promise<void> {
+  const saved = getCursor(db, DRIVE_CONNECTOR, "files")
+  if (saved === null) return
+  const current = cursor(saved.cursor)
+  if (current.phase === "list" || current.checkedAt === undefined) return
+  const untried = db
+    .prepare(
+      "SELECT 1 FROM drive_files WHERE read_revision IS NOT revision AND attempts = 0 LIMIT 1"
+    )
+    .get()
+  await syncEnded(db, DRIVE_CONNECTOR, {
+    caughtUp: untried === undefined,
+    syncedAt: current.checkedAt,
+  })
 }
 
 /**
@@ -145,6 +168,7 @@ async function checkDrive(
 
   async function startListing(token: string): Promise<Cursor> {
     const next: Cursor = { phase: "list", token }
+    await syncBehind(db, DRIVE_CONNECTOR)
     await commit(db, next, [], [], () =>
       db.exec("UPDATE drive_files SET listed = 0")
     )

@@ -1,3 +1,4 @@
+import { getListening, stopListeningRoute } from "./assistant/listening-routes"
 import {
   closeAccessRoute,
   closeDropsRoute,
@@ -291,6 +292,9 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/access/close", tier: "session" },
   { method: "POST", path: "/access/close/drops", tier: "session" },
   { method: "POST", path: "/access/suggestions/decline", tier: "session" },
+  { method: "GET", path: "/assistant/listening", tier: "session" },
+  // Ending what an assistant hears only takes access away.
+  { method: "POST", path: "/assistant/listening/stop", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
   { method: "POST", path: "/pass/prepare", tier: "session" },
@@ -607,6 +611,11 @@ function route(
       return closeDropsRoute(request, state)
     case "/access/suggestions/decline":
       return declineSuggestionRoute(request, state, now)
+    // The emails whose replies a remote assistant hears (ADR 0026).
+    case "/assistant/listening":
+      return getListening(state, now)
+    case "/assistant/listening/stop":
+      return stopListeningRoute(request, state, now)
     case "/control/narrow":
       return narrowRoute(request, state)
     // The owner's password manager (ADR 0021): the signed list of vendor keys read from it and its access token.

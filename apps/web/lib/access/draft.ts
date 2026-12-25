@@ -76,7 +76,8 @@ export function partsOf(
   thing: string
 ): AccessParts | undefined {
   const parsed = parseThing(thing)
-  if (parsed === undefined) return undefined
+  // The line for one conversation is drawn by the email that opened it, never on this page.
+  if (parsed === undefined || parsed.kind === "conversation") return undefined
   if (parsed.kind === "area") return { area: parsed.area }
   if (parsed.kind === "item") return { area: parsed.area, item: parsed.id }
   const groups = rules.groups.filter((group) => parsed.ids.includes(group.id))

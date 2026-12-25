@@ -3,8 +3,15 @@ import {
   type ConfirmFieldIntent,
   type GateRejectReason,
 } from "@eido/schemas"
+import { partyName } from "@/lib/activity-runs"
 import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
+import {
+  repliesChoice,
+  repliesLess,
+  repliesWords,
+  type RepliesMost,
+} from "@/lib/queue/email-replies"
 import { foldList } from "@/lib/queue/fold"
 import {
   DOMAIN_LABELS,
@@ -39,6 +46,8 @@ export type CardField = {
   todo?: true
   /** Something the owner should know about the value, in the card's own words. */
   remark?: string
+  /** What an assistant hears of the replies: the card has a control for it in place of this row. */
+  replies?: true
 }
 
 export type CardView = {
@@ -56,6 +65,9 @@ type Args = Readonly<Record<string, unknown>>
 
 /** An intent payload: `args`, and everything that stands beside it. */
 type Payload = { args: Args; beside: Args }
+
+/** Only the remote assistant asks to hear replies. */
+const REMOTE = "claude"
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -292,6 +304,15 @@ export const NOT_SHOWN: Readonly<Record<string, string>> = {
     "A fingerprint of the message the card names; the gate checks it against that message.",
 }
 
+/** What the row for an answer leaves out, each with why. */
+export const ANSWER_NOT_SHOWN: Readonly<Record<string, string>> = {
+  conversation:
+    "The id of the email the conversation began with, which the owner approved; it goes only to people that one went to.",
+  messageId: "The id of the message it answers, for the mail program.",
+  references: "The ids of the messages before that one, for the mail program.",
+  threadId: "The id Gmail gives the conversation.",
+}
+
 /** Arguments that name several things, shown one a line. */
 const LISTS = new Set([
   "to",
@@ -483,6 +504,51 @@ const kindOf = (address: string, beside: Args): string | undefined => {
 const withNote = (item: string, note: string | undefined) =>
   note === undefined ? item : `${item} · ${note}`
 
+/** Whether it names the mail an email answers and its conversation, and nothing else. */
+const isAnswer = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).every((key) => Object.hasOwn(ANSWER_NOT_SHOWN, key))
+
+/** What the gate says of a change that is not in its payload. */
+export type Said = { party?: string; repliesMost?: RepliesMost }
+
+/**
+ * What an assistant hears of the replies to an email, and the conversation the email goes on with.
+ * A choice this version cannot read is shown as it is written, since it is signed.
+ */
+function repliesFields(
+  { replies, answers }: Args,
+  { party = REMOTE, repliesMost }: Said
+): CardField[] {
+  const choice = repliesChoice(replies)
+  const less =
+    choice === undefined ? undefined : repliesLess(party, choice, repliesMost)
+  return [
+    ...(answers === undefined
+      ? []
+      : [
+          {
+            label: "Conversation",
+            value: isAnswer(answers)
+              ? `An answer in one whose replies ${partyName(party)} hears`
+              : plain(answers),
+          },
+        ]),
+    ...(replies === undefined
+      ? []
+      : choice === undefined
+        ? [{ label: "Replies", value: plain(replies) }]
+        : [
+            {
+              label: "Replies",
+              value: repliesWords(party, choice),
+              replies: true as const,
+              ...(less === undefined ? {} : { remark: less }),
+            },
+          ]),
+  ]
+}
+
 /**
  * One row for the domains an email from Claude goes to that stand beside none of the addresses in
  * view, with how eido counts each. All of it stays in view, since the owner's answer becomes a
@@ -524,6 +590,8 @@ export function otherFields(kind: string, beside: Args): CardField[] {
   const known = new Set(["connector", "from", "sensitivity"])
   if (beside["kind"] === kind) known.add("kind")
   if (recipientDomains(domains).length > 0) known.add("recipientDomains")
+  // Each has a row of its own on the card of an email.
+  if (kind === "email.send") known.add("replies").add("answers")
   return [
     ...(sensitivity === undefined
       ? []
@@ -540,12 +608,16 @@ export function otherFields(kind: string, beside: Args): CardField[] {
   ]
 }
 
-/** One field per part of a payload, but for the arguments in `drawn`, which stand elsewhere. */
+/**
+ * One field per part of a payload, but for the arguments in `drawn`, which stand elsewhere. `said`
+ * is what the gate adds about the replies to an email.
+ */
 function fieldsOf(
   kind: string,
   { args, beside }: Payload,
   now: Date,
-  drawn: readonly string[] = []
+  drawn: readonly string[] = [],
+  said: Said = {}
 ): CardField[] {
   const when = whenText(kind, args)
   // One line stands for the three.
@@ -604,6 +676,7 @@ function fieldsOf(
     ...accountField(kind, beside),
     ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
     ...otherFields(kind, beside),
+    ...(kind === "email.send" ? repliesFields(beside, said) : []),
   ]
 }
 
@@ -625,13 +698,15 @@ export const accountIn = (kind: string, payload: string): string | null =>
  * The card as a pure function of the stored payload text: a fixed title per kind and one labelled
  * field per part of the payload, the ones beside `args` included. Nothing is interpreted as markup
  * and nothing is left out but `NOT_SHOWN`, so what is shown is what is signed. A kind or a field
- * this version does not know is shown under the name the payload gives it.
+ * this version does not know is shown under the name the payload gives it. `said` is what the gate
+ * adds about the replies to an email.
  * Returns undefined when the payload cannot be read, so the card cannot be approved.
  */
 export function buildCard(
   kind: string,
   payload: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  said: Said = {}
 ): CardView | undefined {
   const parsed = parsePayload(payload)
   if (parsed === undefined) return undefined
@@ -645,7 +720,7 @@ export function buildCard(
       ? { short: `Confirm ${fieldName(args)}` }
       : {}),
     ...(todoId === undefined ? {} : { todoId }),
-    fields: fieldsOf(kind, parsed, now),
+    fields: fieldsOf(kind, parsed, now, [], said),
   }
 }
 

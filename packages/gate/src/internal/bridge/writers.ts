@@ -8,7 +8,7 @@ import {
 } from "../executor"
 import { readsAsWritten } from "../mail-read-back"
 import type { WrittenMail } from "../mail-read-back"
-import { NothingSentError, sentFromApproved } from "../mail-send"
+import { NothingSentError, sentFromApproved, threadHeaders } from "../mail-send"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -261,6 +261,7 @@ async function run(
         ...copies(args),
         subject: args.subject,
         text: args.body,
+        ...threadHeaders(intent.answers),
       })
       if (draftRef !== undefined) {
         const { moved } = await bridge.moveToTrash([draftRef])

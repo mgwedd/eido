@@ -1,13 +1,19 @@
 import type { DatabaseSync } from "node:sqlite"
+import { forgetGoneDays } from "../../access/feed"
+import { writeQueueFor } from "../../db/write-queue"
 import { healthAwareSyncRunner } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 import type { IngestEntities } from "../ingest-entity"
+import { recordedSync, syncOff } from "../sync-runs"
 import type { SyncStatusRecorder } from "../sync-status"
 import { MESSAGES_CONNECTOR, sweepDeletedMessages, syncMessages } from "./sync"
 import type { MessagesClient } from "./sync"
 
 /** How often the runtime asks which indexed messages are gone: deletion is found by sweep only. */
 export const MESSAGES_PRESENT_INTERVAL_MS = 15 * 60_000
+
+/** How long a day whose texts are all gone is still told of as gone. */
+export const GONE_DAYS = 90
 
 /** The data plane's log: an event name and string fields, never a message's text. */
 export type MessagesSyncLog = (
@@ -50,13 +56,20 @@ export function createMessagesSyncRuntime(
         const run = await healthAwareSyncRunner(gate)(
           MESSAGES_CONNECTOR,
           async () => {
-            const synced = await syncMessages({ db, client, entities })
+            const synced = await recordedSync(db, MESSAGES_CONNECTOR, () =>
+              syncMessages({ db, client, entities })
+            )
             const due = lastSweep === undefined || now() - lastSweep >= interval
             if (!due) return { ...synced, swept: 0 }
             const swept = await sweepDeletedMessages({ db, client })
+            const day = new Date(now() - GONE_DAYS * 86_400_000)
+            await writeQueueFor(db).run(() =>
+              forgetGoneDays(db, day.toISOString().slice(0, 10))
+            )
             lastSweep = now()
             return { ...synced, swept: swept.removed }
-          }
+          },
+          () => syncOff(db, MESSAGES_CONNECTOR)
         )
         if (run.status === "skipped")
           return syncStatus?.idle(MESSAGES_CONNECTOR)

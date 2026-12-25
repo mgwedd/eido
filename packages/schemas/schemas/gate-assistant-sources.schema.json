@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantSources",
+  "description": "Core's answer to a sources job (#1477): each source core reads, when it last read it to the end, and whether it is still catching up. No content.",
+  "type": "object",
+  "properties": {
+    "sources": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "gate-assistant-source.schema.json"
+      }
+    }
+  },
+  "required": ["sources"],
+  "additionalProperties": false
+}

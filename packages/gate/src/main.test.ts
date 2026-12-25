@@ -102,8 +102,11 @@ let dir: string
 const openGates = new Set<RunningGate>()
 const startingGates = new Set<Promise<RunningGate>>()
 
-async function runGate(config: GateConfig): Promise<RunningGate> {
-  const started = startGate(config).then((gate) => {
+async function runGate(
+  config: GateConfig,
+  now?: () => Date
+): Promise<RunningGate> {
+  const started = startGate(config, now).then((gate) => {
     let closing: Promise<void> | undefined
     const tracked: RunningGate = {
       ...gate,
@@ -727,6 +730,91 @@ describe("Web Push configuration", () => {
     }
     await expect(runGate(c)).rejects.toThrow("Invalid VAPID subject")
   })
+})
+
+describe.skipIf(process.platform === "win32")("when eido was away", () => {
+  const inDb = <T>(c: GateConfig, work: (db: DatabaseSync) => T): T => {
+    const db = new DatabaseSync(join(c.dataDir, "eido-control.db"))
+    try {
+      return work(db)
+    } finally {
+      db.close()
+    }
+  }
+  const outages = (c: GateConfig) =>
+    inDb(c, (db) =>
+      db.prepare("SELECT started_at, ended_at, reason FROM outages").all()
+    )
+  const awake = (c: GateConfig) =>
+    inDb(c, (db) => db.prepare("SELECT at, stopped FROM gate_awake").get())
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("writes down its stop, keeps a start that failed out of it, and names the time at the next start", async () => {
+    let at = Date.parse("2026-12-21T10:00:00.000Z")
+    const c = config()
+    const now = () => new Date(at)
+    const first = await runGate(c, now)
+    expect(awake(c)).toEqual({ at: "2026-12-21T10:00:00.000Z", stopped: 0 })
+    at += 60_000
+    await first.close()
+    const stopped = { at: "2026-12-21T10:01:00.000Z", stopped: 1 }
+    expect(awake(c)).toEqual(stopped)
+    at += 600_000
+    await expect(
+      runGate({ ...c, controlSocketPath: join(dir, "missing", "c.sock") }, now)
+    ).rejects.toThrow()
+    expect(awake(c)).toEqual(stopped)
+    at += 600_000
+    const second = await runGate(c, now)
+    await second.close()
+    expect(outages(c)).toEqual([
+      {
+        started_at: "2026-12-21T10:01:00.000Z",
+        ended_at: "2026-12-21T10:21:00.000Z",
+        reason: "stopped",
+      },
+    ])
+  }, 60_000)
+
+  it("hears from the assistant's link that the relay is out of reach", async () => {
+    let at = Date.parse("2026-12-21T10:00:00.000Z")
+    const now = () => new Date(at)
+    const vaultPath = join(dir, "relay-vault.json")
+    await new FileVault({ path: vaultPath, devFlag: true }).set(
+      { connector: "assistant-relay", kind: "api_key", client: "read" },
+      "synthetic-token"
+    )
+    const c: GateConfig = {
+      ...config(),
+      vault: { kind: "file", path: vaultPath, devFlag: true },
+      // Nothing listens on this port.
+      assistant: { host: "127.0.0.1", port: 9, surfaces: ["status"] },
+    }
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const gate = await runGate(c, now)
+    const log = join(c.dataDir, GATE_LOG_FILE)
+    await vi.waitFor(
+      () => {
+        expect(readFileSync(log, "utf8")).toContain("relay_unreachable")
+      },
+      { timeout: 10_000 }
+    )
+    // Four minutes, with the minute's timer once in between, so the Mac was not asleep.
+    at += 120_000
+    vi.advanceTimersByTime(60_000)
+    at += 120_000
+    await gate.close()
+    expect(outages(c)).toEqual([
+      {
+        started_at: "2026-12-21T10:00:00.000Z",
+        ended_at: "2026-12-21T10:04:00.000Z",
+        reason: "relay_unreachable",
+      },
+    ])
+  }, 60_000)
 })
 
 describe.skipIf(process.platform === "win32")("the work channel", () => {

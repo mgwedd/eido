@@ -48,6 +48,11 @@ export function withRequestKey(
   }
 }
 
+/** The key a client gave, or an error it can act on. */
+export function requestKeyText(raw: Args): string {
+  return requiredText(raw, "request_key", KEY)
+}
+
 /** Takes the key off a call: what is left is the tool's own arguments. */
 export function readRequestKey(
   tool: string,
@@ -55,7 +60,7 @@ export function readRequestKey(
 ): { requestKey: RequestKey; args: Args } {
   const args = { ...raw }
   delete args["request_key"]
-  const key = requiredText(raw, "request_key", KEY)
+  const key = requestKeyText(raw)
   return { requestKey: { key, call: callHash({ tool, args }) }, args }
 }
 

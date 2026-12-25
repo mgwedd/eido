@@ -12,6 +12,7 @@ import { scrubUrls, SimpleFinError } from "./client"
 import type { SimpleFinClient } from "./client"
 import { SIMPLEFIN_CONNECTOR } from "./config"
 import type { SimpleFinConfig, SyncTime } from "./config"
+import { syncBegan, syncBehind, syncEnded, syncOff } from "../sync-runs"
 import { nextLocalMidnight, nextSyncAtMs, syncDue } from "./schedule"
 import { backfillSimpleFin, healthMessages, syncSimpleFin } from "./sync"
 
@@ -97,6 +98,16 @@ export function createSimpleFinRuntime(
       nextSyncAt: new Date(nextLocalMidnight(now())).toISOString(),
     }
   }
+  const off = () => syncOff(options.db, SIMPLEFIN_CONNECTOR)
+  /** Up to the last stored read, and whole unless an account waits for its older transactions. */
+  const recordProgress = async (): Promise<void> => {
+    const at = lastStoredAt(options.db)
+    if (at !== undefined)
+      await syncEnded(options.db, SIMPLEFIN_CONNECTOR, {
+        caughtUp: pendingBackfillAccounts(options.db).length === 0,
+        syncedAt: new Date(at).toISOString(),
+      })
+  }
   const nextSyncAt = (): string =>
     new Date(
       nextSyncAtMs(now(), lastStoredAt(options.db), options.syncTime)
@@ -105,13 +116,20 @@ export function createSimpleFinRuntime(
     await backfilling
     try {
       if (await budgetSpent()) return deferred()
-      const result = await healthAware(SIMPLEFIN_CONNECTOR, () =>
-        syncSimpleFin({
-          db: options.db,
-          client: options.client,
-          ...(options.config === undefined ? {} : { config: options.config }),
-          now,
-        })
+      const result = await healthAware(
+        SIMPLEFIN_CONNECTOR,
+        async () => {
+          await syncBegan(options.db, SIMPLEFIN_CONNECTOR)
+          const synced = await syncSimpleFin({
+            db: options.db,
+            client: options.client,
+            ...(options.config === undefined ? {} : { config: options.config }),
+            now,
+          })
+          await recordProgress()
+          return synced
+        },
+        off
       )
       if (result.status === "skipped") {
         options.syncStatus?.idle(SIMPLEFIN_CONNECTOR)
@@ -154,17 +172,24 @@ export function createSimpleFinRuntime(
     try {
       await running
       if (pendingBackfillAccounts(options.db).length === 0) return
+      await syncBehind(options.db, SIMPLEFIN_CONNECTOR)
       if (await budgetSpent()) {
         options.log("simplefin_backfill_deferred", { reason: "daily_limit" })
         return
       }
-      const result = await healthAware(SIMPLEFIN_CONNECTOR, () =>
-        backfillSimpleFin({
-          db: options.db,
-          client: options.client,
-          ...(options.config === undefined ? {} : { config: options.config }),
-          now,
-        })
+      const result = await healthAware(
+        SIMPLEFIN_CONNECTOR,
+        async () => {
+          const filled = await backfillSimpleFin({
+            db: options.db,
+            client: options.client,
+            ...(options.config === undefined ? {} : { config: options.config }),
+            now,
+          })
+          await recordProgress()
+          return filled
+        },
+        off
       )
       if (result.status === "skipped") {
         options.log("simplefin_backfill_deferred", {

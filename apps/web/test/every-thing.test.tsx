@@ -14,6 +14,7 @@ import {
 } from "../lib/things"
 import { hashOf } from "./batch-gate-stub"
 import { accessView, passwordNotice, tryAnswer } from "./fixtures/access"
+import { listeningView } from "./fixtures/assistant-listening"
 import { chainOk, entry, intentRow } from "./fixtures/activity"
 import { modelList } from "./fixtures/admin-model"
 import { running, stackAvailable } from "./fixtures/admin-status"
@@ -182,6 +183,7 @@ const ANSWERS: Answers = {
   },
   "/api/gate/audit/chain": chainOk,
   "/api/gate/access": accessView(),
+  "/api/gate/assistant/listening": listeningView(),
   "/api/gate/clean/saved": { shares: [] },
   "/api/core/access/try": tryAnswer(),
   "/api/core/profile": { profile: owner },

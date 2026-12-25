@@ -223,9 +223,9 @@ export function databaseState(path: string): DatabaseState {
 
 /**
  * What an eido that nobody touched writes besides its reads: that it read its rules, how the
- * keychain was, and that a connector's sign-in, tools or setup do not fit any more. The version
- * before meets the same and decides it again. A connector whose turning off moves the control
- * checkpoint is not here.
+ * keychain was, that it was away, and that a connector's sign-in, tools or setup do not fit any
+ * more. The version before meets the same and decides it again. A connector whose turning off moves
+ * the control checkpoint is not here.
  */
 const BY_ITSELF: ReadonlySet<string> = new Set<GateAuditAction>([
   "policy.loaded",
@@ -242,6 +242,12 @@ const BY_ITSELF: ReadonlySet<string> = new Set<GateAuditAction>([
   "connector.drift_changed",
   "grant_revoked",
   "egress_refused",
+  // How long eido was away, which an update itself makes it.
+  "outage.stopped",
+  "outage.mac_restarted",
+  "outage.crashed",
+  "outage.mac_asleep",
+  "outage.relay_unreachable",
 ])
 
 /** Background reads. They changed nothing outside this Mac, and the version before makes them again. */
@@ -305,12 +311,16 @@ export function nothingDecided(
   }
 }
 
-/** Copies the database at `path` to `copy` and checks the copy; writes nothing when there is none. */
+/**
+ * Copies the database at `path` to `copy` and checks the copy; writes nothing when there is none. It
+ * gets no backup's mark: it is put back only when nothing was decided since, so what waited still
+ * waits, the owner stays signed in, and the gate and core go back to the same moment together.
+ */
 export function saveDatabase(path: string, copy: string): void {
   mkdirSync(dirname(copy), { recursive: true, mode: 0o700 })
   if (!existsSync(path)) return
   try {
-    copyDatabase(path, copy)
+    copyDatabase(path, copy, { mark: false })
     chmodSync(copy, 0o600)
     syncPath(copy)
     syncPath(dirname(copy))

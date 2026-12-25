@@ -239,9 +239,14 @@ describe("propose_email", () => {
     openRules(db, 0)
     expect(offered()).toEqual([])
     openRules(db, 1)
-    expect(offered()).toEqual([["propose_email", undefined]])
+    // What came back to such an email is asked with a tool of its own, which gives nothing by itself.
+    const others = [
+      ["email_replies", undefined],
+      ["propose_group", undefined],
+    ]
+    expect(offered()).toEqual([["propose_email", undefined], ...others])
     openRules(db, 2)
-    expect(offered()).toEqual([["propose_email", "rules"]])
+    expect(offered()).toEqual([["propose_email", "rules"], ...others])
   })
 
   it("waits with the account, every recipient and the whole text in what the owner signs, then sends exactly that once", async () => {

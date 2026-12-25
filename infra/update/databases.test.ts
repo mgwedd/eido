@@ -152,6 +152,10 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     ["connector.enable", "approver", false],
     ["push.sent.201", "gate", true],
     ["push.apns_connector_failed.error", "gate", true],
+    // The gate was away while the update ran.
+    ["outage.stopped", "gate", true],
+    ["outage.relay_unreachable", "gate", true],
+    ["control.restored", "gate", false],
     ["push.registered", "approver", false],
     ["push.removed", "approver", false],
     ["intent.proposed", "data-plane", true],
@@ -294,6 +298,12 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     restoreDatabase(path, copy, was)
     expect(databaseState(path)).toEqual(was)
     expect(rows(path)).toEqual(["one"])
+    // With a backup's mark the gate would let go of what waits and sign everybody out.
+    const back = new DatabaseSync(path, { readOnly: true })
+    expect(back.prepare("PRAGMA application_id").get()).toEqual({
+      application_id: 0,
+    })
+    back.close()
     expect(statSync(path).mode & 0o777).toBe(0o640)
     // Again, as after a power cut in the middle of it.
     writeFileSync(path, "torn")
