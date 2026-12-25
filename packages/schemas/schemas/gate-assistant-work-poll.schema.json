@@ -181,6 +181,92 @@
                 },
                 "required": ["kind", "items"],
                 "additionalProperties": false
+              },
+              {
+                "title": "GateAssistantLookRepliesJob",
+                "description": "Which replies came to emails the owner approved together with hearing the answers (ADR 0026), as facts only. `layers` is the owner's access rules: core judges each reply by every topic they name in email, and the gate decides. The gate then asks for the texts of those it lets through with a look_texts job.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "look_replies"
+                  },
+                  "conversations": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "items": {
+                      "title": "GateAssistantRepliesWanted",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                        },
+                        "connector": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "sent": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 998
+                          },
+                          "description": "What the mail service called each email eido sent in the conversation: a Gmail message id, or a Message-ID for Proton Mail"
+                        },
+                        "since": {
+                          "type": "string",
+                          "minLength": 20,
+                          "maxLength": 30,
+                          "description": "When the first of them was sent"
+                        },
+                        "people": {
+                          "type": "array",
+                          "maxItems": 150,
+                          "items": {
+                            "type": "string",
+                            "minLength": 3,
+                            "maxLength": 320
+                          },
+                          "description": "The addresses the approved email went to that the owner's rules leave open. A reply from anyone else is not one."
+                        },
+                        "closed": {
+                          "type": "array",
+                          "maxItems": 150,
+                          "items": {
+                            "type": "string",
+                            "minLength": 3,
+                            "maxLength": 320
+                          },
+                          "description": "The other addresses it went to. Nothing is said of mail from them, not even that there is some."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "connector",
+                        "sent",
+                        "since",
+                        "people",
+                        "closed"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "layers": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "items": {
+                      "$ref": "gate-access-rules.schema.json"
+                    }
+                  }
+                },
+                "required": ["kind", "conversations", "layers"],
+                "additionalProperties": false
               }
             ]
           }

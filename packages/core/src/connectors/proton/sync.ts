@@ -139,6 +139,7 @@ async function toDocuments(
     senderVouched: mime === "message/rfc822" && senderVouched(parsed, "proton"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
+      hiddenText: parsed.hiddenText,
       ...(parsed.autoSubmitted === undefined
         ? {}
         : { autoSubmitted: parsed.autoSubmitted }),

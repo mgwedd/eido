@@ -199,7 +199,7 @@ describe("the password notice", () => {
 
   it("starts at what is stored when it first runs, so old mail raises nothing", () => {
     letters({ id: "a" })
-    // The last migration again, on a file that already holds mail.
+    // The migration to v28 again, on a file that already holds mail.
     for (const table of [
       "password_notice",
       "password_finds",
@@ -212,7 +212,7 @@ describe("the password notice", () => {
     ])
       db.exec(`DROP TABLE ${table}`)
     db.exec("DROP TRIGGER transactions_drop_access")
-    db.exec(MIGRATIONS.at(-1) ?? "")
+    db.exec(MIGRATIONS[27] ?? "")
     return expect(findPasswords(db, never)).resolves.toBe(0)
   })
 

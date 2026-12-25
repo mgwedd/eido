@@ -43,6 +43,8 @@ export type EmailHold =
   | "turned_down"
   | "altered_record"
   | "daily_limit"
+  | "hears_replies"
+  | "steered"
 
 export type EmailVerdict =
   { go: true; rule: EmailRule } | { go: false; hold: EmailHold }
@@ -642,6 +644,7 @@ export function judgeEmail(
 
 /** The reasons that warn: something may be wrong with the email, or approving it opens more later. */
 const WARNS: readonly EmailHold[] = [
+  "steered",
   "lookalike",
   "secret",
   "turned_down",
@@ -708,6 +711,10 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "The record of an earlier email was altered, so eido asks about every email for a while.",
   daily_limit:
     "The most emails you let go without asking in a day have gone already.",
+  hears_replies:
+    "It asks to hear the replies too, and your rules don’t give that much yet.",
+  steered:
+    "Claude read a reply in the last day that looks written to steer it.",
 }
 
 /** What the card tells the owner about a draft of eido's own that waits for what is in it. */

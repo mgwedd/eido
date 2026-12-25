@@ -14,6 +14,13 @@ export const FULL_INTENTS = {
       { domain: "yard.example.invalid", kind: "business" },
       { domain: "mail.example.invalid", kind: "provider" },
     ],
+    replies: { see: 45, hide: ["numbers", "amounts"], days: 21 },
+    answers: {
+      conversation: "11111111-1111-4111-8111-111111111111",
+      messageId: "<second@yard.example.invalid>",
+      references: ["<first@yard.example.invalid>"],
+      threadId: "18f0a1",
+    },
     args: {
       to: ["dana@yard.example.invalid", "kai@yard.example.invalid"],
       cc: ["copy@mail.example.invalid"],

@@ -27,6 +27,7 @@ import {
   neverConnected,
   sendOutcomeUnknown,
   sentFromApproved,
+  threadHeaders,
 } from "./mail-send"
 import { authorizedCall } from "./vault/authorized-call"
 import { connectorRevocationDeps, refreshGoogleToken } from "./oauth-refresh"
@@ -282,6 +283,8 @@ async function sendMail(
   )
     throw new Error("not a Gmail mail write")
   const args = checked.value.args
+  const answers =
+    checked.value.kind === "email.send" ? checked.value.answers : undefined
   const emailAddress = await authenticatedSender(options, request.connector)
   // The owner signed the sender too, so an account that changed since sends nothing.
   if (
@@ -296,6 +299,7 @@ async function sendMail(
     ...(args.bcc === undefined ? {} : { bcc: args.bcc }),
     subject: args.subject,
     text: args.body,
+    ...threadHeaders(answers),
     disableFileAccess: true,
     disableUrlAccess: true,
   }).compile()
@@ -313,7 +317,12 @@ async function sendMail(
   const body = isDraft
     ? { message: { raw } }
     : draftId === undefined
-      ? { raw }
+      ? {
+          raw,
+          ...(answers?.threadId === undefined
+            ? {}
+            : { threadId: answers.threadId }),
+        }
       : { id: draftId, message: { raw } }
   const response = await call(
     options,

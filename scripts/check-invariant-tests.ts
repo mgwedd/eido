@@ -417,6 +417,75 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/things/things-undo.test.ts",
     "invariant: a change that would replace the owner's words is not made while they cannot be kept",
   ],
+  // Hearing the replies to one email the owner approved (ADR 0026).
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: opens nothing outside it, nor for anyone else",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: does not outweigh a line that closes %s",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: is no part of any rules the owner can save",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: hides a code that only the mail it answers asks for, and never shows that mail",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a mail that only looks like an answer is said to be there and nothing of it",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a code that only the question gives away reaches neither the model nor the gate",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: waits for the passkey where the email alone would go without asking",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: the replies are heard only as the owner approved",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: once the owner stops it, nothing more is given",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: a closer line of the owner's still closes a conversation",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: a reply is data, whatever it says",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: goes to nobody the first email did not go to",
+  ],
+  [
+    "packages/gate/src/internal/assistant/listening.test.ts",
+    "invariant: a stop that cannot be verified opens nothing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/listening.test.ts",
+    "invariant: an email nobody signed opens nothing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/hidden.test.ts",
+    "invariant: what is hidden of a reply changes no answer about it",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: says nothing of mail from someone who is closed, and gives its place to the others",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a code that a question earlier in the thread gives away is hidden too",
+  ],
   [
     "packages/gate/src/internal/control-approvals.test.ts",
     "invariant: a signed change is taken for five minutes after it was prepared ($name)",

@@ -19,6 +19,7 @@ import {
   manifest,
   registration,
   sample,
+  signedAccess,
   setup,
   testAuthenticator,
 } from "../test-fixtures"
@@ -92,7 +93,7 @@ type World = {
   fake: FakeBridge
   auth: TestAuthenticator
   run: (id: string) => ReturnType<ReturnType<typeof createExecutor>["execute"]>
-  propose: (intent: Intent) => string
+  propose: (intent: Intent, party?: string) => string
 }
 
 async function world(
@@ -146,8 +147,12 @@ async function world(
     fake,
     auth,
     run: (id) => executor.execute(id),
-    propose: (intent) => {
-      const result = propose(db, policy, { intent, origin: "reactive" })
+    propose: (intent, party) => {
+      const result = propose(db, policy, {
+        intent,
+        origin: "reactive",
+        ...(party === undefined ? {} : { party }),
+      })
       if (!result.ok) throw new Error(result.code)
       return result.intentId
     },
@@ -238,6 +243,32 @@ describe("Bridge writers through the executor", () => {
       body: BODY_MARKER,
     },
   }
+
+  it("sends an answer in the thread the owner signed, with nothing else of it", async () => {
+    const w = await world()
+    signedAccess(w.db, {
+      lines: [{ party: "claude", thing: "area:email", act: 1 }],
+    })
+    const id = w.propose(
+      {
+        ...hello,
+        answers: {
+          conversation: "00000000-0000-4000-8000-000000000001",
+          messageId: "<reply@example.invalid>",
+          references: ["<first@example.invalid>"],
+        },
+      },
+      "claude"
+    )
+    approve(w, id)
+    expect(await w.run(id)).toMatchObject({ ok: true })
+    const data = w.fake.sent[0]?.data ?? ""
+    expect(data).toMatch(/^In-Reply-To: <reply@example\.invalid>$/m)
+    expect(data).toMatch(
+      /^References: <first@example\.invalid> <reply@example\.invalid>$/m
+    )
+    expect(data).not.toContain("00000000-0000-4000-8000-000000000001")
+  })
 
   const WORDS = [
     ["Saturday", "Could we meet at ten?"],

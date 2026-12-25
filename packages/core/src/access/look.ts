@@ -103,6 +103,12 @@ export interface Look {
     signal: AbortSignal
   ) => Promise<(mail: string) => ThreadMail[]>
   look: (job: LookJob, signal: AbortSignal) => Promise<GateAssistantLookFacts>
+  /** The same facts about these items, for a caller that found them another way. */
+  facts: (
+    units: readonly AccessUnit[],
+    topics: readonly AccessTopic[],
+    signal: AbortSignal
+  ) => Promise<GateAssistantLookFacts>
   texts: (
     job: LookTextsJob,
     signal: AbortSignal
@@ -419,6 +425,31 @@ export function createLook(deps: LookDeps): Look {
       : { items: items.slice(0, fit), more: true }
   }
 
+  /** The facts of these items, each judged by the topics it needs while there is time. */
+  async function judgedFacts(
+    units: readonly AccessUnit[],
+    neededFor: (unit: AccessUnit) => readonly AccessTopic[],
+    topics: readonly AccessTopic[],
+    deadline: AbortSignal
+  ): Promise<Found["items"]> {
+    const model =
+      units.length === 0 ? undefined : await orNothing(deps.model(), deadline)
+    const items: Found["items"] = []
+    for (const unit of units) {
+      await breathe()
+      const judged = await judge(unit, neededFor(unit), model, deadline)
+      items.push({ unit, fact: factOf(unit, matchesOf(topics, judged)) })
+    }
+    return items
+  }
+
+  /** What goes to the gate of them, after which it may ask for their texts. */
+  function reportOf({ items, more }: Found): GateAssistantLookFacts {
+    for (const { unit } of items)
+      reported.set(versionKey(unit), { ref: unit.ref, at: now() })
+    return { items: items.map(({ fact }) => fact), more }
+  }
+
   /** The newest items the party may be given something of, each judged while there is time. */
   const list = (job: LookJob, signal: AbortSignal): Promise<Found> =>
     within(deadlineMs, signal, async (deadline) => {
@@ -432,19 +463,12 @@ export function createLook(deps: LookDeps): Look {
         units.push(unit)
         if (units.length > skip + limit) break
       }
-      const page = units.slice(skip, skip + limit)
-      const model =
-        page.length === 0 ? undefined : await orNothing(deps.model(), deadline)
-      const items: Found["items"] = []
-      for (const unit of page) {
-        await breathe()
-        const needed = judgementsFor(layers, unit, party, 1) ?? []
-        const judged = await judge(unit, needed, model, deadline)
-        items.push({
-          unit,
-          fact: factOf(unit, matchesOf(topicsIn(layers, area), judged)),
-        })
-      }
+      const items = await judgedFacts(
+        units.slice(skip, skip + limit),
+        (unit) => judgementsFor(layers, unit, party, 1) ?? [],
+        topicsIn(layers, area),
+        deadline
+      )
       return fitting(items, units.length > skip + limit)
     })
 
@@ -551,9 +575,15 @@ export function createLook(deps: LookDeps): Look {
           ? await search(job, signal)
           : await list(job, signal)
       signal.throwIfAborted()
-      for (const { unit } of found.items)
-        reported.set(versionKey(unit), { ref: unit.ref, at: now() })
-      return { items: found.items.map(({ fact }) => fact), more: found.more }
+      return reportOf(found)
+    },
+    facts: async (units, topics, signal) => {
+      forget()
+      const found = await within(deadlineMs, signal, (deadline) =>
+        judgedFacts(units, () => [SENSITIVE_TOPIC, ...topics], topics, deadline)
+      )
+      signal.throwIfAborted()
+      return reportOf(fitting(found, false))
     },
     texts: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {

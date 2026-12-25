@@ -34,6 +34,11 @@ import type {
   EmailRule,
   EmailVerdict,
 } from "./assistant/email-rules"
+import {
+  readSteeringSince,
+  REPLIES_DAYS,
+  rulesGive,
+} from "./assistant/replies-choice"
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
@@ -657,6 +662,26 @@ const UNTOLD_REASONS: readonly (string | null)[] = [
   ALTERED_DISCARDED,
 ]
 
+/** The intent that stands for this one now: the owner edited it, or put what they had approved up again. */
+export function latestOf(
+  db: DatabaseSync,
+  intentId: string
+): { id: string; edited: boolean } {
+  let id = intentId
+  let edited = false
+  for (;;) {
+    const next = db
+      .prepare(
+        `SELECT id, 1 AS edited FROM intents WHERE edited_from = ?
+         UNION ALL SELECT intent_id, 0 FROM altered_resends WHERE original_id = ?`
+      )
+      .get(id, id)
+    if (next === undefined) return { id, edited }
+    id = String(next["id"])
+    edited ||= next["edited"] === 1
+  }
+}
+
 /**
  * The state of an intent this party proposed, with a reason code; no payload, no text. An intent
  * the owner edited, or whose approved version they put up again, is followed to its replacement,
@@ -669,19 +694,7 @@ export function remoteIntentStatus(
   party: string
 ): { state: IntentState; reason?: string; edited?: true } | undefined {
   if (party === EIDO || partyOf(db, intentId) !== party) return undefined
-  let id = intentId
-  let edited = false
-  for (;;) {
-    const next = db
-      .prepare(
-        `SELECT id, 1 AS edited FROM intents WHERE edited_from = ?
-         UNION ALL SELECT intent_id, 0 FROM altered_resends WHERE original_id = ?`
-      )
-      .get(id, id)
-    if (next === undefined) break
-    id = String(next["id"])
-    edited ||= next["edited"] === 1
-  }
+  const { id, edited } = latestOf(db, intentId)
   const intent = stored(db, id)
   if (intent === undefined) return undefined
   const last = db
@@ -709,17 +722,19 @@ export function remoteIntentStatus(
 }
 
 /**
- * What makes a proposal the same as another. How eido counts an email's domains is the owner's
- * answer and not part of what was proposed, so a changed answer makes no second email of it.
+ * What makes a proposal the same as another. How eido counts an email's domains and how much of the
+ * replies is heard are the owner's answers and not part of what was proposed, so a changed answer
+ * makes no second email of it.
  */
 function proposalHash(intent: Intent): string {
   if (intent.kind !== "email.send") return payloadHash(intent)
-  const { kind, connector, from, sensitivity, args } = intent
+  const { kind, connector, from, sensitivity, answers, args } = intent
   return payloadHash({
     kind,
     ...(connector === undefined ? {} : { connector }),
     ...(from === undefined ? {} : { from }),
     ...(sensitivity === undefined ? {} : { sensitivity }),
+    ...(answers === undefined ? {} : { answers }),
     args,
   })
 }
@@ -805,7 +820,10 @@ function emailSays(
   const party = input.party ?? EIDO
   if (intent.kind !== "email.send" || party === EIDO) return { warnings: [] }
   const access = { ...stepRules(db), party }
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
   const decided = decidedBefore(db, intent, edited)
+  // A reply that tried to steer the party warns of whatever it writes next, however it is held.
+  if (readSteeringSince(db, party, dayAgo)) decided.push("steered")
   const verdict = (): EmailVerdict | undefined => {
     if (
       input.waits === true ||
@@ -820,7 +838,9 @@ function emailSays(
     // What the owner turned down, or what already went, needs them again.
     const [hold] = decided
     if (hold !== undefined) return { go: false, hold }
-    const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
+    // Hearing replies opens something, so it is signed, unless the rules give as much already.
+    if (!rulesGive(access, party, intent))
+      return { go: false, hold: "hears_replies" }
     return emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
       ? { go: false, hold: "daily_limit" }
       : judged
@@ -877,6 +897,41 @@ function domainsAsCounted(
     : { ok: false, errors: ["$.recipientDomains: only the gate sets it"] }
 }
 
+/**
+ * What an email asks to hear of its replies, and which conversation it goes on with, is the gate's to
+ * write, for a connector's email alone: nobody else can word what the owner's passkey opens.
+ */
+function repliesAsAsked(input: ProposeInput, checked: Checked): Checked {
+  if (!checked.ok || checked.intent.kind !== "email.send") return checked
+  const { replies, answers } = checked.intent
+  return (input.party ?? EIDO) !== EIDO ||
+    (replies === undefined && answers === undefined)
+    ? checked
+    : { ok: false, errors: ["$: only the gate sets replies and answers"] }
+}
+
+/**
+ * What is wrong with what an edited email says of its replies. The owner changes how much is heard
+ * and what is hidden from it, down to nothing. An edit asks for nothing the proposal did not ask, and
+ * moves the email to no other conversation.
+ */
+function editedReplies(
+  edited: Intent,
+  original: Intent | undefined
+): string | undefined {
+  if (edited.kind !== "email.send") return undefined
+  const was = original?.kind === "email.send" ? original : undefined
+  if (payloadHash(edited.answers ?? null) !== payloadHash(was?.answers ?? null))
+    return "the conversation it answers cannot change"
+  if (edited.replies === undefined || was?.replies === undefined)
+    return edited.replies === undefined && was?.replies === undefined
+      ? undefined
+      : "whether it asks to hear the replies cannot change"
+  return edited.replies.days === REPLIES_DAYS
+    ? undefined
+    : `replies are heard for ${String(REPLIES_DAYS)} days`
+}
+
 /** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
 export function propose(
   db: DatabaseSync,
@@ -895,7 +950,7 @@ export function propose(
   const validated = domainsAsCounted(
     db,
     input,
-    check(withoutEmptyLists(intentToValidate))
+    repliesAsAsked(input, check(withoutEmptyLists(intentToValidate)))
   )
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
@@ -1293,9 +1348,11 @@ export function editIntent(
     !sameRecipient(db, originalId, checked.intent)
   )
     return refuse("forbidden", ["recipient_changed"])
+  const before = storedPayload(db, originalId)
   const problem =
     checked.intent.kind === "email.send"
-      ? domainsProblem(checked.intent, storedPayload(db, originalId))
+      ? (domainsProblem(checked.intent, before) ??
+        editedReplies(checked.intent, before))
       : undefined
   if (problem !== undefined) return refuse("invalid_payload", [problem])
   const party = partyOf(db, originalId)
