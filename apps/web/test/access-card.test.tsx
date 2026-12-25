@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as React from "react"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -12,6 +13,9 @@ import {
 } from "@eido/schemas"
 import AccessCard from "../components/access/access-card"
 import { OpenThingProvider } from "../components/things/context"
+import { keepAccessDraft } from "../lib/access/kept-draft"
+import { clearUserCaches } from "../lib/clear-user-caches"
+import { ASK_AFTER_MS } from "../hooks/use-asked"
 import { REFRESH_MESSAGE } from "../hooks/use-refresh-on-return"
 import {
   ACCESS_HASH,
@@ -54,6 +58,7 @@ afterEach(() => {
   container.remove()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  clearUserCaches()
 })
 
 const settle = () =>
@@ -114,7 +119,10 @@ const answered = (rules: GateAccessRules): GateAccessView =>
   accessView({ rules, hash: "c".repeat(64) })
 
 /** A gate that prepares and completes whatever rules it is sent. */
-function openGate(view: GateAccessView): GateCall[] {
+function openGate(
+  view: GateAccessView,
+  over: Parameters<typeof stubOwnerGate>[0] = {}
+): GateCall[] {
   return stubOwnerGate({
     "/access": json(200, view),
     "/access/prepare": ({ body }) => {
@@ -131,6 +139,7 @@ function openGate(view: GateAccessView): GateCall[] {
       if (!sent.ok) throw new Error("not a value")
       return json(200, answered(sent.value.rules))
     },
+    ...over,
   })
 }
 const sentTo = (calls: readonly GateCall[], path: string) =>
@@ -162,15 +171,15 @@ test("the one list says only what each default would change, in under 90 words",
   expect(words).toEqual([
     "Let Claude have this?",
     "Gets nothing today",
-    "Email: a short summary. eido also answers its questions and says who’s owed a reply",
-    "Texts: who, when and a line eido writes about what was said",
+    "Email: a short summary; can ask eido questions and see who is owed a reply",
+    "Texts: who, when and the gist",
     "Money: who, when and the subject",
     "Documents: a short summary",
     "Open today, gets more",
     "Calendar: contact details no longer hidden",
     "To-dos: contact details no longer hidden; changes them without asking",
-    "Always hidden: account numbers and sensitive subjects.",
-    "What Claude reads leaves your Mac and can’t be taken back. Hiding works well, not perfectly.",
+    "Hidden in all of these: account numbers and sensitive subjects.",
+    "What Claude reads leaves your Mac and can’t be taken back. Hiding can miss something.",
     "Allow with passkey",
     "Keep as is",
     "See rules",
@@ -338,6 +347,40 @@ test("a change is drawn with an arrow and read aloud from what is to what will b
   expect(email?.querySelector("span.sr-only")?.textContent).toBe(" to ")
 })
 
+/** How the chat mounts any card: fetched when it first opens, given its link's names and a size. */
+const InChat: React.ComponentType<{
+  params: Readonly<Record<string, string>>
+  size: "card" | "full"
+}> = React.lazy(() => import("../components/things/access"))
+
+test("it is a card like any other in the chat, and keeps a draft when it grows", async () => {
+  openGate(accessView())
+  const chat = (size: "card" | "full") =>
+    act(async () => {
+      root.render(
+        <React.Suspense fallback={null}>
+          <InChat params={{ thing: "area:todos", party: "eido" }} size={size} />
+        </React.Suspense>
+      )
+      await Promise.resolve()
+    })
+  await chat("card")
+  await waitUntil(() => sentence() !== undefined, "the card never showed")
+  expect(sentence()).toMatch(/^eido works on to-dos/)
+  // The chat draws the title.
+  expect(container.querySelector("h1")).toBeNull()
+  const dial = container.querySelector('input[type="range"]')
+  act(() => {
+    dial?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })
+    )
+  })
+  await chat("full")
+  const bar = container.querySelector("[aria-label=Changes]")
+  expect(bar?.textContent).toContain("Balanced to Guarded")
+  expect(bar?.className).toContain("bottom-0")
+})
+
 test("coming back reads the rules again, and a draft stays over them", async () => {
   const worker = new EventTarget()
   vi.stubGlobal("navigator", { serviceWorker: worker, userAgent: "" })
@@ -374,6 +417,111 @@ test("coming back reads the rules again, and a draft stays over them", async () 
   expect(
     container.querySelector("[aria-label=Changes]")?.textContent
   ).toContain("Balanced to Open")
+})
+
+/** Moves the main dial by one stop. */
+function nudge(key: "ArrowLeft" | "ArrowRight") {
+  act(() => {
+    container
+      .querySelector('input[type="range"]')
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+  })
+}
+const bar = () => container.querySelector("[aria-label=Changes]")?.textContent
+/** The card folds, or its page is left, and is opened again. */
+async function again(params: Record<string, string> = {}) {
+  act(() => root.render(null))
+  await show(params, "full")
+}
+
+describe("a draft lives in the tab until it is saved or discarded", () => {
+  test("the card folds and opens again, with a line that says it is not saved", async () => {
+    openGate(accessView())
+    await show({}, "full")
+    nudge("ArrowLeft")
+    await again()
+    expect(bar()).toContain("Balanced to Guarded")
+    expect(document.activeElement?.textContent).toBe("You left this unsaved.")
+    // Undo goes back to what is in force, and there is nothing left to keep.
+    await press("Undo")
+    expect(bar()).toBeUndefined()
+    await again()
+    expect(bar()).toBeUndefined()
+  })
+
+  test("saved and discarded ones do not come back", async () => {
+    const calls = openGate(accessView())
+    await show({}, "full")
+    nudge("ArrowLeft")
+    await press("Cancel")
+    await again()
+    expect(bar()).toBeUndefined()
+    nudge("ArrowLeft")
+    await press("Save")
+    expect(sentTo(calls, "/access/close")).toHaveLength(1)
+    await again()
+    expect(bar()).toBeUndefined()
+  })
+
+  test("over rules that changed meanwhile it says so, and signs what it does to those", async () => {
+    openGate(accessView())
+    await show({}, "full")
+    nudge("ArrowRight")
+    const now = accessView({
+      rules: accessRules({ dial: 2, linesOnly: true }),
+      hash: "d".repeat(64),
+    })
+    stubPasskey(() => Promise.resolve(new FakeCredential()))
+    const calls = openGate(now)
+    await again()
+    expect(bar()).toContain("Guarded to Open")
+    expect(bar()).toContain(
+      "The rules changed somewhere else. This is what your change does to them now."
+    )
+    await press("See all 6")
+    await press("Allow with passkey")
+    expect(sentTo(calls, "/access/prepare")).toEqual([
+      {
+        rules: { ...accessRules({ dial: 4 }), linesOnly: true },
+        replaces: "d".repeat(64),
+      },
+    ])
+  })
+
+  test("the list of new defaults waits for it, since its answer replaces all the rules", async () => {
+    openGate(due)
+    await show({}, "full")
+    await press("See rules")
+    nudge("ArrowRight")
+    expect(container.textContent).not.toContain("See the new defaults")
+    await again({ review: "1" })
+    expect(container.querySelector("li label")).toBeNull()
+    expect(bar()).toContain(
+      "You left this unsaved. Save or cancel it to see the new defaults."
+    )
+    await press("Cancel")
+    expect(container.querySelectorAll("li label")).toHaveLength(6)
+  })
+
+  test("once it is saved, the list is about the rules it became", async () => {
+    const calls = openGate(due, {
+      "/access/close": ({ body }) => {
+        const sent = validateGateAccessValue(body)
+        if (!sent.ok) throw new Error("not a value")
+        const rules = sent.value.rules
+        return json(200, { ...due, rules, hash: "c".repeat(64) })
+      },
+    })
+    keepAccessDraft({
+      rules: { ...earlier, lines: [] },
+      replaces: due.hash,
+    })
+    await show({ review: "1" }, "full")
+    await press("Save")
+    await press("Keep as is")
+    const closes = sentTo(calls, "/access/close")
+    expect(closes.at(-1)).toMatchObject({ replaces: "c".repeat(64) })
+  })
 })
 
 test("a card draws fewer groups than the full size", async () => {
@@ -439,24 +587,24 @@ describe("in a card", () => {
       "Stop all email for Claude",
     ])
       expect(has(name), name).toBe(false)
-    expect(container.textContent).not.toContain("Always, whatever you set")
+    expect(container.textContent).not.toContain("Whatever you set")
     expect(container.textContent).not.toContain("What Claude gets")
 
     // A change made in the card is still waiting at full size.
-    await press("Change it")
+    await press("Change the rule")
     expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
     await press("2 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     await draw("full")
     expect(button("Stop all email for Claude")).toBeDefined()
-    expect(container.textContent).toContain("Always, whatever you set")
+    expect(container.textContent).toContain("Whatever you set")
     expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
   })
 
   test("invariant: what a passkey would open is said beside the button", async () => {
     openGate(accessView({ suggestions: [relax("b")] }))
     await show()
-    await press("Change it")
+    await press("Change the rule")
     const changes = container.querySelector("[aria-label=Changes]")
     expect(changes?.textContent).toContain(
       "Email for Claude: sends without asking to businesses you’ve emailed before"
@@ -499,7 +647,7 @@ describe("in a card", () => {
     expect(container.textContent).toContain(
       "Claude still gets every word about Garden in email"
     )
-    await press("Close that too")
+    await press("Stop that too")
     const [sent] = sentTo(calls, "/access/close")
     expect(sent).toMatchObject({
       rules: { lines: [{ thing: "group:garden", see: 0, act: 0 }] },
@@ -560,17 +708,19 @@ test("what still does as an earlier setting said is on the screen, with what end
   openGate({ ...due, carried })
   await show()
   const said =
-    "Claude still does without asking, from before: Change a to-do, Cancel a to-do."
+    "Claude still does these without asking, as you set before: change a to-do, cancel a to-do."
   expect(container.textContent).toContain(said)
   expect(container.textContent).toContain(
-    "Claude can still ask, from before: Complete a to-do."
+    "Claude can still ask to do these, as you set before: complete a to-do."
   )
-  expect(container.textContent).toContain("Allowing any of this ends it.")
+  expect(container.textContent).toContain(
+    "After you allow any of this, only your rules count."
+  )
   expect(button("Keep as is").disabled).toBe(false)
   await press("See rules")
   expect(container.textContent).toContain(said)
   expect(container.textContent).toContain(
-    "This goes on until you end it or sign rules here."
+    "After you sign, only your rules count."
   )
 })
 
@@ -588,7 +738,7 @@ test("closing goes to the gate in one request, over the rules on screen", async 
   })
   await show({}, "full")
   await press("Stop all email for Claude")
-  expect(container.textContent).toContain("Claude gets nothing from Email now.")
+  expect(container.textContent).toContain("Claude gets nothing from email now.")
   const [close] = calls.filter((call) => call.path === "/access/close")
   expect(close?.body).toEqual({
     replaces: ACCESS_HASH,
@@ -622,7 +772,7 @@ test("a session that ended offers the way back here, and a draft stays on screen
   act(() => root.render(<AccessCard key="again" params={{}} size="full" />))
   await settle()
   turn("Home")
-  await press("Close now")
+  await press("Save")
   expect(
     container.querySelector("[aria-label=Changes]")?.textContent
   ).toContain("Your session ended. Nothing changed.")
@@ -652,7 +802,7 @@ test("keeping things as they are leaves what still runs on the screen", async ()
   await press("Keep as is")
   await waitUntil(() => sentence() !== undefined, "the rules never showed")
   expect(container.textContent).toContain(
-    "Claude still does without asking, from before: Change a to-do."
+    "Claude still does these without asking, as you set before: change a to-do."
   )
 })
 
@@ -670,9 +820,95 @@ test("an answer that needs the passkey says that it ends what still runs", async
   await show()
   await press("Keep as is")
   expect(container.textContent).toContain(
-    "Either answer takes your passkey and ends this."
+    "After you sign, only your rules count."
   )
   expect(button("Allow nothing with passkey").disabled).toBe(false)
+})
+
+/** The gate is asked a moment after the last change. */
+const asked = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ASK_AFTER_MS + 50))
+  })
+const TOLD = "/access/prepare/tools"
+
+test("invariant: nothing on the list is signed before it says what that switches on again", async () => {
+  stubPasskey(() => Promise.resolve(new FakeCredential()))
+  const calls = openGate(
+    { ...due, off: ["reply_tracking", "propose_email"] },
+    {
+      // As the gate does: writing email comes with email, and who is owed a reply does too.
+      [TOLD]: ({ body }) =>
+        json(200, {
+          tools: JSON.stringify(body).includes('"area:email"')
+            ? []
+            : ["reply_tracking", "propose_email"],
+        }),
+    }
+  )
+  await show()
+  expect(container.textContent).toContain("Checking what this switches on…")
+  expect(button("Allow with passkey").disabled).toBe(true)
+  // Keeping everything signs nothing, so it does not wait.
+  expect(button("Keep as is").disabled).toBe(false)
+  await asked()
+  expect(container.textContent).toContain(
+    "Switches on what you had off: seeing who is owed a reply, writing email."
+  )
+  // Without Email neither comes back, and it is asked again.
+  act(() => ticks()[0]?.click())
+  expect(button("Allow with passkey").disabled).toBe(true)
+  await asked()
+  expect(container.textContent).not.toContain("switches on")
+  await press("Allow with passkey")
+  expect(sentTo(calls, "/access/prepare")).toEqual([sentTo(calls, TOLD).at(-1)])
+})
+
+test("a list that could not ask reads the rules once more, and does not go on asking", async () => {
+  const calls = openGate(
+    { ...due, off: ["reply_tracking"] },
+    { [TOLD]: json(503, {}) }
+  )
+  await show()
+  await asked()
+  await asked()
+  await asked()
+  expect(sentTo(calls, TOLD)).toHaveLength(1)
+  expect(sentTo(calls, "/access")).toHaveLength(2)
+  expect(container.textContent).toContain(
+    "Couldn’t check what this switches on."
+  )
+  expect(button("Allow with passkey").disabled).toBe(true)
+  // The rules had changed since they were read: it is asked about those by itself.
+  const now = { ...due, off: ["reply_tracking"], hash: "d".repeat(64) }
+  const later = openGate(now, { [TOLD]: json(200, { tools: [] }) })
+  await press("Retry")
+  await asked()
+  expect(sentTo(later, TOLD)).toHaveLength(1)
+  expect(button("Allow with passkey").disabled).toBe(false)
+})
+
+test("a gate that wants a signature to keep things says what that alone switches on", async () => {
+  stubPasskey(() => Promise.resolve(new FakeCredential()))
+  const calls = openGate(
+    { ...due, off: ["things_list", "reply_tracking"] },
+    {
+      "/access/close": json(409, { code: "opens_access", message: "opens" }),
+      [TOLD]: json(200, { tools: ["things_list"] }),
+    }
+  )
+  await show()
+  await press("Keep as is")
+  await asked()
+  // Nothing is ticked any more, so the one button signs the rules as they are.
+  expect(button("Keep as is with passkey").disabled).toBe(false)
+  expect(container.textContent).toContain(
+    "Switches on what you had off: seeing to-do lists."
+  )
+  const kept = { rules: take(), replaces: ACCESS_HASH }
+  expect(sentTo(calls, TOLD).at(-1)).toEqual(kept)
+  await press("Keep as is with passkey")
+  expect(sentTo(calls, "/access/prepare")).toEqual([kept])
 })
 
 test("an older eido says to update it, and offers nothing that cannot work", async () => {

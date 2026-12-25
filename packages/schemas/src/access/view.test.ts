@@ -12,13 +12,13 @@ const item: AccessItem = {
   text: "The inspection is on Tuesday. Dana will meet you.",
   summary: "The inspection is on Tuesday and Dana will be there.",
 }
-const terms = { health: ["surgery"] }
+const words = { terms: { health: ["surgery"] }, flags: ["project \\d+"] }
 const shown = (
   see: number,
   change: Partial<AccessItem> = {},
   hide: Parameters<typeof viewItem>[1]["hide"] = []
 ) => {
-  const view = viewItem({ ...item, ...change }, { see, hide }, terms)
+  const view = viewItem({ ...item, ...change }, { see, hide }, words)
   return view === undefined || view === "count" ? view : plainView(view)
 }
 
@@ -52,7 +52,7 @@ describe("viewItem along the scale", () => {
   it("invariant: never gives the text itself in place of a summary that is missing", () => {
     const bare: AccessItem = { ...item }
     delete bare.summary
-    const view = viewItem(bare, { see: 60, hide: [] }, terms)
+    const view = viewItem(bare, { see: 60, hide: [] }, words)
     expect(JSON.stringify(view)).not.toContain("meet you")
   })
 
@@ -66,10 +66,10 @@ describe("viewItem along the scale", () => {
     const bare: AccessItem = { ...item, summary: "word ".repeat(100) }
     delete bare.text
     expect(
-      viewItem({ ...bare, length: 3_000 }, { see: 30, hide: [] }, terms)
+      viewItem({ ...bare, length: 3_000 }, { see: 30, hide: [] }, words)
     ).toMatchObject({ text: [{ text: "word ".repeat(100) }] })
     expect(
-      viewItem({ ...bare, length: 900 }, { see: 30, hide: [] }, terms)
+      viewItem({ ...bare, length: 900 }, { see: 30, hide: [] }, words)
     ).toMatchObject({ text: [{ text: "word ".repeat(30) }] })
   })
 
@@ -135,6 +135,46 @@ describe("summaryCap", () => {
 
   it("is nothing outside it", () => {
     expect([summaryCap(29, 2_000), summaryCap(96, 2_000)]).toEqual([0, 0])
+  })
+})
+
+describe("what the owner calls sensitive", () => {
+  const about = (title: string) => shown(100, { about: title }, ["sensitive"])
+
+  it("invariant: withholds an item by their own pattern as by their word", () => {
+    const withheld = { id: "m1", withheld: true }
+    expect(about("Before the surgery")).toEqual(withheld)
+    expect(about("PROJECT 47")).toEqual(withheld)
+    expect(shown(100, { who: "Project 47 Ltd" }, ["sensitive"])).toEqual(
+      withheld
+    )
+    expect(about("The projects")).toHaveProperty("about", "The projects")
+  })
+
+  it("invariant: hides the sentence that their pattern finds", () => {
+    expect(
+      shown(100, { text: "It is dry. See project 47 there. Bye." }, [
+        "sensitive",
+      ])
+    ).toHaveProperty("text", "It is dry. [hidden] Bye.")
+  })
+})
+
+it("invariant: hides a password that something else gave away, in any case and in every part", () => {
+  const view = viewItem(
+    {
+      id: "m1",
+      about: "Re: velvetharbor",
+      text: "Is Velvetharbor for guests?",
+    },
+    { see: 100, hide: [] },
+    { ...words, given: ["velvetharbor"] }
+  )
+  if (typeof view !== "object") throw new Error("no view")
+  expect(plainView(view)).toEqual({
+    id: "m1",
+    about: "Re: [hidden]",
+    text: "Is [hidden] for guests?",
   })
 })
 

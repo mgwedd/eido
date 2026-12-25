@@ -306,7 +306,7 @@ describe("invariant: a proposal waits no longer than its kind has", () => {
 })
 
 describe("invariant: a status never says when an event begins that the owner may hide", () => {
-  it("tells of a change to an event only that it lapsed", () => {
+  it("tells of a change to an event only that it lapsed, and not even that where the time is hidden", () => {
     openRules(s.db, 1)
     const id = waiting(sample("calendar.delete"), {
       party: "claude",
@@ -314,7 +314,12 @@ describe("invariant: a status never says when an event begins that the owner may
     })
     expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
     wait(5 * HOUR)
-    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
+    expect(
+      remoteIntentStatus(s.db, id, "claude", undefined, () => true)
+    ).toEqual({ state: "lapsed" })
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
+      state: "rejected",
+    })
   })
 
   it("tells the time of an event it proposed itself, until the owner changed it", () => {

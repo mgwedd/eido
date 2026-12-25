@@ -1,6 +1,7 @@
 import {
   ACCESS_HIDES,
   askedFor,
+  heldTo,
   maskedText,
   maskText,
   seeZone,
@@ -10,7 +11,7 @@ import {
 } from "@eido/schemas"
 import type { AccessHide, GateAssistantAskAnswer } from "@eido/schemas"
 import { containsAddress, normalizeText } from "../address"
-import { isDeterministicSensitive } from "../sensitivity"
+import { isDeterministicSensitive, sensitiveWords } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 import { decideItem } from "../decisions/places"
 import { onlyKeys, requiredText } from "./args"
@@ -98,14 +99,15 @@ function sourcesProblem(
   let cap: number | undefined
   const now = access().layers
   for (const source of used) {
-    const { area, id, partOf, matches, sensitive } = source
-    const level = decideItem(now, party, {
+    const { area, id, partOf, keptIn, matches, sensitive } = source
+    const own = decideItem(now, party, {
       area,
       id,
       ...(partOf === undefined ? {} : { partOf }),
       facts: factsOf(source),
       matches,
     })
+    const level = heldTo(own, now, { area, party }, keptIn)
     const zone = seeZone(level.see)
     if (zone !== "summary" && zone !== "every") return "not_open"
     if (sensitive && level.hide.includes("sensitive")) return "sensitive"
@@ -126,7 +128,7 @@ function sourcesProblem(
  * The first characters of a text, whole words of them. Cut after what is hidden is out: what tells
  * that a number is a code may stand last.
  */
-function cutToWords(text: string, most: number | undefined): string {
+export function cutToWords(text: string, most: number | undefined): string {
   if (most === undefined || text.length <= most) return text
   const space = text.slice(0, most + 1).search(/\s\S*$/u)
   // Never inside a character that takes two.
@@ -183,7 +185,7 @@ export async function askLocal(
     maskedText(
       maskText(parsed.value.answer, {
         ...hidden,
-        terms: sensitivity.terms,
+        ...sensitiveWords(sensitivity),
         // "What is the wifi password?" over a bare word says that the word is one.
         under: askedFor(question),
       })

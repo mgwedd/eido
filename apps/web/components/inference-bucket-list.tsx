@@ -1,12 +1,13 @@
 "use client"
 
-import { ArrowDown, ArrowUp, Plus, TriangleAlert } from "lucide-react"
+import { ArrowDown, ArrowUp, Plus } from "lucide-react"
 import * as React from "react"
 
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { InfoTip } from "@/components/info-tip"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   fallThroughKinds,
   keyFlag,
@@ -123,10 +124,9 @@ function BucketCard({
             )}
             <Chain bucket={bucket} />
             {flag === undefined ? null : (
-              <span className="flex items-center gap-1.5 text-xs text-destructive">
-                <TriangleAlert aria-hidden className="size-3.5" />
+              <ProblemLine role={undefined} className="text-xs">
                 {flag}
-              </span>
+              </ProblemLine>
             )}
           </button>
           <div className="flex shrink-0 flex-col gap-1">

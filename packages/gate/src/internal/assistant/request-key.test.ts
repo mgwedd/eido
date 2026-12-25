@@ -274,6 +274,33 @@ describe("limits", () => {
     expect(count()).toBe(1)
   })
 
+  it.each([
+    ["", [], "lapsed"],
+    [" but not where dates are hidden", ["when" as const], "rejected"],
+  ])(
+    "invariant: say that a change lapsed as its event began,%s",
+    async (_, hide, state) => {
+      openRules(s.db, 1, { hide })
+      const start = new Date(Date.now() + DAY).toISOString()
+      const intent = sample("calendar.delete")
+      const made = propose(s.db, s.policy, {
+        intent: { kind: intent.kind, args: intent.args },
+        origin: "reactive",
+        party: "claude",
+        rationale: "",
+        eventStart: start,
+      })
+      if (!made.ok) throw new Error(made.code)
+      const proposalIds = [made.intentId]
+      const status = async () =>
+        (await connect().call("proposal_status", { proposalIds }))
+          .structuredContent["proposals"]
+      expect(await status()).toMatchObject([{ state: "pending" }])
+      vi.setSystemTime(Date.parse(start))
+      expect(await status()).toEqual([{ proposalId: made.intentId, state }])
+    }
+  )
+
   it("let a lapsed proposal be asked for afresh with a new key", async () => {
     const first = await add()
     vi.setSystemTime(Date.now() + 14 * DAY)

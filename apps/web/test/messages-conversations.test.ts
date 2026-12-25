@@ -282,7 +282,6 @@ describe("prepareAllowlist", () => {
     gate({ [PREPARE]: json(preparedFor({ conversations: ["chat-0001"] })) })
     expect(await prepareAllowlist(request)).toEqual({
       ok: false,
-      unreachable: false,
       message: MESSAGES_FAILURES.mismatch,
     })
   })
@@ -291,7 +290,6 @@ describe("prepareAllowlist", () => {
     gate({ [PREPARE]: apiError("invalid_request", 400) })
     expect(await prepareAllowlist(request)).toEqual({
       ok: false,
-      unreachable: false,
       message: MESSAGES_FAILURES.unknownConversation,
     })
   })
@@ -307,7 +305,6 @@ describe("prepareAllowlist", () => {
     gate({ [PREPARE]: apiError("unavailable", 503) })
     expect(await prepareAllowlist(request)).toEqual({
       ok: false,
-      unreachable: true,
       message: MESSAGES_FAILURES.readerDown,
     })
   })
@@ -315,7 +312,6 @@ describe("prepareAllowlist", () => {
   test("another gate error is an unreadable answer", async () => {
     gate({ [PREPARE]: apiError("unauthorized", 403) })
     expect(await prepareAllowlist(request)).toMatchObject({
-      unreachable: false,
       message: MESSAGES_FAILURES.unreadable,
     })
   })
@@ -331,7 +327,6 @@ describe("prepareAllowlist", () => {
   test("a gate that answers 502 with no body is down", async () => {
     gate({ [PREPARE]: () => new Response("", { status: 502 }) })
     expect(await prepareAllowlist(request)).toMatchObject({
-      unreachable: true,
       message: MESSAGES_FAILURES.unreachable,
     })
   })
@@ -339,7 +334,6 @@ describe("prepareAllowlist", () => {
   test("another status with no body is unreadable", async () => {
     gate({ [PREPARE]: () => new Response("", { status: 500 }) })
     expect(await prepareAllowlist(request)).toMatchObject({
-      unreachable: false,
       message: MESSAGES_FAILURES.unreadable,
     })
   })
@@ -347,7 +341,6 @@ describe("prepareAllowlist", () => {
   test("a network failure is unreachable", async () => {
     gate({})
     expect(await prepareAllowlist(request)).toMatchObject({
-      unreachable: true,
       message: MESSAGES_FAILURES.unreachable,
     })
   })

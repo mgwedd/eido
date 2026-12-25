@@ -30,6 +30,7 @@ import {
   type Notice,
 } from "@/components/settings-parts"
 import { useUnsavedForm } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   closeSetting,
@@ -119,9 +120,9 @@ function FolderCard({
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {locked ? (
-          <p role="alert" className="text-sm text-destructive">
+          <ProblemLine>
             eido has no link to this folder. Remove it and add it again.
-          </p>
+          </ProblemLine>
         ) : null}
         <div className="flex flex-wrap gap-2">
           <Button
@@ -391,10 +392,10 @@ function ProtonDriveScreen(state: ReturnType<typeof useProtonDrive>) {
   return (
     <>
       {load.view.verified ? null : (
-        <p role="alert" className="text-sm text-destructive">
+        <ProblemLine>
           These folders could not be checked, so nothing is read from Proton
           Drive. Add them again.
-        </p>
+        </ProblemLine>
       )}
       {folders.map((folder) => (
         <FolderCard

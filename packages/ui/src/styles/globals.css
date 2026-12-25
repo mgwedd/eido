@@ -57,6 +57,27 @@
   --color-status-warn: var(--status-warn);
   --color-status-error: var(--status-error);
   --font-sans: var(--font-geist-sans);
+
+  /* A line that waited and was approved: the solid one is drawn as the dashed one goes. */
+  --animate-line-drawn: line-drawn 320ms ease-out 120ms both;
+  --animate-line-gone: line-gone 320ms ease-out 120ms both;
+
+  @keyframes line-drawn {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0);
+    }
+  }
+  @keyframes line-gone {
+    from {
+      clip-path: inset(0);
+    }
+    to {
+      clip-path: inset(0 0 0 100%);
+    }
+  }
 }
 
 :root {

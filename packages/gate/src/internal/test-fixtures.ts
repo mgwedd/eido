@@ -3,7 +3,7 @@ import type { KeyObject } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "node:sqlite"
 import { validateIntent } from "@eido/schemas"
 import type {
   GateAccessRules,
@@ -272,6 +272,20 @@ export function attendeeRecord(
  * A control DB with the mail, calendar, files and things fixtures pinned, and the policy loaded. The
  * sample event `evt-1` is stored with the owner as its only attendee.
  */
+let made: Uint8Array | undefined
+/** A new control database, copied from one: making each table again would take most of many tests. */
+function newControlDb(): DatabaseSync {
+  if (made === undefined) {
+    const first = openControlDb(":memory:")
+    made = first.serialize()
+    first.close()
+  }
+  const db = new DatabaseSync(":memory:")
+  db.deserialize(made)
+  db.exec("PRAGMA foreign_keys = ON")
+  return db
+}
+
 export function setup(
   connectors: readonly ConnectorManifest[] = [
     manifest("mail", MAIL_OPS),
@@ -282,7 +296,7 @@ export function setup(
   storedAttendees: StoredAttendees = attendeeRecord({ "evt-1": [OWNER] })
 ): Setup {
   const dataDir = mkdtempSync(join(tmpdir(), "eido-gate-"))
-  const db = openControlDb(":memory:")
+  const db = newControlDb()
   for (const connector of connectors) signedPin(db, connector)
   const options: PolicyOptions = {
     dataDir,

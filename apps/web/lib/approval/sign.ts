@@ -1,5 +1,5 @@
 import { getEnrolledPasskey } from "@/lib/auth/passkey"
-import { tracedFetch } from "@/lib/traced-fetch"
+import { READ_LIMIT_MS, tracedFetch } from "@/lib/traced-fetch"
 import {
   confirmFor,
   validateGateApiError,
@@ -74,17 +74,22 @@ export async function verifyPayload(
 
 async function askPrepared(
   url: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  limitMs?: number
 ): Promise<ApprovalResult<GatePrepareApproval>> {
   let response: Response
   try {
-    response = await tracedFetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      cache: "no-store",
-      body: "{}",
-      signal,
-    })
+    response = await tracedFetch(
+      url,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: "{}",
+        signal,
+      },
+      limitMs
+    )
   } catch {
     return failure("network", "No connection to your Mac.")
   }
@@ -111,7 +116,11 @@ export const prepareApproval = (
   intentId: string,
   signal?: AbortSignal
 ): Promise<ApprovalResult<GatePrepareApproval>> =>
-  askPrepared(`${APPROVALS_URL}/${encodeURIComponent(intentId)}/nonce`, signal)
+  askPrepared(
+    `${APPROVALS_URL}/${encodeURIComponent(intentId)}/nonce`,
+    signal,
+    READ_LIMIT_MS
+  )
 
 /** Puts a lapsed change up again as a new proposal, which waits for approval like any other. */
 export const proposeAgain = (
@@ -195,6 +204,10 @@ export async function signApproval(
   )
 }
 
+/** It was sent, and what came of it is not known. */
+const UNCONFIRMED =
+  "No answer from your Mac, so this may or may not be approved. Nothing runs twice."
+
 /** Posts one approval and reads how it ended. */
 async function sendDecision(
   url: string,
@@ -211,21 +224,34 @@ async function sendDecision(
       signal,
     })
   } catch {
-    return failure("network", "No connection to your Mac.")
+    return failure("network", UNCONFIRMED)
   }
   if (!response.ok) return refusal(response)
   try {
     const parsed = validateGateDecisionResult(await response.json())
     return parsed.ok
       ? { ok: true, value: parsed.value }
-      : failure("invalid_response", "eido’s answer could not be read.")
+      : failure("invalid_response", UNCONFIRMED)
   } catch {
-    return failure("invalid_response", "eido’s answer could not be read.")
+    return failure("invalid_response", UNCONFIRMED)
   }
 }
 
-/** What a tap does, said beside the button before it is pressed. */
-export const TAP_EFFECT = "Takes effect at once. You can undo it after."
+/**
+ * What a tap does, said beside the button before it is pressed. eido takes back everything a tap
+ * approves but a draft, which it cannot remove from the mailbox without the passkey.
+ */
+export function tapEffect(kinds: readonly string[]): string {
+  const drafts = kinds.filter((kind) => kind === "email.draft").length
+  const undo = drafts === kinds.length ? "" : " You can undo it after."
+  const mail =
+    drafts === 0
+      ? ""
+      : drafts === 1
+        ? " The draft stays until you delete it in your mail."
+        : " Drafts stay until you delete them in your mail."
+  return `Takes effect at once.${undo}${mail}`
+}
 
 type WaitingStep = Pick<GatePrepareApproval, "kind" | "injection"> &
   Partial<Pick<GatePrepareApproval, "confirm" | "editedFrom">>
@@ -251,7 +277,7 @@ export const strengthOnceEdited = (step: WaitingStep): AccessConfirm =>
     : "passkey"
 
 /**
- * Approves a step that eido can undo and that nobody else is told about, on a tap (ADR 0023). The
+ * Approves a step that nobody else is told about, on a tap (ADR 0023). The
  * payload is hashed on this device first, and the id names exactly one payload: an edit is a new
  * step with a new id, and this one is then no longer waiting. The gate works out the strength again
  * and refuses a tap where it wants a signature.

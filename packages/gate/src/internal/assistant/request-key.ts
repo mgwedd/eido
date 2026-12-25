@@ -1,5 +1,8 @@
+import { datesShown } from "@eido/schemas"
 import { remoteIntentStatus } from "../intents"
 import type { RemoteStatus } from "../intents"
+import { readStep } from "../decisions/places"
+import { stepRules } from "../decisions/step-rules"
 import { callHash, findRequestKey } from "../request-keys"
 import type { RequestKey } from "../request-keys"
 import { requiredText } from "./args"
@@ -70,11 +73,23 @@ const NEXT: Readonly<Record<RemoteStatus["state"], string>> = {
     "Its time was up before it ran, so nothing was done. If it is still wanted, propose it with a new request_key.",
 }
 
+/** What became of a proposal, as far as the party may know. */
+export function proposalStatus(
+  context: AssistantContext,
+  proposalId: string
+): RemoteStatus | undefined {
+  const { db, party, now } = context
+  return remoteIntentStatus(db, proposalId, party, now(), (intent) =>
+    datesShown(readStep(stepRules(db, context.access()), party, intent))
+  )
+}
+
 /** What a call answers whose key was used before, or undefined for a new key. */
 export function repeatedAnswer(
-  { db, party, now }: Pick<AssistantContext, "db" | "party" | "now">,
+  context: AssistantContext,
   requestKey: RequestKey
 ): ToolResult | undefined {
+  const { db, party } = context
   const found = findRequestKey(db, party, requestKey)
   if (found === undefined) return undefined
   if (found === "other")
@@ -83,7 +98,7 @@ export function repeatedAnswer(
       message:
         "this request_key already names a different proposal; a new or changed proposal needs a new key",
     }
-  const status = remoteIntentStatus(db, found.intentId, party, now())
+  const status = proposalStatus(context, found.intentId)
   if (status === undefined) throw new Error("a keyed proposal is missing")
   return {
     outcome: "ok",

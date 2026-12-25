@@ -12,7 +12,7 @@ import type { Mailbox } from "./parse"
 export interface SignalInput {
   from: Mailbox[]
   replyTo: Mailbox[]
-  /** Every Authentication-Results header, in message order, top first. */
+  /** The topmost Authentication-Results headers, top first. */
   authenticationResults: string[]
   html?: string
 }

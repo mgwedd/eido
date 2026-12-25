@@ -9,8 +9,8 @@ import { sample } from "../test-fixtures"
 import { accessHash, accessLayers, accessState, closeAccess } from "./layers"
 import { signedAssistantAccess } from "./old-settings.test-support"
 
-// Every way the owner could have set the six Things tools, against every way to close something
-// about to-dos without a passkey. It is its own file because it takes half a minute.
+// The ways the owner could have set the six Things tools, against every way to close something about
+// to-dos without a passkey.
 
 const TOOLS = [
   ["todo", "things.add_todo"],
@@ -31,12 +31,24 @@ const CHANGES = TOOLS.map(([, kind]) =>
 )
 const TIERS = [undefined, "each", "auto"] as const
 
-/** Every way the six tools could have been set. */
-const settings = (): (typeof TIERS)[number][][] =>
-  TOOLS.reduce<(typeof TIERS)[number][][]>(
-    (all) => all.flatMap((one) => TIERS.map((tier) => [...one, tier])),
-    [[]]
-  )
+type Tiers = readonly (typeof TIERS)[number][]
+
+/**
+ * All six tools alike, and each of them set apart from five alike. What the first rules make of the
+ * tools is each one's own tier and the least of them, so this holds every tool to its own kind at
+ * every tier, above, below and level with the rest.
+ */
+const settings = (): { tiers: Tiers; whole: boolean }[] =>
+  TIERS.flatMap((rest, at) => [
+    { tiers: TOOLS.map(() => rest), whole: true },
+    ...TIERS.filter((tier) => tier !== rest).flatMap((tier, step) =>
+      TOOLS.map((_, apart) => ({
+        tiers: TOOLS.map((_, index) => (index === apart ? tier : rest)),
+        // A closing does not look at which tool it was, so one tool of six meets every closing.
+        whole: apart === at * 2 + step,
+      }))
+    ),
+  ])
 
 const todos = (
   rules: GateAccessRules,
@@ -83,13 +95,9 @@ const running = (db: DatabaseSync): string[] => {
 describe("however the six Things tools were set", () => {
   it("invariant: ends what they let run once the owner closes anything about to-dos", () => {
     const still: string[] = []
-    let db = openControlDb(":memory:")
-    for (const [at, tiers] of settings().entries()) {
-      // A new database now and then: each holds the log of every table signed in it.
-      if (at % 9 === 8) {
-        db.close()
-        db = openControlDb(":memory:")
-      }
+    const db = openControlDb(":memory:")
+    const closings = Object.entries(CLOSINGS)
+    for (const [at, { tiers, whole }] of settings().entries()) {
       signedAssistantAccess(db, {
         tools: [
           // A reading tool off leaves nothing to see, so the line may be as closed as it gets.
@@ -108,7 +116,9 @@ describe("however the six Things tools were set", () => {
       )
       const first = accessLayers(db).at(-1)
       if (first === undefined) throw new Error("no rules")
-      for (const [name, how] of Object.entries(CLOSINGS)) {
+      for (const [name, how] of closings.filter(
+        (_, index) => whole || index === at % closings.length
+      )) {
         db.exec("SAVEPOINT closing")
         const put = (next: GateAccessRules) => {
           closeAccess(db, {
@@ -138,5 +148,6 @@ describe("however the six Things tools were set", () => {
     }
     db.close()
     expect(still).toEqual([])
-  }, 120_000)
+    // About a second, and several on a busy runner.
+  }, 20_000)
 })

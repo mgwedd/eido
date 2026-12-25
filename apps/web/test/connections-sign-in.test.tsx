@@ -701,9 +701,7 @@ describe("re-pin", () => {
     ])
     await render("proton-calendar")
     expect(
-      panel().querySelector(
-        '[aria-label="What changed, Proton Calendar (invitations via Bridge)"]'
-      )
+      panel().querySelector('[aria-label="What changed, Proton Calendar"]')
     ).not.toBeNull()
   })
 
@@ -713,7 +711,7 @@ describe("re-pin", () => {
     ])
     await render("things")
     expect(button(panel(), "Approve with passkey")).toBeTruthy()
-    for (const name of ["Connect", "Reconnect", "Try again"])
+    for (const name of ["Connect", "Reconnect", "Retry"])
       expect(() => button(panel(), name)).toThrow()
   })
 })
@@ -806,7 +804,7 @@ describe("Proton Bridge", () => {
     expect(document.body.textContent).toContain(
       "DeletedThe Bridge password in the vault"
     )
-    await click(document.body, "Remove Proton Mail (Bridge)")
+    await click(document.body, "Remove Proton Mail")
     await settle()
     expect(countOf(gate, "/admin/connectors/proton-mail/remove")).toBe(1)
   })
@@ -886,7 +884,7 @@ describe("connections that take no credential", () => {
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Apple Calendar & Reminders did not pass its check. Apple Calendar & Reminders is not working right now."
+      "Apple Calendar did not pass its check. Apple Calendar is not working right now."
     )
     expect(countOf(gate, "/connector-settings")).toBe(2)
   })
@@ -910,7 +908,7 @@ describe("connections that take no credential", () => {
     expect(countOf(gate, "/connector-settings")).toBe(1)
   })
 
-  it("offers Try again while it is paused and Reconnect once it stopped", async () => {
+  it("offers Retry while it is paused and Reconnect once it stopped", async () => {
     stubGate([
       { ...things, health: "degraded", lastError: "unavailable" },
       {
@@ -921,8 +919,8 @@ describe("connections that take no credential", () => {
       },
     ])
     await render("things")
-    expect(button(panel(), "Try again")).toBeTruthy()
-    await click(container, "Calendar Stopped")
+    expect(button(panel(), "Retry")).toBeTruthy()
+    await click(container, "Apple Calendar Stopped")
     expect(button(panel(), "Reconnect")).toBeTruthy()
   })
 })

@@ -5,6 +5,8 @@ import * as React from "react"
 /** Marks what takes the keyboard next in a card where the nearest control would be the wrong one. */
 export const NEXT_FOCUS = "data-next-focus"
 
+const QUESTION = '[role="dialog"], [role="alertdialog"]'
+
 const isOff = (element: Element) => element.matches(":disabled")
 
 /** What Tab stops at inside an element, in order. */
@@ -52,6 +54,9 @@ function focusRow(row: HTMLElement): void {
  * come twice, and would undo or remove the next one too. A control outside any row takes it itself. A
  * control that was only off for a moment gets it back. Where a part of the card moves the focus
  * itself, that stands.
+ *
+ * A card that was just opened has the keyboard on its frame. A question asked from there gives it
+ * back to the first button beside the content, so it is put on the frame again.
  */
 export function useKeptFocus(
   content: React.RefObject<HTMLElement | null>,
@@ -68,6 +73,8 @@ export function useKeptFocus(
     let holder: HTMLElement | null = null
     /** The stops before it, the nearest first. */
     let earlier: HTMLElement[] = []
+    /** The frame that a question took it from. */
+    let lender: HTMLElement | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
     const nowhere = () =>
       document.activeElement === null ||
@@ -84,8 +91,7 @@ export function useKeptFocus(
     const onBlur = ({ relatedTarget }: FocusEvent) => {
       if (relatedTarget instanceof Element) {
         // A question asked over the card gives the focus back to it.
-        if (relatedTarget.closest('[role="dialog"], [role="alertdialog"]'))
-          return
+        if (relatedTarget.closest(QUESTION)) return
         if (!root.contains(relatedTarget)) held = null
         return
       }
@@ -93,6 +99,24 @@ export function useKeptFocus(
       setTimeout(() => {
         if (held?.isConnected === true && !isOff(held) && nowhere()) held = null
       })
+    }
+    const onLent = ({ target, relatedTarget }: FocusEvent) => {
+      if (
+        target instanceof HTMLElement &&
+        target !== root &&
+        target.contains(root) &&
+        relatedTarget instanceof Element &&
+        !relatedTarget.contains(root) &&
+        relatedTarget.closest(QUESTION) !== null
+      )
+        lender = target
+    }
+    const onBack = ({ target }: FocusEvent) => {
+      if (lender === null || !(target instanceof Element)) return
+      if (card.current?.contains(target) !== true) return
+      const frame = lender
+      lender = null
+      if (!root.contains(target)) frame.focus({ preventScroll: true })
     }
     const look = () => {
       if (held === null) return
@@ -148,11 +172,15 @@ export function useKeptFocus(
     observer.observe(document.body, { childList: true })
     root.addEventListener("focusin", onFocus)
     root.addEventListener("focusout", onBlur)
+    document.addEventListener("focusout", onLent)
+    document.addEventListener("focusin", onBack)
     return () => {
       clearTimeout(timer)
       observer.disconnect()
       root.removeEventListener("focusin", onFocus)
       root.removeEventListener("focusout", onBlur)
+      document.removeEventListener("focusout", onLent)
+      document.removeEventListener("focusin", onBack)
     }
   }, [content, card])
 }

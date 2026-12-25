@@ -111,7 +111,7 @@ export function AccessGroupForm({
             ? "Add a topic"
             : fills === "who"
               ? "Add someone"
-              : "Add to the graph"}
+              : "What do you want to add?"}
       </h2>
       {editing === undefined && kinds.length > 1 ? (
         <div role="group" aria-label="Kind" className="flex flex-wrap gap-1.5">
@@ -197,7 +197,7 @@ export function AccessGroupForm({
           </Field>
           <Field data-invalid={problem?.field === "areas" || undefined}>
             <span id={`${id}-areas`} className="text-sm font-medium">
-              Look in
+              Look for it in
             </span>
             <div
               role="group"

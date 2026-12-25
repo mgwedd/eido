@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import type {
   AccessHide,
+  GateAccessLine,
   GateAccessRules,
   GateAssistantAskAnswer,
 } from "@eido/schemas"
@@ -88,6 +89,107 @@ describe("what an answer drew on", () => {
     expect(await ask(mail({ senderKinds: [] }))).toBe("ok")
     expect(await ask(mail({ senderKinds: ["bulk"] }))).toBe("withheld")
     expect(await ask(mail())).toBe("withheld")
+  })
+
+  const shut = (thing: string) => ({
+    party: "claude",
+    thing,
+    see: 0,
+    hide: [],
+  })
+  const todo: Partial<Used> = { area: "todos", id: "t1", addresses: [] }
+  const event: Partial<Used> = {
+    area: "calendar",
+    id: "e1",
+    addresses: [],
+    senderKinds: [],
+  }
+  const atHome = { ...event, keptIn: ["home"] }
+  it.each<[string, Partial<Used>, GateAccessLine[], "ok" | "withheld"]>([
+    [
+      "an event in a closed calendar",
+      atHome,
+      [shut("item:calendar:home")],
+      "withheld",
+    ],
+    ["an event in another one", atHome, [shut("item:calendar:work")], "ok"],
+    [
+      "an event whose calendar core does not know",
+      event,
+      [shut("item:calendar:work")],
+      "withheld",
+    ],
+    // Core cannot say which project or area a to-do is in, so it may be the closed one.
+    [
+      "a to-do beside any closed project",
+      todo,
+      [shut("item:todos:p1")],
+      "withheld",
+    ],
+    [
+      "a to-do in a closed area that has a line of its own",
+      todo,
+      [
+        shut("item:todos:a1"),
+        { party: "claude", thing: "item:todos:t1", see: 100, hide: [] },
+      ],
+      "withheld",
+    ],
+    [
+      "a to-do where only an email is closed",
+      todo,
+      [shut("item:email:p1")],
+      "ok",
+    ],
+    [
+      "a to-do where a project's line is about changes alone",
+      todo,
+      [{ party: "claude", thing: "item:todos:p1", act: 0 }],
+      "ok",
+    ],
+    ["a to-do where nothing is", todo, [], "ok"],
+    ["a mail where another one is closed", {}, [shut("item:email:m2")], "ok"],
+  ])(
+    "invariant: goes by what an item is kept in: %s",
+    async (_, source, lines, outcome) => {
+      const context = asking(
+        answering(answered("It is on Friday.", mail(source))).work,
+        {
+          lines: [
+            ...(["email", "calendar", "todos"] as const).map((area) => ({
+              party: "claude",
+              thing: `area:${area}`,
+              see: 100,
+              hide: [],
+            })),
+            ...lines,
+          ],
+        }
+      )
+      expect(await askLocal({ question: "q" }, context)).toMatchObject({
+        outcome,
+      })
+    }
+  )
+
+  it("hides what a calendar's own line hides", async () => {
+    const context = asking(
+      answering(answered("The plot costs $420.", mail(atHome))).work,
+      {
+        lines: [
+          { party: "claude", thing: "area:calendar", see: 100, hide: [] },
+          {
+            party: "claude",
+            thing: "item:calendar:home",
+            see: 100,
+            hide: ["amounts"],
+          },
+        ],
+      }
+    )
+    expect(await askLocal({ question: "q" }, context)).toMatchObject({
+      value: { answer: "The plot costs [hidden]." },
+    })
   })
 
   it("hides the names on it where the owner hides people, however they are written", async () => {
