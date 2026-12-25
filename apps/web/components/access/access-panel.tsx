@@ -1,0 +1,651 @@
+"use client"
+
+import * as React from "react"
+
+import { Plus } from "lucide-react"
+
+import {
+  ACCESS_AREAS,
+  actInWords,
+  actTip,
+  areasInWords,
+  areaThing,
+  AREA_WORDS,
+  groupAreas,
+  mostAct,
+  possibleAreas,
+  seeInWords,
+  SENDER_KINDS,
+  type AccessArea,
+  type AccessParty,
+  type GateAccessGroup,
+  type GateAccessRules,
+} from "@eido/schemas"
+import { Button } from "@eido/ui/components/button"
+import { Toggle } from "@eido/ui/components/toggle"
+import { dropsWords, shortList } from "@/components/access/access-bar"
+import { AccessBench, type TryAccess } from "@/components/access/access-bench"
+import {
+  AccessControls,
+  CHIP,
+  type EditRules,
+} from "@/components/access/access-controls"
+import type { AccessSelection } from "@/components/access/access-graph"
+import { AccessSentence } from "@/components/access/access-sentence"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { InfoTip } from "@/components/info-tip"
+import { guessWords, ruleName } from "@/lib/access/changes"
+import {
+  groupOf,
+  levelAt,
+  lineOf,
+  nameOf,
+  onlyCloses,
+  partsOf,
+  placeOf,
+  removeLine,
+  stillGives,
+  toggleArea,
+  type Still,
+  type AccessPair,
+} from "@/lib/access/draft"
+import { kindChoice, type Filled, type RulePick } from "@/lib/access/sentence"
+
+type RuleProps = {
+  saved: GateAccessRules
+  draft: GateAccessRules
+  selection: AccessSelection
+  party: AccessParty
+  parties: readonly AccessParty[]
+  onEdit: EditRules
+  onRelease: () => void
+  onSelect: (selection: AccessSelection) => void
+  onFill: (filled: Filled) => void
+  /** Adds a topic or a sender for a blank of the sentence, under the name typed there. */
+  onAdd: (blank: "topic" | "who", name: string) => void
+  onTry: TryAccess
+}
+
+/** What to know about this kind of rule, for the buttons beside its sentence. */
+function tipsFor(
+  rules: GateAccessRules,
+  { thing, party }: AccessPair,
+  area: AccessArea
+): { label: string; text: string }[] {
+  const { topic, who } = partsOf(rules, thing) ?? {}
+  const { act } = levelAt(rules, placeOf(rules, thing, area), party)
+  const limits = act === 2 ? actTip(party, area) : undefined
+  const kind = "About this kind of sender"
+  const tips = onlyCloses(rules, thing)
+    ? [
+        {
+          label: kind,
+          text: "Anyone can be this, so it only takes away. It never gets more than the area gives.",
+        },
+      ]
+    : topic !== undefined
+      ? [
+          {
+            label: "About topics",
+            text: "A topic is a guess. When Eido isn’t sure it keeps the item back, and a topic never lets a change skip asking you.",
+          },
+        ]
+      : who?.kind === "sender"
+        ? [
+            {
+              label: kind,
+              text: "Eido goes by the mail you sent yourself, never by what a sender says.",
+            },
+          ]
+        : []
+  return limits === undefined
+    ? tips
+    : [...tips, { label: "About what goes without asking", text: limits }]
+}
+
+/** The rule in words, with what a wrong guess would do when it is about a topic. */
+function Sentence({
+  draft,
+  selection,
+  parties,
+  advice,
+  onFill,
+  onAdd,
+}: Pick<RuleProps, "draft" | "selection" | "parties" | "onFill" | "onAdd"> & {
+  /** What eido recommends about the rule just drawn. */
+  advice: string | null
+}) {
+  const { area } = placeOf(draft, selection.thing, selection.area)
+  const guess = guessWords(draft, selection, area)
+  return (
+    <>
+      <div className="flex items-start justify-between gap-1">
+        <AccessSentence
+          rules={draft}
+          at={{ ...selection, area }}
+          parties={parties}
+          onFill={onFill}
+          onAdd={onAdd}
+        />
+        <span className="flex shrink-0 gap-6">
+          {tipsFor(draft, selection, area).map(({ label, text }) => (
+            <InfoTip key={label} label={label}>
+              {text}
+            </InfoTip>
+          ))}
+        </span>
+      </div>
+      {guess === undefined ? null : <p className="text-sm">{guess}</p>}
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {advice}
+      </p>
+    </>
+  )
+}
+
+/** "Stop all email for Claude": what the button takes away, by name. */
+function stopWords(
+  rules: GateAccessRules,
+  thing: string,
+  party: AccessParty
+): string {
+  const { area, item, topic, who } = partsOf(rules, thing) ?? {}
+  const whole =
+    area !== undefined &&
+    item === undefined &&
+    topic === undefined &&
+    who === undefined
+  const name = whole ? AREA_WORDS[area].toLowerCase() : nameOf(rules, thing)
+  if (!party.reads) return `Stop ${name} changes by ${party.name}`
+  return whole
+    ? `Stop all ${name} for ${party.name}`
+    : `Stop ${name} for ${party.name}`
+}
+
+/** "every word about Garden in email". */
+function stillWords(rules: GateAccessRules, { pair, areas }: Still): string {
+  const { topic, who, item } = partsOf(rules, pair.thing) ?? {}
+  const [area = "email"] = areas
+  const { see, act } = levelAt(
+    rules,
+    placeOf(rules, pair.thing, area),
+    pair.party
+  )
+  const reads = see > 0
+  return [
+    reads ? `gets ${seeInWords(see, area)}` : actInWords(pair.party, area, act),
+    item === undefined ? "" : " of one item",
+    topic === undefined ? "" : ` about ${topic.name}`,
+    who === undefined ? "" : ` from ${who.name}`,
+    ` in ${areasInWords(areas)}`,
+  ].join("")
+}
+
+/** The rule on screen and what can be done with it as a whole. */
+export function RuleHead({
+  advice,
+  waiting,
+  carried,
+  busy,
+  onNew,
+  onStop,
+  onPutBack,
+  compact,
+  ...props
+}: RuleProps & {
+  advice: string | null
+  /** In a card: the rule, what goes on beside it and the way back. The rest is at full size. */
+  compact: boolean
+  /**
+   * How many waiting changes the button lets go of; "some" when only the gate could tell which of
+   * those that wait. Undefined when nothing says.
+   */
+  waiting: number | "some" | undefined
+  /** To-do changes still run from an earlier setting, whatever the rules say. */
+  carried: boolean
+  busy: boolean
+  /** Starts another rule beside this one. */
+  onNew: () => void
+  /** Closes what these are about, at once where it is in force. */
+  onStop: (pairs: readonly AccessPair[]) => Promise<void>
+  /** Puts what was closed since the last signature in the draft. Absent when nothing here was. */
+  onPutBack?: () => void
+}) {
+  const { saved, draft, selection, party, onEdit } = props
+  const { thing } = selection
+  const { area } = placeOf(draft, thing, selection.area)
+  const level = levelAt(draft, placeOf(draft, thing, area), party.id)
+  const gets = (party.reads && level.see > 0) || level.act > 0
+  // Worked out only when it is asked: with hundreds of rules it takes a moment.
+  const still =
+    (party.reads ? level.see : level.act) > 0
+      ? []
+      : stillGives(draft, selection)
+  const whole = thing === areaThing(area)
+  const closes =
+    !compact &&
+    (gets || (whole && (still.length > 0 || (carried && area === "todos"))))
+  const drawn = lineOf(draft, selection) !== undefined
+  return (
+    <>
+      <h2 className="sr-only">{ruleName(draft, selection)}</h2>
+      <Sentence {...props} advice={advice} />
+      {still.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 text-sm">
+          <p>
+            {party.name} still{" "}
+            {shortList(still.map((one) => stillWords(draft, one)))}.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-h-11"
+            disabled={busy}
+            onClick={() => void onStop(still.map(({ pair }) => pair))}
+          >
+            {still.length === 1 ? "Close that too" : "Close those too"}
+          </Button>
+        </div>
+      ) : null}
+      {closes && waiting !== undefined && waiting !== 0 ? (
+        <p className="text-sm">
+          {waiting === "some"
+            ? "Changes it covers will be dropped from the Queue."
+            : dropsWords(waiting)}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {closes ? (
+          <ConfirmButton
+            strength="tap"
+            action={stopWords(draft, thing, party)}
+            variant="outline"
+            className="h-auto min-h-11 whitespace-normal"
+            busy={busy}
+            onConfirm={() => onStop([{ thing, party: party.id }])}
+          />
+        ) : null}
+        {onPutBack === undefined ? null : (
+          <Button variant="outline" className="min-h-11" onClick={onPutBack}>
+            Put back
+          </Button>
+        )}
+        {compact ? null : (
+          <Button variant="outline" className="min-h-11" onClick={onNew}>
+            <Plus aria-hidden />
+            New rule
+          </Button>
+        )}
+        {drawn && !compact ? (
+          <Button
+            variant="ghost"
+            className="min-h-11"
+            onClick={() => onEdit(removeLine(draft, selection))}
+          >
+            {lineOf(saved, selection) === undefined
+              ? "Cancel rule"
+              : "Remove rule"}
+          </Button>
+        ) : null}
+      </div>
+    </>
+  )
+}
+
+/** What the party gets of an example, and the dials: the same rule, two more ways. */
+function RuleDetails({
+  saved,
+  draft,
+  selection,
+  party,
+  onEdit,
+  onRelease,
+  onSelect,
+  onTry,
+}: RuleProps) {
+  const { area } = placeOf(draft, selection.thing, selection.area)
+  return (
+    <>
+      {party.reads ? (
+        <AccessBench
+          key={`${selection.thing} ${area}`}
+          rules={draft}
+          thing={selection.thing}
+          area={area}
+          party={party}
+          onTry={onTry}
+          onArea={(next) => onSelect({ ...selection, area: next })}
+        />
+      ) : null}
+      <AccessControls
+        saved={saved}
+        draft={draft}
+        selection={{ ...selection, area }}
+        party={party}
+        onEdit={onEdit}
+        onRelease={onRelease}
+      />
+    </>
+  )
+}
+
+/** Below the rule: its test and dials, and the topic or sender it is about. */
+export function RuleRest({
+  onChangeGroup,
+  onRemoveGroup,
+  ...props
+}: RuleProps & {
+  onChangeGroup: (group: GateAccessGroup) => void
+  onRemoveGroup: (group: GateAccessGroup) => void
+}) {
+  const { draft, selection, onEdit } = props
+  const id = React.useId()
+  const group = groupOf(draft, selection.thing)
+  const counts = group === undefined ? [] : groupAreas(group)
+  const possible = group === undefined ? [] : possibleAreas(group)
+  return (
+    <>
+      <RuleDetails {...props} />
+      {group === undefined ||
+      // Someone who counts everywhere they can is narrowed in the sentence.
+      (group.kind !== "topic" && counts.length === possible.length) ? null : (
+        <div className="flex flex-col gap-2">
+          <span id={`${id}-areas`} className="text-sm">
+            {group.kind === "topic" ? "Looked for in" : "Counts in"}
+          </span>
+          <div
+            role="group"
+            aria-labelledby={`${id}-areas`}
+            className="flex flex-wrap gap-1.5"
+          >
+            {possible.map((area) => {
+              const on = counts.includes(area)
+              return (
+                <Toggle
+                  key={area}
+                  variant="outline"
+                  pressed={on}
+                  // It has to be looked for somewhere.
+                  disabled={on && counts.length === 1}
+                  onPressedChange={() => onEdit(toggleArea(draft, group, area))}
+                  className={CHIP}
+                >
+                  {AREA_WORDS[area]}
+                </Toggle>
+              )
+            })}
+          </div>
+        </div>
+      )}
+      {group === undefined ? null : (
+        <div className="flex flex-wrap gap-2">
+          {group.kind === "sender" ? null : (
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              onClick={() => onChangeGroup(group)}
+            >
+              Change {group.name}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            className="min-h-11"
+            onClick={() => onRemoveGroup(group)}
+          >
+            {group.kind === "sender"
+              ? "Remove from the graph"
+              : `Remove ${group.name}`}
+          </Button>
+        </div>
+      )}
+    </>
+  )
+}
+
+const TITLES = [
+  "Who is it for?",
+  "Where?",
+  "From whom, and about what?",
+] as const
+const STEPS = TITLES.length + 1
+/** How many people and companies the guide lists; the sentence has a search for the rest. */
+const FEW = 12
+
+type Option = { id: string; name: string }
+
+/** One of a few, as chips. */
+function Options({
+  label,
+  options,
+  value,
+  onPick,
+}: {
+  label: string
+  options: readonly Option[]
+  value: string | undefined
+  onPick: (id: string) => void
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex max-h-80 flex-wrap gap-2 overflow-y-auto"
+    >
+      {options.map((option) => (
+        <Toggle
+          key={option.id}
+          variant="outline"
+          pressed={option.id === value}
+          onPressedChange={() => onPick(option.id)}
+          className={CHIP}
+        >
+          {option.name}
+        </Toggle>
+      ))}
+    </div>
+  )
+}
+
+const ANYONE = "anyone"
+const ANY_TOPIC = "any topic"
+/** The step that asks from whom and about what: a new rule for the party and area on screen. */
+export const NEW_RULE = 3
+/** What the guide has been told so far. */
+export type GuidePick = RulePick & { area: AccessArea }
+
+/**
+ * The same choices one at a time: who it is for, where, from which kind of sender and about which
+ * topic, then how much. It leads with kinds and topics: one general rule does what many for names
+ * would.
+ */
+export function AccessGuide({
+  from = 1,
+  resume,
+  advice,
+  onAddTo,
+  onPlace,
+  onDone,
+  ...props
+}: RuleProps & {
+  /** The first step, which Cancel leaves from. */
+  from?: number
+  /** What was picked before something was added for it. */
+  resume?: GuidePick
+  advice: string | null
+  /** Adds a topic or a sender, and comes back to this step with it picked. */
+  onAddTo: (blank: "topic" | "who", pick: GuidePick) => void
+  /**
+   * Shows the rule at these blanks and says whether the guide made it. `again`: the one on screen
+   * is the guide's own, so it moves there.
+   */
+  onPlace: (pick: RulePick, again: boolean) => boolean
+  /** `review`: the owner got to the end, so the changes are what to look at next. */
+  onDone: (review: boolean) => void
+}) {
+  const { draft, selection, parties } = props
+  const [step, setStep] = React.useState(resume === undefined ? from : NEW_RULE)
+  const [pick, setPick] = React.useState<GuidePick>(
+    resume ?? { party: selection.party, area: selection.area }
+  )
+  /** Whether the rule on the last step is one the guide made. */
+  const [made, setMade] = React.useState(false)
+  const heading = React.useRef<HTMLHeadingElement>(null)
+  React.useEffect(() => heading.current?.focus(), [step])
+  const party = parties.find((one) => one.id === pick.party) ?? props.party
+  const title =
+    TITLES[step - 1] ??
+    (party.reads
+      ? `How much should ${party.name} get, and do?`
+      : `What may ${party.name} do?`)
+  const topics = draft.groups.filter((group) => group.kind === "topic")
+  // Where a party neither gets nor does anything, there would be nothing to set.
+  const areas = ACCESS_AREAS.filter(
+    (area) => party.reads || mostAct(party.id, area) > 0
+  )
+  const senders = SENDER_KINDS.filter(({ id }) =>
+    possibleAreas({ kind: "sender", match: [id] }).includes(pick.area)
+  )
+  const people = draft.groups.filter(
+    (group) =>
+      (group.kind === "person" || group.kind === "company") &&
+      possibleAreas(group).includes(pick.area)
+  )
+
+  function next() {
+    if (step === STEPS) return onDone(true)
+    if (step === STEPS - 1) setMade(onPlace(pick, made))
+    setStep(step + 1)
+  }
+
+  return (
+    <>
+      <div className="flex items-baseline justify-between gap-3">
+        <h2
+          ref={heading}
+          tabIndex={-1}
+          className="text-lg leading-tight font-semibold outline-none"
+        >
+          {title}
+        </h2>
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {step} of {STEPS}
+        </span>
+      </div>
+      {step === 1 ? (
+        <Options
+          label={title}
+          options={parties}
+          value={pick.party}
+          onPick={(id) => {
+            const [first] = ACCESS_AREAS.filter(
+              (area) =>
+                parties.find((one) => one.id === id)?.reads === true ||
+                mostAct(id, area) > 0
+            )
+            setPick({
+              party: id,
+              area:
+                mostAct(id, pick.area) === 0 && id === "eido"
+                  ? (first ?? pick.area)
+                  : pick.area,
+            })
+          }}
+        />
+      ) : step === 2 ? (
+        <Options
+          label={title}
+          options={areas.map((area) => ({
+            id: area,
+            name: AREA_WORDS[area],
+          }))}
+          value={pick.area}
+          onPick={(id) => {
+            const area = ACCESS_AREAS.find((one) => one === id)
+            // A kind of sender may not be known there.
+            if (area !== undefined)
+              setPick({
+                party: pick.party,
+                area,
+                ...(pick.topic === undefined ? {} : { topic: pick.topic }),
+              })
+          }}
+        />
+      ) : step === 3 ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {party.name}, {AREA_WORDS[pick.area]}
+          </p>
+          <Options
+            label="From whom"
+            options={[
+              { id: ANYONE, name: "Anyone" },
+              ...senders.map(({ id, name }) => ({
+                id: kindChoice(id),
+                name,
+              })),
+              ...people.slice(0, FEW),
+            ]}
+            value={pick.who ?? ANYONE}
+            onPick={(id) =>
+              setPick({ ...pick, who: id === ANYONE ? undefined : id })
+            }
+          />
+          <Options
+            label="About what"
+            options={[
+              { id: ANY_TOPIC, name: "Any topic" },
+              ...topics.map((topic) => ({
+                id: topic.id,
+                name: topic.areas.includes(pick.area)
+                  ? topic.name
+                  : `${topic.name} (adds ${AREA_WORDS[pick.area]})`,
+              })),
+            ]}
+            value={pick.topic ?? ANY_TOPIC}
+            onPick={(id) =>
+              setPick({ ...pick, topic: id === ANY_TOPIC ? undefined : id })
+            }
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              onClick={() => onAddTo("topic", pick)}
+            >
+              Add a topic
+            </Button>
+            {possibleAreas({ kind: "person", match: [] }).includes(
+              pick.area
+            ) ? (
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                onClick={() => onAddTo("who", pick)}
+              >
+                Add someone
+              </Button>
+            ) : null}
+          </div>
+        </>
+      ) : (
+        <>
+          <Sentence {...props} advice={advice} />
+          <RuleDetails {...props} />
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          className="min-h-11"
+          onClick={() => (step === from ? onDone(false) : setStep(step - 1))}
+        >
+          {step === from ? "Cancel" : "Back"}
+        </Button>
+        <Button className="min-h-11" onClick={next}>
+          {step === STEPS ? "Done" : "Next"}
+        </Button>
+      </div>
+    </>
+  )
+}

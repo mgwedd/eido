@@ -7,6 +7,8 @@ import {
   MAX_ALLOWED_CONVERSATIONS,
   MessagesPickerView,
 } from "../components/messages-picker-view"
+import { OpenThingProvider } from "../components/things/context"
+import { connectionsChanged } from "@/lib/connections"
 import {
   clearMessagesDraft,
   readMessagesDraft,
@@ -38,9 +40,11 @@ const listing =
 
 let container: HTMLElement
 let root: Root
+const open = vi.fn()
 
 beforeEach(() => {
   // The page reads "today" from the clock; fix it so the last-activity column is stable.
+  open.mockReset()
   vi.useFakeTimers({ toFake: ["Date"], now })
   container = document.createElement("div")
   document.body.appendChild(container)
@@ -57,9 +61,13 @@ afterEach(() => {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-async function render() {
+async function render(saved = false) {
   await act(async () => {
-    root.render(<MessagesPickerView />)
+    root.render(
+      <OpenThingProvider value={open}>
+        <MessagesPickerView saved={saved} />
+      </OpenThingProvider>
+    )
     await settle()
   })
   await vi.waitFor(async () => {
@@ -91,11 +99,6 @@ const locked = (target: HTMLElement) =>
 const button = (name: RegExp) =>
   [...container.querySelectorAll("button")].find((b) =>
     name.test(b.textContent ?? "")
-  )
-
-const reviewLink = () =>
-  [...container.querySelectorAll("a")].find(
-    (a) => a.textContent === "Review change"
   )
 
 const changes = () =>
@@ -157,7 +160,6 @@ describe("the list", () => {
       )
     ).toEqual(["true", "false", "true", "false", "false", "false"])
     expect(button(/Review change/)?.disabled).toBe(true)
-    expect(reviewLink()).toBeUndefined()
     expect(changes()).toBe("No changes")
   })
 })
@@ -169,9 +171,8 @@ describe("toggling rows", () => {
     await click(checkbox("Allow +1 555 0105"))
     expect(rowText("Allow +1 555 0105")).toContain("Adding")
     expect(changes()).toBe("1 to add · 0 to remove")
-    expect(reviewLink()?.getAttribute("href")).toBe(
-      "/admin/connectors/messages/review"
-    )
+    await click(button(/Review change/) as HTMLElement)
+    expect(open).toHaveBeenCalledWith("messages-review", {}, { full: true })
   })
 
   test("an unticked signed row reads Removing", async () => {
@@ -197,20 +198,16 @@ describe("toggling rows", () => {
     await click(checkbox("Allow sample@example.invalid"))
     await click(checkbox("Allow +1 555 0105"))
     await click(checkbox("Allow friend@example.invalid"))
-    await act(() => {
-      reviewLink()?.addEventListener("click", (event) => event.preventDefault())
-      reviewLink()?.click()
-      return Promise.resolve()
-    })
+    await click(button(/Review change/) as HTMLElement)
     expect(readMessagesDraft()).toEqual({
       conversations: ["chat-0001", "chat-0004", "chat-0006"],
     })
+    expect(locked(checkbox("Allow +1 555 0105"))).toBe(true)
   })
 
   test("a toggle after a saved line clears it", async () => {
-    vi.stubGlobal("location", { ...window.location, search: "?saved=1" })
     gate(listing())
-    await render()
+    await render(true)
     expect(
       container.querySelector('[data-region="messages-saved"]')?.textContent
     ).toBe("Allowed conversations updated.")
@@ -226,16 +223,30 @@ describe("a change waiting for a signature", () => {
     await render()
     expect(
       container.querySelector('[data-slot="alert-title"]')?.textContent
-    ).toBe("A change is waiting for your passkey")
+    ).toBe("Waiting for your passkey")
     expect(locked(checkbox("Allow +1 555 0105"))).toBe(true)
     expect(rowText("Allow +1 555 0102, +1 555 0103, +1 555 0104")).toContain(
       "Adding"
     )
     expect(rowText("Allow friend@example.invalid")).toContain("Removing")
     expect(changes()).toBeUndefined()
-    expect(reviewLink()?.getAttribute("href")).toBe(
-      "/admin/connectors/messages/review"
-    )
+    await click(button(/Review change/) as HTMLElement)
+    expect(open).toHaveBeenCalledWith("messages-review", {}, { full: true })
+  })
+
+  test("a review that ends elsewhere unlocks the rows and reads the list again", async () => {
+    saveMessagesDraft(pendingDraft)
+    const urls = gate(listing())
+    await render()
+    clearMessagesDraft()
+    await act(async () => {
+      connectionsChanged()
+      await settle()
+    })
+    await act(settle)
+    expect(urls).toEqual([LIST, LIST])
+    expect(locked(checkbox("Allow +1 555 0105"))).toBe(false)
+    expect(container.querySelector('[data-slot="alert"]')).toBeNull()
   })
 
   test("a kept list that equals the signed one is not a change and is forgotten", async () => {
@@ -256,15 +267,18 @@ describe("a change waiting for a signature", () => {
 })
 
 describe("the saved line", () => {
-  test("shows once after signing and leaves the address clean", async () => {
-    const replace = vi.spyOn(window.history, "replaceState")
-    vi.stubGlobal("location", { ...window.location, search: "?saved=1" })
+  test("shows after signing, and not again once the list is read again", async () => {
     gate(listing())
-    await render()
-    expect(
+    await render(true)
+    const saved = () =>
       container.querySelector('[data-region="messages-saved"]')?.textContent
-    ).toBe("Allowed conversations updated.")
-    expect(replace).toHaveBeenCalledWith(null, "", "/admin/connectors/messages")
+    expect(saved()).toBe("Allowed conversations updated.")
+    await act(async () => {
+      connectionsChanged()
+      await settle()
+    })
+    await act(settle)
+    expect(saved()).toBeUndefined()
   })
 
   test("is absent on an ordinary visit", async () => {
@@ -275,7 +289,7 @@ describe("the saved line", () => {
 })
 
 describe("when the reader cannot be read", () => {
-  test("Retry asks again and shows the list once it answers", async () => {
+  test("Try again asks again and shows the list once it answers", async () => {
     let up = false
     const urls = gate(() =>
       up
@@ -284,10 +298,10 @@ describe("when the reader cannot be read", () => {
     )
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Can't reach the Messages reader on the Mac."
+      "The Messages reader on the Mac is not answering."
     )
     up = true
-    await click(button(/Retry/) as HTMLElement)
+    await click(button(/Try again/) as HTMLElement)
     await vi.waitFor(async () => {
       await act(settle)
       expect(container.querySelector("table")).not.toBeNull()

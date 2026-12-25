@@ -7,14 +7,25 @@ enum DemoChat {
         fileprivate var proposals = 0
         /// What each question got, by its `askId`. One that comes again gets the same, and proposes nothing.
         fileprivate var answers: [String: [String]] = [:]
+        fileprivate var stopped: Set<String> = []
 
         init(now: Date) {}
     }
 
     static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
         if request.matches("GET", "/api/core/conversations") { return .ok(["conversations": []]) }
-        if request.matches("POST", "/api/core/ask/stop") { return DemoReply(status: 204, body: Data()) }
+        if request.matches("POST", "/api/core/ask/stop") {
+            // An answer of one event put a change in line, so it is told all the same.
+            if let askId = request.body["askId"]?.string, world.chat.answers[askId]?.count != 1 {
+                world.chat.stopped.insert(askId)
+            }
+            return DemoReply(status: 204, body: Data())
+        }
         return nil
+    }
+
+    static func isStopped(_ request: DemoRequest, _ world: DemoWorld) -> Bool {
+        request.body["askId"]?.string.map { world.chat.stopped.contains($0) } ?? false
     }
 
     /// What the owner asks to add to Things, or nil for any other question.

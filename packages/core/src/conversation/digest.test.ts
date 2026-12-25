@@ -133,7 +133,7 @@ describe("the idle digest job", () => {
     expect(digestRows()).toHaveLength(0)
   })
 
-  it("does not store rolling in-flight compactions", async () => {
+  it("stores nothing for a compaction that is given no place to keep it", async () => {
     await seed()
     await fixture.store.appendTurn("c1", rawTurn(3, words(60)))
     const result = await compactConversation(

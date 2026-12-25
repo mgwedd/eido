@@ -72,6 +72,12 @@
     },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
+    },
+    "confirm": {
+      "type": "string",
+      "enum": ["tap", "passkey"],
+      "maxLength": 10,
+      "description": "How the owner approves it now, as in the pending list. After an edit it may need the passkey where a tap was enough, and what the owner had approved of an altered change always takes it (ADR 0024). The gate always sends it."
     }
   },
   "required": [

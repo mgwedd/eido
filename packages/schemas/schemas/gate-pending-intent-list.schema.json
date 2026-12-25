@@ -7,6 +7,7 @@
     "intents": {
       "type": "array",
       "maxItems": 500,
+      "description": "Oldest first. Only the newest 500 when more wait.",
       "items": {
         "title": "GatePendingIntentSummary",
         "description": "One pending intent.",
@@ -48,6 +49,10 @@
             "maxLength": 2000,
             "description": "The agent's note on why it proposed the intent; display-only, not part of the payload hash. Absent when the proposal had none."
           },
+          "rationaleFrom": {
+            "description": "`gate` when a remote assistant proposed it, so the list can say who asked. Sent by the phone listener only.",
+            "const": "gate"
+          },
           "title": {
             "type": "string",
             "minLength": 1,
@@ -67,6 +72,16 @@
             "type": "boolean",
             "description": "True when the gate would accept this intent in a batch approval (POST /approvals/batch/decision); absent otherwise. The gate checks again at decision time."
           },
+          "confirm": {
+            "type": "string",
+            "enum": ["tap", "passkey"],
+            "maxLength": 10,
+            "description": "How the owner approves it: with a tap (POST /intents/:id/tap), or only with their passkey. One that the owner edited may need more than it did before, and what the owner had approved of an altered change always takes it (ADR 0024). The gate always sends it, and checks again at decision time."
+          },
+          "alone": {
+            "const": true,
+            "description": "A tap approves it only by itself and never with others (POST /intents/tap): its material tried to give eido orders, or it is the owner's answer about a field. Absent otherwise."
+          },
           "messageSha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",
@@ -74,16 +89,49 @@
             "maxLength": 64,
             "description": "Target mail message for reply and forward intents, projected from the stored payload for phishing signals."
           },
+          "event": {
+            "type": "object",
+            "description": "When a proposed new event would be, projected from the stored payload so the day can show it as proposed. Sent by the phone listener only.",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date-time",
+                "minLength": 20,
+                "maxLength": 40
+              },
+              "end": {
+                "type": "string",
+                "format": "date-time",
+                "minLength": 20,
+                "maxLength": 40
+              },
+              "allDay": { "type": "boolean" }
+            },
+            "required": ["start", "end", "allDay"],
+            "additionalProperties": false
+          },
           "thingsTodoId": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
             "description": "The Things to-do a proposal is about, projected from the stored payload so the list can say which one. Sent by the phone listener only."
+          },
+          "payloadHash": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the stored canonical payload, for POST /intents/tap. Sent by the phone listener only."
           }
         },
         "required": ["id", "kind", "tier", "state", "origin", "createdAt"],
         "additionalProperties": false
       }
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many wait in all: more than are listed when the list is cut. The gate always sends it."
     }
   },
   "required": ["intents"],

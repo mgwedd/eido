@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiAccountList",
-  "description": "Response of GET /connectors/accounts: the accounts a connected connector reports, which the Profile page can assign to an entity. A connector whose health is open (disconnected) or that is not configured lists none.",
+  "description": "Response of GET /connectors/accounts: the accounts a connected connector reports, which the accounts card can assign to an entity. A connector whose health is open (disconnected) or that is not configured lists none.",
   "type": "object",
   "properties": {
     "accounts": {

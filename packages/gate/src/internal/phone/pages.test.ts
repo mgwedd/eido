@@ -275,7 +275,7 @@ describe("what a row says", () => {
         .map((entry) => entry.description ?? gateAuditActionLabel(entry.action))
     expect(said(id)).toEqual([
       "Marked 2 messages read in Gmail",
-      "Allowed by your permission settings",
+      "Allowed by your rules",
       "Suggested a change",
     ])
     expect(said(waiting.intentId)).toEqual([

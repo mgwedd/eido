@@ -271,6 +271,7 @@ struct ApprovalContentTests {
 
     @Test("the title names what one proposal does", arguments: [
         ("email.send", #"{"body":"x","subject":"y","to":["a@example.com","b@example.com"]}"#, "Email to a@example.com, b@example.com"),
+        ("email.draft", #"{"body":"x","subject":"y","to":["a@example.com"]}"#, "Draft to a@example.com"),
         ("email.archive", #"{"messageIds":["1","2","3"]}"#, "Archive 3 messages"),
         ("email.markRead", #"{"messageIds":["1"],"read":false}"#, "Mark 1 message unread"),
         ("calendar.create", #"{"allDay":false,"end":"2027-01-07T16:00:00Z","entity":"p","start":"2027-01-07T15:00:00Z","title":"Lunch"}"#, "Create event: Lunch"),
@@ -328,6 +329,21 @@ struct ApprovalTextTests {
     ])
     func loose(text: String, shown: String) {
         #expect(Array(ApprovalText.visible(text).unicodeScalars) == Array(shown.unicodeScalars))
+    }
+
+    @Test("a box gets a text without what can't be seen, and keeps what belongs to emoji and to other scripts", arguments: [
+        ("a\u{200B}b\u{202E}c", "abc"), ("one\r\ntwo\u{2028}\tthree", "one\ntwo\n\tthree"),
+        ("\u{1F469}\u{200D}\u{1F680} \u{2764}\u{FE0F}", "\u{1F469}\u{200D}\u{1F680} \u{2764}\u{FE0F}"),
+        ("\u{645}\u{6CC}\u{200C}\u{62E}", "\u{645}\u{6CC}\u{200C}\u{62E}"), ("a\u{200C}b", "ab"),
+    ])
+    func withoutUnseen(text: String, kept: String) {
+        #expect(Array(ApprovalText.withoutUnseen(text).unicodeScalars) == Array(kept.unicodeScalars))
+    }
+
+    @Test("under a box, only the lines that hold something unseen are shown, with it written out")
+    func unseenLines() {
+        #expect(ApprovalText.unseenLines("Hi Ada,\r\n\nSee you \u{1F469}\u{200D}\u{1F680}") == nil)
+        #expect(ApprovalText.unseenLines("Hi Ada,\nto kai\u{200B}@example.org\nSam") == "to kai[U+200B]@example.org")
     }
 
     @Test("the fourth mark on one character and those after it are written out")

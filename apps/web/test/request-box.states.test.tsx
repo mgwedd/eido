@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { vi } from "vitest"
 import {
-  RequestScreen,
+  RequestOutcomeView,
   type RequestOutcome,
   type RequestState,
 } from "../components/request-box"
@@ -28,11 +28,8 @@ vi.mock("next/link", () => ({
 
 function render(state: RequestState) {
   return (
-    <RequestScreen
+    <RequestOutcomeView
       state={state}
-      text="Remind me to call the plumber"
-      onText={() => {}}
-      onSubmit={() => {}}
       onChoose={() => {}}
       onKeepAsTodo={() => {}}
     />
@@ -43,7 +40,7 @@ const done = (outcome: RequestOutcome): RequestState => ({
   outcome,
 })
 
-describeStates("Request box designed states", [
+describeStates("What a request came to, designed states", [
   {
     state: "proposing",
     render: () => render({ status: "proposing" }),
@@ -54,7 +51,7 @@ describeStates("Request box designed states", [
     state: "proposed two actions",
     render: () => render(done({ status: "answered", response: proposedTwo })),
     role: "status",
-    message: "1 done · 1 sent to the Queue",
+    message: "1 done · 1 sent for your approval",
   },
   {
     state: "the local model is down, as Ask says it",
@@ -74,14 +71,14 @@ describeStates("Request box designed states", [
     state: "proposed one action",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
-    message: "1 sent to the Queue",
+    message: "1 sent for your approval",
   },
   {
     state: "proposed one action, its row",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
     selector: "li",
-    message: "Email · SendSent to the Queue for your approvalActivity",
+    message: "Email · SendSent for your approvalDetails",
   },
   {
     state: "needs a mail connector",
@@ -127,7 +124,7 @@ describeStates("Request box designed states", [
     role: "status",
     selector: "li",
     message:
-      "Email · SendEido couldn't tell which mail connector to use for this email.Activity",
+      "Email · SendEido couldn't tell which mail connector to use for this email.Details",
   },
   {
     state: "empty",
@@ -159,7 +156,7 @@ describeStates("Request box designed states", [
     render: () => render(done({ status: "unconfirmed" })),
     role: "alert",
     message:
-      "This may have gone through. Look at Activity before you ask again.",
+      "This may have gone through. Look at What eido did before you ask again.",
   },
   {
     state: "gate unreachable",

@@ -1,0 +1,788 @@
+{
+  "now": "2026-12-20T09:00:00.000Z",
+  "record": {
+    "version": 1,
+    "installationId": "e71ab63c-014f-4f02-a69b-8e8e62e8f928",
+    "epoch": "e9da4352-264e-4a8a-8592-2a8b42e51d25",
+    "generation": 8,
+    "snapshotHash": "220341b522471fdbf18088494f664be609f5fab95ca9ac1c536fb3b9280cdafe",
+    "roster": [
+      {
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFXa3CAyQS02vIfxRvCU8GOpfm_84ie-aYqvpHQQ1qfM0ji-jTcKbLinfMtM3w5H0wboTPmPwZwWzMqaHXR1vUQ",
+        "revoked": false
+      }
+    ],
+    "provenance": [
+      {
+        "approvalId": "29c5d597-9e3b-4e79-81b1-25f21cf07fa9",
+        "purpose": "manifest.pin",
+        "target": "things",
+        "payloadHash": "8ae732b2e928da266c1a94427db973418ed9cb70e87a5c873f07a78c81bde954",
+        "nonce": "EfG_5V2gXLlkHUD2vRMt-IgHxm7A3udp4GCeO9YpLXo",
+        "approvalRefHash": "179c071d8f81da0046884e22039339f3377f12bab1343477f4d68a6c284b808f",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
+        "signCount": 0,
+        "auditSeq": 2,
+        "assertion": {
+          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibnJWQlpqYjZ6TFFHaUYwQzNXREF6M05DaW83Yl9uRTdGNmpvaGo4NDBvayIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIGnJqtZjE5h67vv2wk1GyhGSQhUDu0NN4i5nNAfsktD1AiEAwLk2DMGMnniGJD5EoSTxh11LfitAKh3mkq_rWJV6E1A"
+        },
+        "auditRowHash": "8c8e08658f7592834b75192c0a167f98fdf7ced970b34bfbe7aea308a80ef9df"
+      },
+      {
+        "approvalId": "c7ef40cd-e13a-4d64-a097-2acfd3100e31",
+        "purpose": "manifest.pin",
+        "target": "apple-eventkit",
+        "payloadHash": "8b072b97ebbfc76ed9b05b83c16cfff033e465225807543931c2a858fb9805e8",
+        "nonce": "WSAPnKhVfsgIjC4yzZMl8aREd6rOoGvEBIUQj0MjcB8",
+        "approvalRefHash": "23f6a70c3906cdff645b31699613dfd7478a847e5954cfd33e859eecf0b43a70",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
+        "signCount": 0,
+        "auditSeq": 3,
+        "assertion": {
+          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiOWZCRVdSZ0h3aHQ5SzUtNHVoOXhkd0VETDdaTlRUVGE0cERJWmxxYjVFdyIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCID7z3Q66qcT1b8mzfKee9XtmwT_jq7EknJ5BcTGrD3BcAiEAwhhrvfmTp5_JBG_cDDvbtxVb3xCvkwDFy7PSAD1ArKQ"
+        },
+        "auditRowHash": "2c2fd777d67e5cebea925c18c2b8ff52abe9ad9e4793c3f5525458acb6714ff8"
+      },
+      {
+        "approvalId": "f44096fa-c198-4d8c-baef-b368aa526166",
+        "purpose": "manifest.pin",
+        "target": "gmail",
+        "payloadHash": "38a81b8471bb8be40b4bfa6d8eea6f14068931d72ad09a3f8b127dd913920463",
+        "nonce": "h1uCwc9Pz9PQFgGcul6uHGSs2iF2eId6OwwQ0Tm8FY0",
+        "approvalRefHash": "b53a77f005864cb1474e1fd7f958833e114389703c05a8c5c7429ce748a1ac9b",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
+        "signCount": 0,
+        "auditSeq": 4,
+        "assertion": {
+          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiR01ULWFPLVJPT2hVSTZmcW1yNkRFLTd0LWh0ckJoQXYwY1c5X0NtOXg0QSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCJbk2PMQ6agxby4nnzh6d2ZbjxrWSddtqZiF2bYNJiiQIgetNDVEj6xkwTOJ2uKxB2gXm4d_4bXYHgA_E2ubQw2-g"
+        },
+        "auditRowHash": "2debb2637a1be685531ddae6933e94bf8889af33774fee6ce1a39ee8da0bb98e"
+      },
+      {
+        "approvalId": "a8d5a3ed-0de6-470f-a1f2-a3d63a2bf609",
+        "purpose": "policy.set",
+        "target": "permissions",
+        "payloadHash": "e1015761fefa398491f43eadd2c784a64f4c808a3a75cea73df092f1987a08a4",
+        "nonce": "t_0RrPox5e6bH-Xv43h179B4NiDx-GDYvmlLP0t7quY",
+        "approvalRefHash": "c31666c5fa1f7d1a12cfd4f484be26c54629dca082a94f7ae31007a0de2a6bc3",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
+        "signCount": 0,
+        "auditSeq": 11,
+        "assertion": {
+          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieGdBRXpJX1A5ZHA0UzFqOXNqakx3RmNiT0phV0NnbDJSNGtoRi1sdW9TcyIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEQCIDQRXrA6rC-ANia_uyP9QGVS_cCIXK_C44fdaOCbLsSWAiAkx3Iq2aMQEbvxz14K77fxbIwRtgYawmIMjGv4KzMNtQ"
+        },
+        "auditRowHash": "5e52b5a57d20d21bd3caa14ba9426b7469f841c9ffaa6a54651b8d0e796af959"
+      },
+      {
+        "approvalId": "22f302e4-6365-40da-8ce0-faf739bcd9ee",
+        "purpose": "policy.set",
+        "target": "assistant-access",
+        "payloadHash": "6c0fdf9bda05068e8b18318d47657ec5130e3d3c3295c1f08d1cb5476e0c21cf",
+        "nonce": "758QEeZCAs5Nj841tCEvcYPawrTQaH-Qli3xirh8vA0",
+        "approvalRefHash": "72602711f32360611cf960e664dec377412f20241d3ae69d49a0768ef32e01b2",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
+        "signCount": 0,
+        "auditSeq": 13,
+        "assertion": {
+          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidC1MYWZWa3BWX1RIeTBNTm1uYWx4Sy1xa0RlcncyN055dFRzb3ZwVTZDTSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCuxTKR7G5pN_uEbLScQfpmwtE73svsjYBqohkzfxexPwIgb31BVcpO4-YTp4rgaI9A-nAu9yoh2Uwu7iHHJZH049M"
+        },
+        "auditRowHash": "be044bdc2574c1e9ea33e4e5270540b521e6e61ddb9034cf39a05674e10d55b0"
+      }
+    ]
+  },
+  "data": {
+    "/things/lists/Inbox": {
+      "items": [
+        {
+          "id": "t1",
+          "name": "Buy stamps",
+          "status": "open",
+          "notes": "Two sheets",
+          "tags": [],
+          "area": null,
+          "project": null,
+          "dueDate": "2026-12-22",
+          "activationDate": null,
+          "modificationDate": null,
+          "creationDate": null
+        },
+        {
+          "id": "t2",
+          "name": "Call 555-010-0123 about the shed roof",
+          "status": "open",
+          "notes": "",
+          "tags": [],
+          "area": null,
+          "project": null,
+          "dueDate": null,
+          "activationDate": null,
+          "modificationDate": null,
+          "creationDate": null
+        },
+        {
+          "id": "t3",
+          "name": "Ask the doctor for the biopsy results",
+          "status": "open",
+          "notes": "",
+          "tags": [],
+          "area": null,
+          "project": null,
+          "dueDate": null,
+          "activationDate": null,
+          "modificationDate": null,
+          "creationDate": null
+        }
+      ]
+    },
+    "/things/lists/deadline": {
+      "items": [
+        {
+          "id": "t1",
+          "name": "Buy stamps",
+          "status": "open",
+          "notes": "Two sheets",
+          "tags": [],
+          "area": null,
+          "project": null,
+          "dueDate": "2026-12-22",
+          "activationDate": null,
+          "modificationDate": null,
+          "creationDate": null
+        },
+        {
+          "id": "t2",
+          "name": "Call 555-010-0123 about the shed roof",
+          "status": "open",
+          "notes": "",
+          "tags": [],
+          "area": null,
+          "project": null,
+          "dueDate": null,
+          "activationDate": null,
+          "modificationDate": null,
+          "creationDate": null
+        },
+        {
+          "id": "t3",
+          "name": "Ask the doctor for the biopsy results",
+          "status": "open",
+          "notes": "",
+          "tags": [],
+          "area": null,
+          "project": null,
+          "dueDate": null,
+          "activationDate": null,
+          "modificationDate": null,
+          "creationDate": null
+        }
+      ]
+    },
+    "/things/items/t1": {
+      "id": "t1",
+      "name": "Buy stamps",
+      "status": "open",
+      "notes": "Two sheets",
+      "tags": [],
+      "area": null,
+      "project": null,
+      "dueDate": "2026-12-22",
+      "activationDate": null,
+      "modificationDate": null,
+      "creationDate": null
+    },
+    "/things/items/t2": {
+      "id": "t2",
+      "name": "Call 555-010-0123 about the shed roof",
+      "status": "open",
+      "notes": "",
+      "tags": [],
+      "area": null,
+      "project": null,
+      "dueDate": null,
+      "activationDate": null,
+      "modificationDate": null,
+      "creationDate": null
+    },
+    "/things/items/t3": {
+      "id": "t3",
+      "name": "Ask the doctor for the biopsy results",
+      "status": "open",
+      "notes": "",
+      "tags": [],
+      "area": null,
+      "project": null,
+      "dueDate": null,
+      "activationDate": null,
+      "modificationDate": null,
+      "creationDate": null
+    },
+    "/things/projects": {
+      "projects": [
+        {
+          "id": "p1",
+          "name": "Garden",
+          "area": null,
+          "status": "open",
+          "headings": [],
+          "todoCount": 1,
+          "notes": "",
+          "dueDate": null,
+          "activationDate": null,
+          "tags": []
+        }
+      ]
+    },
+    "/things/areas": {
+      "areas": [
+        {
+          "id": "a1",
+          "name": "Home"
+        }
+      ]
+    },
+    "/things/tags": {
+      "tags": ["errand"]
+    },
+    "/apple/calendars": {
+      "calendars": [
+        {
+          "id": "c1",
+          "title": "Home",
+          "writable": true
+        }
+      ]
+    },
+    "/apple/events": {
+      "events": [
+        {
+          "id": "e1",
+          "calendarId": "c1",
+          "title": "Lunch with Ada",
+          "start": "2026-12-21T10:00:00.000Z",
+          "end": "2026-12-21T11:00:00.000Z",
+          "allDay": false,
+          "location": "12 Garden Street",
+          "notes": "Bring the papers",
+          "hasAttendees": false,
+          "recurring": false,
+          "modifiedAt": "2026-12-19T09:00:00.000Z"
+        },
+        {
+          "id": "e2",
+          "calendarId": "c1",
+          "title": "Oncology appointment",
+          "start": "2026-12-21T10:00:00.000Z",
+          "end": "2026-12-21T11:00:00.000Z",
+          "allDay": false,
+          "location": "Clinic",
+          "notes": "Bring the papers",
+          "hasAttendees": false,
+          "recurring": false,
+          "modifiedAt": "2026-12-19T09:00:00.000Z"
+        }
+      ]
+    },
+    "/apple/reminder-lists": {
+      "calendars": [
+        {
+          "id": "l1",
+          "title": "Errands",
+          "writable": true
+        }
+      ]
+    },
+    "/apple/reminders": {
+      "reminders": [
+        {
+          "id": "r1",
+          "listId": "l1",
+          "title": "Water the plants",
+          "notes": "",
+          "due": null,
+          "completed": false,
+          "completedAt": null,
+          "modifiedAt": "2026-12-19T09:00:00.000Z"
+        }
+      ]
+    }
+  },
+  "core": {
+    "reply_tracking": {
+      "owed": {
+        "count": 1,
+        "oldestDays": 2
+      },
+      "waiting": {
+        "count": 0,
+        "oldestDays": null
+      },
+      "threads": [
+        {
+          "direction": "owed",
+          "counterparty": "Ada",
+          "subject": "The shed roof",
+          "days": 2
+        }
+      ]
+    },
+    "ask": {
+      "status": "answered",
+      "answer": "The delivery is on Tuesday."
+    }
+  },
+  "claude": [
+    {
+      "tool": "approvals_waiting",
+      "args": {},
+      "before": {
+        "waiting": 3,
+        "byKind": {
+          "email.send": 1,
+          "things.update_todo": 1,
+          "email.trash": 1
+        },
+        "oldestAt": "2026-12-20T09:00:00.000Z"
+      }
+    },
+    {
+      "tool": "connector_health",
+      "args": {},
+      "before": {
+        "connectors": [
+          {
+            "name": "apple-eventkit",
+            "enabled": true,
+            "health": "healthy"
+          },
+          {
+            "name": "gmail",
+            "enabled": true,
+            "health": "healthy"
+          },
+          {
+            "name": "things",
+            "enabled": true,
+            "health": "healthy"
+          },
+          {
+            "name": "proton-mail",
+            "enabled": false,
+            "health": "not_set_up"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "reply_tracking",
+      "args": {},
+      "before": {
+        "owed": {
+          "count": 1,
+          "oldestDays": 2
+        },
+        "waiting": {
+          "count": 0,
+          "oldestDays": null
+        },
+        "threads": [
+          {
+            "direction": "owed",
+            "counterparty": "Ada",
+            "subject": "The shed roof",
+            "days": 2
+          }
+        ]
+      }
+    },
+    {
+      "tool": "ask_local",
+      "args": {
+        "question": "When is the delivery?"
+      },
+      "before": {
+        "status": "answered",
+        "answer": "The delivery is on Tuesday."
+      }
+    },
+    {
+      "tool": "things_list",
+      "args": {
+        "list": "Inbox"
+      },
+      "before": {
+        "items": [
+          {
+            "id": "t1",
+            "title": "Buy stamps",
+            "status": "open",
+            "project": null,
+            "area": null,
+            "tags": [],
+            "deadline": "2026-12-22"
+          },
+          {
+            "id": "t2",
+            "withheld": true
+          },
+          {
+            "id": "t3",
+            "withheld": true
+          }
+        ]
+      }
+    },
+    {
+      "tool": "things_due",
+      "args": {},
+      "before": {
+        "items": [
+          {
+            "id": "t1",
+            "title": "Buy stamps",
+            "status": "open",
+            "project": null,
+            "area": null,
+            "tags": [],
+            "deadline": "2026-12-22"
+          },
+          {
+            "id": "t2",
+            "withheld": true
+          },
+          {
+            "id": "t3",
+            "withheld": true
+          }
+        ]
+      }
+    },
+    {
+      "tool": "things_todo",
+      "args": {
+        "id": "t1"
+      },
+      "before": {
+        "id": "t1",
+        "title": "Buy stamps",
+        "status": "open",
+        "project": null,
+        "area": null,
+        "tags": [],
+        "deadline": "2026-12-22",
+        "when": null,
+        "notes": "Two sheets"
+      }
+    },
+    {
+      "tool": "things_todo",
+      "args": {
+        "id": "t2"
+      },
+      "before": {
+        "id": "t2",
+        "withheld": true
+      }
+    },
+    {
+      "tool": "things_todo",
+      "args": {
+        "id": "t3"
+      },
+      "before": {
+        "id": "t3",
+        "withheld": true
+      }
+    },
+    {
+      "tool": "things_projects",
+      "args": {},
+      "before": {
+        "projects": [
+          {
+            "id": "p1",
+            "title": "Garden",
+            "area": null,
+            "deadline": null,
+            "todos": 1
+          }
+        ]
+      }
+    },
+    {
+      "tool": "things_areas_tags",
+      "args": {},
+      "before": {
+        "areas": [
+          {
+            "id": "a1",
+            "title": "Home"
+          }
+        ],
+        "tags": ["errand"]
+      }
+    },
+    {
+      "tool": "calendar_busy",
+      "args": {},
+      "before": {
+        "from": "2026-12-20T09:00:00.000Z",
+        "to": "2026-12-27T09:00:00.000Z",
+        "busy": [
+          {
+            "start": "2026-12-21T10:00:00.000Z",
+            "end": "2026-12-21T11:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "calendar_events",
+      "args": {},
+      "before": {
+        "from": "2026-12-20T09:00:00.000Z",
+        "to": "2026-12-23T09:00:00.000Z",
+        "events": [
+          {
+            "id": "e1",
+            "calendarId": "c1",
+            "title": "Lunch with Ada",
+            "start": "2026-12-21T10:00:00.000Z",
+            "end": "2026-12-21T11:00:00.000Z",
+            "allDay": false,
+            "place": "12 Garden Street",
+            "calendar": "Home"
+          },
+          {
+            "start": "2026-12-21T10:00:00.000Z",
+            "end": "2026-12-21T11:00:00.000Z",
+            "withheld": true
+          }
+        ]
+      }
+    },
+    {
+      "tool": "calendar_list",
+      "args": {},
+      "before": {
+        "calendars": [
+          {
+            "id": "c1",
+            "title": "Home",
+            "writable": true
+          }
+        ]
+      }
+    },
+    {
+      "tool": "reminders_list",
+      "args": {},
+      "before": {
+        "lists": [
+          {
+            "id": "l1",
+            "title": "Errands"
+          }
+        ],
+        "reminders": [
+          {
+            "id": "r1",
+            "title": "Water the plants",
+            "due": null,
+            "list": "Errands",
+            "listId": "l1"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "propose_things_todo",
+      "args": {
+        "title": "Order rope"
+      },
+      "before": "runs"
+    },
+    {
+      "tool": "propose_things_todo",
+      "args": {
+        "title": "Pay 1200 to the doctor"
+      },
+      "before": "runs"
+    },
+    {
+      "tool": "propose_things_schedule",
+      "args": {
+        "id": "t1",
+        "when": "today"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_things_complete",
+      "args": {
+        "id": "t1"
+      },
+      "before": "runs"
+    },
+    {
+      "tool": "propose_things_update",
+      "args": {
+        "id": "t1",
+        "title": "Stamps"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_things_update",
+      "args": {
+        "id": "t1",
+        "when": "today"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_things_cancel",
+      "args": {
+        "id": "t1"
+      },
+      "before": "not offered"
+    },
+    {
+      "tool": "propose_things_project",
+      "args": {
+        "title": "Fence"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_reminder",
+      "args": {
+        "listId": "l1",
+        "title": "Call"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_reminder_complete",
+      "args": {
+        "id": "r1"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_calendar_event",
+      "args": {
+        "calendarId": "c1",
+        "title": "Delivery",
+        "start": "2026-12-26T12:00:00Z",
+        "end": "2026-12-26T13:00:00Z"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_calendar_event_update",
+      "args": {
+        "id": "e1",
+        "calendarId": "c1",
+        "title": "Dinner with Ada"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_email",
+      "args": {
+        "to": ["pat@greenhouse.example"],
+        "subject": "Plot for March",
+        "body": "See you then."
+      },
+      "before": "runs"
+    },
+    {
+      "tool": "propose_email",
+      "args": {
+        "to": ["pat@greenhouse.example"],
+        "subject": "Read this",
+        "body": "See https://greenhouse.example/x"
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_email",
+      "args": {
+        "to": ["sales@greenhouse.example"],
+        "subject": "Plot for April",
+        "body": "See you then."
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_email",
+      "args": {
+        "to": ["lee@seedlings.example"],
+        "subject": "The delivery",
+        "body": "See you then."
+      },
+      "before": "runs"
+    },
+    {
+      "tool": "propose_email",
+      "args": {
+        "to": ["kim@seedlings.example"],
+        "subject": "The delivery too",
+        "body": "See you then."
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_email",
+      "args": {
+        "to": ["ann@compost.example"],
+        "subject": "A quote",
+        "body": "See you then."
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_email",
+      "args": {
+        "to": ["someone@gmail.com"],
+        "subject": "Hello",
+        "body": "See you then."
+      },
+      "before": "waits"
+    },
+    {
+      "tool": "propose_email",
+      "args": {
+        "to": ["lee@seedlings.example", "sales@greenhouse.example"],
+        "subject": "Both of you",
+        "body": "See you then."
+      },
+      "before": "waits"
+    }
+  ],
+  "eido": {
+    "email.draft": "runs",
+    "email.label": "runs",
+    "email.archive": "waits",
+    "email.markRead": "runs",
+    "email.send": "waits",
+    "email.reply": "waits",
+    "email.trash": "waits",
+    "things.add_todo": "runs",
+    "things.update_todo": "waits",
+    "things.complete_todo": "waits",
+    "apple.event_create": "waits",
+    "apple.reminder_create": "waits"
+  }
+}

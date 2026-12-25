@@ -7,13 +7,11 @@ import { KeyRound, Loader2 } from "lucide-react"
 import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
-import { Input } from "@eido/ui/components/input"
-import { Label } from "@eido/ui/components/label"
-import { AuthenticatorIcon } from "@/components/authenticator-icon"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
+import { RecoveryKeyField } from "@/components/recovery-key-field"
 import {
   DelayProgress,
   PendingHeader,
@@ -21,6 +19,7 @@ import {
   WindowTimes,
 } from "@/components/recovery-window"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
+import { passkeysSupported } from "@/lib/auth/passkey"
 import { checkEnvironment, loadCredentialStatus } from "@/lib/auth/unlock"
 import type { Environment } from "@/lib/auth/unlock"
 import {
@@ -59,9 +58,9 @@ const MESSAGES = {
   unsupported:
     "This browser cannot create passkeys. Use Safari on iOS 17+ or a current desktop browser.",
   "check-failed": "Couldn't check this device with the gate.",
-  expired: "This recovery ran out. Start again with your key.",
+  expired: "Start again with your key.",
   cancelled: "Recovery cancelled.",
-  matured: "The wait is over. Create a new passkey on this phone.",
+  matured: "The wait is over.",
 } as const
 
 function alertMessage(
@@ -162,15 +161,14 @@ function RecoverCard({
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              {window === null ? "Lost your passkey" : "Passkey recovery"}
-            </p>
             <h1 className="text-xl font-semibold tracking-tight">
               {window === null
                 ? "Recover access"
                 : phase === "matured"
                   ? "Create a new passkey"
-                  : "Recovery started"}
+                  : phase === "expired"
+                    ? "Recovery ran out"
+                    : "Recovery started"}
             </h1>
           </header>
 
@@ -209,25 +207,15 @@ function RecoverCard({
                   onStart()
               }}
             >
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="recovery-key">Recovery key</Label>
-                <Input
-                  id="recovery-key"
-                  value={recoveryKey}
-                  onChange={(event) => onKeyChange(event.target.value)}
-                  disabled={starting}
-                  aria-invalid={
-                    state.status === "ready" && state.notice === "refused"
-                  }
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  data-1p-ignore
-                  data-lpignore="true"
-                  className="h-12 rounded-xl font-mono text-base"
-                />
-              </div>
+              <RecoveryKeyField
+                purpose="fill"
+                value={recoveryKey}
+                onChange={(event) => onKeyChange(event.target.value)}
+                disabled={starting}
+                aria-invalid={
+                  state.status === "ready" && state.notice === "refused"
+                }
+              />
               <Button
                 type="submit"
                 size="lg"
@@ -251,60 +239,41 @@ function RecoverCard({
 
           {window !== null && phase === "matured" ? (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <Badge variant="outline">Ready</Badge>
-              </div>
               <WindowTimes window={window} showReady={false} />
               {needsKey ? (
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="recovery-key">Recovery key</Label>
-                  <Input
-                    id="recovery-key"
-                    value={recoveryKey}
-                    onChange={(event) => onKeyChange(event.target.value)}
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    data-1p-ignore
-                    data-lpignore="true"
-                    className="h-12 rounded-xl font-mono text-base"
-                  />
-                </div>
+                <RecoveryKeyField
+                  purpose="fill"
+                  value={recoveryKey}
+                  onChange={(event) => onKeyChange(event.target.value)}
+                />
               ) : null}
             </>
           ) : null}
 
           {window !== null && phase !== "expired" ? (
-            <Button
+            <ConfirmButton
               type="button"
+              strength="passkey"
+              action="Create"
+              label="Create new passkey"
               size="lg"
-              disabled={
-                phase !== "matured" || creating || recoveryKey.trim() === ""
-              }
-              onClick={onCreate}
+              busy={creating}
+              disabled={phase !== "matured" || recoveryKey.trim() === ""}
+              onConfirm={onCreate}
               className="h-12 rounded-xl"
-            >
-              <AuthenticatorIcon />
-              Create new passkey
-            </Button>
+            />
           ) : null}
 
           {phase === "expired" || state.status === "cancelled" ? (
-            <div className="flex flex-col gap-3">
-              <Badge variant="destructive" className="self-start">
-                {state.status === "cancelled" ? "Cancelled" : "Expired"}
-              </Badge>
-              <Button
-                type="button"
-                size="lg"
-                variant="outline"
-                onClick={onStartAgain}
-                className="h-12 rounded-xl"
-              >
-                Start again
-              </Button>
-            </div>
+            <Button
+              type="button"
+              size="lg"
+              variant="outline"
+              onClick={onStartAgain}
+              className="h-12 rounded-xl"
+            >
+              Start again
+            </Button>
           ) : null}
 
           {window !== null && phase === "pending" ? (
@@ -315,7 +284,7 @@ function RecoverCard({
 
           {host !== null && window === null ? (
             <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-              <span className="text-xs text-muted-foreground">Origin</span>
+              <span className="text-xs text-muted-foreground">Address</span>
               <span className="font-mono text-xs break-all">{host}</span>
             </div>
           ) : null}
@@ -336,11 +305,7 @@ function RecoverCard({
 
 const subscribeNever = () => () => undefined
 const readEnvironment = (): Environment =>
-  checkEnvironment(
-    window.location.hostname,
-    typeof PublicKeyCredential !== "undefined" &&
-      typeof navigator.credentials?.create === "function"
-  )
+  checkEnvironment(window.location.hostname, passkeysSupported("create"))
 const readHost = () => window.location.hostname
 
 function RecoverView() {
@@ -518,7 +483,6 @@ function RecoverView() {
     return (
       <RecoveryKeyCard
         recoveryKey={replacementKey}
-        overline="Passkey recovery"
         onContinue={() => {
           setReplacementKey(null)
           router.replace("/")

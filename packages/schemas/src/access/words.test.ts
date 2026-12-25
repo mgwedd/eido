@@ -1,0 +1,231 @@
+import { describe, expect, it } from "vitest"
+import type { GateAccessGroup } from "../generated/types"
+import { groupAreas } from "./decide"
+import { ACCESS_AREAS, dialLevel, KIND_ACCESS, mostAct } from "./model"
+import {
+  actInWords,
+  actTip,
+  actWords,
+  hideWords,
+  levelWords,
+  ruleSentence,
+  seeWords,
+  sentenceText,
+} from "./words"
+
+const group = (
+  id: string,
+  kind: GateAccessGroup["kind"],
+  name: string,
+  areas: GateAccessGroup["areas"] = []
+): GateAccessGroup => ({ id, kind, name, match: [], about: "", areas })
+const groups = [
+  group("garden", "topic", "Garden", ["email", "docs"]),
+  group("health", "topic", "Health", [...ACCESS_AREAS]),
+  group("known", "sender", "Any business I’ve written to"),
+  group("nursery", "company", "Green Thumb Nursery"),
+]
+const say = (
+  thing: string,
+  rest: Partial<Parameters<typeof ruleSentence>[0]> = {}
+) =>
+  sentenceText(
+    ruleSentence(
+      { party: "claude", thing, see: 45, hide: ["numbers"], act: 1, ...rest },
+      groups
+    )
+  )
+
+describe("ruleSentence", () => {
+  it.each([
+    [
+      "area:email",
+      {},
+      "Claude gets a short summary of email about any topic from anyone, with account numbers hidden, and asks before every change.",
+    ],
+    [
+      "group:email/garden+known",
+      { see: 100, hide: [], act: 2 as const },
+      "Claude gets every word of email that looks to be about Garden from any business I’ve written to, with nothing else hidden, and sends without asking to businesses you’ve emailed before, and asks for the rest.",
+    ],
+    [
+      "group:nursery",
+      { see: 0, hide: [], act: 0 as const },
+      "Claude gets nothing from email and texts about any topic from Green Thumb Nursery, and may change nothing.",
+    ],
+    [
+      "group:email/nursery",
+      { act: 2 as const },
+      "Claude gets a short summary of email about any topic from Green Thumb Nursery, with account numbers hidden, and sends to them without asking, and asks for the rest.",
+    ],
+    [
+      "group:garden",
+      { see: 100 },
+      "Claude gets every word of email and documents that looks to be about Garden from anyone, with account numbers hidden, and asks before every change.",
+    ],
+    [
+      "group:health",
+      { act: 2 as const },
+      "Claude gets a short summary of anything that looks to be about Health from anyone, with account numbers hidden, and makes some changes without asking, and asks for the rest.",
+    ],
+    [
+      "area:texts",
+      { see: 25 },
+      "Claude gets who, when and a line Eido writes about what was said of texts about any topic from anyone, with account numbers hidden.",
+    ],
+    [
+      "area:money",
+      { hide: ["numbers", "contact", "amounts"] as const },
+      "Claude gets a short summary of money about any topic from anyone, with account numbers, contact details and amounts hidden.",
+    ],
+    [
+      "item:docs:a:b",
+      { see: 100 },
+      "Claude gets every word of documents, for this one item only, with account numbers hidden.",
+    ],
+    [
+      "area:texts",
+      { party: "eido" },
+      "Eido works on texts about any topic from anyone, and asks before every change.",
+    ],
+  ])("says %s", (thing, rest, sentence) => {
+    expect(say(thing, rest)).toBe(sentence)
+  })
+
+  it("marks a blank left empty, because clearing one widens the rule", () => {
+    const empty = (thing: string) =>
+      ruleSentence(
+        { party: "claude", thing, see: 45, hide: ["numbers"], act: 1 },
+        groups
+      ).flatMap((part) =>
+        "blank" in part && part.empty === true ? [part.blank] : []
+      )
+    expect(empty("area:email")).toEqual(["topic", "who"])
+    // Garden is looked for in two areas only. Health and a company can go no wider than they do.
+    expect(empty("group:garden+known")).toEqual([])
+    expect(empty("group:health")).toEqual(["area", "who"])
+    expect(empty("group:nursery")).toEqual(["area", "topic"])
+  })
+
+  it("says each of the dial's defaults the same way as a rule someone drew", () => {
+    const level = dialLevel({ edition: 1, dial: 3 }, "todos", "claude")
+    expect(say("area:todos", { ...level, hide: [...level.hide] })).toBe(
+      "Claude gets every word of to-dos about any topic from anyone, with account numbers and sensitive subjects hidden, and changes to-dos without asking; you can undo them; reminders still ask."
+    )
+    for (const area of ACCESS_AREAS)
+      expect(
+        say(`area:${area}`, {
+          ...dialLevel({ edition: 1, dial: 4 }, area, "claude"),
+        })
+      ).toMatch(/^Claude gets .+\.$/)
+  })
+})
+
+describe("where a group counts", () => {
+  it("is only where eido knows who an item is from, but for a topic", () => {
+    expect(groupAreas(group("a", "person", "A"))).toEqual(["email", "texts"])
+    expect(groupAreas(group("a", "company", "A", ["docs", "texts"]))).toEqual([
+      "texts",
+    ])
+    // An event with guests may be anyone's, so a kind anybody can be closes there too.
+    expect(
+      groupAreas({ kind: "sender", match: ["written"], areas: [] })
+    ).toEqual(["email", "texts"])
+    expect(groupAreas({ kind: "sender", match: ["new"], areas: [] })).toEqual([
+      "email",
+      "texts",
+      "calendar",
+    ])
+    expect(groupAreas(group("a", "topic", "A"))).toEqual([])
+  })
+
+  it("says so when that is nowhere", () => {
+    expect(
+      sentenceText(
+        ruleSentence(
+          { party: "claude", thing: "group:a", see: 5, hide: [], act: 0 },
+          [group("a", "company", "A", ["docs"])]
+        )
+      )
+    ).toContain("of nowhere yet about")
+  })
+})
+
+describe("what a party may do", () => {
+  it("has words of its own wherever something runs without asking", () => {
+    const does = (party: string) =>
+      ACCESS_AREAS.filter((area) => mostAct(party, area) === 2).map((area) =>
+        actInWords(party, area, 2)
+      )
+    expect(does("claude")).toHaveLength(2)
+    expect(does("eido")).toHaveLength(4)
+    expect(
+      [...does("claude"), ...does("eido")].filter((words) =>
+        words.startsWith("makes some changes")
+      )
+    ).toEqual([])
+  })
+
+  it("never says that something runs which the code makes ask", () => {
+    const runs = (party: string, area: string) =>
+      Object.entries(KIND_ACCESS)
+        .filter(
+          ([, one]) => one.area === area && one.unasked[party] !== undefined
+        )
+        .map(([kind]) => kind)
+    expect(runs("claude", "email")).toEqual(["email.send"])
+    expect(
+      runs("claude", "todos").every((kind) => /^things\./.test(kind))
+    ).toBe(true)
+    expect(runs("eido", "email")).toEqual([
+      "email.draft",
+      "email.label",
+      "email.archive",
+      "email.markRead",
+    ])
+    expect(runs("eido", "docs")).toEqual([
+      "file.create",
+      "file.rename",
+      "file.move",
+    ])
+    expect(runs("eido", "todos")).toEqual(["things.add_todo"])
+  })
+
+  it("keeps the limits for a tooltip", () => {
+    expect(actTip("claude", "email")).toMatch(/^At most 10 emails a day/)
+    expect(actTip("claude", "money")).toBeUndefined()
+    expect(actTip("someone", "email")).toBeUndefined()
+    expect(actWords("claude", "money", 0)).toBe("Change nothing")
+  })
+})
+
+describe("short words", () => {
+  it.each([
+    [0, "Nothing"],
+    [5, "Only a count"],
+    [20, "Only who and when"],
+    [29, "Who, when and the subject"],
+    [54, "A short summary"],
+    [79, "A summary"],
+    [95, "Most"],
+    [96, "Every word"],
+  ])("says %s as %s", (see, words) => {
+    expect(seeWords(see)).toBe(words)
+  })
+
+  it("has words of its own for busy times and for texts", () => {
+    expect(seeWords(5, "calendar")).toBe("Only busy times")
+    expect(seeWords(25, "texts")).toBe(
+      "Who, when and a line Eido writes about what was said"
+    )
+  })
+
+  it("says a level and what is hidden in a few words", () => {
+    expect(levelWords({ see: 45, act: 1 })).toBe("A short summary · asks")
+    expect(levelWords({ see: 0, act: 2 })).toBe("Some unasked")
+    expect(levelWords({ see: 0, act: 0 })).toBe("Nothing")
+    expect(hideWords([])).toBe("Nothing")
+    expect(hideWords(["numbers"])).toBe("Account numbers")
+    expect(hideWords(["numbers", "people"])).toBe("2 kinds")
+  })
+})

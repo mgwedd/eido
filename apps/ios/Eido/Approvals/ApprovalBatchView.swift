@@ -17,11 +17,17 @@ struct BatchScreen: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                page.padding(20).frame(maxWidth: .infinity, alignment: .topLeading)
+            ScrollViewReader { scroll in
+                FootedPage(place: "\(place) \(reading?.id ?? "")") {
+                    page
+                } foot: {
+                    foot
+                }
+                .onChange(of: model.renewed) { _, id in if let id { scroll.scrollTo(id, anchor: .top) } }
             }
-            .id("\(place) \(reading?.id ?? "")")
-            .safeAreaInset(edge: .bottom, spacing: 0) { foot }
+            .onChange(of: stopText) { _, text in
+                if let text { AccessibilityNotification.Announcement(text).post() }
+            }
             .background(Palette.background)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -49,7 +55,8 @@ struct BatchScreen: View {
     private var title: String {
         switch model.phase {
         case .choosing, .preparing: "Approve several"
-        case .reading(let reads), .signing(let reads): "Approve these \(reads.count)?"
+        case .reading(let reads), .signing(let reads):
+            reads.count == 1 ? "Approve this one?" : "Approve these \(reads.count)?"
         case .done: "Approved"
         case .stopped: "Look at this"
         }
@@ -78,10 +85,7 @@ struct BatchScreen: View {
             ThingRows {
                 ForEach(items) { item in choice(item) }
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { chooseAll }
-                VStack(alignment: .leading, spacing: 10) { chooseAll }
-            }
+            RowOrStack { chooseAll }
         }
         .disabled(model.phase == .preparing)
     }
@@ -121,6 +125,9 @@ struct BatchScreen: View {
                     Text("\(index + 1) of \(reads.count)")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Palette.waiting)
+                    if item.id == model.renewed {
+                        Text("Changed. This is how it is now.").foregroundStyle(Palette.waiting)
+                    }
                     if let settled = settled(item) { Text(verbatim: settled).foregroundStyle(Palette.ink) }
                     ApprovalBody(content: item.content, names: names, state: .waiting, session: session) { long in
                         // Two of them can each have a text of the same name.
@@ -143,6 +150,10 @@ struct BatchScreen: View {
     private func done(_ reads: [ApprovalBatchModel.Read], _ results: [BatchResult]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: BatchRules.summary(results)).foregroundStyle(Palette.ink)
+            if !model.left.isEmpty {
+                Text(verbatim: "Still waiting: \(model.left.map { name($0.content) }.joined(separator: ", ")).")
+                    .foregroundStyle(Palette.ink)
+            }
             ThingRows {
                 ForEach(results) { result in
                     let content = reads.first { $0.id == result.intentId }?.content
@@ -170,13 +181,16 @@ struct BatchScreen: View {
 
     private var foot: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let stopText { Text(verbatim: stopText).foregroundStyle(Palette.stopped) }
             if let notice = model.notice {
                 Text(verbatim: notice).foregroundStyle(Palette.stopped)
             }
             switch model.phase {
             case .choosing, .preparing: readButton
-            case .reading(let reads), .signing(let reads):
-                ForEach(reads.filter { $0.content.reach != nil }) { read in ApprovalReach(text: read.content.reach) }
+            case .reading, .signing:
+                ForEach(model.going.filter { $0.content.reach != nil }) { read in
+                    ApprovalReach(text: read.content.reach)
+                }
                 approveButtons
             case .done(_, let results):
                 if results.contains(where: { $0.state == .stopped || $0.isRunning }) { activity }
@@ -209,6 +223,15 @@ struct BatchScreen: View {
 
     private func read() async {
         await model.read(items)
+        await findNames()
+    }
+
+    private func look() async {
+        await model.look()
+        await findNames()
+    }
+
+    private func findNames() async {
         if case .reading(let reads) = model.phase {
             var found = await ApprovalReads.names(
                 for: reads.map(\.content), documentIds: reads.flatMap(\.approval.prepared.documentIds), core: session.core)
@@ -218,15 +241,10 @@ struct BatchScreen: View {
     }
 
     private var approveButtons: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                backButton
-                approveButton
-            }
-            VStack(spacing: 10) {
-                approveButton
-                backButton
-            }
+        RowOrStack(stackAlignment: .center, lastOnTop: true) {
+            backButton
+            lookButton
+            approveButton
         }
     }
 
@@ -234,7 +252,32 @@ struct BatchScreen: View {
         Button("Choose again") { model.backToChoosing() }.buttonStyle(.outline).disabled(isSigning)
     }
 
+    @ViewBuilder
+    private var lookButton: some View {
+        if model.stop?.look != nil {
+            Button("Look at it") { Task { await look() } }.buttonStyle(.outline).disabled(isSigning)
+        }
+    }
+
+    /// "Order rope changed, so nothing was approved yet."
+    private var stopText: String? {
+        guard let stop = model.stop, case .reading(let reads) = model.phase,
+              let read = reads.first(where: { $0.id == stop.id }) else { return nil }
+        return BatchRules.stopped(name(read.content), stop.why)
+    }
+
+    private var approveText: String {
+        let count = model.going.count
+        guard model.stop != nil else { return count == 1 ? "Approve" : "Approve all" }
+        return count == 1 ? "Approve the other one" : "Approve the other \(count)"
+    }
+
+    @ViewBuilder
     private var approveButton: some View {
+        if !model.going.isEmpty { approveOthers }
+    }
+
+    private var approveOthers: some View {
         Button { Task { await model.approve() } } label: {
             HStack(spacing: 8) {
                 if isSigning {
@@ -242,12 +285,12 @@ struct BatchScreen: View {
                 } else if model.needsFace {
                     Image(systemName: "faceid").accessibilityHidden(true)
                 }
-                Text("Approve all")
+                Text(approveText)
             }
         }
         .buttonStyle(.primaryWide)
         .disabled(!model.canApprove)
-        .accessibilityHint(model.needsFace ? "Asks for Face ID once, for all of them" : "")
+        .accessibilityHint(model.needsFace ? "Asks for Face ID once" : "")
     }
 
     private var activity: some View {

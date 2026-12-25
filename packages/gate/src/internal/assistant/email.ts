@@ -12,11 +12,13 @@ import {
 } from "./args"
 import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
+import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
+import { holdsUnseen, withoutEmoji } from "../unseen"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
-// accounts. The owner reads all of it in eido and signs that one email, unless their signed email
-// rules let it go. Replies in a thread and attachments are not offered.
+// accounts. The owner reads all of it in eido and signs that one email, unless their access rules
+// and the email checks let it go (email-rules.ts). Replies in a thread and attachments are not offered.
 
 export const EMAIL_PER_HOUR = 10
 export const MAX_RECIPIENTS = 20
@@ -58,11 +60,6 @@ export const EMAIL_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-// Emoji may hold a joiner and a presentation mark, which are invisible anywhere else.
-const EMOJI =
-  /\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)?(?:\u200D\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)?)*|[0-9#*]\uFE0F\u20E3/gu
-const UNSEEN =
-  /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u
 /** Enough blank space to push text out of sight on a card. */
 const GAP = /(?:[^\S\n]*\n){6}|[^\S\n]{21}/u
 
@@ -71,8 +68,8 @@ const STACKED = /\p{M}{4}/u
 
 /** Refuses text the owner would not see on the card as it is sent. */
 function visible(key: string, text: string): string {
-  const plain = text.replace(EMOJI, "")
-  if (UNSEEN.test(plain.replaceAll("\n", "")))
+  const plain = withoutEmoji(text)
+  if (holdsUnseen(plain.replaceAll("\n", "")))
     throw new ArgumentError(
       `${key} holds a tab, a control character or an invisible one; use plain text`
     )
@@ -172,7 +169,7 @@ function neverStarted(db: DatabaseSync, id: string): boolean {
   )
 }
 
-/** Stores one email for the owner to approve, or sends it when their signed rules let it go. */
+/** Stores one email for the owner to approve, or sends it when their rules let it go. */
 export async function proposeEmail(
   rawArgs: Args,
   context: AssistantContext,
@@ -211,6 +208,7 @@ export async function proposeEmail(
   const twin = recentRemoteTwin(
     context.db,
     intent,
+    context.party,
     new Date(context.now() - DAY_MS).toISOString()
   )
   if (twin !== undefined)
@@ -223,30 +221,22 @@ export async function proposeEmail(
         next: `This same email was already sent or is on its way, so nothing new was made. ${NEVER_AGAIN}`,
       },
     }
-  // Without the executor nothing could be sent, so nothing is let go.
-  // The grant is read again here, with no wait before the email is stored, so turning the tool off
-  // or changing a rule holds for a call that had already begun.
-  const grant = context.grantNow?.()
-  if (grant === undefined)
-    return { outcome: "refused", message: "the owner turned this tool off" }
-  const rules =
-    grant.approval === "rules" && context.execute !== undefined
-      ? grant.emailRules
-      : undefined
+  // `propose` reads the owner's rules as it stores the email, so closing a line holds for a call
+  // that had already begun. Without the executor nothing could be sent, so nothing is let go.
   const result = propose(context.db, context.policy, {
     intent,
     origin: "reactive",
-    remote: true,
-    ...(rules === undefined
-      ? { remoteApproval: "each" as const }
-      : { remoteApproval: "rules" as const, emailRules: rules }),
+    party: context.party,
+    ...(context.execute === undefined ? { waits: true as const } : {}),
     rationale: tool.rationale,
   })
   if (!result.ok)
-    return {
-      outcome: "refused",
-      message: `eido refused this email: ${result.errors[0] ?? result.code}`,
-    }
+    return result.code === "invalid_payload"
+      ? {
+          outcome: "refused",
+          message: `eido refused this email: ${result.errors[0] ?? result.code}`,
+        }
+      : NOT_FOR_YOU
   const value = {
     proposalId: result.intentId,
     state: result.state,

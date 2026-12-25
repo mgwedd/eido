@@ -7,6 +7,8 @@ struct ApprovalEventView: View {
     let state: FlowState
     let session: Session
     @State private var loader: Loader<ApprovalReads.DayEvents?>
+    /// A title is too long for its block, so the day is listed instead.
+    @State private var isTight = false
     @Environment(\.dynamicTypeSize) private var typeSize
     private let clock: ApprovalClock
 
@@ -31,10 +33,10 @@ struct ApprovalEventView: View {
                 .font(.headline)
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
-            if typeSize.isAccessibilitySize || day.isCrowded || day.hidesDays {
+            if typeSize.isAccessibilitySize || day.isCrowded || day.hidesDays || isTight {
                 ApprovalDayList(day: day, state: state)
             } else {
-                ApprovalDayDrawing(day: day, state: state)
+                ApprovalDayDrawing(day: day, state: state, tight: { isTight = true })
             }
             ForEach(Array(day.overlaps.enumerated()), id: \.offset) { _, overlap in
                 Text(verbatim: overlap).fontWeight(.medium).foregroundStyle(Palette.waiting)
@@ -44,6 +46,7 @@ struct ApprovalEventView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { if loader.value == nil { await loader.refresh() } }
+        .onChange(of: typeSize) { isTight = false }
     }
 
     /// What the rest of the day is, and what is not known about it.
@@ -82,7 +85,10 @@ struct ApprovalEventView: View {
 struct ApprovalDayDrawing: View {
     let day: ApprovalDay
     let state: FlowState
+    /// Called when a block has no room for its whole title.
+    let tight: () -> Void
     @ScaledMetric(relativeTo: .footnote) private var hourHeight: CGFloat = 62
+    @ScaledMetric(relativeTo: .caption) private var lineHeight: CGFloat = 18
     @ScaledMetric(relativeTo: .footnote) private var labels: CGFloat = 52
 
     private var height: CGFloat { CGFloat(day.end.timeIntervalSince(day.start) / 3600) * hourHeight }
@@ -104,7 +110,7 @@ struct ApprovalDayDrawing: View {
         }
         .frame(height: height)
         // Room for half of the first and the last label.
-        .padding(.vertical, 9)
+        .padding(.vertical, lineHeight / 2)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ApprovalDayList.spoken(day, state: state))
     }
@@ -117,8 +123,8 @@ struct ApprovalDayDrawing: View {
                 .frame(width: max(0, labels - 8), alignment: .trailing)
             Rectangle().fill(Palette.border).frame(height: 1)
         }
-        .frame(width: width, height: 18)
-        .offset(y: y(hour.at) - 9)
+        .frame(width: width, height: lineHeight)
+        .offset(y: y(hour.at) - lineHeight / 2)
     }
 
     private func placed(_ block: ApprovalDay.Block, width: CGFloat) -> some View {
@@ -140,20 +146,27 @@ struct ApprovalDayDrawing: View {
                 RoundedRectangle(cornerRadius: 8).fill(Palette.well)
                 if let shared = block.shared { overlap(shared, top: top, height: height) }
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: block.title)
-                    .font(.footnote.weight(block.isProposed ? .semibold : .medium))
-                    .foregroundStyle(Palette.ink)
-                if height > 44 {
+            // The hours beside it say its times too, so those go first when there is no room.
+            ViewThatFits(in: .vertical) {
+                VStack(alignment: .leading, spacing: 1) {
+                    title(block, room: height - 4)
                     Text(verbatim: block.times).font(.caption).foregroundStyle(Palette.muted)
                 }
+                title(block, room: height - 4)
             }
+            .frame(maxWidth: .infinity, maxHeight: height - 4, alignment: .topLeading)
             .padding(.leading, block.shared == nil ? 10 : 14)
             .padding(.top, 4)
             .padding(.trailing, 6)
-            .frame(maxWidth: .infinity, maxHeight: height, alignment: .topLeading)
-            .clipped()
         }
+    }
+
+    private func title(_ block: ApprovalDay.Block, room: CGFloat) -> some View {
+        Text(verbatim: block.title)
+            .font(.footnote.weight(block.isProposed ? .semibold : .medium))
+            .foregroundStyle(Palette.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: Bool.self) { $0.size.height > room } action: { if $0 { tight() } }
     }
 
     /// The shared time, filled in at the edge of the event that is already there.
@@ -167,7 +180,7 @@ struct ApprovalDayDrawing: View {
     }
 }
 
-/// The same day as rows, for large text, for a crowded hour and for a block too short for its days.
+/// The same day as rows, for large text, for a crowded hour and for a block too short for its title or days.
 struct ApprovalDayList: View {
     let day: ApprovalDay
     let state: FlowState

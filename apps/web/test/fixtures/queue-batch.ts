@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Queue page's batch approval. Imported by tests only.
+// Synthetic fixtures for the waiting card's batch approval. Imported by tests only.
 import type { GatePrepareApproval } from "@eido/schemas"
 import type { PendingIntent } from "../../lib/today"
 
@@ -53,7 +53,8 @@ export function batchPrepared(
 ): GatePrepareApproval {
   return {
     intentId,
-    kind: intentId === "todo-1" ? "things.add_todo" : "apple.reminder_create",
+    kind:
+      intentId === "reminder-2" ? "apple.reminder_create" : "things.add_todo",
     origin: "reactive",
     state: "pending",
     payload: PAYLOADS[intentId] ?? "{}",

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanShare",
+  "description": "One saved text as the list shows it. While the Mac's keychain is locked its details can't be read: `count` is then 0 and `preview` empty.",
+  "type": "object",
+  "properties": {
+    "letters": {
+      "type": "string",
+      "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+    },
+    "savedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "preview": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "maxLength": 80
+      }
+    }
+  },
+  "required": ["letters", "savedAt", "expiresAt", "count", "preview"],
+  "additionalProperties": false
+}

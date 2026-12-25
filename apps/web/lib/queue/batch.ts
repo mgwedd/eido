@@ -1,35 +1,105 @@
-// The words and rules of the Queue page's batch approval, apart from the component.
-import type { GateBatchDecisionResult, Intent } from "@eido/schemas"
-import type { BatchReason } from "@/lib/approval/batch"
+// The words and rules of approving several changes in the waiting card, apart from the component.
+import type {
+  AccessConfirm,
+  GateBatchDecisionResult,
+  Intent,
+} from "@eido/schemas"
+import {
+  BATCH_MAX,
+  BATCH_MIN,
+  TAP_MAX,
+  type BatchReason,
+} from "@/lib/approval/batch"
+import { strengthOf } from "@/lib/approval/sign"
 import { OUTCOME_TEXT } from "@/lib/exec-outcome"
 import type { CardView } from "@/lib/queue/card"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import type { PendingIntent } from "@/lib/today"
 
-/** The proposals the gate says may be approved together, in queue order. */
-export function batchEligible(
-  intents: readonly PendingIntent[]
-): PendingIntent[] {
-  return intents.filter((intent) => intent.batchEligible === true)
+/**
+ * How a change may be approved with others: with one tap, under one passkey (the gate says which),
+ * or, when undefined, only on its own. One with flagged text is looked at alone, and so is one that
+ * asks for a value.
+ */
+export function togetherBy(intent: PendingIntent): AccessConfirm | undefined {
+  if (
+    intent.alone === true ||
+    intent.injection !== undefined ||
+    intent.kind === "confirm.field"
+  )
+    return undefined
+  if (strengthOf(intent) === "tap") return "tap"
+  return intent.batchEligible === true ? "passkey" : undefined
+}
+
+const allTaps = (intents: readonly PendingIntent[]) =>
+  intents.every((intent) => togetherBy(intent) === "tap")
+const allSigned = (intents: readonly PendingIntent[]) =>
+  intents.every((intent) => intent.batchEligible === true)
+
+/** The most that can go with these. */
+export const mostWith = (chosen: readonly PendingIntent[]): number =>
+  allTaps(chosen) ? TAP_MAX : BATCH_MAX
+
+/** Whether a change can be approved in one go with those chosen already. */
+export function canJoin(
+  intent: PendingIntent,
+  chosen: readonly PendingIntent[]
+): boolean {
+  if (togetherBy(intent) === undefined) return false
+  const all = [...chosen, intent]
+  return (allTaps(all) || allSigned(all)) && all.length <= mostWith(all)
 }
 
 /**
- * What "Select all" ticks: every proposal that may be approved together, oldest first, up to `max`.
- * One whose to-do is already done or cancelled in Things is left for the owner to look at.
+ * The changes that may be approved with others, in queue order. On a device without a passkey,
+ * those that take a tap.
+ */
+export const batchable = (
+  intents: readonly PendingIntent[],
+  passkey = true
+): PendingIntent[] =>
+  intents.filter((intent) => {
+    const by = togetherBy(intent)
+    return by !== undefined && (passkey || by === "tap")
+  })
+
+/** Whether there are enough to approve several in one go. */
+export const canBatch = (
+  intents: readonly PendingIntent[],
+  passkey = true
+): boolean =>
+  [
+    batchable(intents, false),
+    batchable(intents, passkey).filter(
+      (intent) => intent.batchEligible === true
+    ),
+  ].some((list) => list.length >= BATCH_MIN)
+
+/**
+ * What "Select all" ticks, oldest first: every change that can go together, or, when some need
+ * the passkey and cannot, the ones that take a tap. One whose to-do is already done or cancelled in
+ * Things is left for the owner to look at.
  */
 export function selectable(
   intents: readonly PendingIntent[],
   todos: ThingsTodos,
-  max: number
+  passkey = true
 ): string[] {
-  return batchEligible(intents)
-    .filter(
-      ({ thingsTodoId }) =>
-        thingsTodoId === undefined ||
-        settledNote(todos.get(thingsTodoId)) === undefined
-    )
-    .slice(0, max)
-    .map(({ id }) => id)
+  const free = batchable(intents, passkey).filter(
+    ({ thingsTodoId }) =>
+      thingsTodoId === undefined ||
+      settledNote(todos.get(thingsTodoId)) === undefined
+  )
+  const taps = free.filter((intent) => togetherBy(intent) === "tap")
+  const signed = free.filter((intent) => intent.batchEligible === true)
+  const picked =
+    signed.length === free.length && free.length <= BATCH_MAX
+      ? free
+      : taps.length >= BATCH_MIN
+        ? taps
+        : signed
+  return picked.slice(0, mostWith(picked)).map(({ id }) => id)
 }
 
 const OTHER_PERSON = "goes to another person"
@@ -70,8 +140,16 @@ export function aloneText(intent: PendingIntent): string {
   return why === undefined ? "One at a time" : `One at a time: ${why}`
 }
 
+/** Why one that may go with others cannot go with these, or not on this device. */
+export const apartText = (intent: PendingIntent, passkey = true): string =>
+  togetherBy(intent) === "passkey"
+    ? passkey
+      ? "Needs your passkey, so not with these"
+      : "Needs a passkey, and this device has none"
+    : "Takes only a tap, so not with these"
+
 /**
- * What a result or a refusal calls a proposal: its own title, so two of one kind can be told
+ * What a result or a refusal calls a change: its own title, so two of one kind can be told
  * apart, else what Things calls the to-do, else the card's heading line.
  */
 export function itemName(view: CardView, todos: ThingsTodos): string {
@@ -90,7 +168,7 @@ export function itemText(execution: ItemExecution): string {
   if (execution === undefined) return "Approved."
   if (execution === "executed") return "Done."
   if (execution === "running")
-    return "Approved and still running. If it does not finish, Activity lists it under Did not run."
+    return "Approved and still running. If it does not finish, What eido did lists it."
   return OUTCOME_TEXT[execution]
 }
 
@@ -114,22 +192,14 @@ export function resultSummary(items: GateBatchDecisionResult["items"]): {
   return { text: parts.join(" "), attention: failed > 0 }
 }
 
-const REFUSAL: Readonly<Record<BatchReason, string>> = {
-  duplicate: "The batch named a proposal twice.",
-  not_found: "A proposal no longer exists.",
-  not_pending: "A proposal was already decided.",
-  stale: "A proposal was opened again after you reviewed it. Review it again.",
-  changed: "A proposal no longer matched its hash, and the gate rejected it.",
-  ineligible: "A proposal can only be approved on its own.",
-  signature: "Signature refused. The gate logged this.",
-}
-
-/** Why the gate refused a batch, naming the proposal when it named one. */
-export function refusalText(reason?: BatchReason, title?: string): string {
-  const why = reason ? REFUSAL[reason] : "The gate refused the approval."
-  const which = title ? ` (${title})` : ""
-  return `${why}${which} Nothing was approved.`
-}
+/** Why none of a batch was approved, where no one change is at fault. */
+export const refusalText = (
+  reason: BatchReason | undefined,
+  strength: AccessConfirm
+): string =>
+  reason === "signature" && strength === "passkey"
+    ? "Your passkey wasn’t accepted. Nothing was approved."
+    : "Eido could not approve these. Nothing was approved."
 
 export const UNCONFIRMED_TEXT =
-  "The gate's answer did not arrive, so the proposals may or may not be approved. Check the queue and Activity before trying again. Nothing runs twice."
+  "No answer from your Mac, so these may or may not be approved. Look at the list and What eido did before you try again. Nothing runs twice."

@@ -1,9 +1,11 @@
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { getEnrolledPasskey } from "@/lib/auth/passkey"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
+  confirmFor,
   validateGateApiError,
   validateGateDecisionResult,
   validateGatePrepareApproval,
+  type AccessConfirm,
   type GateApiError,
   type GateDecisionRequest,
   type GateDecisionResult,
@@ -18,6 +20,7 @@ import {
 import { hashPayloadText } from "@/lib/approval/canonical"
 
 const APPROVALS_URL = "/api/gate/approvals"
+const INTENTS_URL = "/api/gate/intents"
 
 /** Why an approval step failed: a code the gate sent, or one raised on the device. */
 export type ApprovalFailure = {
@@ -47,10 +50,14 @@ async function refusal<T>(response: Response): Promise<ApprovalResult<T>> {
   } catch {
     // Not JSON: fall through to the generic failure.
   }
-  return failure("invalid_response", `The gate answered ${response.status}.`)
+  return failure(
+    "invalid_response",
+    `Eido could not do this (${String(response.status)}).`
+  )
 }
 
-const PAYLOAD_CHANGED = "The payload changed. Nothing was signed."
+const PAYLOAD_CHANGED =
+  "This does not match what Eido stored. Nothing was approved."
 
 /**
  * Recomputes the payload hash on this device (RFC 8785 canonical JSON, SHA-256) and returns the
@@ -87,22 +94,19 @@ export async function prepareApproval(
       }
     )
   } catch {
-    return failure("network", "The gate could not be reached.")
+    return failure("network", "No connection to your Mac.")
   }
   if (!response.ok) return refusal(response)
   try {
     const parsed = validateGatePrepareApproval(await response.json())
     if (!parsed.ok)
-      return failure(
-        "invalid_response",
-        "The gate sent an unreadable approval."
-      )
+      return failure("invalid_response", "Eido’s answer could not be read.")
     const verified = await verifyPayload(parsed.value)
     return verified === undefined
       ? failure("payload_changed", PAYLOAD_CHANGED)
       : { ok: true, value: verified }
   } catch {
-    return failure("invalid_response", "The gate sent an unreadable approval.")
+    return failure("invalid_response", "Eido’s answer could not be read.")
   }
 }
 
@@ -171,28 +175,83 @@ export async function signApproval(
     nonce: prepared.nonce,
     assertion,
   }
+  return sendDecision(
+    `${APPROVALS_URL}/${encodeURIComponent(prepared.intentId)}/decision`,
+    body,
+    signal
+  )
+}
+
+/** Posts one approval and reads how it ended. */
+async function sendDecision(
+  url: string,
+  body: unknown,
+  signal: AbortSignal | undefined
+): Promise<ApprovalResult<GateDecisionResult>> {
   let response: Response
   try {
-    response = await tracedFetch(
-      `${APPROVALS_URL}/${encodeURIComponent(prepared.intentId)}/decision`,
-      {
-        method: "POST",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-      }
-    )
+    response = await tracedFetch(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    })
   } catch {
-    return failure("network", "The gate could not be reached.")
+    return failure("network", "No connection to your Mac.")
   }
   if (!response.ok) return refusal(response)
   try {
     const parsed = validateGateDecisionResult(await response.json())
     return parsed.ok
       ? { ok: true, value: parsed.value }
-      : failure("invalid_response", "The gate sent an unreadable result.")
+      : failure("invalid_response", "Eido’s answer could not be read.")
   } catch {
-    return failure("invalid_response", "The gate sent an unreadable result.")
+    return failure("invalid_response", "Eido’s answer could not be read.")
   }
+}
+
+/** What a tap does, said beside the button before it is pressed. */
+export const TAP_EFFECT = "Takes effect at once. You can undo it after."
+
+type WaitingStep = Pick<GatePrepareApproval, "kind" | "injection"> &
+  Partial<Pick<GatePrepareApproval, "confirm" | "editedFrom">>
+
+/**
+ * How this waiting step is confirmed. The gate says so with every step it lists or prepares; from
+ * one that does not say, it is worked out here the way the gate does.
+ */
+export const strengthOf = (step: WaitingStep): AccessConfirm =>
+  step.confirm ??
+  (step.editedFrom === undefined ? confirmed(step) : strengthOnceEdited(step))
+
+const confirmed = ({ kind, injection }: WaitingStep): AccessConfirm =>
+  confirmFor(kind, injection !== undefined)
+
+/**
+ * How a step is confirmed once the owner changed its words: with the passkey, but for their own
+ * to-dos and a draft in their own mail, which nobody else sees.
+ */
+export const strengthOnceEdited = (step: WaitingStep): AccessConfirm =>
+  step.kind.startsWith("things.") || step.kind === "email.draft"
+    ? confirmed(step)
+    : "passkey"
+
+/**
+ * Approves a step that eido can undo and that nobody else is told about, on a tap (ADR 0023). The
+ * payload is hashed on this device first, and the id names exactly one payload: an edit is a new
+ * step with a new id, and this one is then no longer waiting. The gate works out the strength again
+ * and refuses a tap where it wants a signature.
+ */
+export async function tapApproval(
+  unverified: GatePrepareApproval,
+  signal?: AbortSignal
+): Promise<ApprovalResult<GateDecisionResult>> {
+  const prepared = await verifyPayload(unverified)
+  if (prepared === undefined) return failure("payload_changed", PAYLOAD_CHANGED)
+  return sendDecision(
+    `${INTENTS_URL}/${encodeURIComponent(prepared.intentId)}/tap`,
+    {},
+    signal
+  )
 }

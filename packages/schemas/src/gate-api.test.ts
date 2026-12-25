@@ -38,6 +38,7 @@ import {
   validateGateResolveRequest,
   validateGateResolveResult,
   validateGateRetryResult,
+  validateGateAlteredApproval,
   validateGateNotRunList,
   validateGateControlDenyReason,
   validateGateControlStatus,
@@ -547,6 +548,30 @@ describe("decision result and error", () => {
     ).toEqual(['$.state: must be one of "executed", "failed"'])
   })
 
+  test("an altered change always shows what it became, and bounds each text", () => {
+    const became = { payload: "{", cut: false }
+    const altered = {
+      id: "i-1",
+      kind: "email.send",
+      stoppedAt: "2026-05-01T10:00:00.000Z",
+      became,
+      resend: "no_copy",
+    }
+    expect(validateGateAlteredApproval(altered).ok).toBe(true)
+    expect(
+      errorsOf(validateGateAlteredApproval({ ...altered, became: undefined }))
+    ).not.toEqual([])
+    expect(
+      validateGateAlteredApproval({
+        ...altered,
+        approved: { payload: "x".repeat(200_001), cut: true },
+      }).ok
+    ).toBe(false)
+    expect(validateGateAlteredApproval({ ...altered, resend: "sent" }).ok).toBe(
+      false
+    )
+  })
+
   test("a not-run list item needs its outcome, code and time, and the connector is optional", () => {
     const item = {
       id: "i-1",
@@ -604,7 +629,7 @@ describe("decision result and error", () => {
     expect(
       errorsOf(validateGateApiError({ code: "teapot", message: "x" }))
     ).toEqual([
-      '$.code: must be one of "not_found", "already_decided", "verification_failed", "invalid_request", "unauthenticated", "misdirected_request", "unsupported_media_type", "tier_changed", "forbidden", "unavailable", "busy", "handshake_failed", "auth_failed", "things_unavailable", "automation_denied", "session_unavailable", "step_up_required", "supervisor_unavailable", "supervisor_failed", "stack_not_running", "unsupported_platform", "pin_mismatch", "certificate_mismatch", "claim_failed", "invalid_setup_token", "client_secret_required", "push_host_refused", "outcome_not_unknown"',
+      '$.code: must be one of "not_found", "already_decided", "verification_failed", "invalid_request", "unauthenticated", "misdirected_request", "unsupported_media_type", "tier_changed", "forbidden", "unavailable", "busy", "handshake_failed", "auth_failed", "things_unavailable", "automation_denied", "session_unavailable", "step_up_required", "supervisor_unavailable", "supervisor_failed", "stack_not_running", "unsupported_platform", "pin_mismatch", "certificate_mismatch", "claim_failed", "invalid_setup_token", "client_secret_required", "push_host_refused", "outcome_not_unknown", "clean_letters_taken", "clean_full", "opens_access", "stale"',
     ])
     expect(
       errorsOf(validateGateApiError({ code: "not_found", message: "" }))

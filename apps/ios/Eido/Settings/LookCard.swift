@@ -30,6 +30,7 @@ struct LookCard: View {
                 ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .labelsHidden()
+            .frame(minHeight: 44)
         }
     }
 

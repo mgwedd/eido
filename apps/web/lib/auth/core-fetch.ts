@@ -1,6 +1,6 @@
 import { newTraceId, TRACE_HEADER } from "@eido/schemas"
 
-import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role"
+import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role-path"
 
 const CORE_PREFIX = "/api/core/"
 

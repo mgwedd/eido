@@ -72,6 +72,7 @@ struct ThingCard: View {
                     .font(.subheadline)
                     .foregroundStyle(Palette.muted)
                     .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         } else {

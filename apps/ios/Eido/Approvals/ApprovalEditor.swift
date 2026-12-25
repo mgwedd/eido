@@ -20,7 +20,7 @@ struct ApprovalEditor: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            FootedPage(place: "form") {
                 VStack(alignment: .leading, spacing: 24) {
                     ForEach(EditSection.of(model.fields)) { section in
                         EditSectionView(model: model, section: section)
@@ -29,11 +29,11 @@ struct ApprovalEditor: View {
                     outcome
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
+            } foot: {
+                foot
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Palette.background)
-            .safeAreaInset(edge: .bottom, spacing: 0) { foot }
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

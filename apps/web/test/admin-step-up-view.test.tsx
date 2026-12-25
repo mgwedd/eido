@@ -118,6 +118,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it("a provider inside another shares its step-up and shows no prompt of its own", async () => {
+  const fetchMock = stubGate(null)
+  await act(async () => {
+    root.render(
+      <AdminProvider>
+        <p>outer</p>
+        <AdminProvider>
+          <Probe />
+        </AdminProvider>
+      </AdminProvider>
+    )
+  })
+  await settle()
+  expect(
+    fetchMock.mock.calls.filter(([url]) => url === "/api/gate/auth/step-up")
+  ).toHaveLength(1)
+  await act(async () => {
+    void admin().elevated("Use qwen", vi.fn())
+  })
+  expect(document.body.querySelectorAll("form")).toHaveLength(1)
+  await click("Cancel")
+})
+
 describe("AdminProvider elevated", () => {
   it("runs at once while the session is stepped up", async () => {
     stubGate(FUTURE)
@@ -187,7 +210,7 @@ describe("AdminProvider elevated", () => {
     await click("Confirm with passkey")
     expect(promptText()).toContain("Not confirmed")
     stubGate(null)
-    await click("Try again")
+    await click("Try again with passkey")
     expect(await pending).toEqual({ kind: "ok", status: 200, value: 3 })
   })
 
@@ -243,7 +266,8 @@ describe("AdminProvider signed", () => {
     })
     expect(promptText()).toContain("Sign this change")
     expect(promptText()).toContain("enrolment_code.issue")
-    expect(promptText()).toContain("abcd 1234")
+    await click("Exact values")
+    expect(promptText()).toContain("abcd1234".repeat(8))
     expect(send).not.toHaveBeenCalled()
     await click("Sign with passkey")
     expect(await pending).toEqual({ kind: "ok", status: 200, value: "done" })
@@ -273,6 +297,43 @@ describe("AdminProvider signed", () => {
     await click("Sign with passkey")
     expect(await pending).toEqual({ kind: "expired" })
     expect(push).toHaveBeenCalledWith("/unlock?next=%2Fadmin%2Fmodel&expired=1")
+  })
+})
+
+describe("AdminProvider tapped", () => {
+  const ok = { kind: "ok", status: 200, value: "gone" } as const
+
+  it("says what goes before the tap, and asks for no passkey", async () => {
+    stubGate(null)
+    const get = stubPasskey(async () => new FakeCredential())
+    await mount()
+    const send = vi.fn(async (): Promise<GateOutcome<string>> => ok)
+    let pending: Promise<AdminResult<string>> | undefined
+    await act(async () => {
+      pending = admin().tapped(
+        { action: "Remove this key", fields: [["Vendor", "example"]] },
+        send
+      )
+    })
+    expect(promptText()).toContain("Remove this key?")
+    expect(promptText()).toContain("Vendorexample")
+    expect(send).not.toHaveBeenCalled()
+    await click("Remove this key")
+    expect(await pending).toEqual(ok)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it("keeps it when the owner closes the prompt", async () => {
+    stubGate(null)
+    await mount()
+    const send = vi.fn()
+    let pending: Promise<AdminResult<never>> | undefined
+    await act(async () => {
+      pending = admin().tapped({ action: "Remove this key", fields: [] }, send)
+    })
+    await click("Cancel")
+    expect(await pending).toEqual({ kind: "cancelled" })
+    expect(send).not.toHaveBeenCalled()
   })
 })
 

@@ -11,7 +11,9 @@ import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
 import type { AssistantSurface } from "@eido/schemas"
-import type { PassCli } from "../pass/pass-cli"
+import type { CleanStore } from "../clean/store"
+import type { PassReaders } from "../pass/reader"
+import type { PassCommandStates } from "../pass/routes"
 import type { DriveReader } from "../proton-drive/reader"
 
 export type PhoneState = {
@@ -39,7 +41,7 @@ export type PhoneState = {
   fileHelper?: FileHelper
   /** The stack supervisor's socket client (#659); undefined when the gate runs outside the stack. */
   supervisor?: SupervisorClient
-  /** The gate vault the Admin page's signed secret routes seal into (#661); undefined without one. */
+  /** The gate vault the web app's signed secret routes seal into (#661); undefined without one. */
   vault?: Vault
   /** The Bridge pin the gate runs with and its certificate file (#661); undefined without Bridge. */
   bridge?: {
@@ -58,10 +60,12 @@ export type PhoneState = {
   messages?: MessagesReader
   /** The assistant connector's Mac-local ceiling (ADR 0019); empty when the link is not set up. */
   assistantSurfaces?: readonly AssistantSurface[]
-  /** The pinned Proton Pass CLI (ADR 0021); undefined when not set up or refused at start. */
-  pass?: PassCli
-  /** Whether the Mac names a Proton Pass CLI at all. */
-  passConfigured?: boolean
+  /** The password managers' readers (ADR 0021); undefined without a vault. */
+  pass?: PassReaders
+  /** Whether each password manager's pinned command can run. */
+  passCommands?: PassCommandStates
   /** Reads the owner's signed Proton Drive folders (ADR 0022). */
   drive?: DriveReader
+  /** The text cleaner's saved way back; undefined without a gate vault to seal it. */
+  clean?: CleanStore
 }

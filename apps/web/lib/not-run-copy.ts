@@ -1,14 +1,17 @@
+import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { displayName } from "@/lib/connectors"
 import {
-  OUTCOME_LABEL,
   canSettle,
+  isAltered,
   sendsEmail,
   type NotRun,
   type NotRunItem,
 } from "@/lib/exec-outcome"
+import { thingHref } from "@/lib/things"
 
 /** What the "Did not run" list says about one write: what happened and the next step. */
 export type NotRunCopy = {
+  /** How it ended, in a few words. */
   label: string
   text: string
   /** Where the step is done, when the web app has the page for it. */
@@ -17,10 +20,11 @@ export type NotRunCopy = {
   canSettle: boolean
 }
 
-const CONNECTORS = { href: "/connectors", label: "Open connectors" }
-const FOLDERS = { href: "/settings/folders/edit", label: "Allowed folders" }
+const CONNECTORS = { href: thingHref("connections"), label: "Connections" }
+const FOLDERS = { href: thingHref("folders"), label: "Allowed folders" }
+const ACCESS = { href: thingHref("access"), label: "Who gets what" }
 const CONVERSATIONS = {
-  href: "/admin/connectors/messages",
+  href: thingHref("messages"),
   label: "Allowed conversations",
 }
 
@@ -29,30 +33,40 @@ type Reason = { text: string; link?: NotRunCopy["link"] }
 /**
  * Every code the gate's executor leaves on an approved write that did not run, in plain words
  * (`packages/gate/src/internal/executor.ts` and the writers it calls). `place` is the app the write
- * goes to. A refused write says "retry", since its approval still stands; a failed one is over, so
+ * goes to, `rule` the access rule about it. A refused write says "retry", since its approval still stands; a failed one is over, so
  * its step is to ask again.
  */
-const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
+const REASONS: Readonly<
+  Record<string, (place: string, rule: NotRunCopy["link"]) => Reason>
+> = {
   not_started: () => ({
     text: "Approved, but it never ran. Nothing was sent. Retry to run it now.",
+  }),
+  closed: (_, rule) => ({ text: CLOSED_TEXT, link: rule ?? ACCESS }),
+  asks_now: (_, rule) => ({
+    text: "Not done. Your rule now asks you first. Ask for it again, then approve it.",
+    link: rule ?? ACCESS,
+  }),
+  already_again: () => ({
+    text: "It was asked for again meanwhile, so this one was not sent.",
   }),
   session_unavailable: () => ({
     text: "Your Mac was signed out, so nothing was sent. Sign in, then retry.",
   }),
   connector_unavailable: (place) => ({
-    text: `${place} was off or paused, so nothing was sent. Check it under Connectors, then retry.`,
+    text: `${place} was off or paused, so nothing was sent. Check it under Connections, then retry.`,
     link: CONNECTORS,
   }),
   connector_misconfigured: (place) => ({
-    text: `${place} is not fully set up on your Mac, so nothing was sent. Check it under Connectors, then retry.`,
+    text: `${place} is not fully set up on your Mac, so nothing was sent. Check it under Connections, then retry.`,
     link: CONNECTORS,
   }),
   unknown_writer: (place) => ({
-    text: `Eido is not set up to do this with ${place}. Nothing was sent. Check it under Connectors, then retry.`,
+    text: `Eido is not set up to do this with ${place}. Nothing was sent. Check it under Connections, then retry.`,
     link: CONNECTORS,
   }),
   file_helper_unavailable: () => ({
-    text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders under Connectors, then retry.",
+    text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders under Connections, then retry.",
     link: CONNECTORS,
   }),
   root_not_allowed: () => ({
@@ -158,7 +172,7 @@ export function notRunCopy(
     const closed = !canSettle(item)
     const email = sendsEmail(item.kind)
     return {
-      label: OUTCOME_LABEL.unknown,
+      label: "May not have gone through",
       text: closed
         ? `This may have gone through, but Eido could not record it. Check ${email ? `Sent in ${place}` : place}. Eido won't send it again.`
         : email
@@ -169,11 +183,16 @@ export function notRunCopy(
   }
   const reason =
     item.code !== undefined && Object.hasOwn(REASONS, item.code)
-      ? REASONS[item.code]?.(place)
+      ? REASONS[item.code]?.(place, ruleOf(item))
       : undefined
   return {
-    label:
-      item.code === "not_started" ? "Not run" : OUTCOME_LABEL[item.outcome],
+    label: isAltered(item)
+      ? "Blocked, it had been altered"
+      : item.code === "not_started"
+        ? "Approved, but it never ran"
+        : item.outcome === "refused"
+          ? "Not allowed to run"
+          : "Did not go through",
     ...(reason ?? { text: OTHERWISE[item.outcome](place) }),
     canSettle: false,
   }

@@ -49,7 +49,8 @@ struct SecretsTests {
         #expect(RootView.isCovered(ready, scene: .inactive, isSigning: false))
         #expect(!RootView.isCovered(ready, scene: .inactive, isSigning: true))
         #expect(!RootView.isCovered(.enrolment, scene: .inactive, isSigning: false))
-        #expect(!RootView.isCovered(.locked, scene: .background, isSigning: false))
+        #expect(RootView.isCovered(.locked, scene: .background, isSigning: false))
+        #expect(!RootView.isCovered(.locked, scene: .inactive, isSigning: false))
     }
 
     @Test("the cover goes up while a full-screen card holds the view out of its window, and comes down again")

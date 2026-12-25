@@ -360,7 +360,10 @@ struct PushCoordinatorTests {
         await t.coordinator.tapped(try t.event(.recoveryStarted))
         await t.coordinator.tapped(try t.event(.executionNotRun))
         await t.coordinator.tapped(try t.event(.connectorStopped))
-        #expect(t.opened.things == [ThingRef(.recovery), ThingRef(.done), ThingRef(.connections)])
+        await t.coordinator.tapped(try t.event(.manyChanges, id: "run-1"))
+        #expect(t.opened.things == [
+            ThingRef(.recovery), ThingRef(.done), ThingRef(.connections), ThingRef(.done, ["run": "run-1"]),
+        ])
     }
 
     @Test("a payload that is not id-only does nothing, not even a request to the gate")

@@ -144,19 +144,18 @@ private struct BillRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if typeSize.isAccessibilitySize || needsRoom {
+            let stacks = typeSize.isAccessibilitySize || needsRoom
+            let row = stacks
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
+            let side = stacks
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            row {
                 summary
-                VStack(alignment: .leading, spacing: 8) {
+                side {
                     amount
                     actions
                 }
-                .padding(.bottom, 8)
-            } else {
-                HStack(spacing: 12) {
-                    summary
-                    amount
-                    actions
-                }
+                .padding(.bottom, stacks ? 8 : 0)
             }
             if let problem {
                 Text(problem).font(.subheadline).foregroundStyle(Palette.stopped).padding(.bottom, 8)
@@ -223,7 +222,7 @@ private struct BillRow: View {
         case .notPaid?:
             VStack(alignment: .leading, spacing: 4) {
                 Text("Kept open as not paid.").font(.subheadline).foregroundStyle(Palette.muted)
-                HStack(spacing: 8) {
+                RowOrStack(spacing: 8, stackSpacing: 8) {
                     settleOpen
                     Button("Undo") { model.undoNotPaid(item) }
                         .buttonStyle(.quiet)
@@ -236,7 +235,7 @@ private struct BillRow: View {
             if let hint {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(DayWords.looksPaid(hint, today: today)).font(.subheadline).foregroundStyle(Palette.secondary)
-                    HStack(spacing: 8) {
+                    RowOrStack(spacing: 8, stackSpacing: 8) {
                         settle("Mark as paid", "Mark as paid")
                         Button("Not paid") { model.sayNotPaid(item) }
                             .buttonStyle(.quiet)

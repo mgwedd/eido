@@ -309,7 +309,7 @@ function keyFactsFor(
   }
 
   if (unconfirmedCount > 0) {
-    let href: string = "/queue"
+    let href: string = "/?open=waiting"
     try {
       const eventRow = db
         .prepare(
@@ -318,7 +318,7 @@ function keyFactsFor(
         .get(`ext:${unconfirmedExtractionId}`) as
         { intent_id?: string } | undefined
       if (eventRow?.intent_id) {
-        href = `/queue?intent=${eventRow.intent_id}`
+        href = `/?open=waiting&intent=${encodeURIComponent(eventRow.intent_id)}`
       }
     } catch {
       // events table might not exist

@@ -25,6 +25,7 @@ import {
   startFakeSessionBridge,
 } from "./session-bridge/fake-session-bridge.test-support"
 import type { FakeAnswer } from "./session-bridge/fake-session-bridge.test-support"
+import { withState } from "./things/fake-things.test-support"
 import { bridgeThingsRunner } from "./things/runner"
 import type { ThingsScriptRunner } from "./things/runner"
 import {
@@ -549,12 +550,10 @@ describe("executor", () => {
       s.db
         .prepare("SELECT inverse_op FROM executions WHERE intent_id=?")
         .get(f.id)?.["inverse_op"]
-    ).toBeNull()
-    expect(await f.executor.undo(f.id)).toEqual({
-      ok: false,
-      code: "undo_not_allowed",
-    })
-    expect(f.transport).toHaveBeenCalledTimes(1)
+    ).toEqual(expect.any(String))
+    // A change that can be undone stays undoable after the owner approved it (ADR 0023).
+    expect(await f.executor.undo(f.id)).toMatchObject({ ok: true })
+    expect(f.transport).toHaveBeenCalledTimes(2)
   })
 
   it("refuses undo with no inverse and before execution", async () => {
@@ -1161,8 +1160,8 @@ describe("executor", () => {
       tamper?: (real: UpstreamWriter) => UpstreamWriter
     ) {
       s = setup([thingsManifest()])
-      const runner = vi.fn<ThingsScriptRunner>(() =>
-        Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n")
+      const runner = vi.fn<ThingsScriptRunner>(
+        withState(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n"))
       )
       const writers = THINGS_WRITERS.map((w) =>
         tamper !== undefined && w.kind === kind ? tamper(w) : w

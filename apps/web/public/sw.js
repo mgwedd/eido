@@ -1,8 +1,9 @@
-/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, CONNECTORS_URL, RECEIPTS_URL, SIGN_IN_URL, TRACE_HEADER, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, recordProbeReceipt, uploadProbeReceipts */
+/* global RECEIPTS_URL, TRACE_HEADER, alertTarget, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, pageCacheKey, recordProbeReceipt, uploadProbeReceipts */
 /* Eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
-var CACHE = "eido-shell-v1"
+// v2: the pages before the chat are dropped with the old cache.
+var CACHE = "eido-shell-v2"
 
 // The push receipt log (#40): one entry per probe push, kept until the gate has taken it.
 var RECEIPT_DB = "eido-push-receipts"
@@ -111,7 +112,7 @@ self.addEventListener("activate", function (event) {
   )
 })
 
-function store(request, response) {
+function store(key, response) {
   var cacheable = isCacheableResponse({
     status: response.status,
     type: response.type,
@@ -120,19 +121,18 @@ function store(request, response) {
   if (!cacheable) return Promise.resolve()
   var copy = response.clone()
   return caches.open(CACHE).then(function (cache) {
-    return cache.put(request, copy)
+    return cache.put(key, copy)
   })
 }
 
-function networkFirst(event, fallbackUrl) {
-  var request = event.request
-  return fetch(request)
+function networkFirst(event, key, fallbackUrl) {
+  return fetch(event.request)
     .then(function (response) {
-      event.waitUntil(store(request, response))
+      event.waitUntil(store(key, response))
       return response
     })
     .catch(function () {
-      return caches.match(request).then(function (cached) {
+      return caches.match(key).then(function (cached) {
         if (cached) return cached
         if (fallbackUrl) return caches.match(fallbackUrl)
         return Response.error()
@@ -163,9 +163,10 @@ self.addEventListener("fetch", function (event) {
 
   if (kind === "static") event.respondWith(cacheFirst(event))
   else if (kind === "navigation") {
-    event.respondWith(networkFirst(event, "/"))
+    event.respondWith(networkFirst(event, pageCacheKey(request.url), "/"))
     event.waitUntil(uploadReceipts())
-  } else if (kind === "api-read") event.respondWith(networkFirst(event, null))
+  } else if (kind === "api-read")
+    event.respondWith(networkFirst(event, request, null))
 })
 
 /** Puts the count of waiting approvals on the app's icon, where the browser can; 0 clears it. */
@@ -208,23 +209,15 @@ self.addEventListener("push", function (event) {
   )
 })
 
-// A window already open on the page a notification names is only brought forward, so it is told to
-// read again: what it shows predates the notification. hooks/use-refresh-on-return.ts listens.
+// A window already open is only brought forward, so it is told what to open and to read again: what
+// it shows predates the notification. components/ask-view.tsx and hooks/use-refresh-on-return.ts
+// listen.
 var REFRESH_MESSAGE = "eido:refresh"
 
 self.addEventListener("notificationclick", function (event) {
   event.notification.close()
   var data = event.notification.data
-  var path = APPROVAL_QUEUE_URL
-  if (
-    data &&
-    (data.url === SIGN_IN_URL ||
-      data.url === ACTIVITY_URL ||
-      data.url === CONNECTORS_URL)
-  ) {
-    path = data.url
-  }
-  var target = new URL(path, self.location.origin).href
+  var target = new URL(alertTarget(data && data.url), self.location.origin)
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
@@ -232,12 +225,18 @@ self.addEventListener("notificationclick", function (event) {
         for (var i = 0; i < clients.length; i++) {
           var client = clients[i]
           var url = new URL(client.url)
-          if (url.origin === self.location.origin && url.pathname === path) {
+          if (
+            url.origin === target.origin &&
+            url.pathname === target.pathname
+          ) {
+            // The chat opens what the address names, and reads it again if it is open already.
+            if (target.pathname === "/")
+              client.postMessage({ type: "eido:open", search: target.search })
             client.postMessage(REFRESH_MESSAGE)
             return client.focus()
           }
         }
-        return self.clients.openWindow(target)
+        return self.clients.openWindow(target.href)
       })
   )
 })

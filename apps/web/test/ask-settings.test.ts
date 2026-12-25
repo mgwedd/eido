@@ -229,7 +229,7 @@ describe("signProposal", () => {
     const ceremony = routesAnswered.proposals?.[0]?.ceremony
     if (ceremony === undefined || !signedOnCard(ceremony))
       throw new Error("expected a card ceremony")
-    expect(await signProposal(ceremony)).toEqual({ status: "saved" })
+    expect(await signProposal(ceremony, "passkey")).toEqual({ status: "saved" })
     expect(calls.map((call) => call.url)).toEqual([
       "/api/gate/inference/routes/prepare",
       "/api/gate/inference/routes/complete",
@@ -242,11 +242,31 @@ describe("signProposal", () => {
     const ceremony = settingsAnswered.proposals?.[0]?.ceremony
     if (ceremony === undefined || !signedOnCard(ceremony))
       throw new Error("expected a card ceremony")
-    expect(await signProposal(ceremony)).toEqual({ status: "saved" })
+    expect(await signProposal(ceremony, "passkey")).toEqual({ status: "saved" })
     expect(calls.map((call) => call.url)).toEqual([
       "/api/gate/permissions/tools/prepare",
       "/api/gate/permissions/tools/complete",
     ])
+  })
+
+  it("stores a tool limit that only tightens on a tap, with no ceremony", async () => {
+    const calls = stubGate(json(200, {}))
+    const ceremony = settingsAnswered.proposals?.[0]?.ceremony
+    if (ceremony === undefined || !signedOnCard(ceremony))
+      throw new Error("expected a card ceremony")
+    expect(await signProposal(ceremony, "tap")).toEqual({ status: "closed" })
+    expect(calls.map((call) => call.url)).toEqual(["/api/gate/control/narrow"])
+  })
+
+  it("asks for the passkey after all when the gate says a route opens something", async () => {
+    stubGate(
+      json(200, {}),
+      json(409, { code: "unknown", message: "it opens something" })
+    )
+    const ceremony = routesAnswered.proposals?.[0]?.ceremony
+    if (ceremony === undefined || !signedOnCard(ceremony))
+      throw new Error("expected a card ceremony")
+    expect(await signProposal(ceremony, "tap")).toEqual({ status: "opens" })
   })
 
   it("leaves folder and re-pin ceremonies to the pages that run them", () => {

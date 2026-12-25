@@ -63,7 +63,7 @@ describe("loadNotRun", () => {
 describe("queueBanner", () => {
   test("says what happened for each outcome that did not complete", () => {
     expect(queueBanner("refused", "things.add_todo")?.text).toBe(
-      "Approved, but the gate refused it. Nothing was sent."
+      "Approved, but Eido did not do it. Nothing was sent."
     )
     expect(queueBanner("failed", "things.add_todo")?.text).toBe(
       "Approved, but it did not go through."

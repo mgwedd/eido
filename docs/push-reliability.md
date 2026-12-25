@@ -12,13 +12,13 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 
 ## What is pushed, and when
 
-| Event                                    | Payload                                         | Opens         |
-| ---------------------------------------- | ----------------------------------------------- | ------------- |
-| Approvals wait                           | `{v:1, pending:<n>}`                            | `/queue`      |
-| A write did not run                      | `{v:1, execution:<refused, failed or unknown>}` | `/activity`   |
-| A connector stopped until the owner acts | `{v:1, connector:"stopped"}`                    | `/connectors` |
-| A passkey recovery started               | `{v:1, recovery:"started"}`                     | `/unlock`     |
-| Probe                                    | `{v:1, probe:<id>, sentAt}`                     | `/queue`      |
+| Event                                    | Payload                                         | Opens                |
+| ---------------------------------------- | ----------------------------------------------- | -------------------- |
+| Approvals wait                           | `{v:1, pending:<n>}`                            | `/?open=waiting`     |
+| A write did not run                      | `{v:1, execution:<refused, failed or unknown>}` | `/?open=done`        |
+| A connector stopped until the owner acts | `{v:1, connector:"stopped"}`                    | `/?open=connections` |
+| A passkey recovery started               | `{v:1, recovery:"started"}`                     | `/unlock`            |
+| Probe                                    | `{v:1, probe:<id>, sentAt}`                     | `/?open=waiting`     |
 
 In the iPhone app the same events open the matching card: the approval, What eido did, Connections or Recovery.
 
@@ -41,7 +41,7 @@ In the iPhone app the same events open the matching card: the approval, What eid
 | `POST /push/receipts`   | The service worker's upload: `{deviceNow, receipts:[{probe, receivedAt}]}`, max 200. |
 | `GET /push/reliability` | The verdict: counts and `pass`, `fail` or `insufficient`.                            |
 
-All three are reached from the web through `/api/gate/push/...`. There is no probe control in the app: the design has none, so a run is driven with the signed-in session, 20 or more sends over seven days.
+All three are reached from the web through `/api/gate/push/...`. "Send a test alert" in Look, alerts and shortcuts sends one probe, so each press also counts here. A run is driven with the signed-in session, 20 or more sends over seven days.
 
 ## The verdict
 
@@ -57,10 +57,10 @@ Everything above is tested against a fake push service (201, 404, 410, 429, 5xx)
 
 ## Native app push (APNs)
 
-The native iOS app (#1169) gets the same push events as the PWA through APNs (#1176): a pending approval (coalesced by the same window), a recovery that started, an execution that did not run, and a connector that stopped. The sender is `packages/gate/src/internal/push-apns.ts`; it uses `node:http2` to the one APNs host the `EIDO_APNS_ENVIRONMENT` setting names, signs a provider token with the `.p8` key from the vault, and shares the notifier's expiry rule (`apns-expiration` is 12 hours from the send, the same as Web Push's `ttl`; `apns-collapse-id` is the category, so the phone keeps one notification of each) and its audit trail.
+The native iOS app (#1169) gets the push events of the table above, except the probe, through APNs (#1176). The sender is `packages/gate/src/internal/push-apns.ts`; it uses `node:http2` to the one APNs host the `EIDO_APNS_ENVIRONMENT` setting names, signs a provider token with the `.p8` key from the vault, and shares the notifier's expiry rule (`apns-expiration` is 12 hours from the send, the same as Web Push's `ttl`; `apns-collapse-id` is the category, so the phone keeps one notification of each) and its audit trail.
 
 - A device registers its token with `POST /push/apns` (session tier, so it needs the device's `eido_gate_session`). Tokens are stored per device. Revoking the device removes its tokens, and a 410, or a 400 with `BadDeviceToken`, from APNs removes the token (audited as `push.apns_removed`).
-- A device removes its own token with `POST /push/apns/remove` (#1199), which the app calls as it signs out. The route is session tier and takes the body `{}`: it removes the live tokens of the session's own device credential and nothing else, so it cannot name a token or reach another device (a body with any field is a 400). It answers `{removed: n}`; a second call removes nothing and answers `{removed: 0}`. Each removal is audited as `push.apns_removed` with the reason `unregistered`, by the approver, never with the token. It works whether or not APNs is configured.
+- A device removes its own token with `POST /push/apns/remove` (#1199), which the app calls when you remove this iPhone or the gate says it was revoked, and not when it locks. The route is session tier and takes the body `{}`: it removes the live tokens of the session's own device credential and nothing else, so it cannot name a token or reach another device (a body with any field is a 400). It answers `{removed: n}`; a second call removes nothing and answers `{removed: 0}`. Each removal is audited as `push.apns_removed` with the reason `unregistered`, by the approver, never with the token. It works whether or not APNs is configured.
 - The payload is `{aps:{alert:{loc-key}, category, mutable-content}, v:1, category, id}`: a category and an opaque id, no count, no intent, no text. For a pending approval the id is the newest pending approval's id (#1199), a random UUID the gate made, so a tap opens that approval even when several wait; for the other events it is a fresh event id. The app opens and asks the gate what is waiting.
 - Audit: one row per token per event, `push.apns_<event>_<outcome>.<status>` with the event `pending`, `recovery`, `execution` or `connector`: `push.apns_pending_sent.200`, `push.apns_pending_failed.503`, `push.apns_recovery_failed.error` (no answer), `push.apns_execution_gone.410` and `push.apns_pending_gone.400` (BadDeviceToken; the token is removed). `unavailable` carries no status because nothing was sent. The row names the token by its row id and holds a hash of the category and APNs `reason`; never a token, a payload or the provider key.
 - A 429, a 5xx or no answer is audited, and the alert is sent again as described above when no other device got it. A 403 with `ExpiredProviderToken` drops the cached provider token so the next send signs a new one.

@@ -35,11 +35,9 @@ import {
   loadSearch,
   matchCountLabel,
   MAX_QUERY_LENGTH,
-  routeUrl,
   SEARCH_DEBOUNCE_MS,
   snippetParts,
   turnCountLabel,
-  type AskRoute,
   type ConversationLoad,
   type KindFilter,
   type SearchLoad,
@@ -135,24 +133,11 @@ function ResultList({
               size="sm"
               className={cn("min-h-11", current && "border-ring bg-muted")}
               render={
-                <a
-                  href={routeUrl({
-                    search: null,
-                    conversation: hit.conversationId,
-                    turn: hit.turnId ?? null,
-                  })}
+                <button
+                  type="button"
+                  className="text-left"
                   aria-current={current ? "true" : undefined}
-                  onClick={(event) => {
-                    if (
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.shiftKey ||
-                      event.button !== 0
-                    )
-                      return
-                    event.preventDefault()
-                    onOpen(hit)
-                  }}
+                  onClick={() => onOpen(hit)}
                 />
               }
             >
@@ -208,7 +193,7 @@ function CondensedText({ label, text }: { label: string; text: string }) {
     <>
       <Marker variant="separator">
         <MarkerContent>
-          <h3>{label}</h3>
+          <h4>{label}</h4>
         </MarkerContent>
       </Marker>
       <Message>
@@ -270,11 +255,11 @@ function Viewer({
   const back = (
     <Button
       variant="ghost"
-      className="min-h-11 self-start min-[1100px]:hidden"
+      className="min-h-11 self-start @4xl:hidden"
       onClick={onBack}
     >
       <ChevronLeft aria-hidden />
-      Back to results
+      Back
     </Button>
   )
   return (
@@ -305,7 +290,7 @@ function Viewer({
               className="min-h-11 self-start"
               onClick={onBack}
             >
-              Back to results
+              Back
             </Button>
           </AlertDescription>
         </Alert>
@@ -329,9 +314,9 @@ function Viewer({
           <CardContent className="flex flex-col gap-6">
             <header className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex flex-col gap-0.5">
-                <h2 className="font-semibold tabular-nums">
+                <h3 className="font-semibold tabular-nums">
                   {conversationDate(viewer.conversation) ?? "Conversation"}
-                </h2>
+                </h3>
                 <p className="text-xs text-muted-foreground tabular-nums">
                   {turnCountLabel(viewer.conversation.turns.length)}
                 </p>
@@ -369,10 +354,6 @@ function Viewer({
                 />
               </div>
             )}
-            <p className="text-xs text-muted-foreground">
-              Past answers are shown as they were given. Proposals from them are
-              not offered again.
-            </p>
           </CardContent>
         </Card>
       )}
@@ -388,11 +369,10 @@ export function AskSearchScreen({
   viewer,
   selected,
   threadNames,
-  inputRef,
+  children,
   onText,
   onKind,
   onClearText,
-  onClose,
   onRetry,
   onOpen,
   onBackToResults,
@@ -407,11 +387,11 @@ export function AskSearchScreen({
   selected: { conversation: string | null; turn: string | null }
   /** Names of the bound threads, by conversation id: a hit from one carries its thread's name. */
   threadNames?: ReadonlyMap<string, string>
-  inputRef?: React.Ref<HTMLInputElement>
+  /** Shown under the field until something is searched for. */
+  children?: React.ReactNode
   onText: (text: string) => void
   onKind: (kind: KindFilter) => void
   onClearText: () => void
-  onClose: () => void
   onRetry: () => void
   onOpen: (hit: SearchHit) => void
   onBackToResults: () => void
@@ -426,125 +406,122 @@ export function AskSearchScreen({
         ? list.previous
         : []
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5">
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Search</h1>
-        <Button variant="outline" className="min-h-11" onClick={onClose}>
-          <X aria-hidden />
-          Close search
-        </Button>
-      </header>
-      <div className="grid min-w-0 items-start gap-4 min-[1100px]:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <section
-          aria-label="Search results"
+    <div className="grid min-w-0 items-start gap-4 @4xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <section
+        aria-label="Search results"
+        className={cn(
+          "flex min-w-0 flex-col gap-3",
+          viewing && "@max-4xl:hidden"
+        )}
+      >
+        <InputGroup className="h-auto min-h-11">
+          <InputGroupAddon align="inline-start">
+            <Search aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            aria-label="Search past conversations"
+            placeholder="Search past conversations"
+            value={text}
+            maxLength={MAX_QUERY_LENGTH}
+            disabled={offline}
+            className="min-h-11 text-base"
+            onChange={(event) => onText(event.target.value)}
+            onKeyDown={(event) => {
+              // Esc clears the field first; a second one is the card's.
+              if (event.key === "Escape" && text !== "") {
+                event.preventDefault()
+                onClearText()
+              }
+            }}
+          />
+          {text !== "" && !offline && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                size="icon-sm"
+                className="min-h-11 min-w-11"
+                aria-label="Clear"
+                onClick={onClearText}
+              >
+                <X aria-hidden />
+              </InputGroupButton>
+            </InputGroupAddon>
+          )}
+        </InputGroup>
+        {!isSearchable(text) && children}
+        <div
           className={cn(
-            "flex min-w-0 flex-col gap-3",
-            viewing && "max-[1099px]:hidden"
+            "flex flex-wrap items-center justify-between gap-2",
+            !offline && !isSearchable(text) && "hidden"
           )}
         >
-          <InputGroup className="h-auto min-h-11">
-            <InputGroupAddon align="inline-start">
-              <Search aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              ref={inputRef}
-              type="search"
-              aria-label="Search past conversations"
-              placeholder="Search past conversations"
-              value={text}
-              maxLength={MAX_QUERY_LENGTH}
-              disabled={offline}
-              className="min-h-11 text-base"
-              onChange={(event) => onText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault()
-                  onClose()
-                }
-              }}
-            />
-            {text !== "" && !offline && (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-sm"
-                  className="min-h-11 min-w-11"
-                  aria-label="Clear"
-                  onClick={onClearText}
-                >
-                  <X aria-hidden />
-                </InputGroupButton>
-              </InputGroupAddon>
-            )}
-          </InputGroup>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <ToggleGroup
-              aria-label="Show"
-              variant="outline"
-              spacing={1}
-              value={[kind]}
-              onValueChange={(next) => {
-                const picked = KIND_FILTERS.find((f) => f.value === next[0])
-                if (picked) onKind(picked.value)
-              }}
-            >
-              {KIND_FILTERS.map((filter) => (
-                <ToggleGroupItem
-                  key={filter.value}
-                  value={filter.value}
-                  disabled={offline}
-                  className="min-h-11 px-4 aria-pressed:bg-foreground aria-pressed:text-background"
-                >
-                  {filter.label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <p role="status" className="text-sm text-muted-foreground">
-              {statusMessage(list, offline)}
-            </p>
-          </div>
-          {!offline && list.status === "error" && (
-            <Alert variant="destructive">
-              <AlertDescription>
-                <p>Search is not responding. Check the host.</p>
-                <Button
-                  variant="outline"
-                  className="min-h-11 self-start"
-                  onClick={onRetry}
-                >
-                  Retry
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-          {!offline && list.status === "none" && (
-            <Button
-              variant="outline"
-              className="min-h-11 self-start"
-              onClick={onClearText}
-            >
-              Clear search
-            </Button>
-          )}
-          {!offline && shown.length > 0 && (
-            <ResultList
-              hits={shown}
-              dimmed={list.status === "searching"}
-              selected={selected}
-              threadNames={threadNames}
-              onOpen={onOpen}
-            />
-          )}
-        </section>
-        {viewer.status !== "none" && (
-          <Viewer
-            viewer={viewer}
-            turn={selected.turn}
-            onBack={onBackToResults}
-            onNewQuestion={onNewQuestion}
-            onRetry={onRetryViewer}
+          <ToggleGroup
+            aria-label="Show"
+            variant="outline"
+            spacing={1}
+            value={[kind]}
+            onValueChange={(next) => {
+              const picked = KIND_FILTERS.find((f) => f.value === next[0])
+              if (picked) onKind(picked.value)
+            }}
+          >
+            {KIND_FILTERS.map((filter) => (
+              <ToggleGroupItem
+                key={filter.value}
+                value={filter.value}
+                disabled={offline}
+                className="min-h-11 px-4 aria-pressed:bg-foreground aria-pressed:text-background"
+              >
+                {filter.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <p role="status" className="text-sm text-muted-foreground">
+            {statusMessage(list, offline)}
+          </p>
+        </div>
+        {!offline && list.status === "error" && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              <p>Search is not responding. Check the host.</p>
+              <Button
+                variant="outline"
+                className="min-h-11 self-start"
+                onClick={onRetry}
+              >
+                Retry
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+        {!offline && list.status === "none" && (
+          <Button
+            variant="outline"
+            className="min-h-11 self-start"
+            onClick={onClearText}
+          >
+            Clear search
+          </Button>
+        )}
+        {!offline && shown.length > 0 && (
+          <ResultList
+            hits={shown}
+            dimmed={list.status === "searching"}
+            selected={selected}
+            threadNames={threadNames}
+            onOpen={onOpen}
           />
         )}
-      </div>
+      </section>
+      {viewer.status !== "none" && (
+        <Viewer
+          viewer={viewer}
+          turn={selected.turn}
+          onBack={onBackToResults}
+          onNewQuestion={onNewQuestion}
+          onRetry={onRetryViewer}
+        />
+      )}
     </div>
   )
 }
@@ -599,53 +576,39 @@ function viewerState(
 }
 
 export function AskSearchView({
-  route,
+  search = "",
+  conversation: openedAt = null,
+  turn = null,
   threadNames,
-  inputRef,
-  onRoute,
-  onClose,
-  onBackToResults,
+  children,
   onNewQuestion,
 }: {
-  route: AskRoute
+  /** What is searched for, and the conversation and turn that are open, to begin with. */
+  search?: string
+  conversation?: string | null
+  turn?: string | null
   threadNames?: ReadonlyMap<string, string>
-  inputRef?: React.Ref<HTMLInputElement>
-  onRoute: (next: AskRoute, how: "push" | "replace") => void
-  onClose: () => void
-  onBackToResults: () => void
+  children?: React.ReactNode
   onNewQuestion: () => void
 }) {
   const offline = useReachability() === "unreachable"
-  const [text, setText] = React.useState(route.search ?? "")
-  const [query, setQuery] = React.useState(route.search ?? "")
-  const [urlQuery, setUrlQuery] = React.useState(route.search)
+  const [text, setText] = React.useState(search)
+  const [query, setQuery] = React.useState(search)
+  const [selected, setSelected] = React.useState({
+    conversation: openedAt,
+    turn,
+  })
   const [kind, setKind] = React.useState<KindFilter>("any")
   const [searched, setSearched] = React.useState<SearchLoaded | null>(null)
   const [opened, setOpened] = React.useState<ViewerLoaded | null>(null)
   const [searchAttempt, setSearchAttempt] = React.useState(0)
   const [viewerAttempt, setViewerAttempt] = React.useState(0)
-  const latest = React.useRef(route)
-  React.useEffect(() => {
-    latest.current = route
-  }, [route])
-
-  // Back and Forward change the URL under the page: take the query from it.
-  if (route.search !== urlQuery) {
-    setUrlQuery(route.search)
-    if (route.search !== null) {
-      setText(route.search)
-      setQuery(route.search)
-    }
-  }
 
   React.useEffect(() => {
     if (text === query) return
-    const timer = window.setTimeout(() => {
-      setQuery(text)
-      onRoute({ ...latest.current, search: text }, "replace")
-    }, SEARCH_DEBOUNCE_MS)
+    const timer = window.setTimeout(() => setQuery(text), SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [text, query, onRoute])
+  }, [text, query])
 
   React.useEffect(() => {
     if (!isSearchable(query)) return
@@ -657,7 +620,7 @@ export function AskSearchView({
     return () => controller.abort()
   }, [query, kind, searchAttempt])
 
-  const conversation = route.conversation
+  const { conversation } = selected
   React.useEffect(() => {
     if (conversation === null) return
     const controller = new AbortController()
@@ -675,27 +638,23 @@ export function AskSearchView({
       offline={offline}
       list={listState(query, kind, searchAttempt, searched)}
       viewer={viewerState(conversation, viewerAttempt, opened)}
-      selected={{ conversation: route.conversation, turn: route.turn }}
+      selected={selected}
       threadNames={threadNames}
-      inputRef={inputRef}
       onText={setText}
       onKind={setKind}
       onClearText={() => setText("")}
-      onClose={onClose}
       onRetry={() => setSearchAttempt((n) => n + 1)}
       onOpen={(hit) =>
-        onRoute(
-          {
-            search: text,
-            conversation: hit.conversationId,
-            turn: hit.turnId ?? null,
-          },
-          "push"
-        )
+        setSelected({
+          conversation: hit.conversationId,
+          turn: hit.turnId ?? null,
+        })
       }
-      onBackToResults={onBackToResults}
+      onBackToResults={() => setSelected({ conversation: null, turn: null })}
       onNewQuestion={onNewQuestion}
       onRetryViewer={() => setViewerAttempt((n) => n + 1)}
-    />
+    >
+      {children}
+    </AskSearchScreen>
   )
 }

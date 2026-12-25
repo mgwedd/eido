@@ -41,7 +41,8 @@ struct ApprovalMessageView: View {
                 Text(verbatim: subject)
                     .font(.headline)
                     .foregroundStyle(Palette.ink)
-                    .accessibilityLabel("Subject: \(subject)")
+                    .accessibilityLabel("Subject")
+                    .accessibilityValue(subject)
             }
             if let words = message.text {
                 ApprovalLongText(

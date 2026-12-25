@@ -73,7 +73,7 @@ const collectPanel = () =>
 const chips = () =>
   Array.from(
     container.querySelectorAll(
-      '[aria-label="Uploaded files"] [data-slot="badge"]'
+      '[aria-label="Uploaded files"] [data-slot="upload-state"]'
     )
   ).map((node) => node.textContent)
 
@@ -383,7 +383,7 @@ describe("DocumentsUpload", () => {
         Array.from(container.querySelectorAll("button")).find(
           (candidate) => candidate.querySelector("b")?.textContent === title
         )
-      await settleAfter(() => card("Start an Ask thread")?.click())
+      await settleAfter(() => card("Ask about them")?.click())
       const input = container.querySelector<HTMLInputElement>(
         'input[aria-label="Collection name"]'
       )
@@ -395,7 +395,7 @@ describe("DocumentsUpload", () => {
         input?.dispatchEvent(new Event("input", { bubbles: true }))
         await Promise.resolve()
       })
-      await settleAfter(() => button(container, "Start thread").click())
+      await settleAfter(() => button(container, "Start the chat").click())
       await waitUntil(
         () => onOpenThread.mock.calls.length > 0,
         "the thread did not open"
@@ -414,10 +414,10 @@ describe("DocumentsUpload", () => {
         await mount()
         await drop(container, [lease()])
         expect(FakeXhr.instances).toHaveLength(0)
-        expect(rowStatus()).toEqual(["No entity chosen"])
-        expect(chips()).toEqual(["Needs entity"])
+        expect(rowStatus()).toEqual(["No business chosen"])
+        expect(chips()).toEqual(["Needs a business"])
         expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-          "Choose an entity Pick an entity, then upload these documents again."
+          "Choose a business, then upload again."
         )
         expect(button(container, "Upload").disabled).toBe(true)
       },
@@ -446,12 +446,12 @@ describe("DocumentsUpload", () => {
     )
 
     test(
-      "the select offers a Choose entity prompt first",
+      "the select offers a Choose a business prompt first",
       async () => {
         stubCore({ defaultEntityId: null })
         await mount()
         expect(container.querySelector("select option")?.textContent).toBe(
-          "Choose entity"
+          "Choose a business"
         )
       },
       WAITING_TEST_TIMEOUT_MS
@@ -467,9 +467,9 @@ describe("DocumentsUpload", () => {
       await settleAfter(() =>
         FakeXhr.last().respond(422, coreError("entity_required", "pick"))
       )
-      expect(rowStatus()).toEqual(["No entity chosen"])
+      expect(rowStatus()).toEqual(["No business chosen"])
       expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-        "Choose an entity"
+        "Choose a business"
       )
     },
     WAITING_TEST_TIMEOUT_MS

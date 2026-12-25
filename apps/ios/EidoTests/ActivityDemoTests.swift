@@ -26,9 +26,11 @@ struct ActivityDemoTests {
         let t = Self()
         let log = ActivityLog(gate: t.gate, core: t.core)
         try await log.refresh()
-        #expect(log.issues.map(\.id) == ["demo-failed", "demo-altered", "demo-unsure"])
+        #expect(log.issues.map(\.id) == ["demo-failed", "demo-altered", "demo-unsure", "demo-closed"])
         await log.readNames()
-        #expect(log.issues.map { log.name($0) } == ["Renew the slip 22 lease", "Email to office@harbormarina.example.com", nil])
+        #expect(log.issues.map { log.name($0) } == [
+            "Renew the slip 22 lease", "Email to office@harbormarina.example.com", nil, "Sell the old sails",
+        ])
         while log.cursor != nil { await log.showEarlier() }
         #expect(log.days.flatMap(\.deeds).contains { $0.entry.target == "demo-archive-14" })
     }
@@ -63,6 +65,20 @@ struct ActivityDemoTests {
         let made = try #require(await t.changes.again(copy))
         await t.changes.discard("demo-altered", kind: "email.send")
         #expect(try await t.gate.waitingApprovals().contains { $0.id == made } == false)
+    }
+
+    @Test("an altered change whose new proposal was turned down can still be let go")
+    func discardTurnedDown() async throws {
+        let t = Self()
+        let copy = try #require(try await t.story("demo-altered").copy)
+        let made = try #require(await t.changes.again(copy))
+        let answer = try await t.gate.decide(RejectBody(intentId: made, reasonCode: nil))
+        #expect(answer.state == .rejected)
+        let after = try #require(try await t.story("demo-altered").copy)
+        #expect(!after.isSettled)
+        #expect(!after.altered.canResend)
+        await t.changes.discard("demo-altered", kind: "email.send")
+        #expect(try await t.story("demo-altered").lastStep == "You discarded it")
     }
 
     @Test("what failed runs when tried again, and can then be undone")

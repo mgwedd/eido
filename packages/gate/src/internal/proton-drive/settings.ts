@@ -1,5 +1,6 @@
 import { validateGateProtonDriveSettings } from "@eido/schemas"
 import type { GateProtonDriveSettings } from "@eido/schemas"
+import { canonicalize } from "../canonical"
 import { ownerTable } from "../owner-table"
 
 /** The folders the owner signed (ADR 0022). Off until they sign one. */
@@ -19,5 +20,10 @@ export const driveSettings = ownerTable<GateProtonDriveSettings>({
   action: "drive.folders.changed",
   validate: validateGateProtonDriveSettings,
   problem,
+  // Fewer of the same folders, each exactly as signed.
+  narrower: (before, after) => {
+    const kept = new Set(before.folders.map((folder) => canonicalize(folder)))
+    return after.folders.every((folder) => kept.has(canonicalize(folder)))
+  },
   empty: { folders: [] },
 })

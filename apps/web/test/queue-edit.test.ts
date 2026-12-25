@@ -345,7 +345,7 @@ describe("editRefusal", () => {
   test("a tier change says why and leaves the fields editable", () => {
     expect(editRefusal({ code: "tier_changed", message: "x" })).toEqual({
       message:
-        "This change moves the request to a different approval tier, so it was not saved. Reject it and ask again instead.",
+        "This edit needs another kind of approval, so it was not saved. Turn it down and ask again.",
       locked: false,
       retry: false,
     })
@@ -355,7 +355,7 @@ describe("editRefusal", () => {
     expect(
       editRefusal({ code: "invalid_request", message: "to: not an address" })
     ).toEqual({
-      message: "The gate could not accept these changes.",
+      message: "Eido could not accept this edit.",
       detail: "to: not an address",
       locked: false,
       retry: false,
@@ -364,7 +364,7 @@ describe("editRefusal", () => {
 
   test("a forbidden edit locks the form", () => {
     expect(editRefusal({ code: "forbidden", message: "x" })).toEqual({
-      message: "You cannot edit this request.",
+      message: "You can’t edit this one.",
       locked: true,
       retry: false,
     })
@@ -372,7 +372,7 @@ describe("editRefusal", () => {
 
   test("an unreachable gate offers Retry", () => {
     expect(editRefusal({ code: "network", message: "x" })).toEqual({
-      message: "The gate is not reachable. Your changes are kept.",
+      message: "No connection to your Mac. Your edit is kept.",
       locked: false,
       retry: true,
     })

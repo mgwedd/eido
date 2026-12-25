@@ -2,11 +2,23 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 import { webSources } from "./handler-audit"
-import { secretPathViolations } from "./secret-path"
+import { SECRET_FILE, secretPathViolations } from "./secret-path"
 
 const WEB_ROOT = fileURLToPath(new URL("..", import.meta.url))
 
-describe("no server code on the Admin secret path", () => {
+describe("no server code on the secret path", () => {
+  it("covers every file with a field a secret is typed in", () => {
+    const fields = webSources(WEB_ROOT).filter(
+      ({ file, text }) =>
+        /^(?:app|components|lib)\//.test(file) &&
+        text.includes('type="password"')
+    )
+    expect(fields.length).toBeGreaterThan(0)
+    expect(
+      fields.map(({ file }) => file).filter((file) => !SECRET_FILE.test(file))
+    ).toEqual([])
+  })
+
   it("finds no route handler or server action on it in apps/web", () => {
     expect(secretPathViolations(webSources(WEB_ROOT))).toEqual([])
   }, 30_000)
@@ -80,17 +92,36 @@ describe("secretPathViolations", () => {
     ])
   })
 
-  it("flags a server action elsewhere that imports the secret path", () => {
+  it.each([
+    `import { submitControl } from "@/lib/admin/control"`,
+    `import { ConnectorSignIn } from "@/components/connector-sign-in"`,
+    `const view = import("@/components/password-manager-view")`,
+  ])("flags a server action elsewhere with %s", (line) => {
     expect(
       secretPathViolations([
         {
           file: "lib/actions.ts",
-          text: `"use server"\nimport { submitControl } from "@/lib/admin/control"\nexport async function go() { return submitControl }`,
+          text: `"use server"\n${line}\nexport async function go() { return 1 }`,
         },
       ])
     ).toEqual([
       { file: "lib/actions.ts", reason: "server code imports the secret path" },
     ])
+  })
+
+  it("flags an inline server action in the chat's page or a card", () => {
+    const text = `export default function Page() {
+      async function seal() { "use server"; return 1 }
+      return <form action={seal} />
+    }`
+    expect(
+      secretPathViolations(
+        ["app/page.tsx", "components/things/pass.tsx"].map((file) => ({
+          file,
+          text,
+        }))
+      ).map(({ file }) => file)
+    ).toEqual(["app/page.tsx", "components/things/pass.tsx"])
   })
 
   it("allows client components on the path and route handlers off it", () => {

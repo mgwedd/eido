@@ -140,6 +140,58 @@ describe("a bill that looks paid", () => {
     ])
   })
 
+  test("gives the amount and the mail's date of each bill, paid or not", async () => {
+    await markPaid(paid)
+    // An amount somewhere in its document is not said to be this one's.
+    const { obligations: before } = await get(
+      "/obligations",
+      validateCoreApiObligationList
+    )
+    const entityId = before[0]?.entity.id ?? ""
+    const [docId = ""] = addDocs(db, [testDoc("undated", { entityId })])
+    const span = { start: 0, end: 12 }
+    await insertExtraction(db, {
+      docId,
+      schema: "extracted-fields",
+      status: "extracted",
+      fields: {
+        action: { raw: "Pay the other one", span },
+        amount: {
+          raw: "$9",
+          span,
+          status: "parsed",
+          value: { amount_minor: 900, currency: "USD" },
+        },
+      },
+      confidence: { action: 0.9, amount: 0.9 },
+      model: "local-test-model",
+      createdAt: "2026-10-05T12:00:00.000Z",
+    })
+    const unsure = await insertObligation(db, {
+      entityId,
+      action: "Renew the permit",
+      status: "open",
+      docId,
+      span,
+    })
+    const list = await get("/obligations", validateCoreApiObligationList)
+    expect(
+      list.obligations.map((o) => [o.id, o.amount, o.source.occurredAt])
+    ).toEqual([
+      [
+        paid,
+        { amountCents: 18600, currency: "USD" },
+        "2026-10-05T12:00:00.000Z",
+      ],
+      [
+        unpaid,
+        { amountCents: 4200, currency: "USD" },
+        "2026-10-05T12:00:00.000Z",
+      ],
+      [unsure, undefined, undefined],
+    ])
+  })
+
   test("keeps its line in the latest brief, marked, until the owner closes it", async () => {
     const stored = await generateBrief(db, NOW, CONFIG)
     const latest = () => get("/brief/latest", validateCoreApiBrief)

@@ -34,6 +34,7 @@ struct ProposalReplyView: View {
             ThingRows {
                 ForEach(result.intents) { intent in row(intent) }
             }
+            if let rest = ProposalWords.rest(result) { ProblemNote(text: rest) }
         }
     }
 

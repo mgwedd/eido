@@ -19,6 +19,7 @@ import {
 import { Switch } from "@eido/ui/components/switch"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
+import { UnseenNote } from "@/components/exact"
 import { ALL_DAY_KEY, type EditField, isChanged } from "@/lib/queue/edit"
 import {
   type ChoiceLoad,
@@ -27,13 +28,13 @@ import {
 } from "@/lib/queue/edit-choices"
 import { DOMAIN_LABELS } from "@/lib/queue/recipient-domains"
 
-/** A changed field gets the confirm colour's border, the design's blue outline. */
-const CHANGED = "data-[changed=true]:border-confirm-foreground"
+/** A changed field gets a stronger border. */
+const CHANGED = "data-[changed=true]:border-foreground"
 const SELECT =
-  "w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-confirm-foreground"
+  "w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-foreground"
 /** The same outline around a control made of several parts. */
 const CHANGED_BOX =
-  "rounded-lg border border-transparent data-[changed=true]:border-confirm-foreground"
+  "rounded-lg border border-transparent data-[changed=true]:border-foreground"
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 
@@ -431,7 +432,7 @@ export function QueueEditField({
           checked={value === "true"}
           disabled={disabled}
           data-changed={changed}
-          className="data-[changed=true]:border-confirm-foreground!"
+          className="data-[changed=true]:border-foreground!"
           onCheckedChange={(checked) => onChange(String(checked))}
         />
       </Field>
@@ -450,6 +451,7 @@ export function QueueEditField({
           disabled={disabled}
           onChange={onChange}
         />
+        <UnseenNote text={checklistItems(value).join("\n")} />
       </FieldSet>
     )
   const dateOnly =
@@ -479,6 +481,7 @@ export function QueueEditField({
           )
         }
       />
+      <UnseenNote text={value} />
     </Field>
   )
 }

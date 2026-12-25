@@ -50,22 +50,45 @@ describeStates("Allowed folders review", [
   },
   {
     state: "review",
-    render: body({ status: "review", folders: reviewedFolders() }),
+    render: body({
+      status: "review",
+      folders: reviewedFolders(),
+      strength: "passkey",
+    }),
     role: "status",
-    message: "2 folders · check each one as the host sees it, then sign.",
+    message: "2 folders will be allowed, and no others.",
+  },
+  {
+    state: "review of a list that only got shorter",
+    render: body({
+      status: "review",
+      folders: reviewedFolders(),
+      strength: "tap",
+    }),
+    role: "status",
+    message: "2 folders will be allowed, and no others.",
   },
   {
     state: "resolved through a link",
-    render: body({ status: "review", folders: reviewedFolders() }),
+    render: body({
+      status: "review",
+      folders: reviewedFolders(),
+      strength: "passkey",
+    }),
     role: "status",
     selector: '[data-slot="alert"][role="status"] [data-slot="alert-title"]',
     message: "1 folder resolved to a different place.",
   },
   {
     state: "waiting",
-    render: body({ status: "waiting", folders: reviewedFolders() }),
+    render: body({
+      status: "waiting",
+      folders: reviewedFolders(),
+      strength: "passkey",
+    }),
     role: "status",
-    message: "Waiting for your passkey…",
+    message:
+      "2 folders will be allowed, and no others. Waiting for your passkey…",
   },
   {
     state: "cancelled",
@@ -74,16 +97,16 @@ describeStates("Allowed folders review", [
     message: "Not signed. The allowed folders are unchanged.",
   },
   {
-    state: "saved",
-    render: body({ status: "saved" }),
-    role: "status",
-    message: "Allowed folders updated.",
-  },
-  {
     state: "no signed folders",
-    render: body({ status: "empty" }),
+    render: body({ status: "empty", edited: false }),
     role: "status",
     message: "No allowed folders are signed.",
+  },
+  {
+    state: "no edited list",
+    render: body({ status: "empty", edited: true }),
+    role: "status",
+    message: "There is no change to review.",
   },
   {
     state: "folder missing",

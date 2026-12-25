@@ -4,7 +4,7 @@ import { TriangleAlert } from "lucide-react"
 import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Button } from "@eido/ui/components/button"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { repinConnector } from "@/lib/connector-repin"
@@ -22,12 +22,12 @@ type RepinState =
 function RepinAction({
   connector,
   drift,
-  label = "Review and re-pin",
+  action = "Re-pin",
   shown,
   onRepinned,
 }: {
   connector: string
-  label?: string
+  action?: string
   /** The hash of the manifest that `drift` lists line by line (manifestFacts); only it is signed. */
   shown?: string
   drift: { added: readonly string[]; removed: readonly string[] }
@@ -57,16 +57,16 @@ function RepinAction({
 
   return (
     <div className="flex flex-col gap-2">
-      <Button
+      <ConfirmButton
+        strength="passkey"
+        action={action}
         variant="outline"
-        disabled={signing}
-        onClick={() => void start()}
+        busy={signing}
+        onConfirm={start}
         className="min-h-11 self-start"
-      >
-        {label}
-      </Button>
+      />
       {signing ? (
-        <p role="status" className="text-sm text-muted-foreground">
+        <p role="status" className="sr-only">
           Waiting for {copy.waitingFor}…
         </p>
       ) : null}
@@ -90,10 +90,10 @@ export function DriftReview({
 }) {
   return (
     <section
-      aria-label={`Manifest drift, ${displayName(connector.name)}`}
+      aria-label={`What changed, ${displayName(connector.name)}`}
       className="flex flex-col gap-1"
     >
-      <span className="text-xs text-muted-foreground">Manifest drift</span>
+      <span className="text-xs text-muted-foreground">What changed</span>
       <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
         {connector.drift.added.map((tool) => (
           <li key={`added-${tool}`}>
@@ -127,16 +127,12 @@ export function UpdateReview({
   onRepinned: () => void
 }) {
   const { added, removed } = connector.update
-  const name = displayName(connector.name)
   return (
     <section
-      aria-label={`New setup, ${name}`}
-      className="flex flex-col gap-2 text-sm"
+      aria-label={`New setup, ${displayName(connector.name)}`}
+      className="flex flex-col gap-1"
     >
-      <p>
-        Eido has a new setup for {name}. Everything keeps working as it is, and
-        these changes start once you approve them.
-      </p>
+      <span className="text-xs text-muted-foreground">What would change</span>
       <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
         {added.map((tool) => (
           <li key={`added-${tool}`}>
@@ -152,7 +148,7 @@ export function UpdateReview({
       <RepinAction
         connector={connector.name}
         drift={connector.update}
-        label="Review and approve"
+        action="Approve"
         shown={connector.update.manifestHash}
         onRepinned={onRepinned}
       />

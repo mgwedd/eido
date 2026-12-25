@@ -14,7 +14,7 @@ Eido for iPhone is the phone side of eido, an assistant that runs on your own Ma
 - **A key**, made in the Secure Enclave. It never leaves the iPhone, and each use needs Face ID.
 - **Session cookies** from your Mac, which last up to 12 hours. Locking eido deletes them.
 
-Everything else, such as your messages to eido, its answers, your calendar and your approvals, is read from your Mac and held in memory only. It is gone when you lock eido, when the app closes, or when your session ends, which takes 12 hours at most. If the app is asleep at that moment, it goes as soon as the app wakes, also without a network. The app writes no logs, and it covers its screen in the app switcher, also while you set it up. What you ask in the chat, and the answers, are kept on your Mac.
+Everything else, such as your messages to eido, its answers, your calendar and your approvals, is held in memory only. It is gone when you lock eido, when the app closes, or when your session ends, even without a network. If the app is asleep at that moment, it goes as soon as the app wakes. The app writes no logs, and it covers its screen in the app switcher. What you ask in the chat, and the answers, are kept on your Mac.
 
 A recovery key is shown once, held in memory until you say you stored it, and never written to the iPhone's storage.
 
@@ -33,7 +33,7 @@ Nothing is copied unless you copy it. There are two kinds of copies:
 
 An app you paste into can read what you paste, whichever kind it is.
 
-Cleaning happens on your Mac. The app sends your text there and keeps it only in memory. Your Mac keeps the way back, the stand-ins with the details they replace, for as long as you choose, or not at all.
+Cleaning happens on your Mac. The app sends your text there and keeps it only in memory. Your Mac keeps the way back, the stand-ins with the details they replace, for 1, 7 or 30 days, or not at all, as you choose.
 
 ## Notifications
 
@@ -41,7 +41,9 @@ If you allow notifications, the app gives your Mac this iPhone's notification to
 
 ## Outside services
 
-Your Mac connects to the accounts you add to eido there. An outside AI model is used only if you turn one on in eido on the Mac. Your Mac, not the app, then sends it what your rules allow.
+Your Mac connects to the accounts you add to eido. An outside AI service is used only if you turn one on in eido on the Mac. Your Mac, not the app, then sends it what your rules allow.
+
+Some buttons open a website in your browser, such as Google's sign-in page or a page that a setup step needs. That site's own privacy rules hold there.
 
 Apple may share crash reports with the developer if you turned on sharing with app developers in your iPhone's settings. That is Apple's feature, and you can turn it off there.
 
@@ -51,7 +53,7 @@ Apple may share crash reports with the developer if you turned on sharing with a
 
 ## Removing the app
 
-1. In eido on your Mac, open Settings, then Devices and passkeys, and revoke this iPhone. Your Mac stops accepting its key and stops sending it alerts.
+1. In the app, tap Everything, then Passkeys and devices, then Remove this iPhone. The app deletes its key and forgets your Mac, and your Mac stops accepting the key and sending alerts. If this iPhone is the only device, or you no longer have it, revoke it on the Mac instead.
 2. Delete the app from the iPhone.
 
 What eido keeps on your Mac stays there until you remove it from the Mac.

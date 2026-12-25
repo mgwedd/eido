@@ -3,7 +3,6 @@ import { describe, expect, test } from "vitest"
 import { buildCard } from "../lib/queue/card"
 import {
   describeKind,
-  formatToday,
   needsYouSummary,
   pendingLabel,
   selectNeedsYou,
@@ -110,10 +109,6 @@ test("selectNeedsYou orders oldest first and keeps five", () => {
     "i4",
     "i5",
   ])
-})
-
-test("formatToday gives weekday, month and day", () => {
-  expect(formatToday(new Date(2026, 9, 18, 12))).toBe("Sunday, October 18")
 })
 
 test.each([

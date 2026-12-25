@@ -13,7 +13,7 @@ function stored(intentId: string, kind: string): Stored {
     kind,
     tier: "approval",
     state: "pending",
-    activityHref: `/activity/${intentId}`,
+    activityHref: `/?open=done&intent=${intentId}`,
   }
 }
 
@@ -34,6 +34,19 @@ describe("proposeAnswer", () => {
       status: "answered",
       answer: "Proposed 1 change for your approval: things.cancel_todo.",
     })
+  })
+
+  test("a part that did not pass is said beside the one that did", () => {
+    expect(
+      proposeAnswer(
+        body("proposed", {
+          intents: [stored("i1", "things.add_todo")],
+          reason: "part_failed",
+        })
+      ).answer
+    ).toBe(
+      "Proposed 1 change for your approval: things.add_todo. The rest did not pass its checks and was not proposed."
+    )
   })
 
   test("several intents are counted, and each kind is named once", () => {
@@ -126,6 +139,25 @@ describe("proposeTurn", () => {
       droppedTags: [],
       possiblyTruncated: false,
       route: "propose",
+      proposalResult: {
+        status: "proposed",
+        intents: [stored("i1", "things.cancel_todo")],
+      },
+    })
+  })
+
+  test("a choice core needs comes with its options", async () => {
+    const connectors = [
+      { connector: "gmail", label: "casey@example.invalid" },
+      { connector: "proton-mail", label: "casey@proton.example.invalid" },
+    ]
+    const result = await proposeTurn("Email Sam", () =>
+      Promise.resolve(body("needs_connector", { connectors }))
+    )
+    expect(result.proposalResult).toEqual({
+      status: "needs_connector",
+      intents: [],
+      connectors,
     })
   })
 
@@ -135,5 +167,6 @@ describe("proposeTurn", () => {
     )
     expect(result.status).toBe("refused")
     expect(result.reason).toBe("the hourly proposal limit is reached")
+    expect(result).not.toHaveProperty("proposalResult")
   })
 })

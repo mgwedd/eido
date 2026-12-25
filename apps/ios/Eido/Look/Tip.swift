@@ -7,6 +7,7 @@ struct Tip: View {
     let about: String
     let text: String
     @State private var isShown = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button { isShown = true } label: {
@@ -18,13 +19,22 @@ struct Tip: View {
         .buttonStyle(.plain)
         .accessibilityLabel(about)
         .popover(isPresented: $isShown) {
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(16)
-                .frame(maxWidth: 300)
-                .presentationCompactAdaptation(.popover)
+            if typeSize.isAccessibilitySize {
+                // Too long for a bubble at these sizes, so it is a sheet that scrolls.
+                ScrollView { words.frame(maxWidth: .infinity, alignment: .leading) }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCompactAdaptation(.sheet)
+            } else {
+                words
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 300)
+                    .presentationCompactAdaptation(.popover)
+            }
         }
+    }
+
+    private var words: some View {
+        Text(text).font(.subheadline).foregroundStyle(Palette.ink).padding(16)
     }
 }

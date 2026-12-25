@@ -10,17 +10,17 @@ import type {
   GatePrepareApproval,
   GateResolveResult,
   GateRetryResult,
-  GateUndoResult,
 } from "@eido/schemas"
-import { issueNonce, reject, verifyApproval } from "../approvals"
-import type { PreparedApproval } from "../approvals"
+import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
+import type { PreparedApproval, TapResult } from "../approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import type { ExecutionResult } from "../executor"
 import {
   approvalCard,
-  decidePending,
   editIntent,
+  expireAgain,
+  expireClosed,
   intentHistory,
   intentSummary,
 } from "../intents"
@@ -64,6 +64,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
           ...(card.gateRationale ? { rationaleFrom: "gate" as const } : {}),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
+    confirm: card.confirm,
   }
   return { status: 200, body }
 }
@@ -120,13 +121,15 @@ export function isExecuting(db: DatabaseSync, id: string): boolean {
 
 /**
  * `execute` for the writes that run without asking: nobody is watching those, so one that does
- * not run is reported to `notify`. The caller still gets the executor's answer, and a report
- * that cannot be sent never changes it. The phone's own runs report from `runApproved`.
+ * not run is reported to `notify`, and one that did to `made`. The caller still gets the
+ * executor's answer, and a report that cannot be sent never changes it. The phone's own runs report
+ * from `runApproved`.
  */
 export function executeUnasked(
   db: DatabaseSync,
   execute: (id: string) => Promise<ExecutionResult>,
-  notify: (outcome: NotRunOutcome) => Promise<void> | undefined
+  notify: (outcome: NotRunOutcome) => Promise<void> | undefined,
+  made: (id: string) => Promise<void> | undefined = () => undefined
 ): (id: string) => Promise<ExecutionResult> {
   return async (id) => {
     let outcome: ExecutionOutcome = "unknown"
@@ -137,9 +140,9 @@ export function executeUnasked(
       return result
     } finally {
       stopRunning(db, id)
-      if (outcome !== "executed") {
-        void notify(outcome)?.catch(() => undefined)
-      }
+      void (async () => {
+        await (outcome === "executed" ? made(id) : notify(outcome))
+      })().catch(() => undefined)
     }
   }
 }
@@ -208,6 +211,93 @@ async function runCounted(
   }
 }
 
+const CLOSED = apiError(
+  403,
+  "forbidden",
+  "your access rules no longer let this be done, so it was let go"
+)
+
+const AGAIN = apiError(
+  409,
+  "already_decided",
+  "the same change was asked for again, so this one was let go"
+)
+
+/**
+ * Runs what the owner just approved. Confirming a field is their answer itself, and core reads it:
+ * there is nothing to run.
+ */
+function runDecided(
+  state: PhoneState,
+  id: string,
+  kind: unknown,
+  execute?: (id: string) => Promise<ExecutionResult>
+): Promise<ExecutionOutcome | undefined> {
+  return execute === undefined || kind === "confirm.field"
+    ? Promise.resolve(undefined)
+    : runApproved(state, id, execute)
+}
+
+const TAP_REFUSALS = {
+  not_found: apiError(404, "not_found", "no such intent"),
+  not_pending: apiError(
+    409,
+    "already_decided",
+    "the intent is no longer pending"
+  ),
+  needs_passkey: apiError(
+    403,
+    "verification_failed",
+    "this one is approved with your passkey"
+  ),
+  closed: CLOSED,
+  mismatch: apiError(403, "verification_failed", "the approval was refused"),
+} as const satisfies Record<Extract<TapResult, { ok: false }>["code"], Reply>
+
+/**
+ * POST /intents/:id/tap: approves a step that eido can undo and that tells nobody, then runs it.
+ * The session is enough, and the gate says which kinds that is true of, never the caller.
+ */
+export async function tap(
+  state: PhoneState,
+  request: GateRequest,
+  id: string,
+  now: Clock,
+  execute?: (id: string) => Promise<ExecutionResult>
+): Promise<Reply> {
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  if (
+    typeof body.value !== "object" ||
+    body.value === null ||
+    Array.isArray(body.value) ||
+    Object.keys(body.value).length !== 0
+  )
+    return invalid("an empty tap request", ["expected an empty object"])
+  if (id.length > 64)
+    return apiError(400, "invalid_request", "the intent id is invalid")
+  return approveByTap(state, id, now, execute)
+}
+
+async function approveByTap(
+  state: PhoneState,
+  id: string,
+  now: Clock,
+  execute?: (id: string) => Promise<ExecutionResult>
+): Promise<Reply> {
+  const kind = intentSummary(state.db, id)?.kind
+  const result = tapApproval(state.db, id, now())
+  if (!result.ok) return TAP_REFUSALS[result.code]
+  const execution = await runDecided(state, id, kind, execute)
+  const approved: GateDecisionResult = {
+    intentId: id,
+    state: "approved",
+    nudge: false,
+    ...(execution === undefined ? {} : { execution }),
+  }
+  return { status: 200, body: approved }
+}
+
 export async function decision(
   state: PhoneState,
   request: GateRequest,
@@ -233,25 +323,11 @@ export async function decision(
     if (row["state"] !== "pending") {
       return apiError(409, "already_decided", "the intent is no longer pending")
     }
-    if (row["kind"] === "confirm.field") {
-      const decidedHash = decidePending(state.db, id, "approved", "approver")
-      if (decidedHash === undefined) {
-        return apiError(
-          409,
-          "already_decided",
-          "the intent is no longer pending"
-        )
-      }
-      const approved: GateDecisionResult = {
-        intentId: id,
-        state: "approved",
-        nudge: false,
-      }
-      return { status: 200, body: approved }
-    }
-    if (!("assertion" in decided) || !("nonce" in decided)) {
-      return apiError(403, "verification_failed", "the approval was refused")
-    }
+    if (expireClosed(state.db, id)) return CLOSED
+    if (expireAgain(state.db, id)) return AGAIN
+    // With no signature it is a tap, and is held to what a tap may approve.
+    if (!("assertion" in decided) || !("nonce" in decided))
+      return approveByTap(state, id, now, execute)
     const result = verifyApproval(
       state.db,
       state.webAuthn,
@@ -269,8 +345,7 @@ export async function decision(
     if (!result.ok) {
       return apiError(403, "verification_failed", "the approval was refused")
     }
-    const execution =
-      execute === undefined ? undefined : await runApproved(state, id, execute)
+    const execution = await runDecided(state, id, row["kind"], execute)
     const approved: GateDecisionResult = {
       intentId: id,
       state: "approved",
@@ -329,8 +404,6 @@ export async function edit(
   return prepared(state, issueNonce(state.db, result.intentId))
 }
 
-const undoInFlight = new WeakMap<DatabaseSync, Set<string>>()
-
 export async function discardDraft(
   state: PhoneState,
   request: GateRequest,
@@ -359,87 +432,6 @@ export async function discardDraft(
     )
   state.push?.notifyPending()
   return { status: 201, body: proposed }
-}
-
-export async function undo(
-  state: PhoneState,
-  request: GateRequest,
-  id: string,
-  executeUndo?: (id: string) => Promise<ExecutionResult>
-): Promise<Reply> {
-  const body = await jsonBody(request)
-  if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  ) {
-    return invalid("an empty undo request", ["expected an empty object"])
-  }
-  if (id.length > 64) {
-    return apiError(400, "invalid_request", "the execution id is invalid")
-  }
-  if (executeUndo === undefined) {
-    return apiError(503, "unavailable", "undo is not configured")
-  }
-  const activeUndos = undoInFlight.get(state.db)
-  if (activeUndos?.has(id)) {
-    return apiError(
-      409,
-      "already_decided",
-      "this execution is already being undone"
-    )
-  }
-  if (
-    state.db
-      .prepare("SELECT 1 FROM execution_undos WHERE intent_id=?")
-      .get(id) !== undefined
-  ) {
-    return apiError(
-      409,
-      "already_decided",
-      "this execution has already been undone"
-    )
-  }
-  const undos = activeUndos ?? new Set<string>()
-  if (activeUndos === undefined) undoInFlight.set(state.db, undos)
-  undos.add(id)
-  try {
-    const result = await executeUndo(id)
-    if (result.ok) {
-      const response: GateUndoResult = { id, undone: true }
-      return { status: 200, body: response }
-    }
-    if (result.code === "not_found") {
-      return apiError(404, "not_found", "no such execution")
-    }
-    // The undo may have run: the same rule that reports an execute as `unknown` (#922). It is
-    // never "cannot be undone" (409), which tells the owner nothing moved; the claim is kept, so
-    // a retry answers the same and the attempt is never repeated.
-    if (notRunOutcome(result.code, null) === "unknown") {
-      return apiError(
-        503,
-        "unavailable",
-        "the undo may have run; its outcome is unknown"
-      )
-    }
-    if (
-      result.code === "upstream_error" ||
-      result.code === "session_unavailable" ||
-      result.code === "connector_unavailable" ||
-      result.code === "connector_misconfigured" ||
-      result.code === "unknown_writer"
-    ) {
-      return apiError(503, "unavailable", "undo could not be completed")
-    }
-    return apiError(409, "already_decided", "this execution cannot be undone")
-  } catch {
-    return apiError(503, "unavailable", "undo could not be completed")
-  } finally {
-    undos.delete(id)
-    if (undos.size === 0) undoInFlight.delete(state.db)
-  }
 }
 
 /**

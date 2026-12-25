@@ -33,7 +33,17 @@ final class ApprovalScriptGate: @unchecked Sendable {
     private var isDown = false
     private var decisionIsLost = false
     private var original: (status: Int, body: String) = (503, "{}")
+    private var waiting: String?
     private var _nonces = 0
+
+    /// What the list answers with, each as its id and the id it was edited from. Unset, it can't be read.
+    func waits(_ items: [(id: String, editedFrom: String?)]) {
+        let rows = items.map { item in
+            let edited = item.editedFrom.map { #","editedFrom":"\#($0)""# } ?? ""
+            return #"{"id":"\#(item.id)","kind":"things.add_todo","origin":"task","createdAt":"2026-10-20T09:00:00Z","batchEligible":true\#(edited)}"#
+        }
+        lock.withLock { waiting = #"{"intents":[\#(rows.joined(separator: ","))]}"# }
+    }
 
     func put(_ item: Prepared) { lock.withLock { prepared[item.id] = item } }
     func failPrepare(_ status: Int?, _ code: String = "") { lock.withLock { prepareFails = status.map { ($0, code) } } }
@@ -61,6 +71,7 @@ final class ApprovalScriptGate: @unchecked Sendable {
             guard !decisionIsLost else { throw URLError(.networkConnectionLost) }
             return (decision.status, Data(decision.body.utf8))
         }
+        if parts == ["api", "gate", "approvals"], let waiting { return (200, Data(waiting.utf8)) }
         if parts.last == "thread" { return (original.status, Data(original.body.utf8)) }
         guard parts.last == "nonce", parts.count == 5 else { return (404, Data()) }
         if let failure = prepareFails {
@@ -163,6 +174,17 @@ struct ApprovalModelTests {
         #expect(t.model.content?.message?.people.map(\.address) == ["b@example.com"])
         #expect(t.model.version == 2)
         #expect(t.model.notice?.text == "This changed while you were reading. Read it again before you approve.")
+    }
+
+    @Test("a proposal the gate took back at the press says why, and not only that it is over")
+    func takenBack() async throws {
+        let t = try Self()
+        t.gate.answerDecision(403, #"{"code":"verification_failed","message":"No."}"#)
+        await t.model.open()
+        t.gate.failPrepare(409, "already_decided")
+        await t.model.approve()
+        #expect(t.model.step == .gone(.alreadyDecided))
+        #expect(t.model.notice?.text == "Eido refused this. Nothing was approved.")
     }
 
     @Test("a refusal that can't be followed by a fresh preparation can't be approved again")
@@ -437,6 +459,11 @@ struct WaitingQueueTests {
         let plain = Self.item("c", minutesAgo: 5000, kind: "email.archive", subtitle: "From a list")
         #expect(WaitingQueue.name(plain, todo: nil) == "Email \u{00B7} Archive")
         #expect(WaitingQueue.detail(plain, todo: nil, now: now) == "From a list")
+        // What the title of an email or a file says is not said again under it.
+        let mail = Self.item("e", minutesAgo: 5, title: "Email to ada@example.com and 2 more")
+        #expect(WaitingQueue.name(mail, todo: nil) == "Email to ada@example.com and 2 more")
+        #expect(WaitingQueue.detail(mail, todo: nil, now: now) == "Waiting 5 min")
+        #expect(WaitingQueue.detail(Self.item("f", minutesAgo: 5, title: ""), todo: nil, now: now) == "Waiting 5 min")
         let asked = Self.item("d", minutesAgo: 5, kind: "things.add_todo", title: "Order rope", from: "gate")
         #expect(WaitingQueue.detail(asked, todo: nil, now: now)
             == "Things \u{00B7} Add a to-do \u{00B7} Claude asked \u{00B7} Waiting 5 min")

@@ -23,6 +23,8 @@ final class CleanModel {
     enum Copied: Equatable {
         /// On the clipboard, and the way back is saved for so many days. Nil: not saved.
         case yes(days: Int?)
+        /// On the clipboard, and nothing in it stands for anything a way back could bring.
+        case plain
         case failed(String)
     }
 
@@ -93,6 +95,7 @@ final class CleanModel {
     private var picked: String?
     /// Other saved texts whose details may come back in this answer too.
     private var also: [String] = []
+    private var isClosed = false
     private var checking: Task<Void, Never>?
     private var restoring: Task<Void, Never>?
     /// Bumped by every check and whenever the text goes, so a late answer never speaks for a newer
@@ -419,13 +422,13 @@ final class CleanModel {
                     try await save(clean, days: days)
                 }
             }
-            guard checkedText == text, joined() == clean, self.days == days else {
+            guard !isClosed, checkedText == text, joined() == clean, self.days == days else {
                 copied = .failed(Self.moved)
                 return
             }
             pasteboard.put(clean.text, isPrivate: false)
             shared = clean.text
-            copied = .yes(days: keeps ? days : nil)
+            copied = days != nil && !keeps ? .plain : .yes(days: days)
         } catch where checkedText != text {
             copied = .failed(Self.moved)
         } catch APIError.http(409, "clean_full") {
@@ -438,6 +441,9 @@ final class CleanModel {
             }
         }
     }
+
+    /// The app was locked: a copy that is still under way puts nothing on the clipboard.
+    func close() { isClosed = true }
 
     /// Deletes every way back this text may have on the Mac. False when that can't be known to have
     /// worked.

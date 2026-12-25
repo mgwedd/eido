@@ -1,4 +1,4 @@
-import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role"
+import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role-path"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   newTraceId,
@@ -213,8 +213,8 @@ export function rowDisplay(phase: RowPhase): RowDisplay {
     case "needs_entity":
       return {
         role: "status",
-        message: "No entity chosen",
-        chip: { label: "Needs entity", tone: "warn" },
+        message: "No business chosen",
+        chip: { label: "Needs a business", tone: "warn" },
       }
     case "uploading":
       return {

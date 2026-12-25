@@ -85,7 +85,7 @@ The stack directory also holds `profiles.lock` (profiles you added with `llama a
 
 ### Install the build and a model
 
-`pnpm stack:bootstrap` already installs the build (`llama fetch --build-only`). The model is downloaded and switched from the Admin page. The commands below are the terminal route to the same thing.
+`pnpm stack:bootstrap` already installs the build (`llama fetch --build-only`). The model is downloaded and switched on the AI model card. The commands below are the terminal route to the same thing.
 
 ```bash
 pnpm --filter @eido/infra llama fetch --build-only       # the build alone
@@ -373,23 +373,25 @@ The gate is the only process that holds credentials and talks to outside service
 
 ### Hosts
 
-| Host                                | Why                                                                                                                                                      |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oauth2.googleapis.com`             | Google token exchange and refresh (gate `oauth-refresh.ts`, `connect/oauth.ts`; also in the Gmail manifest)                                              |
-| `gmail.googleapis.com`              | Gmail connector manifest                                                                                                                                 |
-| `www.googleapis.com`                | Drive connector manifest                                                                                                                                 |
-| `web.push.apple.com`                | Web Push to Safari and the iPhone home-screen app (`WEB_PUSH_HOSTS`, `@eido/schemas`; gate `push-notify.ts`)                                             |
-| `api.push.apple.com`                | APNs push to the native app, production (`APNS_HOSTS`, `@eido/schemas`; gate `push-apns.ts`)                                                             |
-| `api.sandbox.push.apple.com`        | APNs push to the native app, development builds (same list)                                                                                              |
-| `beta-bridge.simplefin.org`         | SimpleFIN setup-token claim (gate `connect/simplefin-claim.ts`)                                                                                          |
-| `api.anthropic.com`                 | Remote inference, Anthropic (`INFERENCE_VENDOR_HOSTS`, `@eido/schemas`; gate `inference/proxy.ts`)                                                       |
-| `api.openai.com`                    | Remote inference, OpenAI (same list)                                                                                                                     |
-| `generativelanguage.googleapis.com` | Remote inference, Gemini (same list)                                                                                                                     |
-| `lumo-api.proton.me`                | Remote inference, Lumo (same list)                                                                                                                       |
-| `pass-api.proton.me`                | Proton Pass, only when you set up `pass-cli` (gate `pass/pass-cli.ts`, ADR 0021)                                                                         |
-| `drive-api.proton.me`               | Proton Drive, only when you add a folder (`packages/proton-drive`, ADR 0022). File content comes from other `.proton.me` hosts, see docs/proton-drive.md |
-| `127.0.0.1:1025`, `:1143`           | Proton Bridge SMTP and IMAP (Proton Mail manifest `egress.local`)                                                                                        |
-| `127.0.0.1:8787`                    | Headroom (`headroomProxy`): the default, or the `EIDO_HEADROOM_URL` port (`headroomLocal` in `egress.ts`)                                                |
+| Host                                          | Why                                                                                                                                                      |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oauth2.googleapis.com`                       | Google token exchange and refresh (gate `oauth-refresh.ts`, `connect/oauth.ts`; also in the Gmail manifest)                                              |
+| `gmail.googleapis.com`                        | Gmail connector manifest                                                                                                                                 |
+| `www.googleapis.com`                          | Drive connector manifest                                                                                                                                 |
+| `web.push.apple.com`                          | Web Push to Safari and the iPhone home-screen app (`WEB_PUSH_HOSTS`, `@eido/schemas`; gate `push-notify.ts`)                                             |
+| `api.push.apple.com`                          | APNs push to the native app, production (`APNS_HOSTS`, `@eido/schemas`; gate `push-apns.ts`)                                                             |
+| `api.sandbox.push.apple.com`                  | APNs push to the native app, development builds (same list)                                                                                              |
+| `beta-bridge.simplefin.org`                   | SimpleFIN setup-token claim (gate `connect/simplefin-claim.ts`)                                                                                          |
+| `api.anthropic.com`                           | Remote inference, Anthropic (`INFERENCE_VENDOR_HOSTS`, `@eido/schemas`; gate `inference/proxy.ts`)                                                       |
+| `api.openai.com`                              | Remote inference, OpenAI (same list)                                                                                                                     |
+| `generativelanguage.googleapis.com`           | Remote inference, Gemini (same list)                                                                                                                     |
+| `lumo-api.proton.me`                          | Remote inference, Lumo (same list)                                                                                                                       |
+| `pass-api.proton.me`                          | Proton Pass, only when you set up `pass-cli` (gate `pass/pass-cli.ts`, ADR 0021)                                                                         |
+| `my.1password.com`                            | 1Password, only when you set up `op`; `EIDO_OP_ACCOUNT_HOST` names another (`passManagerHosts` in `egress.ts`, ADR 0021)                                 |
+| `api.bitwarden.com`, `identity.bitwarden.com` | Bitwarden, only when you set up `bws`; `EIDO_BWS_SERVER_URL` names one other server instead (same function)                                              |
+| `drive-api.proton.me`                         | Proton Drive, only when you add a folder (`packages/proton-drive`, ADR 0022). File content comes from other `.proton.me` hosts, see docs/proton-drive.md |
+| `127.0.0.1:1025`, `:1143`                     | Proton Bridge SMTP and IMAP (Proton Mail manifest `egress.local`)                                                                                        |
+| `127.0.0.1:8787`                              | Headroom (`headroomProxy`): the default, or the `EIDO_HEADROOM_URL` port (`headroomLocal` in `egress.ts`)                                                |
 
 The list is the output of `egressTargets` for the manifests on `main`; the infra tests pin it. A new connector manifest adds its hosts the next time you run the plan.
 

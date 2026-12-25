@@ -1,7 +1,6 @@
 "use client"
 
-import { ArrowLeft, ChevronRight, File, Folder } from "lucide-react"
-import Link from "next/link"
+import { ChevronRight, File, Folder } from "lucide-react"
 import * as React from "react"
 
 import type {
@@ -11,16 +10,25 @@ import type {
 } from "@eido/schemas"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { CardContent, CardHeader } from "@eido/ui/components/card"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@eido/ui/components/collapsible"
-import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
+import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
-import { outcomeMessage } from "@/lib/ask-settings"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { FlatCard as Card } from "@/components/flat-card"
+import { InfoTip } from "@/components/info-tip"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
+import {
+  closeSetting,
+  outcomeMessage,
+  type ToolLimitOutcome,
+} from "@/lib/ask-settings"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
 import {
   folderId,
@@ -113,12 +121,10 @@ function FolderCard({
   return (
     <Card role="group" aria-labelledby={id}>
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 id={id} className="min-w-0 truncate text-base font-semibold">
+        <h3 id={id} className="min-w-0 truncate text-base font-semibold">
           {folder.name}
-        </h2>
-        <Badge variant={locked ? "outline" : "secondary"}>
-          {locked ? "No link" : "Signed"}
-        </Badge>
+        </h3>
+        {locked ? <Badge variant="outline">No link</Badge> : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {locked ? (
@@ -136,14 +142,14 @@ function FolderCard({
           >
             Show what eido sees
           </Button>
-          <Button
+          <ConfirmButton
+            strength="tap"
+            action="Remove"
             variant="outline"
             disabled={busy}
             className="min-h-11"
-            onClick={onRemove}
-          >
-            Remove
-          </Button>
+            onConfirm={onRemove}
+          />
         </div>
         <NoticeLine notice={notice} />
         {listing === null ? null : (
@@ -211,33 +217,19 @@ function AddFolder({
     }
   }
 
-  const secret = {
-    type: "password",
-    autoComplete: "off",
-    autoCorrect: "off",
-    autoCapitalize: "off",
-    spellCheck: false,
-    "data-1p-ignore": true,
-    "data-lpignore": "true",
-    disabled: busy,
-  } as const
+  const secret = { ...SECRET_INPUT, disabled: busy }
   return (
     <Card role="group" aria-labelledby={`${id}-title`}>
       <CardHeader>
-        <h2 id={`${id}-title`} className="text-base font-semibold">
+        <h3 id={`${id}-title`} className="text-base font-semibold">
           Add a folder
-        </h2>
+        </h3>
       </CardHeader>
       <CardContent>
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => void submit(event)}
         >
-          <p className="text-sm text-muted-foreground">
-            In Proton Drive, share the folder with a link that lets people view
-            only, then paste the link here. The gate refuses a link that lets
-            people edit.
-          </p>
           <Field>
             <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
             <Input
@@ -249,11 +241,16 @@ function AddFolder({
             />
           </Field>
           <Field data-invalid={problem !== null || undefined}>
-            <FieldLabel htmlFor={`${id}-link`}>Share link</FieldLabel>
+            <SavedAs name="eido Proton Drive link" />
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={`${id}-link`}>View-only link</FieldLabel>
+              <InfoTip label="How to get a view-only link">
+                In Proton Drive, share the folder with a link that only lets
+                people view; one that lets them edit is refused. The link stays
+                on your Mac and is not shown again.
+              </InfoTip>
+            </div>
             <Input ref={link} id={`${id}-link`} {...secret} />
-            <FieldDescription>
-              Kept in the gate&apos;s vault and never shown again.
-            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor={`${id}-password`}>
@@ -261,9 +258,16 @@ function AddFolder({
             </FieldLabel>
             <Input ref={password} id={`${id}-password`} {...secret} />
           </Field>
-          <Button type="submit" disabled={busy} className="min-h-11 self-start">
-            Sign and add
-          </Button>
+          <p className="text-sm text-muted-foreground">
+            Its files join what eido searches on this Mac.
+          </p>
+          <ConfirmButton
+            type="submit"
+            strength="passkey"
+            action="Add"
+            disabled={busy}
+            className="min-h-11 self-start"
+          />
           <NoticeLine
             notice={
               problem === null ? notice : { role: "alert", text: problem }
@@ -296,7 +300,9 @@ function useProtonDrive() {
     void loadDrive(controller.signal)
       .then((next) => {
         if (next.status === "expired") {
-          window.location.replace(expiredUnlockUrl(window.location.pathname))
+          window.location.replace(
+            expiredUnlockUrl(window.location.pathname + window.location.search)
+          )
           return
         }
         setLoad(next)
@@ -309,21 +315,23 @@ function useProtonDrive() {
 
   const folders = load.status === "ready" ? load.view.settings.folders : []
 
-  async function sign(
+  async function save(
     at: string,
-    next: ProtonDriveFolder[],
-    readSecrets: Parameters<typeof signDrive>[1]
+    waiting: string,
+    run: () => Promise<ToolLimitOutcome>
   ) {
     setBusy(true)
     setLook(null)
-    setNotice({ at, role: "status", text: "Signing…" })
-    const outcome = await signDrive({ folders: next }, readSecrets)
-    const message = outcomeMessage(outcome)
+    setNotice({ at, role: "status", text: waiting })
+    const outcome = await run()
+    const done = outcome.status === "saved" || outcome.status === "closed"
     // A removed folder's card is gone, so its line is shown under the form.
-    const shown = outcome.status === "saved" ? "add" : at
-    setNotice(message === null ? null : { at: shown, ...message })
+    setNotice({ at: done ? "add" : at, ...outcomeMessage(outcome) })
     setBusy(false)
-    if (outcome.status === "saved") setAttempt((n) => n + 1)
+    if (done) {
+      setAttempt((n) => n + 1)
+      connectionsChanged()
+    }
   }
 
   return {
@@ -337,15 +345,17 @@ function useProtonDrive() {
       read: () => { key: string; password?: string }
     ) => {
       const id = folderId(folder.name, folders)
-      return sign("add", [...folders, { id, ...folder }], () => [
-        { id, ...read() },
-      ])
+      return save("add", "Signing…", () =>
+        signDrive({ folders: [...folders, { id, ...folder }] }, () => [
+          { id, ...read() },
+        ])
+      )
     },
     onRemove: (id: string) =>
-      void sign(
-        id,
-        folders.filter((folder) => folder.id !== id),
-        () => []
+      void save(id, "Removing…", () =>
+        closeSetting("proton-drive", {
+          folders: folders.filter((folder) => folder.id !== id),
+        })
       ),
     onLook: async (id: string) => {
       setBusy(true)
@@ -395,11 +405,6 @@ function ProtonDriveScreen(state: ReturnType<typeof useProtonDrive>) {
     )
   return (
     <>
-      <p className="text-sm text-muted-foreground">
-        eido reads only the folders listed here, and can change nothing in them.
-        Their files join what eido searches on this Mac. Every change here is
-        signed with your passkey.
-      </p>
       {load.view.verified ? null : (
         <p role="alert" className="text-sm text-destructive">
           The stored folders could not be verified, so nothing is read from
@@ -436,21 +441,9 @@ function ProtonDriveScreen(state: ReturnType<typeof useProtonDrive>) {
 function ProtonDriveView() {
   const state = useProtonDrive()
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href="/settings"
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Settings
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Proton Drive</h1>
-      </header>
-      <div className="flex max-w-2xl flex-col gap-4">
-        <ProtonDriveScreen {...state} />
-      </div>
-    </>
+    <div className="flex max-w-2xl flex-col gap-4">
+      <ProtonDriveScreen {...state} />
+    </div>
   )
 }
 

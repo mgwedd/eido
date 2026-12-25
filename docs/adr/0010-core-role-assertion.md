@@ -1,6 +1,6 @@
 # 0010: Core checks the caller's role from a signed assertion
 
-Status: accepted (#613). Core's verifier is built; the web app's issuer is #720.
+Status: accepted. Core's verifier (#613) and the web app's issuer (#720) are built.
 
 ## Context
 
@@ -20,24 +20,24 @@ Rejected for option 2: trusting `Tailscale-User-Login`. It names a tailnet ident
 - Core holds only the public key (`EIDO_CORE_ROLE_PUBLIC_KEY`, base64 SPKI, on the data plane's environment allowlist). It can check an assertion, never make one, so core still holds no secret.
 - When the key is set, every state-changing request (anything but GET, HEAD, OPTIONS) needs a valid, unexpired assertion that lists a permission the route accepts (`packages/core/src/api/caller-role.ts`, the `ROUTE_PERMISSIONS` table). No or invalid assertion: 401. Missing permission: 403. A state-changing route with no row is refused for everyone, so a new route is closed until it is added to the table.
 - When the key is unset (single-owner mode, no Auth0), core behaves as before. There is no assistant in that mode.
-- The native app has no Auth0 session (#1330). It signs approvals for the gate with its device key (ADR 0016) and nothing for core. It signs in to the gate with its Secure Enclave key, and the gate sets `eido_web_session` (#678), an Ed25519 token that names the owner. Core accepts that token as an owner assertion when no valid `eido_core_role` cookie is present: it reads the gate's public key once over the data-plane socket (`GET /web-session/key`, read-only, returns the public key and nothing else) and checks the token against it. A valid role cookie decides alone, so an assistant's cookie is never upgraded by a session. The owner holds every permission in the table. An unreachable gate means no key, and the request is refused (401). Nothing is configured by hand and core holds no secret. The gate's session is a bearer for its 12 hours; the gate revokes it on lock, but core does not ask, so a locked app keeps core write access until `exp` (the gate still needs the passkey or device signature for every external write).
+- The native app has no Auth0 session (#1330). It signs approvals for the gate with its device key (ADR 0016) and nothing for core. It signs in to the gate with its Secure Enclave key, and the gate sets `eido_web_session` (#678), an Ed25519 token that names the owner. Core accepts that token as an owner assertion when no valid `eido_core_role` cookie is present: it reads the gate's public key once over the data-plane socket (`GET /web-session/key`, read-only, returns the public key and nothing else) and checks the token against it. A valid role cookie decides alone, so an assistant's cookie is never upgraded by a session. The owner holds every permission in the table. An unreachable gate means no key, and the request is refused (401). Nothing is configured by hand and core holds no secret. The gate's session is a bearer for its 12 hours; the gate revokes it on lock, but core does not ask, so a copy of the token keeps core write access until `exp`. The iPhone app deletes its copy when it locks. The gate still decides every external write.
 - Reads are not restricted, with the exception below: the tailnet still decides who may read. Restricting other reads by role is a separate decision and issue.
-- Amendment: a read can have a row too, and then needs an assertion like a state-changing request does. The first is `GET /things/todos`, which names the to-dos that waiting approvals are about. Only the owner decides approvals, so only the owner may read it. A read with no row stays open.
+- Amendment: a read can have a row too, and then needs an assertion like a state-changing request does. The first is `GET /things/todos`, which names the to-dos that waiting approvals are about. Only the owner decides approvals, so only the owner may read it. `GET /password-notice`, which names items with a password in them, is the second. A read with no row stays open.
 
-| Route                                                                                    | Permission (any of)            |
-| ---------------------------------------------------------------------------------------- | ------------------------------ |
-| `PATCH /profile`, `PUT /default-entity`, `/entities*`, `PUT\|DELETE /entity-assignments` | `profile:update`               |
-| `POST /connectors/simplefin/sync`, `PUT /connectors/simplefin/assignments`               | `connector:update`             |
-| `POST /ask`                                                                              | `ask:query`                    |
-| `POST /replies/draft`                                                                    | `draft:create`                 |
-| `POST /proposals`                                                                        | `ask:query`                    |
-| `POST /intents`                                                                          | `document:update`, `ask:query` |
-| `POST /obligations/:id/(done\|resolve\|reopen)`                                          | `obligation:resolve`           |
-| `PUT /documents/:sha/type`, `POST /extractions/:id/confirm`                              | `document:update`              |
-| `GET /things/todos`                                                                      | `approval:decide`              |
+| Route                                                                                          | Permission (any of)            |
+| ---------------------------------------------------------------------------------------------- | ------------------------------ |
+| `PATCH /profile`, `PUT /default-entity`, `/entities*`, `PUT\|DELETE /entity-assignments`       | `profile:update`               |
+| `POST /connectors/simplefin/sync`, `PUT /connectors/simplefin/assignments`                     | `connector:update`             |
+| `POST /ask`, `/ask/stop`, `/ask/leanings/reset`, `/voice/turn`, `/proposals`, `/conversations` | `ask:query`                    |
+| `POST /replies/draft`, `/mail/archive`                                                         | `draft:create`                 |
+| `POST /intents`, `/collections*` (every write)                                                 | `document:update`, `ask:query` |
+| `POST /obligations/:id/(done\|resolve\|reopen)`, `PUT /mail/senders`                           | `obligation:resolve`           |
+| `PUT /documents/:sha/type`, `POST /extractions/:id/confirm`, `/extractions/confirm-card`       | `document:update`              |
+| `POST /uploads`, `/uploads/:sha/remove`                                                        | `document:upload`              |
+| `GET /things/todos`, `GET\|POST /password-notice`, `POST /access/try`                          | `approval:decide`              |
 
 ## Consequences
 
 - A forged, edited, expired or missing assertion cannot change anything in core, even by calling `/api/core/*` directly. Tests in `packages/core/src/api/caller-role.test.ts` show the refusal over HTTP.
-- Until the web app issues the assertion (#720) and `EIDO_CORE_ROLE_PUBLIC_KEY` is set, core does not enforce roles. Set the key only together with the issuer, or the owner's own actions get 401.
+- Until `EIDO_CORE_ROLE_PUBLIC_KEY` is set, core does not enforce roles. Set it only together with the web app's `EIDO_WEB_ROLE_PRIVATE_KEY`, or the owner's own actions there get 401.
 - An assertion is bearer for its lifetime: a revoked assistant keeps core access until `exp`. Keep `exp` to minutes.

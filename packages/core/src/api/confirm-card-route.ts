@@ -63,7 +63,7 @@ const isField = (value: string): value is Field =>
   FIELDS.some((field) => field === value)
 
 export function queueHref(intentId: string): string {
-  return `/queue?intent=${encodeURIComponent(intentId)}`
+  return `/?open=waiting&intent=${encodeURIComponent(intentId)}`
 }
 
 /** The lowest-confidence field of the extraction that is unconfirmed and still needs a card. */

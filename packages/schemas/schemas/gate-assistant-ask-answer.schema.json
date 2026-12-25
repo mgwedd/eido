@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAssistantAskAnswer",
-  "description": "Core's answer to an ask job (#1338): the status and answer text of core's Ask, run on the local model only. Only the answer text; no citations, sources, excerpts or coverage. `withheld` (with an empty answer) means core held back an answer that repeats its source material word for word. The gate refuses an answer over its size limit, one its sensitivity rules flag, and one that carries an address or raw mail headers before a remote client sees it.",
+  "description": "Core's answer to an ask job (#1338): the status and answer text of core's Ask, run on the local model only. `used` names what the answer drew on, for the gate alone: it checks each one against the owner's rules, and an answered job that names none is withheld. Only the answer text goes on to the remote client, with no citations, excerpts or coverage. `withheld` (with an empty answer) means core held back an answer that repeats its source material word for word. The gate refuses an answer over its size limit, one its sensitivity rules flag, and one that carries an address or raw mail headers before a remote client sees it.",
   "type": "object",
   "properties": {
     "status": {
@@ -11,8 +11,87 @@
     "answer": {
       "type": "string",
       "maxLength": 16000
+    },
+    "used": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "title": "GateAssistantAskSource",
+        "type": "object",
+        "properties": {
+          "area": {
+            "$ref": "access-area.schema.json"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "addresses": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 254
+            },
+            "description": "Who it is from, or for mail the owner sent, who it is to. Only what core is sure of: these may open it."
+          },
+          "others": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 254
+            },
+            "description": "Everyone else on it, and a sender core cannot vouch for. Anyone can put them there, so they only close. Left out when there is nobody."
+          },
+          "partOf": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The id of the item it is a part of, as an attachment is of its mail. It gets no more than that item does."
+          },
+          "matches": {
+            "$ref": "access-topic-matches.schema.json"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "senderKinds": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Every name eido knows on it, so the gate can hide them in the answer. Never sent on."
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "How long its whole text is. An answer is no longer than the shortest summary its reader may have of anything it drew on. Without it, that is the shortest there is."
+          }
+        },
+        "required": ["area", "id", "addresses", "matches", "sensitive"],
+        "additionalProperties": false
+      },
+      "description": "What the answer drew on, as facts for the gate to check against the owner's rules. Never sent on."
     }
   },
-  "required": ["status", "answer"],
+  "required": ["status", "answer", "used"],
   "additionalProperties": false
 }

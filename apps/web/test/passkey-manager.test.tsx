@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react"
+import { act, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type {
@@ -74,9 +74,14 @@ const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 
+function Held({ first }: { first: Passkey[] }) {
+  const [passkeys, setPasskeys] = useState(first)
+  return <PasskeyManager passkeys={passkeys} onPasskeys={setPasskeys} />
+}
+
 function render(passkeys: Passkey[]) {
   act(() => {
-    root.render(<PasskeyManager initial={passkeys} />)
+    root.render(<Held first={passkeys} />)
   })
 }
 
@@ -130,7 +135,10 @@ test("revoke prepares, signs and posts exactly the chosen key, then shows the ga
   )
   expect(admin.signed.mock.calls[0]?.[0]).toEqual({
     action: "Revoke passkey",
-    fields: [["Key", "passkey aaaaaaaa"]],
+    fields: [
+      ["Key", "passkey aaaaaaaa"],
+      ["Effect", "It can no longer sign in or approve"],
+    ],
     payloadHash: "e".repeat(64),
   })
   // signed ran its send, so submitControl was called once.
@@ -212,11 +220,11 @@ test("Revoke is disabled while a signature is pending", async () => {
 test("device keys are marked and revocable; they do not keep the last passkey revocable", () => {
   render([activePasskey, deviceKey, revokedPasskey])
   const device = [...container.querySelectorAll("li")][1]
-  expect(device?.textContent).toContain("Device key")
+  expect(device?.textContent).toContain("iPhone app")
   expect(revokeLabels()).toEqual(["Revoke device key d3d3d3d3"])
 })
 
-test("Add a passkey issues an enrolment code under a signed ceremony", async () => {
+test("Add a device issues an enrolment code under a signed ceremony", async () => {
   const issued: GateEnrolmentCodePrepared = {
     id: "ctl-2",
     purpose: "policy.set",
@@ -236,14 +244,14 @@ test("Add a passkey issues an enrolment code under a signed ceremony", async () 
     },
   })
   render([activePasskey])
-  await click("Add a passkey")
+  await click("Add a device")
   expect(submit.mock.calls[0]?.[1]).toBe("/admin/enrolment-codes")
   expect(
     container.querySelector('[aria-label="Enrollment code"]')?.textContent
   ).toContain("4F7K-9QX2-MB3D-H8RT")
   await click("Done")
   expect(container.querySelector('[aria-label="Enrollment code"]')).toBeNull()
-  expect(button("Add a passkey")).toBeDefined()
+  expect(button("Add a device")).toBeDefined()
 })
 
 test("a refused enrolment code says so", async () => {
@@ -253,13 +261,37 @@ test("a refused enrolment code says so", async () => {
     code: "forbidden",
   })
   render([activePasskey])
-  await click("Add a passkey")
+  await click("Add a device")
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "Not issued: the passkey signature was refused."
   )
 })
 
-test("Add a passkey is not offered without a passkey to sign with", () => {
+test("Add a device is not offered without a passkey to sign with", () => {
   render([deviceKey, revokedPasskey])
-  expect(button("Add a passkey")).toBeUndefined()
+  expect(button("Add a device")).toBeUndefined()
+})
+
+test("each key says what it is, when it came or went, and its short name", () => {
+  render([activePasskey, currentPasskey, revokedPasskey])
+  const rows = [...container.querySelectorAll("li")]
+  expect(
+    rows.map((row) => [
+      row.querySelector("time")?.getAttribute("datetime"),
+      row.querySelector("time")?.previousSibling?.textContent,
+      row.querySelector(".font-mono")?.textContent,
+    ])
+  ).toEqual([
+    [activePasskey.createdAt, "Added ", "aaaaaaaa"],
+    [currentPasskey.createdAt, "Added ", "c2c2c2c2"],
+    [revokedPasskey.revokedAt, "Revoked ", "b1b1b1b1"],
+  ])
+  expect(rows[1]?.textContent).toContain("This device")
+})
+
+test("no key enrolled says so", () => {
+  render([])
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    "No passkey is enrolled."
+  )
 })

@@ -45,12 +45,7 @@ enum AlertSender: Equatable, Sendable {
     }
 
     static func of(status: Int, body: Data) -> AlertSender {
-        struct Refusal: Decodable {
-            struct Detail: Decodable { let code: String }
-            let error: Detail
-        }
-        let code = try? JSONDecoder().decode(Refusal.self, from: body).error.code
-        switch (status, code) {
+        switch (status, APIClient.errorCode(in: body)) {
         case (503, "unavailable"): return .notSetUp
         case (400, "invalid_request"): return .ready
         default: return .unknown

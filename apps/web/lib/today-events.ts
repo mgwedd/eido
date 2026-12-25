@@ -1,3 +1,5 @@
+import { describeKind, type PendingIntent } from "@/lib/today"
+import { NO_TIMEZONE } from "@/lib/today-due-soon"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiTodayEvents,
@@ -6,10 +8,13 @@ import {
 
 export type TodayEvent = CoreApiTodayEvents["events"][number]
 
+/** An event of the day: in the calendar, or only proposed by the intent it names. */
+export type DayEvent = TodayEvent & { intentId?: string }
+
 export const TODAY_EVENTS_URL = "/api/core/today/events"
 
 export type TodayEventsLoad =
-  | { status: "ok"; data: CoreApiTodayEvents }
+  | { status: "ready"; data: CoreApiTodayEvents }
   | { status: "unauthenticated" }
   | { status: "error" }
 
@@ -40,42 +45,152 @@ export async function loadTodayEvents(
     const parsed = validateCoreApiTodayEvents(await response.json())
     if (!parsed.ok || !knownTimeZone(parsed.value.timezone))
       return { status: "error" }
-    return { status: "ok", data: parsed.value }
+    return { status: "ready", data: parsed.value }
   } catch {
     return { status: "error" }
   }
 }
 
-/** All-day events first, then by start instant; events that tie keep core's order. */
-export function orderEvents(events: readonly TodayEvent[]): TodayEvent[] {
-  return [...events].sort((a, b) => {
-    if (a.allDay !== b.allDay) return a.allDay ? -1 : 1
-    return Date.parse(a.start) - Date.parse(b.start)
+/** The owner's own day and time zone. Without a profile core counts in UTC; then this device's count. */
+export function ownerClock(
+  data: Pick<CoreApiTodayEvents, "timezone" | "date">,
+  now: Date
+): { timeZone: string; date: string } {
+  if (data.timezone !== NO_TIMEZONE)
+    return { timeZone: data.timezone, date: data.date }
+  const { timeZone } = new Intl.DateTimeFormat().resolvedOptions()
+  return { timeZone, date: dayIn(now, timeZone) }
+}
+
+/** The calendar date of a moment in `timeZone`, as YYYY-MM-DD. */
+export function dayIn(at: Date | number, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at)
+}
+
+/** "Thursday", for a date as core writes it. */
+export function weekdayOf(date: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`))
+}
+
+/** "Thursday, December 24", for a date as core writes it. */
+export function longDateOf(date: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`))
+}
+
+/** "9:41 AM" in `timeZone`. */
+export function clockTime(at: Date | number, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  })
+    .format(at)
+    .replace(/\s/g, " ")
+}
+
+/** "9:41": on the line the order of the rows says which half of the day it is. */
+export const bareTime = (at: number, timeZone: string): string =>
+  clockTime(at, timeZone).replace(/ [AP]M$/, "")
+
+/**
+ * When an event is, on the owner's `date`: its start for a card, its start and end for the full
+ * day, and both with AM and PM for a screen reader. One from the day before says until when it
+ * runs, and one that ends on another day says which.
+ */
+export function eventTimes(
+  event: { start: number; end: number },
+  { timeZone, date }: { timeZone: string; date: string }
+): { short: string; range: string; spoken: string } {
+  const start = bareTime(event.start, timeZone)
+  const end = bareTime(event.end, timeZone)
+  const spokenEnd = clockTime(event.end, timeZone)
+  if (dayIn(event.start, timeZone) < date)
+    return {
+      short: `until ${end}`,
+      range: `until ${end}`,
+      spoken: `until ${spokenEnd}`,
+    }
+  const spokenStart = clockTime(event.start, timeZone)
+  if (event.end === event.start)
+    return { short: start, range: start, spoken: spokenStart }
+  const endDay = dayIn(event.end, timeZone)
+  const on = endDay > date ? ` ${weekdayOf(endDay)}` : ""
+  return {
+    short: start,
+    range: `${start}–${end}`,
+    spoken: `${spokenStart} to ${spokenEnd}${on}`,
+  }
+}
+
+/** Whether an event covers the whole of `date`: marked so, or begun before it and ending after it. */
+function coversDay(
+  event: DayEvent,
+  { timeZone, date }: { timeZone: string; date: string }
+): boolean {
+  return (
+    event.allDay ||
+    (dayIn(Date.parse(event.start), timeZone) < date &&
+      dayIn(Date.parse(event.end), timeZone) > date)
+  )
+}
+
+/** The day's events: those that last all day, and those with a time of their own. */
+export function splitEvents(
+  events: readonly DayEvent[],
+  clock: { timeZone: string; date: string }
+): { allDay: DayEvent[]; timed: DayEvent[] } {
+  return {
+    allDay: events.filter((event) => coversDay(event, clock)),
+    timed: events.filter((event) => !coversDay(event, clock)),
+  }
+}
+
+/** The new events that wait for approval and would fall on `date`. */
+export function proposedOn(
+  intents: readonly PendingIntent[],
+  { timeZone, date }: { timeZone: string; date: string }
+): DayEvent[] {
+  return intents.flatMap(({ id, kind, title, event }): DayEvent[] => {
+    if (event === undefined) return []
+    const { start, end, allDay } = event
+    // An all-day event's bounds are dates as written, the last one not included.
+    const from = allDay
+      ? start.slice(0, 10)
+      : dayIn(Date.parse(start), timeZone)
+    const last = allDay
+      ? dayIn(Date.parse(`${end.slice(0, 10)}T00:00:00Z`) - 1, "UTC")
+      : dayIn(Math.max(Date.parse(start), Date.parse(end) - 1), timeZone)
+    return from <= date && date <= (last < from ? from : last)
+      ? [
+          {
+            id,
+            intentId: id,
+            title: title ?? describeKind(kind),
+            start,
+            end,
+            allDay,
+          },
+        ]
+      : []
   })
 }
 
-/** "09:30" in `timeZone` on a 24-hour clock, whatever the browser's own zone or locale. */
-function formatClock(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(new Date(iso))
-}
-
-/** "All day", "09:00–09:30", or just "09:00" for an event with no length. */
-export function formatEventTime(event: TodayEvent, timeZone: string): string {
-  if (event.allDay) return "All day"
-  const start = formatClock(event.start, timeZone)
-  if (Date.parse(event.end) <= Date.parse(event.start)) return start
-  return `${start}–${formatClock(event.end, timeZone)}`
-}
-
-/** True once a timed event has ended; an all-day event stays current for its day. */
-export function hasEnded(event: TodayEvent, now: Date): boolean {
-  return !event.allDay && Date.parse(event.end) <= now.getTime()
-}
+/** What an event is called. */
+export const eventTitle = (title: string): string =>
+  title === "" ? "Untitled event" : title
 
 export type UnavailableCause = Extract<
   CoreApiTodayEvents,

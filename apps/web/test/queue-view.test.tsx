@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
+import { OpenThingProvider } from "../components/things/context"
 import { queued } from "./fixtures/queue"
 
 ;(
@@ -19,6 +20,8 @@ vi.mock("next/link", () => ({
   }) => <a href={href}>{children}</a>,
 }))
 
+const open = vi.fn()
+
 function stub(list: Response | Error) {
   vi.stubGlobal(
     "fetch",
@@ -32,37 +35,43 @@ async function render(): Promise<HTMLElement> {
   const container = document.createElement("div")
   document.body.appendChild(container)
   await act(async () => {
-    createRoot(container).render(<QueueView />)
+    createRoot(container).render(
+      <OpenThingProvider value={open}>
+        <QueueView />
+      </OpenThingProvider>
+    )
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
   return container
 }
 
 afterEach(() => {
+  open.mockReset()
   vi.unstubAllGlobals()
   document.body.innerHTML = ""
 })
 
 describe("Queue states", () => {
-  test("empty queue says it is clear and links back to Today", async () => {
+  test("with nothing waiting it says so and opens what eido did", async () => {
     stub(Response.json({ intents: [] }))
     const view = await render()
     expect(view.querySelector('[role="status"]')?.textContent).toBe(
-      "Queue clear. Every decision is in Activity."
+      "Nothing is waiting"
     )
-    expect(view.querySelector("a")?.getAttribute("href")).toBe("/")
+    act(() => view.querySelector("button")?.click())
+    expect(open).toHaveBeenCalledWith("done")
   })
 
   test("gate unreachable shows an alert and Retry", async () => {
     stub(new TypeError("network"))
     const view = await render()
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "Couldn't load the queue."
+      "Couldn't load what waits for you."
     )
-    expect(view.textContent).toContain("Retry")
+    expect(view.textContent).toContain("Try again")
   })
 
-  test("a pending intent shows its card heading and Approve stays disabled until the payload loads", async () => {
+  test("a pending intent opens, and its action stays disabled until the payload loads", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) =>
@@ -74,12 +83,12 @@ describe("Queue states", () => {
       )
     )
     const view = await render()
-    expect(view.querySelector("article h2")?.textContent).toBe("Email · Reply")
+    expect(view.querySelector("article h3")?.textContent).toBe("Email · Reply")
     expect(view.querySelector('[role="alert"]')?.textContent).toContain(
-      "Could not load the payload."
+      "Couldn't read what it would do."
     )
     const approve = [...view.querySelectorAll("button")].find((b) =>
-      b.textContent?.startsWith("Approve")
+      b.textContent?.startsWith("Send")
     )
     expect(approve?.disabled).toBe(true)
   })

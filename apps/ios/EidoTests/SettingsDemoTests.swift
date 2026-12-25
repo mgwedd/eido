@@ -32,6 +32,14 @@ struct SettingsDemoTests {
         #expect(model.notice?.text == "Things is connected.")
     }
 
+    @Test("the owner's card names the account that sends")
+    func sendsFrom() async throws {
+        let t = try Self()
+        let you = YouModel(session: t.session)
+        await you.loader.refresh()
+        #expect(you.loader.value?.sendsFrom?.map(\.title) == ["studio@example.com"])
+    }
+
     @Test("a device can be removed, a code made and the recovery stopped")
     func devices() async throws {
         let t = try Self()

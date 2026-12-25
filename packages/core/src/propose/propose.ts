@@ -164,6 +164,8 @@ export interface ProposeDeps {
    * Inbox, and any project or area the reply named is dropped.
    */
   things?: ThingsListReader
+  /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
+  onProposed?: (intent: ProposedIntent) => void
   now?: () => Date
 }
 
@@ -192,7 +194,7 @@ export interface ProposalResult {
   retried: boolean
   /** Intents dropped because the reply held more than `maxIntentsPerRequest`. */
   limited: number
-  /** Code-built: why the request was refused, rejected or rate limited. */
+  /** Code-built: why the request was refused, rejected, rate limited or proposed only in part. */
   reason?: string
   /** With `needs_connector`: the mail connectors to pick from. Nothing was proposed. */
   connectors?: EmailConnectorChoice[]
@@ -201,6 +203,9 @@ export interface ProposalResult {
   /** The model's own words (its reason for proposing nothing). Never part of what the owner approves. */
   modelNote?: string
 }
+
+/** The reason beside `proposed` when only a part of the request reached the gate. */
+export const PART_FAILED = "part_failed"
 
 /** What a to-do, reminder or event intent calls its item; mail and files have no title to give. */
 function intentTitle(intent: Intent): string | undefined {
@@ -619,6 +624,7 @@ async function run(
   const codes = new Set<string>()
   let failures: ProposalFailure[] = []
   let limited = 0
+  let hasPart = false
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const retried = attempt > 0
@@ -720,7 +726,7 @@ async function run(
             ...(request.spoken === true ? { spoken: true as const } : {}),
           })
           const title = intentTitle(intent)
-          stored.set(key, {
+          const held: ProposedIntent = {
             intentId: proposed.id,
             kind: intent.kind,
             ...(title === undefined ? {} : { title }),
@@ -729,7 +735,9 @@ async function run(
             ...(proposed.reason === undefined
               ? {}
               : { reason: proposed.reason }),
-          })
+          }
+          stored.set(key, held)
+          deps.onProposed?.(held)
         } catch (error) {
           if (!(error instanceof GateRequestError)) throw error
           failures.push(...gateFailures(error, index))
@@ -747,6 +755,10 @@ async function run(
       }
     }
     for (const failure of failures) codes.add(failure.code)
+    // The gate has some of it, and may have run it. The model could word the same thing another way
+    // the second time, which would make it twice.
+    hasPart = [...stored.values()].some((one) => one.status !== "rejected")
+    if (hasPart) break
   }
 
   await recordProposalFailure(deps.db, {
@@ -755,6 +767,14 @@ async function run(
     contextPackId: pack.id,
     failureCodes: [...codes],
   })
+  if (hasPart)
+    return {
+      intents: [...stored.values()],
+      retried: false,
+      limited,
+      status: "proposed",
+      reason: PART_FAILED,
+    }
   return {
     intents: [...stored.values()],
     retried: true,

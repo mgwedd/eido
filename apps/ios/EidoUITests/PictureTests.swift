@@ -9,75 +9,66 @@ final class PictureTests: XCTestCase {
 
     override func setUp() async throws { continueAfterFailure = true }
 
-    func testLight() { walk(.light) }
-    func testDark() { walk(.dark) }
-    func testLargeText() { walk(.large) }
+    func testLight() throws { try walk(.light) }
+    func testDark() throws { try walk(.dark) }
+    func testLargeText() throws { try walk(.large) }
 
-    private func walk(_ look: DemoApp.Look) {
+    private func walk(_ look: DemoApp.Look) throws {
         self.look = look
-        let demo = DemoApp.launch(look)
-        XCTAssertTrue(demo.app.navigationBars["Set up this iPhone"].waitForExistence(timeout: 20))
+        let demo = try DemoApp.launch(look)
         keep("setup")
-        demo.enter()
+        try demo.enter()
         keep("chat")
-        demo.openFull()
-        keepAll("day", demo)
-        demo.close()
+        try demo.openFull()
+        try keepAll("day", demo)
+        try demo.close()
 
-        demo.open("Waiting for you")
+        try demo.open("Waiting for you")
         keep("waiting")
-        for (index, row) in demo.waitingRows.enumerated() {
-            demo.tapRow(row)
-            keepAll("approval-\(index + 1)", demo)
-            demo.close()
+        for index in try demo.waitingRows().indices {
+            try demo.openRow(index)
+            try keepAll("approval-\(index + 1)", demo)
+            try demo.close()
         }
-        if demo.app.buttons["Approve several"].firstMatch.exists {
-            demo.app.buttons["Approve several"].firstMatch.tap()
-            demo.settle()
-            keepAll("approve-several", demo)
-            demo.close()
-        }
+        let several = demo.app.buttons["Approve several"].firstMatch
+        try demo.reach(several, "Approve several", in: demo.app.scrollViews.firstMatch)
+        several.tap()
+        try keepAll("approve-several", demo)
+        try demo.close()
 
         for (title, name) in [("Bills and dates", "bills"), ("Replies you owe", "replies"), ("Documents", "documents"),
                               ("Money", "money"), ("Past chats", "chats"), ("You and your accounts", "you"),
                               ("Passkeys and devices", "devices"), ("Look and alerts", "look"),
                               ("Set up eido", "guide"), ("Update eido", "update"), ("Is eido healthy", "health"),
                               ("Recovery", "recovery")] {
-            demo.open(title)
+            try demo.open(title)
             keep(name)
         }
         for (title, name) in [("What eido did", "did"), ("Clean a text", "clean"), ("Connections", "connections")] {
-            demo.open(title)
+            try demo.open(title)
             keep(name)
-            demo.openFull()
-            keepAll("\(name)-full", demo)
-            demo.close()
+            try demo.openFull()
+            try keepAll("\(name)-full", demo)
+            try demo.close()
         }
 
         demo.app.buttons["Everything"].firstMatch.tap()
-        demo.settle()
+        try demo.settle("the Everything list")
         keep("everything")
-        demo.close()
+        try demo.close()
 
-        demo.ask("When is the workshop?")
+        try demo.ask("When is the workshop?")
         keep("answer")
     }
 
     /// The screen, and once more after scrolling when there is more of it.
-    private func keepAll(_ name: String, _ demo: DemoApp) {
-        let top = keep(name)
-        demo.app.swipeUp()
-        demo.settle()
-        let below = XCUIScreen.main.screenshot()
-        if below.pngRepresentation != top.pngRepresentation { attach(below, "\(name)-more") }
+    private func keepAll(_ name: String, _ demo: DemoApp) throws {
+        let top = try demo.settle(name)
+        keep(name)
+        if try demo.scrollOn(from: top, name) { keep("\(name)-more") }
     }
 
-    @discardableResult
-    private func keep(_ name: String) -> XCUIScreenshot {
-        let picture = XCUIScreen.main.screenshot()
-        attach(picture, name)
-        return picture
-    }
+    private func keep(_ name: String) { attach(XCUIScreen.main.screenshot(), name) }
 
     private func attach(_ picture: XCUIScreenshot, _ name: String) {
         count += 1

@@ -60,6 +60,9 @@ struct RecoveryView: View {
         }
         .navigationTitle("Recover")
         .onAppear { if server.isEmpty, let origin = model.recoveryOrigin ?? model.origin { server = origin.string } }
+        .onChange(of: model.recoveryNotice) { _, notice in
+            if let said = Self.message(notice) { AccessibilityNotification.Announcement(said).post() }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refreshRecovery() } }
         }

@@ -2,7 +2,6 @@
 
 import { FileText, Upload, X } from "lucide-react"
 import * as React from "react"
-import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import {
   NativeSelect,
@@ -17,7 +16,6 @@ import { loadEntityChoice, type EntityChoice } from "@/lib/profile"
 import {
   rowDisplay,
   uploadFile,
-  type ChipTone,
   type RowPhase,
   type UploadHandle,
 } from "@/lib/uploads"
@@ -25,19 +23,12 @@ import {
 const SUPPORTED_TYPES =
   "Text PDFs, EML, MBOX, TXT, MD, CSV, JSON, YAML, LOG, HTML, DOCX, XLSX and PPTX. Up to 25 MB each."
 
-const CHIP_TONES: Readonly<Record<ChipTone, string>> = {
-  neutral: "",
-  ok: "bg-status-ok/10 text-status-ok",
-  warn: "bg-status-warn/10 text-status-warn",
-  error: "bg-status-error/10 text-status-error",
-}
-
 type Row = { id: number; file: File; phase: RowPhase }
 
 export interface DocumentsUploadProps {
   /** Called when a file has been stored as a new document, so the list can reload. */
   onUploaded: () => void
-  /** Called with a new Ask thread's id once the owner starts one from the uploaded documents. */
+  /** Called with a new chat's id once the owner starts one from the uploaded documents. */
   onOpenThread: (conversationId: string) => void
 }
 
@@ -98,18 +89,22 @@ function UploadRow({
           <X aria-hidden />
         </Button>
       ) : (
-        <Badge
-          variant={display.chip.tone === "neutral" ? "secondary" : "default"}
-          className={cn("shrink-0", CHIP_TONES[display.chip.tone])}
+        <span
+          data-slot="upload-state"
+          className={cn(
+            "shrink-0 text-sm text-muted-foreground",
+            display.chip.tone === "warn" && "text-wait",
+            display.chip.tone === "error" && "text-destructive"
+          )}
         >
           {display.chip.label}
-        </Badge>
+        </span>
       )}
     </div>
   )
 }
 
-/** The Documents upload card: drop or choose files, one entity for the batch, and each file's state. */
+/** The Documents upload card: drop or choose files, one business for the batch, and each file's state. */
 export function DocumentsUpload({
   onUploaded,
   onOpenThread,
@@ -277,18 +272,18 @@ export function DocumentsUpload({
             htmlFor="upload-entity"
             className="text-xs text-muted-foreground"
           >
-            Entity
+            Business
           </label>
           <NativeSelect
             id="upload-entity"
-            aria-label="Entity"
+            aria-label="Business"
             value={entityId}
             disabled={!reachable}
             onChange={(event) => setEntityId(event.currentTarget.value)}
           >
             <NativeSelectOption value="">
               {defaultName === null
-                ? "Choose entity"
+                ? "Choose a business"
                 : `Default (${defaultName})`}
             </NativeSelectOption>
             {(choice?.entities ?? []).map((entity) => (
@@ -300,19 +295,16 @@ export function DocumentsUpload({
           <InfoTip label="Supported file types">{SUPPORTED_TYPES}</InfoTip>
         </div>
         {reachable ? null : (
-          <p role="alert" className="text-sm text-status-error">
+          <p role="alert" className="text-sm text-destructive">
             Upload needs a connection to the Mac.
           </p>
         )}
       </section>
 
       {queued.length > 0 ? (
-        <div className="flex items-center gap-3 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2.5 text-sm">
+        <div className="flex items-center gap-3 rounded-lg border border-dashed border-wait px-3 py-2.5 text-sm">
           <div role="alert" className="flex min-w-0 flex-1 flex-col">
-            <b className="font-medium text-foreground">Choose an entity</b>{" "}
-            <span className="text-muted-foreground">
-              Pick an entity, then upload these documents again.
-            </span>
+            Choose a business, then upload again.
           </div>
           <Button
             type="button"
@@ -326,7 +318,7 @@ export function DocumentsUpload({
       ) : null}
 
       {rows.length > 0 ? (
-        <div className="grid items-start gap-3 lg:grid-cols-2">
+        <div className="grid items-start gap-3 @3xl:grid-cols-2">
           <section
             aria-label="Uploaded files"
             className="rounded-xl border border-border px-4"

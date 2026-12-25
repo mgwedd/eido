@@ -1,7 +1,19 @@
+import { StatementSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
-import type { AssistantSurface, ConnectorManifest } from "@eido/schemas"
+import {
+  ASSISTANT_KINDS,
+  KIND_ACCESS,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+  takeOffers,
+} from "@eido/schemas"
+import type {
+  AccessHide,
+  AssistantSurface,
+  ConnectorManifest,
+} from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
+import { append } from "../audit"
 import type { GateRequest, Reply } from "../http"
 import {
   decidePending,
@@ -14,25 +26,25 @@ import {
 import {
   auditRows,
   CALENDAR_OPS,
-  controlAuthorization,
   FILE_OPS,
   MAIL_OPS,
   manifest,
   setup,
+  signedAccess,
   THINGS_OPS,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createExecutor } from "../executor"
-import { loadPolicy, preparePolicyChange, setPolicyOverrides } from "../policy"
+import { accessHash, accessState, closeAccess } from "../access/layers"
 import { createThingsTransport, THINGS_WRITERS } from "../things/things-writers"
-import { grantedTools } from "./access"
 import { ArgumentError } from "./args"
+import { openRules } from "./rules.test-support"
 import {
   advertisedDescription,
   ASSISTANT_TOOLS,
-  enabledTools,
-  POLICY_WAIT_MS,
-  REMOTE_RATIONALE,
+  offeredTools,
+  proposedBy,
+  RUN_WAIT_MS,
 } from "./tools"
 import type { AssistantContext, ToolResult } from "./tools"
 
@@ -83,6 +95,7 @@ function context(
   notified: () => number
 } {
   current = setup(connectors)
+  openRules(current.db, 1)
   const requests: GateRequest[] = []
   let notified = 0
   const s = current
@@ -92,6 +105,8 @@ function context(
     context: {
       db: s.db,
       policy: s.policy,
+      party: "claude",
+      access: () => accessState(s.db),
       now: () => NOW,
       notifyPending: () => {
         notified += 1
@@ -123,17 +138,50 @@ function value(result: ToolResult): Record<string, unknown> {
   return result.value
 }
 
-describe("enabledTools", () => {
-  it("offers only the content-free status tools by default", () => {
-    expect(enabledTools(["status"]).map((tool) => tool.name)).toEqual([
+function withApple(): readonly ConnectorManifest[] {
+  const apple = validateConnectorManifest(
+    structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+  )
+  if (!apple.ok) throw new Error(apple.errors.join("; "))
+  return [
+    manifest("mail", MAIL_OPS),
+    manifest("calendar", CALENDAR_OPS),
+    manifest("files", FILE_OPS),
+    manifest("things", THINGS_OPS),
+    apple.value,
+  ]
+}
+
+describe("offeredTools", () => {
+  const every = [...new Set(ASSISTANT_TOOLS.map((tool) => tool.surface))]
+  const names = (surfaces: AssistantSurface[], party = "claude") => {
+    const s = current ?? setup(withApple())
+    current = s
+    return offeredTools(s.db, surfaces, {
+      party,
+      access: () => accessState(s.db),
+    }).map((offer) => offer.tool.name)
+  }
+
+  it("offers only the content-free status tools while every line is closed", () => {
+    current = setup(withApple())
+    signedAccess(current.db, {})
+    expect(names(every)).toEqual([
       "approvals_waiting",
+      "proposal_status",
       "connector_health",
     ])
   })
 
+  it("offers nothing at all to a party the rules do not know", () => {
+    current = setup(withApple())
+    openRules(current.db, 2)
+    expect(names(every, "someone-else")).toEqual([])
+  })
+
   it("offers each surface's tools only when it is named", () => {
-    const names = (surfaces: AssistantSurface[]) =>
-      enabledTools(surfaces).map((tool) => tool.name)
+    current = setup(withApple())
+    openRules(current.db, 1)
     expect(names(["things"])).toEqual([
       "things_list",
       "things_due",
@@ -146,6 +194,7 @@ describe("enabledTools", () => {
     expect(names(["reminders"])).toEqual(["reminders_list"])
     expect(names(["replies"])).toEqual(["reply_tracking"])
     expect(names(["answers"])).toEqual(["ask_local"])
+    expect(names(["look"])).toEqual(["look"])
     expect(names(["proposals"])).toEqual([
       "proposal_status",
       "propose_things_todo",
@@ -161,16 +210,109 @@ describe("enabledTools", () => {
     ])
   })
 
-  it("marks every tool low sensitivity except reply tracking, local answers and email, which stay off until signed on", () => {
-    expect(
-      ASSISTANT_TOOLS.filter((tool) => tool.sensitivity !== "low").map(
-        (tool) => [tool.name, tool.sensitivity]
+  it("offers what a proposal has to name to a party that may only propose", () => {
+    current = setup(withApple())
+    openRules(current.db, 1, { see: 0 })
+    expect(names(["things", "calendar", "reminders", "calendar_busy"])).toEqual(
+      ASSISTANT_TOOLS.filter((tool) => tool.forProposals === true).map(
+        (tool) => tool.name
       )
-    ).toEqual([
-      ["reply_tracking", "sensitive"],
-      ["ask_local", "sensitive"],
-      ["propose_email", "sensitive"],
+    )
+  })
+
+  const opening = (lines: [area: string, see: number][]) => {
+    current = setup(withApple())
+    const { db } = current
+    signedAccess(db, {
+      lines: lines.map(([area, see]) => ({
+        party: "claude",
+        thing: `area:${area}`,
+        see,
+        hide: [],
+      })),
+    })
+    const access = { party: "claude", access: () => accessState(db) }
+    return offeredTools(db, ["answers"], access).map(advertisedDescription)
+  }
+
+  it("offers questions only where eido can answer from what is open, and names those areas", () => {
+    // A payment is no document, so an answer never draws on one.
+    expect(opening([["money", 100]])).toEqual([])
+    current?.cleanup()
+    // An answer is a summary: who and when is not enough for one.
+    expect(opening([["email", 25]])).toEqual([])
+    current?.cleanup()
+    const [described] = opening([
+      ["todos", 100],
+      ["money", 100],
+      ["email", 45],
+      ["texts", 20],
     ])
+    expect(described).toMatch(
+      /It answers from what is open to you now: email, to-dos\.$/
+    )
+    // What is held back, or that anything is, is not said.
+    expect(described).not.toMatch(
+      /texts|money|calendar|documents|rule|withh|private/i
+    )
+  })
+
+  it("offers no questions before the owner has rules of their own, though to-dos are open", () => {
+    current = setup(withApple())
+    const { db } = current
+    expect(accessState(db).layers[0]?.lines).toContainEqual(
+      expect.objectContaining({
+        party: "claude",
+        thing: "area:todos",
+        see: 100,
+      })
+    )
+    expect(names(["answers"])).toEqual([])
+    // Closing something, or taking none of the new defaults, takes no passkey and opens it to nobody.
+    const rules = accessState(db).layers[0]
+    if (rules === undefined) throw new Error("no rules")
+    closeAccess(db, {
+      rules: takeOffers(rules, false, ["claude"], new Set()),
+      replaces: accessHash(accessState(db).layers),
+    })
+    expect(accessState(db).chosen).toBe(true)
+    expect(names(["answers"])).toEqual([])
+    signedAccess(db, rules)
+    expect(names(["answers"])).toEqual(["ask_local"])
+  })
+
+  it("offers no proposal in an area the owner closed to changes", () => {
+    current = setup(withApple())
+    signedAccess(current.db, {
+      lines: [
+        { party: "claude", thing: "area:todos", see: 100, hide: [], act: 0 },
+        { party: "claude", thing: "area:calendar", act: 1 },
+      ],
+    })
+    expect(names(["proposals"])).toEqual([
+      "proposal_status",
+      "propose_calendar_event",
+      "propose_calendar_event_update",
+    ])
+  })
+
+  it("says which area each tool belongs to, as the kind it proposes does", () => {
+    const proposed = ASSISTANT_TOOLS.flatMap((tool) =>
+      tool.proposes === undefined ? [] : [[tool.areas, tool.proposes] as const]
+    )
+    for (const [areas, kind] of proposed)
+      expect(areas, kind).toEqual([KIND_ACCESS[kind].area])
+    expect(proposed.map(([, kind]) => kind).sort()).toEqual(
+      [...ASSISTANT_KINDS].sort()
+    )
+  })
+
+  it("holds nothing of the owner's in a tool that belongs to no area", () => {
+    expect(
+      ASSISTANT_TOOLS.filter((tool) => tool.areas === "status").map(
+        (tool) => tool.name
+      )
+    ).toEqual(["approvals_waiting", "proposal_status", "connector_health"])
   })
 
   it("never offers a tool for money, deletes or files, nor one for mail but propose_email", () => {
@@ -312,6 +454,33 @@ describe("Things reads", () => {
     expect(JSON.stringify(result)).not.toContain("private notes")
   })
 
+  it("invariant: verifies the signed log once for a list, however long, and after it only what is new", async () => {
+    const { context: ctx } = context({
+      "/things/lists/Today": () => ({
+        status: 200,
+        body: {
+          items: Array.from({ length: 200 }, (_, index) =>
+            todo(`t${String(index)}`, "Buy stamps")
+          ),
+        },
+      }),
+    })
+    const iterate = vi.spyOn(StatementSync.prototype, "iterate")
+    const walks = () => iterate.mock.calls.splice(0).map(([seq]) => seq)
+    const newest = auditRows(ctx.db).length
+    expect(value(await run("things_list", {}, ctx))["items"]).toHaveLength(200)
+    expect(walks()).toEqual([0])
+    append(ctx.db, {
+      actor: "gate",
+      action: "assistant.tool_call.ok",
+      target: "things_list",
+      detailHash: "0".repeat(64),
+    })
+    await run("things_list", {}, ctx)
+    expect(walks()).toEqual([newest])
+    iterate.mockRestore()
+  })
+
   it("withholds a to-do the sensitivity rules flag", async () => {
     const { context: ctx } = context({
       "/things/lists/Today": () => ({
@@ -398,6 +567,54 @@ describe("Things detail reads", () => {
     const second = value(await run("things_todo", { id: "t2" }, ctx))
     expect(second).toMatchObject({ title: "Errand", notesWithheld: true })
     expect(JSON.stringify(second)).not.toContain("biopsy")
+  })
+
+  it("invariant: tells the day of no to-do whose dates are hidden, by a list or a window", async () => {
+    const items = [
+      todo("t1", "Water the beds", { dueDate: "2026-12-14" }),
+      todo("t2", "Mend the shed", { dueDate: "2026-12-15" }),
+    ]
+    const list = () => ({ status: 200, body: { items } })
+    const { context: ctx, requests } = context({
+      "/things/lists/Today": list,
+      "/things/lists/Inbox": list,
+      "/things/lists/deadline": list,
+    })
+    const rules = (thing: string, see: number, hide: AccessHide[]) => {
+      signedAccess(ctx.db, {
+        lines: [
+          { party: "claude", thing: "area:todos", see: 100, hide: [] },
+          { party: "claude", thing, see, hide },
+        ].slice(thing === "area:todos" ? 1 : 0),
+      })
+    }
+    const ids = async (name: string, args = {}) =>
+      (value(await run(name, args, ctx))["items"] as { id: string }[]).map(
+        ({ id }) => id
+      )
+    const ahead = () => requests.at(-1)?.query.get("daysAhead")
+
+    expect(await ids("things_list")).toEqual(["t1", "t2"])
+    expect(await ids("things_due", { days: 2 })).toEqual(["t1", "t2"])
+    expect(ahead()).toBe("2")
+
+    rules("item:todos:t1", 100, ["when"])
+    expect(await ids("things_list")).toEqual(["t2"])
+    expect(await ids("things_list", { list: "Inbox" })).toEqual(["t2", "t1"])
+    expect(await ids("things_due", { days: 2 })).toEqual(["t2", "t1"])
+    expect(ahead()).toBe("30")
+
+    for (const [see, hide] of [
+      [100, ["when"]],
+      [10, []],
+    ] as const) {
+      rules("area:todos", see, [...hide])
+      expect(await run("things_list", {}, ctx)).toMatchObject({
+        outcome: "refused",
+      })
+      value(await run("things_due", { days: 2 }, ctx))
+      expect(ahead()).toBe("30")
+    }
   })
 
   it("lists open projects without notes and withholds flagged ones", async () => {
@@ -502,6 +719,61 @@ describe("calendar_busy", () => {
     expect(requests.filter((r) => r.path === "/apple/events")).toHaveLength(2)
   })
 
+  const oneCalendar = (...events: ReturnType<typeof event>[]) => ({
+    "/apple/calendars": () => ({
+      status: 200,
+      body: { calendars: [{ id: "c1", title: "Work", writable: true }] },
+    }),
+    "/apple/events": () => ({ status: 200, body: { events } }),
+  })
+  const drawn = (see: number, hide: AccessHide[], thing = "area:calendar") => ({
+    party: "claude",
+    thing,
+    see,
+    hide,
+  })
+
+  it("says nothing of times, and is not offered, where the owner gives only that something is there", async () => {
+    const { context: ctx, requests } = context(
+      oneCalendar(event(NOW + HOUR, NOW + 2 * HOUR)),
+      withApple()
+    )
+    const offered = () =>
+      offeredTools(ctx.db, ["calendar_busy"], ctx).map(({ tool }) => tool.name)
+    const at = async (rules: Parameters<typeof signedAccess>[1]) => {
+      signedAccess(ctx.db, rules)
+      return (await run("calendar_busy", {}, ctx)).outcome
+    }
+    for (const rules of [
+      { dial: 1 },
+      ...[1, 5, 10].map((see) => ({ lines: [drawn(see, [])] })),
+      { lines: [drawn(100, ["when"])] },
+    ]) {
+      expect(await at(rules)).toBe("refused")
+      expect(offered()).toEqual([])
+    }
+    expect(requests).toEqual([])
+    for (const rules of [{ dial: 2 }, { lines: [drawn(11, [])] }]) {
+      expect(await at(rules)).toBe("ok")
+      expect(offered()).toEqual(["calendar_busy"])
+    }
+  })
+
+  it("leaves out an event whose own line gives no time", async () => {
+    const first = event(NOW + HOUR, NOW + 2 * HOUR)
+    const second = event(NOW + 5 * HOUR, NOW + 6 * HOUR)
+    const { context: ctx } = context(oneCalendar(first, second))
+    for (const line of [
+      drawn(10, [], `item:calendar:${first.id}`),
+      drawn(100, ["when"], `item:calendar:${first.id}`),
+    ]) {
+      signedAccess(ctx.db, { lines: [drawn(80, []), line] })
+      expect(value(await run("calendar_busy", {}, ctx))["busy"]).toEqual([
+        { start: second.start, end: second.end },
+      ])
+    }
+  })
+
   it("refuses a window over 14 days", async () => {
     const { context: ctx } = context()
     await expect(run("calendar_busy", { days: 30 }, ctx)).rejects.toThrow(
@@ -564,6 +836,71 @@ describe("calendar_events", () => {
       },
     ])
     expect(JSON.stringify(result)).not.toContain("agenda notes")
+  })
+
+  const withRules = (
+    lines: { thing: string; see: number; hide: AccessHide[] }[],
+    ...events: ReturnType<typeof event>[]
+  ) => {
+    const made = context({
+      "/apple/calendars": () => ({
+        status: 200,
+        body: { calendars: [{ id: "c1", title: "Work", writable: true }] },
+      }),
+      "/apple/events": () => ({ status: 200, body: { events } }),
+    })
+    signedAccess(made.context.db, {
+      lines: lines.map((line) => ({ party: "claude", ...line })),
+    })
+    return made
+  }
+
+  it.each([
+    ["dates are hidden", 100, ["when" as const], 1, undefined],
+    ["only that something is there is given", 5, [], 0, 1],
+  ])(
+    "invariant: finds the day of nothing by a shorter window where %s",
+    async (_, see, hide, events, onlyCounted) => {
+      const { context: ctx, requests } = withRules(
+        [{ thing: "area:calendar", see, hide }],
+        event(NOW + 90 * HOUR, "Planning")
+      )
+      const all = await run("calendar_events", {}, ctx)
+      for (const days of [1, 3, 14])
+        expect(await run("calendar_events", { days }, ctx)).toEqual(all)
+      const ends = requests.flatMap((r) => r.query.get("end") ?? [])
+      expect(new Set(ends)).toEqual(
+        new Set([new Date(NOW + 14 * 24 * HOUR).toISOString()])
+      )
+      const answer = value(all)
+      expect(Object.keys(answer)).not.toContain("to")
+      expect(JSON.stringify(answer)).not.toContain("2026-12")
+      expect(answer["events"]).toHaveLength(events)
+      expect(answer["onlyCounted"]).toBe(onlyCounted)
+    }
+  )
+
+  it("puts an event whose time is hidden after all the others", async () => {
+    const [first, second, third] = [1, 2, 3].map((at) =>
+      event(NOW + at * HOUR, `Planning ${String(at)}`)
+    )
+    if (!first || !second || !third) throw new Error("three events")
+    const { context: ctx } = withRules(
+      [
+        { thing: "area:calendar", see: 100, hide: [] },
+        { thing: `item:calendar:${second.id}`, see: 100, hide: ["when"] },
+      ],
+      third,
+      second,
+      first
+    )
+    const answer = value(await run("calendar_events", {}, ctx))
+    expect(answer).not.toHaveProperty("from")
+    expect(answer["events"]).toMatchObject([
+      { title: "Planning 1" },
+      { title: "Planning 3" },
+      { title: "Planning 2", start: "[hidden]", end: "[hidden]" },
+    ])
   })
 
   it("leaves flagged calendars out before capping how many are read", async () => {
@@ -650,7 +987,7 @@ describe("reminders_list", () => {
 })
 
 describe("proposals", () => {
-  it("lands a remote to-do in pending approval even where local policy would run it at once", async () => {
+  it("holds a to-do for the owner while changes ask each time, even one the same kind may run", async () => {
     const { context: ctx, notified } = context()
     const result = value(
       await run(
@@ -670,16 +1007,17 @@ describe("proposals", () => {
       .get(id)
     expect(row).toMatchObject({
       origin: "reactive",
-      rationale: REMOTE_RATIONALE,
+      rationale: proposedBy("claude"),
     })
     expect(notified()).toBe(1)
     expect(auditRows(ctx.db).map((r) => r.action)).toContain(
-      "intent.tier_escalated"
+      "intent.remote_proposed"
     )
   })
 
-  it("keeps an auto tier and runs it at once when the owner set policy approval", async () => {
+  it("runs one at once where the owner lets eido run these without asking", async () => {
     const { context: ctx, notified } = context()
+    openRules(ctx.db, 2)
     const ran: string[] = []
     const result = value(
       await run(
@@ -687,7 +1025,6 @@ describe("proposals", () => {
         { title: "Book flights" },
         {
           ...ctx,
-          approval: "policy",
           execute: (id) => {
             ran.push(id)
             return Promise.resolve({ ok: true })
@@ -700,11 +1037,10 @@ describe("proposals", () => {
     expect(intentStatus(ctx.db, id)?.tier).toBe("auto")
     expect(notified()).toBe(0)
     const actions = auditRows(ctx.db).map((r) => r.action)
-    expect(actions).toContain("intent.remote_policy_tier")
-    expect(actions).not.toContain("intent.tier_escalated")
+    expect(actions).toContain("intent.remote_auto")
   })
 
-  it("still waits for the passkey under policy approval when the kind's tier is approval", async () => {
+  it("still waits when only proposals are open to the party, whatever can run them", async () => {
     const { context: ctx } = context(todoRoutes("t1"))
     const ran: string[] = []
     const result = value(
@@ -713,7 +1049,6 @@ describe("proposals", () => {
         { id: "t1" },
         {
           ...ctx,
-          approval: "policy",
           execute: (id) => {
             ran.push(id)
             return Promise.resolve({ ok: true })
@@ -900,20 +1235,6 @@ describe("failure paths and limits", () => {
 })
 
 describe("calendar_list and event proposals", () => {
-  function withApple(): readonly ConnectorManifest[] {
-    const apple = validateConnectorManifest(
-      structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
-    )
-    if (!apple.ok) throw new Error(apple.errors.join("; "))
-    return [
-      manifest("mail", MAIL_OPS),
-      manifest("calendar", CALENDAR_OPS),
-      manifest("files", FILE_OPS),
-      manifest("things", THINGS_OPS),
-      apple.value,
-    ]
-  }
-
   const calendars = () => ({
     status: 200,
     body: {
@@ -993,11 +1314,12 @@ describe("calendar_list and event proposals", () => {
     )
   })
 
-  it("proposes an event that waits for the passkey even under policy approval", async () => {
+  it("proposes an event that waits for the passkey even where the rest may run", async () => {
     const { context: ctx, notified } = context(
       { "/apple/calendars": calendars },
       withApple()
     )
+    openRules(ctx.db, 2)
     const ran: string[] = []
     const result = value(
       await run(
@@ -1011,7 +1333,6 @@ describe("calendar_list and event proposals", () => {
         },
         {
           ...ctx,
-          approval: "policy",
           execute: (id) => {
             ran.push(id)
             return Promise.resolve({ ok: true })
@@ -1026,7 +1347,7 @@ describe("calendar_list and event proposals", () => {
       ctx.db
         .prepare("SELECT origin, rationale FROM intents WHERE id = ?")
         .get(String(result["proposalId"]))
-    ).toMatchObject({ origin: "reactive", rationale: REMOTE_RATIONALE })
+    ).toMatchObject({ origin: "reactive", rationale: proposedBy("claude") })
     expect(payload(ctx, result["proposalId"])).toMatchObject({
       kind: "apple.event_create",
       payload: {
@@ -1377,7 +1698,7 @@ describe("proposal_status", () => {
       intent: { kind: "things.complete_todo", args: { id: "t1" } },
       origin: "reactive",
       // The note on the card is not what marks a proposal as the assistant's.
-      rationale: REMOTE_RATIONALE,
+      rationale: proposedBy("claude"),
     })
     if (!local.ok) throw new Error(local.code)
     expect(await statuses(ctx, local.intentId, "no-such-id")).toEqual([
@@ -1431,7 +1752,7 @@ describe("a repeated proposal", () => {
   })
 })
 
-describe("a slow run under the owner's policy", () => {
+describe("a slow run that asks nobody", () => {
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -1439,25 +1760,25 @@ describe("a slow run under the owner's policy", () => {
   it("stops waiting and says to check proposal_status", async () => {
     vi.useFakeTimers()
     const { context: ctx } = context()
+    openRules(ctx.db, 2)
     let answered: ToolResult | undefined
     void run(
       "propose_things_todo",
       { title: "Book flights" },
       {
         ...ctx,
-        approval: "policy",
         execute: () => new Promise(() => undefined),
       }
     ).then((result) => {
       answered = result
     })
-    await vi.advanceTimersByTimeAsync(POLICY_WAIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(RUN_WAIT_MS - 1)
     expect(answered).toBeUndefined()
     await vi.advanceTimersByTimeAsync(1)
     if (answered === undefined) throw new Error("still waiting")
     expect(value(answered)["state"]).toBe("approved")
     expect(value(answered)["next"]).toContain("proposal_status")
-    expect(POLICY_WAIT_MS).toBeLessThan(60_000)
+    expect(RUN_WAIT_MS).toBeLessThan(60_000)
   })
 })
 
@@ -1519,7 +1840,7 @@ describe("reminder lists", () => {
   })
 })
 
-/** The shipped Things manifest: its writes are reversible, so the owner's tiers can make them auto. */
+/** The shipped Things manifest: its writes are reversible, so the rules can let them run. */
 function shippedThings(): readonly ConnectorManifest[] {
   const things = validateConnectorManifest(
     structuredClone(REVIEWED_MANIFESTS["things"])
@@ -1567,25 +1888,13 @@ const NEW_KINDS = [
   ["propose_things_project", { title: "Fix the fence" }, "things.add_project"],
 ] as const
 
-/** A Things context whose owner signed every new kind to the auto tier. */
+/** A Things context whose owner lets changes to to-dos run without asking. */
 function autoThings(routes: Record<string, Route> = THINGS_ROUTES) {
   const made = context(routes, shippedThings())
   const s = current
   if (s === undefined) throw new Error("no setup")
-  const override = {
-    version: 1,
-    tiers: Object.fromEntries(NEW_KINDS.map(([, , kind]) => [kind, "auto"])),
-  }
-  setPolicyOverrides(
-    s.db,
-    override,
-    "owner",
-    controlAuthorization(s.db, preparePolicyChange(s.db, override))
-  )
-  return {
-    ...made,
-    context: { ...made.context, policy: loadPolicy(s.db, s.options).policy },
-  }
+  openRules(s.db, 2)
+  return made
 }
 
 function payload(ctx: AssistantContext, result: ToolResult): unknown {
@@ -1601,9 +1910,10 @@ function queued(ctx: AssistantContext): unknown {
 
 describe("the Things update, cancel and project proposals", () => {
   it.each(NEW_KINDS)(
-    "%s waits for the passkey under each approval even with an auto tier",
+    "%s waits for the owner while changes ask each time",
     async (name, args, kind) => {
       const { context: ctx } = autoThings()
+      openRules(ctx.db, 1)
       const ran: string[] = []
       const result = value(
         await run(name, args, {
@@ -1618,7 +1928,7 @@ describe("the Things update, cancel and project proposals", () => {
   )
 
   it.each(NEW_KINDS)(
-    "%s runs under policy approval with an auto tier, and does not offer an undo there is not",
+    "%s runs where the owner allows it, and does not offer an undo there is not",
     async (name, args) => {
       const { context: ctx } = autoThings()
       const executor = createExecutor(
@@ -1629,13 +1939,12 @@ describe("the Things update, cancel and project proposals", () => {
       const result = value(
         await run(name, args, {
           ...ctx,
-          approval: "policy",
           execute: (id) => executor.execute(id),
         })
       )
       expect(result["state"]).toBe("executed")
       expect(result["next"]).toBe(
-        "Done under the owner's policy for this kind; eido cannot undo it."
+        "Done without asking, as the owner's rules allow; eido cannot undo it."
       )
       expect(await executor.undo(String(result["proposalId"]))).toEqual({
         ok: false,
@@ -1644,7 +1953,7 @@ describe("the Things update, cancel and project proposals", () => {
     }
   )
 
-  it("says a to-do added under policy can be undone, and it can", async () => {
+  it("says a to-do added without asking can be undone, and it can", async () => {
     const { context: ctx } = autoThings()
     const executor = createExecutor(
       ctx.db,
@@ -1655,11 +1964,11 @@ describe("the Things update, cancel and project proposals", () => {
       await run(
         "propose_things_todo",
         { title: "Book flights" },
-        { ...ctx, approval: "policy", execute: (id) => executor.execute(id) }
+        { ...ctx, execute: (id) => executor.execute(id) }
       )
     )
     expect(result["next"]).toBe(
-      "Done under the owner's policy for this kind; it can be undone in eido."
+      "Done without asking, as the owner's rules allow; it can be undone in eido."
     )
     expect(await executor.undo(String(result["proposalId"]))).toMatchObject({
       ok: true,
@@ -1671,8 +1980,11 @@ describe("the Things update, cancel and project proposals", () => {
     const s = current
     if (s === undefined) throw new Error("no setup")
     const offered = () =>
-      grantedTools(s.db, ["proposals"])
-        .map((grant) => grant.tool.name)
+      offeredTools(s.db, ["proposals"], {
+        party: "claude",
+        access: () => accessState(s.db),
+      })
+        .map((offer) => offer.tool.name)
         .filter((name) => NEW_KINDS.some(([tool]) => tool === name))
     expect(offered()).toEqual(NEW_KINDS.map(([tool]) => tool))
     s.db
@@ -1851,45 +2163,55 @@ describe("the Things update, cancel and project proposals", () => {
 })
 
 describe("what a proposal tool says about approval", () => {
-  const described = (name: string, approval: "each" | "policy") => {
-    const tool = ASSISTANT_TOOLS.find((candidate) => candidate.name === name)
-    if (tool === undefined) throw new Error(`no tool ${name}`)
-    return advertisedDescription(tool, approval)
+  /** What a client is told of each tool while changes ask, or run, everywhere. */
+  const described = (act: 1 | 2) => {
+    const s = setup(withApple())
+    current = s
+    openRules(s.db, act)
+    return new Map(
+      offeredTools(s.db, ["proposals"], {
+        party: "claude",
+        access: () => accessState(s.db),
+      }).map((offer) => [offer.tool.name, advertisedDescription(offer)])
+    )
   }
+  const WAITS = "It waits for the owner to approve it in eido."
 
-  it.each([
+  const THINGS = [
     "propose_things_todo",
     "propose_things_schedule",
     "propose_things_complete",
     "propose_things_update",
     "propose_things_cancel",
     "propose_things_project",
-  ])("%s promises a passkey wait only under each approval", (name) => {
-    expect(described(name, "each")).toContain(
-      "It waits for the owner's approval with their passkey"
-    )
-    expect(described(name, "policy")).not.toContain(
-      "It waits for the owner's approval"
-    )
-    expect(described(name, "policy")).toContain(
-      "runs at once without their passkey"
-    )
-  })
-
-  it.each([
+  ]
+  const APPLE = [
     "propose_reminder",
     "propose_reminder_complete",
     "propose_calendar_event",
     "propose_calendar_event_update",
-  ])("%s still says it waits under policy, as Apple writes do", (name) => {
-    expect(described(name, "policy")).toContain(
-      "waits for the owner's approval"
-    )
-    expect(described(name, "policy")).not.toContain("without their passkey")
+  ]
+
+  it("promises a wait for every change while each one asks", () => {
+    const words = described(1)
+    for (const name of [...THINGS, ...APPLE])
+      expect(words.get(name), name).toContain(WAITS)
+  })
+
+  it("says a Things change may run at once where the rules let it, and an Apple one never", () => {
+    const words = described(2)
+    for (const name of THINGS) {
+      expect(words.get(name), name).not.toContain(WAITS)
+      expect(words.get(name), name).toContain("run these without asking")
+    }
+    for (const name of APPLE) {
+      expect(words.get(name), name).toContain(WAITS)
+      expect(words.get(name), name).not.toContain("without asking")
+    }
   })
 
   it("says in the update tool that notes and tags replace", () => {
-    expect(described("propose_things_update", "each")).toMatch(
+    expect(described(1).get("propose_things_update")).toMatch(
       /notes replace all of its notes and tags replace all of its tags/
     )
   })

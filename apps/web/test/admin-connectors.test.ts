@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import type { ThingParams } from "../lib/things"
 import {
   changeBridgePin,
   checkGoogleApproval,
@@ -98,8 +99,8 @@ describe("sealBridgePassword", () => {
       },
     ])
     expect(shown[0]?.fields).toEqual([
-      ["Connector", "Proton Mail (Bridge)"],
-      ["Pin sha256", "ab12 ab12"],
+      ["Connection", "Proton Mail (Bridge)"],
+      ["Certificate pin", "ab12 ab12"],
     ])
     expect(JSON.stringify(shown)).not.toContain("hunter2-bridge")
     expect(read).toHaveBeenCalledTimes(1)
@@ -324,7 +325,7 @@ describe("connectNoCredential", () => {
       health: thingsHealth,
     })
     expect(shown.map((change) => [change.action, change.fields])).toEqual([
-      ["Connect Things", [["Connector", "Things"]]],
+      ["Connect Things", [["Connection", "Things"]]],
     ])
     expect(gate.calls.map((c) => [c.path, c.body])).toEqual([
       ["/admin/connectors/things/connect/prepare", {}],
@@ -579,8 +580,11 @@ describe("startGoogle", () => {
     })
     expect(navigate).toHaveBeenCalledWith(GOOGLE_URL)
     expect(shown[0]?.fields).toEqual([
-      ["Connector", "Drive"],
-      ["Client", "read"],
+      ["Connection", "Drive"],
+      ["Lets eido", "Read your files"],
+    ])
+    expect(shown[0]?.details).toEqual([
+      ["Google client", "read"],
       ["Google client ID", GOOGLE_CLIENT_ID],
     ])
   })
@@ -654,50 +658,55 @@ describe("removeConnector and removeCopy", () => {
     })
   })
 
-  it("words the confirm per connector", () => {
+  it("says what goes and what stays, per connector", () => {
     expect(removeCopy("gmail")).toEqual({
-      title: "Remove Gmail?",
-      text: "Eido deletes Gmail's tokens from the vault. Mail already indexed stays.",
       button: "Remove Gmail",
+      fields: [
+        ["Deleted", "Gmail's tokens in the vault"],
+        ["Kept", "Mail already indexed"],
+      ],
     })
-    expect(removeCopy("drive").text).toBe(
-      "Eido deletes Drive's tokens from the vault. Files already indexed stay."
-    )
+    expect(removeCopy("drive").fields[1]).toEqual([
+      "Kept",
+      "Files already indexed",
+    ])
     expect(removeCopy("proton-mail")).toEqual({
-      title: "Remove Proton Mail (Bridge)?",
-      text: "Eido deletes the Bridge password from the vault. Mail already indexed stays.",
       button: "Remove Proton Mail (Bridge)",
+      fields: [
+        ["Deleted", "The Bridge password in the vault"],
+        ["Kept", "Mail already indexed"],
+      ],
     })
   })
 })
 
 describe("the Google landing", () => {
   it.each([
-    ["?error=expired", { kind: "expired" }],
+    [{ error: "expired" }, { kind: "expired" }],
     [
-      "?google=gmail&connected=healthy",
+      { google: "gmail", connected: "healthy" },
       { kind: "connected", target: "gmail", health: "healthy" },
     ],
     [
-      "?google=drive&error=denied",
+      { google: "drive", error: "denied" },
       { kind: "failed", target: "drive", reason: "denied" },
     ],
     [
-      "?google=gmail-read&connected=unpinned",
+      { google: "gmail-read", connected: "unpinned" },
       { kind: "connected", target: "gmail-read", health: "unpinned" },
     ],
-  ])("reads %s", (search, landing) => {
-    expect(readGoogleLanding(search)).toEqual(landing)
+  ])("reads %j", (params, landing) => {
+    expect(readGoogleLanding(params)).toEqual(landing)
   })
 
-  it.each([
-    "",
-    "?other=1",
-    "?google=nope&connected=healthy",
-    "?google=gmail",
-    "?error=denied",
-  ])("ignores %j", (search) => {
-    expect(readGoogleLanding(search)).toBeNull()
+  it.each<ThingParams>([
+    {},
+    { connector: "gmail" },
+    { google: "nope", connected: "healthy" },
+    { google: "gmail" },
+    { error: "denied" },
+  ])("ignores %j", (params) => {
+    expect(readGoogleLanding(params)).toBeNull()
   })
 
   it("says what happened in a line", () => {
@@ -706,12 +715,15 @@ describe("the Google landing", () => {
     )
     expect(
       landingMessage({ kind: "connected", target: "gmail", health: "healthy" })
-    ).toBe("Gmail connected. Health: healthy.")
+    ).toBe("Gmail connected.")
     expect(
       landingMessage({ kind: "connected", target: "drive", health: "unpinned" })
     ).toBe(
       "Drive signed in, but the gate has no valid reviewed manifest to pin, so it stays off."
     )
+    expect(
+      landingMessage({ kind: "connected", target: "drive", health: "open" })
+    ).toBe("Drive signed in, but its first check did not work.")
     expect(
       landingMessage({ kind: "failed", target: "drive", reason: "denied" })
     ).toBe("Drive was not connected. Google sign-in was denied.")

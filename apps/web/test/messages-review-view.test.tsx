@@ -3,6 +3,8 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { MessagesReviewView } from "../components/messages-review-view"
+import { OpenThingProvider } from "../components/things/context"
+import { onConnectionsChanged } from "@/lib/connections"
 import {
   allowlistFrom,
   MESSAGES_FAILURES,
@@ -90,9 +92,15 @@ function prompt() {
 
 let container: HTMLElement
 let root: Root
+const open = vi.fn()
+const changed = vi.fn()
+let stop: () => void
 
 beforeEach(() => {
   stubWebAuthnGlobals()
+  open.mockReset()
+  changed.mockReset()
+  stop = onConnectionsChanged(changed)
   saveMessagesDraft(pendingDraft)
   container = document.createElement("div")
   document.body.appendChild(container)
@@ -102,6 +110,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  stop()
   clearMessagesDraft()
   vi.unstubAllGlobals()
 })
@@ -111,7 +120,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 /** WebCrypto hashing resolves over many ticks: let the page work until it leaves preparing. */
 async function render(device?: MessagesDevice, untilPrepared = true) {
   await act(async () => {
-    root.render(<MessagesReviewView device={device} />)
+    root.render(
+      <OpenThingProvider value={open}>
+        <MessagesReviewView device={device} />
+      </OpenThingProvider>
+    )
     await settle()
   })
   if (untilPrepared)
@@ -128,11 +141,6 @@ const button = (name: RegExp) => {
   if (found === undefined) throw new Error(`no button ${String(name)}`)
   return found
 }
-
-const link = (name: RegExp) =>
-  [...container.querySelectorAll("a")].find((a) =>
-    name.test(a.textContent ?? "")
-  )
 
 async function click(target: HTMLElement) {
   await act(async () => {
@@ -185,15 +193,7 @@ describe("reviewing", () => {
     )
   })
 
-  test("explains what signing does on a desktop only", async () => {
-    gate(reviewable)
-    await render()
-    expect(container.textContent).toContain(
-      "The gate replaces the whole list. Conversations not listed here stop being readable."
-    )
-  })
-
-  test("a phone gets cards and no explanation card", async () => {
+  test("a phone gets cards, and what signing does too", async () => {
     vi.stubGlobal("matchMedia", () => ({
       matches: true,
       addEventListener: () => undefined,
@@ -205,17 +205,57 @@ describe("reviewing", () => {
     expect(
       container.querySelectorAll('ul[aria-label="Conversations"] li')
     ).toHaveLength(4)
-    expect(container.textContent).not.toContain("What you sign")
+    expect(status()).toBe("3 conversations will be allowed, and no others.")
   })
 
-  test("without a kept list it goes back to the picker and asks the gate nothing", async () => {
+  test("without a kept list it says so, asks the gate nothing and leads back to the picker", async () => {
     clearMessagesDraft()
-    const replace = vi.fn()
-    vi.stubGlobal("location", { ...window.location, replace })
     const calls = gate(reviewable)
-    await render(undefined, false)
-    expect(replace).toHaveBeenCalledWith("/admin/connectors/messages")
+    await render()
+    expect(status()).toBe("There is no change to review.")
     expect(calls).toEqual([])
+    await click(button(/^Choose conversations$/))
+    expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
+  })
+})
+
+describe("a shorter list", () => {
+  const NARROW = "/api/gate/control/narrow"
+  const shorter = allowlistFrom(entries.conversations, new Set(["chat-0001"]))
+  const routes = {
+    [LIST]: json(entries),
+    [PREPARE]: json(preparedFor(shorter)),
+  }
+  beforeEach(() => saveMessagesDraft(shorter))
+
+  test("is saved on a tap, with the list left and no passkey", async () => {
+    const calls = gate({ ...routes, [NARROW]: json({}) })
+    const { device } = prompt()
+    const getCredential = vi.spyOn(device, "getCredential")
+    await render(device)
+    await click(button(/^Save$/))
+    expect(calls.at(-1)).toEqual({
+      url: NARROW,
+      body: { target: "messages-conversations", value: shorter },
+    })
+    expect(getCredential).not.toHaveBeenCalled()
+    expect(readMessagesDraft()).toBeUndefined()
+  })
+
+  test("is signed after all when the gate says it opens something", async () => {
+    gate({ ...routes, [NARROW]: apiError("opens_access", 409) })
+    await render(prompt().device)
+    await click(button(/^Save$/))
+    expect(button(/Sign with/).disabled).toBe(false)
+    expect(readMessagesDraft()).toEqual(shorter)
+  })
+
+  test("says when the gate did not answer, and keeps the edit", async () => {
+    gate(routes)
+    await render(prompt().device)
+    await click(button(/^Save$/))
+    expect(alertText()).toContain("The gate did not answer. Nothing changed.")
+    expect(readMessagesDraft()).toEqual(shorter)
   })
 })
 
@@ -225,19 +265,23 @@ describe("signing", () => {
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
-    expect(status()).toBe("Waiting for your passkey…")
+    expect(status()).toContain("Waiting for your passkey…")
     expect(button(/Waiting for/).disabled).toBe(true)
     expect(button(/Waiting for/).getAttribute("aria-busy")).toBe("true")
     await sign(approve)
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Signed. Allowed conversations updated.")
+      expect(status()).toBe("Allowed conversations updated.")
     })
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE, COMPLETE])
     expect(calls[2]?.body).toMatchObject({ allowlist: request })
     expect(readMessagesDraft()).toBeUndefined()
-    expect(link(/^Done$/)?.getAttribute("href")).toBe(
-      "/admin/connectors/messages?saved=1"
+    expect(changed).toHaveBeenCalledOnce()
+    await click(button(/^Done$/))
+    expect(open).toHaveBeenCalledWith(
+      "messages",
+      { saved: "1" },
+      { full: true }
     )
   })
 
@@ -318,11 +362,11 @@ describe("cancelling", () => {
   test("Cancel discards the kept list and sends nothing", async () => {
     const calls = gate(reviewable)
     await render(prompt().device)
-    await click(link(/^Cancel$/) as HTMLElement)
+    await click(button(/^Cancel$/))
     expect(readMessagesDraft()).toBeUndefined()
-    expect(link(/^Cancel$/)?.getAttribute("href")).toBe(
-      "/admin/connectors/messages"
-    )
+    expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
+    expect(changed).toHaveBeenCalledOnce()
+    expect(() => button(/Sign with/)).toThrow()
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE])
   })
 
@@ -330,9 +374,10 @@ describe("cancelling", () => {
     const calls = gate({ ...reviewable, [COMPLETE]: json({ saved: true }) })
     await render(prompt().device)
     await click(button(/Sign with/))
-    await click(link(/^Cancel$/) as HTMLElement)
+    await click(button(/^Cancel$/))
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE])
     expect(readMessagesDraft()).toBeUndefined()
+    expect(status()).toBe("There is no change to review.")
   })
 })
 
@@ -356,7 +401,7 @@ describe("when the list cannot be prepared", () => {
     })
     await render()
     expect(alertText()).toBe(MESSAGES_FAILURES.mismatch)
-    expect(link(/Sign with/)).toBeUndefined()
+    expect(() => button(/Sign with/)).toThrow()
   })
 
   test("a conversation the Mac dropped asks for a new review", async () => {

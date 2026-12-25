@@ -236,7 +236,8 @@ struct ApprovalContent: Equatable, Sendable {
             rest.isEmpty ? start : "\(start)\(join)\(rest)"
         }
         switch kind {
-        case "email.send", "email.draft": return with("Email", to, " to ")
+        case "email.send": return with("Email", to, " to ")
+        case "email.draft": return with("Draft", to, " to ")
         case "email.reply": return with("Reply", to, " to ")
         case "email.forward": return with("Forward", to, " to ")
         case "messages.send": return with("Message", to, " to ")

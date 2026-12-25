@@ -19,6 +19,7 @@ import {
   egressTargets,
   headroomLocal,
   isHostName,
+  passManagerHosts,
   type LocalEndpoint,
 } from "./egress.ts"
 
@@ -234,6 +235,42 @@ describe("Headroom setting and the pf plan", () => {
       { host: "127.0.0.1", port: 1025 },
       { host: "127.0.0.1", port: 1143 },
     ])
+  })
+})
+
+describe("password managers and the pf plan (ADR 0021)", () => {
+  const base = egressTargets({}, {}).hosts
+  const added = (settings: Record<string, string>) =>
+    egressTargets({}, settings).hosts.filter((host) => !base.includes(host))
+
+  it("opens a manager's hosts only once its command is set up", () => {
+    expect(added({ EIDO_OP_ACCOUNT_HOST: "example.1password.eu" })).toEqual([])
+    expect(added({ EIDO_OP_CLI_PATH: "/opt/op" })).toEqual(["my.1password.com"])
+    expect(
+      added({
+        EIDO_OP_CLI_PATH: "/opt/op",
+        EIDO_OP_ACCOUNT_HOST: "example.1password.eu",
+      })
+    ).toEqual(["example.1password.eu"])
+    expect(added({ EIDO_BWS_CLI_PATH: "/opt/bws" })).toEqual([
+      "api.bitwarden.com",
+      "identity.bitwarden.com",
+    ])
+    expect(
+      passManagerHosts({
+        EIDO_BWS_CLI_PATH: "/opt/bws",
+        EIDO_BWS_SERVER_URL: "https://vault.bitwarden.eu",
+      })
+    ).toEqual(["vault.bitwarden.eu"])
+  })
+
+  it("stops the plan at a host that is not 1Password's", () => {
+    expect(() =>
+      egressTargets(
+        {},
+        { EIDO_OP_CLI_PATH: "/opt/op", EIDO_OP_ACCOUNT_HOST: "example.invalid" }
+      )
+    ).toThrow(/EIDO_OP_ACCOUNT_HOST must be/)
   })
 })
 

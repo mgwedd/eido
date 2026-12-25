@@ -151,7 +151,7 @@ final class AppModel {
     var forgotten: ((EnrolmentLoss?) async -> Void)?
 
     private let dependencies: AppDependencies
-    /// Goes up when the owner locks the app, signs in or takes this iPhone off, so an answer the gate
+    /// Goes up when the owner locks the app, signs in, sets it up again or takes this iPhone off, so an answer the gate
     /// gave before that opens and closes nothing.
     private var turn = 0
     /// How many logins in a row the gate refused.
@@ -344,6 +344,7 @@ final class AppModel {
     /// Goes to the setup screen to replace a key that is refused. The key stays until a new one is made.
     func setUpAgain() {
         guard phase == .locked, isKeyRefused, !isBusy else { return }
+        turn += 1
         isReplacingKey = true
         show(.enrolment)
     }
@@ -351,6 +352,7 @@ final class AppModel {
     /// Back to the lock screen with the key as it was.
     func keepKey() {
         guard phase == .enrolment, isReplacingKey, !isBusy else { return }
+        turn += 1
         isReplacingKey = false
         lock(nil)
     }
@@ -739,6 +741,7 @@ final class AppModel {
         // Stopping a spoken question asks for nothing more from a session that is over.
         ask?.onProposed = nil
         voice?.stop()
+        session?.close()
         session = nil
     }
 

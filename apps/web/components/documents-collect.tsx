@@ -26,6 +26,7 @@ import {
   type Collection,
 } from "@/lib/collections"
 import { formatDocumentDate } from "@/lib/documents"
+import { thingHref } from "@/lib/things"
 
 const ADD_FAILED = "Couldn't add documents. Nothing changed."
 
@@ -47,19 +48,17 @@ type Picker =
 export interface DocumentsCollectProps {
   /** The documents of the finished batch, by sha256, each once. */
   sha256s: readonly string[]
-  /** Called with the new thread's id once it exists; the page then opens it in Ask. */
+  /** Called with the new chat's id once it exists; the page then opens it. */
   onOpenThread: (conversationId: string) => void
 }
 
 function Option({
   icon,
   title,
-  detail,
   onClick,
 }: {
   icon: React.ReactNode
   title: string
-  detail: string
   onClick: () => void
 }) {
   return (
@@ -74,10 +73,7 @@ function Option({
       >
         {icon}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <b className="font-medium text-foreground">{title}</b>
-        <span className="text-xs text-muted-foreground">{detail}</span>
-      </span>
+      <b className="min-w-0 flex-1 font-medium text-foreground">{title}</b>
       <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
     </button>
   )
@@ -188,7 +184,7 @@ function CollectionOptions({
   )
 }
 
-/** What to do with the documents a batch just stored: leave them, start an Ask thread on them, or add them to a collection. */
+/** What to do with the documents a batch just stored: leave them, start a chat about them, or add them to a collection. */
 export function DocumentsCollect({
   sha256s,
   onOpenThread,
@@ -227,7 +223,7 @@ export function DocumentsCollect({
   }
 
   const startWith = async (title: string) => {
-    setStep({ kind: "working", message: "Starting thread…" })
+    setStep({ kind: "working", message: "Starting the chat…" })
     const retry = () => void startWith(title)
     if (created.current === null) {
       const result = await createCollection(title)
@@ -280,19 +276,16 @@ export function DocumentsCollect({
             <Option
               icon={<FileText className="size-4" />}
               title="Store for later"
-              detail="Keep them in Documents."
               onClick={() => setStep({ kind: "stored" })}
             />
             <Option
               icon={<Search className="size-4" />}
-              title="Start an Ask thread"
-              detail="Ask about only these documents."
+              title="Ask about them"
               onClick={() => setStep({ kind: "start", taken: false })}
             />
             <Option
               icon={<FolderPlus className="size-4" />}
               title="Add to a collection"
-              detail="Put them with documents you already grouped."
               onClick={openPicker}
             />
           </>
@@ -306,7 +299,7 @@ export function DocumentsCollect({
               if (trimmed !== "") void startWith(trimmed)
             }}
           >
-            <CardTitle>Start an Ask thread</CardTitle>
+            <CardTitle>Ask about them</CardTitle>
             <label className="flex flex-col gap-1.5">
               <span className="text-sm text-muted-foreground">
                 Collection name
@@ -320,7 +313,7 @@ export function DocumentsCollect({
                   setName(event.currentTarget.value)
                   if (step.taken) setStep({ kind: "start", taken: false })
                 }}
-                className="min-h-11 md:min-h-9"
+                className="min-h-11"
               />
             </label>
             {step.taken ? (
@@ -338,16 +331,16 @@ export function DocumentsCollect({
                 type="button"
                 variant="ghost"
                 onClick={() => setStep({ kind: "choice" })}
-                className="min-h-11 md:min-h-9"
+                className="min-h-11"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 disabled={trimmed === ""}
-                className="min-h-11 md:min-h-9"
+                className="min-h-11"
               >
-                Start thread
+                Start the chat
               </Button>
             </Actions>
           </form>
@@ -372,7 +365,7 @@ export function DocumentsCollect({
               >
                 <b className="font-medium">No collections yet</b>{" "}
                 <span className="text-sm text-muted-foreground">
-                  Start an Ask thread to create one.
+                  Ask about these documents to create one.
                 </span>
               </div>
             ) : null}
@@ -387,7 +380,7 @@ export function DocumentsCollect({
                 type="button"
                 variant="ghost"
                 onClick={() => setStep({ kind: "choice" })}
-                className="min-h-11 md:min-h-9"
+                className="min-h-11"
               >
                 Cancel
               </Button>
@@ -401,7 +394,7 @@ export function DocumentsCollect({
                     )
                     if (chosen !== undefined) void addTo(chosen)
                   }}
-                  className="min-h-11 md:min-h-9"
+                  className="min-h-11"
                 >
                   Add {documentCount(total)}
                 </Button>
@@ -421,7 +414,7 @@ export function DocumentsCollect({
                 variant="outline"
                 onClick={() => setStep({ kind: "closed" })}
               >
-                Back to Documents
+                Close
               </Button>
             }
           />
@@ -432,7 +425,9 @@ export function DocumentsCollect({
             message={`Added ${documentCount(step.count)} to ${step.collection.name}.`}
             action={
               <Link
-                href={`/documents/collections?collection=${encodeURIComponent(step.collection.id)}`}
+                href={thingHref("collections", {
+                  collection: step.collection.id,
+                })}
                 className={buttonVariants({ variant: "outline", size: "sm" })}
               >
                 Open collection

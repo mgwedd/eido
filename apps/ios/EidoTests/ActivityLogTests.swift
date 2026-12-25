@@ -18,7 +18,7 @@ struct ActivityDaysTests {
     private let water = [
         activityRow(4, "execute", "water", "Added a to-do in Things", title: "Water the plants", undo: "available"),
         activityRow(3, "execute.started", "water", title: "Water the plants"),
-        activityRow(2, "intent.transition", "water", "Allowed by your permission settings", title: "Water the plants"),
+        activityRow(2, "intent.transition", "water", "Allowed by your rules", title: "Water the plants"),
         activityRow(1, "intent.proposed", "water", title: "Water the plants"),
     ]
 
