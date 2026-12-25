@@ -141,6 +141,7 @@ const LABELS = {
   "assistant.tool_call.busy": "Claude was told to try again later",
   "assistant.tool_call.rate_limited": "Claude made too many requests",
   "assistant.tool_call.invalid_arguments": "Claude made a request wrongly",
+  "assistant.looked.changes": "Claude asked what changed since it last looked",
   // Signing in, passkeys and recovery.
   "session.created": "You signed in",
   "session.logged_out": "You signed out",
@@ -165,6 +166,12 @@ const LABELS = {
   "control.epoch_established": "Signed settings were started afresh",
   "control.keychain_locked": "The Mac's keychain was locked",
   "control.keychain_lock_cleared": "The Mac's keychain was unlocked",
+  // When eido was away.
+  "outage.stopped": "eido was stopped for a while",
+  "outage.mac_restarted": "eido was away while the Mac was off or restarting",
+  "outage.crashed": "eido stopped unexpectedly for a while",
+  "outage.mac_asleep": "eido was away while the Mac was asleep",
+  "outage.relay_unreachable": "Claude could not reach eido for a while",
   // Notifications.
   "push.registered": "Notifications were turned on for a device",
   "push.removed": "Notifications were turned off for a device",

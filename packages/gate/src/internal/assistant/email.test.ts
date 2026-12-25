@@ -239,9 +239,15 @@ describe("propose_email", () => {
     openRules(db, 0)
     expect(offered()).toEqual([])
     openRules(db, 1)
-    expect(offered()).toEqual([["propose_email", undefined]])
+    expect(offered()).toEqual([
+      ["propose_email", undefined],
+      ["propose_group", undefined],
+    ])
     openRules(db, 2)
-    expect(offered()).toEqual([["propose_email", "rules"]])
+    expect(offered()).toEqual([
+      ["propose_email", "rules"],
+      ["propose_group", undefined],
+    ])
   })
 
   it("waits with the account, every recipient and the whole text in what the owner signs, then sends exactly that once", async () => {

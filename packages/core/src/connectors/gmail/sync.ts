@@ -27,6 +27,7 @@ import { readGmailInboxState } from "./inbox-state"
 import { asObject, optionalString } from "./json"
 import { GMAIL_CONNECTOR, GMAIL_SOURCE } from "./routes"
 import { healthAwareSyncRunner } from "../health-aware-sync"
+import { recordedSync, syncBehind, syncOff } from "../sync-runs"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 
 export type LabelSyncResult = {
@@ -385,6 +386,7 @@ async function fullSync(
   resume: StreamCursor | undefined
 ): Promise<void> {
   const { client, label, config } = run
+  await syncBehind(run.db, GMAIL_CONNECTOR)
   const historyId = resume?.historyId ?? (await client.getProfile()).historyId
   let pageToken = resume?.pageToken
   let fetched = resume?.fetched ?? 0
@@ -538,7 +540,12 @@ export async function syncGmailWithHealth(
   account: IngestAccount,
   options: SyncOptions = {}
 ) {
-  return healthAwareSyncRunner(gate)(GMAIL_CONNECTOR, () =>
-    syncGmail(db, client, config, account, options)
+  return healthAwareSyncRunner(gate)(
+    GMAIL_CONNECTOR,
+    () =>
+      recordedSync(db, GMAIL_CONNECTOR, () =>
+        syncGmail(db, client, config, account, options)
+      ),
+    () => syncOff(db, GMAIL_CONNECTOR)
   )
 }

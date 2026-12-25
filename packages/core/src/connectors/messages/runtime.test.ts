@@ -81,6 +81,25 @@ describe("createMessagesSyncRuntime", () => {
     expect(h.committed()).toBe(1)
   })
 
+  test("forgets which conversation a day long gone was of, and not one gone lately", async () => {
+    const client: MessagesClient = {
+      sync: () => Promise.resolve(page("g-1", "Pick up the parcel")),
+      present: () => Promise.resolve({ present: [] }),
+    }
+    const days = () =>
+      db
+        .prepare("SELECT key FROM item_changes")
+        .all()
+        .map((row) => row["key"])
+    let clock = Date.parse("2026-11-04T10:00:00Z")
+    const h = harness(client, { now: () => clock })
+    await h.run()
+    expect(days()).toEqual([`2026-11-03 ${CHAT}`])
+    clock = Date.parse("2027-03-01T10:00:00Z")
+    await h.run()
+    expect(days()).toEqual([])
+  })
+
   test("sweeps again only once the interval has passed", async () => {
     let clock = 0
     let sweeps = 0

@@ -17,6 +17,7 @@ import type {
   ModelClient,
 } from "../inference/types"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
+import type { Look } from "./look"
 import type { AccessModel } from "./model"
 import type { AccessRules } from "./rules"
 import type { UnaskedMail } from "./senders"
@@ -207,3 +208,40 @@ export const cachedText = (db: DatabaseSync): string =>
     db.prepare("SELECT * FROM access_summaries").all(),
     db.prepare("SELECT * FROM password_finds").all(),
   ])
+
+/** Fills in the version of each item that was last reported, as the gate does when it asks on. */
+export function lastSeen() {
+  const versions = new Map<string, string>()
+  return {
+    see: (facts: readonly ({ id: string; version: string } | undefined)[]) => {
+      for (const fact of facts)
+        if (fact !== undefined) versions.set(fact.id, fact.version)
+    },
+    fill: <T extends { id: string; version?: string }>(items: readonly T[]) =>
+      items.map((item) => ({
+        ...item,
+        version: item.version ?? versions.get(item.id) ?? "none",
+      })),
+  }
+}
+type Unversioned<T> = Omit<T, "version"> & { version?: string }
+type Job<F> = F extends (job: infer J, signal: AbortSignal) => unknown
+  ? J
+  : never
+type Items<J> = J extends { items: (infer I)[] }
+  ? Omit<J, "items"> & { items: Unversioned<I>[] }
+  : never
+
+/** Core's look as the gate uses it: the versions in what it reported go with what it asks next. */
+export function asGate(look: Look, seen = lastSeen()) {
+  return {
+    ...look,
+    look: async (job: Job<Look["look"]>, signal: AbortSignal) => {
+      const facts = await look.look(job, signal)
+      seen.see(facts.items)
+      return facts
+    },
+    texts: (job: Items<Job<Look["texts"]>>, signal: AbortSignal) =>
+      look.texts({ ...job, items: seen.fill(job.items) }, signal),
+  }
+}

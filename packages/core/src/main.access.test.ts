@@ -3,7 +3,11 @@ import { createServer } from "node:http"
 import type { Server, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { validateGateAssistantLookFacts } from "@eido/schemas"
+import {
+  validateGateAssistantChanges,
+  validateGateAssistantLookFacts,
+  CLOSED_RULES,
+} from "@eido/schemas"
 import type { GateAssistantWorkPoll } from "@eido/schemas"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ownerFetch, serveSignedIn } from "./api/session.test-support"
@@ -215,7 +219,11 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
       },
     ],
   })
-  expect(await run.gate.answer(jobId(1))).toMatchObject({
+  const looked = (await run.gate.answer(jobId(1))) as {
+    items: { version: string }[]
+  }
+  const version = looked.items[0]?.version ?? ""
+  expect(looked).toMatchObject({
     items: [
       {
         id: sha("a"),
@@ -233,7 +241,7 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
           items: [
             {
               id: sha("a"),
-              version: sha("a"),
+              version,
               part: "summary",
               cap: 80,
               hide: ["sensitive"],
@@ -249,6 +257,64 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
   expect(run.model.completions()).toHaveLength(2)
   // A signed assignment names these kinds, and still nothing went to it.
   expect(run.gate.seen).not.toContain("POST /inference/remote")
+}, 30_000)
+
+it("answers changes from its own list, their texts, and how far the sources are", async () => {
+  const run = await start([])
+  const rules = { layers: [layer([line("area:email", 100)])], terms: [] }
+  let id = 0
+  const ask = async (job: GateAssistantWorkPoll["jobs"][number]["job"]) => {
+    id += 1
+    await run.gate.poll({ jobs: [{ id: jobId(id), job }], access: rules })
+    return run.gate.answer(jobId(id))
+  }
+  const changes = async (from: { feed?: string; after?: number } = {}) => {
+    const { after, ...feed } = from
+    const answer = validateGateAssistantChanges(
+      await ask({
+        kind: "changes",
+        ...feed,
+        areas: [{ area: "email", ...(after === undefined ? {} : { after }) }],
+        days: 30,
+        limit: 10,
+        party: "claude",
+        layers: [CLOSED_RULES],
+      })
+    )
+    if (!answer.ok) throw new Error(answer.errors.join("; "))
+    const [email] = answer.value.areas
+    if (email === undefined) throw new Error("no answer for email")
+    return { feed: answer.value.feed, ...email }
+  }
+  const start0 = await changes()
+  expect(start0.items).toEqual([])
+  store(run.plane.db, letter("a", BODY))
+  const first = await changes({ feed: start0.feed, after: start0.upTo })
+  expect(first.items.map((item) => item.id)).toEqual([sha("a")])
+  expect(
+    await ask({
+      kind: "look_texts",
+      items: [
+        {
+          id: sha("a"),
+          version: first.items[0]?.fact?.version ?? "",
+          part: "every",
+          cap: 0,
+          hide: [],
+        },
+      ],
+    })
+  ).toMatchObject({ items: [{ id: sha("a"), text: BODY }] })
+  const second = await changes({ feed: first.feed, after: first.upTo })
+  expect(second.items).toEqual([])
+  // This gate has no connector, so no source of core's was ever read.
+  expect(await ask({ kind: "sources" })).toEqual({ sources: [] })
+  run.plane.db.exec(
+    "INSERT INTO sync_runs (connector, started_at) VALUES ('things', '2030-01-01T00:00:00.000Z')"
+  )
+  expect(await ask({ kind: "sources" })).toEqual({
+    sources: [{ connector: "things", areas: ["todos"], syncing: true }],
+  })
 }, 30_000)
 
 it("counts a mail in the sent folder as the owner's only once the gate says it is", async () => {

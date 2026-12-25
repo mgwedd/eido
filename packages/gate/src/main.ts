@@ -23,6 +23,8 @@ import {
 } from "./internal/conversation"
 import { startLapseSweep } from "./internal/lapse-sweep"
 import type { LapseSweep } from "./internal/lapse-sweep"
+import { startOutageWatch } from "./internal/outages"
+import type { OutageWatch } from "./internal/outages"
 import { bridgeProbe } from "./internal/connector-connect"
 import type {
   ConnectorProbe,
@@ -899,6 +901,7 @@ export async function runGate(
   const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
   let lapses: LapseSweep | undefined
+  let outages: OutageWatch | undefined
   let clean: CleanStore | undefined
   let cleanSweep: NodeJS.Timeout | undefined
   try {
@@ -1444,6 +1447,9 @@ export async function runGate(
     }
     // The checkpoint may have verified while the gate was still starting.
     if (checkpoint?.denied() === undefined) onVerified()
+    // Only once the gate runs: a start that fails has to stay part of the time eido was away.
+    const watch = startOutageWatch({ db, now: () => now().getTime(), log })
+    outages = watch
     // The remote assistant link (#1186): outbound to the relay's loopback agent port only. Its
     // reads run through the data-plane routes in process. The connection is one party, and what it
     // is offered, gets and may do follows the owner's access rules (ADR 0023), read live.
@@ -1492,6 +1498,7 @@ export async function runGate(
         token: () => vault.get(ASSISTANT_TOKEN_KEY),
         handle: server.handle,
         toolsFingerprint: server.fingerprint,
+        onLink: watch.relay,
         log,
       })
     }
@@ -1515,6 +1522,7 @@ export async function runGate(
       settings: (config.settingNames ?? []).join(","),
     })
   } catch (error) {
+    outages?.stop()
     await lapses?.stop()
     await assistantAgent?.stop()
     assistantWork?.stop()
@@ -1537,6 +1545,7 @@ export async function runGate(
       ? {}
       : { egress: { port: egressProxy.port } }),
     close: async () => {
+      outages?.stop()
       await lapses?.stop()
       await assistantAgent?.stop()
       assistantWork?.stop()
