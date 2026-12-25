@@ -1,8 +1,8 @@
-import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
 import { isRemoteIntent, pendingIntents } from "../intents"
+import { intentIn } from "../stored-intent"
 import { titleKept } from "../things/things-undo"
 import { markUnseen } from "../unseen"
 
@@ -49,15 +49,9 @@ export function displayOf(
   intentKind: string,
   payloadJson: string
 ): Pick<Summary, "title" | "thingsTodoId"> {
-  if (!plansKind(intentKind)) return {}
-  let checked: ReturnType<typeof validateIntent>
-  try {
-    checked = validateIntent(JSON.parse(payloadJson))
-  } catch {
-    return {}
-  }
-  if (!checked.ok) return {}
-  const { kind, args } = checked.value
+  const intent = plansKind(intentKind) ? intentIn(payloadJson) : undefined
+  if (intent === undefined) return {}
+  const { kind, args } = intent
   const title = titleOf(args)
   return {
     ...(title === undefined ? {} : { title }),
@@ -92,8 +86,8 @@ function peopleOf(args: {
 }
 
 /**
- * Who a waiting email or text goes to, or the name a file has now, in the words of its approval. Never
- * a subject or any of the text: those are read in the approval, whole.
+ * Who an email or text goes to, or the name a file has before the change, in the words of its
+ * approval. Never a subject or any of the text: those are read in the approval, whole.
  */
 function reachOf(intent: Intent): string | undefined {
   const about = (words: string, named: string | undefined, after = "") =>
@@ -125,24 +119,28 @@ function reachOf(intent: Intent): string | undefined {
 }
 
 /**
- * What only the list of waiting proposals says: who an email or a text goes to or which file it is, and when
- * a proposed new event would be. Nothing when the payload no longer checks out.
+ * What the lists of what waits and of what did not run call one change: `displayOf`, or who an
+ * email or a text goes to or which file it is. Nothing when the payload no longer checks out.
  */
-function waitingOf(payloadJson: string): Pick<Summary, "title" | "event"> {
-  let checked: ReturnType<typeof validateIntent>
-  try {
-    checked = validateIntent(JSON.parse(payloadJson))
-  } catch {
+export function namedIn(
+  intentKind: string,
+  payloadJson: string
+): Pick<Summary, "title" | "thingsTodoId"> {
+  const intent = intentIn(payloadJson)
+  const title = intent === undefined ? undefined : reachOf(intent)
+  return title === undefined ? displayOf(intentKind, payloadJson) : { title }
+}
+
+/** When a proposed new event would be. */
+function eventOf(payloadJson: string): Pick<Summary, "event"> {
+  const intent = intentIn(payloadJson)
+  if (
+    intent?.kind !== "apple.event_create" &&
+    intent?.kind !== "calendar.create"
+  )
     return {}
-  }
-  if (!checked.ok) return {}
-  const { kind, args } = checked.value
-  if (kind === "apple.event_create" || kind === "calendar.create") {
-    const { start, end, allDay } = args
-    return { event: { start, end, allDay } }
-  }
-  const title = reachOf(checked.value)
-  return title === undefined ? {} : { title }
+  const { start, end, allDay } = intent.args
+  return { event: { start, end, allDay } }
 }
 
 /**
@@ -169,8 +167,8 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
       ...(row === undefined
         ? {}
         : {
-            ...displayOf(summary.kind, json),
-            ...waitingOf(json),
+            ...namedIn(summary.kind, json),
+            ...eventOf(json),
             payloadHash: String(row["payload_hash"]),
           }),
     }

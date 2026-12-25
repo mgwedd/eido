@@ -1269,6 +1269,42 @@ describe("the routes", () => {
     ).toBeUndefined()
   })
 
+  it("name a stopped email by who it was approved for, and never by its subject", async () => {
+    const id = await altered(
+      canonicalize({
+        ...email(),
+        args: {
+          to: ["eve@example.net"],
+          subject: "Slip 22",
+          body: APPROVED,
+        },
+      })
+    )
+    const items = async () =>
+      parsed(
+        validateGateNotRunList((await call("GET", "/executions/not-run")).body)
+      ).items
+    expect(await items()).toMatchObject([
+      { id, title: "Email to office@example.invalid", code: "hash_mismatch" },
+    ])
+    expect(JSON.stringify(await items())).not.toContain("Slip 22")
+    s.db.prepare("DELETE FROM approved_payloads").run()
+    expect((await items())[0]?.title).toBeUndefined()
+  })
+
+  it("name a file change that did not run by its file", async () => {
+    await files()
+    const id = proposed({
+      kind: "file.delete",
+      args: { root: "notes", path: "bills/old.txt" },
+    })
+    approveOnly(id)
+    const list = await call("GET", "/executions/not-run")
+    expect(parsed(validateGateNotRunList(list.body)).items).toMatchObject([
+      { id, title: "Move old.txt to trash", code: "not_started" },
+    ])
+  })
+
   it("name a write that may have gone out by what was approved, however it was altered later", async () => {
     signedPin(s.db, manifest("things", THINGS_OPS))
     const todo = (title: string): Intent => ({
