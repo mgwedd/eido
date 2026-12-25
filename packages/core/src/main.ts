@@ -51,6 +51,7 @@ import { computeLeanings } from "./ask/capabilities"
 import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
 import { warmAsk } from "./ask/warm"
+import { createEarlyWork } from "./ask/early"
 import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
@@ -2191,25 +2192,9 @@ export async function serveDataPlane(
   const conversation = plane.conversation
   const getQueue = plane.getInferenceQueue
   const getDigestService = plane.getDigestService
-  // Model work done ahead of the next question. Any question ends it, so it is never waited for.
-  const ahead = new Set<AbortController>()
-  const giveWay = (): void => {
-    for (const work of ahead) work.abort()
-  }
-  const doAhead = (work: (signal: AbortSignal) => Promise<unknown>): void => {
-    const own = new AbortController()
-    ahead.add(own)
-    void Promise.resolve(own.signal)
-      .then(work)
-      .catch(() => undefined)
-      .finally(() => ahead.delete(own))
-  }
-  const warm = (): void => {
-    if (modelBaseUrl === undefined || ahead.size > 0) return
-    doAhead(async (stop) =>
-      warmAsk(abortable(await plane.getLocalQueue(), stop))
-    )
-  }
+  const early = createEarlyWork(async (signal) =>
+    warmAsk(abortable(await plane.getLocalQueue(), signal))
+  )
   const ask =
     modelBaseUrl === undefined
       ? undefined
@@ -2265,7 +2250,6 @@ export async function serveDataPlane(
               ...turn,
             })
           }
-          giveWay()
           const queue = await getQueue()
           const { conversationId } = caller
           const collectionId =
@@ -2292,7 +2276,6 @@ export async function serveDataPlane(
           }
           const freshened = startFreshen(plane)
           const priorTurns = conversation.getTurns(conversationId)
-          const digest = conversation.getConversationDigest(conversationId)
           await conversation.appendTurn(conversationId, {
             id: randomUUID(),
             role: "user",
@@ -2312,6 +2295,8 @@ export async function serveDataPlane(
               ),
             }
           )
+          // Read now, so the question that wrote the summary is routed with it like the next one.
+          const digest = conversation.getConversationDigest(conversationId)
           // From here a stopped turn rejects: its question is stored, and no answer is.
           signal.throwIfAborted()
           const result = await askPipeline(question, plane.db, queue, {
@@ -2353,12 +2338,12 @@ export async function serveDataPlane(
           })
           // What the next question would summarize before anything else, from the same turns and
           // options. Cut short, it stores nothing and that question does it itself.
-          doAhead((stop) =>
+          early.start((signal) =>
             compactConversation(
               conversation.getTurns(conversationId),
               compactOptions,
               {
-                queue: abortable(queue, stop),
+                queue: abortable(queue, signal),
                 lane: "background",
                 stored: storedSummary(
                   conversation,
@@ -2504,19 +2489,23 @@ export async function serveDataPlane(
     fileFolders: plane.files,
     connectorAccounts: plane.connectorAccounts,
     connectorSyncStatus: plane.connectorSyncStatus,
-    ...(ask === undefined ? {} : { ask, onOpened: warm }),
-    ...(voiceTurn === undefined ? {} : { voiceTurn }),
-    ...(draftReply === undefined ? {} : { draftReply }),
+    ...(ask === undefined
+      ? {}
+      : { ask: early.first(ask), onOpened: early.opened }),
+    ...(voiceTurn === undefined ? {} : { voiceTurn: early.first(voiceTurn) }),
+    ...(draftReply === undefined
+      ? {}
+      : { draftReply: early.first(draftReply) }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),
     ...(proposeFromText === undefined
       ? {}
       : {
           // The request box; Ask's own propose route waits for its turn's freshening.
-          proposeFromText: async (text, picks) => {
+          proposeFromText: early.first(async (text, picks) => {
             await plane.freshen()
             return proposeFromText(text, picks)
-          },
+          }),
         }),
     confirmCard: plane.confirmCard,
     propose: plane.gate.propose,
@@ -2538,7 +2527,7 @@ export async function serveDataPlane(
   const closeApi = api.close.bind(api)
   api.close = async () => {
     stopDigestTimer()
-    giveWay()
+    early.stop()
     await closeApi()
   }
   plane.log("listening", {

@@ -1081,9 +1081,11 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         return failure(created.code, created.message)
       }
       if (method !== "GET") return notAllowed("GET", "POST")
-      deps.onOpened?.()
       const result = conversationListRoute(deps.collections, url.searchParams)
-      if (result.ok) return json(result.body)
+      if (result.ok) {
+        deps.onOpened?.()
+        return json(result.body)
+      }
       return failure(result.code, result.message, { fields: result.fields })
     }
 
