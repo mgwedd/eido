@@ -14,7 +14,7 @@ import type {
   GateAssistantAskAnswer,
   MaskOptions,
 } from "@eido/schemas"
-import type { AskAccess, SearchPlan, SourceView } from "../ask/types"
+import type { AskAccess, SourceView } from "../ask/types"
 import { inPeriod } from "../index/search"
 import { sourcesOf } from "./areas"
 import { factsOf } from "./facts"
