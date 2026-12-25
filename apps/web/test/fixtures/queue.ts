@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Queue page. Imported by tests only; never by app code.
+// Synthetic fixtures for the waiting card. Imported by tests only; never by app code.
 import type { GatePrepareApproval } from "@eido/schemas"
 import type { PendingIntent } from "../../lib/today"
 import { FLAGGED_SHA } from "./mail-signals"

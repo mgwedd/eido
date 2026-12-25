@@ -19,6 +19,8 @@ import {
 import { Switch } from "@eido/ui/components/switch"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
+import { UnseenNote } from "@/components/exact"
+import { ProblemLine } from "@/components/trace-lines"
 import { ALL_DAY_KEY, type EditField, isChanged } from "@/lib/queue/edit"
 import {
   type ChoiceLoad,
@@ -27,13 +29,13 @@ import {
 } from "@/lib/queue/edit-choices"
 import { DOMAIN_LABELS } from "@/lib/queue/recipient-domains"
 
-/** A changed field gets the confirm colour's border, the design's blue outline. */
-const CHANGED = "data-[changed=true]:border-confirm-foreground"
+/** A changed field gets a stronger border. */
+const CHANGED = "data-[changed=true]:border-foreground"
 const SELECT =
-  "w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-confirm-foreground"
+  "w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-foreground"
 /** The same outline around a control made of several parts. */
 const CHANGED_BOX =
-  "rounded-lg border border-transparent data-[changed=true]:border-confirm-foreground"
+  "rounded-lg border border-transparent data-[changed=true]:border-foreground"
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 
@@ -92,10 +94,10 @@ function ChoiceControl({
         </p>
       ) : null}
       {load.status === "error" ? (
-        <p role="alert" className="text-sm text-destructive">
-          Could not load the {choiceNoun(field)} options. The current value is
-          kept.
-        </p>
+        <ProblemLine>
+          Couldn&apos;t load the {choiceNoun(field)} options. The current value
+          is kept.
+        </ProblemLine>
       ) : null}
       {load.status === "ready" && load.truncated ? (
         <p className="text-sm text-muted-foreground">
@@ -208,12 +210,16 @@ function TagsControl({
         <ul className="flex flex-wrap gap-1.5" aria-label={field.label}>
           {tags.map((tag) => (
             <li key={tag}>
-              <Badge variant="secondary" className="h-7 gap-1 pr-1">
+              <Badge
+                variant="secondary"
+                className="h-11 gap-1 pr-1 pointer-fine:h-7"
+              >
                 {tag}
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
+                  className="size-11 pointer-fine:size-6"
                   aria-label={`Remove tag ${tag}`}
                   disabled={disabled}
                   onClick={() =>
@@ -295,37 +301,43 @@ function ChecklistControl({
       data-changed={changed}
       className={`flex flex-col gap-2 p-1 ${CHANGED_BOX}`}
     >
-      {rows.map((row, index) => (
-        <div key={row.key} className="flex gap-2">
-          <Input
-            id={index === 0 ? id : undefined}
-            aria-label={`Checklist item ${index + 1}`}
-            value={row.text}
-            disabled={disabled}
-            className="min-h-11"
-            onChange={(event) =>
-              update(
-                rows.map((item) =>
-                  item.key === row.key
-                    ? { ...item, text: event.target.value }
-                    : item
-                )
-              )
-            }
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="min-h-11 min-w-11"
-            aria-label={`Remove item ${index + 1}`}
-            disabled={disabled}
-            onClick={() => update(rows.filter((item) => item.key !== row.key))}
-          >
-            <X />
-          </Button>
-        </div>
-      ))}
+      {rows.length === 0 ? null : (
+        <ul className="flex flex-col gap-2">
+          {rows.map((row, index) => (
+            <li key={row.key} className="flex gap-2">
+              <Input
+                id={index === 0 ? id : undefined}
+                aria-label={`Checklist item ${index + 1}`}
+                value={row.text}
+                disabled={disabled}
+                className="min-h-11"
+                onChange={(event) =>
+                  update(
+                    rows.map((item) =>
+                      item.key === row.key
+                        ? { ...item, text: event.target.value }
+                        : item
+                    )
+                  )
+                }
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="min-h-11 min-w-11"
+                aria-label={`Remove item ${index + 1}`}
+                disabled={disabled}
+                onClick={() =>
+                  update(rows.filter((item) => item.key !== row.key))
+                }
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       <Button
         type="button"
         variant="outline"
@@ -431,7 +443,7 @@ export function QueueEditField({
           checked={value === "true"}
           disabled={disabled}
           data-changed={changed}
-          className="data-[changed=true]:border-confirm-foreground!"
+          className="data-[changed=true]:border-foreground!"
           onCheckedChange={(checked) => onChange(String(checked))}
         />
       </Field>
@@ -450,6 +462,7 @@ export function QueueEditField({
           disabled={disabled}
           onChange={onChange}
         />
+        <UnseenNote text={checklistItems(value).join("\n")} />
       </FieldSet>
     )
   const dateOnly =
@@ -479,6 +492,7 @@ export function QueueEditField({
           )
         }
       />
+      <UnseenNote text={value} />
     </Field>
   )
 }

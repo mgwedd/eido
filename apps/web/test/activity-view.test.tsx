@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { ActivityView } from "../components/activity-view"
+import { ThingTitleProvider } from "../components/things/context"
 import {
   EXECUTED_ID,
   INTENT_ID,
@@ -52,10 +53,20 @@ const urlOf = (input: Parameters<typeof fetch>[0]) =>
       ? input.href
       : input.url
 
+/** What the rest of the view reads, with nothing wrong and nothing waiting. */
+const quietly = (url: string): Response | null =>
+  url === "/api/gate/executions/not-run"
+    ? Response.json({ items: [] })
+    : url === "/api/gate/connector-settings"
+      ? Response.json({ connectors: [] })
+      : url === "/api/gate/approvals"
+        ? Response.json({ intents: [] })
+        : null
 type Handler = (url: string) => Response | Promise<Response> | "network"
 function serve(handler: Handler) {
   const fetchMock = vi.fn<typeof fetch>((input) => {
-    const out = handler(urlOf(input))
+    const url = urlOf(input)
+    const out = quietly(url) ?? handler(url)
     return out === "network"
       ? Promise.reject(new TypeError("network"))
       : Promise.resolve(out)
@@ -86,20 +97,19 @@ const click = async (label: string) => {
 const page = (entries: unknown[], nextBefore?: number) =>
   Response.json({ entries, ...(nextBefore ? { nextBefore } : {}) })
 const text = () => container.textContent ?? ""
-const seqs = () => [...container.querySelectorAll("li time")].length
+const seqs = () =>
+  [...container.querySelectorAll("li[data-kind] button time")].length
 
-test("shows the verified banner with the count and rows newest first with real day headings", async () => {
+test("says that the record holds, and shows its rows newest first with real day headings", async () => {
   serve((url) =>
     url.includes("/audit/chain")
       ? Response.json(chainOk)
       : page([intentRow, alertRow, refusedRow, autoRow])
   )
   await render()
-  expect(container.querySelector("h1")?.textContent).toBe("Activity")
-  expect(container.querySelector('[role="status"]')?.textContent).toContain(
-    "Audit chain verified · 1286 entries"
-  )
-  expect(container.querySelectorAll("section h2").length).toBe(1)
+  expect(container.querySelector("h1, h2")).toBeNull()
+  expect(text()).toContain("The record is complete and unaltered, 1286 entries")
+  expect(container.querySelectorAll("section h3").length).toBe(1)
   const actions = [...container.querySelectorAll("li")].map(
     (li) => li.dataset["kind"]
   )
@@ -108,7 +118,8 @@ test("shows the verified banner with the count and rows newest first with real d
   expect(text()).toContain("Refused")
   expect(text()).not.toContain(INTENT_ID)
   expect(text()).not.toContain("c41a7e09")
-  for (const label of ["you", "auto"]) expect(text()).toContain(label)
+  for (const label of ["you", "eido on its own"])
+    expect(text()).toContain(label)
   expect(container.textContent).not.toMatch(/undo/i)
 })
 
@@ -155,7 +166,7 @@ test("the code, the id and the way to every step are in the opened row", async (
   )
   expect(intent?.querySelector("dl")?.textContent).toContain(INTENT_ID)
   expect(intent?.querySelector("a")?.getAttribute("href")).toBe(
-    `/activity?intent=${INTENT_ID}`
+    `/?open=done&intent=${INTENT_ID}`
   )
   expect(other?.querySelector("dl")?.textContent).toContain("message-batch-1")
   expect(other?.querySelector("a")).toBeNull()
@@ -176,7 +187,7 @@ const showReads = async () => {
   return toggle
 }
 
-test("Activity asks for the actions first; Show reads brings back every row and off hides them again", async () => {
+test("asks for the actions first; Show what it read brings back every row and off hides them again", async () => {
   serve((url) =>
     url.includes("/audit/chain")
       ? Response.json(chainOk)
@@ -193,7 +204,7 @@ test("Activity asks for the actions first; Show reads brings back every row and 
   expect(text()).not.toContain("Read Things lists")
 })
 
-test("a page asked for before Show reads was pressed does not land in the new list", async () => {
+test("a page asked for before Show what it read was pressed does not land in the new list", async () => {
   let release: (r: Response) => void = () => undefined
   const fetchMock = serve((url) => {
     if (url.includes("/audit/chain")) return Response.json(chainOk)
@@ -276,9 +287,9 @@ test("a broken chain is an alert naming the seq", async () => {
   await render()
   const alert = container.querySelector('[role="alert"]')
   expect(alert?.textContent).toBe(
-    "Audit chain broken at entry 1207. Log entries after this point cannot be trusted."
+    "The record is broken at entry 1207. What comes after it can't be trusted."
   )
-  expect(text()).not.toContain("verified")
+  expect(text()).not.toContain("unaltered")
 })
 
 test("an unreachable chain is never green and Retry re-checks", async () => {
@@ -291,17 +302,17 @@ test("an unreachable chain is never green and Retry re-checks", async () => {
       : page([autoRow])
   )
   await render()
-  expect(text()).toContain("Chain status unavailable")
-  expect(text()).not.toContain("verified")
+  expect(text()).toContain("Couldn't check the record")
+  expect(text()).not.toContain("unaltered")
   fail = false
   await click("Retry")
-  expect(text()).toContain("Audit chain verified")
+  expect(text()).toContain("The record is complete and unaltered")
   expect(
     fetchMock.mock.calls.filter(([u]) => urlOf(u).includes("/audit/chain"))
   ).toHaveLength(2)
 })
 
-test("Verify again re-fetches and never shows a stale green state while checking", async () => {
+test("Check again re-fetches and never shows a stale green state while checking", async () => {
   let release: (r: Response) => void = () => undefined
   let calls = 0
   serve((url) => {
@@ -312,9 +323,9 @@ test("Verify again re-fetches and never shows a stale green state while checking
       : new Promise<Response>((resolve) => (release = resolve))
   })
   await render()
-  await click("Verify again")
-  expect(text()).toContain("Verifying audit chain…")
-  expect(text()).not.toContain("Audit chain verified")
+  await click("Check again")
+  expect(text()).toContain("Checking the record…")
+  expect(text()).not.toContain("The record is complete and unaltered")
   act(() => release(Response.json(chainBroken)))
   await settle()
   expect(container.querySelector('[role="alert"]')).not.toBeNull()
@@ -355,10 +366,10 @@ test("a failed Load more keeps the list and offers a retry", async () => {
   })
   await render()
   await click("Load more")
-  expect(text()).toContain("Could not load more entries.")
+  expect(text()).toContain("Couldn't load more.")
   expect(seqs()).toBe(2)
   fail = false
-  await click("Retry loading more")
+  await click("Load more")
   expect(seqs()).toBe(3)
 })
 
@@ -378,15 +389,15 @@ test("empty, error with Retry (chain banner still shown), and offline", async ()
         : page([autoRow])
   )
   await render()
-  expect(text()).toContain("Could not read the audit log.")
-  expect(text()).toContain("Audit chain verified")
+  expect(text()).toContain("Couldn't load what eido did.")
+  expect(text()).toContain("The record is complete and unaltered")
   mode = "ok"
   await click("Retry")
   expect(seqs()).toBe(1)
 
   serve(() => "network")
   await render()
-  expect(text()).toContain("Offline. Activity is not stored on this device.")
+  expect(text()).toContain("Offline. What eido did is not kept on this device.")
 })
 
 test("the only request that is not a GET is the undo, and nothing is stored on the device", async () => {
@@ -399,7 +410,7 @@ test("the only request that is not a GET is the undo, and nothing is stored on t
   )
   await render()
   await click("Load more")
-  await click("Verify again")
+  await click("Check again")
   await click("Undo")
   const writes = fetchMock.mock.calls.filter(
     ([, init]) => (init?.method ?? "GET") !== "GET"
@@ -490,7 +501,7 @@ test("a refused undo shows the error with Retry, re-reads the log once, keeps th
   await render()
   await click("Undo")
   expect(rowOf(DONE)?.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not undo."
+    "Couldn't undo."
   )
   expect(seqs()).toBe(3)
   expect(text()).not.toContain("Undone")
@@ -532,12 +543,12 @@ test("a failed refresh after an undo leaves the list as it was", async () => {
   await click("Undo")
   expect(seqs()).toBe(2)
   expect(rowOf(DONE)?.textContent).toContain("Undone")
-  expect(text()).not.toContain("Could not read the audit log.")
+  expect(text()).not.toContain("Couldn't load what eido did.")
 })
 
 test("a 401 on undo, or on the refresh after it, sends the owner to unlock", async () => {
   const replace = vi.fn()
-  vi.stubGlobal("location", { pathname: "/activity", search: "", replace })
+  vi.stubGlobal("location", { pathname: "/", search: "?open=done", replace })
   serve((url) =>
     url.endsWith("/undo")
       ? new Response(null, { status: 401 })
@@ -564,38 +575,145 @@ test("a 401 on undo, or on the refresh after it, sends the owner to unlock", asy
   expect(replace).toHaveBeenCalledTimes(1)
 })
 
-test("an intent's history lists entries in order with time, from to to, actor and reason", async () => {
-  const fetchMock = serve(() => Response.json(history))
-  await render(INTENT_ID)
-  expect(fetchMock.mock.calls[0]?.[0]).toBe(
-    `/api/gate/approvals/${INTENT_ID}/history`
+const HISTORY = `/api/gate/approvals/${INTENT_ID}/history`
+/** Answers the steps of one change, and the record they come from. */
+const serveSteps = (steps: () => Response, ...entries: unknown[]) =>
+  serve((url) =>
+    url === HISTORY
+      ? steps()
+      : url.includes("/audit?")
+        ? page(entries)
+        : new Response(null, { status: 404 })
   )
+
+test("one change lists its steps in order, with when, who and why", async () => {
+  const fetchMock = serveSteps(() => Response.json(history))
+  await render(INTENT_ID)
+  expect(fetchMock.mock.calls.map(([u]) => urlOf(u))).toContain(HISTORY)
   const items = [...container.querySelectorAll("ol > li")].map(
     (li) => li.textContent
   )
   expect(items).toHaveLength(2)
-  expect(items[0]).toContain("start")
-  expect(items[0]).toContain("proposed")
-  expect(items[0]).toContain("data-plane")
-  expect(items[1]).toContain("proposed → approved")
-  expect(items[1]).toContain("approver")
-  expect(items[1]).toContain("Reason: looks right")
-  expect(container.querySelector('a[href="/activity"]')).not.toBeNull()
+  // The record read here starts after it was asked for, so it does not say who did.
+  expect(items[0]).toMatch(/^Asked forOct/)
+  expect(items[1]).toMatch(/^ApprovedBy you, .*Reason: looks right$/)
+  expect(container.querySelector('a[href="/?open=done"]')).not.toBeNull()
   expect(localStorage.length).toBe(0)
 })
 
-test("empty history says so; a failed fetch shows an inline error and Retry recovers", async () => {
-  serve(() => Response.json({ intentId: INTENT_ID, entries: [] }))
-  await render(INTENT_ID)
-  expect(text()).toContain("No history recorded")
+test.each([
+  ["eido", ["intent.proposed"]],
+  ["Claude", ["intent.remote_proposed", "intent.proposed"]],
+])(
+  "a change that %s asked for says so in its first step",
+  async (who, asked) => {
+    serveSteps(
+      () => Response.json(history),
+      ...asked.map((action, index) =>
+        entry(110 - index, {
+          actor: "data-plane",
+          displayActor: "auto",
+          action,
+          target: INTENT_ID,
+        })
+      )
+    )
+    await render(INTENT_ID)
+    expect(container.querySelector("ol > li")?.textContent).toContain(
+      `Asked forBy ${who}, `
+    )
+  }
+)
 
-  let fail = true
-  serve(() =>
-    fail ? new Response(null, { status: 500 }) : Response.json(history)
+test("an undone change ends as undone, not as done a second time", async () => {
+  serveSteps(() =>
+    Response.json({
+      ...history,
+      entries: [
+        { ...history.entries[1], from: "approved", to: "executed" },
+        {
+          ...history.entries[1],
+          from: "executed",
+          to: "executed",
+          actor: "executor",
+          reason: "undone",
+        },
+      ],
+    })
   )
   await render(INTENT_ID)
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "Could not read this intent's history."
+  const last = container.querySelector("ol > li:last-child")
+  expect(last?.textContent).toMatch(/^UndoneOct 18, 2026, /)
+  expect(last?.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe(
+    "past"
+  )
+})
+
+test("a change that still waits says that it waits for the owner", async () => {
+  serveSteps(() =>
+    Response.json({
+      ...history,
+      entries: [
+        history.entries[0],
+        { ...history.entries[1], to: "pending", actor: "policy" },
+      ],
+    })
+  )
+  await render(INTENT_ID)
+  expect(container.querySelector("ol > li:last-child")?.textContent).toMatch(
+    /^Waits for youBy your rules, /
+  )
+})
+
+test("one change is named, and can be undone there", async () => {
+  const change = {
+    ...executedRow,
+    target: INTENT_ID,
+    description: "Marked 4 messages read in Gmail",
+  }
+  let undone = false
+  const fetchMock = serve((url) => {
+    if (url.endsWith("/undo")) {
+      undone = true
+      return Response.json({ id: INTENT_ID, undone: true })
+    }
+    if (url === HISTORY) return Response.json(history)
+    return url.includes("/audit?")
+      ? page([{ ...change, undo: undone ? "done" : "available" }, autoRow])
+      : new Response(null, { status: 404 })
+  })
+  const titles: (string | null)[] = []
+  await act(async () => {
+    root.render(
+      <ThingTitleProvider value={(title) => void titles.push(title)}>
+        <ActivityView intentId={INTENT_ID} />
+      </ThingTitleProvider>
+    )
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(titles.at(-1)).toBe("Marked 4 messages read in Gmail")
+  expect(undoButtons()).toHaveLength(1)
+  await click("Undo")
+  expect(undoCalls(fetchMock)).toHaveLength(1)
+  expect(text()).toContain("Undone")
+})
+
+test("no steps says so; a failed read says so and Retry recovers", async () => {
+  serveSteps(() => Response.json({ intentId: INTENT_ID, entries: [] }))
+  await render(INTENT_ID)
+  expect(text()).toContain("No steps recorded.")
+
+  let fail = true
+  serve((url) =>
+    url === HISTORY
+      ? fail
+        ? new Response(null, { status: 500 })
+        : Response.json(history)
+      : Response.json(url.includes("/audit?") ? { entries: [] } : { items: [] })
+  )
+  await render(INTENT_ID)
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "Couldn't load the steps."
   )
   fail = false
   await click("Retry")

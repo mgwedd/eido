@@ -36,12 +36,15 @@ import {
   validateGateProposeResult,
   validateGateRejectReason,
   validateGateResolveRequest,
+  validateGateTapRequest,
   validateGateResolveResult,
   validateGateRetryResult,
+  validateGateAlteredApproval,
   validateGateNotRunList,
   validateGateControlDenyReason,
   validateGateControlStatus,
   validateGateKeychainResult,
+  validateGateRepinPrepare,
   validateGateRepinPrepared,
   validateGateRepinRequest,
   validateGateRepinResult,
@@ -409,6 +412,24 @@ describe("decision request", () => {
     ).toBe(true)
   })
 
+  test("an approval with no signature names the payload that was shown", () => {
+    const shown = { payloadHash: "a".repeat(64) }
+    const tap = { intentId: "i-1", decision: "approved", ...shown }
+    expect(validateGateDecisionRequest(tap).ok).toBe(true)
+    expect(validateGateDecisionRequest(without(tap, "payloadHash")).ok).toBe(
+      false
+    )
+    expect(validateGateDecisionRequest({ ...approve, ...shown }).ok).toBe(false)
+
+    expect(validateGateTapRequest(shown).ok).toBe(true)
+    expect(errorsOf(validateGateTapRequest({}))).toEqual([
+      "$.payloadHash: required",
+    ])
+    expect(errorsOf(validateGateTapRequest({ ...shown, all: true }))).toEqual([
+      "$.all: unknown key",
+    ])
+  })
+
   test("rejects an approval without an assertion", () => {
     expect(
       errorsOf(validateGateDecisionRequest(without(approve, "assertion")))
@@ -546,6 +567,30 @@ describe("decision result and error", () => {
     expect(
       errorsOf(validateGateResolveResult({ id: "i-1", state: "approved" }))
     ).toEqual(['$.state: must be one of "executed", "failed"'])
+  })
+
+  test("an altered change always shows what it became, and bounds each text", () => {
+    const became = { payload: "{", cut: false }
+    const altered = {
+      id: "i-1",
+      kind: "email.send",
+      stoppedAt: "2026-05-01T10:00:00.000Z",
+      became,
+      resend: "no_copy",
+    }
+    expect(validateGateAlteredApproval(altered).ok).toBe(true)
+    expect(
+      errorsOf(validateGateAlteredApproval({ ...altered, became: undefined }))
+    ).not.toEqual([])
+    expect(
+      validateGateAlteredApproval({
+        ...altered,
+        approved: { payload: "x".repeat(200_001), cut: true },
+      }).ok
+    ).toBe(false)
+    expect(validateGateAlteredApproval({ ...altered, resend: "sent" }).ok).toBe(
+      false
+    )
   })
 
   test("a not-run list item needs its party, outcome, code and time, and the connector is optional", () => {
@@ -1609,6 +1654,13 @@ describe("connector re-pin", () => {
     expect(
       validateGateRepinPrepared({ ...prepared, purpose: "intent.approve" }).ok
     ).toBe(false)
+  })
+
+  test("a re-pin is asked for by the manifest that was shown", () => {
+    expect(validateGateRepinPrepare({ manifestHash: HASH }).ok).toBe(true)
+    expect(errorsOf(validateGateRepinPrepare({}))).toEqual([
+      "$.manifestHash: required",
+    ])
   })
 
   test("a prepared card refuses a malformed hash, nonce or challenge", () => {

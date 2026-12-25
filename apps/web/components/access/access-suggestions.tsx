@@ -5,6 +5,7 @@ import * as React from "react"
 import { ACCESS_PARTIES, type GateAccessSuggestion } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Item, ItemActions, ItemContent } from "@eido/ui/components/item"
+import { ProblemLine } from "@/components/trace-lines"
 import { describeKind } from "@/lib/today"
 
 /** "You approved the last 9. Let these run without asking?" */
@@ -47,9 +48,7 @@ export function AccessSuggestions({
                 </span>
                 <p className="text-sm">{suggestionWords(suggestion)}</p>
                 {failed === suggestion.id ? (
-                  <p role="alert" className="text-sm text-destructive">
-                    That was not saved. Try again.
-                  </p>
+                  <ProblemLine>That was not saved. Try again.</ProblemLine>
                 ) : null}
               </ItemContent>
               <ItemActions>

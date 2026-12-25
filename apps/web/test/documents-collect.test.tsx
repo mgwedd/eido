@@ -106,8 +106,8 @@ describe("DocumentsCollect choice", () => {
     await mount()
     expect(text()).toContain("3 documents ready")
     for (const name of [
-      "Store for later",
-      "Start an Ask thread",
+      "Keep in Documents",
+      "Ask about them",
       "Add to a collection",
     ])
       expect(text()).toContain(name)
@@ -118,12 +118,12 @@ describe("DocumentsCollect choice", () => {
     expect(text()).toContain("1 document ready")
   })
 
-  test("Store for later confirms and Back to Documents dismisses the panel", async () => {
+  test("Keep in Documents confirms and Close dismisses the panel", async () => {
     const core = stubCollectionsCore()
     await mount()
-    await click(find(container, "Store for later"))
-    expect(region("status")).toBe("Stored 3 documents.")
-    await click(button(container, "Back to Documents"))
+    await click(find(container, "Keep in Documents"))
+    expect(region("status")).toBe("Kept in Documents.")
+    await click(button(container, "Close"))
     expect(container.innerHTML).toBe("")
     expect(core.calls).toEqual([])
   })
@@ -135,9 +135,9 @@ describe("DocumentsCollect start a thread", () => {
     async () => {
       const core = stubCollectionsCore()
       await mount()
-      await click(find(container, "Start an Ask thread"))
+      await click(find(container, "Ask about them"))
       await type("  Rental taxes  ")
-      await click(button(container, "Start thread"))
+      await click(button(container, "Start the chat"))
       await waitUntil(
         () => onOpenThread.mock.calls.length > 0,
         "the thread did not open"
@@ -164,18 +164,18 @@ describe("DocumentsCollect start a thread", () => {
 
   test("Start thread stays disabled until the name has a character", async () => {
     await mount()
-    await click(find(container, "Start an Ask thread"))
-    expect(button(container, "Start thread").disabled).toBe(true)
+    await click(find(container, "Ask about them"))
+    expect(button(container, "Start the chat").disabled).toBe(true)
     await type("   ")
-    expect(button(container, "Start thread").disabled).toBe(true)
+    expect(button(container, "Start the chat").disabled).toBe(true)
     await type("Rental taxes")
-    expect(button(container, "Start thread").disabled).toBe(false)
+    expect(button(container, "Start the chat").disabled).toBe(false)
   })
 
   test("submitting a blank name sends nothing", async () => {
     const core = stubCollectionsCore()
     await mount()
-    await click(find(container, "Start an Ask thread"))
+    await click(find(container, "Ask about them"))
     await type("  ")
     await submit()
     expect(core.calls).toEqual([])
@@ -183,7 +183,7 @@ describe("DocumentsCollect start a thread", () => {
 
   test("Cancel returns to the choice", async () => {
     await mount()
-    await click(find(container, "Start an Ask thread"))
+    await click(find(container, "Ask about them"))
     await click(button(container, "Cancel"))
     expect(text()).toContain("3 documents ready")
   })
@@ -191,7 +191,7 @@ describe("DocumentsCollect start a thread", () => {
   test("a taken name keeps what was typed, flags the field and clears when edited", async () => {
     stubCollectionsCore({ create: "taken" })
     await mount()
-    await click(find(container, "Start an Ask thread"))
+    await click(find(container, "Ask about them"))
     await type("Rental taxes")
     await submit()
     const input = await type("Rental taxes")
@@ -215,14 +215,14 @@ describe("DocumentsCollect start a thread", () => {
     async () => {
       const core = stubCollectionsCore({ members: "fail" })
       await mount()
-      await click(find(container, "Start an Ask thread"))
+      await click(find(container, "Ask about them"))
       await type("Rental taxes")
-      await click(button(container, "Start thread"))
+      await click(button(container, "Start the chat"))
       await waitUntil(
         () => region("alert") !== null,
         "the error did not appear"
       )
-      expect(region("alert")).toBe("Couldn't add documents. Nothing changed.")
+      expect(region("alert")).toBe("Couldn't start the chat.")
       core.mode.members = "ok"
       await click(button(container, "Retry"))
       await waitUntil(
@@ -245,9 +245,9 @@ describe("DocumentsCollect start a thread", () => {
     async () => {
       const core = stubCollectionsCore({ create: "fail" })
       await mount()
-      await click(find(container, "Start an Ask thread"))
+      await click(find(container, "Ask about them"))
       await type("Rental taxes")
-      await click(button(container, "Start thread"))
+      await click(button(container, "Start the chat"))
       await waitUntil(() => region("alert") !== null, "no error")
       core.mode.create = "created"
       await click(button(container, "Retry"))
@@ -270,9 +270,9 @@ describe("DocumentsCollect start a thread", () => {
     async () => {
       const core = stubCollectionsCore({ thread: "fail" })
       await mount()
-      await click(find(container, "Start an Ask thread"))
+      await click(find(container, "Ask about them"))
       await type("Rental taxes")
-      await click(button(container, "Start thread"))
+      await click(button(container, "Start the chat"))
       await waitUntil(() => region("alert") !== null, "no error")
       expect(onOpenThread).not.toHaveBeenCalled()
       core.mode.thread = "ok"
@@ -291,9 +291,9 @@ describe("DocumentsCollect start a thread", () => {
   test("a thread that finishes after the panel went away is not opened", async () => {
     stubCollectionsCore({ members: "pending" })
     await mount()
-    await click(find(container, "Start an Ask thread"))
+    await click(find(container, "Ask about them"))
     await type("Rental taxes")
-    await click(button(container, "Start thread"))
+    await click(button(container, "Start the chat"))
     await act(async () => {
       root.unmount()
       await new Promise((resolve) => setTimeout(resolve, 20))
@@ -341,7 +341,7 @@ describe("DocumentsCollect add to a collection", () => {
       (link) => link.textContent === "Open collection"
     )
     expect(open?.getAttribute("href")).toBe(
-      `/documents/collections?collection=${ROOF_ID}`
+      `/?open=collections&collection=${ROOF_ID}`
     )
     const put = core.calls.find((call) => call.method === "PUT")
     expect(put).toEqual({
@@ -379,7 +379,7 @@ describe("DocumentsCollect add to a collection", () => {
     await click(options()[0]!)
     await click(button(container, "Add 3 documents"))
     await waitUntil(() => region("alert") !== null, "no error")
-    expect(region("alert")).toBe("Couldn't add documents. Nothing changed.")
+    expect(region("alert")).toBe("Couldn't add every document.")
     core.mode.members = "ok"
     await click(button(container, "Retry"))
     await waitUntil(() => region("status") !== null, "no outcome")
@@ -392,7 +392,7 @@ describe("DocumentsCollect add to a collection", () => {
     await click(find(container, "Add to a collection"))
     await waitUntil(() => region("status") !== null, "no empty state")
     expect(region("status")).toBe(
-      "No collections yet Start an Ask thread to create one."
+      "No collections yet. Ask about these documents to make one."
     )
     expect(
       Array.from(container.querySelectorAll("button")).map((b) => b.textContent)
@@ -404,6 +404,7 @@ describe("DocumentsCollect add to a collection", () => {
     await mount()
     await click(find(container, "Add to a collection"))
     await waitUntil(() => region("alert") !== null, "no error")
+    expect(region("alert")).toBe("Couldn't load your collections.")
     core.mode.list = "ok"
     await click(button(container, "Retry"))
     await waitUntil(() => options().length === 2, "collections did not load")

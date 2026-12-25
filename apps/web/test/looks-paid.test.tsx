@@ -2,10 +2,9 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import type { CoreApiBrief, CoreApiObligationList } from "@eido/schemas"
-import { DueSoonCard } from "../components/due-soon-card"
-import { LedgerView } from "../components/ledger-view"
-import { MorningBriefCard } from "../components/morning-brief-card"
+import type { CoreApiBrief } from "@eido/schemas"
+import { DueSoonSection } from "../components/due-soon-card"
+import { MorningBriefSection } from "../components/morning-brief-card"
 import type { ObligationChangeFailure } from "../lib/ledger"
 import {
   looksPaidText,
@@ -73,7 +72,7 @@ const json = (body: unknown, status = 200) =>
   )
 const answer = (status: "open" | "done") => json({ id: 7, status })
 
-/** Buttons with this label, the table's and the phone list's. */
+/** Buttons with this label; the Ledger has a table's and a phone list's. */
 const buttons = (label: string) =>
   [...container.querySelectorAll("button")].filter(
     (b) => b.textContent === label
@@ -92,7 +91,7 @@ const count = (text: string) =>
 function renderDueSoon(onChanged?: () => void, first = bill) {
   act(() =>
     root.render(
-      <DueSoonCard
+      <DueSoonSection
         state={{ status: "ready", entries: [first, unpaid], entities: [] }}
         now={NOW}
         activeEntity="all"
@@ -110,9 +109,9 @@ describe("a bill that looks paid in Due soon", () => {
     vi.stubGlobal("fetch", fetchMock)
     renderDueSoon()
     await act(flush)
-    // Once in the table and once in the phone list, on the one bill that has a payment.
-    expect(count(TEXT)).toBe(2)
-    expect(buttons("Mark as paid")).toHaveLength(2)
+    // On the one bill that has a payment.
+    expect(count(TEXT)).toBe(1)
+    expect(buttons("Mark as paid")).toHaveLength(1)
     expect(buttons("Mark as paid")[0]?.getAttribute("aria-label")).toBe(
       "Mark as paid: Pay the electricity bill"
     )
@@ -131,14 +130,14 @@ describe("a bill that looks paid in Due soon", () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/api/core/obligations/7/done",
     ])
-    expect(count("Marked as paid.")).toBe(2)
+    expect(count("Marked as paid.")).toBe(1)
     expect(count(TEXT)).toBe(0)
     expect(onChanged).toHaveBeenCalledTimes(1)
 
     await press("Undo")
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/core/obligations/7/reopen")
     expect(count("Marked as paid.")).toBe(0)
-    expect(count(TEXT)).toBe(2)
+    expect(count(TEXT)).toBe(1)
     expect(onChanged).toHaveBeenCalledTimes(2)
   })
 
@@ -156,7 +155,7 @@ describe("a bill that looks paid in Due soon", () => {
       finish(await answer("done"))
       await flush()
     })
-    expect(count("Marked as paid.")).toBe(2)
+    expect(count("Marked as paid.")).toBe(1)
   })
 
   test("a failed press says why and leaves the bill as it was", async () => {
@@ -170,10 +169,10 @@ describe("a bill that looks paid in Due soon", () => {
     renderDueSoon(onChanged)
     await press("Mark as paid")
     expect(container.querySelector("[role=alert]")?.textContent).toBe(
-      "This bill was already changed somewhere else. Reload the page."
+      "This bill was changed somewhere else. Open it again."
     )
-    expect(count(TEXT)).toBe(2)
-    expect(buttons("Mark as paid")).toHaveLength(2)
+    expect(count(TEXT)).toBe(1)
+    expect(buttons("Mark as paid")).toHaveLength(1)
     expect(onChanged).not.toHaveBeenCalled()
   })
 
@@ -184,11 +183,11 @@ describe("a bill that looks paid in Due soon", () => {
     )
     renderDueSoon()
     await press("Mark as paid")
-    expect(count("Marked as paid.")).toBe(2)
+    expect(count("Marked as paid.")).toBe(1)
     // Reopened on another device: core sends the bill, and its payment, again.
     renderDueSoon(undefined, { ...bill, looksPaid: { ...PAYMENT } })
     expect(count("Marked as paid.")).toBe(0)
-    expect(count(TEXT)).toBe(2)
+    expect(count(TEXT)).toBe(1)
   })
 
   test("an undo that fails still says the bill is marked as paid", async () => {
@@ -203,7 +202,7 @@ describe("a bill that looks paid in Due soon", () => {
     renderDueSoon()
     await press("Mark as paid")
     await press("Undo")
-    expect(count("Marked as paid.")).toBe(2)
+    expect(count("Marked as paid.")).toBe(1)
     expect(container.querySelector("[role=alert]")?.textContent).toBe(
       "Connection lost, so this may not be saved. Try again."
     )
@@ -214,10 +213,10 @@ describe("a bill that looks paid in Due soon", () => {
     vi.stubGlobal("fetch", fetchMock)
     renderDueSoon()
     await press("Not paid")
-    expect(count("Kept open as not paid.")).toBe(2)
+    expect(count("Kept open as not paid.")).toBe(1)
     expect(count(TEXT)).toBe(0)
     await press("Undo")
-    expect(count(TEXT)).toBe(2)
+    expect(count(TEXT)).toBe(1)
 
     await press("Not paid")
     act(() => root.unmount())
@@ -225,58 +224,14 @@ describe("a bill that looks paid in Due soon", () => {
     renderDueSoon()
     expect(count(TEXT)).toBe(0)
     expect(buttons("Mark as paid")).toHaveLength(0)
-    expect(count("Pay the electricity bill")).toBe(2)
+    expect(count("Pay the electricity bill")).toBe(1)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   test("another payment later is a new suggestion", () => {
     setNotPaid(notPaidKey(7, { ...PAYMENT, paidOn: "2026-10-12" }), true)
     renderDueSoon()
-    expect(count(TEXT)).toBe(2)
-  })
-})
-
-describe("a bill that looks paid in the Ledger", () => {
-  const row: CoreApiObligationList["obligations"][number] = {
-    id: 7,
-    action: bill.action,
-    party: bill.party,
-    dueAt: bill.dueAt,
-    status: "open",
-    direction: null,
-    hasDraftIntent: false,
-    updatedAt: null,
-    entity: { id: "e1", name: "Personal", tag: "PERS" },
-    source: bill.source,
-    looksPaid: PAYMENT,
-  }
-
-  test("has the same line and buttons, and its status follows them", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: string | URL) => {
-        const url = String(input)
-        if (url.endsWith("/done")) return answer("done")
-        if (url.endsWith("/reopen")) return answer("open")
-        return url.includes("/entities")
-          ? json({ entities: [] })
-          : json({ obligations: [row], nextOffset: null })
-      })
-    )
-    await act(async () => {
-      root.render(<LedgerView now={NOW} />)
-      await flush()
-    })
-    const chips = () =>
-      [...container.querySelectorAll("[data-slot=badge]")].map(
-        (b) => b.textContent
-      )
-    expect(count(TEXT)).toBe(2)
-    expect(chips()).toEqual(["Open", "Open"])
-    await press("Mark as paid")
-    expect(chips()).toEqual(["Done", "Done"])
-    await press("Undo")
-    expect(chips()).toEqual(["Open", "Open"])
+    expect(count(TEXT)).toBe(1)
   })
 })
 
@@ -317,22 +272,20 @@ describe("a bill that looks paid in the morning brief", () => {
       windowEnd: "2026-11-01T07:00:00.000Z",
       skipped: 0,
     },
-    coverageLine: "Read 1 new message.",
+    coverageLine: "Looked through 1 new message.",
   }
   const links = () =>
-    [...container.querySelectorAll("a[href^='/ledger']")].map(
+    [...container.querySelectorAll("a[href^='/?open=bills']")].map(
       (a) => a.textContent
     )
 
   test("keeps its line and says so, until the owner says it is not paid", () => {
     act(() =>
       root.render(
-        <MorningBriefCard
+        <MorningBriefSection
           state={{ status: "ready", brief }}
           now={NOW}
           onRetry={() => undefined}
-          onOpenQueue={() => undefined}
-          onSignedOut={() => undefined}
         />
       )
     )
@@ -380,10 +333,10 @@ describe("lib/looks-paid", () => {
   })
 
   test.each([
-    ["not_found", "This bill is gone. Reload the page."],
+    ["not_found", "This bill is gone."],
     ["unauthenticated", "Sign in again to change this bill."],
     ["forbidden", "You do not have access to change bills."],
-    ["unreadable", "Eido could not save this. Try again."],
+    ["unreadable", "eido could not save this. Try again."],
   ] satisfies [ObligationChangeFailure, string][])(
     "a %s failure says %s",
     (reason, message) => {

@@ -76,6 +76,13 @@
       "description": "`gate` when the gate wrote the rationale itself, as it does for everything a remote assistant proposes. Absent when the model wrote it.",
       "const": "gate"
     },
+    "warnings": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": { "type": "string", "minLength": 1, "maxLength": 500 },
+      "description": "The sentences at the end of a gate-written `rationale` that warn the owner, in the order they stand there, so the card can mark them. Absent when nothing in it warns."
+    },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
     },
@@ -83,7 +90,7 @@
       "type": "string",
       "enum": ["tap", "passkey"],
       "maxLength": 10,
-      "description": "How the owner approves it now, as in the pending list. After an edit it may need the passkey where a tap was enough. The gate always sends it."
+      "description": "How the owner approves it now, as in the pending list. After an edit it may need the passkey where a tap was enough, and what the owner had approved of an altered change always takes it (ADR 0024). The gate always sends it."
     }
   },
   "required": [

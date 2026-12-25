@@ -4,9 +4,9 @@ import { vi } from "vitest"
 import type { AccessTryAnswer } from "@eido/schemas"
 import { AccessBar, type DraftWords } from "../components/access/access-bar"
 import { AccessBench, TRY_AFTER_MS } from "../components/access/access-bench"
-import { AccessView } from "../components/access/access-view"
+import AccessCard from "../components/access/access-card"
 import {
-  PasswordNoticeCard,
+  PasswordNoticeSection,
   PasswordRemindersOff,
 } from "../components/password-notice"
 import type { AccessTry } from "../lib/access/api"
@@ -44,29 +44,28 @@ const answering =
   ) =>
   () => {
     stubOwnerGate(answers)
-    return <AccessView params={params} />
+    return <AccessCard params={params} size="full" />
   }
 
 const ACCESS_ALERT = "[role=alert]"
 describeStates("Who gets what", [
   {
     state: "loading",
-    render: () => <AccessView params={{}} />,
+    render: () => <AccessCard params={{}} size="full" />,
     role: "status",
     message: "Loading who gets what…",
   },
   {
     state: "gate unreachable",
-    render: () => <AccessView params={{}} />,
+    render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "network-failure" },
-    settle: regionSays(ACCESS_ALERT, "Eido"),
+    settle: regionSays(ACCESS_ALERT, "No answer"),
     role: "alert",
-    message:
-      "Eido on your Mac did not answer. Check that Tailscale is connected.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error",
-    render: () => <AccessView params={{}} />,
+    render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "response", status: 500 },
     settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
@@ -74,7 +73,7 @@ describeStates("Who gets what", [
   },
   {
     state: "signed out",
-    render: () => <AccessView params={{}} />,
+    render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "response", status: 401 },
     settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
@@ -102,18 +101,17 @@ describeStates("Who gets what", [
     settle: regionSays("div.border-b > p", "Your"),
     role: "status",
     selector: "div.border-b > p",
-    message:
-      "Your earlier settingsThese rules match what you had set before. They open nothing new.",
+    message: "Your earlier settings",
   },
   {
     state: "rules that could not be checked",
     render: answering({
       "/access": json(200, accessView({ verified: false, chosen: false })),
     }),
-    settle: regionSays(ACCESS_ALERT, "Eido"),
+    settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
     message:
-      "Eido couldn’t check your rules, so nothing leaves your Mac and it asks before every step. Set what you want, then sign.",
+      "Your rules could not be checked. Nothing leaves your Mac and eido asks before every step. Set what you want, then sign.",
   },
 ])
 
@@ -281,8 +279,8 @@ describeStates("The bar", [
   barRow("something opens", {}, { message: "Allow with passkey" }),
   barRow(
     "something closes",
-    { strength: "tap", action: "Close now" },
-    { message: "Close now" }
+    { strength: "tap", action: "Save" },
+    { message: "Save" }
   ),
   barRow(
     "waiting for the passkey",
@@ -292,14 +290,14 @@ describeStates("The bar", [
   barRow(
     "one line for each thing it opens",
     {},
-    { selector: "ul", message: "Email for Claude: nothing → every word" }
+    { selector: "ul", message: "Email for Claude: nothing to every word" }
   ),
   barRow(
     "what is dropped and what leaves the Mac",
     { words: { ...OPENS, drops: 1, outside: "Claude" } },
     {
       selector: "ul + p",
-      message: "1 change waiting in the Queue will be dropped.",
+      message: "1 change waiting for you will be dropped.",
     }
   ),
   barRow(
@@ -313,10 +311,10 @@ describeStates("The bar", [
   ),
   barRow(
     "what it switches on again",
-    { switches: { state: "known", tools: ["asking Eido questions"] } },
+    { switches: { state: "known", tools: ["asking eido questions"] } },
     {
       selector: "ul + p",
-      message: "Switches on what you had off: asking Eido questions.",
+      message: "Switches on what you had off: asking eido questions.",
     }
   ),
   barRow(
@@ -329,7 +327,7 @@ describeStates("The bar", [
     { switches: { state: "failed", retry: () => undefined }, held: true },
     {
       selector: "ul + div",
-      message: "Couldn’t check what this switches on.Try again",
+      message: "Couldn’t check what this switches on.Retry",
     }
   ),
   barRow(
@@ -354,7 +352,7 @@ describeStates("The bar", [
 ])
 
 const card = (over: Parameters<typeof passwordNotice>[0], failed = false) => (
-  <PasswordNoticeCard
+  <PasswordNoticeSection
     notice={passwordNotice(over)}
     failed={failed}
     busy={false}
@@ -366,14 +364,14 @@ describeStates("The password reminder", [
     state: "one item",
     render: () => card({}),
     role: "status",
-    selector: "h2",
+    selector: "h3",
     message: "A password is written down in one item",
   },
   {
     state: "more items than are listed",
     render: () => card({ count: 7 }),
     role: "status",
-    selector: "ul + p",
+    selector: "ul li:last-child",
     message: "and 6 more",
   },
   {

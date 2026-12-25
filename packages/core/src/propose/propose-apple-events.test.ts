@@ -87,7 +87,7 @@ describe("proposing an update to an Apple event", () => {
       args: { id: "apple-dentist", calendarId: "cal-1" },
     })
     expect(prompt(h)).toContain(
-      "- uid=apple-dentist | Dentist checkup | 2030-05-01T09:00:00.000Z to 2030-05-01T10:00:00.000Z | source=apple-eventkit | calendarId=cal-1"
+      "- uid=apple-dentist | Dentist checkup | 2030-05-01T09:00:00+00:00 to 2030-05-01T10:00:00+00:00 | Wed, May 1, 2030, 9:00 AM to 10:00 AM | source=apple-eventkit | calendarId=cal-1"
     )
     expect(prompt(h)).not.toContain("read-only")
     expect(appleKinds(h)).toEqual(["apple.event_update"])

@@ -22,10 +22,9 @@ import {
 ).IS_REACT_ACT_ENVIRONMENT = true
 
 const replace = vi.fn()
-let pathname = "/"
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
-  usePathname: () => pathname,
+  usePathname: () => "/",
 }))
 vi.mock("next/link", () => ({
   default: ({
@@ -174,7 +173,6 @@ const alertText = () =>
 
 beforeEach(() => {
   replace.mockClear()
-  pathname = "/"
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(NOW)
   container = document.createElement("div")
@@ -193,11 +191,7 @@ afterEach(() => {
 describe("RecoveryKeyCard", () => {
   const onContinue = vi.fn()
   const card = () => (
-    <RecoveryKeyCard
-      recoveryKey={KEY}
-      overline="Set up this device"
-      onContinue={onContinue}
-    />
+    <RecoveryKeyCard recoveryKey={KEY} onContinue={onContinue} />
   )
 
   beforeEach(() => onContinue.mockClear())
@@ -221,7 +215,7 @@ describe("RecoveryKeyCard", () => {
   it("recommends a password manager, and names none", async () => {
     await render(card())
     expect(container.querySelector('[role="note"]')?.textContent).toBe(
-      "Shown once. Eido keeps no copy it can show again. A password manager is the best place for it, and for all your passwords. If your passkey is in the same one, keep a printed copy too: losing the manager would lose both."
+      "You see this key once. If your passkey is in the same password manager, keep a printed copy too."
     )
   })
 
@@ -383,7 +377,7 @@ describe("RecoverView", () => {
     await render(<RecoverView />)
     await type(KEY)
     await submit()
-    expect(alertText()).toBe("Cannot reach the Mac.")
+    expect(alertText()).toBe("No answer from your Mac.")
   })
 
   it("completes a matured recovery with a new passkey and shows the replacement key once", async () => {
@@ -399,9 +393,7 @@ describe("RecoverView", () => {
         }),
     })
     await render(<RecoverView />)
-    expect(status()).toBe(
-      "The wait is over. Create a new passkey on this phone."
-    )
+    expect(status()).toBe("The wait is over.")
     // The key is not kept across a reload, so it is asked for again.
     expect(button("Create new passkey")?.disabled).toBe(true)
     await type(KEY)
@@ -427,7 +419,7 @@ describe("RecoverView", () => {
         json(200, { ...SIGNED_OUT, recovery: recoveryFixtures.expired }),
     })
     await render(<RecoverView />)
-    expect(status()).toBe("This recovery ran out. Start again with your key.")
+    expect(status()).toBe("Start again with your key.")
     expect(button("Create new passkey")).toBeUndefined()
     await click("Start again")
     expect(container.querySelector("input")).not.toBeNull()
@@ -476,10 +468,27 @@ describe("RecoveryCancelView", () => {
     expect(JSON.parse(bodyText(cancelCall?.[1]))).toMatchObject({
       approval: { id: "cancel-1" },
     })
-    expect(container.textContent).toContain("Recovery cancelled")
+    expect(status()).toBe("The recovery is cancelled.")
     expect(container.querySelector('[role="group"]')?.textContent).toContain(
       "9876-5432-1ZYX-WVTS"
     )
+
+    // Closing the card or changing its size must not lose a key that is shown once.
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render(<RecoveryCancelView />)
+    expect(container.textContent).toContain("9876-5432-1ZYX-WVTS")
+    act(() =>
+      Array.from(container.querySelectorAll("label"))
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
+    )
+    await click("Done")
+    expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render(<RecoveryCancelView />)
+    expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
   })
 
   it("keeps the recovery on screen when the gate refuses the cancel", async () => {
@@ -492,14 +501,14 @@ describe("RecoveryCancelView", () => {
     })
     await render(<RecoveryCancelView />)
     await click("Cancel recovery")
-    expect(alertText()).toBe("The gate did not accept the cancel. Try again.")
+    expect(alertText()).toBe("eido did not cancel it. Try again.")
     expect(button("Cancel recovery")?.disabled).toBe(false)
   })
 
   it("says nothing is pending when there is no recovery", async () => {
     setup({ "/passkey/status": () => json(200, SIGNED_IN) })
     await render(<RecoveryCancelView />)
-    expect(status()).toBe("No recovery is pending.")
+    expect(status()).toBe("No recovery is under way")
     expect(button("Cancel recovery")).toBeUndefined()
   })
 })
@@ -509,21 +518,21 @@ describe("RecoveryBanner", () => {
     "/passkey/status": () => json(200, { ...SIGNED_IN, recovery }),
   })
 
-  it("links a pending recovery to the page that cancels it", async () => {
+  it("links a pending recovery to the card that cancels it", async () => {
     setup(withRecovery(recoveryFixtures.pending))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(alertText()).toContain("Someone started a passkey recovery.")
     expect(container.querySelector("a")?.getAttribute("href")).toBe(
-      "/settings/recovery"
+      "/?open=recovery"
     )
   })
 
   it("says nothing without a pending recovery or once it ran out", async () => {
     setup(withRecovery(undefined))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(container.textContent).toBe("")
     setup(withRecovery(recoveryFixtures.expired))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(container.textContent).toBe("")
   })
 
@@ -537,7 +546,7 @@ describe("RecoveryBanner", () => {
           await vi.advanceTimersByTimeAsync(ms)
         })
       await act(async () => {
-        root.render(<RecoveryBanner />)
+        root.render(<RecoveryBanner open={false} />)
         await vi.advanceTimersByTimeAsync(0)
       })
       await later(60_000)
@@ -559,10 +568,9 @@ describe("RecoveryBanner", () => {
     }
   })
 
-  it("stays out of the way on the recovery page itself", async () => {
-    pathname = "/settings/recovery"
+  it("stays out of the way while the Recovery card is open", async () => {
     setup(withRecovery(recoveryFixtures.pending))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open />)
     expect(container.textContent).toBe("")
   })
 })

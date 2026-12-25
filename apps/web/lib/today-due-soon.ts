@@ -1,3 +1,6 @@
+import { daysTo } from "@/lib/bill-line"
+import { notPaidKey } from "@/lib/looks-paid"
+import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiEntityList,
@@ -20,8 +23,7 @@ const DUE_SOON_URL = "/api/core/today/due-soon"
 export const ENTITIES_URL = "/api/core/entities"
 /** The most core sends at once, so what is due today is on the page however much is overdue. */
 const DUE_SOON_PAGE = 200
-export const DUE_SOON_DESKTOP_LIMIT = 5
-export const DUE_SOON_PHONE_LIMIT = 3
+export const DUE_SOON_LIMIT = 5
 export const LOCAL_STORAGE_ENTITY_KEY = "eido-today-entity"
 
 export interface DueTextResult {
@@ -44,16 +46,6 @@ const MONTH_NAMES = [
   "Dec",
 ] as const
 
-/** Whole days from the calendar date of `now` on this device to `dueAt`; negative when it has passed. */
-function daysUntil(dueAt: string, now: Date): number {
-  const [year, month, day] = dueAt.split("-").map(Number)
-  return Math.round(
-    (Date.UTC(year ?? 0, (month ?? 1) - 1, day) -
-      Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) /
-      86_400_000
-  )
-}
-
 /**
  * Calculates due date display text in long (desktop) and short (phone) forms.
  * - Overdue shows "N days overdue" in red (short: "N d overdue").
@@ -72,7 +64,7 @@ export function formatDueText(
   const dueDay = Number(dayStr)
 
   const nowYear = now.getFullYear()
-  const diffDays = daysUntil(dueAt, now)
+  const diffDays = daysTo(dueAt, now)
 
   const mon = MONTH_NAMES[dueMonth] ?? ""
   const monD = `${mon} ${dueDay}`
@@ -121,7 +113,7 @@ export interface StatusChipResult {
 /**
  * Maps obligation status to design status chip:
  * - Draft ready (orange): open obligation with pending proactive intent
- * - Tracking (blue): open obligation with direction = 'waiting'
+ * - Waiting on them (blue): open obligation with direction = 'waiting'
  * - Open (neutral): any other open obligation
  * - Done / Dismissed: neutral
  * - Any unexpected status renders with raw text
@@ -137,7 +129,7 @@ export function obligationStatusChip(options: {
       return { label: "Draft ready", variant: "draft-ready" }
     }
     if (options.direction === "waiting") {
-      return { label: "Tracking", variant: "tracking" }
+      return { label: "Waiting on them", variant: "tracking" }
     }
     return { label: "Open", variant: "open" }
   }
@@ -170,7 +162,7 @@ export function sortDueSoon(entries: readonly DueSoonEntry[]): DueSoonEntry[] {
 }
 
 /**
- * The rows the card shows: the first `limit` (desktop 5, phone 3), and always what is due on
+ * The rows the card shows: the first `limit`, and always what is due on
  * `today` or the day after, which older overdue rows would otherwise push out.
  */
 export function limitDueSoon(
@@ -180,7 +172,7 @@ export function limitDueSoon(
 ): DueSoonEntry[] {
   return entries.filter((entry, index) => {
     if (index < limit) return true
-    const days = daysUntil(entry.dueAt, today)
+    const days = daysTo(entry.dueAt, today)
     return days === 0 || days === 1
   })
 }
@@ -190,16 +182,31 @@ export function moreDueText(hidden: number, truncated: boolean): string {
   return `${hidden}${truncated ? "+" : ""} more`
 }
 
-/** The Ledger's open obligations, for the entity the card is filtered to. */
+/** The open bills and dates, for the entity the list is filtered to. */
 export function openLedgerUrl(entityId: string): string {
-  const params = new URLSearchParams()
-  if (entityId && entityId !== "all") params.set("entity", entityId)
-  params.set("status", "open")
-  return `/ledger?${params.toString()}`
+  return thingHref("bills", {
+    ...(entityId && entityId !== "all" ? { entity: entityId } : {}),
+    status: "open",
+  })
+}
+
+/**
+ * The next bill the owner has to see to: the first open one that is theirs to act on and does not
+ * look paid already, unless they said that it is not (`notPaid`).
+ */
+export function nextBill(
+  entries: readonly DueSoonEntry[],
+  notPaid: readonly string[]
+): DueSoonEntry | undefined {
+  return sortDueSoon(entries).find(
+    ({ id, direction, looksPaid }) =>
+      direction !== "waiting" &&
+      (looksPaid === undefined || notPaid.includes(notPaidKey(id, looksPaid)))
+  )
 }
 
 /** What core answers when no profile says where the owner lives. */
-const NO_TIMEZONE = "Etc/UTC"
+export const NO_TIMEZONE = "Etc/UTC"
 
 /** The owner's own calendar date, as core counts it, and the time zone it is read in. */
 export interface OwnerDay {
@@ -218,28 +225,30 @@ export function ownerDay(
   return { date: new Date(year, month - 1, day), timeZone: page.timezone }
 }
 
-/** Builds the URL to view the source document at the given span. */
+/** Opens the source document at the given span. */
 export function documentSpanUrl(documentId: string, span: SourceSpan): string {
-  return `/documents/${documentId}?start=${span.start}&end=${span.end}`
+  return thingHref("document", {
+    id: documentId,
+    start: String(span.start),
+    end: String(span.end),
+  })
 }
 
 export type DueSoonState =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "unauthenticated" }
   | {
       status: "ready"
       entries: DueSoonEntry[]
       entities: FilterEntity[]
       /** Absent when the profile has no time zone. */
-      today?: OwnerDay
+      today?: OwnerDay | undefined
       /** Core has more rows than it sent. */
       truncated?: boolean
     }
 
 export async function loadDueSoon(
-  signal: AbortSignal,
-  entityId?: string
+  signal: AbortSignal
 ): Promise<
   | { status: "ok"; data: CoreApiTodayDueSoon }
   | { status: "unauthenticated" }
@@ -248,9 +257,6 @@ export async function loadDueSoon(
   try {
     const url = new URL(DUE_SOON_URL, window.location.origin)
     url.searchParams.set("limit", String(DUE_SOON_PAGE))
-    if (entityId && entityId !== "all") {
-      url.searchParams.set("entity", entityId)
-    }
     const response = await tracedFetch(url.toString(), {
       cache: "no-store",
       signal,
@@ -286,5 +292,38 @@ export async function loadEntities(
       : { status: "error" }
   } catch {
     return { status: "error" }
+  }
+}
+
+/** What is due with the businesses to filter it by, for the owner's own day. */
+export async function loadDuePage(
+  signal: AbortSignal
+): Promise<
+  | Extract<DueSoonState, { status: "ready" }>
+  | { status: "error" }
+  | { status: "unauthenticated" }
+> {
+  const [due, listed] = await Promise.all([
+    loadDueSoon(signal),
+    loadEntities(signal),
+  ])
+  if (due.status === "unauthenticated" || listed.status === "unauthenticated")
+    return { status: "unauthenticated" }
+  if (due.status === "error") return { status: "error" }
+  const entities = new Map<string, FilterEntity>(
+    (listed.status === "ok" ? listed.entities : []).map((entity) => [
+      entity.id,
+      entity,
+    ])
+  )
+  // A bill can name a business the list of them does not have, or that could not be read.
+  for (const { entity } of due.data.entries)
+    if (!entities.has(entity.id)) entities.set(entity.id, entity)
+  return {
+    status: "ready",
+    entries: due.data.entries,
+    entities: [...entities.values()],
+    today: ownerDay(due.data),
+    truncated: due.data.nextOffset !== null,
   }
 }

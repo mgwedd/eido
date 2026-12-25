@@ -70,13 +70,6 @@ const rowStatus = () =>
 const collectPanel = () =>
   container.querySelector('[aria-label="What to do with these documents"]')
 
-const chips = () =>
-  Array.from(
-    container.querySelectorAll(
-      '[aria-label="Uploaded files"] [data-slot="badge"]'
-    )
-  ).map((node) => node.textContent)
-
 beforeEach(() => {
   container = document.createElement("div")
   document.body.appendChild(container)
@@ -111,11 +104,10 @@ describe("DocumentsUpload", () => {
       ).toBe("50")
 
       await settleAfter(() => xhr.sentAll())
-      expect(rowStatus()).toEqual(["Parsing"])
+      expect(rowStatus()).toEqual(["Reading…"])
 
       await settleAfter(() => xhr.respond(201, indexedResult))
-      expect(rowStatus()).toEqual(["Rental"])
-      expect(chips()).toEqual(["Parsed"])
+      expect(rowStatus()).toEqual(["Added to Rental"])
       expect(onUploaded).toHaveBeenCalledTimes(1)
     },
     WAITING_TEST_TIMEOUT_MS
@@ -143,7 +135,7 @@ describe("DocumentsUpload", () => {
       const options = Array.from(
         container.querySelectorAll("select option")
       ).map((option) => option.textContent)
-      expect(options).toEqual(["Default (Personal)", "Personal", "Rental"])
+      expect(options).toEqual(["For Personal", "Personal", "Rental"])
     },
     WAITING_TEST_TIMEOUT_MS
   )
@@ -178,10 +170,10 @@ describe("DocumentsUpload", () => {
       stubCore({ defaultEntityId: PERSONAL_ID })
       await mount()
       const prompt = () => sectionOf(container).querySelector("p")?.textContent
-      expect(prompt()).toBe("Drop files here")
+      expect(prompt()).toBe("or drop them here")
 
       await drag(container, "dragenter", { types: ["text/plain"] })
-      expect(prompt()).toBe("Drop files here")
+      expect(prompt()).toBe("or drop them here")
 
       await drag(container, "dragenter")
       await drag(container, "dragenter")
@@ -189,7 +181,7 @@ describe("DocumentsUpload", () => {
       await drag(container, "dragleave")
       expect(prompt()).toBe("Drop to upload")
       await drag(container, "dragleave")
-      expect(prompt()).toBe("Drop files here")
+      expect(prompt()).toBe("or drop them here")
 
       const over = await drag(container, "dragover")
       expect(over.defaultPrevented).toBe(true)
@@ -209,7 +201,7 @@ describe("DocumentsUpload", () => {
       await drag(container, "dragenter")
       await drop(container, [])
       expect(sectionOf(container).querySelector("p")?.textContent).toBe(
-        "Drop files here"
+        "or drop them here"
       )
       expect(FakeXhr.instances).toHaveLength(0)
     },
@@ -248,7 +240,7 @@ describe("DocumentsUpload", () => {
   )
 
   test(
-    "each failure shows its own message and chip, and only a new document reloads the list",
+    "each failure shows its own message, and only a new document reloads the list",
     async () => {
       stubCore({ defaultEntityId: PERSONAL_ID })
       await mount()
@@ -267,20 +259,12 @@ describe("DocumentsUpload", () => {
         f?.fail()
       })
       expect(rowStatus()).toEqual([
-        "Already uploaded. It can still go in a collection.",
+        "Already in Documents",
         "Couldn't read this scan. Text recognition isn't available.",
-        "This file type isn't supported.",
+        "eido can't read this type of file.",
         "Larger than 25 MB.",
         "Couldn't upload this file.",
         "Couldn't upload this file.",
-      ])
-      expect(chips()).toEqual([
-        "Duplicate",
-        "Failed",
-        "Unsupported",
-        "Too large",
-        "Failed",
-        "Failed",
       ])
       expect(onUploaded).not.toHaveBeenCalled()
     },
@@ -308,7 +292,7 @@ describe("DocumentsUpload", () => {
       await mount()
       await drop(container, [lease(), photo()])
       await settleAfter(() => FakeXhr.instances[0]?.respond(201, indexedResult))
-      expect(rowStatus()).toEqual(["Rental", "Uploading · 0%"])
+      expect(rowStatus()).toEqual(["Added to Rental", "Uploading · 0%"])
       await drop(container, [new File(["x"], "next.pdf")])
       expect(container.textContent).not.toContain("lease.pdf")
       expect(container.textContent).toContain("scan.png")
@@ -383,7 +367,7 @@ describe("DocumentsUpload", () => {
         Array.from(container.querySelectorAll("button")).find(
           (candidate) => candidate.querySelector("b")?.textContent === title
         )
-      await settleAfter(() => card("Start an Ask thread")?.click())
+      await settleAfter(() => card("Ask about them")?.click())
       const input = container.querySelector<HTMLInputElement>(
         'input[aria-label="Collection name"]'
       )
@@ -395,7 +379,7 @@ describe("DocumentsUpload", () => {
         input?.dispatchEvent(new Event("input", { bubbles: true }))
         await Promise.resolve()
       })
-      await settleAfter(() => button(container, "Start thread").click())
+      await settleAfter(() => button(container, "Start the chat").click())
       await waitUntil(
         () => onOpenThread.mock.calls.length > 0,
         "the thread did not open"
@@ -414,10 +398,9 @@ describe("DocumentsUpload", () => {
         await mount()
         await drop(container, [lease()])
         expect(FakeXhr.instances).toHaveLength(0)
-        expect(rowStatus()).toEqual(["No entity chosen"])
-        expect(chips()).toEqual(["Needs entity"])
+        expect(rowStatus()).toEqual(["Needs a business"])
         expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-          "Choose an entity Pick an entity, then upload these documents again."
+          "Choose a business, then press Upload."
         )
         expect(button(container, "Upload").disabled).toBe(true)
       },
@@ -446,12 +429,12 @@ describe("DocumentsUpload", () => {
     )
 
     test(
-      "the select offers a Choose entity prompt first",
+      "the select offers a Choose a business prompt first",
       async () => {
         stubCore({ defaultEntityId: null })
         await mount()
         expect(container.querySelector("select option")?.textContent).toBe(
-          "Choose entity"
+          "Choose a business"
         )
       },
       WAITING_TEST_TIMEOUT_MS
@@ -467,9 +450,9 @@ describe("DocumentsUpload", () => {
       await settleAfter(() =>
         FakeXhr.last().respond(422, coreError("entity_required", "pick"))
       )
-      expect(rowStatus()).toEqual(["No entity chosen"])
+      expect(rowStatus()).toEqual(["Needs a business"])
       expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-        "Choose an entity"
+        "Choose a business"
       )
     },
     WAITING_TEST_TIMEOUT_MS

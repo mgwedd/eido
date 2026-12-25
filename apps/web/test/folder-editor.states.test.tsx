@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { vi } from "vitest"
 import {
   FolderEditorBody,
   FolderEditorView,
@@ -9,10 +8,6 @@ import type { DraftFolder } from "@/lib/file-roots-draft"
 import { draftRows } from "./fixtures/file-roots"
 import { describeStates } from "./render-states"
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: () => undefined }),
-}))
-
 const body = (state: FolderEditorState) => () => (
   <FolderEditorBody
     state={state}
@@ -21,6 +16,7 @@ const body = (state: FolderEditorState) => () => (
     onRemove={() => undefined}
     onReview={() => undefined}
     onCancel={() => undefined}
+    onRetry={() => undefined}
   />
 )
 
@@ -45,20 +41,7 @@ describeStates("Allowed folders edit", [
     state: "loading",
     render: body({ status: "loading" }),
     role: "status",
-    message: "Reading the allowed folders…",
-  },
-  {
-    state: "editing",
-    render: body({
-      status: "editing",
-      checked: false,
-      folders: draftRows([
-        ["notes", "/Users/owner.example/Notes", ".eido-trash"],
-        ["studio", "/Users/owner.example/Studio", ".eido-trash"],
-      ]),
-    }),
-    role: "status",
-    message: "2 folders",
+    message: "Loading the allowed folders…",
   },
   {
     state: "empty",
@@ -70,7 +53,7 @@ describeStates("Allowed folders edit", [
     state: "too many",
     render: checked(tooMany),
     role: "alert",
-    message: "Eido allows at most 32 folders.",
+    message: "32 folders is the most.",
   },
   {
     state: "bad id",
@@ -78,7 +61,7 @@ describeStates("Allowed folders edit", [
       draftRows([["Studio", "/Users/owner.example/Studio", ".eido-trash"]])
     ),
     role: "alert",
-    message: "Ids use lowercase letters, digits and dashes.",
+    message: "Names use lowercase letters, digits and dashes.",
   },
   {
     state: "duplicate id",
@@ -89,7 +72,7 @@ describeStates("Allowed folders edit", [
       ])
     ),
     role: "alert",
-    message: "Each folder needs its own id.",
+    message: "Each folder needs its own name.",
   },
   {
     state: "no path",
@@ -111,13 +94,13 @@ describeStates("Allowed folders edit", [
     render: () => <FolderEditorView />,
     fetch: { kind: "response", status: 500 },
     role: "alert",
-    message: "Could not read the allowed folders from the gate.",
+    message: "The allowed folders could not be read.",
   },
   {
     state: "gate unreachable",
     render: () => <FolderEditorView />,
     fetch: { kind: "network-failure" },
     role: "alert",
-    message: "Can't reach the gate on the host. Nothing was changed.",
+    message: "No answer from your Mac. Nothing changed.",
   },
 ])

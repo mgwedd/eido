@@ -81,7 +81,7 @@ async function choose(container: HTMLElement, files: File[]) {
 
 async function pickEntity(container: HTMLElement, id: string) {
   const select = container.querySelector<HTMLSelectElement>(
-    'select[aria-label="Entity"]'
+    'select[aria-label="Business"]'
   )
   if (select === null) throw new Error("no entity select")
   await act(async () => {

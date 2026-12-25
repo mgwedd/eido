@@ -13,7 +13,7 @@ function stored(intentId: string, kind: string): Stored {
     kind,
     tier: "approval",
     state: "pending",
-    activityHref: `/activity/${intentId}`,
+    activityHref: `/?open=done&intent=${intentId}`,
   }
 }
 
@@ -53,6 +53,39 @@ describe("proposeAnswer", () => {
         "Proposed 3 changes for your approval: things.create_todo, calendar.event_create.",
     })
   })
+
+  test("what was proposed is said with the app that could not be reached", () => {
+    expect(
+      proposeAnswer(
+        body("proposed", {
+          intents: [stored("i1", "things.create_todo")],
+          reason: "calendar_unread",
+        })
+      ).answer
+    ).toBe(
+      "Proposed 1 change for your approval: things.create_todo. eido couldn't reach Calendar, so that part was not proposed."
+    )
+  })
+
+  test.each([
+    "rejected",
+    "needs_connector",
+    "needs_choice",
+    "refused",
+  ] as const)(
+    "what was proposed before the rest came to nothing is said: %s",
+    (status) => {
+      expect(
+        proposeAnswer(
+          body(status, { intents: [stored("i1", "things.create_todo")] })
+        )
+      ).toEqual({
+        status: "answered",
+        answer:
+          "Proposed 1 change for your approval: things.create_todo. The rest was not proposed.",
+      })
+    }
+  )
 
   test.each([
     ["empty", "Nothing to propose from that."],
@@ -126,6 +159,25 @@ describe("proposeTurn", () => {
       droppedTags: [],
       possiblyTruncated: false,
       route: "propose",
+      proposalResult: {
+        status: "proposed",
+        intents: [stored("i1", "things.cancel_todo")],
+      },
+    })
+  })
+
+  test("a choice core needs comes with its options", async () => {
+    const connectors = [
+      { connector: "gmail", label: "casey@example.invalid" },
+      { connector: "proton-mail", label: "casey@proton.example.invalid" },
+    ]
+    const result = await proposeTurn("Email Sam", () =>
+      Promise.resolve(body("needs_connector", { connectors }))
+    )
+    expect(result.proposalResult).toEqual({
+      status: "needs_connector",
+      intents: [],
+      connectors,
     })
   })
 
@@ -135,5 +187,6 @@ describe("proposeTurn", () => {
     )
     expect(result.status).toBe("refused")
     expect(result.reason).toBe("the hourly proposal limit is reached")
+    expect(result).not.toHaveProperty("proposalResult")
   })
 })

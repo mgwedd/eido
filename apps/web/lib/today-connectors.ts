@@ -8,27 +8,25 @@ import {
   displayName,
   healthLabel,
   isSetUp,
-  sessionUnavailable,
   type CatalogRow,
   type Connector,
 } from "@/lib/connectors"
+import { thingHref } from "@/lib/things"
 
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 
-export type ConnectorDot =
-  "healthy" | "degraded" | "open" | "disabled" | "unavailable" | "not-connected"
-
 export type ConnectorRow = {
   name: string
-  dot: ConnectorDot
+  /** Solid while it works, stopped while it does not, hollow while it is off or not connected. */
+  mark: "so" | "stopped" | "past"
   /** The status in words, so health is never conveyed by colour alone. */
   status: string
   /** The secondary text: the last sync, or why it is not working and what fixes it. */
   detail: string
-  /** The way to fix the connector, or to set one up that is not connected. */
-  link: { href: string; label: string } | null
+  /** What the owner can do about it in Connections; null when nothing there helps. */
+  action: string | null
 }
 
 export type CatalogConnectorRow = ConnectorRow & { id: string }
@@ -54,28 +52,19 @@ export function connectorRow(connector: Connector, now: Date): ConnectorRow {
   if (problem !== null)
     return {
       name,
-      dot: !connector.enabled
-        ? "disabled"
-        : sessionUnavailable(connector)
-          ? "unavailable"
-          : connector.health === "open"
-            ? "open"
-            : "degraded",
+      mark: connector.enabled || problem.needsOwner ? "stopped" : "past",
       status: healthLabel(connector),
       detail: `${problem.why} ${problem.step}`,
-      link:
-        problem.href === undefined || problem.linkLabel === undefined
-          ? null
-          : { href: problem.href, label: problem.linkLabel },
+      action: problem.linkLabel ?? null,
     }
   return {
     name,
-    dot: "healthy",
+    mark: "so",
     status: "Healthy",
     detail: connector.lastSuccessAt
       ? formatSynced(connector.lastSuccessAt, now)
       : "Not synced yet",
-    link: null,
+    action: null,
   }
 }
 
@@ -99,13 +88,10 @@ export function catalogConnectorRows(
       : {
           id: row.id,
           name: row.name,
-          dot: "not-connected",
+          mark: "past",
           status: "Not connected",
           detail: "",
-          link:
-            row.setup === null
-              ? null
-              : { href: row.setup.href, label: "Connect" },
+          action: row.setup === null ? null : "Connect",
         }
   )
 }
@@ -119,4 +105,43 @@ export function connectorSummary(
   if (connected.length === 0) return "Nothing is connected yet."
   const working = connected.filter((c) => connectorProblem(c, now) === null)
   return `${working.length} of ${connected.length} working`
+}
+
+export type StoppedConnections = {
+  /** "Gmail", or "Things and Messages" when one thing stopped both. */
+  names: string
+  why: string
+  /** Opens it, or the list of connections when there are several. */
+  href: string
+}
+
+/**
+ * The connections that stay stopped until the owner does something. Those stopped by the same
+ * thing, like everything behind a signed-out Mac, are one.
+ */
+export function stoppedConnections(
+  connectors: readonly Connector[],
+  now: Date
+): StoppedConnections[] {
+  const byReason = new Map<string, Connector[]>()
+  for (const connector of connectors) {
+    const problem = connectorProblem(connector, now)
+    if (problem?.needsOwner !== true) continue
+    byReason.set(problem.why, [...(byReason.get(problem.why) ?? []), connector])
+  }
+  return [...byReason].map(([why, stopped]) => {
+    const [first] = stopped
+    return {
+      names: new Intl.ListFormat("en-US").format(
+        stopped.map(({ name }) => displayName(name))
+      ),
+      why,
+      href: thingHref(
+        "connections",
+        first !== undefined && stopped.length === 1
+          ? { connector: first.name }
+          : {}
+      ),
+    }
+  })
 }

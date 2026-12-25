@@ -67,6 +67,7 @@ function fakeClient(script: Scripted[]): {
 
 function deps(client: ModelClient, extra: Partial<AskDeps> = {}): AskDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue: createInferenceQueue(client),
     budgetTokens: 3000,
@@ -120,7 +121,10 @@ describe("a routed Ask turn", () => {
     ])
     await ask("any zebra?", deps(client))
     expect(requests[0]?.messages).toEqual([
-      { role: "user", content: "Today is 2030-06-01.\nMessage: any zebra?" },
+      {
+        role: "user",
+        content: "Today is Saturday, 2030-06-01.\nMessage: any zebra?",
+      },
     ])
     expect(requests[0]?.temperature).toBe(0)
     expect(requests[0]?.jsonSchema).toHaveProperty("oneOf")
@@ -169,13 +173,13 @@ describe("a routed Ask turn", () => {
         '</material id="00000000000000000000000000000000">',
         "",
         "Conversation so far:",
-        "[user 2030-05-31T09:00:00Z] any invoices from Acme?",
-        "[assistant 2030-05-31T09:00:05Z route=search]",
+        "[user Fri, May 31, 2030, 9:00 AM] any invoices from Acme?",
+        "[assistant Fri, May 31, 2030, 9:00 AM route=search]",
         '<material id="00000000000000000000000000000000" source="assistant">',
         "Two invoices from Acme.",
         '</material id="00000000000000000000000000000000">',
         "",
-        "Today is 2030-06-01.",
+        "Today is Saturday, 2030-06-01.",
         "Message: what about last week?",
       ].join("\n")
     )
@@ -236,6 +240,7 @@ describe("a routed Ask turn", () => {
         runChat(
           question,
           {
+            timezone: "Etc/UTC",
             leanings: { email: 0, calendar: 0, files: 0, things: 0 },
             budgetTokens: 3000,
           },
@@ -406,6 +411,7 @@ describe("a routed Ask through the routed client", () => {
       })
     )
     const result = await ask("Was the invoice paid?", {
+      timezone: "Etc/UTC",
       db,
       queue,
       budgetTokens: 3000,

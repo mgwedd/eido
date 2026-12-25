@@ -10,6 +10,7 @@ import {
 } from "../connectors/apple-calendar/sync"
 import { loadAppleTargets } from "../connectors/apple/targets"
 import type {
+  AppleApp,
   AppleTargets,
   AppleTargetsRequest,
 } from "../connectors/apple/targets"
@@ -27,6 +28,7 @@ import {
   APPLE_EVENT_UPDATE_KIND,
   APPLE_REMINDER_COMPLETE_KIND,
   APPLE_REMINDER_CREATE_KIND,
+  asksForEvent,
   ID_DEPENDENT_THINGS_KINDS,
   namesEventCreation,
   namesReminderCompletion,
@@ -46,6 +48,7 @@ import { draftBounds } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
 import type { EmailConnectorChoice } from "./email-connectors"
 import { emptyContextPack } from "./empty-pack"
+import { onOwnersTime } from "./owners-times"
 import { pinThingsList, thingsListFor } from "./things-list"
 import type { ThingsListReader } from "./things-list"
 import { recordProposalFailure } from "./failure-log"
@@ -161,7 +164,11 @@ export interface ProposeDeps {
    * Inbox, and any project or area the reply named is dropped.
    */
   things?: ThingsListReader
+  /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
+  onProposed?: (intent: ProposedIntent) => void
   now?: () => Date
+  /** The owner's IANA time zone, read for this request: the clock its dates and times are on. */
+  timezone: string
 }
 
 export interface ProposedIntent {
@@ -189,7 +196,10 @@ export interface ProposalResult {
   retried: boolean
   /** Intents dropped because the reply held more than `maxIntentsPerRequest`. */
   limited: number
-  /** Code-built: why the request was refused, rejected or rate limited. */
+  /**
+   * Code-built: why the request was refused, rejected or rate limited. With `proposed`, the app that
+   * could not be read, so the part of the request that needs it is missing.
+   */
   reason?: string
   /** With `needs_connector`: the mail connectors to pick from. Nothing was proposed. */
   connectors?: EmailConnectorChoice[]
@@ -203,6 +213,14 @@ export interface ProposalResult {
 function intentTitle(intent: Intent): string | undefined {
   return "title" in intent.args ? intent.args.title || undefined : undefined
 }
+
+/** The reason of a request that lacks an action, or a part of one, because an app could not be read. */
+const unreadReason = (
+  apps: readonly AppleApp[]
+): Pick<ProposalResult, "reason"> =>
+  apps.length === 0
+    ? {}
+    : { reason: `${[...apps].sort().join("_and_")}_unread` }
 
 /** Every intent kind as a write verb, so `selectTools` picks the kinds a request may propose. */
 const INTENT_TOOLS: ToolDef[] = INTENT_KINDS.map((name) => ({
@@ -440,7 +458,8 @@ function validConfig(config: ProposeConfig): void {
  * build a context pack from the seed, generate under the intent-result schema, check the reply and
  * submit each intent to the gate with `origin: "reactive"`. A failed reply (schema, kind,
  * reference or gate refusal) is retried once with a note naming the failures; a second failure
- * rejects the request and writes a `proposal_failures` row.
+ * rejects the request and writes a `proposal_failures` row. So is a reply with a time that is not on
+ * the owner's clock (`onOwnersTime`), but a second one stands.
  */
 export async function proposeIntents(
   request: ProposalRequest,
@@ -451,6 +470,8 @@ export async function proposeIntents(
   if (!deps.limiter.tryAcquire())
     return { ...base, status: "rate_limited", reason: "max_proposals_per_hour" }
 
+  const now = deps.now?.() ?? new Date()
+  const { timezone } = deps
   const picked =
     request.kinds === undefined
       ? selectTools({ text: request.text, task: "propose" }, INTENT_TOOLS).map(
@@ -469,7 +490,7 @@ export async function proposeIntents(
   const matching = picked.some(
     (k) => k.startsWith("calendar.") || k === APPLE_EVENT_UPDATE_KIND
   )
-    ? listMatchingEvents(deps.db, request.text, deps.now?.() ?? new Date())
+    ? listMatchingEvents(deps.db, request.text, now, timezone)
     : { events: [], matched: 0, ambiguous: false }
   const events = matching.ambiguous ? { events: [], matched: 0 } : matching
   // When the request names an indexed event, the uid-dependent calendar kinds are offered only if
@@ -495,9 +516,9 @@ export async function proposeIntents(
       ? await listMatchingReminders({
           client: deps.apple.client,
           text: request.text,
-          now: deps.now?.() ?? new Date(),
+          now,
         })
-      : { reminders: [], matched: 0, ambiguous: false }
+      : { reminders: [], matched: 0, ambiguous: false, unread: false }
   const reminders = listedReminders.ambiguous
     ? { reminders: [], matched: 0 }
     : listedReminders
@@ -518,11 +539,28 @@ export async function proposeIntents(
     )
   const appleTargets =
     deps.apple === undefined || !(wantsEvent || wantsList)
-      ? { calendars: [], reminderLists: [] }
+      ? { calendars: [], reminderLists: [], unread: [] }
       : await loadAppleTargets({
           ...deps.apple,
           want: { calendars: wantsEvent, reminderLists: wantsList },
         })
+  // Two reminders that match equally well are why none was offered, whatever else was not read.
+  const missesReminder = listedReminders.unread && !listedReminders.ambiguous
+  const unread = [
+    ...new Set<AppleApp>([
+      ...appleTargets.unread,
+      ...(missesReminder ? (["reminders"] as const) : []),
+    ]),
+  ]
+  // A request that came to something names only an app whose part it asks for in so many words and
+  // that nothing offered could carry out: "add lunch to my calendar and remind me to call Cleo".
+  const unreadPart = unread.filter((app) =>
+    app === "calendar"
+      ? asksForEvent(request.text)
+      : (missesReminder && !reminderComplete) ||
+        (appleTargets.unread.includes(app) &&
+          namesReminderCreation(request.text))
+  )
   const kinds = picked.filter(
     (k) =>
       !(todos.todos.length === 0 && ID_DEPENDENT_THINGS_KINDS.has(k)) &&
@@ -552,7 +590,7 @@ export async function proposeIntents(
             task: "propose",
             budgetTokens: deps.config.budgetTokens,
           },
-          { charsPerToken: deps.config.charsPerToken }
+          { charsPerToken: deps.config.charsPerToken, timezone }
         )
   if ("refused" in assembled)
     return { ...base, status: "refused", reason: assembled.reason }
@@ -560,12 +598,14 @@ export async function proposeIntents(
   const referable = referableMessages(deps.db, pack)
   const input = {
     request: request.text,
+    now,
+    timezone,
     pack,
     referable,
     kinds,
     todos: renderTodosBlock(todos),
-    events: renderEventsBlock(events, { appleUpdate }),
-    reminders: renderRemindersBlock(reminders),
+    events: renderEventsBlock(events, { appleUpdate, timezone }),
+    reminders: renderRemindersBlock(reminders, timezone),
     appleTargets: renderAppleTargetsBlock({
       calendars: kinds.includes(APPLE_EVENT_CREATE_KIND)
         ? appleTargets.calendars
@@ -632,9 +672,21 @@ export async function proposeIntents(
     }
 
     const checked = checkReply(text, context, deps.config.maxIntentsPerRequest)
-    failures = checked.ok ? [] : checked.failures
-    if (checked.ok) {
-      const chosen = checked.intents.slice(0, deps.config.maxIntentsPerRequest)
+    const placed = checked.ok
+      ? checked.intents
+          .slice(0, deps.config.maxIntentsPerRequest)
+          .map((intent, index) =>
+            onOwnersTime(intent, `$.intents[${String(index)}]`, timezone)
+          )
+      : []
+    failures = checked.ok
+      ? placed.flatMap((times) => times.failures)
+      : checked.failures
+    // A time on another clock is asked about once. Written so again, it is a moment all the same, and
+    // the approval card shows the owner when that is.
+    if (checked.ok && (retried || failures.length === 0)) {
+      failures = []
+      const chosen = placed.map((times) => times.intent)
       const mailConnector = await emailConnectorFor(
         request,
         mailChoices,
@@ -707,7 +759,7 @@ export async function proposeIntents(
             ...injection,
           })
           const title = intentTitle(intent)
-          stored.set(key, {
+          const held: ProposedIntent = {
             intentId: proposed.id,
             kind: intent.kind,
             ...(title === undefined ? {} : { title }),
@@ -716,7 +768,9 @@ export async function proposeIntents(
             ...(proposed.reason === undefined
               ? {}
               : { reason: proposed.reason }),
-          })
+          }
+          stored.set(key, held)
+          deps.onProposed?.(held)
         } catch (error) {
           if (!(error instanceof GateRequestError)) throw error
           failures.push(...gateFailures(error, index))
@@ -724,11 +778,19 @@ export async function proposeIntents(
       }
       if (failures.length === 0) {
         const intents = [...stored.values()]
+        if (intents.length === 0 && unread.length > 0)
+          return {
+            ...base,
+            retried,
+            status: "refused",
+            ...unreadReason(unread),
+          }
         return {
           intents,
           retried,
           limited,
           status: intents.length === 0 ? "empty" : "proposed",
+          ...unreadReason(unreadPart),
           ...(checked.note === undefined ? {} : { modelNote: checked.note }),
         }
       }
@@ -742,6 +804,13 @@ export async function proposeIntents(
     contextPackId: pack.id,
     failureCodes: [...codes],
   })
+  if (stored.size === 0 && unread.length > 0)
+    return {
+      ...base,
+      retried: true,
+      status: "refused",
+      ...unreadReason(unread),
+    }
   return {
     intents: [...stored.values()],
     retried: true,

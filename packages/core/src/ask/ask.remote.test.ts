@@ -44,6 +44,7 @@ function remoteDeps(
   extra: Partial<AskDeps> = {}
 ): AskDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue,
     budgetTokens: 3000,
@@ -70,7 +71,7 @@ describe("a remote assistant's question", () => {
     expect(plan?.kind).toBe("ask.plan")
     expect(plan?.system.endsWith(`\n${MATERIAL_RULES}`)).toBe(true)
     expect(plainContent(parts(plan), "B")).toBe(
-      'Today is 2030-06-01.\nQuestion:\n<material id="B" source="remote_question">\nWas the invoice paid?\n</material id="B">'
+      'Today is Saturday, 2030-06-01.\nQuestion:\n<material id="B" source="remote_question">\nWas the invoice paid?\n</material id="B">'
     )
   })
 

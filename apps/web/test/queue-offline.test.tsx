@@ -115,17 +115,14 @@ afterEach(() => {
 })
 
 describe("Queue offline", () => {
-  test("disables Approve, Edit and Reject and says why", async () => {
+  test("disables Send, Edit and Turn down and says why", async () => {
     reachability.value = "unreachable"
     await render()
-    expect(button("Approve")?.disabled).toBe(true)
+    expect(button("Send")?.disabled).toBe(true)
     expect(button("Edit")?.disabled).toBe(true)
-    expect(button("Reject")?.disabled).toBe(true)
-    expect(document.body.textContent).toContain(
-      "Offline. Approvals need a connection."
-    )
+    expect(button("Turn down")?.disabled).toBe(true)
     expect(document.body.textContent).toMatch(
-      /Cards below were loaded at \d\d:\d\d and can’t be approved until the Mac is reachable\./
+      /Can't reach your Mac, so nothing here can be approved\. This is from \d/
     )
   })
 
@@ -140,9 +137,9 @@ describe("Queue offline", () => {
     expect(signApproval).not.toHaveBeenCalled()
   })
 
-  test("Approve is enabled when reachable", async () => {
+  test("Send is enabled when reachable", async () => {
     await render()
-    expect(button("Approve")?.disabled).toBe(false)
-    expect(document.body.textContent).not.toContain("Offline.")
+    expect(button("Send")?.disabled).toBe(false)
+    expect(document.body.textContent).not.toContain("Can't reach")
   })
 })

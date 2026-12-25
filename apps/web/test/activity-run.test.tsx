@@ -2,14 +2,16 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { DeedLines } from "../components/deed-row"
 import { ActivityView } from "../components/activity-view"
 import { UndoRun } from "../components/activity-run"
-import { DoneAutomaticallyCard } from "../components/done-automatically-card"
+import { DoneAutomaticallySection } from "../components/done-automatically-card"
 import { undoRunText } from "../lib/undo"
 import { cannotUndoText } from "../lib/activity-runs"
 import { accessRules, accessView } from "./fixtures/access"
 import { chainOk, entry, run } from "./fixtures/activity"
 import { json, stubOwnerGate } from "./owner-gate"
+import { Shell } from "./thing-harness"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -37,6 +39,11 @@ const button = (label: string) => {
   if (found === undefined) throw new Error(`no "${label}" button`)
   return found
 }
+const links = () =>
+  [...container.querySelectorAll("a")].map((a) => [
+    a.textContent,
+    a.getAttribute("href"),
+  ])
 const settle = () =>
   act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
@@ -125,9 +132,28 @@ describe("a run in Activity", () => {
     await settle()
     expect(line?.textContent).toContain("Buy stamps")
     expect(line?.textContent).toContain("Water the ferns")
+    // Each row says who made it, as the line over them does.
+    expect(line?.textContent).toContain("Claude on its own, ")
+    expect(line?.textContent).not.toContain("eido on its own")
     expect(
       line?.querySelector('button[aria-label="Undo: Buy stamps"]')
     ).not.toBeNull()
+  })
+
+  test("its name leads to all of it where the list is short", () => {
+    act(() =>
+      root.render(
+        <DeedLines
+          lines={[{ entry: entry(8), run: { of: run(), entries: [] } }]}
+          todos={new Map()}
+          onUndoSettled={() => undefined}
+        />
+      )
+    )
+    const name = [...container.querySelectorAll("a")].find(
+      (link) => link.textContent === "Claude made 3 changes"
+    )
+    expect(name?.getAttribute("href")).toBe("/?open=done&run=c1")
   })
 
   test("opens to every one of its changes, page by page", async () => {
@@ -183,9 +209,13 @@ describe("a run in Activity", () => {
     act(() => button("Claude made 3 changes").click())
     expect(line()).toContain("Loading…")
     await settle()
-    expect(line()).toContain("Could not load these changes.")
+    expect(line()).toContain("Couldn't load these changes.")
     fails = false
-    act(() => button("Retry").click())
+    // The card's other reads failed too, and have a Retry of their own.
+    const retry = [...container.querySelectorAll("[data-run=c1] button")].find(
+      ({ textContent }) => textContent === "Retry"
+    )
+    act(() => (retry as HTMLButtonElement | undefined)?.click())
     await settle()
     expect(line()).toContain("Buy stamps")
     expect(line()).toContain("Mend the shed roof")
@@ -220,13 +250,20 @@ describe("a run in Activity", () => {
         })
       },
     })
-    act(() => root.render(<ActivityView runId="c1" />))
+    act(() =>
+      root.render(
+        <Shell>
+          <ActivityView runId="c1" size="card" />
+        </Shell>
+      )
+    )
     expect(text()).toContain("Loading the changes…")
     await settle()
-    expect(container.querySelector("h1")?.textContent).toBe(
+    expect(container.querySelector("h2")?.textContent).toBe(
       "Claude made 3 changes"
     )
     expect(text()).toContain("Buy stamps")
+    expect(text()).toContain("Claude on its own, ")
     expect(text()).toContain("Stop")
     act(() => button("Undo 2 changes by Claude").click())
     await settle()
@@ -240,9 +277,30 @@ describe("a run in Activity", () => {
   })
 
   test.each([
+    ["card", 5, [["2 more", "/?open=done&run=c1&full=1"]]],
+    ["full", 7, []],
+  ] as const)(
+    "a run by itself at %s size shows %i of its 7 changes",
+    async (size, count, more) => {
+      stubOwnerGate({
+        "/audit?run=c1&limit=50": json(200, {
+          entries: Array.from({ length: 7 }, (_, n) =>
+            entry(20 - n, { target: `c${String(n)}` })
+          ),
+          runs: [run()],
+        }),
+      })
+      act(() => root.render(<ActivityView runId="c1" size={size} />))
+      await settle()
+      expect(container.querySelectorAll("li[data-kind]")).toHaveLength(count)
+      expect(links().filter(([, href]) => href?.includes("run="))).toEqual(more)
+    }
+  )
+
+  test.each([
     ["nothing was changed", { entries: [] }, "Nothing was changed here."],
-    ["it cannot be read", undefined, "Could not load these changes."],
-  ])("the page of a run says when %s", async (_, page, said) => {
+    ["it cannot be read", undefined, "Couldn't load these changes."],
+  ])("a run by itself says when %s", async (_, page, said) => {
     stubOwnerGate({
       "/audit?run=c9&limit=50":
         page === undefined ? json(503, {}) : json(200, page),
@@ -250,14 +308,14 @@ describe("a run in Activity", () => {
     act(() => root.render(<ActivityView runId="c9" />))
     await settle()
     expect(text()).toContain(said)
-    expect(container.querySelector("a")?.getAttribute("href")).toBe("/activity")
+    expect(links()).toEqual([["What eido did", "/?open=done"]])
   })
 
   test("is one of the three on Today's Done automatically card", () => {
     const auto = { displayActor: "auto", undo: "available" } as const
     act(() =>
       root.render(
-        <DoneAutomaticallyCard
+        <DoneAutomaticallySection
           state={{
             status: "ready",
             entries: [
@@ -269,7 +327,6 @@ describe("a run in Activity", () => {
           }}
           onRetry={() => undefined}
           onUndoSettled={() => undefined}
-          onSignedOut={() => undefined}
         />
       )
     )
@@ -350,7 +407,7 @@ describe("Stop beside Undo", () => {
       "Claude can’t change to-dos now."
     )
     expect(container.querySelector("a")?.getAttribute("href")).toBe(
-      "/settings/access?thing=area%3Atodos&party=claude"
+      "/?open=access&thing=area%3Atodos&party=claude"
     )
     expect(text()).not.toContain("Stop")
   })
@@ -532,6 +589,8 @@ describe("undoing a run", () => {
     expect(text()).toBe("All undone")
     show(run({ undoIds: ["a", "b", "c"], cannotUndo: [] }))
     expect(text()).toBe("Undo all 3")
+    show(run({ changes: 1, undoIds: ["c1"], cannotUndo: [], undone: 0 }))
+    expect(text()).toBe("Undo")
   })
 })
 

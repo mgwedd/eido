@@ -10,7 +10,7 @@ eido can read and search folders you share with it from Proton Drive. It sees on
 
 ## 2. In eido
 
-Open Settings, Proton Drive.
+Open Proton Drive from Connections.
 
 1. Give the folder a name, paste the whole link, and add its password if it has one.
 2. Sign with your passkey. The part of the link after the `#` and the password go to the gate's vault.

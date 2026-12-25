@@ -189,6 +189,19 @@ async function reviewAll(count: number) {
   await until(`Approve ${String(count)}`)
 }
 
+test("a second press on Review approves nothing before it can be read", async () => {
+  const on = gate(GARDEN)
+  act(() => root.render(<QueueView />))
+  await until("Approve several")
+  await step(() => press(container, "Approve several"))
+  await step(() => press(container, "Select all"))
+  await step(() => press(container, "Review 3"))
+  await waitUntil(() => text().includes("Approve 3"), "never reviewed")
+  expect(ready(container, "Approve 3")).toBe(false)
+  await until("Approve 3")
+  expect(on.tapped()).toEqual([])
+})
+
 describe("one change in a batch changed meanwhile", () => {
   test("is named, and the others go without it in one press", async () => {
     const on = gate(GARDEN)
@@ -199,12 +212,12 @@ describe("one change in a batch changed meanwhile", () => {
     expect(alert()).toBe("Garden plan changed, so nothing was approved yet.")
     expect(document.activeElement?.textContent).toContain("Garden plan changed")
     await step(() => press(container, "Approve the other 2"))
-    await until("Back to Queue")
+    await until("Back to the list")
     expect(on.tapped()).toEqual([
       ["a", "b", "c"],
       ["a", "c"],
     ])
-    expect(text()).toContain("Approved 2. Still in the Queue: Garden plan.")
+    expect(text()).toContain("Approved 2. Still waiting: Garden plan.")
   })
 
   test("can be looked at as it is now, with the others still chosen", async () => {
@@ -221,8 +234,20 @@ describe("one change in a batch changed meanwhile", () => {
       "Garden plan for spring"
     )
     await step(() => press(container, "Approve 3"))
-    await until("Back to Queue")
+    await until("Back to the list")
     expect(on.tapped().at(-1)).toEqual(["a", "b2", "c"])
+  })
+
+  test("does not take the focus from what the owner went on to", async () => {
+    const on = gate(GARDEN)
+    await reviewAll(3)
+    on.decide("b")
+    const box = document.body.appendChild(document.createElement("textarea"))
+    press(container, "Approve 3")
+    box.focus()
+    await until("Approve the other 2")
+    expect(document.activeElement).toBe(box)
+    box.remove()
   })
 
   test("Back keeps the choice, with the new one in place of the old", async () => {
@@ -232,7 +257,7 @@ describe("one change in a batch changed meanwhile", () => {
     await step(() => press(container, "Approve 3"))
     await until("Back")
     await step(() => press(container, "Back"))
-    expect(ready(container, "Review 3 selected")).toBe(true)
+    expect(ready(container, "Review 3")).toBe(true)
   })
 
   test("one already decided offers nothing to look at", async () => {
@@ -246,8 +271,8 @@ describe("one change in a batch changed meanwhile", () => {
     )
     expect(ready(container, "Look at it")).toBe(false)
     await step(() => press(container, "Approve the other 2"))
-    await until("Back to Queue")
-    expect(text()).not.toContain("Still in the Queue")
+    await until("Back to the list")
+    expect(text()).not.toContain("Still waiting")
   })
 
   test("the last one left goes by itself", async () => {
@@ -257,7 +282,7 @@ describe("one change in a batch changed meanwhile", () => {
     await step(() => press(container, "Approve 2"))
     await until("Approve the other one")
     await step(() => press(container, "Approve the other one"))
-    await until("Back to Queue")
+    await until("Back to the list")
     expect(on.tapped().at(-1)).toEqual(["a"])
   })
 })
@@ -267,6 +292,9 @@ describe("the results", () => {
     const on = gate(GARDEN)
     await reviewAll(3)
     await step(() => press(container, "Approve 3"))
+    await waitUntil(() => text().includes("Undo all 3"), "nothing to undo")
+    // It stands where the owner just pressed, so the rest of a double press leaves it alone.
+    expect(ready(container, "Undo all 3")).toBe(false)
     await until("Undo all 3")
     await step(() => press(container, "Undo all 3"))
     await waitUntil(() => text().includes("3 undone."), "nothing was undone")
@@ -288,7 +316,7 @@ test("a device without a passkey approves several that take a tap, and no others
     "the event was never held back"
   )
   await step(() => press(container, "Select all"))
-  expect(ready(container, "Review 3 selected")).toBe(true)
+  expect(ready(container, "Review 3")).toBe(true)
 })
 
 describe("what stopped a batch", () => {
@@ -401,7 +429,7 @@ test("the button is the one the gate asks for, not the one its kind usually take
     }),
   })
   act(() => root.render(<QueueView />))
-  await until("Approve with")
+  await until("Add to-do with")
   expect(text()).not.toContain("Takes effect at once")
 })
 
@@ -434,7 +462,7 @@ describe("several that take the passkey", () => {
       on.calls.filter(({ path }) => path.endsWith("/nonce")).length
     const before = prepares()
     await step(() => press(container, press2))
-    await until("Back to Queue")
+    await until("Back to the list")
     expect(prepares()).toBe(before + 2)
     // Nothing of these is undone with one tap.
     expect(ready(container, "Undo")).toBe(false)
@@ -462,7 +490,7 @@ describe("several that take the passkey", () => {
     await signed(on)
     expect(alert()).toContain("these may or may not be approved")
     expect(document.activeElement?.textContent).toContain("may or may not")
-    await step(() => press(container, "Back to Queue"))
+    await step(() => press(container, "Back to the list"))
     await until("Approve several")
   })
 })
@@ -479,7 +507,7 @@ test("choosing keeps what was chosen when one of them is gone before the review"
   expect(alert()).toBe(
     "Garden plan is no longer waiting, so nothing was approved yet."
   )
-  expect(ready(container, "Review 3 selected")).toBe(true)
+  expect(ready(container, "Review 3")).toBe(true)
 })
 
 test("one that is decided while it is looked at says so", async () => {

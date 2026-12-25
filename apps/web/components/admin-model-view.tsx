@@ -1,6 +1,6 @@
 "use client"
 
-import { Loader, Lock, TriangleAlert } from "lucide-react"
+import { Loader, Lock } from "lucide-react"
 import * as React from "react"
 
 import {
@@ -10,14 +10,25 @@ import {
   type StackModelList,
 } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@eido/ui/components/native-select"
 import { Progress } from "@eido/ui/components/progress"
-import { AdminModelsSkeleton } from "@/components/skeletons"
-import { AdminError, AdminUnreachable } from "@/components/admin-shell"
-import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
+import { ReadProblem } from "@/components/day-section"
+import {
+  Group,
+  LoadingRows,
+  SupervisorDown,
+  UNREACHABLE,
+} from "@/components/settings-parts"
+import type { ThingSize } from "@/components/things/context"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useAdmin } from "@/components/admin-step-up"
+import { ProblemLine } from "@/components/trace-lines"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import {
   anyRunning,
@@ -75,7 +86,16 @@ function FetchProgress({ task }: { task: ModelTask }) {
   )
 }
 
-function ProfileCard({
+type Handlers = {
+  onUse: (id: string) => void
+  onFetch: (id: string) => void
+}
+
+function Failure({ children }: { children: string }) {
+  return <ProblemLine>{children}</ProblemLine>
+}
+
+function ProfileRow({
   profile,
   active,
   task,
@@ -90,131 +110,155 @@ function ProfileCard({
   /** A switch or a fetch is running, so another one cannot start. */
   busy: boolean
   switching: boolean
-  onUse: (id: string) => void
-  onFetch: (id: string) => void
-}) {
+} & Handlers) {
   const fetching = task?.state === "running"
   const failure = fetching ? undefined : fetchFailure(profile, task)
-  const headingId = `model-${profile.id}`
+  const inUse = profile.id === active
   return (
-    <Card size="sm" role="group" aria-labelledby={headingId}>
-      <CardContent className="flex flex-col gap-2">
-        <div className="flex items-start justify-between gap-3">
-          <h2 id={headingId} className="font-mono text-sm break-all">
-            {profile.id}
-          </h2>
-          <span className="flex gap-1.5">
-            {profile.isDefault ? (
-              <Badge variant="outline">Default</Badge>
-            ) : null}
-            {profile.id === active ? (
-              <Badge variant="secondary">Active</Badge>
-            ) : null}
-          </span>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          {profile.model} · {profile.quantization} ·{" "}
-          <span className="tabular-nums">{formatSize(profile.sizeBytes)}</span>
-        </p>
-        {fetching ? (
-          <FetchProgress task={task} />
-        ) : (
-          <p className="text-xs text-muted-foreground">{diskLine(profile)}</p>
-        )}
-        {failure ? (
-          <Alert variant="destructive">
-            <TriangleAlert aria-hidden />
-            <AlertDescription>{failure}</AlertDescription>
-          </Alert>
+    <li data-model={profile.id}>
+      <ThingRow
+        mark={<Dot mark={inUse ? "so" : "past"} />}
+        title={profile.model}
+        detail={
+          fetching ? (
+            <FetchProgress task={task} />
+          ) : (
+            [
+              inUse ? "In use" : null,
+              profile.isDefault ? "Default" : null,
+              profile.quantization,
+              formatSize(profile.sizeBytes),
+              diskLine(profile),
+            ]
+              .filter((part) => part !== null)
+              .join(" · ")
+          )
+        }
+      >
+        {canUse(profile, active) ? (
+          <Button
+            variant="outline"
+            disabled={busy}
+            aria-busy={switching || undefined}
+            aria-label={`Use ${profile.model}`}
+            onClick={() => onUse(profile.id)}
+            className="min-h-11"
+          >
+            {switching ? (
+              "Switching…"
+            ) : (
+              <>
+                <Lock aria-hidden />
+                Use
+              </>
+            )}
+          </Button>
         ) : null}
-        <div className="flex flex-wrap gap-2">
-          {canUse(profile, active) ? (
-            <Button
-              variant="outline"
-              disabled={busy}
-              aria-busy={switching || undefined}
-              onClick={() => onUse(profile.id)}
-              className="min-h-11"
-            >
-              {switching ? (
-                "Switching…"
-              ) : (
-                <>
-                  <Lock aria-hidden />
-                  Use
-                </>
-              )}
-            </Button>
-          ) : null}
-          {canFetch(profile) && !fetching ? (
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => onFetch(profile.id)}
-              className="min-h-11"
-            >
-              <Lock aria-hidden />
-              {failure === undefined ? "Fetch" : "Fetch again"}
-            </Button>
-          ) : null}
-        </div>
-      </CardContent>
-    </Card>
+        {canFetch(profile) && !fetching ? (
+          <Button
+            variant="outline"
+            disabled={busy}
+            aria-label={`Fetch ${profile.model}`}
+            onClick={() => onFetch(profile.id)}
+            className="min-h-11"
+          >
+            <Lock aria-hidden />
+            {failure === undefined ? "Fetch" : "Fetch again"}
+          </Button>
+        ) : null}
+      </ThingRow>
+      {failure ? <Failure>{failure}</Failure> : null}
+    </li>
+  )
+}
+
+/** The card's one row: which model runs here, picked from the ones that are ready to run. */
+function ModelPick({
+  list,
+  tasks,
+  switching,
+  busy,
+  onUse,
+}: {
+  list: StackModelList
+  tasks: readonly ModelTask[]
+  switching: string | undefined
+  busy: boolean
+  onUse: (id: string) => void
+}) {
+  const fetching = tasks.find((task) => task.state === "running")
+  const ready = list.profiles.filter(
+    (profile) => profile.id === list.active || canUse(profile, list.active)
+  )
+  const active = list.profiles.find((profile) => profile.id === list.active)
+  return (
+    <ThingRows>
+      <li>
+        <ThingRow
+          mark={<Dot mark={active === undefined ? "stopped" : "so"} />}
+          title="On your Mac"
+          detail={
+            active === undefined
+              ? "No model is in use"
+              : formatSize(active.sizeBytes)
+          }
+        >
+          <NativeSelect
+            aria-label="The model on your Mac"
+            value={switching ?? active?.id ?? ""}
+            disabled={busy}
+            className="max-w-[55%] [&_select]:min-h-11"
+            onChange={(event) => onUse(event.target.value)}
+          >
+            {active === undefined ? (
+              <NativeSelectOption value="">Pick a model</NativeSelectOption>
+            ) : null}
+            {ready.map((profile) => (
+              <NativeSelectOption key={profile.id} value={profile.id}>
+                {profile.model}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </ThingRow>
+      </li>
+      {fetching === undefined ? null : (
+        <li className="py-2">
+          <FetchProgress task={fetching} />
+        </li>
+      )}
+    </ThingRows>
   )
 }
 
 function ModelsBody({
   state,
+  size = "full",
   onRetry,
   onUse,
   onFetch,
 }: {
   state: ModelsState
+  size?: ThingSize
   onRetry: () => void
-  onUse: (id: string) => void
-  onFetch: (id: string) => void
-}) {
+} & Handlers) {
   if (state.status === "loading")
     return (
-      <>
-        <p role="status" className="sr-only">
-          Loading models…
-        </p>
-        <AdminModelsSkeleton />
-      </>
+      <LoadingRows label="Loading models…" count={size === "card" ? 1 : 3} />
     )
   if (state.status === "unreachable")
-    return <AdminUnreachable onRetry={onRetry} />
+    return <ReadProblem text={UNREACHABLE} onRetry={onRetry} />
   if (state.status === "error")
     return (
-      <AdminError
-        message="Could not read the models from the gate."
-        onRetry={onRetry}
-      />
+      <ReadProblem text="The models could not be read." onRetry={onRetry} />
     )
-  if (state.status === "supervisor-down")
-    return (
-      <Alert role="alert">
-        <TriangleAlert aria-hidden />
-        <AlertDescription>
-          The stack supervisor is not answering. Start, Stop, Restart and the
-          checks are hidden until it answers. On the Mac, run{" "}
-          <Command>pnpm stack:status</Command>.
-        </AlertDescription>
-      </Alert>
-    )
+  if (state.status === "supervisor-down") return <SupervisorDown />
   const { list, tasks, switching, notice } = state
   if (list.profiles.length === 0)
     return (
-      <Card size="sm" role="status">
-        <CardContent className="flex flex-col gap-1">
-          <h2 className="text-base font-semibold">No model profiles</h2>
-          <p className="text-sm text-muted-foreground">
-            The model lock lists none. On the Mac, run{" "}
-            <Command>pnpm stack:setup</Command>.
-          </p>
-        </CardContent>
-      </Card>
+      <p role="status" className="text-sm text-muted-foreground">
+        No models are set up. On the Mac, run{" "}
+        <Command>pnpm stack:setup</Command>.
+      </p>
     )
   const busy = switching !== undefined || anyRunning(tasks)
   return (
@@ -222,40 +266,50 @@ function ModelsBody({
       {switching === undefined ? (
         <p role="status" className="sr-only" data-slot="count">
           {list.profiles.length === 1
-            ? "1 model profile"
-            : `${list.profiles.length} model profiles`}
+            ? "1 model"
+            : `${list.profiles.length} models`}
         </p>
       ) : (
         <Alert role={undefined}>
-          <Loader aria-hidden className="animate-spin" />
+          <Loader aria-hidden className="motion-safe:animate-spin" />
           <AlertDescription role="status">
-            Switching to {switching}. llama restarts; Ask waits until it
+            Switching to {nameOf(list, switching)}. Questions wait until it
             answers.
           </AlertDescription>
         </Alert>
       )}
-      {notice ? (
-        <Alert variant="destructive">
-          <TriangleAlert aria-hidden />
-          <AlertDescription>{notice}</AlertDescription>
-        </Alert>
-      ) : null}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] items-start gap-4">
-        {list.profiles.map((profile) => (
-          <ProfileCard
-            key={profile.id}
-            profile={profile}
-            active={list.active}
-            task={taskFor(tasks, profile.id)}
-            busy={busy}
-            switching={switching === profile.id}
-            onUse={onUse}
-            onFetch={onFetch}
-          />
-        ))}
-      </div>
+      {notice ? <Failure>{notice}</Failure> : null}
+      {size === "card" ? (
+        <ModelPick
+          list={list}
+          tasks={tasks}
+          switching={switching}
+          busy={busy}
+          onUse={onUse}
+        />
+      ) : (
+        <ThingRows>
+          {list.profiles.map((profile) => (
+            <ProfileRow
+              key={profile.id}
+              profile={profile}
+              active={list.active}
+              task={taskFor(tasks, profile.id)}
+              busy={busy}
+              switching={switching === profile.id}
+              onUse={onUse}
+              onFetch={onFetch}
+            />
+          ))}
+        </ThingRows>
+      )}
     </>
   )
+}
+
+/** A model by the name the owner knows it by. */
+function nameOf(list: StackModelList, id: string): string {
+  return list.profiles.find((profile) => profile.id === id)?.model ?? id
 }
 
 /** The words for an action the supervisor or gate refused. */
@@ -264,11 +318,11 @@ function refusalNotice(
   what: string
 ): string {
   return outcome.kind === "refused" && outcome.code === "busy"
-    ? "Another stack job is running. Try again when it finishes."
+    ? "Something else is starting or stopping. Try again when it finishes."
     : `Could not ${what}.`
 }
 
-function AdminModelView() {
+function AdminModelView({ size = "full" }: { size?: ThingSize }) {
   const admin = useAdmin()
   const [state, setState] = React.useState<ModelsState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
@@ -295,7 +349,12 @@ function AdminModelView() {
           sessionEnded.current()
           return
         }
-        setState(next)
+        // A switch that is running, or why the last one did not start, stays on screen.
+        setState((current) =>
+          current.status === "ready" && next.status === "ready"
+            ? { ...current, ...next }
+            : keepShown<ModelsState>(next)(current)
+        )
       },
       () => undefined
     )
@@ -306,10 +365,11 @@ function AdminModelView() {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
-  useRetryOnReturn(
-    state.status === "unreachable" || state.status === "error",
-    retry
-  )
+  const tellOthers = useSettingsChanged(() => setAttempt((n) => n + 1))
+  // Behind what is shown, and never over a switch that is running.
+  useRefreshOnReturn(() => setAttempt((n) => n + 1), {
+    paused: state.status === "ready" && state.switching !== undefined,
+  })
 
   const running = state.status === "ready" && anyRunning(state.tasks)
   React.useEffect(() => {
@@ -342,83 +402,84 @@ function AdminModelView() {
     }
   }, [running])
 
-  const use = React.useCallback(
-    async (id: string) => {
-      const outcome = await admin.elevated(`Use ${id}`, () => {
-        setState((s) =>
-          s.status === "ready" ? { ...s, switching: id, notice: undefined } : s
-        )
-        return callGate(
-          `/admin/models/${encodeURIComponent(id)}/use`,
-          validateStackModelList,
-          { method: "POST" }
-        )
-      })
-      if (!mounted.current || outcome.kind === "expired") return
-      setState((s) => {
-        if (s.status !== "ready") return s
-        const rest = { ...s, switching: undefined }
-        if (outcome.kind === "ok") return { ...rest, list: outcome.value }
-        if (outcome.kind === "cancelled") return rest
-        if (outcome.kind === "unreachable") return { status: "unreachable" }
-        if (
-          outcome.kind === "refused" &&
-          outcome.code === "supervisor_unavailable"
-        )
-          return { status: "supervisor-down" }
-        return {
-          ...rest,
-          notice:
-            outcome.kind === "refused" || outcome.kind === "invalid"
-              ? refusalNotice(outcome, `switch to ${id}`)
-              : `Could not switch to ${id}.`,
-        }
-      })
-    },
-    [admin]
-  )
-
-  const fetchModel = React.useCallback(
-    async (id: string) => {
-      const outcome = await admin.elevated(`Fetch ${id}`, () =>
-        callGate(
-          `/admin/models/${encodeURIComponent(id)}/fetch`,
-          validateStackJobStatus,
-          { method: "POST" }
-        )
+  async function use(list: StackModelList, id: string) {
+    const name = nameOf(list, id)
+    const outcome = await admin.elevated(`Use ${name}`, () => {
+      setState((s) =>
+        s.status === "ready" ? { ...s, switching: id, notice: undefined } : s
       )
-      if (!mounted.current || outcome.kind === "expired") return
-      setState((s) => {
-        if (s.status !== "ready") return s
-        if (outcome.kind === "ok")
-          return { ...s, tasks: outcome.value.tasks, notice: undefined }
-        if (outcome.kind === "cancelled") return s
-        if (outcome.kind === "unreachable") return { status: "unreachable" }
-        if (
-          outcome.kind === "refused" &&
-          outcome.code === "supervisor_unavailable"
-        )
-          return { status: "supervisor-down" }
-        return {
-          ...s,
-          notice:
-            outcome.kind === "refused" || outcome.kind === "invalid"
-              ? refusalNotice(outcome, `start the fetch of ${id}`)
-              : `Could not start the fetch of ${id}.`,
-        }
-      })
-    },
-    [admin]
-  )
+      return callGate(
+        `/admin/models/${encodeURIComponent(id)}/use`,
+        validateStackModelList,
+        { method: "POST" }
+      )
+    })
+    if (outcome.kind === "ok") tellOthers()
+    if (!mounted.current || outcome.kind === "expired") return
+    setState((s) => {
+      if (s.status !== "ready") return s
+      const rest = { ...s, switching: undefined }
+      if (outcome.kind === "ok") return { ...rest, list: outcome.value }
+      if (outcome.kind === "cancelled") return rest
+      if (outcome.kind === "unreachable") return { status: "unreachable" }
+      if (
+        outcome.kind === "refused" &&
+        outcome.code === "supervisor_unavailable"
+      )
+        return { status: "supervisor-down" }
+      return {
+        ...rest,
+        notice:
+          outcome.kind === "refused" || outcome.kind === "invalid"
+            ? refusalNotice(outcome, `switch to ${name}`)
+            : `Could not switch to ${name}.`,
+      }
+    })
+  }
 
-  return (
+  async function fetchModel(list: StackModelList, id: string) {
+    const name = nameOf(list, id)
+    const outcome = await admin.elevated(`Fetch ${name}`, () =>
+      callGate(
+        `/admin/models/${encodeURIComponent(id)}/fetch`,
+        validateStackJobStatus,
+        { method: "POST" }
+      )
+    )
+    if (outcome.kind === "ok") tellOthers()
+    if (!mounted.current || outcome.kind === "expired") return
+    setState((s) => {
+      if (s.status !== "ready") return s
+      if (outcome.kind === "ok")
+        return { ...s, tasks: outcome.value.tasks, notice: undefined }
+      if (outcome.kind === "cancelled") return s
+      if (outcome.kind === "unreachable") return { status: "unreachable" }
+      if (
+        outcome.kind === "refused" &&
+        outcome.code === "supervisor_unavailable"
+      )
+        return { status: "supervisor-down" }
+      return {
+        ...s,
+        notice:
+          outcome.kind === "refused" || outcome.kind === "invalid"
+            ? refusalNotice(outcome, `start the fetch of ${name}`)
+            : `Could not start the fetch of ${name}.`,
+      }
+    })
+  }
+
+  const list = state.status === "ready" ? state.list : null
+  const body = (
     <ModelsBody
       state={state}
+      size={size}
       onRetry={retry}
-      onUse={(id) => void use(id)}
-      onFetch={(id) => void fetchModel(id)}
+      onUse={(id) => list && void use(list, id)}
+      onFetch={(id) => list && void fetchModel(list, id)}
     />
   )
+  return size === "card" ? body : <Group title="On your Mac">{body}</Group>
 }
 
 export { AdminModelView, ModelsBody }

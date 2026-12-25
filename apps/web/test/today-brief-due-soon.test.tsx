@@ -3,12 +3,11 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type { CoreApiBrief } from "@eido/schemas"
-import { DueSoonCard } from "../components/due-soon-card"
-import { MorningBriefCard } from "../components/morning-brief-card"
+import { DueSoonSection } from "../components/due-soon-card"
+import { MorningBriefSection } from "../components/morning-brief-card"
 import { TodayView } from "../components/needs-you"
 import type { DueSoonEntry } from "../lib/today-due-soon"
-
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
+import { buttonOf, linksOf, sectionOf } from "./sections"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -73,7 +72,7 @@ const sampleBrief: CoreApiBrief = {
     skipped: 0,
   },
   coverageLine:
-    "Read 212 new messages and 5 of 6 documents since yesterday. Proton Mail not read: Bridge paused.",
+    "Looked through 212 new messages and 5 of 6 documents since yesterday.",
 }
 
 const sampleEntities: Array<DueSoonEntry["entity"]> = [
@@ -120,15 +119,13 @@ const sampleDueEntries: DueSoonEntry[] = [
   },
 ]
 
-test("MorningBriefCard renders its lines with citations and the coverage line", () => {
+test("MorningBriefSection renders its lines with citations and the coverage line", () => {
   act(() => {
     root.render(
-      <MorningBriefCard
+      <MorningBriefSection
         state={{ status: "ready", brief: sampleBrief }}
         now={NOW}
         onRetry={() => undefined}
-        onOpenQueue={() => undefined}
-        onSignedOut={() => undefined}
       />
     )
   })
@@ -142,14 +139,14 @@ test("MorningBriefCard renders its lines with citations and the coverage line", 
   expect(container.textContent).toContain(sampleBrief.coverageLine)
 
   // Citations are links to the source document span
-  const citationLinks = container.querySelectorAll("a[href^='/documents/']")
+  const citationLinks = container.querySelectorAll("a[href^='/?open=document']")
   expect(citationLinks.length).toBe(2)
   expect(citationLinks[0]?.getAttribute("href")).toBe(
-    `/documents/${"1".repeat(64)}?start=10&end=40`
+    `/?open=document&id=${"1".repeat(64)}&start=10&end=40`
   )
 })
 
-test("MorningBriefCard does not render a line lacking a source link", () => {
+test("MorningBriefSection does not render a line lacking a source link", () => {
   const briefWithBadLine: CoreApiBrief = {
     ...sampleBrief,
     lines: [
@@ -166,12 +163,10 @@ test("MorningBriefCard does not render a line lacking a source link", () => {
 
   act(() => {
     root.render(
-      <MorningBriefCard
+      <MorningBriefSection
         state={{ status: "ready", brief: briefWithBadLine }}
         now={NOW}
         onRetry={() => undefined}
-        onOpenQueue={() => undefined}
-        onSignedOut={() => undefined}
       />
     )
   })
@@ -182,15 +177,13 @@ test("MorningBriefCard does not render a line lacking a source link", () => {
   expect(container.textContent).not.toContain("Buggy line without source link.")
 })
 
-test("MorningBriefCard renders empty state when no brief exists", () => {
+test("MorningBriefSection renders empty state when no brief exists", () => {
   act(() => {
     root.render(
-      <MorningBriefCard
+      <MorningBriefSection
         state={{ status: "empty" }}
         now={NOW}
         onRetry={() => undefined}
-        onOpenQueue={() => undefined}
-        onSignedOut={() => undefined}
       />
     )
   })
@@ -198,7 +191,7 @@ test("MorningBriefCard renders empty state when no brief exists", () => {
   expect(container.textContent).toContain("No brief yet.")
 })
 
-test("MorningBriefCard renders earlier day header when brief is from a prior date", () => {
+test("MorningBriefSection renders earlier day header when brief is from a prior date", () => {
   const earlierBrief: CoreApiBrief = {
     ...sampleBrief,
     date: "2026-10-17",
@@ -206,25 +199,23 @@ test("MorningBriefCard renders earlier day header when brief is from a prior dat
 
   act(() => {
     root.render(
-      <MorningBriefCard
+      <MorningBriefSection
         state={{ status: "ready", brief: earlierBrief }}
         now={NOW}
         onRetry={() => undefined}
-        onOpenQueue={() => undefined}
-        onSignedOut={() => undefined}
       />
     )
   })
 
-  expect(container.querySelector("h2")?.parentElement?.textContent).toContain(
+  expect(container.querySelector("h3")?.parentElement?.textContent).toContain(
     "Oct 17"
   )
 })
 
-test("DueSoonCard renders desktop table with 5 columns and phone list", () => {
+test("each bill has who and which business it is for, when it is due, and its source", () => {
   act(() => {
     root.render(
-      <DueSoonCard
+      <DueSoonSection
         state={{
           status: "ready",
           entries: sampleDueEntries,
@@ -234,89 +225,34 @@ test("DueSoonCard renders desktop table with 5 columns and phone list", () => {
         activeEntity="all"
         onSelectEntity={() => undefined}
         onRetry={() => undefined}
-        pendingDraftObligationIds={new Set([3])}
       />
     )
   })
-
-  // Table headers on desktop
-  const headers = [...container.querySelectorAll("th")].map((th) =>
-    th.textContent?.trim()
+  const rows = [...container.querySelectorAll("li")]
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "Pay electric billCity Power, Personal3 d overdue",
+    "Follow up on depositTenant, Rental, waiting on themOct 20",
+    "Send invoice draftStudio Client, PersonalOct 25",
+  ])
+  expect(linksOf(rows[0])).toEqual([
+    ["Pay electric bill", "/?open=bills&obligation=1"],
+    ["", `/?open=document&id=${"3".repeat(64)}&start=100&end=150`],
+  ])
+  expect(rows[0]?.querySelectorAll("a")[1]?.getAttribute("aria-label")).toBe(
+    "View source for Pay electric bill"
   )
-  expect(headers).toEqual(["Obligation", "Entity", "Due", "Source", "Status"])
-
-  // Rows contain actions
-  expect(container.textContent).toContain("Pay electric bill")
-  expect(container.textContent).toContain("Follow up on deposit")
-
-  // Overdue row has overdue styling
-  expect(container.textContent).toContain("3 days overdue")
-
-  // Status chips: row 1 is open (neutral), row 2 is tracking (waiting), row 3 is draft ready
-  expect(container.textContent).toContain("Tracking")
-  expect(container.textContent).toContain("Draft ready")
-  expect(container.textContent).toContain("Open")
+  expect(linksOf(container)[0]).toEqual([
+    "Bills and dates",
+    "/?open=bills&status=open",
+  ])
 })
 
-test("DueSoonCard rows open their Ledger item, and the header opens the Ledger", () => {
-  act(() => {
-    root.render(
-      <DueSoonCard
-        state={{
-          status: "ready",
-          entries: [sampleDueEntries[0]!],
-          entities: sampleEntities,
-        }}
-        now={NOW}
-        activeEntity="all"
-        onSelectEntity={() => undefined}
-        onRetry={() => undefined}
-      />
-    )
-  })
-  const href = `/ledger?obligation=${sampleDueEntries[0]!.id}`
-  for (const row of [
-    container.querySelector("tbody tr"),
-    container.querySelector("li"),
-  ]) {
-    const link = row?.querySelector(`a[href="${href}"]`)
-    expect(link?.textContent).toContain("Pay electric bill")
-    expect(link?.className).toContain("min-h-11")
-  }
-  expect(container.querySelector('a[href="/ledger"]')?.textContent).toBe(
-    "Open Ledger"
-  )
-})
-
-test("DueSoonCard renders empty state with no table headers when empty", () => {
-  act(() => {
-    root.render(
-      <DueSoonCard
-        state={{
-          status: "ready",
-          entries: [],
-          entities: sampleEntities,
-        }}
-        now={NOW}
-        activeEntity="all"
-        onSelectEntity={() => undefined}
-        onRetry={() => undefined}
-      />
-    )
-  })
-
-  expect(container.textContent).toContain("No obligations yet.")
-  expect(container.querySelectorAll("th")).toHaveLength(0)
-  expect(container.querySelectorAll("table")).toHaveLength(0)
-})
-
-test("DueSoonCard entity filter updates active button and shows filtered empty state", () => {
+test("the filter names the business that is on and what it leaves empty", () => {
   const onSelect = vi.fn()
-
-  const rerender = (entity: string) => {
+  const show = (entity: string) =>
     act(() => {
       root.render(
-        <DueSoonCard
+        <DueSoonSection
           state={{
             status: "ready",
             entries: [sampleDueEntries[0]!], // only Personal
@@ -329,28 +265,30 @@ test("DueSoonCard entity filter updates active button and shows filtered empty s
         />
       )
     })
-  }
+  const pressed = () =>
+    [...container.querySelectorAll("button[aria-pressed=true]")].map(
+      (button) => button.textContent
+    )
 
-  rerender("all")
+  show("all")
+  expect(pressed()).toEqual(["All"])
+  act(() => buttonOf(container, "Rental")?.click())
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith("e-rent")
+  // Pressing the one that is on does not turn every filter off.
+  act(() => buttonOf(container, "All")?.click())
+  expect(onSelect).toHaveBeenCalledTimes(1)
 
-  // Filter buttons exist for All, Personal, Rental
-  const buttons = [...container.querySelectorAll("button")].filter(
-    (b) => b.getAttribute("aria-pressed") !== null
-  )
-  expect(buttons.length).toBeGreaterThanOrEqual(3)
-  expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true")
-
-  // Click "Rental" button
-  const rentalButton = buttons.find((b) => b.textContent?.trim() === "Rental")
-  rentalButton?.click()
-  expect(onSelect).toHaveBeenCalledWith("e-rent")
-
-  // Rerender with "e-rent" active
-  rerender("e-rent")
+  show("e-rent")
+  expect(pressed()).toEqual(["Rental"])
   expect(container.textContent).toContain(
     "Nothing due in the next 90 days for Rental."
   )
-  expect(container.querySelectorAll("table")).toHaveLength(0)
+  expect(container.querySelectorAll("li")).toHaveLength(0)
+
+  // A business that is gone since it was picked shows everything, as the filter says.
+  show("e-gone")
+  expect(pressed()).toEqual(["All"])
+  expect(container.querySelectorAll("li")).toHaveLength(1)
 })
 
 test("TodayView integrates Needs you, Morning brief and Due soon sections", async () => {
@@ -388,9 +326,8 @@ test("TodayView integrates Needs you, Morning brief and Due soon sections", asyn
   })
 
   // All three sections are present
-  expect(container.querySelector("#needs-you-heading")).not.toBeNull()
-  expect(container.querySelector("#morning-brief-heading")).not.toBeNull()
-  expect(container.querySelector("#due-soon-heading")).not.toBeNull()
+  for (const title of ["Needs you", "Morning brief", "Due soon"])
+    expect(sectionOf(container, title)).not.toBeNull()
 
   // Content from brief and due-soon is rendered
   expect(container.textContent).toContain(
@@ -399,11 +336,11 @@ test("TodayView integrates Needs you, Morning brief and Due soon sections", asyn
   expect(container.textContent).toContain("Pay electric bill")
 })
 
-test("DueSoonCard says how many rows it leaves out and links to them", () => {
+test("the list says how many rows it leaves out and links to them", () => {
   const card = (count: number, activeEntity: string) => {
     act(() => {
       root.render(
-        <DueSoonCard
+        <DueSoonSection
           state={{
             status: "ready",
             entities: sampleEntities,
@@ -424,12 +361,9 @@ test("DueSoonCard says how many rows it leaves out and links to them", () => {
       .filter((a) => a.textContent.endsWith("more"))
       .map((a) => `${a.textContent} ${a.getAttribute("href") ?? ""}`)
   }
-  // The table shows 5 rows and the phone list 3.
-  expect(card(9, "all")).toEqual([
-    "4 more /ledger?status=open",
-    "6 more /ledger?status=open",
+  expect(card(9, "all")).toEqual(["4 more /?open=bills&status=open"])
+  expect(card(6, "e-pers")).toEqual([
+    "1 more /?open=bills&entity=e-pers&status=open",
   ])
-  expect(card(4, "e-pers")).toEqual([
-    "1 more /ledger?entity=e-pers&status=open",
-  ])
+  expect(card(5, "all")).toEqual([])
 })

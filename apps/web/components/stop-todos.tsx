@@ -58,7 +58,6 @@ export function StopTodos({ party }: { party: string }) {
             strength="tap"
             action="Stop"
             variant="ghost"
-            size="sm"
             className="min-h-11"
             aria-label={busy ? undefined : `Stop ${name} changing to-dos`}
             busy={busy}
@@ -73,7 +72,7 @@ export function StopTodos({ party }: { party: string }) {
       {done ? (
         <Link
           href={ruleHref("todos", party)}
-          className="inline-flex min-h-11 items-center text-sm underline underline-offset-2"
+          className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
         >
           {SEE_RULE}
         </Link>

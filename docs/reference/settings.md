@@ -8,7 +8,7 @@ For behavior, see [behavior.md](behavior.md). For symptoms and fixes, see [troub
 
 ## How to read an entry
 
-Each entry gives: what it does, the default, the allowed values, how to change it, and the risk. "Restart" means the process that reads the setting must restart for the change to apply. For gate, web, edge and egress settings, run `pnpm stack:stop` and start the stack again (`pnpm stack:prod --background`). The Restart button on the Admin status page restarts only core and llama, which is enough for settings only core or llama read. Settings the stack passes to the gate (for example `EIDO_BRIDGE_*`, `EIDO_PUSH_*`, the client ids) need the full stop and start.
+Each entry gives: what it does, the default, the allowed values, how to change it, and the risk. "Restart" means the process that reads the setting must restart for the change to apply. For gate, web, edge and egress settings, run `pnpm stack:stop` and start the stack again (`pnpm stack:prod --background`). Restart on "Is eido healthy" restarts only core and llama, which is enough for settings only core or llama read. Settings the stack passes to the gate (for example `EIDO_BRIDGE_*`, `EIDO_PUSH_*`, the client ids) need the full stop and start.
 
 How a setting is changed depends on where the process that reads it gets its environment:
 
@@ -87,7 +87,7 @@ The directory under `apps/web` the web app is served from.
 
 ### `EIDO_RUNNING_COMMIT`
 
-The commit the running web app was started from, shown as Build in Settings, About. A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs.
+The commit the running web app was started from, shown in "Is eido healthy". A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs.
 
 - Default: set by the stack, from the commit it records at each start.
 - Values: a git commit.
@@ -102,7 +102,7 @@ It is not telemetry. It goes only to the repository eido comes from, over https,
 
 - Default: unset, which is off.
 - Values: `1` (ask) or `0`.
-- Change: `stack.env`; the next doctor or Admin page reads it.
+- Change: `stack.env`; the next doctor run or the "Is eido healthy" card reads it.
 - Risk: with `1`, GitHub can see that a git client at your IP address asks about eido, at most once a day. Without it you learn of a new version only by looking.
 
 ### `EIDO_CORE_PORT`
@@ -343,7 +343,7 @@ Which APNs host the gate sends to.
 
 ### `EIDO_BACKUP_STAMP_FILE`
 
-The file the gate reads for the time of the last successful backup, shown under Settings, Data.
+The file the gate reads for the time of the last successful backup, shown in "Is eido healthy".
 
 - Default: `backup-last-success` in `EIDO_BACKUP_LOG_DIR`, or in `~/Library/Logs/eido` when that is unset.
 - Values: an absolute path. The status is `never_run`, `fresh`, or `stale` when older than 36 hours.
@@ -502,7 +502,7 @@ The daily request budget the SimpleFIN manifest declares. SimpleFIN allows 24 re
 
 - Default: 24.
 - Values: an integer from 1 to 100000.
-- Change: shell environment of the manifest build (`connector-manifest simplefin`), then pin the new manifest on the Admin connectors page (see `infra/connectors.md`).
+- Change: shell environment of the manifest build (`connector-manifest simplefin`), then pin the new manifest on the Connections card (see `infra/connectors.md`).
 - Risk: low. Too high risks the provider's own limit.
 
 ### `EIDO_BRIDGE_HOST`
@@ -682,7 +682,7 @@ The relay's agent port, which the gate long-polls for tool calls. Unset means th
 
 ### `EIDO_ASSISTANT_SURFACES`
 
-The most the connector may offer, as a comma-separated list of surfaces. Within it, your access rules decide what the assistant gets and may do (Settings, Who gets what; ADR 0023).
+The most the connector may offer, as a comma-separated list of surfaces. Within it, your access rules decide what the assistant gets and may do (the "Who gets what" card; ADR 0023).
 
 - Default: unset, which allows every surface; the access rules then decide.
 - Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
@@ -735,7 +735,7 @@ Turns on local file sync.
 
 - Default: unset (off).
 - Values: `1` or `0`. The stack passes it to the gate and core.
-- Change: `stack.env` (restart). Allowed folders are managed under Settings, Data.
+- Change: `stack.env` (restart). Allowed folders are managed on the Folders card.
 - Risk: medium. Only folders the owner has allowed are read; see `docs/local-files.md`.
 
 ### `EIDO_FILE_HELPER_PATH`
@@ -863,7 +863,7 @@ The id of the model profile the llama server runs.
 
 - Default: set by `llama use <id>`.
 - Values: a profile id from `infra/llama-server.md`.
-- Change: `llama use <id>` (Admin, Model, Use), which writes it to `stack.env`; restart the llama server.
+- Change: `llama use <id>` ("Use" on the AI model card), which writes it to `stack.env`; restart the llama server.
 - Risk: medium. A model that fails the chat template check gives poor or unsafe extractions.
 
 ### `EIDO_MODEL_DIR`
@@ -942,12 +942,12 @@ Tunes triage.
 
 ### `EIDO_EXTRACTION_BACKFILL_CONFIG`
 
-Controls the extraction backfill (`infra/connectors.md`).
+Controls the extraction backfill (`infra/connectors.md`), which always reads the documents of the last 30 days that were not read when they came in.
 
-- Default: off.
-- Values: a JSON object with optional `enabled` (boolean, default false), `perTick` (1 to 100, default 5) and `maxAgeDays` (1 to 3650, default 30). Unknown keys are refused. A tick runs every five minutes, one document at a time; a failing document is skipped for 2^failures ticks, up to 96.
+- Default: unset, which leaves older documents alone.
+- Values: a JSON object with optional `enabled` (boolean, default false; true reads older documents too), `perTick` (1 to 100, default 5) and `maxAgeDays` (1 to 3650, default 30). Unknown keys are refused. A tick runs every five minutes, one document at a time; a failing document is skipped for 2^failures ticks, up to 96.
 - Change: `stack.env` (restart).
-- Risk: medium; backfill uses the local model and takes time.
+- Risk: medium; reading older documents uses the local model and takes time.
 
 ### `EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES`
 
@@ -1182,9 +1182,9 @@ The candidates file that lists the llama-server profiles to compare (see `docs/e
 - Change: shell environment.
 - Risk: none; do not start local model runs without need.
 
-## Settings screen in the app
+## Settings in the app
 
-These are the settings on the Settings page (`/settings`). Anything not listed here has no page in the app.
+These are the settings on the cards of the chat, which Everything (Cmd-K) lists. Anything not listed here has no place in the app.
 
 ### Appearance
 
@@ -1200,15 +1200,15 @@ The enrolled passkeys, by short fingerprint, with a way to add a device and to r
 
 ### Access
 
-Three pages about who may read or do what.
+Three cards about who may read or do what.
 
-- **Who gets what** (`/settings/access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
-- **Password manager**: model keys eido reads from 1Password, Bitwarden or Proton Pass ([password-managers.md](../password-managers.md)).
+- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Password manager** (`/?open=pass`): model keys eido reads from 1Password, Bitwarden or Proton Pass ([password-managers.md](../password-managers.md)).
 - **Proton Drive**: shared folders eido may read and search ([proton-drive.md](../proton-drive.md)).
 
 ### Data
 
-Shows the last backup time (No backup yet, a time, or a time marked Stale after 36 hours; see `EIDO_BACKUP_STAMP_FILE`) and the allowed folder list for file sync. Folders are edited and reviewed on `settings/folders/edit` and `settings/folders/review`: a new folder is signed, and removing one takes a tap. Recovery is on `settings/recovery`.
+Shows the last backup time (No backup yet, a time, or a time marked Stale after 36 hours; see `EIDO_BACKUP_STAMP_FILE`) and the allowed folder list for file sync. Folders are edited and reviewed on the Folders cards (`/?open=folders`, `/?open=folders-review`): a new folder is signed, and removing one takes a tap. Recovery is on the Recovery card (`/?open=recovery`).
 
 ### SimpleFIN accounts
 

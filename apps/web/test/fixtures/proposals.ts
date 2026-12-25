@@ -7,7 +7,7 @@ const approvalIntent: Intent = {
   kind: "email.send",
   tier: "approval",
   state: "pending",
-  activityHref: "/activity?intent=intent-approval-1",
+  activityHref: "/?open=done&intent=intent-approval-1",
 }
 
 const autoIntent: Intent = {
@@ -16,7 +16,7 @@ const autoIntent: Intent = {
   title: "Buy stamps",
   tier: "auto",
   state: "executed",
-  activityHref: "/activity?intent=intent-auto-2",
+  activityHref: "/?open=done&intent=intent-auto-2",
 }
 
 export const proposedTwo: CoreApiProposalResponse = {
@@ -38,6 +38,20 @@ export const rejectedReply: CoreApiProposalResponse = {
   status: "rejected",
   intents: [],
   reason: "reply_failed_twice",
+}
+
+/** One part was proposed, and what came after it did not pass its checks. */
+export const partlyRejectedReply: CoreApiProposalResponse = {
+  status: "rejected",
+  intents: [autoIntent],
+  reason: "reply_failed_twice",
+}
+
+/** One part was proposed; the part for Reminders could not be. */
+export const partlyProposedReply: CoreApiProposalResponse = {
+  status: "proposed",
+  intents: [autoIntent],
+  reason: "reminders_unread",
 }
 
 export const refusedReply: CoreApiProposalResponse = {
@@ -106,7 +120,7 @@ export const ambiguousReply: CoreApiProposalResponse = {
       kind: "email.send",
       tier: "approval",
       state: "rejected",
-      activityHref: "/activity?intent=intent-ambiguous-3",
+      activityHref: "/?open=done&intent=intent-ambiguous-3",
       reason: "ambiguous_operation",
     },
   ],

@@ -7,7 +7,6 @@ import {
   type GateAccessValue,
   type GateAccessView,
 } from "@eido/schemas"
-import { Button } from "@eido/ui/components/button"
 import {
   SignInLink,
   STALE_NOTICE,
@@ -15,15 +14,21 @@ import {
 } from "@/components/access/access-bar"
 import { AccessEditor, savedNotice } from "@/components/access/access-editor"
 import { AccessReview } from "@/components/access/access-review"
+import { ReadProblem } from "@/components/day-section"
 import { PasswordRemindersOff } from "@/components/password-notice"
+import { UNREACHABLE } from "@/components/settings-parts"
 import { AccessEditorSkeleton } from "@/components/skeletons"
+import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import type { AskSwitchedOn } from "@/hooks/use-switched-on"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   countDrops,
   declineSuggestion,
-  loadSwitchedOn,
   loadAccess,
+  loadSwitchedOn,
   saveAccess,
   tryAccess,
   type AccessLoad,
@@ -68,7 +73,7 @@ function unsavedNotice(
 /**
  * Who gets what, on its own: a card in the chat, or full size on its page. `params.review` "1"
  * opens the list of what the newest defaults would open; `params.thing` and `params.party` open
- * the editor on one rule. It says no title, because what holds it does.
+ * the editor on one rule, also while new defaults wait. It says no title, because what holds it does.
  */
 export default function AccessCard({
   params,
@@ -77,6 +82,7 @@ export default function AccessCard({
   params: Readonly<Record<string, string>>
   size: "card" | "full"
 }) {
+  const open = useOpenThing()
   const [load, setLoad] = React.useState<Load>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
   const asked = params["review"] === "1"
@@ -84,8 +90,10 @@ export default function AccessCard({
   const [unsaved, setUnsaved] = React.useState(
     () => readAccessDraft() !== undefined
   )
-  /** Whether the list shows: what the link asked, until it is answered or put off. */
-  const [listed, setListed] = React.useState(asked || !unsaved)
+  /** Whether the owner went to the list or left it. Until then the link decides. */
+  const [listed, setListed] = React.useState<boolean | undefined>(
+    unsaved && !asked ? false : undefined
+  )
   /** What the owner's answer to the list came to, said over the rules. */
   const [answered, setAnswered] = React.useState<BarNotice>()
   /** Counts the changes sent, so that a read from before one is not taken for what is in force. */
@@ -113,12 +121,20 @@ export default function AccessCard({
     )
     return () => controller.abort()
   }, [attempt])
-  useRefreshOnReturn(() => setAttempt((n) => n + 1))
+  const readAgain = () => setAttempt((n) => n + 1)
+  useRefreshOnReturn(readAgain)
+  const changed = useSettingsChanged(readAgain)
+  // Closing access lets go of what waited under it.
+  const workChanged = useWorkChanged()
 
   const save: typeof saveAccess = async (value, strength) => {
     sent.current += 1
     const outcome = await saveAccess(value, strength)
     sent.current += 1
+    if (outcome.status === "saved") {
+      changed()
+      workChanged()
+    }
     return outcome
   }
 
@@ -144,15 +160,13 @@ export default function AccessCard({
           <p role="status" className="sr-only">
             Loading who gets what…
           </p>
-          <AccessEditorSkeleton />
+          <AccessEditorSkeleton compact={size === "card"} />
         </>
       )
     case "expired":
       return (
         <div className="flex flex-wrap items-center gap-x-3 px-4 py-3">
-          <p role="alert" className="text-sm">
-            Your session ended.
-          </p>
+          <ProblemLine>Your session ended.</ProblemLine>
           <SignInLink />
         </div>
       )
@@ -160,10 +174,15 @@ export default function AccessCard({
       const { view } = load
       const adopt = (next: GateAccessView) =>
         setLoad({ status: "ready", view: next })
-      const due = listed && !unsaved && view.verified && (asked || view.review)
       const kept = readAccessDraft()
       const notice = answered ?? unsavedNotice(view, kept, asked)
       const start = startAt(view, params)
+      // Who came for a rule sees that rule first; the way to the new defaults stands after it.
+      const due =
+        (listed ?? (asked || start === undefined)) &&
+        !unsaved &&
+        view.verified &&
+        (asked || view.review)
       if (
         due &&
         accessOffers(
@@ -200,6 +219,7 @@ export default function AccessCard({
           <AccessEditor
             view={view}
             size={size}
+            onOpenFull={() => open("access", params, { full: true })}
             {...(start === undefined ? {} : { start })}
             {...(notice === undefined ? {} : { notice })}
             {...(kept === undefined ? {} : { unsaved: kept.rules })}
@@ -212,43 +232,45 @@ export default function AccessCard({
                   },
                 }
               : {})}
-            onSave={save}
+            // The list may come next, and is about what is in force by then.
+            onSave={async (value, strength) => {
+              const outcome = await save(value, strength)
+              if (outcome.status === "saved") adopt(outcome.view)
+              return outcome
+            }}
             onDecline={declineSuggestion}
             onTry={tryAccess}
             onDrops={countDrops}
             onSwitchedOn={askSwitchedOn}
           />
-          <div className="px-4 empty:hidden">
-            <PasswordRemindersOff />
-          </div>
+          {size === "full" ? (
+            <div className="px-4 empty:hidden">
+              <PasswordRemindersOff />
+            </div>
+          ) : null}
         </div>
       )
     }
     case "older":
       return (
         <p role="alert" className="px-4 py-3 text-sm">
-          Eido on your Mac is older than this page. Update it to set who gets
-          what.
+          eido on your Mac is out of date. Update it to set who gets what.
         </p>
       )
     default:
       return (
-        <div className="flex flex-col gap-3 px-4 py-3">
-          <p role="alert" className="text-sm text-destructive">
-            {load.status === "unreachable"
-              ? "Eido on your Mac did not answer. Check that Tailscale is connected."
-              : "Your rules could not be read."}
-          </p>
-          <Button
-            variant="outline"
-            className="min-h-11 self-start"
-            onClick={() => {
+        <div className="px-4 pt-1 pb-4">
+          <ReadProblem
+            text={
+              load.status === "unreachable"
+                ? UNREACHABLE
+                : "Your rules could not be read."
+            }
+            onRetry={() => {
               setLoad({ status: "loading" })
               setAttempt((n) => n + 1)
             }}
-          >
-            Retry
-          </Button>
+          />
         </div>
       )
   }

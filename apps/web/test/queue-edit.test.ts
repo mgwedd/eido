@@ -345,7 +345,7 @@ describe("editRefusal", () => {
   test("a tier change says why and leaves the fields editable", () => {
     expect(editRefusal({ code: "tier_changed", message: "x" })).toEqual({
       message:
-        "This edit needs another kind of approval, so it was not saved. Reject it and ask again.",
+        "This edit needs another kind of approval, so it was not saved. Turn it down and ask again.",
       locked: false,
       retry: false,
     })
@@ -355,7 +355,7 @@ describe("editRefusal", () => {
     expect(
       editRefusal({ code: "invalid_request", message: "to: not an address" })
     ).toEqual({
-      message: "Eido could not accept this edit.",
+      message: "eido could not accept this edit.",
       detail: "to: not an address",
       locked: false,
       retry: false,

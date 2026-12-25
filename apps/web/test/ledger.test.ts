@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { loadLedgerObligations, parseObligationParam } from "../lib/ledger"
+import {
+  loadBills,
+  loadLedgerObligations,
+  parseObligationParam,
+  parseStatusParam,
+} from "../lib/ledger"
+import { bill, NOW, reply } from "./fixtures/ledger"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -118,4 +124,45 @@ describe("parseObligationParam", () => {
       expect(parseObligationParam(bad)).toBeNull()
     }
   })
+})
+
+describe("loadBills", () => {
+  test("reads every page of what is open and leaves replies out", async () => {
+    const asked: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const { searchParams } = new URL(input)
+        asked.push(searchParams.toString())
+        const offset = searchParams.get("offset")
+        const open = searchParams.get("status") === "open"
+        return Promise.resolve(
+          Response.json({
+            obligations: !open
+              ? []
+              : offset === null
+                ? [bill(1)]
+                : [reply(2), bill(3)],
+            nextOffset: open && offset === null ? 200 : null,
+          })
+        )
+      })
+    )
+    const result = await loadBills(new AbortController().signal, NOW)
+    expect(result.status === "ok" && result.open.map((row) => row.id)).toEqual([
+      1, 3,
+    ])
+    expect(asked).toEqual([
+      "status=done&order=newest&limit=200",
+      "status=open&limit=200",
+      "status=open&limit=200&offset=200",
+    ])
+  })
+})
+
+test("parseStatusParam falls back to what is open", () => {
+  expect(parseStatusParam("done")).toBe("done")
+  expect(parseStatusParam("all")).toBe("all")
+  expect(parseStatusParam("paid")).toBe("open")
+  expect(parseStatusParam(undefined)).toBe("open")
 })

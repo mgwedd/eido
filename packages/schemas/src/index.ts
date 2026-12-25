@@ -48,10 +48,13 @@ export {
   validateGateUndoRunRequest,
   validateGateUndoRunResult,
   validateGateTapDecisionRequest,
+  validateGateTapRequest,
   validateGateRetryResult,
   validateGateResolveRequest,
   validateGateResolveResult,
   validateGateNotRunList,
+  validateGateAlteredApproval,
+  validateGateAlteredDiscarded,
   validateGateKeychainResult,
   validateGateFileHelperRequest,
   validateGateFileHelperResponse,
@@ -65,6 +68,7 @@ export {
   validateGateFileRootsSaved,
   validateGateInferenceRoutes,
   validateGateInferenceRoutesPrepared,
+  validateGateInferenceRoutesRequest,
   validateGateInferenceRoutesCompletion,
   validateGateInferenceRoutesSaved,
   validateGateInferenceRemoteRequest,
@@ -144,6 +148,7 @@ export {
   validateGateRecoveryKey,
   validateGateRecoveryKeyRequest,
   validateGateRecoveryWindow,
+  validateGateRepinPrepare,
   validateGateRepinPrepared,
   validateGateRepinRequest,
   validateGateRepinResult,
@@ -171,12 +176,14 @@ export {
   validateGateSettingsTools,
   validateGateSettingsToolsCompletion,
   validateGateSettingsToolsPrepared,
+  validateGateSettingsToolsRequest,
   validateGateSettingsToolsSaved,
   validateGateWebSessionKey,
   validateGatePassCheck,
   validateGatePassCompletion,
   validateGatePassItems,
   validateGatePassPrepared,
+  validateGatePassRequest,
   validateGatePassSaved,
   validateGatePassSettings,
   validateGatePassView,
@@ -187,6 +194,7 @@ export {
   validateGateProtonDriveListRequest,
   validateGateProtonDriveListing,
   validateGateProtonDrivePrepared,
+  validateGateProtonDriveRequest,
   validateGateProtonDriveReadRequest,
   validateGateProtonDriveSaved,
   validateGateProtonDriveSettings,
@@ -219,6 +227,7 @@ export {
   validateProfileUpdate,
   validateCoreApiAskRequest,
   validateCoreApiAskResponse,
+  validateCoreApiAskStopRequest,
   validateCoreApiVoiceTurnRequest,
   validateCoreApiVoiceTurnResponse,
   validateCoreApiDocumentList,
@@ -233,7 +242,6 @@ export {
   validateCoreApiEntityList,
   validateCoreApiAssignmentList,
   validateCoreApiAccountList,
-  validateCoreApiSendFrom,
   validateCoreApiConnectorSyncStatus,
   validateCoreApiError,
   validateCoreApiTodayDueSoon,
@@ -280,6 +288,7 @@ export {
   validateCoreApiProposalResponse,
   validateAskCoverage,
   validateAskCitation,
+  validateAskFound,
   validateStackDoctorReport,
   validateStackError,
   validateStackJobRequest,
@@ -350,6 +359,7 @@ export {
 } from "./extraction/parse"
 export type { ParsedMoney, ParsedDate } from "./extraction/parse"
 export { validateExtractedFields } from "./extraction/validate"
+export { isDateTime } from "./validate"
 export type { JsonSchema, ValidationResult } from "./validate"
 export {
   DENIED_FIELDS,
@@ -486,6 +496,7 @@ export {
   areasInWords,
   hideInWords,
   levelWords,
+  shortLevelWords,
   possibleAreas,
   ruleSentence,
   seeInWords,
@@ -493,5 +504,6 @@ export {
   sentenceText,
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
+export { unreadApps } from "./unread-apps"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"

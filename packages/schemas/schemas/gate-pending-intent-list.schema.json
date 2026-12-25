@@ -36,7 +36,8 @@
             "type": "string",
             "format": "date-time",
             "minLength": 20,
-            "maxLength": 40
+            "maxLength": 40,
+            "description": "When it was asked for. The phone listener gives an edited one the time of the change it was made from."
           },
           "editedFrom": {
             "type": "string",
@@ -48,6 +49,10 @@
             "minLength": 1,
             "maxLength": 2000,
             "description": "The agent's note on why it proposed the intent; display-only, not part of the payload hash. Absent when the proposal had none."
+          },
+          "rationaleFrom": {
+            "description": "`gate` when a remote assistant proposed it, so the list can say who asked. Sent by the phone listener only.",
+            "const": "gate"
           },
           "title": {
             "type": "string",
@@ -72,7 +77,7 @@
             "type": "string",
             "enum": ["tap", "passkey"],
             "maxLength": 10,
-            "description": "How the owner approves it: with a tap (POST /intents/:id/tap), or only with their passkey. One that the owner edited may need more than it did before. The gate always sends it, and checks again at decision time."
+            "description": "How the owner approves it: with a tap (POST /intents/:id/tap), or only with their passkey. One that the owner edited may need more than it did before, and what the owner had approved of an altered change always takes it (ADR 0024). The gate always sends it, and checks again at decision time."
           },
           "alone": {
             "const": true,
@@ -84,6 +89,27 @@
             "minLength": 64,
             "maxLength": 64,
             "description": "Target mail message for reply and forward intents, projected from the stored payload for phishing signals."
+          },
+          "event": {
+            "type": "object",
+            "description": "When a proposed new event would be, projected from the stored payload so the day can show it as proposed. Sent by the phone listener only.",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date-time",
+                "minLength": 20,
+                "maxLength": 40
+              },
+              "end": {
+                "type": "string",
+                "format": "date-time",
+                "minLength": 20,
+                "maxLength": 40
+              },
+              "allDay": { "type": "boolean" }
+            },
+            "required": ["start", "end", "allDay"],
+            "additionalProperties": false
           },
           "thingsTodoId": {
             "type": "string",

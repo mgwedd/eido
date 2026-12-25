@@ -4,11 +4,12 @@ import type {
   GateDecisionRequest,
   GateRejectReason,
   GateTapDecisionRequest,
+  GateTapRequest,
 } from "@eido/schemas"
 import { append } from "./audit"
 import { hashCanonicalString, payloadHash } from "./canonical"
-import { confirmRow, confirmStored, tappedAlone } from "./decisions/places"
-import { decidePending, expireClosed } from "./intents"
+import { tappedAlone, confirmRow } from "./decisions/places"
+import { confirmOf, decidePending, expireAgain, expireClosed } from "./intents"
 import { issueCurrentNonce } from "./nonces"
 import { atomically } from "./transaction"
 import {
@@ -58,6 +59,7 @@ export type RefusalReason =
   | "sign_count"
   | "approval_mismatch"
   | "closed"
+  | "already_again"
   | "lost_race"
 
 export type ApprovalResult =
@@ -161,6 +163,8 @@ export function decodeAssertion(
 export type VerifiedApproval = {
   intentId: string
   nonce: string
+  /** The canonical payload the signature was checked against, and its hash. */
+  payloadJson: string
   payloadHash: string
   credentialId: string
   storedSignCount: number
@@ -299,6 +303,7 @@ export function checkApproval(
     approval: {
       intentId: intent.id,
       nonce: request.nonce,
+      payloadJson: intent.payloadJson,
       payloadHash: hash,
       credentialId: signed.credentialId,
       storedSignCount: signed.storedSignCount,
@@ -308,13 +313,24 @@ export function checkApproval(
   }
 }
 
+/** Keeps what the owner approved, so an altered intent can be compared with it (ADR 0024). */
+function keepCopy(
+  db: DatabaseSync,
+  intentId: string,
+  payloadJson: string
+): void {
+  db.prepare(
+    "INSERT INTO approved_payloads (intent_id, payload_json) VALUES (?, ?)"
+  ).run(intentId, payloadJson)
+}
+
 const LOST = new Error("approval lost the race")
 
 /**
  * Decides a checked approval in one transaction: the intent moves pending to approved only if it
  * still holds the signed nonce, the credential's counter is advanced only if it is still the one
- * checked and the credential is not revoked, the nonce is marked used and the approval row is
- * written. If anything moved since the check, nothing is written and the result is false.
+ * checked and the credential is not revoked, the nonce is marked used, and the approval row and
+ * the copy of what was signed are written. If anything moved since the check, nothing is written and the result is false.
  */
 export function commitApproval(
   db: DatabaseSync,
@@ -370,6 +386,8 @@ export function commitApprovals(
           approval.nonce,
           decidedAt
         )
+        // The bytes that were checked, not the row read again.
+        keepCopy(db, approval.intentId, approval.payloadJson)
       }
       also?.()
       return true
@@ -460,6 +478,10 @@ export function verifyApproval(
     auditRefusal(db, request, "closed")
     return { ok: false, error: "approval_refused" }
   }
+  if (expireAgain(db, request.intentId)) {
+    auditRefusal(db, request, "already_again")
+    return { ok: false, error: "approval_refused" }
+  }
   const checked = checkApproval(db, config, request)
   let reason: RefusalReason
   if (checked.ok) {
@@ -497,16 +519,28 @@ export type TapResult =
   | {
       ok: false
       code:
-        "not_found" | "not_pending" | "needs_passkey" | "closed" | "mismatch"
+        | "not_found"
+        | "not_pending"
+        | "needs_passkey"
+        | "closed"
+        | "mismatch"
+        | "changed"
     }
 
 type TapRefusal = Extract<TapResult, { ok: false }>["code"]
 
-/** Why a tap may not approve a stored intent, or the hash of what it approves. */
+/** What a tap approves: the stored words and their hash, and whether only by itself. */
+type Tapped = { hash: string; payloadJson: string; alone: boolean }
+
+/**
+ * Why a tap may not approve a stored intent, or what it approves. `shown` is the hash of the
+ * payload the owner had on screen: a tap says yes to those words and to no others.
+ */
 function tapCheck(
   db: DatabaseSync,
-  intentId: string
-): { hash: string; alone: boolean } | TapRefusal {
+  intentId: string,
+  shown: string
+): Tapped | TapRefusal {
   const row = db
     .prepare(
       "SELECT kind, state, payload_json, payload_hash, injection_reasons_json, edited_from FROM intents WHERE id = ?"
@@ -514,14 +548,14 @@ function tapCheck(
     .get(intentId)
   if (row === undefined) return "not_found"
   if (row["state"] !== "pending") return "not_pending"
-  const stored = confirmRow(row)
-  if (confirmStored(stored) !== "tap") return "needs_passkey"
+  if (confirmOf(db, intentId, row) !== "tap") return "needs_passkey"
   if (expireClosed(db, intentId)) return "closed"
   // Never trust the stored hash alone: recompute it from the stored bytes.
-  const hash = hashCanonicalString(String(row["payload_json"]))
-  return hash === row["payload_hash"]
-    ? { hash, alone: tappedAlone(stored) }
-    : "mismatch"
+  const payloadJson = String(row["payload_json"])
+  const hash = hashCanonicalString(payloadJson)
+  if (hash !== row["payload_hash"]) return "mismatch"
+  if (hash !== shown) return "changed"
+  return { hash, payloadJson, alone: tappedAlone(confirmRow(row)) }
 }
 
 /** Audits a refused tap. An intent whose stored words are not what was proposed ends there. */
@@ -551,7 +585,7 @@ function recordTapRefusal(
 function commitTap(
   db: DatabaseSync,
   intentId: string,
-  hash: string,
+  { hash, payloadJson }: Tapped,
   now: Date
 ): void {
   if (decidePending(db, intentId, "approved", "approver") === undefined)
@@ -559,6 +593,7 @@ function commitTap(
   db.prepare(
     "INSERT INTO tap_approvals (intent_id, payload_hash, decided_at) VALUES (?, ?, ?)"
   ).run(intentId, hash, now.toISOString())
+  keepCopy(db, intentId, payloadJson)
 }
 
 /**
@@ -570,15 +605,16 @@ function commitTap(
 export function tapApproval(
   db: DatabaseSync,
   intentId: string,
+  { payloadHash: shown }: GateTapRequest,
   now: Date = new Date()
 ): TapResult {
   return atomically(db, () => {
-    const checked = tapCheck(db, intentId)
+    const checked = tapCheck(db, intentId, shown)
     if (typeof checked === "string") {
       recordTapRefusal(db, checked, intentId)
       return { ok: false, code: checked }
     }
-    commitTap(db, intentId, checked.hash, now)
+    commitTap(db, intentId, checked, now)
     return { ok: true, intentId, state: "approved" }
   })
 }
@@ -587,14 +623,14 @@ export type TapsResult =
   | { ok: true; intentIds: string[] }
   | {
       ok: false
-      code: TapRefusal | "duplicate" | "changed" | "alone"
+      code: TapRefusal | "duplicate" | "alone"
       intentId: string
     }
 
 /**
- * `tapApproval` for several intents at once. Every one is checked, against the words the owner was
- * shown too, before any is approved, in one transaction: one that may not go stops them all. So
- * does one that the owner has to approve by itself.
+ * `tapApproval` for several intents at once. Every one is checked before any is approved, in one
+ * transaction: one that may not go stops them all. So does one that the owner has to approve by
+ * itself.
  */
 export function tapApprovals(
   db: DatabaseSync,
@@ -606,30 +642,27 @@ export function tapApprovals(
     return { ok: false, code, intentId }
   }
   return atomically(db, (): TapsResult => {
-    const hashes = new Map<string, string>()
+    const taps = new Map<string, Tapped>()
     for (const { intentId, payloadHash: shown } of items) {
-      if (hashes.has(intentId))
-        return { ok: false, code: "duplicate", intentId }
-      const checked = tapCheck(db, intentId)
+      if (taps.has(intentId)) return { ok: false, code: "duplicate", intentId }
+      const checked = tapCheck(db, intentId, shown)
       if (typeof checked === "string") return refuse(checked, intentId)
       if (checked.alone && items.length > 1) return refuse("alone", intentId)
-      if (checked.hash !== shown)
-        return { ok: false, code: "changed", intentId }
-      hashes.set(intentId, checked.hash)
+      taps.set(intentId, checked)
     }
-    for (const [intentId, hash] of hashes) commitTap(db, intentId, hash, now)
+    for (const [intentId, tap] of taps) commitTap(db, intentId, tap, now)
     append(db, {
       actor: "approver",
       action: "approval.batch",
-      target: `tap:${String(hashes.size)}`,
+      target: `tap:${String(taps.size)}`,
       detailHash: payloadHash({
-        items: [...hashes].map(([intent_id, payload_hash]) => ({
+        items: [...taps].map(([intent_id, { hash }]) => ({
           intent_id,
-          payload_hash,
+          payload_hash: hash,
         })),
       }),
     })
-    return { ok: true, intentIds: [...hashes.keys()] }
+    return { ok: true, intentIds: [...taps.keys()] }
   })
 }
 

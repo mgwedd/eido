@@ -15,6 +15,9 @@ import {
   setDocumentType,
 } from "./index"
 import type { IndexedDocument } from "./index"
+import { OCCURRED_AT } from "./heads"
+import { inPeriod, prepareSearch } from "./search"
+import type { Period } from "./search"
 import { soundex, tokenize, withinOneEdit } from "./text"
 import { MIGRATIONS } from "./schema"
 
@@ -30,6 +33,9 @@ function doc(id: string, over: Partial<IndexedDocument> = {}): IndexedDocument {
     ...over,
   }
 }
+
+/** A moment in UTC as a limit on a search. */
+const bound = (at: string) => ({ at: at.slice(0, 19), day: at.slice(0, 10) })
 
 let db: DatabaseSync
 const ingest = (documents: IndexedDocument[], nextCursor = "c1") =>
@@ -895,6 +901,91 @@ describe("typo matching", () => {
     expect(search(db, { text: "invoce", fuzzy: false })).toHaveLength(0)
   })
 
+  // Every one-edit spelling, at the first and last letters too, and nothing further away.
+  test.each([
+    [
+      "harbor",
+      [
+        "arbor",
+        "barbor",
+        "charbor",
+        "ahrbor",
+        "harbro",
+        "harbo",
+        "harbour",
+        "harbors",
+      ],
+    ],
+    ["zoé9", ["zoe", "zoe8", "zoe99", "oze9"]],
+    ["ストア店", ["ストア", "スト店", "ストア本", "ストア店舗"]],
+  ])("the near spellings of %s", (term, near) => {
+    const far = [
+      "harb",
+      "harborxx",
+      "rahbor",
+      "hxrbxr",
+      "zebra",
+      "ストアア店舗",
+    ]
+    ingest([
+      doc("near", { body: near.join(" ") }),
+      doc("far", { body: far.join(" ") }),
+    ])
+    const { terms } = prepareSearch(db, { text: term })
+    expect([...terms].sort()).toEqual(
+      [tokenize(term).join(""), ...near.flatMap(tokenize)].sort()
+    )
+  })
+
+  test("finds the spellings a look at every indexed term finds, in the same order", () => {
+    let seed = 11
+    const pick = (max: number): number =>
+      (seed = (seed * 48_271) % 2_147_483_647) % max
+    const word = (): string =>
+      Array.from({ length: 3 + pick(4) }, () => "abcé7"[pick(5)]).join("")
+    ingest(
+      Array.from({ length: 40 }, (_, i) =>
+        doc(`r${String(i)}`, {
+          body: Array.from({ length: 30 }, word).join(" "),
+        })
+      )
+    )
+    const vocabulary = db
+      .prepare("SELECT term FROM document_vocab")
+      .all()
+      .map((row) => String(row["term"]))
+    const queries = Array.from({ length: 40 }, word).filter(
+      (w) => w.length >= 4
+    )
+    const expected = queries.map((q) => {
+      const term = tokenize(q)[0] ?? ""
+      return [
+        term,
+        ...vocabulary.filter((v) => v !== term && withinOneEdit(term, v)),
+      ]
+    })
+    expect(
+      queries.map((text) => [...prepareSearch(db, { text }).terms])
+    ).toEqual(expected)
+  })
+
+  test("a prepared query ranks, counts and names its terms as separate searches do", () => {
+    const prepared = prepareSearch(db, { text: "invoce" })
+    const [hit] = search(db, { text: "invoce" })
+    const { snippets, ...ranked } = hit ?? { snippets: [] }
+    expect(snippets).toHaveLength(1)
+    expect(prepared.ranked()).toEqual([ranked])
+    expect(prepared.count()).toBe(1)
+    expect(prepared.terms).toEqual(new Set(["invoce", "invoice"]))
+    const empty = prepareSearch(db, { text: "?!" })
+    expect([
+      empty.ranked(),
+      empty.hits(),
+      empty.count(),
+      empty.terms.size,
+    ]).toEqual([[], [], 0, 0])
+  })
+
   test("two typos do not match", () => {
     expect(search(db, { text: "invxxce" })).toHaveLength(0)
   })
@@ -944,7 +1035,9 @@ describe("sound-alike names", () => {
         .sort()
     ).toEqual([sha("brown"), sha("smith")].sort())
     expect(search(db, { text: "Smyth lunch", source: "gmail" })).toHaveLength(1)
-    expect(search(db, { text: "Smyth", after: "2030-01-01" })).toHaveLength(0)
+    expect(
+      search(db, { text: "Smyth", after: bound("2030-01-01T00:00:00Z") })
+    ).toHaveLength(0)
   })
 
   test("accented names are keyed", () => {
@@ -966,28 +1059,73 @@ describe("date filters", () => {
       doc("d1", { body: "memo", occurredAt: "2026-03-01T00:00:00Z" }),
       doc("d2", { body: "memo", occurredAt: "2026-04-01T00:00:00Z" }),
       doc("undated", { body: "memo" }),
+      doc("blank", { body: "memo", occurredAt: "" }),
     ])
   })
-  const refs = (q: { after?: string; before?: string }) =>
-    search(db, { text: "memo", ...q })
+  const refs = (q: Period) => {
+    const found = search(db, { text: "memo", ...q })
       .map((h) => h.sourceRef)
       .sort()
+    const all = db
+      .prepare(
+        `SELECT d.source_ref AS ref, ${OCCURRED_AT} AS at
+         FROM documents d JOIN document_text t ON t.sha256 = d.sha256`
+      )
+      .all()
+    const inCode = all
+      .filter(({ at }) => inPeriod(typeof at === "string" ? at : undefined, q))
+      .map(({ ref }) => String(ref))
+      .sort()
+    // A question from outside picks in code what a search picks in SQL.
+    expect(inCode).toEqual(found)
+    return found
+  }
 
   test("after is inclusive, before is exclusive, undated excluded", () => {
-    expect(refs({})).toEqual(["ref-d1", "ref-d2", "ref-undated"])
-    expect(refs({ after: "2026-03-01T00:00:00Z" })).toEqual([
+    expect(refs({})).toEqual(["ref-blank", "ref-d1", "ref-d2", "ref-undated"])
+    expect(refs({ after: bound("2026-03-01T00:00:00Z") })).toEqual([
       "ref-d1",
       "ref-d2",
     ])
-    expect(refs({ after: "2026-03-01T00:00:01Z" })).toEqual(["ref-d2"])
-    expect(refs({ before: "2026-04-01T00:00:00Z" })).toEqual(["ref-d1"])
-    expect(refs({ before: "2026-04-01T00:00:01Z" })).toEqual([
+    expect(refs({ after: bound("2026-03-01T00:00:01Z") })).toEqual(["ref-d2"])
+    expect(refs({ before: bound("2026-04-01T00:00:00Z") })).toEqual(["ref-d1"])
+    expect(refs({ before: bound("2026-04-01T00:00:01Z") })).toEqual([
       "ref-d1",
       "ref-d2",
     ])
     expect(
-      refs({ after: "2026-03-01T00:00:00Z", before: "2026-04-01T00:00:00Z" })
+      refs({
+        after: bound("2026-03-01T00:00:00Z"),
+        before: bound("2026-04-01T00:00:00Z"),
+      })
     ).toEqual(["ref-d1"])
+  })
+
+  test("a document with a day and no time is held to the day, and one with a time to the moment", () => {
+    // The owner's December 24 in New York.
+    const day = {
+      after: { at: "2026-12-24T05:00:00", day: "2026-12-24" },
+      before: { at: "2026-12-25T05:00:00", day: "2026-12-25" },
+    }
+    ingest([
+      doc("evening", { body: "memo", occurredAt: "2026-12-25T01:00:00.000Z" }),
+      doc("night-before", { body: "memo", occurredAt: "2026-12-24T04:59:59Z" }),
+      doc("todo", { body: "memo", occurredAt: "2026-12-24" }),
+      doc("todo-after", { body: "memo", occurredAt: "2026-12-25" }),
+      // All-day events, written by a Mac in Honolulu and in Tokyo.
+      doc("eve", { body: "memo", occurredAt: "2026-12-24T00:00:00-10:00" }),
+      doc("noel", { body: "memo", occurredAt: "2026-12-25T00:00:00+09:00" }),
+    ])
+    for (const [id, start, end] of [
+      ["eve", "2026-12-24T00:00:00-10:00", "2026-12-25T00:00:00-10:00"],
+      ["noel", "2026-12-25T00:00:00+09:00", "2026-12-26T00:00:00+09:00"],
+    ] as const)
+      db.prepare(
+        `INSERT INTO calendar_event_facts
+           (sha256, source, calendar_id, event_id, start_at, end_at, all_day)
+         VALUES (?, 'apple-eventkit', 'cal', ?, ?, ?, 1)`
+      ).run(sha(id), id, start, end)
+    expect(refs(day)).toEqual(["ref-eve", "ref-evening", "ref-todo"])
   })
 })
 
@@ -1071,8 +1209,8 @@ describe("malformed queries and counts", () => {
     ingest(many)
     const q = {
       text: "shared",
-      after: "2026-01-05T00:00:00Z",
-      before: "2026-01-25T00:00:00Z",
+      after: bound("2026-01-05T00:00:00Z"),
+      before: bound("2026-01-25T00:00:00Z"),
       source: "gmail",
     }
     expect(countMatches(db, q)).toBe(20)

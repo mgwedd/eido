@@ -14,9 +14,6 @@ import type { Role } from "@/lib/auth/roles"
 /** The cookie core reads. Scoped to /api/core so it goes nowhere else. */
 export const CORE_ROLE_COOKIE = "eido_core_role"
 
-/** The path the client posts to for a fresh assertion; the proxy answers it. */
-export const CORE_ROLE_REFRESH_PATH = "/auth/core-role"
-
 /** How long an assertion lasts. A revoked role keeps core access for at most this long. */
 export const CORE_ROLE_TTL_SECONDS = 10 * 60
 

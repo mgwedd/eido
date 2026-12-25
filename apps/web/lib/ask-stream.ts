@@ -1,5 +1,9 @@
-import { validateCoreApiAskResponse, validateCoreApiError } from "@eido/schemas"
-import type { CoreApiAskResponse } from "@eido/schemas"
+import {
+  validateAskFound,
+  validateCoreApiAskResponse,
+  validateCoreApiError,
+} from "@eido/schemas"
+import type { AskFound, CoreApiAskResponse } from "@eido/schemas"
 
 /**
  * Why a question got no answer: the connection dropped (core may still be working on it), the
@@ -11,6 +15,15 @@ export type AskFailure = "network" | "unauthenticated" | "busy" | "other"
 export type AskStreamEnd =
   | { status: "ready"; value: CoreApiAskResponse }
   | { status: "error"; reason: AskFailure }
+
+/** Something the search found, sent before the words about it. */
+export type FoundItem = AskFound["items"][number]
+
+/** What a streamed answer says before it is whole. */
+export type AskHearing = {
+  onText: (delta: string) => void
+  onFound?: (items: readonly FoundItem[]) => void
+}
 
 type ServerEvent = { event: string; data: string }
 
@@ -50,14 +63,14 @@ const other: AskStreamEnd = { status: "error", reason: "other" }
 const dropped: AskStreamEnd = { status: "error", reason: "network" }
 
 /**
- * Reads core's `POST /ask` event stream. `onText` hears each `delta`; the text is provisional,
- * and the `final` event's checked answer is what the page keeps. A stream that ends without a
- * valid `final` (an `error` event, a dropped connection, a payload that fails the schema) is an
+ * Reads core's `POST /ask` event stream. `onFound` hears what the search found, `onText` each
+ * `delta`; the text is provisional, and the `final` event's checked answer is what the page keeps.
+ * A stream that ends without a valid `final` (an `error` event, a dropped connection, a payload that fails the schema) is an
  * error, with its reason: the text shown so far is not an answer.
  */
 export async function readAskStream(
   body: ReadableStream<Uint8Array>,
-  onText: (delta: string) => void
+  { onText, onFound }: AskHearing
 ): Promise<AskStreamEnd> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -78,6 +91,10 @@ export async function readAskStream(
           const text = deltaText(parsed.data)
           if (text === undefined) return other
           onText(text)
+        } else if (parsed.event === "found") {
+          // One that does not fit shows nothing, and the answer goes on.
+          const checked = validateAskFound(parseJson(parsed.data))
+          if (checked.ok) onFound?.(checked.value.items)
         } else if (parsed.event === "final") {
           const checked = validateCoreApiAskResponse(parseJson(parsed.data))
           return checked.ok ? { status: "ready", value: checked.value } : other

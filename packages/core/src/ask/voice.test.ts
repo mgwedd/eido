@@ -1,3 +1,4 @@
+import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
 import type {
   AskSettingsProposal,
@@ -112,6 +113,7 @@ function model(replies: unknown[]): Model {
 
 function deps(queue: InferenceQueue, gate?: Gate): VoiceTurnDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue,
     budgetTokens: 3000,
@@ -173,6 +175,7 @@ const LIMIT_PROPOSAL: AskSettingsProposal = {
     payload: {
       tools: [{ name: "settings_read", enabled: false, approval: "none" }],
     },
+    replaces: payloadHash({ tools: [] }),
   },
 }
 

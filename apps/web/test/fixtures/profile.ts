@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Profile page. Imported by tests only; never by app code
+// Synthetic fixtures for the accounts card. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
 import type {
   CoreApiAccountList,
@@ -75,7 +75,7 @@ export const populated: ProfilePageData = {
   assignments: [gmailToPersonal, calendarToRental],
   defaultEntityId: null,
   accounts: [gmailAccount, calendarAccount, driveAccount],
-  sendFrom: SEND_FROM,
+  sendsFrom: [{ name: "Gmail", address: SEND_FROM }],
 }
 
 export const noEntities: ProfilePageData = {
@@ -84,5 +84,5 @@ export const noEntities: ProfilePageData = {
   assignments: [],
   defaultEntityId: null,
   accounts: [],
-  sendFrom: SEND_FROM,
+  sendsFrom: [{ name: "Gmail", address: SEND_FROM }],
 }

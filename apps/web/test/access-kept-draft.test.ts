@@ -34,7 +34,7 @@ test("a reload of the tab finds the draft, until there is none", async () => {
 
 test("signing out leaves nothing, and a session that ran out leaves it for the way back", () => {
   keepAccessDraft(draft)
-  clearUserCaches({ ranOut: true })
+  clearUserCaches({ keepWork: true })
   expect(readAccessDraft()).toEqual(draft)
   clearUserCaches()
   expect(readAccessDraft()).toBeUndefined()

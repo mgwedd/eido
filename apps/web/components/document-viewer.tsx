@@ -1,45 +1,49 @@
 "use client"
 
-import { tracedFetch } from "@/lib/traced-fetch"
-import Link from "next/link"
 import * as React from "react"
-import type {
-  CoreApiDocumentType,
-  CoreApiDocumentView,
-  GateIntentInjection,
-} from "@eido/schemas"
+import Link from "next/link"
+import type { CoreApiDocumentType, CoreApiDocumentView } from "@eido/schemas"
 import { validateCoreApiDocumentView } from "@eido/schemas"
-import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
+import { AskAbout } from "@/components/ask-about"
+import { ReadProblem } from "@/components/day-section"
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@eido/ui/components/card"
-import { Separator } from "@eido/ui/components/separator"
-import { DocumentViewerSkeleton } from "@/components/skeletons"
-import { InjectionFlag } from "@/components/injection-flag"
+  documentName,
+  TRASH_WAITS,
+  waitsForTrash,
+} from "@/components/document-row"
 import { DocumentTypeControl } from "@/components/document-type-control"
-import { MailSignals } from "@/components/mail-signals"
 import {
+  CardFoot,
+  Facts,
+  LinkRow,
+  ListNote,
+  LoadingRows,
+  OpenButton,
+  RowLink,
+} from "@/components/list-parts"
+import { MailSignals } from "@/components/mail-signals"
+import { useThingTitle, type ThingSize } from "@/components/things/context"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useWorkChanged } from "@/hooks/use-work-changed"
+import { askAboutDocument } from "@/lib/ask-about"
+import { goToUnlock } from "@/lib/auth/unlock"
+import {
+  formatDocumentSource,
+  formatIngestedDate,
   isLocalFile,
   loadPendingTrashKeys,
   parseFileLocation,
   proposeMoveToTrash,
 } from "@/lib/documents"
+import { thingHref } from "@/lib/things"
+import { tracedFetch } from "@/lib/traced-fetch"
+import { documentParams } from "@/lib/viewer-url"
 
-export function validateFromParam(from: string | undefined): string {
-  if (!from) return "/documents"
-  if (!from.startsWith("/") || from.startsWith("//") || from.includes("\\")) {
-    return "/documents"
-  }
-  const pathPart = from.split("?")[0] ?? ""
-  if (pathPart.includes(":")) {
-    return "/documents"
-  }
-  return from
-}
+/** What names a stored document. Nothing else goes into the path of a request. */
+const DOCUMENT_ID = /^[0-9a-f]{64}$/
 
 export interface DocumentViewerProps {
   sha256: string
@@ -47,27 +51,60 @@ export interface DocumentViewerProps {
   end?: number
   page?: number
   line?: number
-  from?: string
-  injectionSuspected?: boolean
-  injectionReasons?: readonly string[]
-  injection?: GateIntentInjection | { reasons?: readonly string[] } | null
+  size?: ThingSize
 }
 
-type ViewerState =
-  | { status: "loading" }
+type DocumentLoad =
   | { status: "not_found" }
-  | { status: "error"; message: string }
-  | { status: "ready"; view: CoreApiDocumentView; spanNotFound?: boolean }
+  | { status: "unauthenticated" }
+  | { status: "error" }
+  | { status: "ready"; view: CoreApiDocumentView; spanNotFound: boolean }
 
-type DocumentLine = CoreApiDocumentView["lines"][number]
-type LinkedObligation = NonNullable<
-  NonNullable<CoreApiDocumentView["linked"]>["obligations"]
->[number]
-type LinkedDocument = NonNullable<
-  NonNullable<CoreApiDocumentView["linked"]>["documents"]
->[number]
+type ViewerState = { status: "loading" } | DocumentLoad
+
 type ExtractedField =
   CoreApiDocumentView["extractions"][number]["fields"][number]
+
+/** The facts a card has room for. */
+const CARD_FACTS = 4
+
+async function loadDocument(
+  sha256: string,
+  span: { start: number; end: number } | null,
+  signal: AbortSignal
+): Promise<DocumentLoad> {
+  if (!DOCUMENT_ID.test(sha256)) return { status: "not_found" }
+  const read = (query: string) =>
+    tracedFetch(`/api/core/documents/${sha256}${query}`, {
+      cache: "no-store",
+      signal,
+    })
+  try {
+    let response = await read(
+      span === null
+        ? ""
+        : `?start=${String(span.start)}&end=${String(span.end)}`
+    )
+    // A place past the end of the text: the document still opens, and says so.
+    const outside = response.status === 400 && span !== null
+    if (outside) response = await read("")
+    if (response.status === 401) return { status: "unauthenticated" }
+    if (response.status === 404 || response.status === 400)
+      return { status: "not_found" }
+    if (!response.ok) return { status: "error" }
+    const parsed = validateCoreApiDocumentView(await response.json())
+    return parsed.ok
+      ? {
+          status: "ready",
+          view: parsed.value,
+          spanNotFound:
+            outside || (span !== null && parsed.value.highlight === null),
+        }
+      : { status: "error" }
+  } catch {
+    return { status: "error" }
+  }
+}
 
 function formatFieldLabel(field: string): string {
   switch (field) {
@@ -128,36 +165,268 @@ function formatExtractedValue(field: ExtractedField): string {
   return field.raw
 }
 
+/** A place in the stored text, from and up to these characters. */
+type Passage = { start: number; end: number }
+
+/** The passage an address names: the characters core found, or a whole line given alone. */
+function passageOf(
+  { highlight, lines }: CoreApiDocumentView,
+  line: number | undefined
+): Passage | null {
+  if (highlight !== null) return highlight
+  const named = lines.find((candidate) => candidate.n === line)
+  return named === undefined
+    ? null
+    : { start: named.start, end: named.start + named.text.length }
+}
+
+function Lines({
+  lines,
+  passage,
+  markRef,
+}: {
+  lines: CoreApiDocumentView["lines"]
+  passage: Passage | null
+  markRef?: React.Ref<HTMLElement>
+}) {
+  return (
+    <div className="text-sm leading-relaxed break-words whitespace-pre-wrap">
+      {lines.map(({ n, start, text }) => {
+        if (
+          passage === null ||
+          passage.start >= start + text.length ||
+          passage.end <= start
+        )
+          return (
+            <div key={n} className="min-h-5">
+              {text}
+            </div>
+          )
+        const from = Math.max(0, passage.start - start)
+        const to = Math.min(text.length, passage.end - start)
+        const first = passage.start >= start
+        return (
+          <div key={n} className="min-h-5">
+            {text.slice(0, from)}
+            <mark
+              ref={first ? markRef : undefined}
+              className="rounded bg-foreground/15 px-0.5 text-foreground"
+            >
+              {first ? (
+                <span className="sr-only">Referenced passage: </span>
+              ) : null}
+              {text.slice(from, to)}
+            </mark>
+            {text.slice(to)}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** What was read in the document, and what of it was not found in its text. */
+function DocumentFacts({
+  view,
+  full,
+}: {
+  view: CoreApiDocumentView
+  full: boolean
+}) {
+  const { document: doc } = view
+  const fields = view.extractions.flatMap((extraction) => extraction.fields)
+  return (
+    <Facts>
+      {(full ? fields : fields.slice(0, CARD_FACTS)).map((field, index) => (
+        <React.Fragment key={`${field.field}-${String(index)}`}>
+          <dt>{formatFieldLabel(field.field)}</dt>
+          <dd>
+            <span className="font-medium">{formatExtractedValue(field)}</span>
+            <span className="text-muted-foreground">
+              {full && field.line !== null
+                ? ` · line ${String(field.line)}`
+                : null}
+              {field.verified ? null : " · unverified"}
+            </span>
+          </dd>
+        </React.Fragment>
+      ))}
+      {full || fields.length === 0 ? (
+        <>
+          <dt>Business</dt>
+          <dd>{doc.entity.name}</dd>
+          <dt>From</dt>
+          <dd>{formatDocumentSource(doc.source, doc.mime)}</dd>
+          <dt>Added</dt>
+          <dd>{formatIngestedDate(doc.ingestedAt)}</dd>
+        </>
+      ) : null}
+    </Facts>
+  )
+}
+
+/** The bills and documents this one goes with. */
+function Linked({ linked }: { linked: CoreApiDocumentView["linked"] }) {
+  const bills = linked?.obligations ?? []
+  const documents = linked?.documents ?? []
+  if (bills.length + documents.length === 0) return null
+  return (
+    <section aria-labelledby="document-linked">
+      <h3 id="document-linked" className="font-medium">
+        Goes with
+      </h3>
+      <ThingRows aria-labelledby="document-linked">
+        {bills.map((bill) => (
+          <LinkRow key={bill.id}>
+            <ThingRow
+              title={
+                <RowLink
+                  href={thingHref("bills", { obligation: String(bill.id) })}
+                >
+                  {bill.action}
+                </RowLink>
+              }
+              detail={[
+                bill.party,
+                bill.dueAt === null
+                  ? null
+                  : `due ${formatIngestedDate(`${bill.dueAt}T12:00:00`)}`,
+                bill.status,
+              ]
+                .filter((part) => part !== null)
+                .join(" · ")}
+            />
+          </LinkRow>
+        ))}
+        {documents.map((other) => (
+          <LinkRow key={other.sha256}>
+            <ThingRow
+              title={
+                <RowLink
+                  href={thingHref("document", documentParams(other.sha256))}
+                >
+                  {documentName(other)}
+                </RowLink>
+              }
+            />
+          </LinkRow>
+        ))}
+      </ThingRows>
+    </section>
+  )
+}
+
+/** Move to eido trash: a proposal, which then waits for the owner. Only a file on the Mac has one. */
+function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
+  const [waits, setWaits] = React.useState<{ intent?: string } | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  const [failed, setFailed] = React.useState(false)
+  const [attempt, setAttempt] = React.useState(0)
+  const place = parseFileLocation(doc.source, doc.sourceRef)
+
+  React.useEffect(() => {
+    if (!isLocalFile(doc.source)) return
+    const controller = new AbortController()
+    void loadPendingTrashKeys(controller.signal).then((keys) => {
+      if (!controller.signal.aborted && waitsForTrash(doc, keys))
+        setWaits((current) => current ?? {})
+    })
+    return () => controller.abort()
+  }, [doc, attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
+  const changed = useWorkChanged()
+
+  if (place === null) return null
+  const move = async () => {
+    setBusy(true)
+    setFailed(false)
+    const result = await proposeMoveToTrash(place.root, place.path)
+    setBusy(false)
+    if (!result.ok) return setFailed(true)
+    setWaits({ intent: result.intentId })
+    changed()
+  }
+  if (waits !== null)
+    return (
+      <Link
+        href={thingHref(
+          "waiting",
+          waits.intent === undefined ? {} : { intent: waits.intent }
+        )}
+        className={buttonVariants({
+          variant: "ghost",
+          className: "min-h-11 gap-2",
+        })}
+      >
+        <Dot mark="waits" />
+        <span role="status">{TRASH_WAITS}</span>
+      </Link>
+    )
+  return (
+    <>
+      <Button
+        variant="outline"
+        className="min-h-11"
+        disabled={busy}
+        aria-busy={busy}
+        onClick={() => void move()}
+      >
+        {busy ? "Asking…" : "Move to eido trash"}
+      </Button>
+      {failed ? (
+        <ProblemLine className="basis-full">
+          Couldn&apos;t ask to move it. Try again.
+        </ProblemLine>
+      ) : null}
+    </>
+  )
+}
+
+/** One document: what was read in it first, then, full size, its text at the place it was opened for. */
 export function DocumentViewer({
   sha256,
   start,
   end,
-  from,
-  injectionSuspected,
-  injectionReasons,
-  injection,
+  page,
+  line,
+  size = "full",
 }: DocumentViewerProps) {
+  const full = size === "full"
   const [state, setState] = React.useState<ViewerState>({ status: "loading" })
-  const [pendingTrash, setPendingTrash] = React.useState(false)
-  const [submittingTrash, setSubmittingTrash] = React.useState(false)
-  const [trashError, setTrashError] = React.useState<string | null>(null)
-  const highlightRef = React.useRef<HTMLElement | null>(null)
-  const backHref = validateFromParam(from)
+  const [attempt, setAttempt] = React.useState(0)
 
   React.useEffect(() => {
-    if (state.status !== "ready") return
-    const doc = state.view.document
-    if (!isLocalFile(doc.source)) return
-    const loc = parseFileLocation(doc.source, doc.sourceRef)
-    if (!loc) return
     const controller = new AbortController()
-    void loadPendingTrashKeys(controller.signal).then((keys) => {
-      if (keys.has(loc.path) || keys.has(`${loc.root}/${loc.path}`)) {
-        setPendingTrash(true)
+    void loadDocument(
+      sha256,
+      start === undefined || end === undefined ? null : { start, end },
+      controller.signal
+    ).then((next) => {
+      if (controller.signal.aborted) return
+      if (next.status === "unauthenticated") {
+        goToUnlock()
+        return
       }
+      setState(next)
     })
     return () => controller.abort()
-  }, [state])
+  }, [sha256, start, end, attempt])
+
+  // A stored document never changes, so only a failed read is tried again.
+  const failed = state.status === "error"
+  useRefreshOnReturn(() => {
+    if (failed) setAttempt((n) => n + 1)
+  })
+
+  const ready = state.status === "ready"
+  const marked = React.useRef<HTMLElement | null>(null)
+  React.useEffect(() => {
+    if (ready && full)
+      marked.current?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [ready, full])
+
+  const name = ready ? documentName(state.view.document) : null
+  useThingTitle(name)
 
   const handleTypeSaved = React.useCallback((saved: CoreApiDocumentType) => {
     setState((current) =>
@@ -177,469 +446,116 @@ export function DocumentViewer({
     )
   }, [])
 
-  const handleMoveToTrash = React.useCallback(async () => {
-    if (state.status !== "ready") return
-    const doc = state.view.document
-    const loc = parseFileLocation(doc.source, doc.sourceRef)
-    if (!loc) return
-    setSubmittingTrash(true)
-    setTrashError(null)
-    const res = await proposeMoveToTrash(loc.root, loc.path)
-    setSubmittingTrash(false)
-    if (res.ok) {
-      setPendingTrash(true)
-    } else {
-      setTrashError(res.message)
-    }
-  }, [state])
-
-  React.useEffect(() => {
-    const controller = new AbortController()
-    const query = new URLSearchParams()
-    if (typeof start === "number" && typeof end === "number") {
-      query.set("start", String(start))
-      query.set("end", String(end))
-    }
-    const qStr = query.toString() ? `?${query.toString()}` : ""
-
-    void (async () => {
-      try {
-        const res = await tracedFetch(`/api/core/documents/${sha256}${qStr}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        })
-        if (res.status === 404) {
-          setState({ status: "not_found" })
-          return
-        }
-        if (res.status === 400) {
-          // Out of range or invalid span
-          // Fetch without span so we can still display the document with "Span not found" banner
-          const fallbackRes = await tracedFetch(
-            `/api/core/documents/${sha256}`,
-            {
-              cache: "no-store",
-              signal: controller.signal,
-            }
-          )
-          if (!fallbackRes.ok) {
-            setState({ status: "not_found" })
-            return
-          }
-          const fallbackJson: unknown = await fallbackRes.json()
-          const parsed = validateCoreApiDocumentView(fallbackJson)
-          if (parsed.ok) {
-            setState({
-              status: "ready",
-              view: parsed.value,
-              spanNotFound: true,
-            })
-          } else {
-            setState({ status: "error", message: "Malformed document view" })
-          }
-          return
-        }
-        if (!res.ok) {
-          setState({ status: "error", message: `Core answered ${res.status}` })
-          return
-        }
-        const json: unknown = await res.json()
-        const parsed = validateCoreApiDocumentView(json)
-        if (parsed.ok) {
-          setState({
-            status: "ready",
-            view: parsed.value,
-            spanNotFound:
-              typeof start === "number" &&
-              typeof end === "number" &&
-              parsed.value.highlight === null,
-          })
-        } else {
-          setState({ status: "error", message: "Malformed document view" })
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setState({ status: "error", message: "Could not load document" })
-        }
-      }
-    })()
-
-    return () => controller.abort()
-  }, [sha256, start, end])
-
-  React.useEffect(() => {
-    if (state.status === "ready" && highlightRef.current) {
-      highlightRef.current.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      })
-    }
-  }, [state])
-
-  if (state.status === "loading") {
-    return <DocumentViewerSkeleton />
-  }
-
-  if (state.status === "not_found") {
+  if (state.status === "loading" || state.status === "unauthenticated")
+    return <LoadingRows label="Loading the document…" rows={full ? 6 : 3} />
+  if (state.status === "not_found")
+    return <ListNote>This document is not here.</ListNote>
+  if (state.status === "error")
     return (
-      <div className="mx-auto flex max-w-2xl flex-col items-start gap-4 p-6">
-        <Link
-          href={backHref}
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-        >
-          ← Back
-        </Link>
-        <div className="flex w-full flex-col gap-2 rounded-lg border p-6 text-center">
-          <h2 className="text-lg font-semibold">Document not found</h2>
-          <p className="text-sm text-muted-foreground">
-            No document matches hash <code className="font-mono">{sha256}</code>
-            .
-          </p>
-        </div>
-      </div>
+      <ReadProblem
+        text="Couldn't load this document."
+        onRetry={() => {
+          setState({ status: "loading" })
+          setAttempt((n) => n + 1)
+        }}
+      />
     )
-  }
-
-  if (state.status === "error") {
-    return (
-      <div className="mx-auto flex max-w-2xl flex-col items-start gap-4 p-6">
-        <Link
-          href={backHref}
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-        >
-          ← Back
-        </Link>
-        <div className="flex w-full flex-col gap-2 rounded-lg border border-destructive/50 p-6 text-center">
-          <h2 className="text-lg font-semibold text-destructive">
-            Error loading document
-          </h2>
-          <p className="text-sm text-muted-foreground">{state.message}</p>
-        </div>
-      </div>
-    )
-  }
 
   const { view, spanNotFound } = state
-  const { document: doc, lines, highlight, linked, extractions } = view
-  const extractedFields = (extractions ?? []).flatMap((e) => e.fields)
-  const docTitle = doc.name ?? `${doc.source} · ${doc.sha256.slice(0, 12)}`
-  const ingestedFormatted = new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(doc.ingestedAt))
-
-  const isBinary = lines.length === 0
-
+  const { document: doc, lines } = view
+  const passage = passageOf(view, line)
+  const place =
+    page === undefined ? "Referenced passage" : `Page ${String(page)}`
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4">
-      {/* Top navigation & provenance header */}
-      <header className="flex flex-col gap-4 border-b pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link
-            href={backHref}
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-          >
-            ← Back
-          </Link>
-          <div className="flex flex-wrap items-center gap-3">
-            <a
-              href={`/api/core/documents/${doc.sha256}/blob`}
-              download
-              className="text-xs font-medium text-primary hover:underline"
-            >
-              Download original
-            </a>
-            {pendingTrash ? (
-              <Badge
-                variant="outline"
-                role="status"
-                className="border-status-warn/30 bg-status-warn/10 text-xs font-medium text-status-warn"
-              >
-                Waiting for approval to move to Eido Trash.
-              </Badge>
-            ) : isLocalFile(doc.source) ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void handleMoveToTrash()
-                }}
-                disabled={submittingTrash}
-              >
-                {submittingTrash ? "Moving…" : "Move to Eido Trash"}
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        {trashError ? (
-          <div
-            role="alert"
-            className="rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-          >
-            {trashError}
-          </div>
-        ) : null}
-
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight">{docTitle}</h1>
-            <InjectionFlag
-              injection={injection}
-              injectionSuspected={injectionSuspected}
-              reasons={injectionReasons}
+    <div className="@container flex flex-col gap-4">
+      {doc.mime === "message/rfc822" ? (
+        <MailSignals sha256={doc.sha256} defaultExpanded={full} />
+      ) : null}
+      {spanNotFound ? (
+        <ListNote>The passage this points to is not in the text.</ListNote>
+      ) : null}
+      <div
+        className={
+          full
+            ? "grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_18rem]"
+            : undefined
+        }
+      >
+        <div
+          className={`flex min-w-0 flex-col gap-4 ${full ? "@3xl:order-2" : ""}`}
+        >
+          <DocumentFacts view={view} full={full} />
+          {full ? (
+            <DocumentTypeControl
+              sha256={doc.sha256}
+              type={doc.type}
+              typeSource={doc.typeSource}
+              onSaved={handleTypeSaved}
             />
-          </div>
-          {doc.mime === "message/rfc822" ? (
-            <MailSignals sha256={doc.sha256} defaultExpanded />
-          ) : null}
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Badge variant="outline">{doc.source}</Badge>
-            {doc.entity ? (
-              <Badge variant="secondary">
-                {doc.entity.name} ({doc.entity.tag})
-              </Badge>
-            ) : null}
-            <span>Ingested {ingestedFormatted}</span>
-            <span>·</span>
-            <code className="font-mono text-muted-foreground">
-              {doc.sha256.slice(0, 12)}
-            </code>
-          </div>
-        </div>
-
-        {spanNotFound ? (
-          <div
-            role="status"
-            className="rounded border border-status-warn/30 bg-status-warn/10 px-3 py-2 text-xs text-status-warn"
-          >
-            Span not found in this document
-          </div>
-        ) : null}
-      </header>
-
-      {/* Main layout: Document Text Column + Linked Panel */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[1fr_300px]">
-        {/* Document Content Column */}
-        <div className="flex flex-col gap-6">
-          <main
-            tabIndex={0}
-            aria-label="Document text"
-            className="min-h-[400px] overflow-auto rounded-lg border bg-card p-6 focus:ring-1 focus:ring-ring focus:outline-none"
-          >
-            {isBinary ? (
-              <div className="flex flex-col gap-2 py-16 text-center text-sm text-muted-foreground">
-                <p>Text unavailable for this file</p>
-                <p className="text-xs">
-                  Binary or unsupported format. Metadata and provenance are
-                  shown above.
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col font-sans text-sm leading-relaxed font-normal break-words whitespace-pre-wrap">
-                {lines.map((lineItem: DocumentLine) => {
-                  const lineStart = lineItem.start
-                  const lineEnd = lineStart + lineItem.text.length
-                  const hStart = highlight?.start ?? -1
-                  const hEnd = highlight?.end ?? -1
-
-                  // Check overlap
-                  const overlaps =
-                    highlight !== null && hStart < lineEnd && hEnd > lineStart
-
-                  if (!overlaps) {
-                    return (
-                      <div key={lineItem.n} className="min-h-5">
-                        {lineItem.text || " "}
-                      </div>
-                    )
-                  }
-
-                  // Split line into before, mark, after
-                  const startInLine = Math.max(0, hStart - lineStart)
-                  const endInLine = Math.min(
-                    lineItem.text.length,
-                    hEnd - lineStart
-                  )
-                  const before = lineItem.text.slice(0, startInLine)
-                  const markText = lineItem.text.slice(startInLine, endInLine)
-                  const after = lineItem.text.slice(endInLine)
-
-                  return (
-                    <div key={lineItem.n} className="min-h-5">
-                      {before}
-                      <mark
-                        ref={highlightRef}
-                        role="mark"
-                        className="rounded border border-status-warn/40 bg-status-warn/25 px-0.5 text-foreground"
-                      >
-                        <span className="sr-only">Referenced passage</span>
-                        {markText}
-                      </mark>
-                      {after}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </main>
-
-          {/* Extracted Panel */}
-          <Card aria-label="Extracted fields">
-            <CardHeader className="px-4 py-3">
-              <CardTitle className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                Extracted
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3 px-4 pt-0 pb-4 text-sm">
-              {extractedFields.length > 0 ? (
-                <div className="flex flex-col gap-2.5">
-                  {extractedFields.map((field, idx) => (
-                    <div
-                      key={`${field.field}-${idx}`}
-                      className="flex flex-col gap-1 text-sm sm:flex-row sm:items-baseline sm:justify-between"
-                    >
-                      <span className="min-w-[120px] text-xs text-muted-foreground">
-                        {formatFieldLabel(field.field)}
-                      </span>
-                      <div className="flex flex-wrap items-baseline gap-1.5 font-medium">
-                        <span className="text-foreground">
-                          {formatExtractedValue(field)}
-                        </span>
-                        <span className="text-xs font-normal text-muted-foreground">
-                          {field.line !== null
-                            ? `· line ${field.line} · `
-                            : "· "}
-                          <span
-                            className={
-                              field.verified
-                                ? "font-medium text-status-ok"
-                                : "text-status-warn"
-                            }
-                          >
-                            {field.verified ? "verified" : "unverified"}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                  {doc.entity ? (
-                    <div className="flex flex-col gap-1 border-t border-border/50 pt-2 text-sm sm:flex-row sm:items-baseline sm:justify-between">
-                      <span className="min-w-[120px] text-xs text-muted-foreground">
-                        Entity
-                      </span>
-                      <span className="font-medium text-foreground">
-                        {doc.entity.name}
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  No extracted fields.
-                </p>
-              )}
-              <DocumentTypeControl
-                sha256={doc.sha256}
-                type={doc.type}
-                typeSource={doc.typeSource}
-                onSaved={handleTypeSaved}
+          ) : passage === null ? null : (
+            <blockquote aria-label={place} className="border-l-2 pl-3">
+              <Lines
+                passage={passage}
+                lines={lines.filter(
+                  ({ start: from_, text }) =>
+                    from_ < passage.end && from_ + text.length > passage.start
+                )}
               />
-            </CardContent>
-          </Card>
+            </blockquote>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <AskAbout
+              start={(signal) =>
+                askAboutDocument(
+                  { sha256: doc.sha256, name: documentName(doc) },
+                  signal
+                )
+              }
+            />
+            <TrashButton doc={doc} />
+            {full ? (
+              <a
+                href={`/api/core/documents/${doc.sha256}/blob`}
+                download
+                className={buttonVariants({
+                  variant: "outline",
+                  className: "min-h-11",
+                })}
+              >
+                Download
+              </a>
+            ) : null}
+          </div>
+          {full ? <Linked linked={view.linked} /> : null}
         </div>
-
-        {/* Linked Panel */}
-        <aside aria-label="Linked" className="flex flex-col gap-4">
-          <Card>
-            <CardHeader className="px-4 py-3">
-              <CardTitle className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                Linked
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4 px-4 pt-0 pb-4 text-sm">
-              {/* Obligations */}
-              <div className="flex flex-col gap-2">
-                <h3 className="text-xs font-medium text-muted-foreground">
-                  Obligations
-                </h3>
-                {linked?.obligations && linked.obligations.length > 0 ? (
-                  <ul className="flex flex-col gap-2 divide-y divide-border">
-                    {linked.obligations.map((obl: LinkedObligation) => (
-                      <li
-                        key={obl.id}
-                        className="flex flex-col gap-0.5 pt-2 first:pt-0"
-                      >
-                        <span className="text-xs font-medium">
-                          {obl.action}
-                        </span>
-                        {obl.party ? (
-                          <span className="text-[11px] text-muted-foreground">
-                            {obl.party}
-                          </span>
-                        ) : null}
-                        <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
-                          {obl.dueAt ? <span>Due {obl.dueAt}</span> : null}
-                          <Badge
-                            variant="outline"
-                            className="h-4 px-1 text-[9px]"
-                          >
-                            {obl.status}
-                          </Badge>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    No linked obligations
-                  </p>
-                )}
-              </div>
-
-              <Separator />
-
-              {/* Related Documents */}
-              <div className="flex flex-col gap-2">
-                <h3 className="text-xs font-medium text-muted-foreground">
-                  Related documents
-                </h3>
-                {linked?.documents && linked.documents.length > 0 ? (
-                  <ul className="flex flex-col gap-2">
-                    {linked.documents.map((d: LinkedDocument) => (
-                      <li key={d.sha256} className="text-xs">
-                        <Link
-                          href={`/documents/${d.sha256}?from=${encodeURIComponent(backHref)}`}
-                          className="block truncate font-medium text-primary hover:underline"
-                        >
-                          {d.name ?? `${d.source} · ${d.sha256.slice(0, 8)}`}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    No related documents
-                  </p>
-                )}
-              </div>
-
-              <Separator />
-
-              {/* Blob Download */}
-              <div className="flex flex-col gap-1 pt-1">
-                <a
-                  href={`/api/core/documents/${doc.sha256}/blob`}
-                  download
-                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                >
-                  Download original blob ({doc.source})
-                </a>
-              </div>
-            </CardContent>
-          </Card>
-        </aside>
+        {full ? (
+          <section
+            aria-label="Document text"
+            className="min-w-0 rounded-xl border p-4 @xl:p-6"
+          >
+            {passage !== null && page !== undefined ? (
+              <p className="pb-2 text-sm text-muted-foreground">{place}</p>
+            ) : null}
+            {lines.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                No text in this file.
+              </p>
+            ) : (
+              <Lines lines={lines} passage={passage} markRef={marked} />
+            )}
+          </section>
+        ) : null}
       </div>
+      {full ? null : (
+        <CardFoot>
+          <OpenButton
+            kind="document"
+            params={documentParams(sha256, { start, end, page, line })}
+          >
+            Read all
+          </OpenButton>
+        </CardFoot>
+      )}
     </div>
   )
 }

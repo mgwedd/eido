@@ -182,12 +182,12 @@ describe("proposedMessage", () => {
         kind: "things.add_todo",
         tier: "auto" as const,
         state,
-        activityHref: "/activity?intent=i",
+        activityHref: "/?open=done&intent=i",
       }))
     expect(proposedMessage(states("executed"))).toBe("1 done")
     expect(
       proposedMessage(states("pending", "executed", "pending", "failed"))
-    ).toBe("1 done · 2 sent to the Queue · 1 did not go through")
+    ).toBe("1 done · 2 sent for your approval · 1 did not go through")
     expect(proposedMessage(states("rejected"))).toBe("1 not allowed")
   })
 })
@@ -244,12 +244,12 @@ describe("proposeTodo", () => {
 
 describe("rejectionMessage", () => {
   test("says when eido has no way to do it", () => {
-    expect(rejectionMessage("no_writer")).toBe("Eido isn't set up to do this.")
+    expect(rejectionMessage("no_writer")).toBe("eido isn't set up to do this.")
   })
 
   test("words the ambiguous-connector reason", () => {
     expect(rejectionMessage("ambiguous_operation")).toBe(
-      "Eido couldn't tell which mail connector to use for this email."
+      "eido couldn't tell which mail account to use."
     )
   })
 

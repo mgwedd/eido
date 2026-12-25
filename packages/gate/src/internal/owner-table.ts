@@ -11,6 +11,7 @@ import {
   approvedControlValue,
   controlApprovalChallenge,
   prepareControlApproval,
+  supersedePrepared,
   withControlApproval,
 } from "./control-approvals"
 import type {
@@ -48,6 +49,14 @@ export class OpensAccess extends Error {
   }
 }
 
+/** The value in force is no longer the one a change was made from. */
+export class SettingStale extends Error {
+  constructor(name: string) {
+    super(`the ${name} changed since you opened them`)
+    this.name = "SettingStale"
+  }
+}
+
 /**
  * Runs a change that needs no signature, and leaves one row in the log when it would have opened
  * something: whoever holds the session tried to open access without the passkey.
@@ -74,10 +83,15 @@ export function refusedOpening<T>(
 export type OwnerTable<T> = {
   /** Parses a value as `prepare` does; throws `OwnerTableInvalid`. */
   checked: (value: unknown) => T
-  /** Prepares the ceremony over exactly this value; it is the whole replacement. */
+  /**
+   * Prepares the ceremony over exactly this value; it is the whole replacement. `replaces` is the
+   * hash of the value the change was made from, and another one in force throws `SettingStale`. A
+   * screen that shows only what changes has to send it. One that shows the whole new value does not.
+   */
   prepare: (
     db: DatabaseSync,
-    value: unknown
+    value: unknown,
+    replaces?: string
   ) => PreparedControlApproval & { challenge: string; value: T }
   /** Replaces the stored value only inside a verified, single-use approval of this exact value. */
   set: (
@@ -90,8 +104,11 @@ export type OwnerTable<T> = {
    * ever signed or closed. Throws when it does not verify.
    */
   approved: (db: DatabaseSync) => T
-  /** Replaces the value in force with one that lets through less. Needs no signature. */
-  narrow: (db: DatabaseSync, value: unknown) => T
+  /**
+   * Replaces the value in force with one that lets through less. Needs no signature. `replaces` is
+   * as for `prepare`. What was prepared for signing before is worthless from then on.
+   */
+  narrow: (db: DatabaseSync, value: unknown, replaces?: string) => T
 }
 
 export type OwnerTableOptions<T> = {
@@ -188,11 +205,26 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
     })
   }
 
+  function checkReplaces(inForce: T, replaces: string): void {
+    if (replaces !== payloadHash(inForce ?? null)) throw new SettingStale(name)
+  }
+
+  /** Nothing is in force under a value that does not verify, and signing a new one is the way out. */
+  function inForce(db: DatabaseSync): T {
+    try {
+      return approved(db)
+    } catch (error) {
+      if (error instanceof OwnerTableUnverified) return options.empty
+      throw error
+    }
+  }
+
   return {
     checked,
 
-    prepare(db, value) {
+    prepare(db, value, replaces) {
       const parsed = checked(value)
+      if (replaces !== undefined) checkReplaces(inForce(db), replaces)
       const prepared = prepareControlApproval(db, "policy.set", target, parsed)
       return {
         ...prepared,
@@ -228,15 +260,18 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
 
     approved,
 
-    narrow(db, value) {
+    narrow(db, value, replaces) {
       const parsed = checked(value)
-      if (canonicalize(approved(db) ?? null) === canonicalize(parsed))
-        return parsed
+      const before = approved(db)
+      // Asked again after an answer that got lost: it is so already.
+      if (canonicalize(before ?? null) === canonicalize(parsed)) return parsed
+      if (replaces !== undefined) checkReplaces(before, replaces)
       return refusedOpening(db, target, () =>
         controlTransaction(db, "narrowing", () => {
           if (options.narrower?.(approved(db), parsed) !== true)
             throw new OpensAccess(name)
           storeNarrowing(db, target, parsed)
+          supersedePrepared(db, "policy.set", target)
           return parsed
         })
       )

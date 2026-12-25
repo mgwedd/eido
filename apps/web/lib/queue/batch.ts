@@ -1,8 +1,8 @@
-// The words and rules of approving several changes on the Queue page, apart from the component.
-import {
-  type AccessConfirm,
-  type GateBatchDecisionResult,
-  type Intent,
+// The words and rules of approving several changes in the waiting card, apart from the component.
+import type {
+  AccessConfirm,
+  GateBatchDecisionResult,
+  Intent,
 } from "@eido/schemas"
 import {
   BATCH_MAX,
@@ -168,7 +168,7 @@ export function itemText(execution: ItemExecution): string {
   if (execution === undefined) return "Approved."
   if (execution === "executed") return "Done."
   if (execution === "running")
-    return "Approved and still running. If it does not finish, Activity lists it under Did not run."
+    return "Still running. What eido did says how it ends."
   return OUTCOME_TEXT[execution]
 }
 
@@ -199,7 +199,7 @@ export const refusalText = (
 ): string =>
   reason === "signature" && strength === "passkey"
     ? "Your passkey wasn’t accepted. Nothing was approved."
-    : "Eido could not approve these. Nothing was approved."
+    : "eido couldn't approve these. Nothing was approved."
 
 export const UNCONFIRMED_TEXT =
-  "No answer from your Mac, so these may or may not be approved. Check the Queue and Activity before you try again. Nothing runs twice."
+  "No answer from your Mac, so these may or may not be approved. Check the list before you try again. Nothing runs twice."

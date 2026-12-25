@@ -171,6 +171,7 @@ async function drafterDeps(
     queue: () => Promise.resolve(queue),
     limiter: createProposalLimiter({ maxProposalsPerHour }),
     budgetTokens: () => 2000,
+    timezone: () => Promise.resolve("Etc/UTC"),
     charsPerToken: 3,
     now: () => new Date("2030-03-01T12:00:00.000Z"),
   }
@@ -233,7 +234,7 @@ describe("POST /replies/draft", () => {
       kind: "email.draft",
       tier: "auto",
       state: "approved",
-      activityHref: "/activity?intent=int_7",
+      activityHref: "/?open=done&intent=int_7",
       created: true,
     })
     expect(gate.proposals.map((p) => p.intent)).toEqual([
@@ -256,7 +257,7 @@ describe("POST /replies/draft", () => {
     const body = (await (await post(handle, { obligationId: id })).json()) as {
       activityHref: string
     }
-    expect(body.activityHref).toBe("/activity?intent=int%2F7%26x")
+    expect(body.activityHref).toBe("/?open=done&intent=int%2F7%26x")
   })
 
   test("a Proton thread pins the Proton connector's manifest name", async () => {
@@ -282,7 +283,7 @@ describe("POST /replies/draft", () => {
       kind: "email.draft",
       tier: "auto",
       state: "executed",
-      activityHref: "/activity?intent=int_1",
+      activityHref: "/?open=done&intent=int_1",
       created: false,
     })
     expect(gate.proposals).toHaveLength(1)

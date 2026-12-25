@@ -1,14 +1,18 @@
 "use client"
 
-import { ArrowDown, ArrowUp, Plus, TriangleAlert } from "lucide-react"
+import { ArrowDown, ArrowUp, Plus } from "lucide-react"
 import * as React from "react"
 
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { InfoTip } from "@/components/info-tip"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   fallThroughKinds,
   keyFlag,
+  KIND_NAMES,
+  kindNames,
   providerLabel,
   type DraftBucket,
   type DraftProvider,
@@ -82,7 +86,7 @@ function BucketCard({
         <CardHeader className="flex flex-row items-start gap-3">
           <button
             type="button"
-            aria-label={`Bucket ${index + 1}, ${bucket.name}`}
+            aria-label={`Route ${index + 1}, ${bucket.name}`}
             aria-current={selected || undefined}
             onClick={onSelect}
             onKeyDown={(event) => {
@@ -108,29 +112,28 @@ function BucketCard({
             </span>
             <span className="flex flex-wrap gap-1">
               {bucket.kinds.map((kind) => (
-                <Badge key={kind} variant="outline" className="font-mono">
-                  {kind}
+                <Badge key={kind} variant="outline">
+                  {KIND_NAMES[kind]}
                 </Badge>
               ))}
             </span>
             {fallThrough.length === 0 ? null : (
               <span className="text-xs text-muted-foreground">
-                Fall-through for {fallThrough.join(", ")}: used when an earlier
-                bucket does not match.
+                An earlier route also takes {kindNames(fallThrough)}
               </span>
             )}
             <Chain bucket={bucket} />
             {flag === undefined ? null : (
-              <span className="flex items-center gap-1.5 text-xs text-destructive">
-                <TriangleAlert aria-hidden className="size-3.5" />
+              <ProblemLine role={undefined} className="text-xs">
                 {flag}
-              </span>
+              </ProblemLine>
             )}
           </button>
           <div className="flex shrink-0 flex-col gap-1">
             <Button
               type="button"
-              size="icon-sm"
+              size="icon"
+              className="size-11"
               variant="ghost"
               aria-label={`Move ${bucket.name} up`}
               disabled={index === 0}
@@ -140,7 +143,8 @@ function BucketCard({
             </Button>
             <Button
               type="button"
-              size="icon-sm"
+              size="icon"
+              className="size-11"
               variant="ghost"
               aria-label={`Move ${bucket.name} down`}
               disabled={index === count - 1}
@@ -176,21 +180,24 @@ function BucketList({
   onAdd: () => void
 }) {
   return (
-    <section aria-label="Buckets" className="flex flex-col gap-3">
+    <section aria-label="Routes" className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium text-muted-foreground">
-          Buckets · first match wins
-        </h2>
+        <span className="flex items-center gap-1">
+          <h3 className="text-sm font-medium text-muted-foreground">Routes</h3>
+          <InfoTip label="Which route takes a request">
+            The first one that has the kind of work and room for its length.
+          </InfoTip>
+        </span>
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          className="min-h-11"
           disabled={!canAdd}
           title={addReason}
           onClick={onAdd}
         >
           <Plus aria-hidden />
-          Add bucket
+          Add route
         </Button>
       </div>
       <ol className="flex flex-col gap-3">
@@ -213,7 +220,7 @@ function BucketList({
       <Card size="sm" className="border-dashed">
         <CardContent className="flex items-center gap-2 text-sm text-muted-foreground">
           <span aria-hidden>∅</span>
-          No bucket matches → Local model
+          Anything else → Local model
         </CardContent>
       </Card>
     </section>

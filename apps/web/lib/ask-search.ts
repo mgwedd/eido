@@ -10,12 +10,12 @@ import type {
 
 export type SearchHit = CoreApiConversationSearch["hits"][number]
 
-/** The Show filter on the board: All, Turns and Digests map to the core `kind` values. */
+/** What is searched: every message, or the summaries core wrote of older chats. */
 export type KindFilter = "any" | "raw" | "digest"
 export const KIND_FILTERS: readonly { value: KindFilter; label: string }[] = [
   { value: "any", label: "All" },
-  { value: "raw", label: "Turns" },
-  { value: "digest", label: "Digests" },
+  { value: "raw", label: "Messages" },
+  { value: "digest", label: "Summaries" },
 ]
 
 export const SEARCH_DEBOUNCE_MS = 250
@@ -62,44 +62,6 @@ export function isSearchable(query: string): boolean {
 
 export function matchCountLabel(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "match" : "matches"}`
-}
-
-/** Where the Ask page is: the question box, or search with an optional open conversation. */
-export type AskRoute = {
-  search: string | null
-  conversation: string | null
-  turn: string | null
-}
-export const ASK_ROUTE: AskRoute = {
-  search: null,
-  conversation: null,
-  turn: null,
-}
-
-export function isSearchRoute(route: AskRoute): boolean {
-  return route.search !== null || route.conversation !== null
-}
-
-export function parseRoute(queryString: string): AskRoute {
-  const params = new URLSearchParams(queryString)
-  const conversation = params.get("conversation")
-  return {
-    search: params.get("search"),
-    conversation: conversation === "" ? null : conversation,
-    turn:
-      conversation === null || conversation === "" ? null : params.get("turn"),
-  }
-}
-
-export function routeUrl(route: AskRoute): string {
-  const params = new URLSearchParams()
-  if (route.search !== null) params.set("search", route.search)
-  if (route.conversation) {
-    params.set("conversation", route.conversation)
-    if (route.turn) params.set("turn", route.turn)
-  }
-  const query = params.toString()
-  return query === "" ? "/ask" : `/ask?${query}`
 }
 
 export type SearchLoad =
@@ -172,5 +134,5 @@ export function conversationDate(
 }
 
 export function turnCountLabel(count: number): string {
-  return `${count.toLocaleString()} ${count === 1 ? "turn" : "turns"} · read only`
+  return `${count.toLocaleString()} ${count === 1 ? "message" : "messages"}`
 }

@@ -7,14 +7,22 @@ import {
   opensAccess,
   takeOffers,
   validateGateAccessValue,
+  type GateAccessLine,
   type GateAccessRules,
   type GateAccessView,
 } from "@eido/schemas"
 import AccessCard from "../components/access/access-card"
+import { OpenThingProvider } from "../components/things/context"
+import { keepAccessDraft } from "../lib/access/kept-draft"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { ASK_AFTER_MS } from "../hooks/use-asked"
 import { REFRESH_MESSAGE } from "../hooks/use-refresh-on-return"
-import { ACCESS_HASH, accessRules, accessView } from "./fixtures/access"
+import {
+  ACCESS_HASH,
+  accessRules,
+  accessView,
+  suggestion,
+} from "./fixtures/access"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   json,
@@ -80,6 +88,13 @@ async function press(name: string) {
 const ticks = () => [
   ...container.querySelectorAll<HTMLInputElement>("li label input"),
 ]
+/** One press of a key on the main dial. */
+const turn = (key: string) =>
+  act(() => {
+    container
+      .querySelector('input[type="range"]')
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+  })
 const sentence = () => container.querySelector("[data-sentence]")?.textContent
 
 /** Rules from earlier settings, which the owner never chose: Email opens a little, the rest not. */
@@ -151,14 +166,16 @@ test("the one list says only what each default would change, in under 90 words",
   )
   await show()
   const words = [
-    ...container.querySelectorAll("h2, li, section > p, button"),
+    ...container.querySelectorAll("h2, h3, li, section > p, button"),
   ].map((one) => one.textContent)
   expect(words).toEqual([
     "Let Claude have this?",
-    "Email: nothing → a short summary; can ask Eido questions and see who is owed a reply",
-    "Texts: nothing → who, when and the gist",
-    "Money: nothing → who, when and the subject",
-    "Documents: nothing → a short summary",
+    "Gets nothing today",
+    "Email: a short summary; can ask eido questions and see who is owed a reply",
+    "Texts: who, when and the gist",
+    "Money: who, when and the subject",
+    "Documents: a short summary",
+    "Open today, gets more",
     "Calendar: contact details no longer hidden",
     "To-dos: contact details no longer hidden; changes them without asking",
     "Hidden in all of these: account numbers and sensitive subjects.",
@@ -168,7 +185,7 @@ test("the one list says only what each default would change, in under 90 words",
     "See rules",
   ])
   // The buttons aside, which are not part of what is read before them.
-  expect(words.slice(0, 9).join(" ").split(/\s+/).length).toBeLessThan(90)
+  expect(words.slice(0, 11).join(" ").split(/\s+/).length).toBeLessThan(90)
   expect(
     [...container.querySelectorAll("[role=checkbox]")].map((box) =>
       box.getAttribute("aria-checked")
@@ -216,7 +233,7 @@ test("invariant: keeping things as they are is a tap, and opens nothing", async 
   expect(document.activeElement?.textContent).toBe("Kept as it was.")
   // Then the rules, as they are now.
   expect(sentence()).toBe(
-    "Claude gets nothing from email about any topic from anyone, and may change nothing."
+    "Claude gets nothing from email, and may change nothing."
   )
 })
 
@@ -291,11 +308,50 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
 })
 
+test.each(["card", "full"] as const)(
+  "a link to a rule opens that rule at %s size, and the new defaults stay a press away",
+  async (size) => {
+    openGate(due)
+    await show({ thing: "area:todos", party: "claude" }, size)
+    expect(sentence()).toMatch(/^Claude gets every word of to-dos/)
+    expect(container.querySelector("li label")).toBeNull()
+    const rule = container.querySelector('[aria-label="Rule"]')
+    expect(
+      (rule?.compareDocumentPosition(button("See the new defaults")) ?? 0) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    await press("See the new defaults")
+    expect(container.querySelectorAll("li label")).toHaveLength(6)
+    await press("See rules")
+    expect(sentence()).toMatch(/^Claude gets every word of to-dos/)
+  }
+)
+
+test("a change is drawn with an arrow and read aloud from what is to what will be", async () => {
+  openGate({
+    ...due,
+    rules: accessRules({
+      dial: 0,
+      groups: [],
+      lines: [
+        { party: "claude", thing: "area:email", see: 5, hide: [], act: 0 },
+      ],
+    }),
+  })
+  await show()
+  const email = [...container.querySelectorAll("li")].find((one) =>
+    one.textContent.startsWith("Email")
+  )
+  expect(email?.textContent).toContain("Email: only a count to a short summary")
+  expect(email?.querySelectorAll("svg[aria-hidden]").length).toBeGreaterThan(0)
+  expect(email?.querySelector("span.sr-only")?.textContent).toBe(" to ")
+})
+
 /** How the chat mounts any card: fetched when it first opens, given its link's names and a size. */
 const InChat: React.ComponentType<{
   params: Readonly<Record<string, string>>
   size: "card" | "full"
-}> = React.lazy(() => import("../components/access/access-card"))
+}> = React.lazy(() => import("../components/things/access"))
 
 test("it is a card like any other in the chat, and keeps a draft when it grows", async () => {
   openGate(accessView())
@@ -310,10 +366,9 @@ test("it is a card like any other in the chat, and keeps a draft when it grows",
     })
   await chat("card")
   await waitUntil(() => sentence() !== undefined, "the card never showed")
-  expect(sentence()).toMatch(/^Eido works on to-dos/)
-  // The chat draws the title, and says nothing of what covers the foot of the screen.
+  expect(sentence()).toMatch(/^eido works on to-dos/)
+  // The chat draws the title.
   expect(container.querySelector("h1")).toBeNull()
-  expect(container.innerHTML).not.toContain("[--below-bar:")
   const dial = container.querySelector('input[type="range"]')
   act(() => {
     dial?.dispatchEvent(
@@ -322,15 +377,15 @@ test("it is a card like any other in the chat, and keeps a draft when it grows",
   })
   await chat("full")
   const bar = container.querySelector("[aria-label=Changes]")
-  expect(bar?.textContent).toContain("Balanced → Guarded")
-  expect(bar?.className).toContain("bottom-[var(--below-bar,0px)]")
+  expect(bar?.textContent).toContain("Balanced to Guarded")
+  expect(bar?.className).toContain("bottom-0")
 })
 
 test("coming back reads the rules again, and a draft stays over them", async () => {
   const worker = new EventTarget()
   vi.stubGlobal("navigator", { serviceWorker: worker, userAgent: "" })
   stubOwnerGate({ "/access": json(200, accessView()) })
-  await show()
+  await show({}, "full")
   let later = Date.now()
   const back = async () => {
     later += 60_000
@@ -352,12 +407,7 @@ test("coming back reads the rules again, and a draft stays over them", async () 
   expect(sentence()).toMatch(/^Claude gets every word of email/)
   expect(container.querySelector("[aria-label=Changes]")).toBeNull()
 
-  const dial = container.querySelector('input[type="range"]')
-  act(() => {
-    dial?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })
-    )
-  })
+  turn("ArrowLeft")
   stubOwnerGate({ "/access": json(500, {}) })
   await back()
   // A read that fails leaves everything on screen.
@@ -366,7 +416,7 @@ test("coming back reads the rules again, and a draft stays over them", async () 
   await back()
   expect(
     container.querySelector("[aria-label=Changes]")?.textContent
-  ).toContain("Balanced → Open")
+  ).toContain("Balanced to Open")
 })
 
 /** Moves the main dial by one stop. */
@@ -390,7 +440,7 @@ describe("a draft lives in the tab until it is saved or discarded", () => {
     await show({}, "full")
     nudge("ArrowLeft")
     await again()
-    expect(bar()).toContain("Balanced → Guarded")
+    expect(bar()).toContain("Balanced to Guarded")
     expect(document.activeElement?.textContent).toBe("You left this unsaved.")
     // Undo goes back to what is in force, and there is nothing left to keep.
     await press("Undo")
@@ -424,7 +474,7 @@ describe("a draft lives in the tab until it is saved or discarded", () => {
     stubPasskey(() => Promise.resolve(new FakeCredential()))
     const calls = openGate(now)
     await again()
-    expect(bar()).toContain("Guarded → Open")
+    expect(bar()).toContain("Guarded to Open")
     expect(bar()).toContain(
       "The rules changed somewhere else. This is what your change does to them now."
     )
@@ -452,6 +502,26 @@ describe("a draft lives in the tab until it is saved or discarded", () => {
     await press("Cancel")
     expect(container.querySelectorAll("li label")).toHaveLength(6)
   })
+
+  test("once it is saved, the list is about the rules it became", async () => {
+    const calls = openGate(due, {
+      "/access/close": ({ body }) => {
+        const sent = validateGateAccessValue(body)
+        if (!sent.ok) throw new Error("not a value")
+        const rules = sent.value.rules
+        return json(200, { ...due, rules, hash: "c".repeat(64) })
+      },
+    })
+    keepAccessDraft({
+      rules: { ...earlier, lines: [] },
+      replaces: due.hash,
+    })
+    await show({ review: "1" }, "full")
+    await press("Save")
+    await press("Keep as is")
+    const closes = sentTo(calls, "/access/close")
+    expect(closes.at(-1)).toMatchObject({ replaces: "c".repeat(64) })
+  })
 })
 
 test("a card draws fewer groups than the full size", async () => {
@@ -465,10 +535,168 @@ test("a card draws fewer groups than the full size", async () => {
   }))
   openGate(accessView({ rules: accessRules({ groups, lines: [] }) }))
   await show({}, "card")
-  expect(button("17 more")).toBeDefined()
+  expect(button("19 more")).toBeDefined()
   act(() => root.render(null))
   await show({}, "full")
   expect(button("15 more")).toBeDefined()
+})
+
+test("a card that draws every group has only the header's way to full size", async () => {
+  openGate(accessView({ rules: accessRules({ groups: [], lines: [] }) }))
+  await show({}, "card")
+  expect(
+    [...container.querySelectorAll("button")].filter((one) =>
+      /more$|control/i.test(one.textContent)
+    )
+  ).toEqual([])
+})
+
+describe("in a card", () => {
+  const relax = (id: string) => suggestion({ id: id.repeat(64) })
+  const has = (name: string) =>
+    [...container.querySelectorAll("button")].some(
+      (one) => one.textContent === name
+    )
+
+  test("the dial, the graph and the rule are there, and the rest is one press away over the same draft", async () => {
+    openGate(accessView({ suggestions: [relax("b"), relax("c")] }))
+    const open = vi.fn()
+    const draw = (size: "card" | "full") => {
+      act(() =>
+        root.render(
+          <OpenThingProvider value={open}>
+            <AccessCard params={{}} size={size} />
+          </OpenThingProvider>
+        )
+      )
+      return settle()
+    }
+    await draw("card")
+    expect(container.querySelector('input[type="range"]')).not.toBeNull()
+    expect(
+      container.querySelector('[aria-label="Access graph"]')
+    ).not.toBeNull()
+    expect(sentence()).toMatch(/^Claude gets a short summary of email/)
+    expect(
+      container.querySelectorAll('[aria-label="Suggestions"] li')
+    ).toHaveLength(1)
+    for (const name of [
+      "Guide me",
+      "Undo",
+      "New rule",
+      "Stop all email for Claude",
+    ])
+      expect(has(name), name).toBe(false)
+    expect(container.textContent).not.toContain("Whatever you set")
+    expect(container.textContent).not.toContain("What Claude gets")
+
+    // A change made in the card is still waiting at full size.
+    await press("Change the rule")
+    expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
+    await press("2 more")
+    expect(open).toHaveBeenCalledWith("access", {}, { full: true })
+    await draw("full")
+    expect(button("Stop all email for Claude")).toBeDefined()
+    expect(container.textContent).toContain("Whatever you set")
+    expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
+  })
+
+  test("invariant: what a passkey would open is said beside the button", async () => {
+    openGate(accessView({ suggestions: [relax("b")] }))
+    await show()
+    await press("Change the rule")
+    const changes = container.querySelector("[aria-label=Changes]")
+    expect(changes?.textContent).toContain(
+      "Email for Claude: sends without asking to businesses you’ve emailed before"
+    )
+    expect(changes?.textContent).toContain(
+      "What Claude reads leaves your Mac and can’t be taken back."
+    )
+    expect(
+      changes?.querySelector("[data-strength]")?.getAttribute("data-strength")
+    ).toBe("passkey")
+  })
+
+  test("invariant: with more to open than the bar has room for, a list of all of it holds the button", async () => {
+    openGate(accessView())
+    await show()
+    turn("End")
+    const signs = () => container.querySelectorAll("[data-strength]")
+    expect(signs()).toHaveLength(0)
+    await press("See all 6")
+    expect(container.querySelector("h2")?.textContent).toBe(
+      "Allow all of this?"
+    )
+    const rows = [...container.querySelectorAll("li")]
+    expect(rows.map((row) => row.textContent?.split(":")[0])).toEqual([
+      "Email for Claude",
+      "Texts for Claude",
+      "Money for Claude",
+      "Documents for Claude",
+      "Calendar for Claude",
+      "To-dos for Claude",
+    ])
+    expect(signs()).toHaveLength(1)
+    expect(button("Allow with passkey").dataset["strength"]).toBe("passkey")
+  })
+
+  test("what goes on past a closed area is said beside the rule, and can be closed too", async () => {
+    const rules = accessRules({ dial: 0 })
+    const calls = openGate(accessView({ rules }))
+    await show()
+    expect(container.textContent).toContain(
+      "Claude still gets every word about Garden in email"
+    )
+    await press("Stop that too")
+    const [sent] = sentTo(calls, "/access/close")
+    expect(sent).toMatchObject({
+      rules: { lines: [{ thing: "group:garden", see: 0, act: 0 }] },
+      replaces: ACCESS_HASH,
+    })
+    expect(container.textContent).not.toContain("still gets")
+    // What was closed can be put back, which takes the passkey.
+    await press("Put back")
+    expect(button("Allow with passkey")).toBeDefined()
+  })
+
+  test("the rest of the rules are at full size", async () => {
+    const groups = Array.from({ length: 4 }, (_, n) => ({
+      id: `person-${String(n)}`,
+      kind: "person" as const,
+      name: `Person ${String(n)}`,
+      match: [`p${String(n)}@example.com`],
+      about: "",
+      areas: [],
+    }))
+    openGate(accessView({ rules: accessRules({ groups, lines: [] }) }))
+    const open = vi.fn()
+    const draw = (size: "card" | "full") => {
+      act(() =>
+        root.render(
+          <OpenThingProvider value={open}>
+            <AccessCard params={{}} size={size} />
+          </OpenThingProvider>
+        )
+      )
+      return settle()
+    }
+    await draw("card")
+    await press("3 more")
+    expect(open).toHaveBeenCalledWith("access", {}, { full: true })
+    const people = () =>
+      container.querySelectorAll('[data-node^="group:person"]').length
+    expect(people()).toBe(1)
+    await draw("full")
+    expect(people()).toBe(4)
+  })
+
+  test("rules that could not be checked say so", async () => {
+    openGate(accessView({ verified: false }))
+    await show()
+    expect(container.querySelector("[role=alert]")?.textContent).toContain(
+      "Your rules could not be checked"
+    )
+  })
 })
 
 test("what still does as an earlier setting said is on the screen, with what ends it", async () => {
@@ -493,6 +721,72 @@ test("what still does as an earlier setting said is on the screen, with what end
   expect(container.textContent).toContain(said)
   expect(container.textContent).toContain(
     "After you sign, only your rules count."
+  )
+})
+
+const NOTHING: Pick<GateAccessLine, "see" | "hide" | "act"> = {
+  see: 0,
+  hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+  act: 0,
+}
+
+test("closing goes to the gate in one request, over the rules on screen", async () => {
+  const closed = accessView({ hash: "c".repeat(64) })
+  const calls = stubOwnerGate({
+    "/access": json(200, accessView()),
+    "/access/close": json(200, closed),
+  })
+  await show({}, "full")
+  await press("Stop all email for Claude")
+  expect(container.textContent).toContain("Claude gets nothing from email now.")
+  const [close] = calls.filter((call) => call.path === "/access/close")
+  expect(close?.body).toEqual({
+    replaces: ACCESS_HASH,
+    rules: accessRules({
+      lines: [
+        ...accessRules().lines,
+        // Garden's own rule would go on giving its mail, so it is closed there too.
+        { party: "claude", thing: "group:email/garden", ...NOTHING },
+        { party: "claude", thing: "area:email", ...NOTHING },
+      ],
+    }),
+  })
+})
+
+test("a session that ended offers the way back here, and a draft stays on screen", async () => {
+  window.history.replaceState({}, "", "/?open=access&thing=area:docs")
+  const signIn = () =>
+    [...container.querySelectorAll("a")]
+      .find((link) => link.textContent === "Sign in")
+      ?.getAttribute("href")
+  const back =
+    "/unlock?next=%2F%3Fopen%3Daccess%26thing%3Darea%3Adocs&expired=1"
+  stubOwnerGate({ "/access": json(401, {}) })
+  await show()
+  expect(signIn()).toBe(back)
+
+  stubOwnerGate({
+    "/access": json(200, accessView()),
+    "/access/close": json(401, {}),
+  })
+  act(() => root.render(<AccessCard key="again" params={{}} size="full" />))
+  await settle()
+  turn("Home")
+  await press("Save")
+  expect(
+    container.querySelector("[aria-label=Changes]")?.textContent
+  ).toContain("Your session ended. Nothing changed.")
+  expect(signIn()).toBe(back)
+  expect(container.textContent).toContain("Balanced to Closed")
+})
+
+test("Retry reads the rules again", async () => {
+  stubOwnerGate({ "/access": json(500, {}) })
+  await show()
+  stubOwnerGate({ "/access": json(200, accessView()) })
+  await press("Retry")
+  expect(container.querySelector('[aria-label="Rule"] h2')?.textContent).toBe(
+    "Email for Claude"
   )
 })
 
@@ -588,7 +882,7 @@ test("a list that could not ask reads the rules once more, and does not go on as
   // The rules had changed since they were read: it is asked about those by itself.
   const now = { ...due, off: ["reply_tracking"], hash: "d".repeat(64) }
   const later = openGate(now, { [TOLD]: json(200, { tools: [] }) })
-  await press("Try again")
+  await press("Retry")
   await asked()
   expect(sentTo(later, TOLD)).toHaveLength(1)
   expect(button("Allow with passkey").disabled).toBe(false)
@@ -621,7 +915,7 @@ test("an older eido says to update it, and offers nothing that cannot work", asy
   stubOwnerGate({ "/access": json(404, { code: "not_found", message: "no" }) })
   await show()
   expect(container.querySelector("[role=alert]")?.textContent).toBe(
-    "Eido on your Mac is older than this page. Update it to set who gets what."
+    "eido on your Mac is out of date. Update it to set who gets what."
   )
   expect(container.querySelector("button")).toBeNull()
 })

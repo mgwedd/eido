@@ -3,9 +3,8 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Loader2, Lock } from "lucide-react"
+import { Loader2 } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { Input } from "@eido/ui/components/input"
@@ -14,6 +13,7 @@ import { enrol, loadPasskeyCreatedAt } from "@/lib/enrol"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
+import { ProblemLine } from "@/components/trace-lines"
 import { passkeysSupported } from "@/lib/auth/passkey"
 import { checkEnvironment, loadCredentialStatus } from "@/lib/auth/unlock"
 import type { Environment } from "@/lib/auth/unlock"
@@ -31,11 +31,11 @@ type EnrollState =
   | { status: "unsupported" }
 
 const MESSAGES = {
-  offline: "Enrollment needs a connection to the Mac.",
+  offline: "Can't reach eido. Check that Tailscale is connected.",
   "wrong-origin":
-    "Open Eido from its Tailscale address to enroll. Passkeys are bound to that address.",
+    "Open eido at its Tailscale address. The passkey works only there.",
   unsupported:
-    "This browser cannot create passkeys. Use Safari on iOS 17+ or a current desktop browser.",
+    "This browser can't create passkeys. Use Safari on iOS 17 or later, or a current desktop browser.",
 } as const
 
 function alertMessage(
@@ -44,7 +44,7 @@ function alertMessage(
 ): string | null {
   switch (state.status) {
     case "cancelled":
-      return `${copy.subject} was cancelled. Nothing was saved. You can try again.`
+      return `${copy.subject} was cancelled. Nothing was saved.`
     case "offline":
     case "wrong-origin":
     case "unsupported":
@@ -52,9 +52,7 @@ function alertMessage(
     case "rejected":
       return state.message
     case "check-failed":
-      return state.offline
-        ? MESSAGES.offline
-        : "Couldn't check this device with the gate."
+      return state.offline ? MESSAGES.offline : "Couldn't check this device."
     default:
       return null
   }
@@ -70,18 +68,11 @@ function progressMessage(
     case "enrolling":
       return `Waiting for ${copy.waitingFor}…`
     case "enrolled":
-      return "This phone can now approve actions."
+      return "This device can now approve actions."
     default:
       return ""
   }
 }
-
-const steps = (copy: ReturnType<typeof authenticatorCopy>) =>
-  [
-    "On the Mac, generate a one-time enrollment code",
-    "Enter it here",
-    copy.createPasskey,
-  ] as const
 
 function EnrollCard({
   state,
@@ -113,37 +104,30 @@ function EnrollCard({
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Set up this device
-            </p>
             <h1 className="text-xl font-semibold tracking-tight">
-              Enroll your phone with a passkey
+              Set up this device
             </h1>
-            <p className="text-sm text-muted-foreground">
-              Eido has no passwords. This phone will approve actions by signing
-              them with {copy.signWith}.
-            </p>
+            {state.status === "enrolled" ? null : (
+              <p className="text-sm text-muted-foreground">
+                It will approve actions with {copy.signWith}.
+              </p>
+            )}
           </header>
 
-          <Alert role="note">
-            <Lock aria-hidden />
-            <AlertDescription>
-              Enrollment starts on the Mac. You need physical access to it to
-              make a code; there is no way to enroll from this phone alone.
-            </AlertDescription>
-          </Alert>
-
-          <div role="status" className="flex items-center gap-2 text-sm">
+          <div
+            role="status"
+            className="flex items-center gap-2 text-sm empty:sr-only"
+          >
             {progress !== "" ? (
               <>
                 {state.status === "enrolled" ? null : (
                   <Loader2
                     aria-hidden
-                    className="size-4 animate-spin text-muted-foreground"
+                    className="size-4 text-muted-foreground motion-safe:animate-spin"
                   />
                 )}
                 <span>{progress}</span>
@@ -151,11 +135,7 @@ function EnrollCard({
             ) : null}
           </div>
 
-          {error !== null ? (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
+          {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
 
           {state.status === "enrolled" ? (
             <>
@@ -166,13 +146,8 @@ function EnrollCard({
                     dateStyle: "medium",
                     timeStyle: "short",
                   })}
-                  . It is revoked from the Mac.
                 </p>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  A passkey is revoked from the Mac.
-                </p>
-              )}
+              ) : null}
               <Link
                 href={
                   state.signedIn
@@ -188,7 +163,7 @@ function EnrollCard({
 
           {state.status === "check-failed" ? (
             <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">
-              Try again
+              Retry
             </Button>
           ) : null}
 
@@ -200,24 +175,11 @@ function EnrollCard({
                 if (!enrolling && code.trim() !== "") onEnrol()
               }}
             >
-              <ol className="flex flex-col gap-2 text-sm">
-                {steps(copy).map((step, index) => (
-                  <li key={step} className="flex items-center gap-3">
-                    <span
-                      aria-hidden
-                      className="flex size-6 shrink-0 items-center justify-center rounded-full border text-xs"
-                    >
-                      {index + 1}
-                    </span>
-                    {step}
-                  </li>
-                ))}
-              </ol>
-
               <div className="flex flex-col gap-2">
-                <Label htmlFor="enroll-code">One-time code from the Mac</Label>
+                <Label htmlFor="enroll-code">One-time code</Label>
                 <Input
                   id="enroll-code"
+                  aria-describedby="enroll-code-from"
                   value={code}
                   onChange={(event) => onCodeChange(event.target.value)}
                   disabled={enrolling}
@@ -227,8 +189,12 @@ function EnrollCard({
                   spellCheck={false}
                   className="h-12 rounded-xl font-mono text-base tracking-widest"
                 />
-                <p className="text-xs text-muted-foreground">
-                  Expires 10 minutes after it is shown. Single use.
+                <p
+                  id="enroll-code-from"
+                  className="text-xs text-muted-foreground"
+                >
+                  Make it on the Mac, or on a device you already use. It works
+                  once, for 10 minutes.
                 </p>
               </div>
 
@@ -245,17 +211,13 @@ function EnrollCard({
             </form>
           ) : null}
 
-          {host !== null ? (
-            <div className="flex flex-col gap-1 rounded-lg border p-3">
-              <span className="text-xs text-muted-foreground">
-                Passkey will be bound to
+          {host !== null && state.status !== "enrolled" ? (
+            <p className="text-xs text-muted-foreground">
+              The passkey works only at{" "}
+              <span className="font-mono break-all text-foreground">
+                {host}
               </span>
-              <span className="font-mono text-sm break-all">{host}</span>
-              <span className="text-xs text-muted-foreground">
-                Only reachable on your tailnet. The private key stays in this
-                phone&apos;s keychain; the gate stores the public key.
-              </span>
-            </div>
+            </p>
           ) : null}
         </CardContent>
       </Card>
@@ -332,7 +294,6 @@ function EnrollView({ next }: { next: string }) {
     return (
       <RecoveryKeyCard
         recoveryKey={recoveryKey}
-        overline="Set up this device"
         onContinue={() => {
           setRecoveryKey(null)
           router.replace(next)

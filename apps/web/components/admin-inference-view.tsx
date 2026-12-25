@@ -1,6 +1,5 @@
 "use client"
 
-import { useRouter } from "next/navigation"
 import * as React from "react"
 
 import type { InferenceVendor } from "@eido/schemas"
@@ -13,6 +12,8 @@ import {
   type ReadyState,
 } from "@/components/inference-body"
 import type { KeyNotice } from "@/components/inference-vendor-keys"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import {
   STATUS_LABELS,
   VENDOR_LABELS,
@@ -29,10 +30,12 @@ import {
   saveRoutes,
   setKey,
   summarize,
+  toRoutes,
   type DraftBucket,
   type KeyReader,
   type SaveResult,
 } from "@/lib/admin/inference"
+import { heldRoutesDraft, holdRoutesDraft } from "@/lib/admin/routes-draft"
 
 const IDLE_KEYS = { vendor: null, busy: false, notice: null } as const
 
@@ -41,20 +44,6 @@ const edit = (bucket: DraftBucket) => ({
   isNew: false,
   showErrors: false,
 })
-
-/** A link the owner clicked inside the app, as the path it goes to, or null for anything else. */
-function appPath(event: MouseEvent): string | null {
-  if (event.defaultPrevented || event.button !== 0) return null
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-    return null
-  const target = event.target instanceof Element ? event.target : null
-  const anchor = target?.closest("a[href]") ?? null
-  const href = anchor?.getAttribute("href") ?? null
-  if (anchor === null || href === null) return null
-  if (anchor.getAttribute("target") === "_blank") return null
-  if (!href.startsWith("/") || href.startsWith("//")) return null
-  return href === window.location.pathname ? null : href
-}
 
 /** What a key change came to, as the line the key card shows. */
 function keyNotice(
@@ -85,7 +74,6 @@ function keyNotice(
 
 function AdminInferenceView() {
   const admin = useAdmin()
-  const router = useRouter()
   const mobile = useIsMobile()
   const [state, setState] = React.useState<InferenceState>({
     status: "loading",
@@ -127,19 +115,20 @@ function AdminInferenceView() {
         return {
           status: outcome.kind === "unreachable" ? "unreachable" : "error",
         }
-      const draft = fromRoutes(outcome.value.routes)
+      const saved = fromRoutes(outcome.value.routes)
+      const draft = heldRoutesDraft(toRoutes(saved)) ?? saved
       const first = draft[0]
       const open = mobileRef.current || first === undefined ? null : first
       return {
         status: "ready",
         capabilities: outcome.value.capabilities,
-        saved: draft,
+        inForce: outcome.value.routes,
+        saved,
         draft,
         selected: open?.key ?? null,
         editor: open === null ? null : edit(open),
         sign: { phase: "idle" },
         keys: IDLE_KEYS,
-        leaving: null,
       }
     },
     []
@@ -164,28 +153,27 @@ function AdminInferenceView() {
     return () => controller.abort()
   }, [read, show])
 
+  useRetryOnReturn(
+    state.status === "unreachable" || state.status === "error",
+    load
+  )
+
+  // What is on screen here is newer than a read: it holds the edits.
+  const tellOthers = useSettingsChanged(() => undefined)
+
   const dirty =
     state.status === "ready" &&
     changedRows(summarize(state.saved, state.draft)).length > 0
 
-  // An unsigned list is lost on a reload or a click on any link in the app, so both ask first.
+  // Edits not saved yet outlive this card, which can close or change size at any moment.
+  const saved = state.status === "ready" ? state.saved : null
+  const draft = state.status === "ready" ? state.draft : null
   React.useEffect(() => {
-    if (!dirty) return
-    const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
-    const click = (event: MouseEvent) => {
-      const path = appPath(event)
-      if (path === null) return
-      event.preventDefault()
-      event.stopPropagation()
-      update((ready) => ({ ...ready, leaving: path }))
-    }
-    window.addEventListener("beforeunload", beforeUnload)
-    document.addEventListener("click", click, true)
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload)
-      document.removeEventListener("click", click, true)
-    }
-  }, [dirty, update])
+    if (saved !== null) holdRoutesDraft(toRoutes(saved), dirty ? draft : null)
+  }, [saved, draft, dirty])
+  React.useEffect(() => {
+    if (saved !== null) tellOthers()
+  }, [saved, dirty, tellOthers])
 
   const reloadCapabilities = React.useCallback(async () => {
     const outcome = await loadCapabilities()
@@ -232,6 +220,7 @@ function AdminInferenceView() {
         : setKey(signed, vendor, read))
       if (!mounted.current) return
       if (result.kind === "expired") sessionEnded.current()
+      if (result.kind === "saved") tellOthers()
       const refreshed =
         result.kind === "saved" ? await reloadCapabilities() : true
       if (!mounted.current) return
@@ -249,7 +238,7 @@ function AdminInferenceView() {
             notice !== null && !refreshed
               ? {
                   role: "status",
-                  text: `${notice.text} Reload the page to see its state.`,
+                  text: `${notice.text} Open this again to see its state.`,
                 }
               : notice,
         },
@@ -372,19 +361,43 @@ function AdminInferenceView() {
                     : `${STATUS_LABELS[row.status]}: ${row.detail}`,
                 ] as const
             ),
-            ["Buckets after", String(ready.draft.length)] as const,
+            ["Routes after", String(ready.draft.length)] as const,
           ]
           const result = await saveRoutes(
             confirms.current,
-            ready.saved,
+            ready.inForce,
             ready.draft,
             fields
           )
           if (!mounted.current) return
+          if (result.kind === "stale") {
+            const now = await loadInference()
+            if (!mounted.current) return
+            if (now.kind === "expired") sessionEnded.current()
+            // The edits stay, over the list that is in force now.
+            update((item) => ({
+              ...item,
+              ...(now.kind === "ok"
+                ? {
+                    inForce: now.value.routes,
+                    saved: fromRoutes(now.value.routes),
+                    sign: { phase: "stale" },
+                  }
+                : {
+                    sign: {
+                      phase: "refused",
+                      message: notSaved("the routes changed somewhere else"),
+                    },
+                  }),
+            }))
+            return
+          }
           if (result.kind === "expired") sessionEnded.current()
           update((item) => ({
             ...item,
-            saved: result.kind === "saved" ? ready.draft : item.saved,
+            ...(result.kind === "saved"
+              ? { inForce: toRoutes(ready.draft), saved: ready.draft }
+              : {}),
             sign:
               result.kind === "saved"
                 ? { phase: "saved" }
@@ -402,18 +415,8 @@ function AdminInferenceView() {
       onCancelKey: () => update((ready) => ({ ...ready, keys: IDLE_KEYS })),
       onSignKey: (vendor, read) => runKey(vendor, read),
       onRemoveKey: (vendor) => void runKey(vendor),
-      onStay: () => update((ready) => ({ ...ready, leaving: null })),
-      onLeave: () =>
-        setState((current) => {
-          if (current.status !== "ready" || current.leaving === null)
-            return current
-          const target = current.leaving
-          // The guard is lifted with the draft, so the click that follows is not caught again.
-          queueMicrotask(() => router.push(target))
-          return { ...current, draft: current.saved, leaving: null }
-        }),
     }
-  }, [load, reloadCapabilities, router, update])
+  }, [load, reloadCapabilities, tellOthers, update])
 
   return <InferenceBody state={state} mobile={mobile} handlers={handlers} />
 }

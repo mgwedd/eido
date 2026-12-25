@@ -8,7 +8,10 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { validateConnectorManifest } from "@eido/schemas"
+import {
+  validateConnectorManifest,
+  validateGatePrepareApproval,
+} from "@eido/schemas"
 import type {
   ConnectorManifest,
   GateProposeResult,
@@ -24,6 +27,8 @@ import { createExecutor } from "../executor"
 import type { ExecutionResult } from "../executor"
 import type { GateRequest } from "../http"
 import { editIntent, intentHistory, intentStatus } from "../intents"
+import { resendAltered } from "../phone/altered"
+import { namedPendingIntents } from "../phone/pending"
 import { dataPlaneHandler } from "../routes"
 import type { GateState } from "../routes"
 import type {
@@ -54,6 +59,7 @@ import {
   CONVERSATIONS,
   fakeMessagesReader,
 } from "./fake-messages-reader.test-support"
+import type { MessagesReader } from "./reader-client"
 import { MESSAGES_SEND_SCRIPT_PATH, directMessagesSender } from "./direct-send"
 import { MESSAGES_WRITER, createMessagesTransport } from "./send"
 import type { MessagesScriptSender } from "./send"
@@ -297,6 +303,14 @@ describe("the send path, step by step", () => {
     ).toContain(TEXT)
     expect(loggedText(w.db)).not.toContain(TEXT)
     expect(JSON.stringify(auditRows(w.db))).not.toContain(ADA)
+  })
+
+  test("the owner's list says who a waiting text goes to, and never what it says", async () => {
+    const w = world()
+    const { body } = await propose(w)
+    const listed = namedPendingIntents(w.db)
+    expect(listed).toMatchObject([{ id: body.id, title: `Text to ${ADA}` }])
+    expect(JSON.stringify(listed)).not.toContain(TEXT)
   })
 
   test("skipping the approval sends nothing: a pending send does not execute", async () => {
@@ -642,6 +656,65 @@ describe("the conversation checks, at proposal and again at execution", () => {
       code: "conversation_not_allowed",
     })
     expect(w.bridged).toEqual([])
+  })
+})
+
+describe("a text altered after it was approved", () => {
+  async function altered(w: World): Promise<string> {
+    const id = await approvedSend(w)
+    w.db
+      .prepare(
+        "UPDATE intents SET payload_json = replace(payload_json, 'seven', 'nine') WHERE id = ?"
+      )
+      .run(id)
+    expect(await w.execute(id)).toEqual({ ok: false, code: "hash_mismatch" })
+    return id
+  }
+  const resend = (w: World, id: string, messages: MessagesReader | undefined) =>
+    resendAltered(
+      { db: w.db, policy: w.state.policy, webAuthn: WEBAUTHN, messages },
+      post(`/executions/${id}/altered/resend`, {}),
+      id
+    )
+
+  test("goes out as approved, once it is approved again", async () => {
+    const w = world()
+    const id = await altered(w)
+    const reply = await resend(w, id, w.state.messages)
+    expect(reply.status).toBe(200)
+    const prepared = validateGatePrepareApproval(reply.body)
+    if (!prepared.ok) throw new Error("no approval prepared")
+    const next = prepared.value.intentId
+    expect(sends(w)).toEqual([])
+    expect(verifyApproval(w.db, WEBAUTHN, approvalFor(w, next))).toMatchObject({
+      ok: true,
+    })
+    expect(await w.execute(next)).toMatchObject({ ok: true })
+    expect(sends(w).map((sent) => "text" in sent && sent.text)).toEqual([TEXT])
+  })
+
+  test("is refused when the conversation has other people in it now", async () => {
+    const w = world()
+    const id = await altered(w)
+    const direct = w.conversations.find((entry) => entry.guid === CHAT_A)
+    if (direct === undefined) throw new Error("fixture conversation missing")
+    direct.participants = [ADA, "eve@example.invalid"]
+    expect((await resend(w, id, w.state.messages)).status).toBe(403)
+  })
+
+  test("waits for the Messages reader: 503 without one or when it fails, and nothing is proposed", async () => {
+    const w = world()
+    const id = await altered(w)
+    const failing = fakeMessagesReader({
+      conversations: () => {
+        throw new Error("reader down")
+      },
+    })
+    for (const reader of [undefined, failing])
+      expect((await resend(w, id, reader)).status).toBe(503)
+    expect(w.db.prepare("SELECT count(*) AS n FROM intents").get()).toEqual({
+      n: 1,
+    })
   })
 })
 

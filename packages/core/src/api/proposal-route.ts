@@ -3,9 +3,11 @@ import type { DatabaseSync } from "node:sqlite"
 import type { AppleClient, IntentClient } from "@eido/gate"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import type { AppleCalendarSelection } from "../connectors/apple-calendar/config"
+import { abortable } from "../inference/abortable"
 import type { InferenceQueue } from "../inference/queue"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
+import type { ProposalResult, ProposedIntent } from "../propose/propose"
 import type { EmailConnectorChoice } from "../propose/email-connectors"
 import type { ThingsListReader } from "../propose/things-list"
 import { activityHref } from "./reply-draft-route"
@@ -47,6 +49,8 @@ export interface ProposalRouteDeps {
   /** The Things projects and areas a new to-do may go in (see `ProposeDeps.things`). */
   things?: ThingsListReader
   now?: () => Date
+  /** The owner's IANA time zone. Read per call: the owner travels. */
+  timezone: () => Promise<string>
 }
 
 /** Proposes intents for the owner's request text (from a validated `CoreApiProposalRequest`). */
@@ -66,20 +70,40 @@ export interface ProposalPicks {
   thingsList?: string
 }
 
+/**
+ * With `signal`, a stopped request proposes nothing more. What the gate had accepted by then stays
+ * there, so the request ends with those intents; with none it rejects with the signal's reason.
+ */
 export type Proposer = (
   text: string,
-  picks?: ProposalPicks
+  picks?: ProposalPicks,
+  signal?: AbortSignal
 ) => Promise<ProposalOutcome>
 
+/** `gate` that refuses to be asked once `signal` aborts. */
+function untilStopped(
+  gate: Pick<IntentClient, "propose">,
+  signal: AbortSignal
+): Pick<IntentClient, "propose"> {
+  return {
+    propose: async (...args) => {
+      signal.throwIfAborted()
+      return gate.propose(...args)
+    },
+  }
+}
+
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text, picks = {}) => {
+  return async (text, picks = {}, signal) => {
     const { connector, appleCalendar, appleReminderList, thingsList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
       if (!choices.some((choice) => choice.connector === connector))
         return { limited: false, unknownConnector: true }
     }
-    const result = await proposeIntents(
+    const queue = await deps.queue()
+    const accepted: ProposedIntent[] = []
+    const result: ProposalResult = await proposeIntents(
       {
         id: `proposal-${randomUUID()}`,
         text,
@@ -90,8 +114,9 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
       },
       {
         db: deps.db,
-        queue: await deps.queue(),
-        gate: deps.gate,
+        queue: signal === undefined ? queue : abortable(queue, signal),
+        gate:
+          signal === undefined ? deps.gate : untilStopped(deps.gate, signal),
         limiter: deps.limiter,
         config: {
           budgetTokens: deps.budgetTokens(),
@@ -104,8 +129,18 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
           ? {}
           : { emailConnectors: deps.emailConnectors }),
         ...(deps.now === undefined ? {} : { now: deps.now }),
+        timezone: await deps.timezone(),
+        onProposed: (intent) => accepted.push(intent),
       }
-    )
+    ).catch((error: unknown) => {
+      if (signal?.aborted !== true || accepted.length === 0) throw error
+      return {
+        status: "proposed",
+        intents: accepted,
+        retried: false,
+        limited: 0,
+      }
+    })
     if (result.status === "rate_limited") return { limited: true }
     const { status } = result
     const body: CoreApiProposalResponse = {

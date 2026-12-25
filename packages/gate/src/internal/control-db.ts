@@ -250,7 +250,7 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      public_key_jwk TEXT NOT NULL,
      created_at TEXT NOT NULL
    ) STRICT;`,
-  // The connected Google account's email address for the Admin Connectors page (#672).
+  // The connected Google account's email address for the Connections card (#672).
   `ALTER TABLE connectors ADD COLUMN account_email TEXT;`,
   // Owner recovery keys and the 24-hour recoveries started with them (issue 682). Only the salted
   // scrypt digest of a key is stored. One unused key is active at a time.
@@ -429,6 +429,36 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      decided_at   TEXT NOT NULL
    ) STRICT;
    ALTER TABLE intents ADD COLUMN party TEXT;`,
+  // What the owner approved, kept with the approval (ADR 0024), so a stored intent that is altered
+  // before it runs can be compared with it and proposed again. The copy is never changed, and goes
+  // when the write is done, when the owner discards it, when the proposal made from it is decided,
+  // or with its intent. altered_resends holds
+  // the one proposal made from an altered intent's copy; its key is what makes that once only.
+  `CREATE TABLE approved_payloads (
+     intent_id    TEXT PRIMARY KEY REFERENCES intents (id) ON DELETE CASCADE,
+     payload_json TEXT NOT NULL
+   ) STRICT;
+   CREATE TRIGGER approved_payloads_no_update BEFORE UPDATE ON approved_payloads BEGIN SELECT RAISE(ABORT, 'approved_payloads is written once'); END;
+   CREATE TRIGGER approved_payloads_done AFTER UPDATE OF state ON intents WHEN NEW.state = 'executed' BEGIN DELETE FROM approved_payloads WHERE intent_id = NEW.id; END;
+   CREATE TABLE altered_resends (
+     original_id TEXT PRIMARY KEY REFERENCES intents (id),
+     intent_id   TEXT NOT NULL UNIQUE REFERENCES intents (id)
+   ) STRICT;
+   CREATE TRIGGER altered_resends_decided AFTER UPDATE OF state ON intents WHEN NEW.state IN ('approved', 'rejected') BEGIN DELETE FROM approved_payloads WHERE intent_id IN (SELECT original_id FROM altered_resends WHERE intent_id = NEW.id); END;
+   CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
+   CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
+  // The two questions the gate asks the audit log on most requests: the rows about one thing (a
+  // write's attempts, a connector's pin), and the newest row that moved control state. The log is
+  // mostly background reads, and without these each question reads all of them. The actions are
+  // CONTROL_ACTIONS (control-checkpoint.ts), and an edit there needs a migration that builds
+  // `audit_log_control` again.
+  `CREATE INDEX audit_log_target ON audit_log (target, action, seq);
+   CREATE INDEX audit_log_control ON audit_log (seq) WHERE action IN (
+     'connector.pinned', 'policy.changed', 'policy.sensitivity.changed', 'files.roots.changed',
+     'inference.routes.changed', 'messages.conversations.changed', 'settings.tools.changed',
+     'assistant.access.changed', 'pass.settings.changed', 'drive.folders.changed',
+     'access.rules.changed', 'access.narrowed', 'credential.registered', 'credential.revoked',
+     'connector.disabled_unanchored', 'control.epoch_established');`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */

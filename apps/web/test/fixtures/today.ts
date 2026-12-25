@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Today page. Imported by tests only; never by app code
+// Synthetic fixtures for the My day card. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
 import type { CoreApiBrief, CoreApiConfirmCardResponse } from "@eido/schemas"
 import type { PendingIntent } from "../../lib/today"
@@ -53,7 +53,8 @@ function briefWith(extra: CoreApiBrief["lines"]): CoreApiBrief {
       windowEnd: "2026-10-18T07:00:00.000Z",
       skipped: 0,
     },
-    coverageLine: "Read 4 new messages since yesterday, all of them.",
+    coverageLine:
+      "Looked through 4 new messages and 1 document since yesterday",
   }
 }
 
@@ -62,7 +63,7 @@ const confirmCardResponse = {
   intentId: "intent-extraction-fixture",
   field: "amount",
   created: true,
-  queueHref: "/queue?intent=intent-extraction-fixture",
+  queueHref: "/?open=waiting&intent=intent-extraction-fixture",
 } as const satisfies CoreApiConfirmCardResponse
 
 export { NOW, pendingIntents, briefWith, confirmCardResponse }

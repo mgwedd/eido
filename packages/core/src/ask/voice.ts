@@ -32,7 +32,11 @@ export interface VoiceTurnCaller {
 /** The ask deps a voice turn uses. It keeps no conversation, so a turn stands alone. */
 export type VoiceTurnDeps = Omit<
   AskDeps,
-  "conversation" | "allocateSourceTag" | "followUpReserveTokens"
+  | "conversation"
+  | "allocateSourceTag"
+  | "followUpReserveTokens"
+  | "onFound"
+  | "onText"
 >
 
 /** `client` with every request's kind replaced by `VOICE_TURN_KIND`. */

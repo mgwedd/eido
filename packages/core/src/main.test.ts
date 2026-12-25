@@ -29,7 +29,7 @@ import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
 import { openIndex } from "./index/schema"
 import { openDataDb } from "./ledger/db"
-import { insertExtraction, listObligations } from "./ledger/store"
+import { listObligations } from "./ledger/store"
 import { createProfileStore } from "./profile/store"
 import { createGmailClient } from "./connectors/gmail/client"
 import { createDriveClient, DriveError } from "./connectors/drive/client"
@@ -47,8 +47,13 @@ import { search } from "./index/index"
 import type { IndexedDocument } from "./index/ingest"
 import { createParser } from "./parsers/index"
 import { scheduleIngestedDigests } from "./digest/ingest"
-import { jsonReply } from "./extraction/extraction.test-support"
-import { DEFAULT_BACKFILL_CONFIG, EXTRACTION_SCHEMA } from "./extraction/index"
+import {
+  jsonReply,
+  markLookedThrough,
+} from "./extraction/extraction.test-support"
+import { DEFAULT_BACKFILL_CONFIG } from "./extraction/index"
+import { DEFAULT_BRIEF_CONFIG, generateBrief } from "./brief/index"
+import { WORD_SEARCH } from "./extraction/word-search"
 import { startFakeBroker } from "./parsers/fake-broker.test-support"
 import { textPdf } from "./parsers/fixtures.test-support"
 import {
@@ -830,7 +835,9 @@ describe("runDataPlane", () => {
 
     async function startPlane(
       replies: Parameters<typeof startStubModelServer>[0]["replies"],
-      extraEnv: Record<string, string> = {}
+      extraEnv: Record<string, string> = {},
+      /** Stores more before the backfill's first tick looks. */
+      alsoStored?: (db: DatabaseSync, entityId: string) => void
     ) {
       const model = await startStubModelServer({ contextTokens: 8192, replies })
       const env = {
@@ -863,6 +870,7 @@ describe("runDataPlane", () => {
         documents: [bill],
         nextCursor: "c1",
       })
+      alsoStored?.(plane.db, entityId)
       const events = (): unknown[] =>
         existsSync(config.logPath)
           ? readFileSync(config.logPath, "utf8")
@@ -954,6 +962,8 @@ describe("runDataPlane", () => {
         nextCursor: "c2",
       })
 
+      markLookedThrough(plane.db, bill.sha256)
+
       plane.scheduleIngestedDocuments([sent])
       await vi.waitFor(() =>
         expect(events().map((e) => field(e, "event"))).toContain(
@@ -965,8 +975,10 @@ describe("runDataPlane", () => {
       const db = openDataDb(config.dbPath)
       try {
         expect(
-          db.prepare("SELECT status, model FROM extractions").all()
-        ).toEqual([{ status: "processed_empty", model: "none" }])
+          db
+            .prepare("SELECT status, model FROM extractions WHERE doc_id = ?")
+            .all(sent.sha256)
+        ).toEqual([{ status: "processed_empty", model: WORD_SEARCH }])
       } finally {
         db.close()
       }
@@ -984,14 +996,15 @@ describe("runDataPlane", () => {
       await vi.waitFor(() =>
         expect(
           events().filter((e) => field(e, "event") === "document_extracted")
-        ).toHaveLength(2)
+        ).toHaveLength(3)
       )
       const statuses = events()
         .filter((e) => field(e, "event") === "document_extracted")
         .map((e) => field(e, "status"))
       await stop()
 
-      expect(statuses).toEqual(["ok", "already_processed"])
+      // The backfill's first tick finds it before its own ingest gets a turn.
+      expect(statuses).toEqual(["ok", "already_processed", "already_processed"])
       expect(model.completions()).toHaveLength(2)
       const db = openDataDb(config.dbPath)
       try {
@@ -1036,56 +1049,101 @@ describe("runDataPlane", () => {
       expect(model.completions()).toHaveLength(2)
     }, 30_000)
 
-    it("does not extract a stored, never-extracted bill unless the backfill is turned on", async () => {
-      const { model, events, stop, config } = await startPlane([
-        TYPE_REPLY,
-        BILL_REPLY,
-      ])
+    it.each([
+      { turned: "off", enabled: false, read: ["recent"] },
+      { turned: "on", enabled: true, read: ["recent", "old"] },
+    ])(
+      "at start reads a recent bill that was never read, and an older one only with the backfill turned $turned",
+      async ({ enabled, read }) => {
+        const old = "e".repeat(64)
+        const { events, stop, config } = await startPlane(
+          [TYPE_REPLY, BILL_REPLY, TYPE_REPLY, BILL_REPLY],
+          {
+            EIDO_EXTRACTION_BACKFILL_CONFIG: JSON.stringify({
+              enabled,
+              perTick: 3,
+              maxAgeDays: 3650,
+            }),
+          },
+          (db, entityId) => {
+            db.prepare(
+              "INSERT INTO documents (sha256, source, source_ref, mime, entity_id, ingested_at) VALUES (?, 'gmail', 'gm-old', 'message/rfc822', ?, ?)"
+            ).run(
+              old,
+              entityId,
+              new Date(Date.now() - 90 * 86_400_000).toISOString()
+            )
+            db.prepare(
+              "INSERT INTO document_text (sha256, body) VALUES (?, ?)"
+            ).run(old, BILL)
+          }
+        )
 
-      await new Promise((resolve) => setTimeout(resolve, 150))
-      await stop()
+        await vi.waitFor(() =>
+          expect(events().map((e) => field(e, "event"))).toContain(
+            "extraction_backfill_ticked"
+          )
+        )
+        await stop()
 
-      expect(model.completions()).toHaveLength(0)
-      expect(events().map((e) => field(e, "event"))).not.toContain(
-        "extraction_backfill_ticked"
-      )
-      const db = openDataDb(config.dbPath)
-      try {
-        expect(db.prepare("SELECT doc_id FROM extractions").all()).toEqual([])
-      } finally {
-        db.close()
-      }
-    })
-
-    it("backfills a stored, never-extracted bill when the owner turns the backfill on", async () => {
-      const { bill, events, stop, config } = await startPlane(
-        [TYPE_REPLY, BILL_REPLY],
-        {
-          EIDO_EXTRACTION_BACKFILL_CONFIG:
-            '{"enabled":true,"perTick":3,"maxAgeDays":3650}',
+        const ticked = events().find(
+          (e) => field(e, "event") === "extraction_backfill_ticked"
+        )
+        expect(field(ticked, "extracted")).toBe(String(read.length))
+        const db = openDataDb(config.dbPath)
+        try {
+          expect(
+            db
+              .prepare("SELECT doc_id FROM extractions ORDER BY id")
+              .all()
+              .map((row) => (row["doc_id"] === old ? "old" : "recent"))
+          ).toEqual(read)
+        } finally {
+          db.close()
         }
-      )
+      }
+    )
 
+    it("reads a bill that arrived while the model was away once core starts again, and briefs it once", async () => {
+      const { plane, bill, events, stop, config } = await startPlane([
+        { status: 503, deltas: [] },
+      ])
+      plane.scheduleIngestedDocuments([bill])
       await vi.waitFor(() =>
         expect(events().map((e) => field(e, "event"))).toContain(
-          "extraction_backfill_ticked"
+          "extraction_failed"
         )
       )
       await stop()
 
-      const ticked = events().find(
-        (e) => field(e, "event") === "extraction_backfill_ticked"
-      )
-      expect(field(ticked, "attempted")).toBe("1")
-      expect(field(ticked, "extracted")).toBe("1")
-      const db = openDataDb(config.dbPath)
-      try {
-        expect(
-          db.prepare("SELECT doc_id, status FROM extractions").all()
-        ).toEqual([{ doc_id: bill.sha256, status: "extracted" }])
-      } finally {
-        db.close()
+      const again = await startStubModelServer({
+        contextTokens: 8192,
+        replies: [TYPE_REPLY, BILL_REPLY],
+      })
+      const env = {
+        EIDO_DATA_DIR: join(dir, "extraction-data"),
+        EIDO_GATE_SOCKET: join(dir, "missing.sock"),
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: new URL(again.url).port,
       }
+      const restarted = runDataPlane(dataPlaneConfig(env), env)
+      await vi.waitFor(() =>
+        expect(listObligations(restarted.db)).toHaveLength(1)
+      )
+      const brief = await generateBrief(restarted.db, new Date(), {
+        ...DEFAULT_BRIEF_CONFIG,
+        timezone: "Etc/UTC",
+      })
+      await restarted.close()
+      await again.close()
+
+      expect(config.dbPath).toBe(dataPlaneConfig(env).dbPath)
+      expect(brief.lines).toHaveLength(1)
+      expect(brief.lines[0]?.text).toContain("Example Supply Co.")
+      expect(brief.coverage).toMatchObject({
+        messagesRead: 1,
+        messagesTotal: 1,
+      })
     })
 
     it("leaves a to-do alone and extracts the bill ingested with it", async () => {
@@ -1202,13 +1260,7 @@ describe("runDataPlane", () => {
       nextCursor: "c1",
     })
     // Extraction already ran for this message, so the model calls below are the digest's alone.
-    await insertExtraction(plane.db, {
-      docId: document.sha256,
-      schema: EXTRACTION_SCHEMA,
-      status: "processed_empty",
-      model: "none",
-      createdAt: "2030-01-01T00:00:00.000Z",
-    })
+    markLookedThrough(plane.db, document.sha256)
     plane.scheduleIngestedDocuments([document])
     plane.scheduleIngestedDocuments([document])
 
@@ -1920,6 +1972,12 @@ describe("serveDataPlane", () => {
       )
       expect(model.completions()).toHaveLength(1)
       expect(store.getConversationDigest("idle")).toBeUndefined()
+      // The next sweep leaves the one that failed alone; an hour on it is tried again.
+      tick()
+      await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(3))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(model.completions()).toHaveLength(1)
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61 * 60_000 })
       tick()
       await vi.waitFor(() =>
         expect(store.getConversationDigest("idle")?.text).toContain(
@@ -1929,8 +1987,9 @@ describe("serveDataPlane", () => {
       expect(model.completions()).toHaveLength(2)
       delete plane.conversation
       tick()
-      expect(queue).toHaveBeenCalledTimes(3)
+      expect(queue).toHaveBeenCalledTimes(4)
     } finally {
+      vi.useRealTimers()
       timers.mockRestore()
       await api.close()
       await plane.close()
@@ -2099,6 +2158,7 @@ describe("serveDataPlane", () => {
       ],
       nextCursor: "{}",
     })
+    markLookedThrough(plane.db, "a".repeat(64))
     const digest = vi.spyOn(plane, "getDigestService")
     let api: CoreApi | undefined
     try {
@@ -2242,6 +2302,7 @@ describe("serveDataPlane", () => {
       ],
       nextCursor: "{}",
     })
+    markLookedThrough(plane.db, "a".repeat(64), "b".repeat(64))
     let api: CoreApi | undefined
     try {
       api = await serveDataPlane(plane, config.api)
@@ -4624,7 +4685,7 @@ describe("runDataPlane Drive sync", () => {
     })
   }, 30_000)
 
-  it("reports Drive as an account the Profile page can assign", async () => {
+  it("reports Drive as an account the accounts card can assign", async () => {
     await withPlane({ proxy: true }, async ({ env }) => {
       const plane = runDataPlane(dataPlaneConfig(env), env)
       try {

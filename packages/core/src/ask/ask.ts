@@ -1,15 +1,17 @@
-import type { DatabaseSync, SQLInputValue } from "node:sqlite"
+import type { DatabaseSync } from "node:sqlite"
+import { isDateTime } from "@eido/schemas"
 import {
   COLLECTION_MEMBER_CONDITION,
-  countMatches,
-  matchTerms,
-  search,
+  periodConditions,
+  prepareSearch,
 } from "../index/search"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import type { SearchQuery } from "../index/search"
+import type { Period, SearchQuery } from "../index/search"
 import { packParts } from "../context/pack-store"
 import type { PackMember } from "../context/pack-store"
+import { nowLine, shownTime, todayLine } from "../context/owners-time"
 import { PromptTooLargeError } from "../inference/errors"
+import { abortable, untilAborted } from "../inference/abortable"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import {
   ESTIMATE_BOUNDARY,
@@ -22,6 +24,7 @@ import type { PromptPart } from "../inference/fence"
 import type { ModelClient } from "../inference/types"
 import type { AskFigure } from "@eido/schemas"
 import { indexedFollowUps } from "./follow-ups"
+import { foundItems } from "./found"
 import {
   absenceReplacement,
   checkTags,
@@ -33,7 +36,13 @@ import {
 import { buildAskPack } from "./pack"
 import { ZOOM_FACTS_RESERVE, buildZoomedAsk } from "./zoom-pack"
 import { routeQuestion } from "../digest/route"
-import { PLAN_SCHEMA, PLAN_SYSTEM, askScope, parsePlan } from "./plan"
+import {
+  PLAN_SCHEMA,
+  PLAN_SYSTEM,
+  askScope,
+  parsePlan,
+  planPeriod,
+} from "./plan"
 import { directNoteLookup, isDirectNoteLookup } from "./notes-lookup"
 import {
   ROUTE_SCHEMA,
@@ -124,24 +133,15 @@ function figures(
 }
 
 /**
- * Indexed documents inside the plan's date filters, whatever their text. With `collectionId`, only
+ * Indexed documents inside the plan's period, whatever their text. With `collectionId`, only
  * the live members of that collection.
  */
 export function countSearched(
   db: DatabaseSync,
-  plan: SearchPlan,
+  period: Period,
   collectionId?: string
 ): number {
-  const conditions: string[] = []
-  const params: SQLInputValue[] = []
-  if (plan.after !== undefined) {
-    conditions.push("t.occurred_at >= ?")
-    params.push(plan.after)
-  }
-  if (plan.before !== undefined) {
-    conditions.push("t.occurred_at < ?")
-    params.push(plan.before)
-  }
+  const { conditions, params } = periodConditions(period)
   if (collectionId !== undefined) {
     conditions.push(COLLECTION_MEMBER_CONDITION)
     params.push(collectionId)
@@ -183,7 +183,8 @@ function citationFor(
     source: String(row["source"]),
     sourceRef: String(row["source_ref"]),
     ...(typeof title === "string" && title !== "" ? { title } : {}),
-    ...(typeof occurredAt === "string" && occurredAt !== ""
+    // Things gives a day with no time, which the response schema refuses with the whole answer.
+    ...(typeof occurredAt === "string" && isDateTime(occurredAt)
       ? { occurredAt }
       : {}),
     ...(member.excerpt === undefined ? {} : { excerpt: member.excerpt }),
@@ -191,8 +192,6 @@ function citationFor(
     injectionReasons: member.injectionReasons,
   }
 }
-
-const isoDate = (d: Date): string => d.toISOString().slice(0, 10)
 
 function factsText(
   plan: SearchPlan,
@@ -213,15 +212,18 @@ function factsText(
   ].join("\n")
 }
 
-function conversationParts(turns: AskDeps["conversation"]): PromptPart[] {
+function conversationParts({
+  conversation: turns,
+  timezone,
+}: AskDeps): PromptPart[] {
   if (turns === undefined || turns.length === 0) return []
   return [
     "Conversation so far (prior turns may help interpret the question):\n",
     ...turns.flatMap((turn) =>
       turn.role === "user"
-        ? [`[user ${turn.at}] ${turn.text}\n`]
+        ? [`[user ${shownTime(turn.at, timezone)}] ${turn.text}\n`]
         : [
-            `[${turn.role} ${turn.at}]\n`,
+            `[${turn.role} ${shownTime(turn.at, timezone)}]\n`,
             fence(
               toMaterial(turn.text, {
                 source: turn.role === "summary" ? "summary" : "assistant",
@@ -265,13 +267,13 @@ async function planStep(
   deps: AskDeps,
   client: ModelClient
 ): Promise<RoutedPlan | { refused: AskResult }> {
-  const today = isoDate((deps.now ?? (() => new Date()))())
+  const today = todayLine((deps.now ?? (() => new Date()))(), deps.timezone)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const fenced = deps.fenceQuestion === true
   const system = fenced ? `${PLAN_SYSTEM}\n${MATERIAL_RULES}` : PLAN_SYSTEM
   const planContent: string | PromptPart[] = fenced
-    ? [`Today is ${today}.\n`, ...questionTail(question, "")]
-    : `Today is ${today}.\nQuestion: ${question}`
+    ? [`${today}\n`, ...questionTail(question, "")]
+    : `${today}\nQuestion: ${question}`
   const planTokens =
     estimateTokens(system, charsPerToken) +
     estimateTokens(JSON.stringify(PLAN_SCHEMA), charsPerToken) +
@@ -309,6 +311,11 @@ async function planStep(
   return { plan, truncated: planned.truncationSuspected }
 }
 
+/** Waits for `freshened`, or until the turn is stopped. */
+function whenFresh(deps: AskDeps): Promise<void> {
+  return untilAborted(deps.freshened?.() ?? Promise.resolve(), deps.signal)
+}
+
 async function run(
   question: string,
   deps: AskDeps,
@@ -319,20 +326,23 @@ async function run(
   const planned = routed ?? (await planStep(question, deps, client))
   if ("refused" in planned) return planned.refused
   const { plan, truncated: truncatedPlan } = planned
+  await whenFresh(deps)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const cap = deps.budgetTokens
   const { collectionId, access } = deps
+  const period = planPeriod(plan, deps.timezone)
   const query: SearchQuery = {
     text: plan.terms.join(" "),
-    ...(plan.after === undefined ? {} : { after: plan.after }),
-    ...(plan.before === undefined ? {} : { before: plan.before }),
+    ...period,
     ...(collectionId === undefined ? {} : { collectionId }),
   }
   const limit = deps.searchLimit ?? DEFAULT_SEARCH_LIMIT
-  const opened = await access?.search(plan, limit)
+  const opened = await access?.search({ terms: plan.terms, ...period }, limit)
+  const prepared = opened === undefined ? prepareSearch(db, query) : undefined
   // A count over everything would tell a reader about what it is not given.
-  const searched = opened?.hits.length ?? countSearched(db, plan, collectionId)
-  const matchCount = opened?.hits.length ?? countMatches(db, query)
+  const searched =
+    opened?.hits.length ?? countSearched(db, period, collectionId)
+  const matchCount = opened?.hits.length ?? prepared?.count() ?? 0
 
   if (matchCount === 0) {
     return {
@@ -359,8 +369,10 @@ async function run(
     }
   }
 
-  const hits = opened?.hits ?? search(db, { ...query, limit })
-  const historyParts = conversationParts(deps.conversation)
+  const ranked = prepared?.ranked(limit) ?? []
+  if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, ranked))
+  const hits = opened?.hits ?? ranked
+  const historyParts = conversationParts(deps)
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
   const focused =
@@ -401,7 +413,7 @@ async function run(
       truncatedPlan
     )
   }
-  const terms = opened?.spelled ?? matchTerms(db, query)
+  const terms = opened?.spelled ?? prepared?.terms ?? new Set<string>()
   const zoomed =
     zoomable && deps.digest !== undefined && hits[0] !== undefined
       ? await buildZoomedAsk(db, {
@@ -411,6 +423,7 @@ async function run(
           // Anything not clearly an overview is treated as an existence question: raw first.
           existence: routeQuestion(question) === "search",
           budgetTokens: packBudgetTokens,
+          timezone: deps.timezone,
           ...(deps.charsPerToken === undefined
             ? {}
             : { charsPerToken: deps.charsPerToken }),
@@ -424,6 +437,7 @@ async function run(
       : await buildAskPack(db, {
           hits: hits.map((h) => h.sha256),
           budgetTokens: packBudgetTokens,
+          timezone: deps.timezone,
           ...(deps.charsPerToken === undefined
             ? {}
             : { charsPerToken: deps.charsPerToken }),
@@ -597,8 +611,23 @@ async function run(
  * anything; an owner's propose route only queues intents for the owner's approval through
  * `routing.propose`. The whole ask is one foreground job: background work waits behind it, and a
  * background job already running is stopped if the ask has waited the queue's grace period for it.
+ * `deps.signal` stops it at any point, until the gate has accepted a proposal of it.
  */
-export function ask(question: string, deps: AskDeps): Promise<AskResult> {
+export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
+  const { signal } = deps
+  if (signal === undefined) return askTurn(question, deps)
+  const result = await askTurn(question, {
+    ...deps,
+    queue: abortable(deps.queue, signal),
+  })
+  // Stopped in the last moment, or in a step that settles for less when its model call fails. A
+  // change that reached the gate may have run: dropping the turn would invite the owner to ask twice.
+  if ((result.proposalResult?.intents.length ?? 0) === 0)
+    signal.throwIfAborted()
+  return result
+}
+
+function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
   // A remote assistant's question is always a search: no notes lookup, settings or routing. It
   // waits behind the owner's foreground work, not beside it.
   if (deps.fenceQuestion === true)
@@ -642,7 +671,10 @@ async function routedAsk(
   const routed = await deps.queue.run("foreground", (client) =>
     routedTurn(question, deps, routing, client)
   )
-  return "propose" in routed ? proposeTurn(question, routed.propose) : routed
+  if (!("propose" in routed)) return routed
+  // The proposal's to-do ids come from the last read of Things.
+  await whenFresh(deps)
+  return proposeTurn(question, (text) => routed.propose(text, deps.signal))
 }
 
 /** Whether a signed assignment sends `ask.plan` to a vendor; a check that fails counts as not. */
@@ -679,14 +711,14 @@ async function routedTurn(
   client: ModelClient
 ): Promise<AskResult | { propose: AskProposer }> {
   const now = (deps.now ?? (() => new Date()))()
-  const today = isoDate(now)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const content = routeRequestContent(
-    today,
+    todayLine(now, deps.timezone),
     question,
     routing.history,
     deps.budgetTokens,
-    charsPerToken
+    charsPerToken,
+    deps.timezone
   )
   if (content === null) return searchRoute(await run(question, deps, client))
   let reply
@@ -711,16 +743,20 @@ async function routedTurn(
       route: "chat",
     }
   if (decision?.route === "read") {
-    const read = readArea(deps.db, decision.area, question, now)
+    // Calendar events come from neither Things nor Drive, so only a to-do read waits.
+    if (decision.area === "things") await whenFresh(deps)
+    const read = readArea(deps.db, decision.area, question, now, deps.timezone)
     if (read !== null)
       return readTurn(
         question,
         read,
         {
           budgetTokens: deps.budgetTokens,
+          now: nowLine(now, deps.timezone),
           ...(deps.charsPerToken === undefined
             ? {}
             : { charsPerToken: deps.charsPerToken }),
+          ...(deps.onText === undefined ? {} : { onText: deps.onText }),
         },
         client
       )

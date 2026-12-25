@@ -7,6 +7,7 @@ import {
   type GateAccessGroup,
 } from "@eido/schemas"
 import {
+  ACCESS_EXAMPLES,
   EXAMPLE_PARTY,
   EXAMPLE_RULES,
   exampleFor,
@@ -188,57 +189,67 @@ describe("the group a form makes", () => {
   })
 })
 
-test("the example comes from the sender selected, so their line is the one tested", () => {
-  const who = (group: GateAccessGroup) =>
-    exampleFor("email", { who: group })?.who
-  expect(who(ROWAN)).toBe("Rowan Hale <rowan@example.com>")
-  expect(who(NURSERY)).toBe("Example Nursery <mail@example.org>")
-  expect(who({ ...ROWAN, match: ["+15555550142"] })).toBe(
-    "Rowan Hale <+15555550142>"
-  )
-  expect(who(NEW)).toBe("A stranger <hello@stranger.example>")
-  // A kind of sender a newer eido knows still has a text to test.
-  expect(who({ ...NEW, match: ["later"] })).toBe(exampleFor("email", {})?.who)
-})
-
-describe("the example for a topic", () => {
+describe("the example is one the rule selected decides", () => {
   const topic = (name: string, about = ""): GateAccessGroup => ({
-    ...ROWAN,
+    id: name.toLowerCase(),
     kind: "topic",
     name,
+    match: [],
     about,
+    areas: ["email"],
   })
-  test("is about it, by its name or its words", () => {
-    expect(exampleFor("email", { topic: topic("Garden") })?.text).toContain(
-      "greenhouse"
+  const email = (
+    parts: Parameters<typeof exampleFor>[1],
+    groups: GateAccessGroup[] = []
+  ) => exampleFor("email", parts, groups)
+
+  test("it comes from the sender selected", () => {
+    const who = (group: GateAccessGroup) => email({ who: group }).who
+    expect(who(ROWAN)).toBe("Rowan Hale <rowan@example.com>")
+    expect(who(NURSERY)).toBe("Example Nursery <mail@example.org>")
+    expect(who({ ...ROWAN, match: ["+15555550142"] })).toBe(
+      "Rowan Hale <+15555550142>"
     )
-    expect(
-      exampleFor("email", { topic: topic("My GP", "doctors and tests") })?.about
-    ).toBe("Your test results")
-    expect(exampleFor("calendar", { topic: topic("Health") })?.who).toBe(
-      "A clinic"
-    )
-    // From whom goes with it.
-    expect(
-      exampleFor("email", { topic: topic("Garden"), who: ROWAN })?.who
-    ).toBe("Rowan Hale <rowan@example.com>")
+    expect(who(NEW)).toBe("A stranger <hello@stranger.example>")
+    // A kind of sender a newer eido knows still has a text to test.
+    expect(who({ ...NEW, match: ["later"] })).toBe(email({}).who)
   })
 
-  test("is none when no text is about it, in any area", () => {
-    for (const area of ACCESS_AREAS)
-      expect(exampleFor(area, { topic: topic("Chess") })).toBeUndefined()
-    expect(exampleFor("calendar", { topic: topic("Garden") })).toBeUndefined()
-    expect(exampleFor("money", { topic: topic("Health") })).toBeUndefined()
+  test("a made-up sender stands for the kind selected, or none; of a real one nothing is said", () => {
+    expect(email({ who: NEW }).senderKinds).toEqual(["new"])
+    expect(email({ who: ROWAN })).not.toHaveProperty("senderKinds")
+    expect(email({ who: NURSERY })).not.toHaveProperty("senderKinds")
+    expect(email({}, [NEW]).senderKinds).toEqual([])
+  })
+
+  test("for an area it is about none of the owner's topics there", () => {
+    const usual = email({}).text
+    expect(usual).toContain("window cleaners")
+    expect(email({}, [topic("Chess", "openings and clubs")]).text).toBe(usual)
+    expect(email({}, [topic("Home", "the house and repairs")]).text).toContain(
+      "the visit is booked"
+    )
+    // Looked for somewhere else, the topic decides nothing here.
+    expect(email({}, [{ ...topic("House"), areas: ["docs"] }]).text).toBe(usual)
+  })
+
+  test("for a topic it is about that topic", () => {
+    const garden = email({ topic: topic("Garden", "plots and plants") })
+    expect(garden.about).toBe("Garden")
+    expect(garden.text).toContain("This is about plots and plants.")
+    const taxes = email({ topic: topic("Taxes"), who: ROWAN })
+    expect(taxes.who).toBe("Rowan Hale <rowan@example.com>")
+    expect(taxes.text).toContain("This is about Taxes.")
   })
 })
 
-test("the examples lead with kinds and topics: at most one person is named in them", () => {
+test("at most one person is named in the examples", () => {
   const named = new Set(
-    ACCESS_AREAS.flatMap((area) =>
-      Object.values(exampleFor(area, {}) ?? {})
-        .join("\n")
-        .match(/\bRowan Hale\b|\bDr\. \w+/g)
-    )
+    Object.values(ACCESS_EXAMPLES)
+      .flat()
+      .flatMap(({ who, about, text }) =>
+        [who, about, text].join("\n").match(/\bRowan Hale\b|\bDr\. \w+/g)
+      )
   )
   named.delete(null)
   expect([...named]).toEqual(["Rowan Hale"])

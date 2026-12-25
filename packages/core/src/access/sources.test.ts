@@ -84,7 +84,8 @@ const ask = (
   model: FakeModel,
   rules: AccessRules,
   party = "claude",
-  wanted: Wanted[] = []
+  wanted: Wanted[] = [],
+  timezone = "Etc/UTC"
 ) =>
   assistantAsk(
     { question: "What about the inspection?", party, rules },
@@ -93,6 +94,7 @@ const ask = (
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
       model,
       queue: model.queue,
+      timezone,
       budgetTokens: 3_000,
       stepMs: 1,
       wanted: (unit, topics) => wanted.push({ unit, topics }),
@@ -424,6 +426,31 @@ describe("a remote question", () => {
       ).toMatchObject({ status: "no_match" })
   })
 
+  it("invariant: finds a name by its sound whether or not a closed mail holds the word itself", async () => {
+    addDocs(db, [
+      {
+        ...mail({ id: "a", date: "2030-01-05T08:00:00.000Z", body: "Hello." }),
+        names: [{ role: "from", name: "Bram Oster" }],
+        entityId,
+      },
+    ])
+    const rules = rulesOf(
+      layer(
+        [every(), line("group:cleo", 0)],
+        [personGroup("cleo", ["cleo.varn@example.invalid"])]
+      )
+    )
+    const asked = () =>
+      ask(
+        modelFor(["ostir"], {}, () => "{matches}"),
+        rules
+      )
+    const before = await asked()
+    expect(before).toMatchObject({ status: "answered", answer: "1" })
+    letters({ id: "b", from: "Cleo Varn", body: "The ostir is late." })
+    expect(await asked()).toEqual(before)
+  })
+
   it("goes past closed mails to find open ones further down", async () => {
     letters(
       ...Array.from({ length: 25 }, (_, i) => ({
@@ -746,7 +773,11 @@ describe("the time a question asks about", () => {
     date: `2030-01-${day}T08:00:00.000Z`,
     body: `The inspection of plot ${id}.`,
   })
-  const asked = async (after: string | undefined, before?: string) => {
+  const asked = async (
+    after: string | undefined,
+    before?: string,
+    timezone?: string
+  ) => {
     const model = fakeModel({
       reply: (request) =>
         request.kind === "ask.plan"
@@ -767,7 +798,10 @@ describe("the time a question asks about", () => {
           [every(), line("group:cleo", 100, ["when"])],
           [personGroup("cleo", ["cleo.varn@example.invalid"])]
         )
-      )
+      ),
+      "claude",
+      [],
+      timezone
     )
     return {
       ids: reply.used.map(({ id }) => id).sort(),
@@ -788,6 +822,14 @@ describe("the time a question asks about", () => {
       ids("old", "c")
     )
     expect((await asked("2030-01-04", "2030-01-05")).ids).toEqual(ids("c"))
+  })
+
+  it("means the owner's own day", async () => {
+    // 10 PM on January 7 in Honolulu.
+    letters(when("late", "08"))
+    const day = ["2030-01-07", "2030-01-08"] as const
+    expect((await asked(...day)).ids).toEqual([])
+    expect((await asked(...day, "Pacific/Honolulu")).ids).toEqual(ids("late"))
   })
 
   it("invariant: says nothing to the model of what was left out, or of a hidden date", async () => {
@@ -822,7 +864,7 @@ describe("what a question finds", () => {
       model,
       wanted,
       found: access
-        .search({ terms, wants: "find" }, enough)
+        .search({ terms }, enough)
         .then(({ hits }) => hits.map(({ sha256 }) => sha256)),
     }
   }

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { areaThing, KIND_ACCESS, validateIntent } from "@eido/schemas"
+import { areaThing, KIND_ACCESS } from "@eido/schemas"
 import type {
   AccessAct,
   GateAccessLine,
@@ -11,6 +11,7 @@ import { payloadHash } from "../canonical"
 import { decideStep } from "../decisions/places"
 import type { StepRules } from "../decisions/places"
 import { partyOf } from "../intents"
+import { intactIntent } from "../stored-intent"
 
 // What eido suggests from how the owner answered (ADR 0023): ask less where they read and approved
 // every time, and stop where they turned it down every time. It counts answers and names no
@@ -30,7 +31,7 @@ type Answer = "read" | "reflex" | "rejected" | "changed"
 function answered(db: DatabaseSync, from: number) {
   return db
     .prepare(
-      `SELECT i.id, i.kind, i.payload_json, i.origin, i.injection_reasons_json, e.to_state, e.reason, a.ts,
+      `SELECT i.id, i.kind, i.payload_json, i.payload_hash, i.origin, i.injection_reasons_json, e.to_state, e.reason, a.ts,
          (SELECT MIN(n.issued_at) FROM approval_nonces n WHERE n.intent_id = i.id AND n.nonce <>
            (SELECT f.nonce FROM approval_nonces f WHERE f.intent_id = i.id ORDER BY f.rowid LIMIT 1)) AS opened_at
        FROM intent_events e JOIN intents i ON i.id = e.intent_id JOIN audit_log a ON a.seq = e.audit_seq
@@ -100,9 +101,9 @@ export function accessSuggestions(
 ): GateAccessSuggestion[] {
   const tallies = new Map<string, Tally>()
   for (const row of answered(db, now - SUGGEST_WINDOW_MS)) {
-    const checked = validateIntent(JSON.parse(String(row["payload_json"])))
-    if (!checked.ok) continue
-    const { kind } = checked.value
+    const intent = intactIntent(row)
+    if (intent === undefined) continue
+    const { kind } = intent
     // A question about a document, not a change someone wants to make.
     if (kind === "confirm.field") continue
     const answer = answerOf(row)
@@ -115,7 +116,7 @@ export function accessSuggestions(
       continue
     const { area } = KIND_ACCESS[kind]
     const party = partyOf(db, String(row["id"]))
-    const { act, actFrom } = decideStep(rules, party, checked.value)
+    const { act, actFrom } = decideStep(rules, party, intent)
     const thing = actFrom === "dial" ? areaThing(area) : actFrom
     const key = JSON.stringify([party, kind, thing])
     const tally = tallies.get(key) ?? {

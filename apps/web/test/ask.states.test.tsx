@@ -1,41 +1,24 @@
 // @vitest-environment happy-dom
-import {
-  AskScreen,
-  type AskState,
-  type ProposalState,
-} from "../components/ask-view"
-import type { AskTurn } from "../lib/ask"
+import type { ProposalState } from "../components/ask-reply"
+import type { TurnState } from "../lib/chat-log"
+import { AskScreenAt } from "./ask-screen"
 import { answered, noMatch, refused, truncated } from "./fixtures/ask"
 import { describeStates } from "./render-states"
 
 function render(
-  state: AskState,
-  proposals: Record<number, ProposalState> = {},
-  extra: { history?: readonly AskTurn[]; offline?: boolean } = {}
+  turn?: TurnState,
+  proposals: Record<number, ProposalState> = {}
 ) {
   return (
-    <AskScreen
-      state={state}
-      proposals={proposals}
-      history={extra.history}
-      offline={extra.offline ?? false}
-      input=""
-      busy={state.status === "running"}
-      onInput={() => {}}
-      onSubmit={() => {}}
-      onRetry={() => {}}
-      onCheck={() => {}}
-      onCancel={() => {}}
-      onPropose={() => {}}
-      onSign={() => {}}
-      onOpenSearch={() => {}}
-      onOpenLeanings={() => {}}
+    <AskScreenAt
+      turns={turn === undefined ? [] : [turn]}
+      actions={{ proposals, busy: turn?.status === "running" }}
     />
   )
 }
 const dropped = (
-  check: Extract<AskState, { status: "dropped" }>["check"]
-): AskState => ({
+  check: Extract<TurnState, { status: "dropped" }>["check"]
+): TurnState => ({
   status: "dropped",
   question: "Find invoice",
   askedAt: 0,
@@ -44,7 +27,7 @@ const dropped = (
 describeStates("Ask designed states", [
   {
     state: "idle",
-    render: () => render({ status: "idle" }),
+    render: () => render(),
     role: "status",
     message: "Ask about your mail, calendar and files.",
   },
@@ -64,12 +47,6 @@ describeStates("Ask designed states", [
       }),
     role: "status",
     message: "Thinking…",
-  },
-  {
-    state: "offline",
-    render: () => render({ status: "idle" }, {}, { offline: true }),
-    role: "alert",
-    message: "Ask needs a connection to the Mac.",
   },
   {
     state: "answered",
@@ -97,22 +74,21 @@ describeStates("Ask designed states", [
     render: () =>
       render({ status: "ready", question: "Find invoice", result: truncated }),
     role: "alert",
-    message:
-      "The model may not have read all supplied context. Treat this answer with caution.",
+    message: "eido may not have read everything for this.",
   },
   {
     state: "error: the model is not answering",
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "busy" }),
     role: "alert",
-    message: "The local model is not responding. Check the Mac.Retry",
+    message: "The AI model is not answering. Check the Mac.",
   },
   {
     state: "error: anything else",
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "other" }),
     role: "alert",
-    message: "Eido couldn't answer this. Try again.Retry",
+    message: "eido couldn't answer this.",
   },
   {
     state: "connection dropped: looking for the answer",
@@ -124,28 +100,25 @@ describeStates("Ask designed states", [
     state: "connection dropped: core still has the question",
     render: () => render(dropped("working")),
     role: "status",
-    message:
-      "Connection dropped. Eido is still working on this.Check againAsk again",
+    message: "Connection dropped. eido is still working on it.",
   },
   {
     state: "connection dropped: core never got the question",
     render: () => render(dropped("missing")),
     role: "alert",
-    message: "Connection dropped. Eido didn't get this question.Ask again",
+    message: "Connection dropped. eido never got this question.",
   },
   {
     state: "connection dropped: no answer long after",
     render: () => render(dropped("unanswered")),
     role: "alert",
-    message:
-      "Connection dropped, and Eido hasn't answered this.Check againAsk again",
+    message: "Connection dropped. No answer came.",
   },
   {
     state: "connection dropped: the Mac cannot be reached",
     render: () => render(dropped("unreachable")),
     role: "alert",
-    message:
-      "Connection dropped. Can't reach the Mac to look for the answer.Check againAsk again",
+    message: "Connection dropped. Can't reach the Mac to look for the answer.",
   },
   {
     state: "follow-up proposing",
@@ -164,10 +137,10 @@ describeStates("Ask designed states", [
     render: () =>
       render(
         { status: "ready", question: "Find invoice", result: answered },
-        { 0: { status: "proposed", href: "/queue" } }
+        { 0: { status: "proposed", opens: "waiting" } }
       ),
     role: "status",
-    message: "Proposed Open Queue",
+    message: "Proposed Waiting for you",
   },
   {
     state: "follow-up failed",
@@ -177,7 +150,6 @@ describeStates("Ask designed states", [
         { 0: { status: "error" } }
       ),
     role: "alert",
-    message:
-      "Could not confirm the proposal. Check Activity before trying again.",
+    message: "Not sure this went through. Check before you ask again.",
   },
 ])

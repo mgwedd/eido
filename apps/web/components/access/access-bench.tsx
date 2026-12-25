@@ -32,6 +32,8 @@ import {
 } from "@eido/ui/components/native-select"
 import { Textarea } from "@eido/ui/components/textarea"
 import { SignInLink } from "@/components/access/access-bar"
+import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import type { AccessTry } from "@/lib/access/api"
 import {
   areasFor,
@@ -243,21 +245,14 @@ function Result({
         className="min-h-20 rounded-xl bg-muted px-3.5 py-3 leading-relaxed wrap-anywhere"
       >
         {problem !== null ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="alert">{PROBLEMS[problem]}</p>
-            {problem === "expired" ? (
+          problem === "expired" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ProblemLine>{PROBLEMS[problem]}</ProblemLine>
               <SignInLink />
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-h-11"
-                onClick={retry}
-              >
-                Try again
-              </Button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <ReadProblem text={PROBLEMS[problem]} onRetry={retry} />
+          )
         ) : answer === null ? (
           <p>{asking ? "Testing on your Mac…" : "Type a text to test."}</p>
         ) : (
@@ -297,8 +292,6 @@ function Result({
   )
 }
 
-const EMPTY: AccessSample = { who: "", about: "", text: "" }
-
 /** The owner's rule on a text: an example of the area, or one they type. */
 function OwnTest({
   rules,
@@ -310,16 +303,18 @@ function OwnTest({
 }: AccessBenchProps) {
   const id = React.useId()
   const parts = partsOf(rules, thing) ?? {}
-  const example = exampleFor(area, parts)
+  const { senderKinds, ...example } = exampleFor(area, parts, rules.groups)
   const [typed, setTyped] = React.useState<Partial<AccessSample>>({})
-  const sample = { ...(example ?? EMPTY), ...typed }
+  const sample = { ...example, ...typed }
   const own = Object.keys(typed).length > 0
-  // With no example there is nothing to see until something is typed.
-  const [open, setOpen] = React.useState(example === undefined)
   const outcome = useTry(
     {
       area,
       ...(sample.who.trim() === "" ? {} : { who: sample.who }),
+      // Of someone the owner typed, the Mac knows better.
+      ...(typed.who === undefined && senderKinds !== undefined
+        ? { senderKinds }
+        : {}),
       ...(sample.about.trim() === "" ? {} : { about: sample.about }),
       text: sample.text,
       rules,
@@ -365,16 +360,13 @@ function OwnTest({
           ))}
         </NativeSelect>
       ) : null}
-      {example === undefined && !own ? (
-        <p>No example fits {parts.topic?.name}. Type your own.</p>
-      ) : null}
       <Result
         outcome={outcome}
         rules={rules}
         pair={{ thing, party: party.id }}
         area={area}
       />
-      <Collapsible open={open} onOpenChange={setOpen}>
+      <Collapsible>
         <CollapsibleTrigger
           render={
             <Button
@@ -384,9 +376,7 @@ function OwnTest({
             />
           }
         >
-          {own || example === undefined
-            ? "Your text"
-            : "This is an example. Try your own"}
+          {own ? "Your text" : "Example. Try your own"}
           <ChevronDown
             aria-hidden
             className="transition-transform group-data-panel-open/try:rotate-180 motion-reduce:transition-none"
@@ -406,7 +396,7 @@ function OwnTest({
               }
             />
           </Field>
-          {own && example !== undefined ? (
+          {own ? (
             <Button
               variant="outline"
               size="sm"

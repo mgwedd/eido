@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next"
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Eido",
-    short_name: "Eido",
+    name: "eido",
+    short_name: "eido",
     description: "Local-first executive assistant.",
     start_url: "/",
     scope: "/",

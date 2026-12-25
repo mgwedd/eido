@@ -16,6 +16,7 @@ import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
 import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
+import { holdsUnseen, withoutEmoji } from "../unseen"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
 // accounts. The owner reads all of it in eido and signs that one email, unless their access rules
@@ -61,11 +62,6 @@ export const EMAIL_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-// Emoji may hold a joiner and a presentation mark, which are invisible anywhere else.
-const EMOJI =
-  /\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)?(?:\u200D\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)?)*|[0-9#*]\uFE0F\u20E3/gu
-const UNSEEN =
-  /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u
 /** Enough blank space to push text out of sight on a card. */
 const GAP = /(?:[^\S\n]*\n){6}|[^\S\n]{21}/u
 
@@ -74,8 +70,8 @@ const STACKED = /\p{M}{4}/u
 
 /** Refuses text the owner would not see on the card as it is sent. */
 function visible(key: string, text: string): string {
-  const plain = text.replace(EMOJI, "")
-  if (UNSEEN.test(plain.replaceAll("\n", "")))
+  const plain = withoutEmoji(text)
+  if (holdsUnseen(plain.replaceAll("\n", "")))
     throw new ArgumentError(
       `${key} holds a tab, a control character or an invisible one; use plain text`
     )

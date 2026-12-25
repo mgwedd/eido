@@ -2,7 +2,6 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { NotificationsSection } from "../components/settings-view"
 import { prepared, serverKey } from "./fixtures/push"
 import {
@@ -76,11 +75,7 @@ async function until(check: () => void) {
 
 async function render(browser: FakeBrowser) {
   act(() => {
-    root.render(
-      <TooltipProvider>
-        <NotificationsSection device={browser.device} />
-      </TooltipProvider>
-    )
+    root.render(<NotificationsSection device={browser.device} />)
   })
   await until(() => expect(status()).not.toBe(""))
 }
@@ -110,12 +105,12 @@ test("turning push on registers this device and shows it subscribed", async () =
   })
   const browser = fakeBrowser({ permission: "default", answer: "granted" })
   await render(browser)
-  expect(status()).toBe("Not subscribed")
-  expect(toggle()?.textContent).toBe("Turn on push with passkey")
+  expect(status()).toBe("Off")
+  expect(toggle()?.textContent).toBe("Turn alerts on with passkey")
 
   await click()
-  await until(() => expect(status()).toBe("Subscribed"))
-  expect(toggle()?.textContent).toBe("Turn off push")
+  await until(() => expect(status()).toBe("On"))
+  expect(toggle()?.textContent).toBe("Turn alerts off")
   expect(alert()).toBeUndefined()
   expect(fn.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual([
     "GET",
@@ -133,10 +128,10 @@ test("turning push off is a tap that removes the registration at the gate", asyn
   })
   const browser = fakeBrowser({ subscribed: true })
   await render(browser)
-  expect(status()).toBe("Subscribed")
+  expect(status()).toBe("On")
 
   await click()
-  await until(() => expect(status()).toBe("Not subscribed"))
+  await until(() => expect(status()).toBe("Off"))
   expect(urlOf(fn.mock.calls.at(-1)?.[0] ?? "")).toBe(
     "/api/gate/push/sub-1/remove"
   )
@@ -153,9 +148,9 @@ test("a failed subscribe leaves push off and says why", async () => {
   })
   await render(fakeBrowser())
   await click()
-  await until(() => expect(alert()).toBe("Push is not set up on the gate."))
-  expect(status()).toBe("Not subscribed")
-  expect(toggle()?.textContent).toBe("Turn on push with passkey")
+  await until(() => expect(alert()).toBe("Alerts are not set up on your Mac."))
+  expect(status()).toBe("Off")
+  expect(toggle()?.textContent).toBe("Turn alerts on with passkey")
 })
 
 test("the button is disabled while a change is in flight", async () => {
@@ -179,7 +174,6 @@ test("the button is disabled while a change is in flight", async () => {
 test.each([
   ["denied", { permission: "denied" as const }],
   ["unsupported", { supported: false }],
-  ["offline", {}],
 ])("nothing can be turned on when push is %s", async (_, options) => {
   const fn = gate({})
   const browser = fakeBrowser(options)
@@ -192,16 +186,66 @@ test.each([
   expect(browser.subscribeOptions).toEqual([])
 })
 
-test("the tooltip says pushes carry only a count", async () => {
+test("the tooltip says when an alert comes and that it names nothing", async () => {
   gate({})
   await render(fakeBrowser({ supported: false }))
   const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="About push on this device"]'
+    '[aria-label="About alerts"]'
   )!
   act(() => trigger.click())
-  expect(document.body.textContent).toContain(
-    "Pushes carry only a count of waiting cards."
+  expect(document.body.textContent).toContain("No names or contents show.")
+})
+
+const testButton = () =>
+  [...container.querySelectorAll("button")].find(
+    (b) => b.textContent === "Send a test alert"
   )
+const testStatus = () =>
+  container.querySelector('[data-slot="test-alert"]')?.textContent
+
+test.each([
+  [[201], "Test alert sent."],
+  [[201, 201], "Test alert sent to 2 devices."],
+  [[410, undefined], "No device could be reached."],
+])("a test alert with answers %j says %s", async (statuses, line) => {
+  storeRegistration("sub-1")
+  const fn = gate({
+    "GET /api/gate/push/subscriptions": list(["sub-1"]),
+    "POST /api/gate/push/probe": json({
+      sends: statuses.map((status) => ({ probe: "p", status })),
+    }),
+  })
+  await render(fakeBrowser({ subscribed: true }))
+  act(() => testButton()?.click())
+  await until(() => expect(testStatus()).toBe(line))
+  expect(
+    fn.mock.calls.filter(([url]) => url === "/api/gate/push/probe")
+  ).toHaveLength(1)
+})
+
+test.each([
+  [json({ sends: "x" }), "eido's answer could not be read."],
+  [
+    json({ code: "unavailable", message: "push is not configured" }, 503),
+    "Alerts are not set up on your Mac.",
+  ],
+])("a test alert that fails says why", async (answer, line) => {
+  storeRegistration("sub-1")
+  gate({
+    "GET /api/gate/push/subscriptions": list(["sub-1"]),
+    "POST /api/gate/push/probe": answer,
+  })
+  await render(fakeBrowser({ subscribed: true }))
+  act(() => testButton()?.click())
+  await until(() => expect(alert()).toBe(line))
+  expect(testStatus()).toBe("")
+})
+
+test("a test alert is offered only while alerts are on here", async () => {
+  gate({ "GET /api/gate/push/subscriptions": list([]) })
+  await render(fakeBrowser())
+  expect(status()).toBe("Off")
+  expect(testButton()).toBeUndefined()
 })
 
 const retryButton = () =>
@@ -216,13 +260,13 @@ test("a failed read offers a retry that brings the button back", async () => {
       ++reads === 1 ? new Response("{}", { status: 500 }) : list([])(),
   })
   await render(fakeBrowser())
-  expect(alert()).toBe("Could not read push status from the gate.")
+  expect(alert()).toBe("Alerts could not be checked.")
   expect(toggle()).toBeNull()
 
   act(() => {
     retryButton()?.click()
   })
-  await until(() => expect(status()).toBe("Not subscribed"))
+  await until(() => expect(status()).toBe("Off"))
   expect(alert()).toBeUndefined()
   expect(retryButton()).toBeUndefined()
   expect(toggle()?.disabled).toBe(false)
@@ -243,11 +287,7 @@ test("an expired session on the status read sends the user to unlock", async () 
   gate({ "GET /api/gate/push/subscriptions": json({}, 401) })
   const replace = stubLocation()
   act(() => {
-    root.render(
-      <TooltipProvider>
-        <NotificationsSection device={fakeBrowser().device} />
-      </TooltipProvider>
-    )
+    root.render(<NotificationsSection device={fakeBrowser().device} />)
   })
   await until(() => expect(replace).toHaveBeenCalledTimes(1))
   expect(replace).toHaveBeenCalledWith("/unlock?next=%2Fsettings&expired=1")

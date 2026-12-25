@@ -1,9 +1,8 @@
 "use client"
 
-import Link from "next/link"
 import * as React from "react"
 
-import { buttonVariants } from "@eido/ui/components/button"
+import { Button } from "@eido/ui/components/button"
 import {
   Select,
   SelectContent,
@@ -11,6 +10,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   FIELD_MESSAGES,
   loadEntityChoice,
@@ -24,11 +25,12 @@ type Loaded =
   | { status: "ready"; choice: EntityChoice }
 
 /**
- * The owner's question when a connector has no entity: which entity do its
- * accounts belong to. The pick is the owner's alone; it is saved as the default
+ * The owner's question when a connector has no entity: what its accounts count
+ * as, Personal or one of the businesses. The pick is the owner's alone; it is saved as the default
  * entity through core, and no model reply decides it.
  */
 export function EntityQuestion({ connector }: { connector: string }) {
+  const open = useOpenThing()
   const labelId = React.useId()
   const [loaded, setLoaded] = React.useState<Loaded>({ status: "loading" })
   const [saving, setSaving] = React.useState<string | null>(null)
@@ -61,19 +63,15 @@ export function EntityQuestion({ connector }: { connector: string }) {
   if (loaded.status === "loading")
     return (
       <p role="status" className="sr-only" data-slot="entity-question-status">
-        Loading entities…
+        Loading the choices…
       </p>
     )
 
   if (loaded.status === "unavailable")
     return (
-      <p
-        role="alert"
-        data-slot="entity-question-status"
-        className="text-sm text-destructive"
-      >
-        The entities could not be loaded.
-      </p>
+      <ProblemLine data-slot="entity-question-status">
+        The choices could not be loaded.
+      </ProblemLine>
     )
 
   const { entities, defaultEntityId } = loaded.choice
@@ -81,14 +79,15 @@ export function EntityQuestion({ connector }: { connector: string }) {
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <p role="status" data-slot="entity-question-status" className="text-sm">
-          Add an entity in Profile first.
+          Add a business first.
         </p>
-        <Link
-          href="/profile"
-          className={`${buttonVariants({ variant: "link" })} min-h-11`}
+        <Button
+          variant="outline"
+          className="min-h-11"
+          onClick={() => open("you")}
         >
-          Open Profile
-        </Link>
+          Add a business
+        </Button>
       </div>
     )
 
@@ -96,14 +95,13 @@ export function EntityQuestion({ connector }: { connector: string }) {
   const shown = saving ?? current
   const nameOf = (id: string | null) =>
     id === null
-      ? "Choose an entity"
-      : (entities.find((entity) => entity.id === id)?.name ??
-        "Choose an entity")
+      ? "Choose"
+      : (entities.find((entity) => entity.id === id)?.name ?? "Choose")
   return (
     <div data-slot="entity-question" className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <span id={labelId} className="text-sm">
-          Which entity do these accounts belong to?
+          These accounts count as
         </span>
         <Select
           value={shown}
@@ -136,13 +134,9 @@ export function EntityQuestion({ connector }: { connector: string }) {
             : null}
       </p>
       {failed ? (
-        <p
-          role="alert"
-          data-slot="entity-question-error"
-          className="text-sm text-destructive"
-        >
+        <ProblemLine data-slot="entity-question-error">
           {FIELD_MESSAGES.generic}
-        </p>
+        </ProblemLine>
       ) : null}
     </div>
   )

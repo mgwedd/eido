@@ -9,6 +9,7 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import { InfoTip } from "@/components/info-tip"
 import {
   KEY_PATTERN,
   VENDOR_LABELS,
@@ -16,6 +17,8 @@ import {
   type KeyReader,
 } from "@/lib/admin/inference"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
+import { useUnsavedForm } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 
 /** What the key card last did: a line for the owner, and whether it is a failure. */
 export type KeyNotice = { role: "status" | "alert"; text: string }
@@ -40,6 +43,7 @@ function KeyForm({
   const input = React.useRef<HTMLInputElement>(null)
   const [invalid, setInvalid] = React.useState(false)
   const read = React.useCallback(() => input.current?.value ?? "", [])
+  const unsaved = useUnsavedForm()
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -53,12 +57,14 @@ function KeyForm({
       await onSign(read)
     } finally {
       if (input.current) input.current.value = ""
+      unsaved.clear()
     }
   }
 
   return (
     <form
       className="flex flex-col gap-3 rounded-xl border p-3"
+      onChange={unsaved.onChange}
       onSubmit={(event) => void submit(event)}
     >
       <Field data-invalid={invalid || undefined}>
@@ -72,14 +78,12 @@ function KeyForm({
           disabled={busy}
           aria-invalid={invalid || undefined}
         />
-        <FieldDescription>
-          8–512 printable characters, no spaces. Cleared once signed.
-        </FieldDescription>
+        <FieldDescription>It is not shown again.</FieldDescription>
       </Field>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy} className="min-h-11">
           <PenLine aria-hidden />
-          {busy ? "Waiting for your passkey…" : "Sign and save key"}
+          {busy ? "Waiting for your passkey…" : "Save key"}
         </Button>
         <Button
           type="button"
@@ -92,9 +96,9 @@ function KeyForm({
         </Button>
       </div>
       {invalid ? (
-        <p role="alert" className="text-sm text-destructive">
+        <ProblemLine>
           A key is 8–512 printable characters with no spaces.
-        </p>
+        </ProblemLine>
       ) : null}
     </form>
   )
@@ -124,17 +128,14 @@ function VendorKeys({
   return (
     <Card aria-label="Vendor keys">
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">Vendor keys</h2>
-        <Badge variant="outline">
-          <PenLine aria-hidden />
-          Signed
-        </Badge>
+        <span className="flex items-center gap-1">
+          <h3 className="font-medium">Vendor keys</h3>
+          <InfoTip label="Where vendor keys are kept">
+            They stay on this Mac. A key is sent only to its own vendor.
+          </InfoTip>
+        </span>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <p className="text-sm text-muted-foreground">
-          Sealed in the gate vault. Never shown again, never leaves this Mac
-          except to the vendor&apos;s own host.
-        </p>
         <ul className="flex flex-col gap-3">
           {capabilities.vendors.map((vendor) => {
             const isSet =
@@ -158,7 +159,7 @@ function VendorKeys({
                     <>
                       <Button
                         type="button"
-                        size="sm"
+                        className="min-h-11"
                         variant="outline"
                         disabled={busy}
                         aria-label={`Replace ${VENDOR_LABELS[vendor]} key`}
@@ -168,7 +169,7 @@ function VendorKeys({
                       </Button>
                       <Button
                         type="button"
-                        size="sm"
+                        className="min-h-11"
                         variant="outline"
                         disabled={busy}
                         aria-label={`Remove ${VENDOR_LABELS[vendor]} key`}
@@ -180,7 +181,7 @@ function VendorKeys({
                   ) : (
                     <Button
                       type="button"
-                      size="sm"
+                      className="min-h-11"
                       variant="outline"
                       disabled={busy}
                       aria-label={`Set ${VENDOR_LABELS[vendor]} key`}
@@ -214,9 +215,7 @@ function VendorKeys({
           {notice?.role === "status" ? notice.text : ""}
         </p>
         {notice?.role === "alert" ? (
-          <p role="alert" className="text-sm text-destructive">
-            {notice.text}
-          </p>
+          <ProblemLine>{notice.text}</ProblemLine>
         ) : null}
       </CardContent>
     </Card>

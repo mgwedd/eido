@@ -46,7 +46,7 @@ describeStates("Allowed folders review", [
     state: "preparing",
     render: body({ status: "preparing" }),
     role: "status",
-    message: "Asking the host to identify each folder…",
+    message: "Checking the folders on the Mac…",
   },
   {
     state: "review",
@@ -56,7 +56,7 @@ describeStates("Allowed folders review", [
       strength: "passkey",
     }),
     role: "status",
-    message: "2 folders · check each one as the host sees it, then sign.",
+    message: "2 folders will be allowed, and no others.",
   },
   {
     state: "review of a list that only got shorter",
@@ -66,7 +66,7 @@ describeStates("Allowed folders review", [
       strength: "tap",
     }),
     role: "status",
-    message: "2 folders left. Nothing is added, so no passkey is needed.",
+    message: "2 folders will be allowed, and no others.",
   },
   {
     state: "resolved through a link",
@@ -77,7 +77,7 @@ describeStates("Allowed folders review", [
     }),
     role: "status",
     selector: '[data-slot="alert"][role="status"] [data-slot="alert-title"]',
-    message: "1 folder resolved to a different place.",
+    message: "studio is a link to another place.",
   },
   {
     state: "waiting",
@@ -87,55 +87,54 @@ describeStates("Allowed folders review", [
       strength: "passkey",
     }),
     role: "status",
-    message: "Waiting for your passkey…",
+    message:
+      "2 folders will be allowed, and no others. Waiting for your passkey…",
   },
   {
     state: "cancelled",
     render: body({ status: "cancelled" }),
     role: "status",
-    message: "Not signed. The allowed folders are unchanged.",
-  },
-  {
-    state: "saved",
-    render: body({ status: "saved" }),
-    role: "status",
-    message: "Allowed folders updated.",
+    message: "Not signed. Nothing changed.",
   },
   {
     state: "no signed folders",
-    render: body({ status: "empty" }),
+    render: body({ status: "empty", edited: false }),
     role: "status",
-    message: "No allowed folders are signed.",
+    message: "No folders are allowed yet.",
+  },
+  {
+    state: "no edited list",
+    render: body({ status: "empty", edited: true }),
+    role: "status",
+    message: "There is no change to review.",
   },
   {
     state: "folder missing",
     render: () => folderRefused("root_missing", "studio"),
     role: "alert",
-    message: "studio doesn't exist on the host. Remove it or fix the path.",
+    message: "studio isn't on the Mac. Remove it or fix the path.",
   },
   {
     state: "not on the host's list",
     render: () => folderRefused("root_not_approved", "studio"),
     role: "alert",
     message:
-      "studio is not on the host's approved folders list. Add it on the Mac first.",
+      "studio is not on the Mac's approved folders list. Add it on the Mac first.",
   },
   {
     state: "changed since review",
     render: body({
       status: "failed",
       message: FILE_ROOTS_MESSAGES.changed,
-      unreachable: false,
     }),
     role: "alert",
-    message:
-      "A folder changed on the host since you reviewed it. Review again.",
+    message: "A folder changed on the Mac since you reviewed it. Review again.",
   },
   {
     state: "gate unreachable",
     render: () => <FolderReviewView />,
     fetch: { kind: "network-failure" },
     role: "alert",
-    message: "Can't reach the gate on the host. Nothing was changed.",
+    message: "No answer from your Mac. Nothing changed.",
   },
 ])

@@ -2,9 +2,10 @@ import type { DatabaseSync } from "node:sqlite"
 import type {
   AskCitation as SchemaAskCitation,
   AskCoverage as SchemaAskCoverage,
+  AskFound,
   CoreApiAskResponse,
 } from "@eido/schemas"
-import type { SearchHit } from "../index/search"
+import type { Period, SearchHit } from "../index/search"
 import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
@@ -26,9 +27,9 @@ export interface AskSettingsDeps {
 /** What the model's first step asks code to run. Code runs it; the model never counts. */
 export interface SearchPlan {
   terms: string[]
-  /** Inclusive lower bound on `occurred_at`, an ISO 8601 date or date-time. */
+  /** From this day on, in the owner's own days: an ISO 8601 date or date-time (`planPeriod`). */
   after?: string
-  /** Exclusive upper bound on `occurred_at`, an ISO 8601 date or date-time. */
+  /** Up to but not including this day, the same way. */
   before?: string
   wants: "count" | "find" | "summarize"
 }
@@ -51,8 +52,11 @@ export type AskChatHandler = (
   client: ModelClient
 ) => Promise<AskResult>
 
-/** Proposes intents for the owner's request text (`createProposer`, with no picks). */
-export type AskProposer = (text: string) => Promise<ProposalOutcome>
+/** Proposes intents for the owner's request text (`createProposer`, with no picks), until `signal` aborts. */
+export type AskProposer = (
+  text: string,
+  signal?: AbortSignal
+) => Promise<ProposalOutcome>
 
 /** What the router sees of the conversation so far; both parts are optional context. */
 export interface RouteHistory {
@@ -95,17 +99,20 @@ export interface AskAccess {
   /** The document sources open to this reader at all. */
   sources: readonly string[]
   /**
-   * The best `enough` documents for a plan, going by what this reader is given of each, its date
-   * too, and by nothing else. Says nothing of what was left out.
+   * The best `enough` documents for a plan's words and period, going by what this reader is given
+   * of each, its date too, and by nothing else. Says nothing of what was left out.
    */
-  search: (plan: SearchPlan, enough: number) => Promise<OpenHits>
+  search: (
+    query: Pick<SearchPlan, "terms"> & Period,
+    enough: number
+  ) => Promise<OpenHits>
 }
 
 export interface OpenHits {
   hits: readonly Pick<SearchHit, "sha256" | "score">[]
   /** How each may be read. */
   views: ReadonlyMap<string, SourceView>
-  /** The plan's words as they may be spelled in them. */
+  /** The words as they may be spelled in them. */
   spelled: ReadonlySet<string>
 }
 
@@ -129,6 +136,11 @@ export interface AskDeps {
   /** The clock the plan's relative dates are resolved against. Default `new Date()`. */
   now?: () => Date
   /**
+   * The owner's IANA time zone, read for this turn: every date and time a model sees or writes is on
+   * their clock.
+   */
+  timezone: string
+  /**
    * The stored digests. When set, a broad question whose best match is in a thread of several
    * messages reads the thread through `selectZoomContext`: ranked digest lines, then verified
    * raw passages. Unset, a broad question reads whole members as before.
@@ -149,6 +161,24 @@ export interface AskDeps {
    * (`isSettingsQuestion`) runs in settings mode instead of searching the index.
    */
   settings?: AskSettingsDeps
+  /**
+   * Stops the turn: a queued job is dropped, a running model call is cut off, nothing more is
+   * proposed, and `ask` rejects with the signal's reason. A turn whose proposal the gate had
+   * accepted by then cannot be taken back, so it ends as any other, with what was proposed. A stop
+   * is not a model failure, so no other provider is tried.
+   */
+  signal?: AbortSignal
+  /**
+   * Resolves once Things and Drive were looked at, or the wait for them is over. Only a turn that
+   * reads them waits: a search, a to-do read and a proposal. The wait runs beside the routing or
+   * plan call, whichever takes longer.
+   */
+  freshened?: () => Promise<void>
+  /**
+   * Hears what a search found, once, before the answer step. Never called for a remote
+   * assistant's question (`fenceQuestion`), nor when nothing matched.
+   */
+  onFound?: (items: AskFound["items"]) => void
   /**
    * Hears the answer step's text as the local model writes it, for a streamed response. The text
    * is provisional: counts are filled in and citation tags are left out, and the returned

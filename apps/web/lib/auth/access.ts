@@ -12,21 +12,12 @@ export type RouteRule = {
 }
 
 /**
- * Today and Queue show and decide approvals; Unlock starts the passkey session that
- * signs them, and Enroll creates the passkey. All four are the owner's. The assistant workspace is issue 382.
+ * The chat shows and decides everything; Unlock starts the passkey session that signs, Enroll
+ * creates the passkey and Recover replaces a lost one. All are the owner's. The assistant
+ * workspace is issue 382.
  */
 export const ROUTE_RULES: readonly RouteRule[] = [
   { path: "/", roles: ["owner"] },
-  { path: "/queue", roles: ["owner"] },
-  { path: "/ask", roles: ["owner"] },
-  { path: "/ledger", roles: ["owner"] },
-  { path: "/ledger/replies", roles: ["owner"] },
-  { path: "/activity", roles: ["owner"] },
-  { path: "/documents", roles: ["owner"] },
-  { path: "/connectors", roles: ["owner"] },
-  { path: "/settings", roles: ["owner"] },
-  { path: "/profile", roles: ["owner"] },
-  { path: "/admin", roles: ["owner"] },
   { path: "/unlock", roles: ["owner"] },
   { path: "/enroll", roles: ["owner"] },
   { path: "/recover", roles: ["owner"] },

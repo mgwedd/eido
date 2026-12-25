@@ -11,100 +11,156 @@ import {
 } from "@eido/schemas"
 import type { AccessParts } from "@/lib/access/draft"
 
-// What the test bench starts with. Made up, shown as an example and never as the owner's own. They
-// are about kinds of sender and broad topics, the way a rule should be, with one name among them.
+// What the test bench starts with. Made up, shown as an example and never as the owner's own. An
+// example is one the rule on screen decides, so it never seems to test another rule.
 
 export type AccessSample = { who: string; about: string; text: string }
 
-const ACCESS_EXAMPLES: Readonly<Record<AccessArea, AccessSample>> = {
-  email: {
-    who: "Example Nursery <office@greenhouse.example>",
-    about: "Visit on Tuesday",
-    text: "Hi, the visit is booked for Tuesday at 10 AM at 18 Orchard Road. Rowan Hale will meet you by the shed. The nursery needs a $1,850 deposit to order the greenhouse, paid to account 4471 2290. Can you confirm by Friday? Call 555-0142 with questions.",
-  },
-  texts: {
-    who: "A friend <+1 555 555 0142>",
-    about: "",
-    text: "Dinner Sunday at 7? Bring the blue cooler. The knee surgery went well, home and resting. Also I still owe you $60.",
-  },
-  money: {
-    who: "Community Garden",
-    about: "Card charge",
-    text: "Community Garden charged $412.80 on December 19 to the card ending 4471. The balance after it is $6,204.15.",
-  },
-  docs: {
-    who: "Community Garden",
-    about: "Plot agreement",
-    text: "Plot 22 is yours from March 1 to October 31 for $495. Either side can end the agreement with 30 days of notice. The garden is not liable for storm damage.",
-  },
-  calendar: {
-    who: "A clinic",
-    about: "Follow-up visit",
-    text: "Follow-up on Thursday at 2:30 PM, 40 Grove Street. Bring the new prescription and the test results.",
-  },
-  todos: {
-    who: "",
-    about: "Order the winter cover",
-    text: "Order the winter cover for the plot by Friday. Ask the nursery which size fits.",
-  },
+/** Two for each area, about different things: the second is for an owner with a topic like the first. */
+export const ACCESS_EXAMPLES: Readonly<
+  Record<AccessArea, readonly [AccessSample, AccessSample]>
+> = {
+  email: [
+    {
+      who: "Example Window Cleaners <office@cleaners.example>",
+      about: "Tuesday at 10",
+      text: "Hi, the window cleaners will be at your house, 18 Orchard Road, on Tuesday at 10 AM. Rowan Hale will let them in. The total is $185, paid to account 4471 2290. Can you confirm by Friday? Call 555-0142 with questions.",
+    },
+    {
+      who: "Example Nursery <office@greenhouse.example>",
+      about: "Visit on Tuesday",
+      text: "Hi, the visit is booked for Tuesday at 10 AM at 18 Orchard Road. Rowan Hale will meet you by the shed. The nursery needs a $1,850 deposit to order the greenhouse, paid to account 4471 2290. Can you confirm by Friday? Call 555-0142 with questions.",
+    },
+  ],
+  texts: [
+    {
+      who: "A friend <+1 555 555 0142>",
+      about: "",
+      text: "Dinner Sunday at 7? Bring the blue cooler. Rowan Hale is coming too. Also I still owe you $60.",
+    },
+    {
+      who: "A friend <+1 555 555 0142>",
+      about: "",
+      text: "I left your umbrella with Rowan Hale, who is in until 6 on Friday. The taxi was $24.",
+    },
+  ],
+  money: [
+    {
+      who: "Example Grocer",
+      about: "Card charge",
+      text: "Example Grocer charged $84.20 on December 19 to the card ending 4471. The balance after it is $6,204.15.",
+    },
+    {
+      who: "Example Books",
+      about: "Card charge",
+      text: "Example Books charged $31.50 on December 19 to the card ending 4471. The balance after it is $6,204.15.",
+    },
+  ],
+  docs: [
+    {
+      who: "Example Appliances",
+      about: "Dishwasher warranty",
+      text: "The dishwasher in your kitchen, serial number 4471 2290, is covered until October 31. Repairs under $150 are not. Call 555-0142 to book a visit.",
+    },
+    {
+      who: "Community Garden",
+      about: "Plot agreement",
+      text: "Plot 22 is yours from March 1 to October 31 for $495. Either side can end the agreement with 30 days of notice. The garden is not liable for storm damage.",
+    },
+  ],
+  calendar: [
+    {
+      who: "Rowan Hale",
+      about: "Coffee",
+      text: "Coffee on Thursday at 2:30 PM, 40 Grove Street. Bring the photos.",
+    },
+    {
+      who: "Example Window Cleaners",
+      about: "Window cleaners",
+      text: "Window cleaners on Thursday at 2:30 PM, 40 Grove Street. Leave the gate open.",
+    },
+  ],
+  todos: [
+    {
+      who: "",
+      about: "Order batteries",
+      text: "Order batteries by Friday. Ask Rowan Hale which size fits.",
+    },
+    {
+      who: "",
+      about: "Return the library book",
+      text: "Return the library book by Friday. Ask Rowan Hale to drive.",
+    },
+  ],
 }
 
 /** Who a made-up item is from, for each kind of sender. */
 const KIND_SENDERS: Readonly<Record<string, string>> = {
   written: "Someone you’ve written to <hello@friend.example>",
-  "written-business":
-    "A business you’ve written to <office@greenhouse.example>",
+  "written-business": "A business you’ve written to <office@shop.example>",
   new: "A stranger <hello@stranger.example>",
   bulk: "A newsletter <news@letters.example>",
 }
 
-/** Words a topic's name or description holds when an example about it fits. */
-const ABOUT_GARDEN =
-  /\b(?:gardens?|gardening|plots?|plants?|allotments?|nursery)\b/i
-const ABOUT_HEALTH =
-  /\b(?:health|medical|medicine|doctors?|clinics?|hospitals?)\b/i
+const wordsOf = (text: string): string[] =>
+  text.toLowerCase().match(/\p{L}{4,}/gu) ?? []
 
-const CLINIC: AccessSample = {
-  who: "Example Clinic <desk@clinic.example>",
-  about: "Your test results",
-  text: "Your blood test results are ready. The doctor would like to see you on Thursday at 2:30 PM about the new prescription.",
+/** Whether a text may look to be about a topic: they share a word, one in the plural or not. */
+function mayBeAbout(
+  { about, text }: AccessSample,
+  topic: Pick<GateAccessGroup, "name" | "about">
+): boolean {
+  const said = wordsOf(`${about} ${text}`)
+  return wordsOf(`${topic.name} ${topic.about}`).some((word) =>
+    said.some((one) => one.startsWith(word) || word.startsWith(one))
+  )
 }
 
-/** An example that is about the topic, where there is one. */
-function aboutTopic(
-  area: AccessArea,
-  { name, about }: Pick<GateAccessGroup, "name" | "about">
-): AccessSample | undefined {
-  const words = `${name} ${about}`
-  if (ABOUT_GARDEN.test(words) && area !== "texts" && area !== "calendar")
-    return ACCESS_EXAMPLES[area]
-  if (!ABOUT_HEALTH.test(words)) return undefined
-  if (area === "email") return CLINIC
-  return area === "texts" || area === "calendar"
-    ? ACCESS_EXAMPLES[area]
-    : undefined
-}
+/** A text about the topic itself, with something of each kind that a rule can hide. */
+const aboutTopic = (
+  { name, about }: Pick<GateAccessGroup, "name" | "about">,
+  who: string
+): AccessSample => ({
+  who,
+  about: name,
+  text: `This is about ${about === "" ? name : about}. Rowan Hale will explain it on Tuesday at 10 AM at 18 Orchard Road. The total is $185, paid to account 4471 2290. Call 555-0142 with questions.`,
+})
 
 /**
- * The example for an area, from the sender selected and about the topic, so their rule is the one
- * tested. Undefined when none is about the topic: any other would test another rule.
+ * An example that the rule selected decides: about its topic when it has one and about none of the
+ * owner's others, and from its sender. `senderKinds` says which kind of sender a made-up one stands
+ * for, none when the rule names none, since its address is in no mail of the owner's. Of the address
+ * of a person or company in the rule, the Mac knows better, so nothing is said.
  */
 export function exampleFor(
   area: AccessArea,
-  { who, topic }: Pick<AccessParts, "who" | "topic">
-): AccessSample | undefined {
-  const example =
-    topic === undefined ? ACCESS_EXAMPLES[area] : aboutTopic(area, topic)
+  { topic, who }: Pick<AccessParts, "topic" | "who">,
+  groups: readonly GateAccessGroup[]
+): AccessSample & { senderKinds?: string[] } {
+  const samples = ACCESS_EXAMPLES[area]
+  const others = groups.filter(
+    (group) => group.kind === "topic" && group.areas.includes(area)
+  )
+  const sample =
+    topic === undefined
+      ? (samples.find(
+          (one) => !others.some((group) => mayBeAbout(one, group))
+        ) ?? samples[0])
+      : aboutTopic(topic, samples[0].who)
   const [match] = who?.match ?? []
-  if (example === undefined || who === undefined || match === undefined)
-    return example
+  if (who === undefined || match === undefined)
+    return { ...sample, senderKinds: [] }
   if (who.kind === "sender")
-    return { ...example, who: KIND_SENDERS[match] ?? example.who }
+    return {
+      ...sample,
+      who: KIND_SENDERS[match] ?? sample.who,
+      senderKinds: [match],
+    }
   const address =
     match.includes("@") || /^[+\d\s().-]+$/.test(match)
       ? match
       : `mail@${match}`
-  return { ...example, who: `${who.name} <${address}>` }
+  return { ...sample, who: `${who.name} <${address}>` }
 }
 
 /** The party in the example rules. It is nobody's: no connection has this name. */
@@ -188,6 +244,8 @@ export const TOPIC_EXAMPLES: readonly TopicExample[] = [
     id: HEALTH,
     name: "Nothing about health",
     says: says(HEALTH),
-    ...CLINIC,
+    who: "Example Clinic <desk@clinic.example>",
+    about: "Your test results",
+    text: "Your blood test results are ready. The doctor would like to see you on Thursday at 2:30 PM about the new prescription.",
   },
 ]

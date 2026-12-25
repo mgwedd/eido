@@ -6,13 +6,12 @@ import { useRouter } from "next/navigation"
 import { KeyRound, Loader2 } from "lucide-react"
 import type { GateRecoveryWindow } from "@eido/schemas"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
 import { RecoveryKeyField } from "@/components/recovery-key-field"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   DelayProgress,
   PendingHeader,
@@ -51,17 +50,17 @@ type RecoverState =
   | { status: "unsupported" }
 
 const MESSAGES = {
-  offline: "Cannot reach the Mac.",
+  offline: "No answer from your Mac.",
   "rate-limited": "Too many tries. Wait a few minutes.",
-  unreadable: "The gate sent an answer Eido could not read.",
+  unreadable: "eido's answer could not be read.",
   "wrong-origin":
-    "Open Eido from its Tailscale address to recover. Passkeys are bound to that address.",
+    "Open eido from its Tailscale address to recover. Passkeys are bound to that address.",
   unsupported:
     "This browser cannot create passkeys. Use Safari on iOS 17+ or a current desktop browser.",
-  "check-failed": "Couldn't check this device with the gate.",
-  expired: "This recovery ran out. Start again with your key.",
+  "check-failed": "This device could not be checked.",
+  expired: "Start again with your key.",
   cancelled: "Recovery cancelled.",
-  matured: "The wait is over. Create a new passkey on this phone.",
+  matured: "The wait is over.",
 } as const
 
 function alertMessage(
@@ -158,29 +157,31 @@ function RecoverCard({
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              {window === null ? "Lost your passkey" : "Passkey recovery"}
-            </p>
             <h1 className="text-xl font-semibold tracking-tight">
               {window === null
                 ? "Recover access"
                 : phase === "matured"
                   ? "Create a new passkey"
-                  : "Recovery started"}
+                  : phase === "expired"
+                    ? "Recovery ran out"
+                    : "Recovery started"}
             </h1>
           </header>
 
-          <div role="status" className="flex items-center gap-2 text-sm">
+          <div
+            role="status"
+            className="flex items-center gap-2 text-sm empty:sr-only"
+          >
             {progress !== "" ? (
               <>
                 {state.status === "checking" || starting || creating ? (
                   <Loader2
                     aria-hidden
-                    className="size-4 animate-spin text-muted-foreground"
+                    className="size-4 text-muted-foreground motion-safe:animate-spin"
                   />
                 ) : null}
                 <span>{progress}</span>
@@ -188,15 +189,11 @@ function RecoverCard({
             ) : null}
           </div>
 
-          {error !== null ? (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
+          {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
 
           {state.status === "check-failed" ? (
             <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">
-              Try again
+              Retry
             </Button>
           ) : null}
 
@@ -241,9 +238,6 @@ function RecoverCard({
 
           {window !== null && phase === "matured" ? (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <Badge variant="outline">Ready</Badge>
-              </div>
               <WindowTimes window={window} showReady={false} />
               {needsKey ? (
                 <RecoveryKeyField
@@ -270,20 +264,15 @@ function RecoverCard({
           ) : null}
 
           {phase === "expired" || state.status === "cancelled" ? (
-            <div className="flex flex-col gap-3">
-              <Badge variant="destructive" className="self-start">
-                {state.status === "cancelled" ? "Cancelled" : "Expired"}
-              </Badge>
-              <Button
-                type="button"
-                size="lg"
-                variant="outline"
-                onClick={onStartAgain}
-                className="h-12 rounded-xl"
-              >
-                Start again
-              </Button>
-            </div>
+            <Button
+              type="button"
+              size="lg"
+              variant="outline"
+              onClick={onStartAgain}
+              className="h-12 rounded-xl"
+            >
+              Start again
+            </Button>
           ) : null}
 
           {window !== null && phase === "pending" ? (
@@ -294,7 +283,7 @@ function RecoverCard({
 
           {host !== null && window === null ? (
             <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-              <span className="text-xs text-muted-foreground">Origin</span>
+              <span className="text-xs text-muted-foreground">Address</span>
               <span className="font-mono text-xs break-all">{host}</span>
             </div>
           ) : null}
@@ -493,7 +482,6 @@ function RecoverView() {
     return (
       <RecoveryKeyCard
         recoveryKey={replacementKey}
-        overline="Passkey recovery"
         onContinue={() => {
           setReplacementKey(null)
           router.replace("/")

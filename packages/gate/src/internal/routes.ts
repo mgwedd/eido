@@ -201,7 +201,9 @@ async function proposeRoute(
       : { sensitivity: proposal.sensitivity }),
   })
   if (result.ok) {
-    if (result.state === "pending") gate.notifyPending?.()
+    // Nobody asked for a proactive one, so it waits in the queue without sending an alert.
+    if (result.state === "pending" && proposal.origin !== "proactive")
+      gate.notifyPending?.()
     if (result.tier === "auto" && execute !== undefined) {
       await execute(result.intentId)
     }

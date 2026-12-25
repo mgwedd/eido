@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { FolderEditorView } from "../components/folder-editor-view"
+import { OpenThingProvider } from "../components/things/context"
 import { clearDraft, readDraft, saveDraft } from "@/lib/file-roots-draft"
 import { firstFolderRequest, signedRoots } from "./fixtures/file-roots"
 
@@ -10,8 +11,7 @@ import { firstFolderRequest, signedRoots } from "./fixtures/file-roots"
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
 
-const push = vi.fn()
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
+const open = vi.fn()
 
 const LIST = "/api/gate/file-roots"
 
@@ -38,7 +38,7 @@ let container: HTMLElement
 let root: Root
 
 beforeEach(() => {
-  push.mockReset()
+  open.mockReset()
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -55,7 +55,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 async function render() {
   await act(async () => {
-    root.render(<FolderEditorView />)
+    root.render(
+      <OpenThingProvider value={open}>
+        <FolderEditorView />
+      </OpenThingProvider>
+    )
     await settle()
   })
   await act(settle)
@@ -107,7 +111,7 @@ describe("starting", () => {
   test("fills the editor with the signed list", async () => {
     gate(json(signedRoots))
     await render()
-    expect(status()).toBe("2 folders")
+    expect(status()).toBe("")
     expect(rows()).toEqual([
       ["notes", "/Users/owner.example/Notes", ".eido-trash"],
       ["studio", "/Users/owner.example/Studio", ".eido-trash"],
@@ -115,7 +119,7 @@ describe("starting", () => {
     const labels = [
       ...container.querySelectorAll("li")[0]!.querySelectorAll("label"),
     ].map((label) => label.textContent)
-    expect(labels).toEqual(["Id", "Path", "Trash name"])
+    expect(labels).toEqual(["Name", "Path", "Trash name"])
   })
 
   test("a list kept for review comes back without asking the gate", async () => {
@@ -142,12 +146,22 @@ describe("starting", () => {
   })
 })
 
+test("a list that could not be read is read again on Retry", async () => {
+  let up = false
+  gate(() => (up ? json(signedRoots)() : json({}, 500)()))
+  await render()
+  expect(alertText()).toBe("The allowed folders could not be read.")
+  up = true
+  await click(button(/^Retry$/))
+  await act(settle)
+  expect(rows()).toHaveLength(2)
+})
+
 describe("editing", () => {
   test("Add folder adds a blank folder with the default trash name", async () => {
     gate(json(signedRoots))
     await render()
     await click(button(/^Add folder$/))
-    expect(status()).toBe("3 folders")
     expect(rows()[2]).toEqual(["", "", ".eido-trash"])
   })
 
@@ -180,7 +194,11 @@ describe("reviewing", () => {
     await type(inputs(0)[0], "rental")
     await type(inputs(0)[1], "/Users/owner.example/Rental")
     await click(button(/^Review$/))
-    expect(push).toHaveBeenCalledWith("/settings/folders/review?list=edited")
+    expect(open).toHaveBeenCalledWith(
+      "folders-review",
+      { list: "edited" },
+      { full: true }
+    )
     expect(readDraft()).toEqual(firstFolderRequest)
   })
 
@@ -189,9 +207,9 @@ describe("reviewing", () => {
     await render()
     await type(inputs(1)[0], "Studio")
     await click(button(/^Review$/))
-    expect(push).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
     expect(readDraft()).toBeUndefined()
-    expect(alertText()).toBe("Ids use lowercase letters, digits and dashes.")
+    expect(alertText()).toBe("Names use lowercase letters, digits and dashes.")
     expect(
       [inputs(0)[0], inputs(1)[0]].map((input) =>
         input?.getAttribute("aria-invalid")
@@ -202,12 +220,14 @@ describe("reviewing", () => {
     expect(inputs(1)[0]?.getAttribute("aria-invalid")).toBeNull()
   })
 
-  test("Cancel drops the kept list and goes back to Settings", async () => {
+  test("Cancel drops the kept list, shows the signed one again and goes back to Connections", async () => {
     saveDraft(firstFolderRequest)
     gate(json(signedRoots))
     await render()
     await click(button(/^Cancel$/))
     expect(readDraft()).toBeUndefined()
-    expect(push).toHaveBeenCalledWith("/settings")
+    expect(open).toHaveBeenCalledWith("connections", { connector: "files" })
+    await act(settle)
+    expect(rows().map(([id]) => id)).toEqual(["notes", "studio"])
   })
 })
