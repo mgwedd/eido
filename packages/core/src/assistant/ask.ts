@@ -1,4 +1,5 @@
 import { repeatsMaterial } from "@eido/gate"
+import { askedFor, hideSecrets } from "@eido/schemas"
 import type { GateAssistantAskAnswer } from "@eido/schemas"
 import { ask } from "../ask/ask"
 import type { AskDeps } from "../ask/types"
@@ -52,9 +53,14 @@ export function assistantAsk(
       repeatsMaterial(result.answer, material)
     )
       return { status: "withheld", answer: "" }
+    // The model read the mail as it is, so whatever that gives away is hidden in the answer.
+    const answer = hideSecrets(result.answer, {
+      under: askedFor(question),
+      item: [{ text: material }],
+    })
     return {
       status: "answered",
-      answer: result.answer.slice(0, ANSWER_MAX),
+      answer: answer.slice(0, ANSWER_MAX),
       material,
     }
   })

@@ -67,6 +67,24 @@ const otherDocument = (
 const plan = (term: string) => JSON.stringify({ terms: [term], wants: "find" })
 
 describe("assistantAsk", () => {
+  test("invariant: an answer repeats no password that its material gives away", async () => {
+    otherDocument("files", "The wifi password is velvetharbor for the cabin.")
+    const { queue } = queueAnswering([
+      plan("cabin"),
+      "Ada wrote velvetharbor there [M1].",
+    ])
+    expect(
+      await assistantAsk("What did Ada write about the cabin?", {
+        db,
+        queue,
+        budgetTokens: 3000,
+      })
+    ).toMatchObject({
+      status: "answered",
+      answer: "Ada wrote [hidden] there [M1].",
+    })
+  })
+
   test("returns only the answer text, in the gate's answer shape", async () => {
     const { queue } = queueAnswering([plan("invoice"), "It was paid [M1]."])
     const reply = await assistantAsk("Was the invoice paid?", {

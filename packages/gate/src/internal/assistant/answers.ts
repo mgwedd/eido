@@ -1,7 +1,10 @@
 import {
+  askedFor,
+  hideSecrets,
   validateGateAssistantAskAnswer,
   validateGateAssistantWorkFailure,
 } from "@eido/schemas"
+import type { MaskedItem } from "@eido/schemas"
 import { PATTERN_KINDS } from "../inference/masking"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
@@ -16,7 +19,7 @@ import type { AssistantWork, WorkJob } from "./work"
 // model over the owner's mail, files and calendar, and only the answer text comes back through the
 // work channel (work.ts). `releaseText` decides what a remote client sees of any text written from
 // mail (#1460): a size limit, the owner's sensitivity rules, a refusal of mail headers and of text
-// copied from the material, then redaction (redact.ts) and a second look at the result. The gate
+// copied from the material, then hidden passwords (#1501) and redaction (redact.ts), and a second look at the result. The gate
 // makes every one of these checks itself; core sends the material so that it can, and nothing core
 // or the model says about the text counts. An answer flagged as sensitive says only that. Every
 // other withheld answer, and a question eido found nothing for, reads the same to the remote
@@ -94,14 +97,23 @@ function flagged(text: string, sensitivity: SensitivityConfig): boolean {
 export type Released =
   { ok: true; text: string } | { ok: false; reason: WithheldReason }
 
+/** What a text was written from. */
+export type Origin = {
+  /** The material, each part under its title; one object for every text of the same origin. */
+  item: MaskedItem
+  /** The title the text itself stands under. */
+  under?: string
+  /** For a name or a subject, which the owner lets through as written. */
+  mayRepeat?: true
+}
+
 /**
- * What may leave of `text`, written on this Mac from `material`: the text with its details as
- * labels, or the reason all of it is held back. Null material is for a name or a subject, which the
- * owner lets through as written; everything else needs material to be checked against.
+ * What may leave of `text`, written on this Mac: the text with its passwords hidden and its details
+ * as labels, or the reason all of it is held back.
  */
 export function releaseText(
   text: string,
-  material: string | null,
+  { item, under = "", mayRepeat }: Origin,
   sensitivity: SensitivityConfig
 ): Released {
   const held = (reason: WithheldReason): Released => ({ ok: false, reason })
@@ -111,13 +123,19 @@ export function releaseText(
   // Folding and labels can both make a text longer, and the result is what leaves.
   if (tooLong(clean)) return held("too_long")
   if (flagged(text, sensitivity)) return held("sensitive")
-  if (material !== null && MAIL_HEADER.test(clean)) return held("mail_header")
-  const redacted = redactDetails(clean, sensitivity)
-  if (material !== null) {
-    const source = cleanText(material)
+  if (mayRepeat !== true && MAIL_HEADER.test(clean)) return held("mail_header")
+  // Read as given too: cleaning can join a password to the word before it.
+  const shown = cleanText(hideSecrets(text, { under, item }))
+  const redacted = redactDetails(
+    hideSecrets(shown, { under, item }),
+    sensitivity
+  )
+  if (mayRepeat !== true) {
+    const parts = item.map((part) => cleanText(part.text))
+    const source = parts.join("\n\n")
     // Again without the labels: one inside a copied run must not hide the run.
     if (
-      source.trim() === "" ||
+      parts.some((part) => part.trim() === "") ||
       repeatsMaterial(clean, source) ||
       repeatsMaterial(withoutLabels(redacted), source)
     )
@@ -181,7 +199,11 @@ export async function askLocal(
   if (status === "withheld") return { outcome: "withheld", reason: "verbatim" }
   // Without the material the gate cannot check for copied text, so it takes no answer.
   if (material === undefined) return UNEXPECTED_SHAPE
-  const released = releaseText(answer, material, sensitivity)
+  const released = releaseText(
+    answer,
+    { item: [{ text: material }], under: askedFor(question) },
+    sensitivity
+  )
   if (!released.ok) return { outcome: "withheld", reason: released.reason }
   return {
     outcome: "ok",

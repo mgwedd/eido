@@ -25,7 +25,8 @@ export const LABELS = {
   NUMBER: "[number]",
 } as const
 
-const ANY_LABEL = /\[(?:link|email|address|phone|code|number)\]/g
+/** With the mark of a password that `hideSecrets` took out before this module reads the text. */
+const ANY_LABEL = /\[(?:link|email|address|phone|code|number|hidden)\]/g
 
 const COMMON_TLD = "com|org|net|edu|gov|info|biz|io|app|dev"
 /** Any scheme with `://`, and the schemes that carry an address or number without it. */
@@ -54,7 +55,7 @@ const STREET_FORMS: readonly RegExp[] = [
 const SECRET_WORD = String.raw`(?<![\p{L}\p{N}])(?:pass\s?codes?|pass\s?words?|pass\s?phrases?|codes?|pins?|otp|tokens?)`
 const QUOTES = "[\"'“‘*`]{0,3}"
 const SECRET = new RegExp(
-  String.raw`(?<=${SECRET_WORD}(?:\s{1,8}(?:is|was)(?![\p{L}])\s{0,8}[:=]?|\s{0,8}[:=#])\s{0,8}${QUOTES})[^\s"'”’*` +
+  String.raw`(?<=${SECRET_WORD}(?:\s{1,8}(?:is|was)(?![\p{L}])\s{0,8}[:=]?|\s{0,8}[:=#])\s{0,8}${QUOTES})(?!\[hidden\])[^\s"'”’*` +
     "\x60" +
     String.raw`[\]]{3,}(?:[ -]\d+)*`,
   "giu"

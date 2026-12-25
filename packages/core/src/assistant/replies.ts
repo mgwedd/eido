@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { containsAddress } from "@eido/gate"
+import { hideSecrets } from "@eido/schemas"
 import type { GateAssistantReplyTracking } from "@eido/schemas"
 import { counterpartyReader } from "../index/counterparty"
 import type { ReplyDirection } from "../index/counterparty"
@@ -12,6 +13,8 @@ import type { ReplyDirection } from "../index/counterparty"
 
 export const MAX_THREADS = 25
 const MAX_SUBJECT = 200
+/** As much of a mail as is read for what it says of its subject. */
+const MAX_BODY = 40_000
 const DAY_MS = 86_400_000
 
 type Tally = GateAssistantReplyTracking["owed"]
@@ -28,9 +31,16 @@ export function ageDays(occurredAt: string | null, now: Date): number | null {
   return Math.max(0, Math.floor((now.getTime() - at) / DAY_MS))
 }
 
-function subjectOf(title: string | null): string | null {
-  const subject = title?.trim()
-  return subject === undefined || subject === "" || containsAddress(subject)
+/** The subject, without a password that it or the mail gives away. */
+function subjectOf(title: string | null, body: string | null): string | null {
+  const given = title ?? ""
+  const subject = hideSecrets(given, {
+    item: [
+      { text: given },
+      { text: (body ?? "").slice(0, MAX_BODY), under: given },
+    ],
+  }).trim()
+  return subject === "" || containsAddress(subject)
     ? null
     : subject.slice(0, MAX_SUBJECT)
 }
@@ -52,6 +62,7 @@ export function replyTracking(
     )
     .all()
   const nameOf = counterpartyReader(db)
+  const bodyOf = db.prepare("SELECT body FROM document_text WHERE sha256 = ?")
   const tallies: Record<ReplyDirection, Tally> = {
     owed: { count: 0, oldestDays: null },
     waiting: { count: 0, oldestDays: null },
@@ -73,7 +84,10 @@ export function replyTracking(
           text(row, "party"),
           direction
         ),
-        subject: subjectOf(text(row, "title")),
+        subject: subjectOf(
+          text(row, "title"),
+          text(bodyOf.get(text(row, "doc_id")) ?? {}, "body")
+        ),
         days,
       })
     }

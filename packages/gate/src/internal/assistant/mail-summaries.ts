@@ -1,4 +1,5 @@
 import {
+  askedFor,
   validateGateAssistantAttention,
   validateGateAssistantMailSummary,
 } from "@eido/schemas"
@@ -87,7 +88,11 @@ export async function summarizeMail(
   if (status === "no_match") return { outcome: "withheld", reason: "no_match" }
   if (status === "withheld") return { outcome: "withheld", reason: "verbatim" }
   if (material === undefined) return UNEXPECTED_SHAPE
-  const released = releaseText(summary, material, sensitivity)
+  const released = releaseText(
+    summary,
+    { item: [{ text: material }], under: askedFor(subject ?? "") },
+    sensitivity
+  )
   if (!released.ok) return { outcome: "withheld", reason: released.reason }
   return { outcome: "ok", value: { summary: released.text, read, found } }
 }
@@ -122,16 +127,22 @@ export async function needsAttention(
   if (!parsed.ok) return UNEXPECTED_SHAPE
   const threads: Record<string, unknown>[] = []
   for (const thread of parsed.value.threads.slice(0, limit)) {
+    // The subject can say that a word of the mail is a password, and the other way round.
+    const under = thread.subject ?? ""
+    const item = [
+      ...(under === "" ? [] : [{ text: under }]),
+      { text: thread.material, under },
+    ]
     // Checked as one text, so a run copied across two sentences is still one run.
     const written = [
       ...thread.summary,
       ...(thread.ask === null ? [] : [thread.ask]),
     ]
-    const whole = releaseText(written.join("\n"), thread.material, sensitivity)
+    const whole = releaseText(written.join("\n"), { item, under }, sensitivity)
     if (!whole.ok) return { outcome: "withheld", reason: whole.reason }
     const texts: string[] = []
     for (const text of written) {
-      const released = releaseText(text, thread.material, sensitivity)
+      const released = releaseText(text, { item, under }, sensitivity)
       if (!released.ok) return { outcome: "withheld", reason: released.reason }
       texts.push(released.text)
     }
@@ -142,7 +153,7 @@ export async function needsAttention(
     ] as const) {
       const line = text === null ? "" : oneLine(text, max)
       if (line === "") continue
-      const released = releaseText(line, null, sensitivity)
+      const released = releaseText(line, { item, mayRepeat: true }, sensitivity)
       if (!released.ok) return { outcome: "withheld", reason: released.reason }
       theirs[key] = released.text
     }
