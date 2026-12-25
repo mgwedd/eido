@@ -2,12 +2,17 @@ import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiError,
   validateCoreApiMemory,
+  validateCoreApiMemoryChange,
   validateCoreApiMemoryList,
   validateCoreApiMemoryRequest,
   type AskRemembered,
   type CoreApiMemory,
+  type CoreApiMemoryChange,
+  type CoreApiMemoryDelete,
   type CoreApiMemoryList,
+  type CoreApiMemoryRequest,
   type CoreApiMemoryUndo,
+  type ValidationResult,
 } from "@eido/schemas"
 
 // What the owner told eido about how they like things (ADR 0026), as the list and the chat read
@@ -33,6 +38,8 @@ export type MemoryWrite =
   | { status: "full" }
   /** The memory was deleted somewhere else. */
   | { status: "gone" }
+  /** It says something else than what the owner had on screen, so nothing was done. */
+  | { status: "changed" }
   | { status: "failed" }
 
 const urlOf = (id: string) => `${MEMORIES_URL}/${encodeURIComponent(id)}`
@@ -63,9 +70,8 @@ export async function loadMemories(
 async function write(
   method: "POST" | "PATCH",
   url: string,
-  text: string
+  request: ValidationResult<CoreApiMemoryRequest | CoreApiMemoryChange>
 ): Promise<MemoryWrite> {
-  const request = validateCoreApiMemoryRequest({ text: text.trim() })
   if (!request.ok) return { status: "invalid" }
   try {
     const response = await tracedFetch(url, {
@@ -81,7 +87,8 @@ async function write(
         ? { status: "saved", memory: parsed.value }
         : { status: "failed" }
     }
-    if (response.status === 409) return { status: "full" }
+    if (response.status === 409)
+      return { status: method === "POST" ? "full" : "changed" }
     if (response.status === 404) return { status: "gone" }
     if (response.status !== 422) return { status: "failed" }
     const error = validateCoreApiError(body)
@@ -96,22 +103,41 @@ async function write(
 
 /** Keeps new words. The same words again give back the memory that has them, so a retry is safe. */
 export const addMemory = (text: string): Promise<MemoryWrite> =>
-  write("POST", MEMORIES_URL, text)
+  write(
+    "POST",
+    MEMORIES_URL,
+    validateCoreApiMemoryRequest({ text: text.trim() })
+  )
 
-export const changeMemory = (id: string, text: string): Promise<MemoryWrite> =>
-  write("PATCH", urlOf(id), text)
+/** Gives the memory that says `was` other words. */
+export const changeMemory = (
+  { id, text: was }: Pick<Memory, "id" | "text">,
+  text: string
+): Promise<MemoryWrite> =>
+  write(
+    "PATCH",
+    urlOf(id),
+    validateCoreApiMemoryChange({ text: text.trim(), was })
+  )
 
-/** `gone`: there was none to delete any more. */
-export async function deleteMemory(
-  id: string
-): Promise<"deleted" | "gone" | "failed"> {
+/** `gone`: there was none to delete any more. `changed`: it says something else than `text` now. */
+export async function deleteMemory({
+  id,
+  text,
+}: Pick<Memory, "id" | "text">): Promise<
+  "deleted" | "gone" | "changed" | "failed"
+> {
+  const shown: CoreApiMemoryDelete = { was: text }
   try {
     const response = await tracedFetch(urlOf(id), {
       method: "DELETE",
+      headers: { "content-type": "application/json" },
       cache: "no-store",
+      body: JSON.stringify(shown),
     })
     if (response.ok) return "deleted"
-    return response.status === 404 ? "gone" : "failed"
+    if (response.status === 404) return "gone"
+    return response.status === 409 ? "changed" : "failed"
   } catch {
     return "failed"
   }

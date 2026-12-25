@@ -735,13 +735,22 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   }
   if (captured.only) return captureAnswer(captured)
   try {
-    const answered = await answerTurn(question, {
+    const { rest } = captured
+    // A text for somebody else is written without what the owner only told eido beside it.
+    const asked = rest !== undefined && wantsText(question) ? rest : question
+    const answered = await answerTurn(asked, {
       ...deps,
       // The question says a memory, new or known, or what is not kept: no step goes to a vendor.
       queue: queueWith(deps.queue, { onMac: true }),
-      ...(memory === undefined || !remembersIt(captured)
+      ...(memory === undefined
         ? {}
-        : { memory: { ...memory, kept: true } }),
+        : {
+            memory: {
+              ...memory,
+              ...(remembersIt(captured) ? { kept: true } : {}),
+              ...(rest === undefined ? {} : { rest }),
+            },
+          }),
     })
     return withCapture(withoutClaims(answered, remembersIt(captured)), captured)
   } catch (error) {
@@ -890,7 +899,7 @@ async function routedAsk(
   if (!("propose" in routed)) return routed
   // The proposal's to-do ids come from the last read of Things.
   await whenFresh(deps)
-  return proposeTurn(question, routed.propose, {
+  return proposeTurn(deps.memory?.rest ?? question, routed.propose, {
     queue: deps.queue,
     signal: deps.signal,
     memory: deps.memory === undefined ? undefined : promptMemory(deps.memory),

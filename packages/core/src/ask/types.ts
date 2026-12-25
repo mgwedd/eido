@@ -64,6 +64,8 @@ export interface AskMemory extends ChatMemories {
    * role and still reads them, and none saves one.
    */
   spoken?: true
+  /** The owner's message without what it only asks to be kept (`Captured`). */
+  rest?: string
 }
 
 /** The kind of conversation a chat route carries. */

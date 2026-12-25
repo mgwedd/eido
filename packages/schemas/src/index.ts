@@ -268,6 +268,8 @@ export {
   validateCoreApiCollectionRequest,
   validateCoreApiMemory,
   validateCoreApiMemoryList,
+  validateCoreApiMemoryChange,
+  validateCoreApiMemoryDelete,
   validateCoreApiMemoryRequest,
   validateCoreApiMemoryUndo,
   validateCoreApiCollectionUpdate,

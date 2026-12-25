@@ -14,10 +14,14 @@ export const invalidWords = (message: string): Response =>
     { status: 422 }
   )
 
-const textOf = (body: unknown): string =>
-  typeof body === "object" && body !== null && "text" in body
-    ? String(body.text)
-    : ""
+const fieldOf = (body: unknown, name: string): string | undefined => {
+  const value: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, name)
+      : undefined
+  return typeof value === "string" ? value : undefined
+}
+const textOf = (body: unknown): string => fieldOf(body, "text") ?? ""
 
 /**
  * Core's memories, kept while the test runs. `next` answers the next change instead: a response, a
@@ -44,7 +48,7 @@ export function memoriesCore(
         .map(({ method, path, body }) => [
           method,
           path.replace("/api/core/memories", ""),
-          ...(body === null ? [] : [textOf(body)]),
+          ...[fieldOf(body, "text") ?? []].flat(),
         ]),
     reads: () =>
       core.asked.filter(
@@ -71,11 +75,8 @@ export function memoriesCore(
     }
     const found = core.memories.find((one) => one.id === id)
     if (found === undefined) return refusal("not_found", 404)
-    const before =
-      typeof body === "object" && body !== null && "before" in body
-        ? String(body.before)
-        : undefined
-    if (undo !== undefined && found.text !== text)
+    const before = fieldOf(body, "before")
+    if (found.text !== (undo === undefined ? fieldOf(body, "was") : text))
       return refusal("invalid_transition", 409)
     if (method === "DELETE" || (undo !== undefined && before === undefined)) {
       core.memories = core.memories.filter((one) => one !== found)

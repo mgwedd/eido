@@ -225,15 +225,20 @@ const isShort = (text: string): boolean => text.length <= MOST_CHARS
 const TELLS_SOMEBODY =
   /^(?:(?:please|can you|could you|eido|now|and|then)[\s,]+)*(?:(?:e-?mail|mail|text|message|tell|ask|send|answer|invite|notify|inform|remind|congratulate|wish|forward|introduce|decline|say)\b(?! me\b)|let (?!me\b|us\b)(?:\S+ ){1,3}know\b|(?:make|fix|shorten|improve|polish)\b)|\b(?:should|do|can|could) i (?:tell|text|answer|word|say)\b/iu
 
+/** "A nice line to Bo", "something short for Bo", "how do I answer Bo": somebody by name. */
+const TO_A_NAME =
+  /\b(?:(?:[Ll]ines?|[Ww]ords?|[Ss]entences?|[Ss]omething|[Aa]nswers?|[Ww]ishes)\b[^.!?\n]{0,30}\b(?:to|for)|(?:do|can|should|could|would) (?:I|i|we) (?:answer|tell|ask|thank|invite|congratulate|refuse)) (?:my|our|\p{Lu}\p{Ll})/u
+
 /**
  * Whether the owner asks for a text that somebody else is to read. It is broad: a question about
  * such a text is then answered without the other memories, which it hardly ever needs.
  */
 export const wantsText = (question: string): boolean =>
   TELLS_SOMEBODY.test(question) ||
-  /\b(?:writ(?:e|ing)|draft|compos(?:e|ing)|repl(?:y|ies|ying)|respon(?:d|se|ding)|rewrit\w*|(?:re)?phrase|translate|proofread|toast|speech|poem|story|caption|apology|apologi[sz]e|say to|tell \w+ that|thank(?! you)|card|letter|(?:e?-?mail|message|text|note) (?:to|for))\b/iu.test(
+  /\b(?:writ(?:e|ing)|draft|compos(?:e|ing)|repl(?:y|ies|ying)|respon(?:d|se|ding)|rewrit\w*|(?:re)?phrase|translate|proofread|toast|speech|poem|story|caption|apology|apologi[sz]e|say to|tell \w+ that|thank(?! you)|card|letter|(?:e?-?mail|message|text|note) (?:to|for)|help me (?:answer|tell|say|ask|explain|decline|turn down)|(?:can|could|should|to) (?:i |we )?send|(?:put|word|break) (?:it|this|that)|give \S+ (?:an?|the|my) (?:answer|word|excuse|update|heads[- ]up))\b/iu.test(
     question
-  )
+  ) ||
+  TO_A_NAME.test(question)
 
 /** The memories that a text for somebody else may be written with. */
 export const wishesOf = ({ memories }: KnownMemories): KnownMemories => ({

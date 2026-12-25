@@ -10,6 +10,7 @@ import { markSentComplete, recordSentMail } from "../connectors/mail/sent"
 import { attachment, mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import { createMemoryStore } from "../memory/store"
 import {
   cachedText,
   fakeModel,
@@ -723,6 +724,31 @@ describe("invariant: a summary the rules open to nobody any more", () => {
     const last = setUp(undefined).ahead
     last.learn(open(25, 20))
     await last.stop()
+    expect(summaries()).toEqual([])
+  })
+
+  it.each([
+    ["with a model", true],
+    ["while there is none", false],
+  ])("is deleted for a memory too, %s", async (_, there) => {
+    const memories = createMemoryStore({ db })
+    await memories.save(`I like ${"long walks by the river, ".repeat(9)}`, {
+      origin: "list",
+    })
+    const model = fakeModel()
+    const { ahead } = setUp(model)
+    const open = (see: number) => ({
+      layers: [layer([line("area:memories", see)])],
+    })
+    ahead.learn(open(45))
+    await settled(model)
+    ahead.learn(open(45))
+    await settled(model)
+    await ahead.stop()
+    expect(summaries()).not.toEqual([])
+    const next = setUp(there ? model : undefined).ahead
+    next.learn(open(0))
+    await next.stop()
     expect(summaries()).toEqual([])
   })
 

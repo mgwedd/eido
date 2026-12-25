@@ -757,7 +757,17 @@ export async function proposeIntents(
         stale =
           deps.memory !== undefined &&
           !stillKnown(memories.used, deps.memory.known())
-        if (stale) break
+        if (stale) {
+          // What the gate has may have run, and written again it could come out in other words and
+          // be proposed twice. So the rest is left for the owner to ask for again.
+          if (stored.size === 0) break
+          return {
+            intents: [...stored.values()],
+            retried,
+            limited: limited + kept.length - index,
+            status: "proposed",
+          }
+        }
         noteUsed(deps.memory, memories)
         try {
           const proposed = await deps.gate.propose({

@@ -545,6 +545,45 @@ test.each([
   }
 )
 
+test.each([
+  ["I am getting divorced", ["I am getting divorced"], "divorced"],
+  ["my alarm code is 4821", [], "4821"],
+])(
+  "invariant: what is only to be remembered is in no text for somebody else: %s",
+  async (told, kept, secret) => {
+    const request = "Draft a reply to Cleo about the lease"
+    const asked: string[] = []
+    for (const route of [{ route: "propose" }, SEARCH]) {
+      const model = fakeModel({
+        "ask.remember": picked(kept),
+        "ask.route": { topic: "general", ...route },
+        "ask.plan": PLAN,
+        "ask.answer": "Hello Cleo [M1].",
+      })
+      const store = fakeStore([])
+      await turn(`Remember that ${told}. ${request}`, {
+        model,
+        store,
+        extra: {
+          routing: {
+            propose: (text) => {
+              asked.push(text)
+              return Promise.resolve({ limited: true })
+            },
+          },
+        },
+      })
+      const others = model.requests.filter(
+        ({ kind }) => kind !== "ask.remember"
+      )
+      expect(others.length).toBeGreaterThan(0)
+      expect(others.map(promptOf).join("\n")).not.toContain(secret)
+      expect(store.list()).toHaveLength(kept.length)
+    }
+    expect(asked).toEqual([request])
+  }
+)
+
 test("a list of what is remembered stands, also when it says that it was noted", async () => {
   const list = "Here is what I've noted:\n- You like tea"
   const { result } = await turn("What do you remember about me?", {

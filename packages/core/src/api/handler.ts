@@ -30,6 +30,8 @@ import {
   validateCoreApiDefaultEntityRequest,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
+  validateCoreApiMemoryChange,
+  validateCoreApiMemoryDelete,
   validateCoreApiMemoryRequest,
   validateCoreApiMemoryUndo,
   validateCoreApiReplyDraftRequest,
@@ -162,6 +164,7 @@ import {
   memoryUndoRoute,
   memoryListRoute,
 } from "./memories-route"
+import type { MemoryRouteResult } from "./memories-route"
 import type { MemoryStore } from "../memory/types"
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
@@ -1119,34 +1122,32 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       (path === MEMORIES_PATH || memoryMatch !== null) &&
       deps.memories !== undefined
     ) {
-      if (memoryMatch === null) {
-        if (method === "GET") return json(memoryListRoute(deps.memories))
+      const { memories } = deps
+      const id = memoryMatch?.[1]
+      const refuse = (errors: readonly string[]): Response =>
+        failure("invalid", "invalid input", { fields: toFieldErrors(errors) })
+      let result: MemoryRouteResult
+      if (id === undefined) {
+        if (method === "GET") return json(memoryListRoute(memories))
         if (method !== "POST") return notAllowed("GET", "POST")
+        const asked = validateCoreApiMemoryRequest(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        result = await memoryCreateRoute(memories, asked.value)
       } else if (method === "DELETE") {
-        const refused = await memoryDeleteRoute(
-          deps.memories,
-          memoryMatch[1] ?? ""
-        )
+        const asked = validateCoreApiMemoryDelete(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        const refused = await memoryDeleteRoute(memories, id, asked.value)
         if (refused !== undefined) return failure(refused.code, refused.message)
         return new Response(null, {
           status: 204,
           headers: { "cache-control": "no-store" },
         })
-      } else if (method !== "PATCH") return notAllowed("PATCH", "DELETE")
-      const validation = validateCoreApiMemoryRequest(await readJson(request))
-      if (!validation.ok) {
-        return failure("invalid", "invalid input", {
-          fields: toFieldErrors(validation.errors),
-        })
+      } else {
+        if (method !== "PATCH") return notAllowed("PATCH", "DELETE")
+        const asked = validateCoreApiMemoryChange(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        result = await memoryChangeRoute(memories, id, asked.value)
       }
-      const result =
-        memoryMatch === null
-          ? await memoryCreateRoute(deps.memories, validation.value)
-          : await memoryChangeRoute(
-              deps.memories,
-              memoryMatch[1] ?? "",
-              validation.value
-            )
       if (result.ok) return json(result.body, result.status)
       return failure(
         result.code,

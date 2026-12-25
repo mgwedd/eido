@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiMemoryRequest",
-  "description": "The words of a memory the owner adds or changes in the list.",
+  "description": "The words of a memory the owner adds in the list.",
   "type": "object",
   "properties": {
     "text": {

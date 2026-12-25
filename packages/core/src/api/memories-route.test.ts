@@ -69,6 +69,7 @@ describe("/memories", () => {
 
     const changed = await call("PATCH", `/memories/${memory.id}`, {
       text: "Ask me before you send emails",
+      was: "I like short emails",
     })
     expect(changed.status).toBe(200)
     expect(await memoryOf(changed)).toEqual({
@@ -78,7 +79,9 @@ describe("/memories", () => {
       suggestsRule: true,
     })
 
-    const deleted = await call("DELETE", `/memories/${memory.id}`)
+    const deleted = await call("DELETE", `/memories/${memory.id}`, {
+      was: "Ask me before you send emails",
+    })
     expect(deleted.status).toBe(204)
     expect(memories.list()).toEqual([])
   })
@@ -110,7 +113,10 @@ describe("/memories", () => {
           "must be plain words, at most 300 characters",
         ],
       ] as const) {
-        const refused = await call(method, path, { text })
+        const refused = await call(method, path, {
+          text,
+          ...(method === "PATCH" ? { was: "I like tea" } : {}),
+        })
         expect(refused.status).toBe(422)
         expect(await refused.json()).toEqual({
           error: {
@@ -184,10 +190,41 @@ describe("/memories", () => {
     }
   )
 
+  test("changes and deletes only the words that were on screen", async () => {
+    const tea = await memories.save("I like tea", { origin: "list" })
+    if (!tea.ok) throw new Error("not saved")
+    const path = `/memories/${tea.memory.id}`
+    await memories.change(tea.memory.id, "I like green tea")
+    const old = { was: "I like tea" }
+    expect((await call("PATCH", path, { text: "Tea", ...old })).status).toBe(
+      409
+    )
+    expect((await call("DELETE", path, old)).status).toBe(409)
+    expect((await call("PATCH", path, { text: "Tea" })).status).toBe(422)
+    expect((await call("DELETE", path, {})).status).toBe(422)
+    expect(memories.list().map(({ text }) => text)).toEqual([
+      "I like green tea",
+    ])
+  })
+
+  test("asked again after an answer that got lost, a change and an undo say that it is done", async () => {
+    const tea = await memories.save("I like tea", { origin: "chat" })
+    if (!tea.ok) throw new Error("not saved")
+    const path = `/memories/${tea.memory.id}`
+    const change = { text: "I like green tea", was: "I like tea" }
+    const undo = { text: "I like green tea", before: "I like tea" }
+    for (let time = 0; time < 2; time++)
+      expect((await call("PATCH", path, change)).status).toBe(200)
+    for (let time = 0; time < 2; time++)
+      expect((await call("POST", `${path}/undo`, undo)).status).toBe(204)
+    expect(memories.list().map(({ text }) => text)).toEqual(["I like tea"])
+  })
+
   test("answers 404 for a memory that is not there", async () => {
     const path = "/memories/00000000-0000-4000-8000-000000000000"
-    expect((await call("PATCH", path, { text: "I like tea" })).status).toBe(404)
-    expect((await call("DELETE", path)).status).toBe(404)
+    const words = { text: "I like tea", was: "I like coffee" }
+    expect((await call("PATCH", path, words)).status).toBe(404)
+    expect((await call("DELETE", path, { was: "I like tea" })).status).toBe(404)
     const undo = await call("POST", `${path}/undo`, { text: "I like tea" })
     expect(undo.status).toBe(404)
   })

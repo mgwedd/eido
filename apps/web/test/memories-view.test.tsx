@@ -263,6 +263,23 @@ describe("changing", () => {
     expect(rows()).toEqual(["I like short emails.Saved Dec 24"])
   })
 
+  test("one that says something else by now is not replaced before that was read", async () => {
+    const core = memoriesCore()
+    await page.show(inFull)
+    await edit(windowSeat.text, "Aisle seats on trains.")
+    const other = { ...windowSeat, text: "No seats by the door." }
+    core.memories = core.memories.map((one) =>
+      one.id === other.id ? other : one
+    )
+    await page.press("Save")
+    expect(page.alert()).toBe(
+      "It changed since, to “No seats by the door.”. Save again to replace that."
+    )
+    expect(core.memories).toContain(other)
+    await page.press("Save")
+    expect(rows()[1]).toBe("Aisle seats on trains.Changed Dec 24")
+  })
+
   test("one deleted elsewhere leaves its row, says so and can go back with the new words", async () => {
     const core = memoriesCore()
     await page.show(inFull)
@@ -325,6 +342,20 @@ describe("deleting", () => {
     )
     await page.press(`Undo: ${shortEmails.text}`)
     expect(rows()[0]).toBe("I like short emails.Saved Dec 24")
+  })
+
+  test("does not delete words that were never on screen, and shows them", async () => {
+    const core = memoriesCore()
+    await page.show(inFull)
+    const other = { ...shortEmails, text: "I like long emails." }
+    core.memories = [other, ...core.memories.slice(1)]
+    await page.press(`Delete: ${shortEmails.text}`)
+    expect(core.memories).toContain(other)
+    expect(page.alert()).toBe(
+      "It changed since, so nothing was done. This is how it is now."
+    )
+    await page.press(`Delete: ${other.text}`)
+    expect(rows()[0]).toBe("Deleted.Undo")
   })
 
   test("a failure leaves the row", async () => {

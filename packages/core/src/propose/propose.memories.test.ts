@@ -220,7 +220,7 @@ describe("a memory that goes while a draft is written", () => {
     }
   )
 
-  test("while the first of two is proposed keeps the second back", async () => {
+  test("while the first of two is proposed keeps the second back, and proposes none twice", async () => {
     let memories = known(SHORT)
     const todo = (title: string): object => ({
       kind: "things.add_todo",
@@ -232,19 +232,23 @@ describe("a memory that goes while a draft is written", () => {
       memories = known()
       return propose(proposal)
     }
-    await run([], { kinds: ["things.add_todo"], replyDraft: false }, [], {
-      gate,
-      known: () => memories,
-      model: fakeModel({
-        "propose.intents": [
-          { result: "intents", intents: [todo("One"), todo("Two")] },
-          { result: "intents", intents: [todo("One"), todo("Three")] },
-        ],
-      }),
-    })
-    expect(gate.proposals.map(({ intent }) => intent)).toEqual([
-      todo("One"),
-      todo("Three"),
-    ])
+    const { result } = await run(
+      [],
+      { kinds: ["things.add_todo"], replyDraft: false },
+      [],
+      {
+        gate,
+        known: () => memories,
+        model: fakeModel({
+          "propose.intents": [
+            { result: "intents", intents: [todo("One"), todo("Two")] },
+            // The same to-do in other words would be a second one.
+            { result: "intents", intents: [todo("The one"), todo("Two")] },
+          ],
+        }),
+      }
+    )
+    expect(gate.proposals.map(({ intent }) => intent)).toEqual([todo("One")])
+    expect(result).toMatchObject({ status: "proposed", limited: 1 })
   })
 })

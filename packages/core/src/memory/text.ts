@@ -60,6 +60,9 @@ const LOCK =
   "(?:doors?|gates?|garage|safes?|(?:pad)?locks?|lockers?|lock ?box|vault|alarms?|keypads?)"
 /** The rest of a sentence, up to a length. */
 const within = (length: number): string => `[^.;!?\\n]{0,${String(length)}}`
+/** Digits that somebody has to press. */
+const TYPED_IN =
+  "(?:dial(?:s|ling)?|enter(?:s|ing)?|key(?:s|ing)? in|press(?:es|ing)?|punch(?:es|ing)?(?: in)?|typ(?:es?|ing)(?: in)?|us(?:es?|ing)) (?:the (?:digits?|numbers?) )?\\d(?:[ .:-]?\\d){2,9}"
 const NO_SECRET_PASS =
   "(?<!\\b(?:annual|boarding|bus|day|guest|mountain|museum|parking|press|rail|season|ski|train|travel) )"
 /**
@@ -113,6 +116,15 @@ const MORE_SECRETS: readonly RegExp[] = [
   /\bis (?:what|how) (?:i|we) (?:log|sign|get) (?:in|on)\b/iu,
   // "My wifi is swordfish99" and "my key phrase is blue horse".
   /\bwi-?fi\b[^.;!?\n]{0,20}(?:\b(?:is|are)|[:=]) ?(?=\S{0,30}\p{L})(?=\S{0,30}\d)\S{6}/iu,
+  // "My laptop unlocks with Swordfish9", "the key is hunter22", "my p/w is hunter2".
+  /\bunlock(?:s|ed)?\b[^.;!?\n]{0,20}\b(?:with|using|by) ?(?=\S{0,30}\p{L})(?=\S{0,30}\d)\S{6}/iu,
+  /\b(?:the|my|our|its|master) (?:[\p{L}-]{1,20} )?key(?: (?:is|for\b[^.;!?\n]{1,30} is)|[:=]) ?(?=\S{0,30}\p{L})(?=\S{0,30}\d)\S{6}/iu,
+  /\bp\/w\b[^.;!?\n]{0,30}(?:\bis|[:=]) ?\S/iu,
+  /\b(?:bitcoin|btc|coin|crypto|eth(?:ereum)?|ledger|recovery|trezor|wallet) (?:[\p{L}-]{1,20} )?seed\b[^.;!?\n]{0,20}(?:\b(?:is|are)|[:=]) ?\S/iu,
+  // "The building entry number is 4821", "press 4821 at the gate", "the alarm stops if you type 4821".
+  /\b(?:access|entrance|entry) (?:digits?|keys?|numbers?)\b[^.;!?\n]{0,20}(?:\b(?:is|are)|[:=]) ?\d(?:[ .:-]?\d){2}/iu,
+  new RegExp(`\\b${TYPED_IN}\\b${within(40)}\\b${LOCK}\\b`, "iu"),
+  new RegExp(`\\b${LOCK}\\b${within(60)}\\b${TYPED_IN}\\b`, "iu"),
   /\b(?:key|pass|recovery|seed|secret) ?phrase\b[^.;!?\n]{0,30}(?:\bis|[:=]) ?\S/iu,
 ]
 
@@ -177,7 +189,9 @@ const CLOCK = /^(?:[01]?\d|2[0-3])[:.][0-5]\d$/
 const PLAIN = /^(?:\d{1,2}-\d{1,2}-(?:19|20)\d{2}|\p{L}[\p{L} ]*[ -]\d{1,3})$/u
 /** Beside one of these a number is what it says, whatever shape it has. */
 const NAMES_A_NUMBER =
-  /\b(?:accounts?|acct|cards?|routing|iban|sort code|passport|licen[cs]e|member(?:ship)?|policy|tax|ssn|social security|id)\b/iu
+  /\b(?:accounts?|acct|cards?|routing|iban|sort code|passport|licen[cs]e|member(?:ship)?|policy|tax|ssn|social(?: security)?|id)\b/iu
+/** An American social security number, which has the shape of no phone number. */
+const SOCIAL = /^\D*\d{3}[ .-]\d{2}[ .-]\d{4}$/
 /** An unbroken run of digits is a phone number only when the words say so. */
 const CALLS =
   /\b(?:call(?:s|ing)?|ring|phone|mobile|cell|text(?:s|ing)?|sms|whats ?app|dial|reach)\b/iu
@@ -220,7 +234,8 @@ function readsAsSecret(text: string): boolean {
   const phones = named
     ? []
     : found(text, ["contact"], ({ label }) => label === "phone").filter(
-        ({ value }) => /\D/u.test(value) || CALLS.test(text)
+        ({ value }) =>
+          !SOCIAL.test(value) && (/\D/u.test(value) || CALLS.test(text))
       )
   return numbers.some(
     (number) =>

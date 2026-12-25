@@ -697,7 +697,7 @@ const GOES_ON =
 function withoutSecrets(
   own: string,
   memoryText: RememberDeps["memoryText"]
-): { own: string; refused: boolean; more: boolean } {
+): { own: string; refused: boolean; more: boolean; told: string[] } {
   const sentences = sentencesOf(own).map(({ start, end }) => {
     const text = own.slice(start, end).trim()
     const secret = isSecret(text, memoryText)
@@ -719,9 +719,12 @@ function withoutSecrets(
   const left = open.map(({ text }) => text).join("\n")
   const clean = left !== "" && isSecret(left, memoryText) ? "" : left
   if (open.length === sentences.length && clean !== "")
-    return { own, refused: false, more: false }
+    return { own, refused: false, more: false, told: [] }
   return {
     own: clean,
+    told: sentences
+      .filter(({ text, secret }) => secret && isKeepRequest(text))
+      .map(({ text }) => upToSecret(text, memoryText)),
     refused: sentences.some(
       ({ text, secret }) =>
         (secret && isCue(text)) || (clean === "" && isKeepRequest(text))
@@ -732,6 +735,78 @@ function withoutSecrets(
       sentences.some(({ text, secret }) => secret && !isCue(text)) ||
       parts.some(({ text }) => !isDone(besides(text, []))),
   }
+}
+
+/** "Remember my code is 4821" of "Remember my code is 4821 and draft a reply to Cleo". */
+function upToSecret(
+  sentence: string,
+  memoryText: RememberDeps["memoryText"]
+): string {
+  for (const { index } of sentence.matchAll(
+    /[,;–—]\s|\s(?:and|so|then|but)\s/giu
+  )) {
+    const [before, after] = [sentence.slice(0, index), sentence.slice(index)]
+    if (isSecret(before, memoryText))
+      return isSecret(after, memoryText) || GOES_ON.test(after)
+        ? sentence
+        : before
+  }
+  return sentence
+}
+
+/** "Please remember that" right before what is to be kept, also further on in its sentence. */
+const KEEP_BEFORE = new RegExp(
+  `(?:^|[,;–—]\\s*|\\b(?:and|also|but)\\s+)${LEAD}${KEEP_VERB}(?:\\s+(?:that|this|the following))?[\\s:,–—-]*$`,
+  "iu"
+)
+
+/** ", and that I have two kids", which goes on with "remember that my sister is Dana". */
+const AND_THAT =
+  /^[\s,;]*(?:and|also|but)\s+that\s.*?(?=[,;–—]|\s(?:and|so|then|but)\s|$)/isu
+
+/** The words of `own` that only ask for these spans to be kept: "Remember that I am a twin". */
+const keepRequests = (own: string, spans: readonly Span[]): string[] =>
+  spans.flatMap((span) => {
+    const at = (place: number) =>
+      sentencesOf(own).find(({ start, end }) => start <= place && place < end)
+    const sentence = at(span.start)
+    if (sentence === undefined) return []
+    const last = at(span.end - 1)?.end ?? span.end
+    const asked = isKeepRequest(own.slice(sentence.start, sentence.end))
+      ? 0
+      : own.slice(sentence.start, span.start).search(KEEP_BEFORE)
+    if (asked === -1) return []
+    let end = span.end
+    for (;;) {
+      const more = AND_THAT.exec(own.slice(end, last))?.[0].length ?? 0
+      if (more === 0) break
+      end += more
+    }
+    return [own.slice(sentence.start + asked, end)]
+  })
+
+/** `message` without these words of it, or nothing when no request is left. */
+function restOf(message: string, told: readonly string[]): { rest?: string } {
+  let rest = message.normalize("NFC")
+  // The longest first: a shorter one may stand in it.
+  for (const words of [...told].sort((a, b) => b.length - a.length)) {
+    const found = new RegExp(
+      words
+        .trim()
+        .split(/\s+/u)
+        .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&"))
+        .join("\\s+"),
+      "u"
+    ).exec(rest)
+    if (found === null) continue
+    const after = rest
+      .slice(found.index + found[0].length)
+      .replace(/^[ \t.,;:!–—-]*(?:(?:and|then|also|so|but)\b[ \t,]*)*/iu, "")
+    rest = rest.slice(0, found.index) + after
+  }
+  return told.length === 0 || isDone(besides(rest, []))
+    ? {}
+    : { rest: rest.trim() }
 }
 
 /** What the owner's words hold besides `spans`, without filler such as "please" or "also". */
@@ -801,6 +876,7 @@ export function createRemember(deps: RememberDeps): Remember {
       own,
       refused: secret,
       more: cut,
+      told: toldSecrets,
     } = withoutSecrets(typed, memoryText)
     const more = untyped || cut
     const sentences = sentencesOf(own)
@@ -813,6 +889,7 @@ export function createRemember(deps: RememberDeps): Remember {
             remembered: [],
             refused: "secret",
             only: !more && isDone(besides(own, [])),
+            ...restOf(message, toldSecrets),
           }
         : undefined
 
@@ -926,6 +1003,10 @@ export function createRemember(deps: RememberDeps): Remember {
           kept.some(({ start, end }) => HAS_CLAUSES.test(own.slice(start, end)))
         ) &&
         isDone(besides(own, [...kept, ...turnedDown, ...missed])),
+      ...restOf(message, [
+        ...toldSecrets,
+        ...keepRequests(own, [...kept, ...turnedDown]),
+      ]),
     }
   }
 }

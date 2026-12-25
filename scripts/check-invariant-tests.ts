@@ -427,6 +427,10 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: %s gets no memory and saves none",
   ],
   [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: what is only to be remembered is in no text for somebody else: %s",
+  ],
+  [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: gives nothing of the memories at any setting of the dial, until a line opens them",
   ],

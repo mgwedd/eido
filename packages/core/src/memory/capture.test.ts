@@ -344,6 +344,58 @@ test("the longest message that counts as typed is read quickly for cues", async 
   expect(performance.now() - started).toBeLessThan(2_000)
 })
 
+describe("what is left of a message for a text to somebody else", () => {
+  const DRAFT = "Draft a reply to Cleo about the lease"
+  test.each([
+    [
+      `Remember that I am getting divorced. ${DRAFT}`,
+      ["I am getting divorced"],
+    ],
+    [
+      `Remember that I am getting divorced and ${DRAFT}`,
+      ["I am getting divorced"],
+    ],
+    [
+      `Please remember that my sister is\n Dana, and that I have two kids.\n${DRAFT}`,
+      ["my sister is Dana"],
+    ],
+    [
+      `Remember that my sister is Dana and that I have two kids and that I ski, and ${DRAFT}`,
+      ["my sister is Dana"],
+    ],
+    [`Remember my alarm code is 4821. ${DRAFT}`, []],
+    [`Remember my alarm code is 4821 and ${DRAFT}`, []],
+    [`Remember  that I am\ta twin. ${DRAFT}`, ["I am a twin"]],
+  ])("%j", async (message, kept) => {
+    const { captured } = await say(message, picked(kept))
+    expect(captured?.rest).toBe(DRAFT)
+  })
+
+  test("a request that comes first loses what follows it", async () => {
+    const { captured } = await say(
+      `${DRAFT}. Also, remember that I hate lawyers.`,
+      picked(["I hate lawyers"])
+    )
+    expect(captured?.rest?.startsWith(DRAFT)).toBe(true)
+    expect(captured?.rest).not.toMatch(/lawyers|remember/u)
+  })
+
+  test.each([
+    // Said for the request itself.
+    [`I am vegan. ${DRAFT}`, "I am vegan"],
+    // Nothing else is asked, so all of it goes on.
+    ["Remember I have guests on Fridays, find me a restaurant", undefined],
+    ["Remember that I am a twin.", "I am a twin"],
+  ])("%j stays whole", async (message, kept) => {
+    const { captured } = await say(
+      message,
+      picked([kept ?? message.replace("Remember ", "")])
+    )
+    expect(captured).toBeDefined()
+    expect(captured).not.toHaveProperty("rest")
+  })
+})
+
 describe("what is saved", () => {
   test("the owner's words, without the lead-in, with their turn", async () => {
     const { captured, store } = await say(

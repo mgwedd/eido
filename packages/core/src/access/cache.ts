@@ -6,7 +6,7 @@ import type { HiddenFrom, SummaryReader } from "./summary"
 import { topicKey } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
 import { memoryVersion, unitKey } from "./units"
-import type { AccessUnit } from "./units"
+import type { AccessUnit, UnitRef } from "./units"
 
 // What the model on the Mac made of an item, kept beside the index (ADR 0023). A read names the
 // item's version and the topic's definition, so neither an older text nor an older definition is
@@ -178,22 +178,33 @@ export function writeSummary(
   })
 }
 
-/** The items a summary is kept of: the version it was made from, and a document behind each. */
+/** What the items of memories are called; each is one memory. */
+const MEMORY_ITEM = unitKey({ area: "memories", id: "" })
+
+/**
+ * The items a summary is kept of: the version it was made from, and where each is read. That is a
+ * document behind it, or the memory itself, which has none. A payment is never summed up.
+ */
 export const summarized = (
   db: DatabaseSync
-): { item: string; version: string; sha256: string }[] =>
+): { item: string; version: string; ref: UnitRef }[] =>
   db
     .prepare(
       `SELECT i.item, i.version, min(s.sha256) AS sha256
-       FROM access_items i JOIN access_sources s ON s.item = i.item
+       FROM access_items i LEFT JOIN access_sources s ON s.item = i.item
        WHERE i.item IN (SELECT item FROM access_summaries) GROUP BY i.item`
     )
     .all()
-    .map((row) => ({
-      item: String(row["item"]),
-      version: String(row["version"]),
-      sha256: String(row["sha256"]),
-    }))
+    .map((row) => {
+      const item = String(row["item"])
+      return {
+        item,
+        version: String(row["version"]),
+        ref: item.startsWith(MEMORY_ITEM)
+          ? { kind: "memory", memory: item.slice(MEMORY_ITEM.length) }
+          : { kind: "document", sha256: String(row["sha256"]) },
+      }
+    })
 
 /** Drops the summaries of an item that none of these readers may be given. */
 export async function dropSummaries(

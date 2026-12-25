@@ -67,6 +67,11 @@ export interface Captured {
   refused?: MemoryRefusal | "untyped"
   /** The message asks for nothing else, so the turn ends with saying what was kept. */
   only: boolean
+  /**
+   * The message without what the owner only asked eido to remember, when that leaves a request: all
+   * that a text for somebody else is written from (rule 7).
+   */
+  rest?: string
 }
 
 /** Saves what the owner says about how they like things. Runs only on the owner's own chat turn. */

@@ -1,6 +1,8 @@
 import type {
   CoreApiError,
   CoreApiMemory,
+  CoreApiMemoryChange,
+  CoreApiMemoryDelete,
   CoreApiMemoryList,
   CoreApiMemoryRequest,
   CoreApiMemoryUndo,
@@ -10,7 +12,10 @@ import type { MemoryRefusal, MemoryStore } from "../memory/types"
 
 /** `GET`/`POST /memories` (ADR 0026): the owner's memories, or a new one typed in the list. */
 export const MEMORIES_PATH = "/memories"
-/** `PATCH`/`DELETE /memories/:id`: change one's words, or forget it. */
+/**
+ * `PATCH`/`DELETE /memories/:id`: change one's words, or forget it. Both name the words the owner
+ * had on screen, and do nothing to others.
+ */
 export const MEMORY_PATH = /^\/memories\/([^/]+)$/
 /** `POST /memories/:id/undo`: take back what a chat turn did to one. */
 export const MEMORY_UNDO_PATH = /^\/memories\/([^/]+)\/undo$/
@@ -59,6 +64,9 @@ const REFUSED: Readonly<Record<MemoryRefusal, Refused>> = {
   ),
 }
 
+const memoryNow = (memories: MemoryStore, id: string) =>
+  memories.list().find((memory) => memory.id === id)
+
 export function memoryListRoute(memories: MemoryStore): CoreApiMemoryList {
   return { memories: memories.list(), most: MEMORY_LIMIT }
 }
@@ -79,10 +87,15 @@ export async function memoryCreateRoute(
 export async function memoryChangeRoute(
   memories: MemoryStore,
   id: string,
-  request: CoreApiMemoryRequest
+  { text, was }: CoreApiMemoryChange
 ): Promise<MemoryRouteResult> {
-  const saved = await memories.change(id, request.text)
-  if (saved === undefined) return NOT_FOUND
+  const saved = await memories.change(id, text, { was })
+  if (saved === undefined) {
+    const now = memoryNow(memories, id)
+    if (now === undefined) return NOT_FOUND
+    // Asked again after an answer that got lost: it says so already.
+    return now.text === text ? { ok: true, status: 200, body: now } : SAYS_ELSE
+  }
   if (!saved.ok) return REFUSED[saved.reason]
   return { ok: true, status: 200, body: saved.memory }
 }
@@ -90,9 +103,11 @@ export async function memoryChangeRoute(
 /** Undefined once it is forgotten. */
 export async function memoryDeleteRoute(
   memories: MemoryStore,
-  id: string
+  id: string,
+  { was }: CoreApiMemoryDelete
 ): Promise<Refused | undefined> {
-  return (await memories.remove(id)) ? undefined : NOT_FOUND
+  if (await memories.remove(id, was)) return undefined
+  return memoryNow(memories, id) === undefined ? NOT_FOUND : SAYS_ELSE
 }
 
 /** Undefined once it is taken back. The words are compared where they are written. */
@@ -107,7 +122,8 @@ export async function memoryUndoRoute(
       : await memories.change(id, before, { was: text })
   if (typeof done === "object" && !done.ok) return REFUSED[done.reason]
   if (done !== undefined && done !== false) return undefined
-  return memories.list().some((memory) => memory.id === id)
-    ? SAYS_ELSE
-    : NOT_FOUND
+  const now = memoryNow(memories, id)
+  if (now === undefined) return NOT_FOUND
+  // Asked again after an answer that got lost: it was taken back already.
+  return now.text === before ? undefined : SAYS_ELSE
 }

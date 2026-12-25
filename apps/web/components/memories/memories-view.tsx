@@ -56,6 +56,10 @@ function problemOf(
   }
 }
 
+/** For a memory that got other words since it was drawn, which are on screen by now. */
+const OTHER_WORDS =
+  "It changed since, so nothing was done. This is how it is now."
+
 /** Whether the keyboard is in `element`, so that what takes its place gets it. */
 const holdsFocus = (element: HTMLElement | null): boolean =>
   element?.contains(document.activeElement) === true
@@ -259,18 +263,18 @@ function MemoryRow({
   now: Date
   editButton: React.Ref<HTMLButtonElement>
   onEdit: () => void
-  /** Resolves false when it is still there. */
-  onDelete: () => Promise<boolean>
+  /** Resolves to why it is still there; nothing once this row is gone. */
+  onDelete: () => Promise<string | null>
 }) {
   const [busy, setBusy] = React.useState(false)
-  const [failed, setFailed] = React.useState(false)
+  const [problem, setProblem] = React.useState<string | null>(null)
   async function remove() {
     if (busy) return
     setBusy(true)
-    setFailed(false)
-    const gone = await onDelete()
+    setProblem(null)
+    const wrong = await onDelete()
     setBusy(false)
-    setFailed(!gone)
+    setProblem(wrong)
   }
   return (
     <ThingRow
@@ -288,7 +292,7 @@ function MemoryRow({
               <RuleLink className="-my-3" />
             </span>
           ) : null}
-          {failed ? <ProblemLine>Not deleted. Try again.</ProblemLine> : null}
+          {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
         </>
       }
     >
@@ -484,9 +488,29 @@ export function MemoriesView({ size = "full" }: { size?: ThingSize }) {
     return null
   }
 
-  async function save(id: string, text: string): Promise<string | null> {
+  /** Draws a memory that got other words as it is now, and resolves to those, if it is there. */
+  async function redraw(id: string): Promise<string | undefined> {
+    const next = await loadMemories()
+    if (next.status !== "ready") return undefined
+    const now = next.list.memories.find((memory) => memory.id === id)
+    if (now !== undefined)
+      change((current) =>
+        current.map((memory) => (memory.id === id ? now : memory))
+      )
+    return now?.text
+  }
+
+  async function save(old: Memory, text: string): Promise<string | null> {
+    const { id } = old
     setSaid("Saving…")
-    const result = await changeMemory(id, text)
+    const result = await changeMemory(old, text)
+    if (result.status === "changed") {
+      setSaid("")
+      const now = await redraw(id)
+      return now === undefined
+        ? problemOf(result, most)
+        : `It changed since, to “${now}”. Save again to replace that.`
+    }
     if (result.status === "gone") {
       leaveHole(id, text.trim(), true)
       setEditor(id, false)
@@ -505,11 +529,14 @@ export function MemoriesView({ size = "full" }: { size?: ThingSize }) {
     return null
   }
 
-  async function remove({ id, text }: Memory): Promise<boolean> {
-    const result = await deleteMemory(id)
-    if (result === "failed") return false
-    leaveHole(id, text, result === "gone")
-    return true
+  async function remove(memory: Memory): Promise<string | null> {
+    const result = await deleteMemory(memory)
+    if (result === "changed" && (await redraw(memory.id)) !== undefined)
+      return OTHER_WORDS
+    if (result === "failed" || result === "changed")
+      return "Not deleted. Try again."
+    leaveHole(memory.id, memory.text, result === "gone")
+    return null
   }
 
   return (
@@ -539,7 +566,7 @@ export function MemoriesView({ size = "full" }: { size?: ThingSize }) {
                   ) : editing.has(id) ? (
                     <EditMemory
                       memory={row.memory}
-                      onSave={(text) => save(id, text)}
+                      onSave={(text) => save(row.memory, text)}
                       onCancel={() => closeEditor(id)}
                     />
                   ) : (
