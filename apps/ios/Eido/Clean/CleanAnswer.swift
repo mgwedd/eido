@@ -22,7 +22,7 @@ struct CleanAnswer: View {
                     text: problem == .offline
                         ? "Can't reach your Mac, and only your Mac can put the details back. The answer is still here."
                         : "Your Mac could not put the details back. The answer is still here.",
-                    action: ("Try again", { model.restoreAgain() }))
+                    action: ("Retry", { model.restoreAgain() }))
             }
             if model.isRestoring { WaitNote() }
             if let restored = model.restored { CleanRestoredView(model: model, restored: restored) }
@@ -236,7 +236,7 @@ struct CleanSaved: View {
         } else if let problem = model.saved.problem, model.problem == nil {
             ProblemNote(
                 text: "Your saved texts: \(problem.message)",
-                action: ("Try again", { Task { await model.saved.refresh() } }))
+                action: ("Retry", { Task { await model.saved.refresh() } }))
         }
         if let problem = model.deleteProblem {
             ProblemNote(text: problem, action: ("Look again", { Task { await model.saved.refresh() } }))

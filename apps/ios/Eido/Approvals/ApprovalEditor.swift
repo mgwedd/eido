@@ -74,7 +74,7 @@ struct ApprovalEditor: View {
 
     private var retry: (title: String, run: () -> Void)? {
         guard model.refusal?.canRetry == true, model.canSave else { return nil }
-        return ("Try again", { save() })
+        return ("Retry", { save() })
     }
 
     private var foot: some View {

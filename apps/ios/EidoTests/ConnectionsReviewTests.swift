@@ -94,7 +94,7 @@ struct ConnectionsReviewTests {
         await t.model.allow()
         #expect(t.gate.accepted == ["drive"])
         #expect(t.model.review == nil)
-        #expect(t.model.notice == ConnectionsModel.Notice(text: "Drive is on again.", isProblem: false))
+        #expect(t.model.notice == ConnectionsModel.Notice(text: "Google Drive is on again.", isProblem: false))
     }
 
     @Test("rules that are not the change on screen can't be opened", arguments: [

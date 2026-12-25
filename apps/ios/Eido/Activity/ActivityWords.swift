@@ -35,26 +35,11 @@ enum ActivityWords {
         guard entry.action.hasPrefix("connector.") || entry.action.hasPrefix("egress_")
                 || entry.action == "grant_revoked"
         else { return nil }
-        return place(entry.target)
+        return KnownConnector.name(entry.target)
     }
-
-    /// A connector by the name people know it by. Any other name is shown as sent.
-    static func place(_ connector: String) -> String { places[connector] ?? ApprovalText.line(connector) }
 
     /// What a change or a to-do is called, on screen. Nil when it has no name.
     static func name(_ title: String?) -> String? { title.flatMap { $0.isEmpty ? nil : ApprovalText.line($0) } }
-
-    private static let places: [String: String] = [
-        "gmail": "Gmail",
-        "drive": "Drive",
-        "proton-mail": "Proton Mail",
-        "proton-calendar": "Proton Calendar",
-        "simplefin": "SimpleFIN",
-        "files": "Local folders",
-        "things": "Things",
-        "apple-eventkit": "Apple Calendar and Reminders",
-        "messages": "Messages",
-    ]
 
     /// What a kind of change does, for one that has no title of its own.
     static func kind(_ kind: String) -> String { kinds[kind] ?? "A change" }

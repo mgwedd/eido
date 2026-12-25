@@ -145,11 +145,18 @@ enum ProposalWords {
         case "proposed": nil
         case "empty": "Nothing to do. eido found no action in that request."
         case "rejected": "eido couldn't turn that into an action. Try other words."
-        case "refused":
-            result.reason == "prompt_too_large"
-                ? "That request is too long for eido to read. Shorten it and try again."
-                : "eido couldn't work on that request. Try again."
+        case "refused": refused(result.reason)
         default: ProposalQuestion(result) == nil ? "This could not be sent. Try again." : nil
+        }
+    }
+
+    private static func refused(_ reason: String?) -> String {
+        switch reason {
+        case "prompt_too_large": "That request is too long for eido to read. Shorten it and try again."
+        case "calendar_unread": "Can't reach Calendar on your Mac. Nothing was proposed."
+        case "reminders_unread": "Can't reach Reminders on your Mac. Nothing was proposed."
+        case "calendar_and_reminders_unread": "Can't reach Calendar and Reminders on your Mac. Nothing was proposed."
+        default: "eido couldn't work on that request. Try again."
         }
     }
 
@@ -159,7 +166,7 @@ enum ProposalWords {
             ? "The rest of your request was not proposed. Ask for it again." : nil
     }
 
-    /// When no clear answer came back. Said beside a way to "What eido did", never beside "Try again".
+    /// When no clear answer came back. Said beside a way to "What eido did", never beside "Retry".
     static let unclear = "This may have gone through. Look at What eido did before you ask again."
 
     /// Why a request was turned away. Only for an answer that says so: a request with no clear answer

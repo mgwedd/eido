@@ -41,10 +41,14 @@ struct ActivityIssue: Equatable, Sendable {
             return
         }
         let reason = Self.reason(item.code, place: place)
-        label = item.code == "not_started" || item.ending == .refused ? "Did not run" : "Did not go through"
+        label = item.ending == .refused && Self.notAllowed.contains(item.code) ? "Not allowed to run"
+            : item.code == "not_started" || item.ending == .refused ? "Did not run" : "Did not go through"
         text = reason?.text ?? Self.otherwise(item.ending, place: place)
         connection = reason?.needs == .connector ? item.connector : reason?.needs?.fixed
     }
+
+    /// The refusals that are about what eido may do. With any other it only could not.
+    private static let notAllowed: Set<String> = ["closed", "asks_now", "root_not_allowed", "missing_approval"]
 
     /// The rule that stopped it, for a change that a rule stopped.
     static func rule(_ item: ActivityNotRun) -> ThingRef? {
@@ -104,7 +108,7 @@ struct ActivityIssue: Equatable, Sendable {
     /// Where the change was going, by name.
     static func place(_ item: ActivityNotRun) -> String {
         if item.kind.hasPrefix("file.") { return "the folder" }
-        return item.connector.map(ActivityWords.place) ?? "the app it was for"
+        return item.connector.map(KnownConnector.name) ?? "the app it was for"
     }
 
     private static func unknown(_ item: ActivityNotRun, place: String) -> String {
@@ -120,7 +124,7 @@ struct ActivityIssue: Equatable, Sendable {
 
     private static func otherwise(_ ending: ActivityOutcome, place: String) -> String {
         ending == .refused
-            ? "eido would not run it, so nothing was sent. Try again, or ask for it again."
+            ? "eido would not run it. Nothing was sent. Retry, or ask for it again."
             : "It did not go through. Check \(place) before you ask again."
     }
 
@@ -142,12 +146,12 @@ struct ActivityIssue: Equatable, Sendable {
         var needs: Needs?
     }
 
-    /// Every code the gate leaves on a change that did not run. A refused one can be tried again,
-    /// since its approval still stands; a failed one is over, so its step is to ask again.
+    /// Every code the gate leaves on a change that did not run. A refused one says "retry", since its
+    /// approval still stands; a failed one is over, so its step is to ask again.
     private static func reason(_ code: String, place: String) -> Reason? {
         switch code {
         case "not_started":
-            Reason(text: "Approved, but it never ran. Nothing was sent. Try again to run it now.")
+            Reason(text: "Approved, but it never ran. Nothing was sent. Retry to run it now.")
         case "asks_now":
             Reason(text: "Your rules now ask you first, so it did not run. Ask for it again, then approve it.")
         case "closed":
@@ -155,21 +159,21 @@ struct ActivityIssue: Equatable, Sendable {
         case "already_again":
             Reason(text: "It was asked for again meanwhile, so this one was not sent.")
         case "session_unavailable":
-            Reason(text: "Your Mac was signed out, so nothing was sent. Sign in there, then try again.")
+            Reason(text: "Your Mac was signed out, so nothing was sent. Sign in there, then retry.")
         case "connector_unavailable":
-            Reason(text: "\(place) was off or paused, so nothing was sent. Check its connection, then try again.",
+            Reason(text: "\(place) was off or paused, so nothing was sent. Check its connection, then retry.",
                    needs: .connector)
         case "connector_misconfigured":
-            Reason(text: "\(place) is not fully set up on your Mac, so nothing was sent. Check its connection, then try again.",
+            Reason(text: "\(place) is not fully set up on your Mac, so nothing was sent. Check its connection, then retry.",
                    needs: .connector)
         case "unknown_writer":
-            Reason(text: "eido is not set up to do this with \(place). Nothing was sent. Check its connection, then try again.",
+            Reason(text: "eido is not set up to do this with \(place). Nothing was sent. Check its connection, then retry.",
                    needs: .connector)
         case "file_helper_unavailable":
-            Reason(text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders, then try again.",
+            Reason(text: "Changing files is not set up on your Mac. Nothing changed. Check Folders under Connections, then retry.",
                    needs: .folders)
         case "root_not_allowed":
-            Reason(text: "eido may not change that folder. Nothing changed. Allow the folder, then try again.",
+            Reason(text: "eido may not change that folder. Nothing changed. Allow the folder, then retry.",
                    needs: .folders)
         case "missing_approval":
             Reason(text: "The passkey that approved it no longer counts, so nothing was sent. Ask for it again and approve it with a current passkey.")
@@ -198,6 +202,8 @@ struct ActivityIssue: Equatable, Sendable {
             Reason(text: "The account it sends from changed since you approved it, so nothing was sent. Ask for it again.")
         case "bad_recipient":
             Reason(text: "One of the people it goes to was not a single email address, so nothing was sent. Ask for it again.")
+        case "not_as_written":
+            Reason(text: "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words.")
         case "undelivered":
             Reason(text: "Messages tried to send it and could not deliver it. Try again in Messages.")
         case "unknown_script", "unknown_op":

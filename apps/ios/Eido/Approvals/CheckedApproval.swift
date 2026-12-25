@@ -22,8 +22,8 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     /// `gate` when another party asked for it: the gate then wrote the rationale, which says why it
     /// waits. Absent when the model wrote it.
     let rationaleFrom: String?
-    /// The sentence of the gate's rationale that warns the owner, as it stands there.
-    var warning: String?
+    /// The sentences at the end of the gate's rationale that warn the owner, in the order they stand there.
+    var warnings: [String]?
     let injection: InjectionFlag?
     /// `tap` when the gate takes the owner's tap for this one: eido can undo it and nobody else is
     /// told. Anything else, or nothing, is signed.
@@ -33,7 +33,7 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
 
     /// Whether the gate says the same beside the payload: what it is about, and what warns of it.
     func isTold(as other: PreparedApproval) -> Bool {
-        about == other.about && warning == other.warning && injection == other.injection
+        about == other.about && warnings == other.warnings && injection == other.injection
     }
 }
 

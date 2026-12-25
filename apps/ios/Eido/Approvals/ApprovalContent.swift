@@ -316,7 +316,7 @@ struct ApprovalContent: Equatable, Sendable {
         /// neither, and says no more than it does.
         private mutating func takeSender() -> (String, String?) {
             let address = beside["from"]?.string
-            let service = beside["connector"]?.string.map(ApprovalWords.connector)
+            let service = beside["connector"]?.string.map(KnownConnector.name)
             if address != nil { beside["from"] = nil }
             if service != nil { beside["connector"] = nil }
             if let address { return (ApprovalText.line(address), service) }
@@ -471,7 +471,7 @@ struct ApprovalContent: Equatable, Sendable {
         private func besideField(_ key: String, _ value: JSONValue, _ text: String) -> ApprovalField {
             switch key {
             case "connector":
-                ApprovalField(id: "beside.connector", label: "Account", value: value.string.map(ApprovalWords.connector) ?? text)
+                ApprovalField(id: "beside.connector", label: "Account", value: value.string.map(KnownConnector.name) ?? text)
             case "from": ApprovalField(id: "beside.from", label: "From", value: text)
             case "recipientDomains": ApprovalField(id: "beside.recipientDomains", label: "Domains", value: text)
             case "sensitivity" where value.string == "sensitive":

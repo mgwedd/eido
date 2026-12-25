@@ -122,7 +122,7 @@ private struct ActivityNotRunView: View {
     private var remedy: some View {
         switch issue.remedy {
         case .tryAgain:
-            Button("Try again") { Task { await changes.tryAgain(item.id) } }.buttonStyle(.primary)
+            Button("Retry") { Task { await changes.tryAgain(item.id) } }.buttonStyle(.primary)
         case .sayWhether:
             ActivityChoices {
                 Button("It happened") { say(true) }.buttonStyle(.outlineWide)

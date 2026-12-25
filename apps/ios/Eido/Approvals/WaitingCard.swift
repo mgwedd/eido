@@ -40,7 +40,7 @@ struct WaitingRows: View {
         VStack(alignment: .leading, spacing: 14) {
             if !items.isEmpty { rows }
             if let problem = waiting.problem {
-                ProblemNote(text: message(problem), action: ("Try again", { Task { await waiting.refresh() } }))
+                ProblemNote(text: message(problem), action: ("Retry", { Task { await waiting.refresh() } }))
             } else if !waiting.hasLoaded {
                 LoadingNote(isSlow: isSlow)
             } else if items.isEmpty {

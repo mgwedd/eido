@@ -16,7 +16,7 @@ struct ApprovalFactsTests {
     """#
 
     private static func prepared(
-        _ kind: String, args: String = "{}", about: String?, rationale: String? = nil, warning: String? = nil
+        _ kind: String, args: String = "{}", about: String?, rationale: String? = nil, warnings: [String]? = nil
     ) throws -> PreparedApproval {
         let payload = #"{"args":\#(args),"kind":"\#(kind)"}"#
         var body: [String: Any] = [
@@ -24,7 +24,7 @@ struct ApprovalFactsTests {
             "payloadHash": ApprovalFixture.hash(payload), "nonce": "n", "documentIds": [String](),
         ]
         if let rationale { body["rationale"] = rationale }
-        if let warning { body["warning"] = warning }
+        if let warnings { body["warnings"] = warnings }
         if let about { body["about"] = try JSONSerialization.jsonObject(with: Data(about.utf8)) }
         return try JSONDecoder().decode(PreparedApproval.self, from: JSONSerialization.data(withJSONObject: body))
     }
@@ -97,27 +97,25 @@ struct ApprovalFactsTests {
         #expect(facts.missing == "eido can't find it.")
     }
 
-    @Test("what stands beside the buttons is not said again where it came from")
-    func rationale() throws {
-        let about = #"{"version":1,"notes":[{"text":"It has a link in it.","warns":false}]}"#
-        let one = try Self.prepared("email.send", about: about, rationale: "Proposed by Claude. It has a link in it.")
-        #expect(ApprovalFacts.rationale(one) == "Proposed by Claude.")
-        let other = try Self.prepared("email.send", about: about, rationale: "Two\n  lines")
-        #expect(ApprovalFacts.rationale(other) == "Two\n  lines")
+    @Test("each warning at the end of the gate's note stands beside the buttons and not in the note as well")
+    func warnings() throws {
+        let one = try Self.prepared(
+            "email.send", about: nil, rationale: "Proposed by Claude. It has a link in it. Looks alike. Sent before.",
+            warnings: ["Looks alike.", "Sent before."])
+        #expect(ApprovalFacts(one, clock: ApprovalFixture.clock).warnings == ["Looks alike.", "Sent before."])
+        #expect(ApprovalFacts.rationale(one) == "Proposed by Claude. It has a link in it.")
+        let bare = try Self.prepared("email.send", about: nil, rationale: "Sent before.", warnings: ["Sent before."])
+        #expect(ApprovalFacts.rationale(bare) == nil)
+        let plain = try Self.prepared("email.send", about: nil, rationale: "Two\n  lines ")
+        #expect(ApprovalFacts.rationale(plain) == "Two\n  lines ")
     }
 
-    @Test("a warning in the gate's note stands beside the buttons, once", arguments: [
-        (nil, ["Sent before."], "Proposed by Claude."),
-        (#"{"version":1,"notes":[{"text":"Sent before.","warns":true}]}"#, ["Sent before."], "Proposed by Claude."),
-        // What the gate says of it now comes first, and the note keeps its own words.
-        (#"{"version":1,"notes":[{"text":"It looks like another.","warns":true}]}"#, ["It looks like another."],
-         "Proposed by Claude. Sent before."),
-        (#"{"version":1,"notes":[{"text":"It has a link in it.","warns":false}]}"#, ["Sent before."], "Proposed by Claude."),
-    ] as [(String?, [String], String)])
-    func warning(about: String?, warnings: [String], rationale: String) throws {
-        let one = try Self.prepared(
-            "email.send", about: about, rationale: "Proposed by Claude. Sent before.", warning: "Sent before.")
-        #expect(ApprovalFacts(one, clock: ApprovalFixture.clock).warnings == warnings)
-        #expect(ApprovalFacts.rationale(one) == rationale)
+    @Test("what the gate warns of beside the payload stands there too, before what is only said")
+    func notes() throws {
+        let about = #"{"version":1,"notes":[{"text":"Each guest is told.","warns":false},{"text":"It looks like another.","warns":true}]}"#
+        let facts = ApprovalFacts(
+            try Self.prepared("calendar.create", about: about, rationale: "Asked by Claude."), clock: ApprovalFixture.clock)
+        #expect(facts.warnings == ["It looks like another."])
+        #expect(facts.notes == ["Each guest is told."])
     }
 }

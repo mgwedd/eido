@@ -141,7 +141,7 @@ struct TroubleNote: View {
     let again: () -> Void
 
     var body: some View {
-        ProblemNote(text: trouble.text, detail: trouble.help, action: ("Try again", again)).disabled(isReading)
+        ProblemNote(text: trouble.text, detail: trouble.help, action: ("Retry", again)).disabled(isReading)
     }
 }
 

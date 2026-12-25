@@ -80,7 +80,7 @@ struct ApprovalBar: View {
 
     /// The gate looks once more for what this is about. Turning it down needs no wait.
     private var lookAgain: some View {
-        Button("Try again") { Task { await model.reload() } }
+        Button("Retry") { Task { await model.reload() } }
             .buttonStyle(.outlineWide)
             .disabled(model.work != nil)
     }
@@ -90,7 +90,7 @@ struct ApprovalBar: View {
     private var original: some View {
         if let loader = model.original, loader.problem != nil {
             note("The original can't be read right now.", state: .stopped, isProblem: true)
-            Button("Try again") { Task { await loader.refresh() } }
+            Button("Retry") { Task { await loader.refresh() } }
                 .buttonStyle(.outlineWide)
                 .disabled(loader.isLoading)
         }
@@ -132,7 +132,7 @@ struct ApprovalBar: View {
         note(ApprovalModel.readingMessage(problem), state: .stopped, isProblem: true)
         RowOrStack(stackAlignment: .center, lastOnTop: true) {
             if model.canTurnDown { turnDownButton }
-            Button("Try again") { Task { await model.reload() } }.buttonStyle(.outlineWide)
+            Button("Retry") { Task { await model.reload() } }.buttonStyle(.outlineWide)
         }
         .disabled(model.work != nil)
     }
