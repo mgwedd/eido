@@ -51,7 +51,7 @@ import {
   jsonReply,
   markLookedThrough,
 } from "./extraction/extraction.test-support"
-import { DEFAULT_BACKFILL_CONFIG, EXTRACTION_SCHEMA } from "./extraction/index"
+import { DEFAULT_BACKFILL_CONFIG } from "./extraction/index"
 import { DEFAULT_BRIEF_CONFIG, generateBrief } from "./brief/index"
 import { WORD_SEARCH } from "./extraction/word-search"
 import { HOLD_MS, ROUTINE_TICK_MS } from "./routines/schedule"
