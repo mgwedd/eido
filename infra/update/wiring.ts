@@ -28,7 +28,7 @@ import { createWhole, makeApp, readText, writeWhole } from "./files.ts"
 import { installedBin } from "./hand-over.ts"
 import { formatHistory, type History } from "./history.ts"
 import { formatJournal, type Journal } from "./journal.ts"
-import { appLayout, isCommit, type AppLayout } from "./layout.ts"
+import { appLayout, isCommit, versionOf, type AppLayout } from "./layout.ts"
 import type { StepDone } from "./notes.ts"
 import type { Credential } from "./offer.ts"
 import { createUpdateRoutes, type UpdateRoutes } from "./routes.ts"
@@ -152,6 +152,8 @@ export function supervisorUpdates(options: {
   routes: UpdateRoutes
   /** Starts the runner that finishes an update that was cut off. */
   recover: () => void
+  /** Whether this code is the version that is installed, or a checkout while none is. */
+  isCurrent: () => boolean
   /** Removes versions nothing needs any more; whether there were any. */
   clean: () => Promise<boolean>
 } {
@@ -229,6 +231,7 @@ export function supervisorUpdates(options: {
       log,
     }),
     recover: () => run(false),
+    isCurrent: () => state().current === versionOf(stack.repoRoot),
     clean: async () => {
       const { history, journal, leftover } = state()
       return journal === undefined && !leftover

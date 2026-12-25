@@ -316,12 +316,27 @@ export function createRun(mac: Mac) {
       throw new UpdateFailure("unknown", `still in use: ${open.join("; ")}`)
   }
 
+  /** The login agent runs code that waits for this update, and starts nothing before its end. */
+  let held = false
+
+  /**
+   * Stops eido. The login agent is loaded again at once: its supervisor waits (turn.ts), and goes on
+   * with the update should this runner and its parent be gone.
+   */
   async function stopEverything(
     journal: Journal,
     strict: boolean
   ): Promise<void> {
-    await mac.unloadAgent()
+    if (!held) await mac.unloadAgent()
     await mac.stopStack(pathsOf(journal))
+    // Once the new version may start, a login agent would start it while its databases are looked at.
+    if (
+      !held &&
+      !(journal.phase === "starting" && mac.current() === journal.commit)
+    ) {
+      await quietly(() => mac.loadAgent())
+      held = true
+    }
     let busy: string[] = []
     const free = await waitAwake(mac, PORTS_MS, POLL_MS, async () => {
       busy = await mac.portsInUse()
@@ -331,6 +346,16 @@ export function createRun(mac: Mac) {
     const message = `still in use: ${busy.join("; ")}`
     if (strict) throw new UpdateFailure("did_not_start", message)
     mac.out(`update: ${message}`)
+  }
+
+  /**
+   * Points `current` at another version. The supervisor that waits is of the version before that, so
+   * it goes first: it would take the end of its wait for its own turn.
+   */
+  async function switchTo(commit: string | undefined): Promise<void> {
+    await mac.unloadAgent()
+    held = false
+    mac.setCurrent(commit)
   }
 
   /** Whether the new version works. One of its parts dying is an answer too: it would again. */
@@ -505,7 +530,7 @@ export function createRun(mac: Mac) {
     let why: Why = "did_not_answer"
     let works = false
     try {
-      mac.setCurrent(journal.commit)
+      await switchTo(journal.commit)
       await mac.startStack(journal.commit)
       works = await worksLive(journal.commit)
     } catch (error) {
@@ -606,7 +631,7 @@ export function createRun(mac: Mac) {
         }
       }
       note({ restored: true })
-      mac.setCurrent(journal.from)
+      await switchTo(journal.from)
       note({ ready: true })
     }
     // What does not stop now is found again before a database is put back (`letGo`).

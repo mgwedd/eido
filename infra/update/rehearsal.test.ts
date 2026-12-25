@@ -412,7 +412,7 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     expect(mac.query("core", "PRAGMA user_version")).toBe(3)
   }, 120_000)
 
-  it("goes on through the login agent when the runner dies again and again", async () => {
+  it("goes on through the login agent when the runner and what watches it are both killed", async () => {
     const good = mac.current()
     const mute = mac.commit(
       { schema: 4, gate: "hangs", third: 7 },
@@ -420,13 +420,13 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     )
     mac.checks.set(mute, "success")
     expect((await approve()).answer.status).toBe(202)
-    await until("the end of the old eido", 30_000, () => !mac.agentLoaded())
-    await until("the login agent", 30_000, () => {
-      for (const pid of mac.processes())
-        if (mac.commandLine(pid).includes("--worker"))
-          process.kill(pid, "SIGKILL")
-      return mac.agentLoaded()
+    // What waits for the end of an update and goes on with it when nobody else does.
+    await until("the login agent in the trial", 30_000, () => {
+      return mac.phase() === "trying" && mac.agentLoaded()
     })
+    for (const pid of mac.processes())
+      if (mac.commandLine(pid).includes("runner-main"))
+        process.kill(pid, "SIGKILL")
     await over("went_back")
     expect(await mac.served()).toBe(good)
     expect(mac.query("gate", "PRAGMA user_version")).toBe(3)

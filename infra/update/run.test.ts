@@ -75,15 +75,16 @@ describe("an update", () => {
       "journal stopping",
       "unload agent",
       "stop",
+      "load agent",
       "journal copying",
       "copy gate",
       "copy core",
       "journal trying",
       "trial",
       "stop",
-      "unload agent",
       "stop",
       "journal starting",
+      "unload agent",
       "current b",
       "start",
       "history",
@@ -593,6 +594,45 @@ describe("a journal that has nothing left to do", () => {
     await world.settle()
     expect(world.history().last?.result).toBe("went_back")
     expectWhole(world)
+  })
+})
+
+describe("the login agent during an update", () => {
+  // It is what goes on when the runner and its parent are gone and nobody is at the Mac.
+  it.each<[string, Options]>([
+    ["that works", {}],
+    [
+      "that goes back after its trial",
+      { versions: { [NEW]: { schema: 2, migrates: "fails" } } },
+    ],
+    [
+      "that goes back once live",
+      { versions: { [NEW]: { schema: 2, live: "silent" } } },
+    ],
+    [
+      "that makes the version before again",
+      {
+        spoiled: true,
+        versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      },
+    ],
+  ])("waits, loaded, in every step of one %s that takes long", async (_, o) => {
+    const { world: whole } = await update(o)
+    const long = /^(copy|trial|restore|add|build|remove)/
+    const steps = whole.names.flatMap((name, at) =>
+      long.test(name) ? [{ name, at }] : []
+    )
+    expect(steps.length).toBeGreaterThan(4)
+    for (const { name, at } of steps) {
+      const world = createWorld(o)
+      world.write(world.journal())
+      world.cutAt({ at, when: "after", how: "kill" })
+      expect(await world.go(true), name).toBe("killed")
+      expect(world.memory.agentLoaded, name).toBe(true)
+      world.cutAt(undefined)
+      await world.settle()
+      expectWhole(world, `cut after ${name}`)
+    }
   })
 })
 

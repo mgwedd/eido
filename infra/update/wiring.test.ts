@@ -197,6 +197,23 @@ posix("the supervisor's part", () => {
     await updates.routes.handle("POST", "/update/seen", "")
   })
 
+  it("knows whether its own code is the version that is installed", () => {
+    const { stack, layout } = stackOn()
+    const isCurrent = (repoRoot: string) =>
+      supervisorUpdates({
+        stack: { ...stack, repoRoot },
+        uid,
+        log: () => undefined,
+      }).isCurrent()
+    makeApp(layout)
+    expect(isCurrent("/checkout")).toBe(true)
+    for (const commit of [OLD, NEW]) mkdirSync(versionDir(layout, commit))
+    pointCurrent(layout, NEW)
+    expect(isCurrent(versionDir(layout, NEW))).toBe(true)
+    expect(isCurrent(versionDir(layout, OLD))).toBe(false)
+    expect(isCurrent("/checkout")).toBe(false)
+  })
+
   it("removes old versions, but never while an update runs", async () => {
     const { stack, layout } = stackOn()
     const updates = supervisorUpdates({ stack, uid, log: () => undefined })

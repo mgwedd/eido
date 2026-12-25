@@ -48,12 +48,16 @@ const startStack = process.argv.includes("--start-stack")
 const log = records.line
 const updates = supervisorUpdates({ stack, uid, log })
 if (startStack) {
-  await waitForTurn({
+  const waited = await waitForTurn({
     turn: stack.updateTurn,
     recover: updates.recover,
     sleep: stack.clock.sleep,
     log,
   })
+  if (waited && !updates.isCurrent()) {
+    log("update: another version is in now; launchd starts it")
+    process.exit(0)
+  }
   const code = await stackMain(["boot"], stack)
   if (code !== 0) process.exit(1)
 }
