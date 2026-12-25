@@ -246,11 +246,13 @@ function FeatureRow({
         : `${String(doneCount(feature))} of ${String(feature.steps.length)}`
   return (
     <li className="flex min-h-12 flex-wrap items-center gap-x-2.5 py-0.5">
-      <Bullet mark={markOf(feature)} />
       {/* With large text the state goes under the name, so no word is cut in two. */}
-      <span className="flex min-w-0 flex-1 basis-32 items-center gap-1">
-        <span className="min-w-0 text-sm break-words">{feature.title}</span>
-        <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
+      <span className="flex min-w-0 flex-1 basis-36 items-center gap-2.5">
+        <Bullet mark={markOf(feature)} />
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="min-w-0 text-sm break-words">{feature.title}</span>
+          <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
+        </span>
       </span>
       {open ? (
         <Button
