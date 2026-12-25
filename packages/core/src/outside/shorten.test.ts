@@ -1,7 +1,7 @@
 import { maskText, maskedText } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
 import { matchingPassages } from "../ask/passages"
-import { bytes, detailsOf, shorten } from "./shorten"
+import { bytes, detailsOf, shorten as shortened } from "./shorten"
 import type { Hiding } from "./shorten"
 
 const FILLER = "Blue heron walks beside quiet water. ".repeat(200)
@@ -12,6 +12,8 @@ const hiding = (...hide: Hiding["hide"]): Hiding => ({
   flags: [],
   names: ["Dana Whitlock"],
 })
+const shorten = (...args: Parameters<typeof shortened>): string =>
+  shortened(...args).text
 /** Room for as many characters, and as many bytes. */
 const room = (most: number) => ({ characters: most, bytes: most })
 /** What the reader gets of a text once the gate has hidden in it what it finds there. */
@@ -139,6 +141,16 @@ describe("shorten", () => {
     ).toBe(text.trim())
   })
 
+  it("says that nothing is left out where a repeated number is only hidden", () => {
+    const by = hiding("numbers")
+    const text = "my account 47-1822 is due. Quote 47-1822 when you pay."
+    const known = detailsOf([{ text }], by)
+    const made = shortened(text, room(1_000), { ...by, known }, under)
+    expect(made.text).not.toContain("1822")
+    expect(made.all).toBe(true)
+    expect(shortened(text, room(30), { ...by, known }, under).all).toBe(false)
+  })
+
   it("counts only characters where no bytes are given", () => {
     const text = "\u6e0b\u8c37\u306e\u8239 ".repeat(40).trim()
     expect(shorten(text, { characters: 200 }, hiding(), under)).toBe(text)
@@ -149,6 +161,10 @@ describe("shorten", () => {
     ["my account 47-1822", "47 1822"],
     ["my account number: 45 1000", "45 1000"],
     ["booking reference: K7XQ2P", "k7xq2p"],
+    ["my policy number 47-1822", "47-1822"],
+    ["reference: 47-1822", "47-1822"],
+    ["account 47-1822 10 days", "47-1822"],
+    ["account 45 1000 10 days", "45 1000"],
   ])("hides what only the left out %j tells: %j", (said, bare) => {
     const by = hiding("numbers")
     const text = `The survey quote ${bare} applies. ${FILLER} ${said} ok.`

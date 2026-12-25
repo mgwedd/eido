@@ -645,7 +645,7 @@ describe("what the gate is handed", () => {
     expect(short).toMatchObject({
       about: "Boundary survey",
       summary:
-        "Time: 2030-01-08T04:00:00-05:00 to 2030-01-08T05:00:00-05:00\nPlace: 3 Fern Road",
+        "Time: 2030-01-08T04:00:00 to 2030-01-08T05:00:00\nPlace: 3 Fern Road",
     })
     expect(short).not.toHaveProperty("text")
     // Its place goes with its time, also from among its own words.
@@ -678,8 +678,8 @@ describe("what the gate is handed", () => {
         {
           uid: "e1",
           title: "Survey week",
-          start: "2030-01-08",
-          end: "2030-01-10",
+          start: "2030-01-08T00:00:00Z",
+          end: "2030-01-10T00:00:00Z",
           allDay: true,
         },
       ],
@@ -694,10 +694,10 @@ describe("what the gate is handed", () => {
     expect(sent[0]?.today).toBe("2030-01-09")
     const items = sent[0]?.items ?? []
     expect(items.find(({ area }) => area === "email")?.when).toBe(
-      "2030-01-04T20:00:00-05:00"
+      "2030-01-04T20:00:00"
     )
     expect(items.find(({ area }) => area === "calendar")?.text).toMatch(
-      /^Time: 2030-01-08 to 2030-01-10, all day\n/
+      /^Time: 2030-01-08T00:00:00Z to 2030-01-10T00:00:00Z, all day\n/
     )
   })
 
@@ -917,6 +917,22 @@ describe("what the gate is handed", () => {
     expect(JSON.stringify(a)).not.toContain("1822")
     // By itself it says nothing of an account.
     expect(b?.text).toContain("47-1822")
+  })
+
+  it("hides in who it is from what its text calls an account's", async () => {
+    letters({
+      id: "a",
+      from: "Example Power 47-1822",
+      body: "The survey: my account 47-1822 pays.",
+    })
+    for (const see of [15, 50, 100]) {
+      const { sent } = await turn({
+        layers: [layer([line("area:email", see, ["numbers"], "openai")])],
+      })
+      const [item] = sent[0]?.items ?? []
+      expect(item?.who).toMatch(/power \[hidden\]/iu)
+      expect(JSON.stringify([item?.about, item?.text])).not.toContain("1822")
+    }
   })
 
   it("never ends a text or a title inside a detail that is hidden", async () => {

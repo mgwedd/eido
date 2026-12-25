@@ -268,6 +268,9 @@ export function wordsWithoutPlace({
   return kept === text ? undefined : kept
 }
 
+/** How the line of an all-day event ends. */
+export const ALL_DAY = ", all day"
+
 /** When a to-do is due or an event takes place, as a line that its own words do not hold. */
 function factLine(facts: Row | undefined): string {
   const due = string(facts?.["due_date"])
@@ -275,7 +278,7 @@ function factLine(facts: Row | undefined): string {
   const start = string(facts?.["start_at"])
   const end = string(facts?.["end_at"])
   if (start === undefined || end === undefined) return ""
-  return `Time: ${start} to ${end}${facts?.["all_day"] === 1 ? ", all day" : ""}\n`
+  return `Time: ${start} to ${end}${facts?.["all_day"] === 1 ? ALL_DAY : ""}\n`
 }
 
 /** As many of these people as fit, each of them whole. */

@@ -26,6 +26,20 @@ type Found = ReturnType<typeof findPrivate>
 
 /** A shorter one can stand in another number or word by chance. */
 const LEAST_SIGNS = 5
+/** Each longer one costs a search of the whole text, so only so many of those are looked for. */
+const LONG_SIGNS = 24
+const MOST_LONG = 200
+
+/**
+ * What a hidden number can be repeated as. The finder can take the words before it, or a year or a
+ * count after it, for a part of it: "policy number 47-1822", "account 47-1822 10 days left".
+ */
+function numbersIn(value: string): string[] {
+  const at = value.search(/\S*\d/u)
+  if (at === -1) return []
+  const groups = value.slice(at).trim().split(/\s+/u)
+  return groups.map((_, index) => groups.slice(0, index + 1).join(" "))
+}
 
 /**
  * The details of an item that are looked for wherever it repeats them: "my account 47-1822" says
@@ -40,15 +54,22 @@ export function detailsOf(
   const found = parts.flatMap(({ text, under = "" }) =>
     findPrivate(text, { ...hiding, under }).stretches.flatMap(
       ({ kind, label, value }) =>
-        label === undefined ||
-        label === "name" ||
-        kind === "secret" ||
-        kind === "sensitive"
+        kind === "secret" || kind === "sensitive" || label === "name"
           ? []
-          : [signsOf(value)]
+          : kind === "numbers"
+            ? numbersIn(value).map(signsOf)
+            : label === undefined
+              ? []
+              : [signsOf(value)]
     )
   )
-  return [...new Set(found.filter((signs) => signs.length >= LEAST_SIGNS))]
+  const known = [...new Set(found)].filter(
+    ({ length }) => length >= LEAST_SIGNS
+  )
+  return [
+    ...known.filter(({ length }) => length <= LONG_SIGNS),
+    ...known.filter(({ length }) => length > LONG_SIGNS).slice(0, MOST_LONG),
+  ]
 }
 
 /** What is found in a text, and what repeats a known detail there without saying what it is. */
@@ -183,7 +204,8 @@ function missed(
 /**
  * The start of a text, or of the passages that `pick` chooses of it, as far as there is room: all of
  * it where it fits. A detail stays only where the gate will find all of it. `above` is what the text
- * stands under on the Mac, and `sent` what it will stand under for the gate.
+ * stands under on the Mac, and `sent` what it will stand under for the gate. `all` says that nothing
+ * was left out for want of room.
  */
 export function shorten(
   whole: string,
@@ -191,15 +213,19 @@ export function shorten(
   hiding: Hiding,
   { above, sent }: { above: string; sent: string },
   pick: (text: string) => readonly Passage[] | null = () => null
-): string {
-  const all = fits(whole, room)
-  const same = all && above === sent
-  if (same && (hiding.known ?? []).length === 0) return whole
+): { text: string; all: boolean } {
+  const fitting = fits(whole, room)
+  const same = fitting && above === sent
+  if (same && (hiding.known ?? []).length === 0)
+    return { text: whole, all: true }
   const found = findIn(whole, hiding, above)
-  if (same && !found.repeated) return whole
-  const passages = (all ? null : pick(found.text)) ?? [
-    { start: 0, end: found.text.length },
-  ]
+  if (same && !found.repeated) return { text: whole, all: true }
+  const picked = fitting ? null : pick(found.text)
+  const passages = picked ?? [{ start: 0, end: found.text.length }]
+  const result = (made: string, text: string) => ({
+    text,
+    all: picked === null && text === made.trim(),
+  })
   // A secret, a sensitive passage and a guess at where something starts and ends are never kept.
   const gone = new Set(
     found.stretches.flatMap(({ kind, label }, index) =>
@@ -212,12 +238,10 @@ export function shorten(
     const made = written(found, passages, (index) => !gone.has(index))
     const kept = start(made, room)
     const lost = missed(kept, made.details, { ...hiding, under: sent })
-    if (lost.length === 0) return kept
+    if (lost.length === 0) return result(made.text, kept)
     if (last) break
     for (const index of lost) gone.add(index)
   }
-  return start(
-    written(found, passages, () => false),
-    room
-  )
+  const made = written(found, passages, () => false)
+  return result(made.text, start(made, room))
 }

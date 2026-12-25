@@ -15,7 +15,7 @@ import { factsOf } from "../access/facts"
 import { localDateTime } from "../brief/local-time"
 import { TOPIC_LINE, summaryLength } from "../access/summary"
 import { HIDDEN, MAX_ABOUT, breathe } from "../access/text"
-import { wordsWithoutPlace } from "../access/units"
+import { ALL_DAY, wordsWithoutPlace } from "../access/units"
 import type { AccessUnit } from "../access/units"
 import { matchingPassages } from "../ask/passages"
 import type { OutsideSource } from "../ask/types"
@@ -29,6 +29,8 @@ import type { Hiding } from "./shorten"
 /** The schema's limits on one request. */
 const MOST_ITEMS = 20
 const MAX_TEXT = 16_000
+const MAX_SUMMARY = 4_000
+const MAX_WHO = 300
 /** What an item's own lines take besides who, what about and its text. */
 const ITEM_BYTES = 250
 /** Less of a long text than this says nothing. */
@@ -108,19 +110,25 @@ const titleOf = (
     ? about
     : withoutPlace(about, place)
 
+/** "2030-01-08T04:00:00", without its offset. */
+const CLOCK_LENGTH = 19
 /** A moment as eido stores one, in UTC. A date alone, or one with an offset, is as it was written. */
 const MOMENT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z/gu
 
 /**
- * The item with its own dates and times on the owner's clock, each with its offset, so that a reader
- * who does not know where the owner is says the hour they would. What its words say stays.
+ * The item with its own dates and times on the owner's clock, so that a reader says the hour the
+ * owner would. They have no offset, since that says where the owner is. What the item's words say
+ * stays, and so do the bounds of an all-day event: their dates are what counts.
  */
 function onOwnersClock(unit: AccessUnit, timezone: string): AccessUnit {
   const { when, facts, text } = unit
+  if (facts?.endsWith(ALL_DAY) === true) return unit
   const shown = (value: string): string =>
     value.replace(MOMENT, (moment) => {
       const at = new Date(moment)
-      return Number.isNaN(at.getTime()) ? moment : localDateTime(at, timezone)
+      return Number.isNaN(at.getTime())
+        ? moment
+        : localDateTime(at, timezone).slice(0, CLOCK_LENGTH)
     })
   const clean = {
     ...unit,
@@ -181,6 +189,8 @@ const whenAndWhere = (
 /** What of an item goes under its heads, before the room is shared. */
 type Part = {
   one: OpenedUnit
+  /** Without what another part of the item says is hidden. */
+  who: string
   about: string | undefined
   /** All of its title fits. */
   titled: boolean
@@ -189,6 +199,8 @@ type Part = {
   body: { kind: "text" | "summary"; text: string } | undefined
   /** The line or summary that its rule shows was made. */
   ready: boolean
+  /** How long the item is as the Mac has it, which its summary was made by. */
+  length: number
 }
 
 /**
@@ -217,36 +229,38 @@ export async function makeItems(
       ? found.unit
       : onOwnersClock(found.unit, timezone)
     const one = { ...found, unit }
-    const { who = "" } = unit
+    const { who: whole = "" } = unit
     const by: Hiding = {
       ...words,
       hide: level.hide,
-      names: [...unit.names, ...(who === "" ? [] : [who])],
+      names: [...unit.names, ...(whole === "" ? [] : [whole])],
     }
     const known = detailsOf(
       [
-        { text: who },
-        { text: unit.about ?? "", under: who },
-        { text: unit.text, under: `${who}\n${unit.about ?? ""}` },
+        { text: whole },
+        { text: unit.about ?? "", under: whole },
+        { text: unit.text, under: `${whole}\n${unit.about ?? ""}` },
       ],
       by
     )
     const hiding: Hiding = { ...by, known }
     await breathe()
+    const { text: who } = shorten(whole, { characters: MAX_WHO }, hiding, {
+      above: "",
+      sent: "",
+    })
+    const over = { above: whole, sent: who }
     const title = titleOf(unit, level)
-    let about =
-      title === undefined
-        ? undefined
-        : shorten(title, { characters: MAX_ABOUT }, hiding, {
-            above: who,
-            sent: who,
-          })
+    const titleRoom = { characters: MAX_ABOUT }
+    const headed =
+      title === undefined ? undefined : shorten(title, titleRoom, hiding, over)
+    let about = headed?.text
     const under = {
-      above: `${who}\n${title ?? ""}`,
+      above: `${whole}\n${title ?? ""}`,
       sent: `${who}\n${about ?? ""}`,
     }
-    const titled = about === title
-    const heads = ITEM_BYTES + bytes(`${unit.who ?? ""}${about ?? ""}`)
+    const titled = headed?.all !== false
+    const heads = ITEM_BYTES + bytes(`${who}${about ?? ""}`)
     if (heads + LEAST_TEXT > left - parts.length * LEAST_TEXT) break
     const zone = seeZone(level.see)
     let body: Part["body"]
@@ -263,7 +277,7 @@ export async function makeItems(
               { characters: length },
               hiding,
               under
-            )
+            ).text
           : length === 0
             ? undefined
             : await summarize(found.unit, length, level.hide)
@@ -275,17 +289,24 @@ export async function makeItems(
       about =
         line === undefined
           ? undefined
-          : shorten(line, { characters: MAX_ABOUT }, hiding, {
-              above: who,
-              sent: who,
-            })
+          : shorten(line, titleRoom, hiding, over).text
     }
     left -= heads
-    parts.push({ one, about, titled, body, ready, hiding, under })
+    parts.push({
+      one,
+      who,
+      about,
+      titled,
+      body,
+      ready,
+      hiding,
+      under,
+      length: found.unit.length,
+    })
   }
 
   // The short ones first: what they do not need goes to the long ones.
-  const texts = new Map<Part, string>()
+  const texts = new Map<Part, ReturnType<typeof shorten>>()
   const byNeed = parts
     .flatMap((part) =>
       part.body === undefined ? [] : [{ part, body: part.body }]
@@ -294,9 +315,12 @@ export async function makeItems(
   for (const [index, { part, body }] of byNeed.entries()) {
     await breathe()
     const share = Math.floor(left / (byNeed.length - index))
-    const text = shorten(
+    const made = shorten(
       body.text,
-      { characters: MAX_TEXT, bytes: share },
+      {
+        characters: body.kind === "text" ? MAX_TEXT : MAX_SUMMARY,
+        bytes: share,
+      },
       part.hiding,
       part.under,
       // Of a long text, the parts that hold a word of the question.
@@ -304,15 +328,14 @@ export async function makeItems(
         ? (whole) => matchingPassages(whole, terms)
         : undefined
     )
-    left -= bytes(text)
-    texts.set(part, text)
+    left -= bytes(made.text)
+    texts.set(part, made)
   }
 
   return parts.map((part): MadeItem => {
-    const { one, about, titled, body, ready } = part
+    const { one, who, about, titled, body, ready, length } = part
     const { unit, sources, matches, sensitive, level } = one
-    const text = texts.get(part) ?? ""
-    const all = body === undefined || text === body.text
+    const { text, all } = texts.get(part) ?? { text: "", all: true }
     const every = body?.kind === "text"
     return {
       sources: sources.length,
@@ -335,7 +358,7 @@ export async function makeItems(
         sensitive,
         names: [...unit.names],
         ...(unit.keptIn === undefined ? {} : { keptIn: [...unit.keptIn] }),
-        ...(unit.who === undefined ? {} : { who: unit.who }),
+        ...(who === "" ? {} : { who }),
         ...(unit.when === undefined || !DATE.test(unit.when)
           ? {}
           : { when: unit.when }),
@@ -344,7 +367,7 @@ export async function makeItems(
           : { place: unit.place.slice(0, MOST_PLACE) }),
         ...(about === undefined || about === "" ? {} : { about }),
         ...(text === "" ? {} : every ? { text } : { summary: text }),
-        length: unit.length,
+        length,
       },
     }
   })
