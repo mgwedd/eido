@@ -142,7 +142,7 @@ Closing without a signature is safe for three reasons:
 
 What waits for the owner's yes and is closed by it is let go at once. The page says beforehand how many steps that is (`POST /access/close/drops`), and keeps the rules from before the closing as a start for new ones, which the owner signs.
 
-The same holds for the other signed settings where "less" is plain: allowed folders, Messages conversations, model routes, the limits of the settings toolkit, Proton Drive folders and Proton Pass. `POST /control/narrow` takes a smaller value for one of them, and each says in code what smaller means. Removing a model key, removing a connector, stopping eido and turning off start at login take a tap as well.
+The same holds for the other signed settings where "less" is plain: allowed folders, Messages conversations, model routes, the limits of the settings toolkit, Proton Drive folders and Proton Pass. `POST /control/narrow` takes a smaller value for one of them, and each says in code what smaller means. A page that shows only what changes also sends the hash of the value it was drawn from, and the gate refuses the change when another one is in force (`docs/gate-signed-control-changes.md`). Removing a model key, removing a connector, stopping eido and turning off start at login take a tap as well.
 
 Revoking a **passkey** still takes a passkey. It gives no party access, and it is what keeps a stolen session from locking the owner out.
 
