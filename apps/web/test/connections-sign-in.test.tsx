@@ -397,7 +397,7 @@ describe("Google sign-in", () => {
     await click(panel(), "Connect")
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Could not start Drive: Google sign-in is not configured on the gate."
+      "Could not start Google Drive: Google sign-in is not configured on the gate."
     )
   })
 
@@ -412,7 +412,7 @@ describe("Google sign-in", () => {
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Could not connect Drive: your passkey was not accepted."
+      "Could not connect Google Drive: your passkey was not accepted."
     )
     expect(navigate).not.toHaveBeenCalled()
   })

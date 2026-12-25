@@ -82,7 +82,7 @@ describe("what a change does, one line for each rule", () => {
       ],
     }
     expect(said(bare(1), next)).toEqual([
-      "- Documents for Eido: may change nothing",
+      "- Documents for eido: may change nothing",
       "+ Email for Claude: sends without asking to businesses you’ve emailed before, and asks for the rest",
       "+ Rowan Hale in email for Claude: sends to them without asking, and asks for the rest",
       "+ Calendar for Claude: may ask to make changes",
@@ -98,7 +98,7 @@ describe("what a change does, one line for each rule", () => {
     expect(said(bare(0), next)).toEqual([
       "+ Garden in email and documents for Claude: nothing → every word",
     ])
-    // Someone is named only where Eido can know them.
+    // Someone is named only where eido can know them.
     const someone = {
       ...bare(0),
       lines: [line("group:rowan-hale", { see: 100, hide: [] })],
@@ -137,7 +137,7 @@ describe("what a change does, one line for each rule", () => {
     expect(
       said(own, saveGroup(own, { ...ROWAN, match: ["example.org"] }))
     ).toEqual([
-      "+ Rowan Hale in email and texts for Eido: asks before every change, for more than before",
+      "+ Rowan Hale in email and texts for eido: asks before every change, for more than before",
     ])
   })
 
@@ -189,7 +189,7 @@ test("invariant: whatever opens is in a line, for every setting of the dial", ()
     }
 })
 
-test("who gets more off the Mac is named, and Eido itself is not", () => {
+test("who gets more off the Mac is named, and eido itself is not", () => {
   const more = rows(bare(0), bare(3))
   expect(outsideNames(bare(3), more)).toBe("Claude")
   expect(outsideNames(bare(0), rows(bare(3), bare(0)))).toBeUndefined()
@@ -206,7 +206,7 @@ test("a rule's name leaves out Claude where only Claude is off the Mac", () => {
   expect(ruleName(rules, pair)).toBe("Email for Claude")
   expect(ruleName(rules, pair, undefined, false)).toBe("Email")
   expect(ruleName(rules, { ...pair, party: "eido" }, undefined, false)).toBe(
-    "Email for Eido"
+    "Email for eido"
   )
 })
 
@@ -263,7 +263,7 @@ describe("the offers of the newest defaults", () => {
     expect(hiddenInAll([])).toEqual([])
   })
 
-  test("Eido's own is told apart, and answers come only with a summary", () => {
+  test("eido's own is told apart, and answers come only with a summary", () => {
     const offer = (party: string, see: number) =>
       offerRow({
         id: "x",
@@ -273,7 +273,7 @@ describe("the offers of the newest defaults", () => {
         after: LEVEL(see),
       })
     expect(offer("eido", 0)).toEqual({
-      name: "Email for Eido",
+      name: "Email for eido",
       text: "",
       closed: false,
     })
