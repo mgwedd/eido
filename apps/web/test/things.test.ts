@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest"
+import { chatAddress } from "../lib/old-addresses"
 import {
   canOpen,
   findThings,
@@ -6,6 +7,7 @@ import {
   thingAskedFor,
   thingHref,
   thingKey,
+  thingOf,
   THINGS,
 } from "../lib/things"
 
@@ -30,10 +32,25 @@ describe("a thing's address", () => {
     })
   })
 
+  test.each([".", ".."])(
+    "%j is no value: put in the path of a request it would name another one",
+    (value) =>
+      expect(
+        openedThing(`?open=done&intent=${encodeURIComponent(value)}`)?.params
+      ).toEqual({})
+  )
+
   test.each(["", "?open=", "?open=toString", "?thread=x"])(
     "%j opens nothing",
     (search) => expect(openedThing(search)).toBeNull()
   )
+})
+
+test("the password manager goes by one name, also from its old address", () => {
+  expect(thingOf("pass").title).toBe("Password manager")
+  expect(
+    chatAddress(new URL("https://eido.example.invalid/settings/pass"))
+  ).toBe("/?open=pass")
 })
 
 test("each document is its own card; every other kind has one", () => {
@@ -63,6 +80,26 @@ describe("thingAskedFor", () => {
     "document",
     "",
   ])("%j is a question", (message) => expect(thingAskedFor(message)).toBeNull())
+
+  test("what the owner calls their own opens for every thing, only not for eido itself", () => {
+    const without = THINGS.flatMap((thing) =>
+      "group" in thing &&
+      !thing.phrases.some((phrase) => phrase.startsWith("my "))
+        ? [thing.kind]
+        : []
+    )
+    expect(without).toEqual(["health", "dev"])
+  })
+
+  test.each([
+    ["my connections", "connections"],
+    ["My replies?", "replies"],
+    ["my money", "money"],
+    ["my password manager", "pass"],
+    ["Password manager", "pass"],
+  ])("%s opens %s", (message, kind) =>
+    expect(thingAskedFor(message)).toBe(kind)
+  )
 
   test("no phrase names two things", () => {
     for (const thing of THINGS)

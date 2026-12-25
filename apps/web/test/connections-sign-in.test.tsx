@@ -273,7 +273,9 @@ describe("remove", () => {
         }),
     })
     await render("gmail")
-    expect(container.textContent).toMatch(/Elevated · [34]:\d\d/)
+    expect(container.textContent).toMatch(
+      /Unlocked with your passkey, [34]:\d\d left/
+    )
   })
 
   it("says why when the gate refuses", async () => {
@@ -439,7 +441,7 @@ describe("Gmail read-only client", () => {
     "POST /admin/connectors/google/start": () =>
       json(200, { authorizationUrl: GOOGLE_URL, flow: FLOW }),
   })
-  const READ = "Read-only client"
+  const READ = "Read-only sign-in"
 
   it("offers its own Reconnect beside the one that writes", async () => {
     stubGate([gmail], settings([gmail], true))

@@ -6,6 +6,7 @@ import { Inbox, Receipt } from "lucide-react"
 
 import { buttonVariants } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { AccessReviewLine } from "@/components/access-review-line"
 import { AlertsStoppedLine } from "@/components/alerts-stopped-line"
 import {
   ConnectorsSection,
@@ -120,7 +121,7 @@ export function DayChips({
   day: Date
 }) {
   const notPaid = useNotPaid()
-  const waiting = needs.status === "ready" ? needs.intents.length : 0
+  const waiting = needs.status === "ready" ? needs.waiting : 0
   const notRun = needs.status === "ready" ? (needs.notRun ?? []) : []
   const bill =
     due.status === "ready" ? nextBill(due.entries, notPaid) : undefined
@@ -170,7 +171,7 @@ export function DayChips({
   )
 }
 
-/** Every approval that waits, oldest first, after the changes that did not go through. */
+/** What waits for approval, oldest first, after the changes that did not go through. */
 export function NeedsYouSection({
   state,
   now,
@@ -185,10 +186,11 @@ export function NeedsYouSection({
 }) {
   const intents = state.status === "ready" ? state.intents : []
   const shown = selectNeedsYou(intents)
-  const hidden = intents.length - shown.length
+  const waiting = state.status === "ready" ? state.waiting : 0
+  const hidden = waiting - shown.length
   const notRun = state.status === "ready" ? state.notRun : []
   // All the changes that did not go through are one stop, so they count once.
-  const total = intents.length + (notRun !== null && notRun.length > 0 ? 1 : 0)
+  const total = waiting + (notRun !== null && notRun.length > 0 ? 1 : 0)
   return (
     <DaySection title="Needs you">
       {state.status === "loading" ? (
@@ -304,6 +306,7 @@ export function TodayView({
     return (
       <div className="@container flex flex-col gap-4">
         <AlertsStoppedLine />
+        <AccessReviewLine />
         <PasswordNoticeOnDay />
         {events.state.status === "error" ? null : (
           <TodayEvents
@@ -340,6 +343,7 @@ export function TodayView({
   return (
     <div className="@container flex flex-col gap-6">
       <AlertsStoppedLine />
+      <AccessReviewLine />
       <PasswordNoticeOnDay />
       <div className="grid grid-cols-1 items-start gap-8 @3xl:grid-cols-2 @3xl:gap-12">
         <div className="flex min-w-0 flex-col gap-8">

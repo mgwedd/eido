@@ -76,9 +76,9 @@ const trial = env["EIDO_TRIAL"] === "1"
 const how = ${JSON.stringify(gate)}
 const db = open(join(env["EIDO_GATE_DATA_DIR"] ?? "", "eido-control.db"), ${String(schema)}, how,
   \`CREATE TABLE notes (text TEXT);
-   CREATE TABLE audit_log (seq INTEGER PRIMARY KEY, action TEXT, detail_hash TEXT, prev_hash TEXT);
+   CREATE TABLE audit_log (seq INTEGER PRIMARY KEY, actor TEXT, action TEXT, detail_hash TEXT, prev_hash TEXT);
    CREATE TABLE credentials (credential_id TEXT PRIMARY KEY, public_key TEXT, kind TEXT, revoked_at TEXT);
-   INSERT INTO audit_log VALUES (1, 'first', 'x', 'y');
+   INSERT INTO audit_log VALUES (1, 'owner', 'first', 'x', 'y');
    INSERT INTO notes (text) VALUES ('kept');\`)
 ${third === undefined ? "" : `open(join(env["EIDO_GATE_DATA_DIR"] ?? "", "eido-third.db"), ${String(third)}, "good", "CREATE TABLE notes (text TEXT)").close()`}
 const routes: Record<string, unknown> = trial
@@ -91,7 +91,7 @@ const serve = (table: Record<string, unknown>) =>
     res.end(JSON.stringify(body ?? {}))
   })
 if (!trial)
-  db.exec("INSERT INTO audit_log (action, detail_hash, prev_hash) VALUES ('policy.loaded', 'x', 'y')")
+  db.exec("INSERT INTO audit_log (actor, action, detail_hash, prev_hash) VALUES ('system', 'policy.loaded', 'x', 'y')")
 if (how === "crashes" && !trial) process.exit(1)
 if (how === "hangs") setInterval(() => undefined, 1000)
 else {

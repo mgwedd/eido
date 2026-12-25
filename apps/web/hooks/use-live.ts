@@ -40,7 +40,7 @@ export function failureOf(
     : "error"
 }
 
-export function afterOutcome<T>(
+function afterOutcome<T>(
   before: Live<T>,
   outcome: GateOutcome<T>,
   now: number

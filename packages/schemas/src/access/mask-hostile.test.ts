@@ -76,12 +76,37 @@ describe("two hundred thousand characters of near-matches", () => {
     "a [at] b.",
     "a @ b . ",
     `${"a".repeat(64)}${GAP}`,
-    "18 Pier ",
+    "18 Fern ",
     `account${GAP}`,
     "$1 12345 ",
     "1 March ",
     `\nAb${GAP}x`,
-    `Tax Pier${"x".repeat(1_000)} `,
+    `Tax Fern${"x".repeat(1_000)} `,
+    "offer 1 ",
+    "offer ",
+    "pays is is ",
+    "rent is 1k ",
+    "12k offer ",
+    "450,000 ",
+    "1,",
+    "240 a ",
+    "kr ",
+    "*",
+    "*1",
+    "..1",
+    "x",
+    "x447",
+    "thanks ",
+    "thanks,\n",
+    "best,\n",
+    `thanks${" ".repeat(60)}`,
+    `regards,\n${"a".repeat(40)} `,
+    "@a",
+    "@ab.",
+    "Ab_",
+    "Ab-",
+    "Dana_",
+    "dana-",
   ])("are read quickly: %j", { timeout: 60_000 }, (piece) => {
     const text = long(piece)
     quickly(() => findPrivate(text, options))
@@ -99,6 +124,34 @@ describe("two hundred thousand characters of near-matches", () => {
     const text = Array.from({ length: LONG / 10 }, (_piece, i) => piece(i))
       .join("")
       .slice(0, LONG)
+    quickly(() => findPrivate(text, options))
+  })
+
+  it.each(
+    ["\t", " ", "\n", "."].flatMap((sign) =>
+      [
+        "password",
+        "password for",
+        "password is",
+        "code is",
+        "-----BEGIN AAA-----",
+      ].flatMap((said) => [
+        [said, sign, ""],
+        [said, sign, "x"],
+      ])
+    )
+  )(
+    "is read quickly: %j, then one run of %j, then %j",
+    (said, sign, end) => {
+      const text = `${said}${sign.repeat(LONG)}${end}`
+      quickly(() => findPrivate(text, options))
+      quickly(() => holdsPassword(text))
+    },
+    60_000
+  )
+
+  it("are read quickly: one key with a long tail", () => {
+    const text = `sk-${"-".repeat(LONG)}at`
     quickly(() => findPrivate(text, options))
   })
 

@@ -19,18 +19,18 @@ afterEach(cleanup)
 
 type Group = { title: string; items: string[] }
 const groups: Group[] = [
-  { title: "Boats", items: ["Sloop", "Ketch"] },
+  { title: "Trees", items: ["Maple", "Birch"] },
   { title: "Birds", items: ["Heron"] },
 ]
 
 const picker = (onPick: (value: string | null) => void) => (
   <Combobox<string>
     items={groups}
-    defaultValue="Ketch"
+    defaultValue="Birch"
     defaultOpen
     onValueChange={onPick}
   >
-    <ComboboxTrigger>Ketch</ComboboxTrigger>
+    <ComboboxTrigger>Birch</ComboboxTrigger>
     <ComboboxContent aria-label="Pick one">
       <ComboboxInput aria-label="Find one" />
       <ComboboxEmpty>No match</ComboboxEmpty>
@@ -69,15 +69,15 @@ function find(text: string) {
 
 test("lists the items under their headings, with the chosen one marked", () => {
   mount(picker(() => undefined))
-  expect(options()).toEqual(["Sloop", "Ketch", "Heron"])
+  expect(options()).toEqual(["Maple", "Birch", "Heron"])
   expect(
     [...document.querySelectorAll("[data-slot=combobox-label]")].map(
       (one) => one.textContent
     )
-  ).toEqual(["Boats", "Birds"])
+  ).toEqual(["Trees", "Birds"])
   expect(
     document.querySelector("[role=option][aria-selected=true]")?.textContent
-  ).toBe("Ketch")
+  ).toBe("Birch")
 })
 
 test("the search narrows the list, drops empty groups and says when nothing is left", () => {

@@ -41,9 +41,11 @@ export function safeNext(next: string | undefined): string {
     return "/"
   }
   if (url.origin !== SAFE_NEXT_ORIGIN) return "/"
-  if (/^\/unlock(?:[/?#]|$)/.test(url.pathname + url.search + url.hash))
-    return "/"
-  return url.pathname + url.search + url.hash
+  const path = url.pathname + url.search + url.hash
+  // Dot segments go away while it is read, so `/.//host` is now `//host`: another site when the
+  // result is followed.
+  if (path.startsWith("//")) return "/"
+  return /^\/unlock(?:[/?#]|$)/.test(path) ? "/" : path
 }
 
 /**

@@ -26,7 +26,6 @@ import { TAP_EFFECT } from "@/lib/approval/sign"
 import { QueueEditField } from "@/components/queue-edit-fields"
 import { type ChoiceLoad, loadChoices } from "@/lib/queue/edit-choices"
 import { describeKind } from "@/lib/today"
-import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 
 /** Consecutive fields of one group (When: Starts, Ends) share a fieldset. */
 function grouped(fields: readonly EditField[]) {
@@ -57,7 +56,7 @@ function useChoices(fields: readonly EditField[]) {
   return loads
 }
 
-/** The editor's form: fields, the replace-and-sign note, the gate's refusal and the buttons. */
+/** The editor's form: fields, what a tap does, the gate's refusal and the buttons. */
 export function QueueEditForm({
   intentId,
   payload,
@@ -75,7 +74,6 @@ export function QueueEditForm({
   onSubmit: (values: Record<string, string>) => void
   onCancel: () => void
 }) {
-  const copy = authenticatorCopy(useAuthenticatorLabel())
   const fields = React.useMemo(() => editableFields(payload), [payload])
   const choices = useChoices(fields)
   const [values, setValues] = React.useState<Record<string, string>>(() =>
@@ -119,14 +117,9 @@ export function QueueEditForm({
             )
           )}
         </FieldGroup>
-        <Alert role="note">
-          <AlertDescription>
-            Saving creates a new request that replaces the original.{" "}
-            {strength === "tap"
-              ? TAP_EFFECT
-              : `You sign it once with ${copy.signWith}.`}
-          </AlertDescription>
-        </Alert>
+        {strength === "tap" ? (
+          <p className="text-sm text-muted-foreground">{TAP_EFFECT}</p>
+        ) : null}
         {refusal ? (
           <Alert variant="destructive">
             <AlertTitle>{refusal.message}</AlertTitle>

@@ -3,9 +3,13 @@
 import * as React from "react"
 
 import {
+  ACCESS_AREAS,
   ACCESS_HIDES,
+  areasInWords,
   AREA_WORDS,
+  groupAreas,
   HIDE_WORDS,
+  possibleAreas,
   SENDER_KINDS,
   type AccessParty,
   type GateAccessGroup,
@@ -43,11 +47,11 @@ import {
 } from "@/lib/access/draft"
 import { MAX_GROUPS } from "@/lib/access/group-draft"
 import {
-  ACT_STOPS,
-  AREA_STOPS,
+  actStops,
+  isNamed,
   kindChoice,
   saidParts,
-  SEE_STOPS,
+  seeStops,
   sentenceOf,
   stopOf,
   type Filled,
@@ -66,10 +70,13 @@ const LABELS: Readonly<Record<RuleBlank, string>> = {
 
 const ITEM = "min-h-11"
 
-/** A blank in the running text: a solid line under what is filled in, a dashed one under "any". */
+/**
+ * A blank in the running text: a solid line under what is filled in, a dashed one under "any".
+ * Under a finger the lines stand further apart, so each blank is 44 px high and none overlap.
+ */
 const blankClass = (empty: boolean) =>
   cn(
-    "inline rounded-md px-0.5 py-1.5 text-left font-medium underline decoration-2 underline-offset-4 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted",
+    "inline rounded-md px-0.5 py-1.5 text-left font-medium underline decoration-2 underline-offset-4 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted pointer-coarse:py-3",
     empty
       ? "text-muted-foreground decoration-muted-foreground/60 decoration-dashed"
       : "decoration-primary/40"
@@ -128,12 +135,13 @@ function ChoiceBlank({
 }
 
 const ANY = "any"
+const EVERY = "every"
 const ADD = "add"
 
 type Named = { id: string; label: string; note?: string; disabled?: boolean }
 type NamedGroup = { id: string; title?: string; items: Named[] }
 
-/** One of many, with a search. */
+/** One of many, with a search. A name that is not there yet can be added as it was typed. */
 function NamedBlank({
   value,
   groups,
@@ -144,18 +152,37 @@ function NamedBlank({
   value: string
   groups: readonly NamedGroup[]
   onPick: (id: string | undefined) => void
-  onAdd: () => void
+  onAdd: (name: string) => void
 }) {
+  const [query, setQuery] = React.useState("")
+  const typed = query.trim()
   const all = groups.flatMap((group) => group.items)
+  const known = all.some(
+    (item) => item.label.toLowerCase() === typed.toLowerCase()
+  )
+  // Its label holds what was typed, so the search never leaves it out.
+  const shown =
+    typed === "" || known
+      ? groups
+      : groups.map((group) =>
+          group.id === ADD
+            ? { ...group, items: [{ id: ADD, label: `Add “${typed}”` }] }
+            : group
+        )
   return (
     <Combobox<Named>
-      items={groups}
+      items={shown}
+      inputValue={query}
+      onInputValueChange={setQuery}
+      onOpenChange={(open) => {
+        if (open) setQuery("")
+      }}
       value={all.find((item) => item.id === value) ?? null}
       isItemEqualToValue={(a, b) => a.id === b.id}
       autoHighlight
       onValueChange={(item) => {
         if (item === null || item.id === value) return
-        if (item.id === ADD) onAdd()
+        if (item.id === ADD) onAdd(typed)
         else onPick(item.id === ANY ? undefined : item.id)
       }}
     >
@@ -200,22 +227,21 @@ function NamedBlank({
   )
 }
 
-/** Why a group cannot fill the blank as the others stand, or undefined when it can. */
-function unusable(parts: AccessParts): string | undefined {
-  if (areasFor(parts).length > 0) return undefined
-  return parts.area === undefined
-    ? "Never together"
-    : `Not in ${AREA_WORDS[parts.area]}`
-}
+/** Whether eido knows who an item is from in any of the areas the rule is about. */
+const canCount = (
+  group: Pick<GateAccessGroup, "kind" | "match">,
+  { area, topic }: AccessParts
+): boolean =>
+  possibleAreas(group).some(
+    (one) =>
+      (area === undefined || area === one) &&
+      (topic === undefined || groupAreas(topic).includes(one))
+  )
 
-const named = (group: GateAccessGroup, parts: AccessParts): Named => {
-  const why = unusable(parts)
-  return {
-    id: group.id,
-    label: group.name,
-    ...(why === undefined ? {} : { note: why, disabled: true }),
-  }
-}
+const named = (group: GateAccessGroup): Named => ({
+  id: group.id,
+  label: group.name,
+})
 
 const filledIn = (groups: readonly NamedGroup[]) =>
   groups.filter((group) => group.items.length > 0)
@@ -228,7 +254,12 @@ function topicChoices(rules: GateAccessRules, parts: AccessParts) {
       title: "Topics",
       items: rules.groups
         .filter((group) => group.kind === "topic")
-        .map((group) => named(group, { ...parts, topic: group })),
+        .map((group) =>
+          // Picking it has it looked for there, so none is a dead end.
+          parts.area !== undefined && !group.areas.includes(parts.area)
+            ? { ...named(group), note: `Adds ${AREA_WORDS[parts.area]}` }
+            : named(group)
+        ),
     },
     { id: ADD, items: [{ id: ADD, label: "Add a topic…" }] },
   ])
@@ -238,9 +269,11 @@ function topicChoices(rules: GateAccessRules, parts: AccessParts) {
 function senderChoices(rules: GateAccessRules, parts: AccessParts) {
   const of = (kind: GateAccessGroup["kind"]) =>
     rules.groups
-      .filter((group) => group.kind === kind)
-      .map((group) => named(group, { ...parts, who: group }))
-  const kinds = SENDER_KINDS.map((kind): Named => {
+      .filter((group) => group.kind === kind && canCount(group, parts))
+      .map(named)
+  const kinds = SENDER_KINDS.filter((kind) =>
+    canCount({ kind: "sender", match: [kind.id] }, parts)
+  ).map((kind): Named => {
     const group = rules.groups.find(
       (one) => one.kind === "sender" && one.match.includes(kind.id)
     )
@@ -254,17 +287,20 @@ function senderChoices(rules: GateAccessRules, parts: AccessParts) {
     const known =
       group === undefined
         ? { id: kindChoice(kind.id), label: kind.name }
-        : named(group, { ...parts, who: group })
-    return kind.opens || known.note !== undefined
-      ? known
-      : { ...known, note: "Only takes away" }
+        : named(group)
+    return kind.opens ? known : { ...known, note: "Only takes away" }
   })
   return filledIn([
     { id: ANY, items: [{ id: ANY, label: "anyone" }] },
     { id: "kinds", title: "Kinds of sender", items: kinds },
     { id: "companies", title: "Companies", items: of("company") },
     { id: "people", title: "People", items: of("person") },
-    { id: ADD, items: [{ id: ADD, label: "Add someone…" }] },
+    {
+      id: ADD,
+      items: canCount({ kind: "person", match: [] }, parts)
+        ? [{ id: ADD, label: "Add someone…" }]
+        : [],
+    },
   ])
 }
 
@@ -284,7 +320,7 @@ export function AccessSentence({
   parties: readonly AccessParty[]
   onFill: (filled: Filled) => void
   /** Adds a topic or a sender that is not in the list, for this blank. */
-  onAdd: (blank: "topic" | "who") => void
+  onAdd: (blank: "topic" | "who", name: string) => void
 }) {
   const place = placeOf(rules, at.thing, at.area)
   const level = levelAt(rules, place, at.party)
@@ -307,7 +343,7 @@ export function AccessSentence({
           <ChoiceBlank
             {...props}
             value={String(stopOf(level.see))}
-            choices={SEE_STOPS.map(({ see, text }) => ({
+            choices={seeStops(place.area).map(({ see, text }) => ({
               value: String(see),
               text,
               disabled: stopOf(most) < see,
@@ -320,26 +356,39 @@ export function AccessSentence({
       }
       case "area": {
         if (item !== undefined) return props.text
-        const inAreas = areasFor({ topic, who })
+        const now = areasFor({ topic, who })
+        const most = ACCESS_AREAS.filter((one) =>
+          [topic, who].every(
+            (group) => group === undefined || possibleAreas(group).includes(one)
+          )
+        )
+        const grouped = topic !== undefined || who !== undefined
         return (
           <ChoiceBlank
             {...props}
-            value={props.empty ? ANY : (area ?? place.area)}
+            value={area ?? ANY}
             choices={[
-              ...(topic === undefined && who === undefined
-                ? []
-                : [{ value: ANY, text: "anything" }]),
-              ...AREA_STOPS.map((stop) => ({
-                value: stop.area,
-                text: stop.text,
-                disabled: !inAreas.includes(stop.area),
+              ...(grouped && now.length > 0
+                ? [{ value: ANY, text: areasInWords(now) }]
+                : []),
+              // Everywhere it could be looked for, which turns the rest on.
+              ...(topic !== undefined && now.length < most.length
+                ? [{ value: EVERY, text: areasInWords(most) }]
+                : []),
+              ...most.map((one) => ({
+                value: one,
+                text: areasInWords([one]),
               })),
             ]}
             onPick={(value) =>
-              onFill({
-                blank: "area",
-                area: AREA_STOPS.find((stop) => stop.area === value)?.area,
-              })
+              onFill(
+                value === EVERY
+                  ? { blank: "area", lookIn: most }
+                  : {
+                      blank: "area",
+                      area: most.find((one) => one === value),
+                    }
+              )
             }
           />
         )
@@ -351,7 +400,7 @@ export function AccessSentence({
             value={topic?.id ?? ANY}
             groups={topicChoices(rules, { area, who })}
             onPick={(id) => onFill({ blank: "topic", id })}
-            onAdd={() => onAdd("topic")}
+            onAdd={(name) => onAdd("topic", name)}
           />
         )
       case "who":
@@ -361,7 +410,7 @@ export function AccessSentence({
             value={who?.id ?? ANY}
             groups={senderChoices(rules, { area, topic })}
             onPick={(id) => onFill({ blank: "who", id })}
-            onAdd={() => onAdd("who")}
+            onAdd={(name) => onAdd("who", name)}
           />
         )
       case "hide": {
@@ -396,17 +445,18 @@ export function AccessSentence({
       }
       case "act": {
         const most = actLimit(rules, at, at.area)
+        const stops = actStops(at.party, place.area, isNamed({ who }))
         return (
           <ChoiceBlank
             {...props}
             value={String(level.act)}
-            choices={ACT_STOPS.map(({ act, text }) => ({
+            choices={stops.map(({ act, text }) => ({
               value: String(act),
               text,
               disabled: act > most,
             }))}
             onPick={(value) => {
-              const stop = ACT_STOPS.find(({ act }) => String(act) === value)
+              const stop = stops.find(({ act }) => String(act) === value)
               if (stop !== undefined) onFill({ blank: "act", act: stop.act })
             }}
           />
@@ -416,7 +466,11 @@ export function AccessSentence({
   }
 
   return (
-    <p data-sentence className="text-base leading-8 text-pretty">
+    <p
+      data-sentence
+      tabIndex={-1}
+      className="text-base leading-8 text-pretty outline-none pointer-coarse:leading-11"
+    >
       {sentenceOf(rules, at).map((part, index) =>
         "blank" in part ? (
           <React.Fragment key={part.blank}>

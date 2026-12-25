@@ -98,11 +98,11 @@ import { readOpenCards, saveOpenCards } from "@/lib/open-cards"
 import { REQUEST_MAX_LENGTH } from "@/lib/proposals"
 import { badgeText, type QueueCount } from "@/lib/queue/badge"
 import { firstCard, setupWasShown } from "@/lib/setup/first-card"
+import { serviceWorkers } from "@/lib/service-worker"
 import { ASK_INPUT_ID, isDialogOpen } from "@/lib/shortcuts"
 import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
 import {
   canOpen,
-  isThingKind,
   openedThing,
   thingAskedFor,
   thingOf,
@@ -110,6 +110,9 @@ import {
   type ThingKind,
   type ThingParams,
 } from "@/lib/things"
+
+/** How long the answer to a stopped question is still heard, for a change that got through. */
+const STOPPED_ANSWER_MS = 60_000
 
 /** The shortcuts above the question box, in order. */
 const CHIPS = [
@@ -301,7 +304,8 @@ export function AskScreen({
   )
   const stored = transcript.status === "ready" ? transcript.turns : []
   const empty = stored.length === 0 && entries.length === 0
-  const off = actions.busy || offline || thread.archived
+  const closed = offline || thread.archived
+  const off = closed || actions.busy
   const typing = () => document.activeElement?.id === ASK_INPUT_ID
 
   const entryRow = (entry: ChatEntry, index: number) => {
@@ -445,7 +449,11 @@ export function AskScreen({
                   rows={1}
                   value={input}
                   maxLength={REQUEST_MAX_LENGTH}
-                  disabled={off}
+                  disabled={closed}
+                  // Not off while a question runs: that would drop the focus, and the keys typed
+                  // ahead would go to the page.
+                  readOnly={actions.busy}
+                  aria-busy={actions.busy}
                   placeholder="Ask, or say what to do"
                   enterKeyHint="send"
                   autoComplete="off"
@@ -515,15 +523,14 @@ function cleanAddress() {
 }
 
 /** What the service worker posts when a tapped alert finds the chat already open (public/sw.js). */
-function alertKind(data: unknown): ThingKind | null {
+function alertThing(data: unknown): OpenThing | null {
   return typeof data === "object" &&
     data !== null &&
     "type" in data &&
     data.type === "eido:open" &&
-    "kind" in data &&
-    typeof data.kind === "string" &&
-    isThingKind(data.kind)
-    ? data.kind
+    "search" in data &&
+    typeof data.search === "string"
+    ? openedThing(data.search)
     : null
 }
 
@@ -557,6 +564,10 @@ export function AskView() {
   const queue = useQueueCount()
   const recount = useRefreshQueueCount()
   const { text: input, setText: setInput } = useTextDraft("ask")
+  const typed = React.useRef(input)
+  React.useEffect(() => {
+    typed.current = input
+  }, [input])
   const [keyboardInset, setKeyboardInset] = React.useState(0)
   const [log, dispatch] = React.useReducer(chatLog, MAIN_THREAD_ID, emptyLog)
   const [everything, setEverything] = React.useState(false)
@@ -565,9 +576,11 @@ export function AskView() {
   const status: AskState["status"] = pending?.status ?? "idle"
   const offline = useReachability() === "unreachable"
   /** The question in flight, and the name core stops it by. */
-  const running = React.useRef<{ controller: AbortController; askId: string }>(
-    undefined
-  )
+  const running = React.useRef<{
+    controller: AbortController
+    askId: string
+    stopped: boolean
+  }>(undefined)
   const [proposals, setProposals] = React.useState<
     Record<number, ProposalState>
   >({})
@@ -692,16 +705,16 @@ export function AskView() {
     if (started.current) saveOpenCards(keptCards(log, MAIN_THREAD_ID))
   }, [log])
 
-  const openAlert = React.useEffectEvent((kind: ThingKind) => {
+  const openAlert = React.useEffectEvent(({ kind, params }: OpenThing) => {
     leaveFull()
-    open(kind)
+    open(kind, params)
   })
   React.useEffect(() => {
-    if (!("serviceWorker" in navigator)) return
-    const worker = navigator.serviceWorker
+    const worker = serviceWorkers()
+    if (worker === null) return
     const onMessage = (event: MessageEvent<unknown>) => {
-      const kind = alertKind(event.data)
-      if (kind !== null) openAlert(kind)
+      const thing = alertThing(event.data)
+      if (thing !== null) openAlert(thing)
     }
     worker.addEventListener("message", onMessage)
     return () => worker.removeEventListener("message", onMessage)
@@ -864,7 +877,8 @@ export function AskView() {
     const controller = new AbortController()
     controllers.current.add(controller)
     const askId = crypto.randomUUID()
-    running.current = { controller, askId }
+    const asking = { controller, askId, stopped: false }
+    running.current = asking
     setProposals({})
     setSettings({})
     // Asking an earlier question again leaves what is being typed.
@@ -876,7 +890,7 @@ export function AskView() {
       question: asked,
     }
     const hear = (heard: Partial<typeof turn>) => {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || asking.stopped) return
       turn = { ...turn, ...heard }
       show(turn)
     }
@@ -892,8 +906,13 @@ export function AskView() {
       askId
     )
     controllers.current.delete(controller)
-    running.current = undefined
-    lock.current = false
+    if (asking.stopped) {
+      if (controller.signal.aborted || loaded.status !== "ready") return
+      if (typed.current === asked) setInput("")
+    } else {
+      running.current = undefined
+      lock.current = false
+    }
     if (controller.signal.aborted) return
     if (loaded.status === "ready") {
       show({ status: "ready", question: asked, result: loaded.value })
@@ -917,10 +936,14 @@ export function AskView() {
   const onProposed: OnProposed = (request, response) => {
     recount()
     const waiting = response.intents.find(({ state }) => state === "pending")
-    if (waiting !== undefined) open("waiting", { intent: waiting.intentId })
+    // It comes when the answer does, maybe under a key already on its way down.
+    if (waiting !== undefined)
+      open("waiting", { intent: waiting.intentId }, { unasked: true })
     const seed = rejectionSeed(request, response)
     if (
       seed === undefined ||
+      // Another question has the floor: this was a stopped one, whose words are in the box again.
+      lock.current ||
       log.entries.some(
         (entry) => entry.type === "retry" && entry.request === seed.request
       )
@@ -943,13 +966,16 @@ export function AskView() {
     open(kind, {}, { said: input.trim() })
   }
 
-  /** Stops the turn in flight and puts its question back in the box, so nothing typed is lost. */
+  /**
+   * Stops the turn in flight and puts its question back in the box, so nothing typed is lost. Its
+   * answer is still heard for a moment: a change that had reached the gate is shown, not repeated.
+   */
   function cancel() {
     if (latest?.turn.status !== "running") return
     if (running.current !== undefined) {
       const { controller, askId } = running.current
-      controller.abort()
-      controllers.current.delete(controller)
+      running.current.stopped = true
+      setTimeout(() => controller.abort(), STOPPED_ANSWER_MS)
       void stopAnswer(askId)
     }
     running.current = undefined

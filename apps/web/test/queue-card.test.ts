@@ -492,7 +492,8 @@ describe("card titles", () => {
   const cases: [string, Record<string, unknown>, string][] = [
     ["email.send", { to: ["a@x.invalid"] }, "Email to a@x.invalid"],
     ["email.send", {}, "Email"],
-    ["email.draft", { to: ["a@x.invalid"] }, "Email to a@x.invalid"],
+    ["email.draft", { to: ["a@x.invalid"] }, "Draft to a@x.invalid"],
+    ["email.draft", {}, "Draft"],
     ["email.reply", {}, "Reply"],
     ["email.forward", { to: ["a@x.invalid"] }, "Forward to a@x.invalid"],
     ["email.forward", {}, "Forward"],
@@ -572,9 +573,11 @@ test("each domain an email goes to is named beside its recipients, with how Eido
   )
   expect(view?.fields.map(({ label, value }) => [label, value])).toEqual([
     ["To", "ada@example.com"],
-    ["Domain", "example.com: Business"],
-    ["Domain", "gmail.com: Personal"],
-    ["Domain", "example.org: Personal"],
+    // What makes it wait comes first.
+    [
+      "Domains",
+      "gmail.com: Personal, example.org: Personal, example.com: Business",
+    ],
     ["From", "owner@example.invalid (Gmail)"],
     ["Subject", "Hi"],
     ["Message", "Hello"],

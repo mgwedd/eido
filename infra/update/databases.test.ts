@@ -82,14 +82,15 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
   })
 
   it("knows a start from anything the owner or eido decided since", () => {
-    const log = (seq: number, action: string) =>
+    const log = (seq: number, action: string, actor = "system") =>
       change(
-        `INSERT INTO audit_log (seq, action, detail_hash, prev_hash) VALUES (${String(seq)}, '${action}', 'c', 'd')`
+        `INSERT INTO audit_log (seq, actor, action, detail_hash, prev_hash) VALUES (${String(seq)}, '${actor}', '${action}', 'c', 'd')`
       )
     expect(nothingDecided(path, undefined)).toBe(true)
     expect(nothingDecided(path, "1:a:b")).toBe(false)
     change(GATE)
     change("ALTER TABLE audit_log ADD COLUMN action TEXT")
+    change("ALTER TABLE audit_log ADD COLUMN actor TEXT")
     expect(nothingDecided(path, "1:a:b")).toBe(true)
     log(2, "policy.loaded")
     log(3, "control.keychain_locked")
@@ -99,7 +100,7 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     expect(nothingDecided(path, "9:a:b")).toBe(false)
     // The first row has no name that a start writes.
     expect(nothingDecided(path, undefined)).toBe(false)
-    log(4, "intent.approved")
+    log(4, "update.approved", "approver")
     log(5, "policy.loaded")
     expect(nothingDecided(path, "1:a:b")).toBe(false)
     expect(nothingDecided(path, "4:c:d")).toBe(true)
@@ -114,6 +115,16 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     expect(nothingDecided(path, "9:c:d")).toBe(true)
     log(10, "mail.read.state.changed")
     expect(nothingDecided(path, "9:c:d")).toBe(false)
+    // An alert eido sent by itself follows changes that were made.
+    log(11, "changes.many", "gate")
+    expect(nothingDecided(path, "10:c:d")).toBe(false)
+    // A waiting proposal that eido let go changed nothing; anybody else's step on one counts.
+    log(12, "intent.transition")
+    expect(nothingDecided(path, "11:c:d")).toBe(true)
+    for (const [index, actor] of ["approver", "executor", "policy"].entries()) {
+      log(13 + index, "intent.transition", actor)
+      expect(nothingDecided(path, `${String(12 + index)}:c:d`)).toBe(false)
+    }
   })
 
   it("comes back as it was, whatever the new version did and left behind", () => {

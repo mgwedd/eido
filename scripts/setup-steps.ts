@@ -17,7 +17,7 @@ import {
 } from "../packages/schemas/src/setup/index.ts"
 import { validateWhatsNew } from "../packages/schemas/src/generated/validators.ts"
 
-export const DIR = "whats-new"
+const DIR = "whats-new"
 export const STEPS_FILE = "steps.json"
 const NOTE_NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.json$/
 const GUIDES = "https://github.com/mgwedd/eido/blob/main/"
@@ -26,7 +26,7 @@ const GUIDES = "https://github.com/mgwedd/eido/blob/main/"
 const GUARDED =
   /WEBAUTHN|ALLOWED_HOSTS|_HOST$|HOST_|VAULT|KEYCHAIN|SHA256|CERT|PLANE|SOCKET|_DIR$|_KEY$|REDIRECT|REMOTE|SURFACES/
 
-export const stepsText = (features: readonly SetupFeature[]): string =>
+const stepsText = (features: readonly SetupFeature[]): string =>
   `${JSON.stringify(stepNotes(features), null, 2)}\n`
 
 /** What is wrong with one note, or undefined. */

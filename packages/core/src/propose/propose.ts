@@ -161,6 +161,8 @@ export interface ProposeDeps {
    * Inbox, and any project or area the reply named is dropped.
    */
   things?: ThingsListReader
+  /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
+  onProposed?: (intent: ProposedIntent) => void
   now?: () => Date
 }
 
@@ -707,7 +709,7 @@ export async function proposeIntents(
             ...injection,
           })
           const title = intentTitle(intent)
-          stored.set(key, {
+          const held: ProposedIntent = {
             intentId: proposed.id,
             kind: intent.kind,
             ...(title === undefined ? {} : { title }),
@@ -716,7 +718,9 @@ export async function proposeIntents(
             ...(proposed.reason === undefined
               ? {}
               : { reason: proposed.reason }),
-          })
+          }
+          stored.set(key, held)
+          deps.onProposed?.(held)
         } catch (error) {
           if (!(error instanceof GateRequestError)) throw error
           failures.push(...gateFailures(error, index))

@@ -733,7 +733,7 @@ function remember(
 }
 
 /** The commit of this version or checkout; undefined without git. */
-export async function headCommit(deps: Deps): Promise<string | undefined> {
+async function headCommit(deps: Deps): Promise<string | undefined> {
   const version = versionOf(deps.repoRoot)
   if (version !== undefined) return version
   const run = await deps.exec("git", ["-C", deps.repoRoot, "rev-parse", "HEAD"])
@@ -1580,7 +1580,7 @@ async function replaceAll(deps: Deps): Promise<boolean> {
 
 /**
  * What the login agent runs every minute after `boot` (supervisor-main.ts). A pid file whose
- * process is gone is a crash: every deliberate stop, `stack:stop` and Stop core on the Admin page,
+ * process is gone is a crash: every deliberate stop, `stack:stop` and a part turned off in the health card,
  * removes the pid file. Then it starts what crashed again. A try that fails is owed (`heal.json`)
  * and made again, after a wait that grows with each try. Tries are counted until the stack has
  * stayed up for `HEAL_STEADY_MS`, so a process that keeps crashing soon after it starts waits

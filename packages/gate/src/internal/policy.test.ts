@@ -304,7 +304,7 @@ describe("the owner's access rules", () => {
   it("hold a change to an event that someone closed is on", () => {
     const s = fresh(
       undefined,
-      attendeeRecord({ "evt-1": [OWNER, "kai@yard.example"] })
+      attendeeRecord({ "evt-1": [OWNER, "kai@greenhouse.example"] })
     )
     signedAccess(s.db, {
       groups: [
@@ -312,7 +312,7 @@ describe("the owner's access rules", () => {
           id: "kai",
           kind: "person",
           name: "Kai",
-          match: ["kai@yard.example"],
+          match: ["kai@greenhouse.example"],
           about: "",
           areas: [],
         },
@@ -328,7 +328,7 @@ describe("the owner's access rules", () => {
       intentTier(
         s.db,
         s.policy,
-        sample("calendar.create", { guests: ["kai@yard.example"] })
+        sample("calendar.create", { guests: ["kai@greenhouse.example"] })
       )
     ).toEqual({ tier: "forbidden", reason: "closed" })
     expect(intentTier(s.db, s.policy, sample("calendar.create"))).toEqual({

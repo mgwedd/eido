@@ -7,6 +7,7 @@ import { QueueView } from "../components/queue-view"
 import { OpenThingProvider } from "../components/things/context"
 import { hashOf, press, ready, stubBatchGate, tick } from "./batch-gate-stub"
 import { batchQueue } from "./fixtures/queue-batch"
+import { Shell } from "./thing-harness"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
 ;(
@@ -175,7 +176,7 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       "Not shown above: Notes, 6 more lines"
     )
     expect(container.textContent).not.toContain("Full size")
-    await step(() => press(container, "6 more lines"))
+    await step(() => press(container, "Show all"))
     expect(container.querySelector("[data-slot=not-shown]")).toBeNull()
     expect(container.textContent).toContain("Step 13")
   })
@@ -219,6 +220,68 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
   })
 })
 
+describe("What waits, once several are approved", () => {
+  const show = (key: string) => {
+    act(() =>
+      root.render(
+        <Shell>
+          <QueueView key={key} />
+        </Shell>
+      )
+    )
+    return until("Approve several")
+  }
+  const title = () => container.querySelector("h2")?.textContent
+
+  test(
+    "is counted again at once, before the owner goes back to the list",
+    async () => {
+      signBatch.mockResolvedValue({
+        status: "approved",
+        result: {
+          state: "approved",
+          nudge: false,
+          items: [
+            { intentId: "todo-1", execution: "executed" },
+            { intentId: "reminder-2", execution: "executed" },
+          ],
+        },
+      })
+      await show("counted")
+      expect(title()).toBe("3 waiting for you")
+      await step(() => press(container, "Approve several"))
+      await review()
+      await step(() => press(container, "Approve 2 with passkey"))
+      expect(title()).toBe("1 waiting for you")
+      expect(container.textContent).toContain("Back to the list")
+      // The rows keep the names they were approved under.
+      expect(
+        [...container.querySelectorAll("[data-execution] bdi")].map(
+          (name) => name.textContent
+        )
+      ).toEqual(["Call the plumber", "Buy stamps"])
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "is read again when the answer never came",
+    async () => {
+      signBatch.mockResolvedValue({ status: "unconfirmed" })
+      await show("unconfirmed")
+      await step(() => press(container, "Approve several"))
+      await review()
+      const reads = () =>
+        fetchMock.mock.calls.filter(([url]) => url.endsWith("/approvals"))
+          .length
+      const before = reads()
+      await step(() => press(container, "Approve 2 with passkey"))
+      expect(reads()).toBe(before + 1)
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+})
+
 describe("A batch that needs no passkey", () => {
   const todos = ["todo-1", "todo-4", "todo-5"]
   const titled = (title: string) =>
@@ -257,7 +320,7 @@ describe("A batch that needs no passkey", () => {
       ).toEqual(["/api/gate/intents/tap"])
       expect(signBatch).not.toHaveBeenCalled()
       expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-        "A proposal takes your passkey. Approve it on its own. (Buy rope) Nothing was approved."
+        "Buy rope has to be approved on its own, so nothing was approved yet."
       )
     },
     WAITING_TEST_TIMEOUT_MS

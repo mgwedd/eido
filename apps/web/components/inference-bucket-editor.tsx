@@ -36,10 +36,12 @@ import { Switch } from "@eido/ui/components/switch"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { InfoTip } from "@/components/info-tip"
 import {
+  KIND_NAMES,
   TASK_KINDS,
   VENDOR_LABELS,
   bucketProblems,
   fallThroughKinds,
+  kindNames,
   localOnlyKinds,
   moveItem,
   newVendorProvider,
@@ -458,14 +460,14 @@ function BucketEditor({
 
         <Field>
           <Labelled>
-            <FieldLabel>Task kinds</FieldLabel>
+            <FieldLabel>Kinds of work</FieldLabel>
             <InfoTip label="When a kind is in several buckets">
               The first bucket whose input limit fits the request takes it.
             </InfoTip>
           </Labelled>
           <ToggleGroup
             multiple
-            aria-label="Task kinds"
+            aria-label="Kinds of work"
             value={[...bucket.kinds]}
             onValueChange={(next) =>
               onChange({
@@ -491,9 +493,9 @@ function BucketEditor({
                       ? "Stays on this Mac while a vendor is in the chain."
                       : undefined
                   }
-                  className="min-h-11 font-mono"
+                  className="min-h-11"
                 >
-                  {kind}
+                  {KIND_NAMES[kind]}
                 </ToggleGroupItem>
               )
             })}
@@ -501,14 +503,14 @@ function BucketEditor({
           <FieldDescription>
             {eligible.length === 0
               ? "No kind may leave this Mac."
-              : `Vendors serve ${eligible.join(", ")} only; the other kinds stay on this Mac.`}
+              : `Only these may go to a vendor: ${kindNames(eligible)}.`}
           </FieldDescription>
           {fallThrough.size === 0 ? null : (
             <p className="text-sm text-muted-foreground">
               {[...fallThrough]
                 .map(
                   ([kind, names]) =>
-                    `${kind} also sits in ${names.join(", ")}, which comes first.`
+                    `${KIND_NAMES[kind]} also sits in ${names.join(", ")}, which comes first.`
                 )
                 .join(" ")}
             </p>

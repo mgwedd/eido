@@ -144,6 +144,20 @@ test("the legend lists the theme key under Anywhere", () => {
   ])
 })
 
+test("no key of a card also does something everywhere, so one press does one thing", () => {
+  const keysOf = (titles: readonly string[]) =>
+    legendGroups()
+      .filter(({ title }) => titles.includes(title))
+      .flatMap(({ items }) => items.flatMap(({ keys }) => keys))
+      .filter((key) => /^[a-z]$/.test(key))
+  const everywhere = new Set([...keysOf(["Anywhere"]), "g"])
+  expect(
+    keysOf(["Waiting for you", "Replies you owe"]).filter((key) =>
+      everywhere.has(key)
+    )
+  ).toEqual([])
+})
+
 test("the legend lists the Replies you owe keys", () => {
   const replies = legendGroups().find(
     (group) => group.title === "Replies you owe"
@@ -155,6 +169,6 @@ test("the legend lists the Replies you owe keys", () => {
     "k: Previous",
     "Enter: Open it",
     "Esc: Close it",
-    "d: Done",
+    "m: Done",
   ])
 })

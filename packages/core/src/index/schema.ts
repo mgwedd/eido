@@ -525,7 +525,9 @@ CREATE INDEX mail_addresses_address ON mail_addresses(lower(trim(address)), role
   // sure it is of each topic, and its summaries by length. One row per item holds the version it
   // was made from; a new version replaces the row, and everything made from the old one goes with
   // it. `access_sources` names the documents behind an item, so removing one's text removes this
-  // too. `topic` and `maker` are hashes over the definition or prompt, and the model.
+  // too; for a payment it is `transaction:` and the payment's id, and the trigger removes it with
+  // the payment. `sure` is NULL where the topic was not in the parts that were read of a very long
+  // text. `topic` and `maker` are hashes over the definition or prompt, and the model.
   // `password_finds` lists the items someone wrote a password in, and never the password:
   // `seen_at` once the owner put the reminder away. `password_notice` holds the last document
   // looked at, which starts at what is stored now, and whether the owner turned the reminder off.
@@ -544,10 +546,15 @@ CREATE TABLE access_sources (
   PRIMARY KEY (sha256, item)
 );
 CREATE INDEX access_sources_item ON access_sources(item);
+CREATE TRIGGER transactions_drop_access AFTER DELETE ON transactions
+BEGIN
+  DELETE FROM access_items WHERE item IN (
+    SELECT item FROM access_sources WHERE sha256 = 'transaction:' || OLD.id);
+END;
 CREATE TABLE access_topics (
   item TEXT NOT NULL REFERENCES access_items(item) ON DELETE CASCADE,
   topic TEXT NOT NULL,
-  sure INTEGER NOT NULL CHECK (sure BETWEEN 0 AND 100),
+  sure INTEGER CHECK (sure BETWEEN 0 AND 100),
   PRIMARY KEY (item, topic)
 );
 CREATE TABLE access_summaries (

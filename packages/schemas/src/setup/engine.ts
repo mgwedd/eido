@@ -4,6 +4,7 @@
 import type {
   CheckWords,
   Fact,
+  SettingField,
   SetupAction,
   SetupCheck,
   SetupFeature,
@@ -333,3 +334,16 @@ export function problems(
     })
     .map(({ problem }) => problem)
 }
+
+/** Every setting a step or a fix can write. The gate and the Mac let the setup write no other. */
+export const settingFields = (
+  features: readonly SetupFeature[]
+): readonly SettingField[] =>
+  features
+    .flatMap(({ steps, checks }): (SetupAction | undefined)[] => [
+      ...steps.map(({ action }) => action),
+      ...checks.flatMap(({ codes }) =>
+        Object.values(codes).map(({ fix }) => fix)
+      ),
+    ])
+    .flatMap((action) => (action?.kind === "setting" ? action.settings : []))

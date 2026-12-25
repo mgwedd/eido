@@ -1,5 +1,5 @@
 // The update itself (ADR 0025), as steps over a Mac that is passed in (effects.ts has the real
-// one). Three rules hold wherever it is cut off:
+// one). Four rules hold wherever it is cut off:
 // - The journal says what is about to happen before it happens, so the next run knows the worst.
 // - `current` and the databases belong together before anything is started. Until the new version
 //   passed its trial that is the version before with the databases as they were copied.
@@ -154,7 +154,7 @@ export type Outcome = UpdateLast["result"] | "waiting"
  * The part after `trying` that decides over the databases, on its own so it can be read alone.
  * `decided`: the owner or eido decided something since the trial, which only the gate's log tells.
  */
-export function wayBackFromLive(
+function wayBackFromLive(
   copied: DatabaseStates,
   now: DatabaseStates,
   decided: boolean

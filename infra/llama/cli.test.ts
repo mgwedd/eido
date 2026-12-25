@@ -391,7 +391,7 @@ describe("llama fetch", () => {
     expect(h.downloaded).toEqual([])
   })
 
-  it("installs the build alone with --build-only, leaving the missing model to the Admin page", async () => {
+  it("installs the build alone with --build-only, leaving the missing model to the AI model card", async () => {
     const h = harness()
     h.deps.probe.size = () => Promise.resolve(undefined)
     expect(await main(["fetch", "--build-only"], h.deps)).toBe(0)

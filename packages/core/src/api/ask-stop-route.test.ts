@@ -93,6 +93,35 @@ describe("POST /ask/stop", () => {
     )
   })
 
+  test("sends the answer of a question that ends all the same, since it is stored", async () => {
+    let end: () => void = () => undefined
+    const signals: AbortSignal[] = []
+    const handler = handlerWith((_question, { signal, onText }) => {
+      signals.push(signal)
+      return new Promise<AskResult>((resolve) => {
+        end = () => {
+          onText?.("late")
+          resolve(RESULT)
+        }
+      })
+    })
+    for (const headers of [STREAM, {}]) {
+      const response = send(
+        handler,
+        "/ask",
+        { question: "Add milk", askId: ID },
+        headers
+      )
+      await vi.waitFor(() => expect(signals.at(-1)?.aborted).toBe(false))
+      await send(handler, "/ask/stop", { askId: ID })
+      expect(signals.at(-1)?.aborted).toBe(true)
+      end()
+      const text = await (await response).text()
+      expect(text).toContain(JSON.stringify(RESULT))
+      expect(text).not.toContain("late")
+    }
+  })
+
   test("leaves every other question running", async () => {
     const held = heldAsk()
     const handler = handlerWith(held.ask)

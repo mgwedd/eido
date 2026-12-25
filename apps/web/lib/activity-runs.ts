@@ -1,4 +1,4 @@
-import { ACCESS_PARTIES } from "@eido/schemas"
+import { ACCESS_PARTIES, KIND_ACCESS } from "@eido/schemas"
 import type { AuditEntry, AuditRun } from "@/lib/activity"
 import { kindAction } from "@/lib/today"
 
@@ -58,8 +58,47 @@ export const changesText = (count: number): string =>
   count === 1 ? "1 change" : `${String(count)} changes`
 
 /** "Add a to-do 8 · Complete a to-do 4", most first. */
-export const kindsText = (kinds: AuditRun["kinds"]): string =>
+export const kindsText = (kinds: Readonly<AuditRun["kinds"]>): string =>
   [...kinds]
     .sort((a, b) => b.count - a.count)
     .map(({ kind, count }) => `${kindAction(kind)} ${String(count)}`)
     .join(" · ")
+
+const TODO_KINDS: ReadonlySet<string> = new Set(
+  Object.entries(KIND_ACCESS).flatMap(([kind, { area }]) =>
+    area === "todos" ? [kind] : []
+  )
+)
+
+/**
+ * Whether a run changed the owner's to-dos without asking, so that Stop has something to stop. A
+ * change that was made and that nobody approved says so in its row.
+ */
+export const changedTodosUnasked = (
+  run: AuditRun,
+  entries: readonly AuditEntry[]
+): boolean =>
+  run.kinds.some(({ kind }) => TODO_KINDS.has(kind)) &&
+  entries.some(
+    (entry) =>
+      entry.displayActor === "auto" &&
+      (entry.undo !== "none" || entry.action === "execute")
+  )
+
+/**
+ * What of a run can't be undone, by name: "Buy soil, Water the plot and 4 more". The gate names the
+ * newest few of each kind, and a kind it has no names for is counted.
+ */
+export function cannotUndoText({ cannotUndo }: AuditRun): string | undefined {
+  if (cannotUndo.length === 0) return undefined
+  return cannotUndo
+    .map((one) => {
+      const names = one.titles ?? []
+      const rest = one.count - names.length
+      if (names.length === 0) return kindsText([one])
+      return rest > 0
+        ? `${names.join(", ")} and ${String(rest)} more`
+        : names.join(", ")
+    })
+    .join(" · ")
+}

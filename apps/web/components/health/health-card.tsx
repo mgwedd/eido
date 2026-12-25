@@ -163,7 +163,7 @@ function Health({ size }: { size: ThingSize }) {
   const processes =
     parts.live.status === "ready" && parts.live.value.supervisor === "available"
       ? parts.live.value.jobs.processes
-      : []
+      : undefined
   useThingTitle(
     setup.live.status === "ready"
       ? healthTitle(setup.live.value, processes, {

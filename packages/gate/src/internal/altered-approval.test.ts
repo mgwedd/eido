@@ -453,6 +453,36 @@ describe("an email altered after it was approved", () => {
     expect([again.status, code(again)]).toEqual([409, "already_decided"])
   })
 
+  it.each([
+    [
+      "sent",
+      async (prepared: GatePrepareApproval) => {
+        expect(await decide(prepared)).toMatchObject({ execution: "executed" })
+      },
+    ],
+    [
+      "turned down",
+      async ({ intentId }: GatePrepareApproval) => {
+        await call("POST", `/approvals/${intentId}/decision`, {
+          intentId,
+          decision: "rejected",
+        })
+      },
+    ],
+  ])(
+    "keeps the copy while the new approval waits, and no longer once it is %s",
+    async (_name, settle) => {
+      const id = await altered()
+      const prepared = await resent(id)
+      expect(copyOf(id)).toBe(canonicalize(email()))
+      await settle(prepared)
+      expect(copyOf(id)).toBe(EMPTY)
+      const shown = await view(id)
+      expect(shown.resend).toBe("resent")
+      expect(shown.approved).toBeUndefined()
+    }
+  )
+
   it("keeps the injection warning and leaves the unsigned note behind", async () => {
     const injection: GateIntentInjection = { reasons: ["fence-tag"] }
     const id = await altered(undefined, {
@@ -787,11 +817,197 @@ describe("never a second send", () => {
     expect([reply.status, code(reply)]).toEqual([409, "already_decided"])
   })
 
-  it("is not held back by another email, or by the same one from before", async () => {
-    proposed()
+  it("offers nothing while the same email from before waits, or once that one went out since", async () => {
+    const before = proposed()
+    const id = await altered()
+    expect((await view(id)).resend).toBe("already_again")
+    approveOnly(before)
+    await call("POST", `/executions/${before}/retry`)
+    expect(stateOf(before)).toBe("executed")
+    expect((await view(id)).resend).toBe("already_again")
+    expect((await resend(id)).status).toBe(409)
+  })
+
+  it("is not held back by another email, or by the same one sent before", async () => {
+    const before = proposed()
+    approveOnly(before)
+    await call("POST", `/executions/${before}/retry`)
+    expect(stateOf(before)).toBe("executed")
     const id = await altered()
     proposed(email("Another text"))
     expect((await view(id)).resend).toBe("available")
+  })
+
+  /** The same email, asked for again and approved, whose send answers with `answer`. */
+  async function sentTwin(answer: () => ReturnType<typeof transport>) {
+    const twin = proposed()
+    approveOnly(twin)
+    transport.mockImplementationOnce(answer)
+    await call("POST", `/executions/${twin}/retry`)
+    expect(transport).toHaveBeenCalledTimes(1)
+    return twin
+  }
+  const upstreamError = () => Promise.reject(new Error("no answer"))
+  const outcomeUnknown = () =>
+    Promise.reject(new SessionBridgeOutcomeUnknownError())
+  const refused = [409, "already_decided"]
+
+  it("offers nothing when the one asked for again failed after its call went out", async () => {
+    const id = await altered()
+    const twin = await sentTwin(upstreamError)
+    expect(stateOf(twin)).toBe("failed")
+    expect((await view(id)).resend).toBe("already_again")
+    const reply = await resend(id)
+    expect([reply.status, code(reply)]).toEqual(refused)
+  })
+
+  it.each([
+    ["with its copy", () => undefined],
+    [
+      "with only its signed hash",
+      (twin: string) =>
+        s.db
+          .prepare("DELETE FROM approved_payloads WHERE intent_id = ?")
+          .run(twin),
+    ],
+  ])(
+    "nor when that one was itself altered while its call was out, %s",
+    async (_name, after) => {
+      const id = await altered()
+      const twin = proposed()
+      approveOnly(twin)
+      transport.mockImplementationOnce((request) => {
+        setPayload(twin, canonicalize(email(ALTERED)))
+        return Promise.resolve({
+          upstreamRef: request.idempotencyKey,
+          result: {},
+        })
+      })
+      await call("POST", `/executions/${twin}/retry`)
+      expect(actionsFor(twin)).toContain(
+        "execute.failed.changed_during_execution"
+      )
+      after(twin)
+      expect((await view(id)).resend).toBe("already_again")
+      expect((await resend(id)).status).toBe(409)
+    }
+  )
+
+  it("offers it again once the owner says that the other one did not happen", async () => {
+    const id = await altered()
+    const twin = await sentTwin(outcomeUnknown)
+    expect((await view(id)).resend).toBe("already_again")
+    const settled = await call("POST", `/executions/${twin}/resolve`, {
+      happened: false,
+    })
+    expect(settled.body).toEqual({ id: twin, state: "failed" })
+    expect((await view(id)).resend).toBe("available")
+  })
+
+  it("offers it after one that failed before any call", async () => {
+    const id = await altered()
+    const twin = proposed()
+    approveOnly(twin)
+    setPayload(twin, "{")
+    await call("POST", `/executions/${twin}/retry`)
+    expect(stateOf(twin)).toBe("failed")
+    expect((await view(id)).resend).toBe("available")
+  })
+
+  it("lets a waiting resend go when it is approved after the same email went out", async () => {
+    const id = await altered()
+    const prepared = await resent(id)
+    await sentTwin(upstreamError)
+    const reply = await call(
+      "POST",
+      `/approvals/${prepared.intentId}/decision`,
+      {
+        intentId: prepared.intentId,
+        decision: "approved",
+        nonce: prepared.nonce,
+        assertion: signed(prepared),
+      }
+    )
+    expect([reply.status, code(reply)]).toEqual(refused)
+    expect(stateOf(prepared.intentId)).toBe("rejected")
+    expect(intentHistory(s.db, prepared.intentId).at(-1)).toMatchObject({
+      to: "rejected",
+      actor: "system",
+      reason: "already_again",
+    })
+    expect(transport).toHaveBeenCalledTimes(1)
+  })
+
+  it("does so for every way to sign one", async () => {
+    signedPin(s.db, manifest("things", THINGS_OPS))
+    const todo: Intent = { kind: "things.add_todo", args: { title: "Milk" } }
+    const waiting = async () => {
+      const id = proposed(todo, { origin: "proactive" })
+      approveOnly(id)
+      setPayload(id, "{}")
+      await call("POST", `/executions/${id}/retry`)
+      const prepared = await resent(id)
+      const twin = proposed(todo, { origin: "proactive" })
+      return { prepared, twin }
+    }
+    const one = await waiting()
+    expect(
+      verifyApproval(s.db, WEBAUTHN, {
+        intentId: one.prepared.intentId,
+        nonce: one.prepared.nonce,
+        assertion: signed(one.prepared),
+      }).ok
+    ).toBe(false)
+    expect(actionsFor(one.prepared.intentId).at(-1)).toBe(
+      "approval.refused.already_again"
+    )
+    await call("POST", `/approvals/${one.twin}/decision`, {
+      intentId: one.twin,
+      decision: "rejected",
+    })
+
+    const { prepared } = await waiting()
+    expect(
+      verifyBatchApproval(s.db, WEBAUTHN, {
+        items: [{ intentId: prepared.intentId, nonce: prepared.nonce }],
+        assertion: assertion(
+          auth,
+          batchApprovalChallenge([prepared]).toString("base64url")
+        ),
+      })
+    ).toMatchObject({ ok: false, reason: "not_pending" })
+    for (const { intentId } of [one.prepared, prepared])
+      expect(stateOf(intentId)).toBe("rejected")
+  })
+
+  it("stops an approved resend that could not run before the same email was asked for again", async () => {
+    const id = await altered()
+    const prepared = await resent(id)
+    approveOnly(prepared.intentId)
+    const twin = proposed()
+    const reply = await call("POST", `/executions/${prepared.intentId}/retry`)
+    expect(reply.body).toEqual({
+      id: prepared.intentId,
+      execution: "failed",
+    })
+    expect(actionsFor(prepared.intentId).at(-1)).toBe(
+      "execute.failed.already_again"
+    )
+    expect(transport).not.toHaveBeenCalled()
+    // The other one still waits for the owner.
+    expect(stateOf(twin)).toBe("pending")
+  })
+
+  it("lets an edited resend run when only the first wording was asked for again", async () => {
+    const id = await altered()
+    const { intentId } = await resent(id)
+    const edited = await call("POST", `/approvals/${intentId}/edit`, {
+      intent: email("Slip 22 is fine."),
+    })
+    proposed()
+    const prepared = parsed(validateGatePrepareApproval(edited.body))
+    expect(await decide(prepared)).toMatchObject({ execution: "executed" })
+    expect(transport).toHaveBeenCalledTimes(1)
   })
 
   it("tells the remote assistant that its proposal is on its way again, and takes no copy of it", async () => {
@@ -957,6 +1173,36 @@ describe("discard", () => {
     expect(transport).not.toHaveBeenCalled()
   })
 
+  it("settles it too when the new one was turned down already", async () => {
+    const id = await altered()
+    const { intentId } = await resent(id)
+    await call("POST", `/approvals/${intentId}/decision`, {
+      intentId,
+      decision: "rejected",
+    })
+    const reply = await discard(id)
+    expect(parsed(validateGateAlteredDiscarded(reply.body))).toEqual({
+      id,
+      discarded: true,
+    })
+    expect(actionsFor(id).at(-1)).toBe("altered.discarded")
+    expect(transport).not.toHaveBeenCalled()
+  })
+
+  it("is refused once the new one was reworded, since that one still waits", async () => {
+    const id = await altered()
+    const { intentId } = await resent(id)
+    const edited = await call("POST", `/approvals/${intentId}/edit`, {
+      intent: email("Slip 22 is fine."),
+    })
+    const { intentId: reworded } = parsed(
+      validateGatePrepareApproval(edited.body)
+    )
+    const reply = await discard(id)
+    expect([reply.status, code(reply)]).toEqual([409, "already_decided"])
+    expect(stateOf(reworded)).toBe("pending")
+  })
+
   it("is refused once the new one was sent", async () => {
     const id = await altered()
     await decide(await resent(id))
@@ -988,6 +1234,59 @@ describe("the routes", () => {
     expect(
       parsed(validateGateNotRunList(after.body)).items[0]?.title
     ).toBeUndefined()
+  })
+
+  it("name a write that may have gone out by what was approved, however it was altered later", async () => {
+    signedPin(s.db, manifest("things", THINGS_OPS))
+    const todo = (title: string): Intent => ({
+      kind: "things.add_todo",
+      args: { title },
+    })
+    const named = async () => {
+      const list = await call("GET", "/executions/not-run")
+      return parsed(validateGateNotRunList(list.body)).items.map(
+        ({ id: item, title, outcome }) => ({ item, title, outcome })
+      )
+    }
+    const id = proposed(todo("Buy milk"), { origin: "proactive" })
+    approveOnly(id)
+    s.db
+      .prepare(
+        "INSERT INTO execution_attempts (intent_id, direction, started_at) VALUES (?, 'execute', 'then')"
+      )
+      .run(id)
+    const asked = { item: id, title: "Buy milk", outcome: "unknown" }
+    expect(await named()).toEqual([asked])
+    // Also when the stored hash was altered to match.
+    setPayload(id, canonicalize(todo("Call this number")))
+    s.db
+      .prepare("UPDATE intents SET payload_hash = ? WHERE id = ?")
+      .run(payloadHash(todo("Call this number")), id)
+    expect(await named()).toEqual([asked])
+    s.db.prepare("DELETE FROM approved_payloads").run()
+    expect(await named()).toEqual([{ ...asked, title: undefined }])
+  })
+
+  it("name one that ran without asking only while it is what was proposed", async () => {
+    signedPin(s.db, manifest("things", THINGS_OPS))
+    const todo = (title: string): Intent => ({
+      kind: "things.add_todo",
+      args: { title },
+    })
+    const id = proposed(todo("Buy milk"))
+    expect(stateOf(id)).toBe("approved")
+    const titles = async () => {
+      const list = await call("GET", "/executions/not-run")
+      return parsed(validateGateNotRunList(list.body)).items.map(
+        ({ title }) => title
+      )
+    }
+    await createExecutor(s.db, [], transport).execute(id)
+    // The log has the real time, and such a write is listed for a week.
+    at = new Date()
+    expect(await titles()).toEqual(["Buy milk"])
+    setPayload(id, canonicalize(todo("Call this number")))
+    expect(await titles()).toEqual([undefined])
   })
 
   it.each([

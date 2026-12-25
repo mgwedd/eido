@@ -97,6 +97,12 @@ export function resolvedThroughLink(folder: ReviewFolder): boolean {
   return folder.requested !== folder.root.path
 }
 
+/** What signing a list does: it replaces the whole of the one before. */
+export function onlyThese(count: number, noun: string): string {
+  if (count === 0) return `No ${noun}s will be allowed.`
+  return `${count} ${noun}${count === 1 ? "" : "s"} will be allowed, and no others.`
+}
+
 /** "dev:ino", the identity the helper checks before every operation. */
 export function identity(root: GateFileRoot): string {
   return `${root.dev}:${root.ino}`

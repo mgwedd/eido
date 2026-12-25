@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest"
 
-import { featureViews, forYou, newlyProved, problems } from "./engine"
+import {
+  featureViews,
+  forYou,
+  newlyProved,
+  problems,
+  settingFields,
+} from "./engine"
 import type {
   Fact,
   SetupAction,
@@ -481,4 +487,31 @@ test("a note about something that was never set up is left out, a warning is not
   expect(
     problems([odd], facts({ "core.sync": "not-yet" })).map((p) => p.code)
   ).toEqual(["not-yet"])
+})
+
+test("the settings the setup may write are those of its steps and its fixes", () => {
+  const writes = (key: string, value?: string): SetupAction => ({
+    kind: "setting",
+    label: "Save",
+    settings: [value === undefined ? { key } : { key, value }],
+  })
+  const feature: SetupFeature = {
+    ...core,
+    steps: core.steps.map((step) => ({ ...step, action: writes("FROM_STEP") })),
+    checks: [
+      {
+        id: "core.link",
+        codes: {
+          failing: { level: "warn", says: "x", fix: writes("FROM_FIX", "1") },
+          fine: { level: "ok", says: "y" },
+        },
+      },
+    ],
+  }
+  expect(new Set(settingFields([feature]).map(({ key }) => key))).toEqual(
+    new Set(["FROM_STEP", "FROM_FIX"])
+  )
+  expect(settingFields([{ ...feature, steps: [] }])).toEqual([
+    { key: "FROM_FIX", value: "1" },
+  ])
 })

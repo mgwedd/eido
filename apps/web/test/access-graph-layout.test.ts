@@ -6,6 +6,8 @@ import {
   lineGaps,
   linePath,
   lineWidth,
+  LIST_WIDTH,
+  PORT,
   type Box,
 } from "../lib/access/graph"
 
@@ -19,8 +21,17 @@ const parties = [
 const overlap = (a: Box, b: Box) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
-describe.each([326, 390, 640, 760, 1200])("at %i px wide", (width) => {
-  const layout = graphLayout({ width, areas, groups, parties })
+// Under LIST_WIDTH there is no graph; with text twice as large, that is twice as wide.
+describe.each([
+  [LIST_WIDTH, 1],
+  [559, 1],
+  [640, 1],
+  [760, 1],
+  [1200, 1],
+  [LIST_WIDTH * 2, 2],
+  [1200, 2],
+])("at %i px wide, with text %i times as large", (width, scale) => {
+  const layout = graphLayout({ width, scale, areas, groups, parties })
   const boxes = [...layout.boxes.values()]
 
   test("no node covers another or leaves the stage", () => {
@@ -31,8 +42,8 @@ describe.each([326, 390, 640, 760, 1200])("at %i px wide", (width) => {
       expect(box.x).toBeGreaterThanOrEqual(0)
       expect(box.x + box.w).toBeLessThanOrEqual(width)
       expect(box.y + box.h).toBeLessThanOrEqual(layout.height)
-      // A finger's width.
-      expect(box.h).toBeGreaterThanOrEqual(44)
+      // A finger's width, and as much more as the text in it is larger.
+      expect(box.h).toBeGreaterThanOrEqual(44 * scale)
     })
   })
 
@@ -47,6 +58,8 @@ describe.each([326, 390, 640, 760, 1200])("at %i px wide", (width) => {
       ...parties.map((party) => layout.boxes.get(party.id)?.x ?? 0)
     )
     expect(right - left).toBeGreaterThanOrEqual(30)
+    // The target of each line's end is beside its node, and neither reaches the other's.
+    expect(right - left).toBeGreaterThanOrEqual(2 * PORT)
   })
 })
 
@@ -92,4 +105,17 @@ test("lines leave one node apart and meet the others in the middle", () => {
   expect(alongLine([0, 0], [100, 40], 0)).toEqual([0, 0])
   expect(alongLine([0, 0], [100, 40], 0.5)).toEqual([50, 20])
   expect(alongLine([0, 0], [100, 40], 1)).toEqual([100, 40])
+})
+
+test("in a card every row is still a finger high, and the graph is lower", () => {
+  const input = {
+    width: 340,
+    areas: ["a", "b", "c", "d", "e", "f"],
+    groups: ["g", "more"],
+    parties: [{ id: "claude", zone: "outside" as const }],
+  }
+  const full = graphLayout(input)
+  const card = graphLayout({ ...input, compact: true })
+  expect([full.height, card.height]).toEqual([490, 454])
+  expect(Math.min(...[...card.boxes.values()].map(({ h }) => h))).toBe(44)
 })

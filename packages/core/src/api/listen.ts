@@ -101,8 +101,6 @@ export type CoreApiOptions = {
   connectorAccounts?: () => readonly KnownAccount[]
   /** Each connector's last sync outcome, behind `/connectors/sync-status`. */
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
-  /** The Proton account behind `/connectors/send-from`. */
-  sendFrom?: string
   ask?: ApiDeps["ask"]
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */
   voiceTurn?: VoiceTurner
@@ -187,7 +185,6 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       simplefinAccounts: options.simplefinAccounts,
       connectorAccounts: options.connectorAccounts,
       connectorSyncStatus: options.connectorSyncStatus,
-      sendFrom: options.sendFrom,
       ask: options.ask,
       voiceTurn: options.voiceTurn,
       draftReply: options.draftReply,

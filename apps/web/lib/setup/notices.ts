@@ -1,6 +1,6 @@
 import type { GateSetup, StackUpdate } from "@eido/schemas"
 import type { Mark } from "@/components/things/marks"
-import { broken, forPerson } from "@/lib/setup/setup"
+import { broken, forPerson, type StepAt } from "@/lib/setup/setup"
 import { count } from "@/lib/setup/words"
 
 /** One calm line for the start of the chat, and the card that has the rest. */
@@ -9,6 +9,13 @@ export type Notice = {
   thing: "setup" | "update" | "health"
   mark: Mark
 }
+
+/** The day says itself that new defaults wait, and lets the owner put that off (`AccessReviewLine`). */
+const ON_THE_DAY = "access/defaults"
+
+/** The steps worth a line: none when all there is stands on the day already. */
+const worthALine = (steps: readonly StepAt[]): readonly StepAt[] =>
+  steps.every(({ key }) => key === ON_THE_DAY) ? [] : steps
 
 /**
  * At most one line, the one that matters most: what stops eido, how an update ended, what it
@@ -49,7 +56,9 @@ export function notices(
     }
 
   const mine = setup === undefined ? [] : forPerson(setup)
-  const changed = mine.filter(({ step }) => step.state === "changed")
+  const changed = worthALine(
+    mine.filter(({ step }) => step.state === "changed")
+  )
   if (changed.length > 0)
     return {
       text: `${count(changed.length, "thing")} to look at after the update`,
@@ -65,9 +74,10 @@ export function notices(
   if (problem !== null) return problem
   if (update?.offer !== undefined)
     return { text: "A newer eido is ready", thing: "update", mark: "waits" }
-  if (mine.length > 0)
+  const left = worthALine(mine)
+  if (left.length > 0)
     return {
-      text: `${count(mine.length, "step")} left to set up`,
+      text: `${count(left.length, "step")} left to set up`,
       thing: "setup",
       mark: "waits",
     }

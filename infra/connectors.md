@@ -50,7 +50,7 @@ The same command connects a connector for the first time and reconnects one late
 
    The gate records the result in connector health. It writes one audit row, `connector.connected`, that holds only a hash of the outcome. On a connector's first connect it first pins the reviewed manifest and writes a `connector.pinned` row with actor `gate`.
 
-5. It prints `<connector>: healthy`, or what is wrong and what to do about it, in the same words as the Health page.
+5. It prints `<connector>: healthy`, or what is wrong and what to do about it, in the same words as the health card.
 
 A connector disabled for manifest drift or a missing signed pin is not re-enabled. Fix the pin first, then connect again.
 

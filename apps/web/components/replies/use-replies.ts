@@ -50,7 +50,7 @@ export interface Replies {
   choose: (waiter: Waiter, choice: number) => void
   edit: (waiter: Waiter, text: string) => void
   /** Proposes the text, and signs it when the gate holds just that. */
-  send: (waiter: Waiter, to: string, text: string) => void
+  send: (waiter: Waiter, to: string, text: string, from: string | null) => void
   /** Keeps the text as a draft in the mailbox; without one, eido writes it. */
   save: (waiter: Waiter, text?: string) => void
   /** Signs the reply the gate holds, as it is on screen. */
@@ -278,7 +278,7 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
         ...now,
         edits: { ...now.edits, [now.choice]: text },
       })),
-    send: (waiter, to, text) =>
+    send: (waiter, to, text, from) =>
       once(waiter, async () => {
         setPhase(waiter, {
           step: "working",
@@ -290,7 +290,7 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
           await sign(
             waiter,
             intent.intentId,
-            messageOnScreen(waiter.channel, to, text),
+            messageOnScreen(waiter.channel, to, text, from),
             null
           )
       }),

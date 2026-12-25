@@ -333,7 +333,7 @@ export function BankAccounts({
       ) : entities.length === 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-sm">
-            Add a business first, then choose what each account counts as.
+            Add a business first.
           </p>
           <Button
             variant="outline"

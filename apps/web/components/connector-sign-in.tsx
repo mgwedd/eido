@@ -246,9 +246,7 @@ export function GoogleChecklist({
       data-region={`google-checklist-${target}`}
       className="flex flex-col gap-3 text-sm text-muted-foreground"
     >
-      <p className="font-medium text-foreground">
-        Set up Google Cloud credentials to connect:
-      </p>
+      <p className="font-medium text-foreground">Set up at Google</p>
       <ol className="flex list-decimal flex-col gap-2 pl-5">
         <li>
           <a

@@ -21,6 +21,7 @@ import {
 } from "@eido/ui/components/native-select"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { FlatCard as Card } from "@/components/flat-card"
+import { InfoTip } from "@/components/info-tip"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
@@ -132,19 +133,13 @@ function TokenCard({
         <h3 id={`${id}-title`} className="text-base font-semibold">
           Access token
         </h3>
-        <Badge variant={tokenSet ? "secondary" : "outline"}>
-          {tokenSet ? "Stored" : "None"}
-        </Badge>
+        {tokenSet ? null : <Badge variant="outline">None</Badge>}
       </CardHeader>
       <CardContent>
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => void submit(event)}
         >
-          <p className="text-sm text-muted-foreground">
-            {words.tokenHelp} The token is kept in the gate&apos;s vault and
-            never shown again.
-          </p>
           {tokenSet ? (
             <p
               className={
@@ -158,17 +153,26 @@ function TokenCard({
           ) : null}
           <Field data-invalid={problem !== null || undefined}>
             <SavedAs name={`eido ${words.name} token`} />
-            <FieldLabel htmlFor={`${id}-token`}>
-              {tokenSet ? "New access token" : "Access token"}
-            </FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={`${id}-token`}>
+                {tokenSet ? "New access token" : "Access token"}
+              </FieldLabel>
+              <InfoTip label="How to make an access token">
+                {words.tokenHelp}
+              </InfoTip>
+            </div>
             <Input
               ref={input}
               id={`${id}-token`}
               {...SECRET_INPUT}
               disabled={busy}
               aria-invalid={problem !== null || undefined}
+              aria-describedby={`${id}-reach`}
             />
-            <FieldDescription>Cleared once signed.</FieldDescription>
+            <FieldDescription id={`${id}-reach`}>
+              Give it one vault that holds only your model API keys. It stays on
+              your Mac and is not shown again.
+            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor={`${id}-expiry`}>Expires on</FieldLabel>
@@ -463,17 +467,15 @@ function PasswordManagerScreen({
       )}
       {manager === null || !inUse ? null : (
         <Card role="group" aria-labelledby={keysId}>
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center gap-1">
             <h3 id={keysId} className="text-base font-semibold">
               Model API keys
             </h3>
+            <InfoTip label="How these keys are used">
+              {`A key chosen here replaces the one typed into eido, and Claude never sees it. If ${MANAGERS[manager].name} cannot be read, the request runs on this Mac’s own model.`}
+            </InfoTip>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <p className="text-sm text-muted-foreground">
-              A vendor read from {MANAGERS[manager].name} never uses the key
-              typed into eido. If {MANAGERS[manager].name} cannot be read, the
-              request runs on this Mac&apos;s own model.
-            </p>
             <Button
               variant="outline"
               disabled={busy || !canRead}

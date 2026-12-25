@@ -5,6 +5,7 @@
 // unless `--fix` is given.
 import {
   FEATURES,
+  MAC_PANES,
   problems,
   type Fact,
   type MacPane,
@@ -17,15 +18,7 @@ import type { Found } from "./facts/probe.ts"
 
 const FIX = "pnpm stack:doctor --fix"
 
-const PANES: Record<MacPane, string> = {
-  automation: "Privacy & Security > Automation",
-  calendars: "Privacy & Security > Calendars",
-  reminders: "Privacy & Security > Reminders",
-  "full-disk-access": "Privacy & Security > Full Disk Access",
-  "login-items": "General > Login Items & Extensions",
-  filevault: "Privacy & Security > FileVault",
-  storage: "General > Storage",
-}
+const paneOf = (pane: MacPane): string => MAC_PANES[pane].join(" > ")
 
 /** The one next step in a line: a command to paste, or where to press. */
 export function stepLine(action: SetupAction): string {
@@ -39,8 +32,8 @@ export function stepLine(action: SetupAction): string {
     case "mac":
       // A pane named like the thing itself has nothing to switch on.
       return action.pane === "storage"
-        ? `${action.label}: System Settings > ${PANES.storage}`
-        : `On this Mac, System Settings > ${PANES[action.pane]}: turn on ${action.where}`
+        ? `${action.label}: System Settings > ${paneOf("storage")}`
+        : `On this Mac, System Settings > ${paneOf(action.pane)}: turn on ${action.where}`
     case "open":
     case "setting":
       return `In eido: ${action.label}`
@@ -111,7 +104,7 @@ const NOT_HEARD = {
   "no-answer":
     "eido did not answer, so its connections were not checked. Run this again once it runs.",
   "out-of-reach":
-    "On this Mac eido's connections can only be checked in the app, under Health.",
+    'On this Mac eido\'s connections can only be checked in the app, in "Is eido healthy".',
 } as const
 
 const INDENT = "   "

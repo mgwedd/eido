@@ -19,6 +19,7 @@ import {
 import { Switch } from "@eido/ui/components/switch"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
+import { UnseenNote } from "@/components/exact"
 import { ALL_DAY_KEY, type EditField, isChanged } from "@/lib/queue/edit"
 import {
   type ChoiceLoad,
@@ -450,6 +451,7 @@ export function QueueEditField({
           disabled={disabled}
           onChange={onChange}
         />
+        <UnseenNote text={checklistItems(value).join("\n")} />
       </FieldSet>
     )
   const dateOnly =
@@ -479,6 +481,7 @@ export function QueueEditField({
           )
         }
       />
+      <UnseenNote text={value} />
     </Field>
   )
 }

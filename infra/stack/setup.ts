@@ -53,11 +53,7 @@ export const defaultKeychainPath = (home: string): string =>
   )
 
 /** The development file vault setup points the gate at on Windows and Linux (ADR 0013). */
-export const defaultVaultFile = (
-  platform: Platform,
-  env: Env,
-  home: string
-): string =>
+const defaultVaultFile = (platform: Platform, env: Env, home: string): string =>
   pathsFor(platform).join(stackDirOf(platform, env, home), "gate", "vault.json")
 
 const set = (env: Env, key: string): string | undefined => {

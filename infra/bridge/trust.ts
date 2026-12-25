@@ -29,7 +29,7 @@ const PROTON_TEAM = "2SB5Z68H26"
  * Developer ID certificate, then the team), and Bridge itself. Another app of Proton's will not do,
  * since one that runs scripts would answer for whoever wrote the script.
  */
-export const BRIDGE_REQUIREMENT = [
+const BRIDGE_REQUIREMENT = [
   "anchor apple generic",
   "certificate 1[field.1.2.840.113635.100.6.2.6] exists",
   "certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
@@ -38,7 +38,7 @@ export const BRIDGE_REQUIREMENT = [
 ].join(" and ")
 
 /** Asks macOS whether the running program `pid` meets the requirement; `+` marks a process id. */
-export const codesignArgs = (pid: number): string[] => [
+const codesignArgs = (pid: number): string[] => [
   "--verify",
   `-R=${BRIDGE_REQUIREMENT}`,
   `+${pid}`,

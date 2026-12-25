@@ -157,3 +157,30 @@ test("a 401 signs out without settling", async () => {
   expect(onSignedOut).toHaveBeenCalledTimes(1)
   expect(onSettled).not.toHaveBeenCalled()
 })
+
+test("an item changed since says so, and shows what stood there before", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        Response.json(
+          {
+            code: "changed_since",
+            message: "changed",
+            notPutBack: [{ field: "title", before: "Buy soil" }],
+          },
+          { status: 409 }
+        )
+      )
+    )
+  )
+  await mount("available")
+  await act(async () => {
+    button("Undo")?.click()
+    await tick()
+  })
+  expect(region("alert")).toBe("Changed again since, so not undone.")
+  expect(container.textContent).toContain("Not put back: title.")
+  expect(container.textContent).toContain("The title before: Buy soil")
+  expect(button("Retry")).toBeDefined()
+})

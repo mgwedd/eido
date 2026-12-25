@@ -174,20 +174,21 @@ describe("what can be turned on or off", () => {
 })
 
 describe("the title", () => {
+  const whole = { backup: backupFresh, chain: chainOk }
+
   test("healthy needs every part on, no problem, a backup that is not old and a whole record", () => {
-    expect(healthTitle(setup(), running, {})).toBe("eido is healthy")
-    expect(
-      healthTitle(setup(), running, { backup: backupFresh, chain: chainOk })
-    ).toBe("eido is healthy")
-    expect(healthTitle(setup(), stopped, {})).toBe("Part of eido is off")
+    expect(healthTitle(setup(), running, whole)).toBe("eido is healthy")
+    expect(healthTitle(setup(), stopped, whole)).toBe("Part of eido is off")
     // A model that was never set up is something to do, not something that went off.
-    expect(healthTitle(setup(), llamaOnly, {})).toBe("eido needs a look")
-    expect(healthTitle(setup({ mac: "not-answering" }), [], {})).toBe(
+    expect(healthTitle(setup(), llamaOnly, whole)).toBe("eido needs a look")
+    expect(healthTitle(setup({ mac: "not-answering" }), undefined, whole)).toBe(
       "Part of eido is off"
     )
-    expect(healthTitle(setup({ problems: [problem()] }), running, {})).toBe(
-      "eido needs a look"
-    )
+    expect(
+      healthTitle(setup({ problems: [problem({ level: "stop" })] }), running, {
+        ...whole,
+      })
+    ).toBe("eido needs a look")
     expect(healthTitle(setup(), running, { backup: backupStale })).toBe(
       "eido needs a look"
     )
@@ -196,11 +197,27 @@ describe("the title", () => {
     )
   })
 
+  test("something that waits is in the title, so it never stands beside healthy", () => {
+    expect(healthTitle(setup({ problems: [problem()] }), running, whole)).toBe(
+      "eido works, with one thing to look at"
+    )
+    expect(
+      healthTitle(setup({ problems: [problem(), problem()] }), running, whole)
+    ).toBe("eido works, with two things to look at")
+  })
+
   test("a note, or a backup nobody set up, does not make it unwell", () => {
     expect(
       healthTitle(setup({ problems: [problem({ level: "note" })] }), running, {
         backup: backupNeverRun,
+        chain: chainOk,
       })
     ).toBe("eido is healthy")
+  })
+
+  test("nothing is called healthy before the parts, the backup and the record are read", () => {
+    expect(healthTitle(setup(), undefined, whole)).toBeNull()
+    expect(healthTitle(setup(), running, { backup: backupFresh })).toBeNull()
+    expect(healthTitle(setup(), running, { chain: chainOk })).toBeNull()
   })
 })

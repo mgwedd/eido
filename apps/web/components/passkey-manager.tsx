@@ -36,7 +36,7 @@ const NOT_ANSWERED =
   "Not revoked: the gate did not answer as expected. Nothing changed."
 
 /** "Oct 2, 2026", in the owner's own locale. */
-const day = (iso: string) =>
+export const day = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" })
 
 /** What the owner calls a key: this browser, the iPhone app, or a passkey somewhere else. */

@@ -48,6 +48,29 @@ export class OpensAccess extends Error {
   }
 }
 
+/**
+ * Runs a change that needs no signature, and leaves one row in the log when it would have opened
+ * something: whoever holds the session tried to open access without the passkey.
+ */
+export function refusedOpening<T>(
+  db: DatabaseSync,
+  target: string,
+  change: () => T
+): T {
+  try {
+    return change()
+  } catch (error) {
+    if (error instanceof OpensAccess)
+      append(db, {
+        actor: "owner",
+        action: "access.open_refused",
+        target,
+        detailHash: payloadHash({ target }),
+      })
+    throw error
+  }
+}
+
 export type OwnerTable<T> = {
   /** Parses a value as `prepare` does; throws `OwnerTableInvalid`. */
   checked: (value: unknown) => T
@@ -209,12 +232,14 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
       const parsed = checked(value)
       if (canonicalize(approved(db) ?? null) === canonicalize(parsed))
         return parsed
-      return controlTransaction(db, "narrowing", () => {
-        if (options.narrower?.(approved(db), parsed) !== true)
-          throw new OpensAccess(name)
-        storeNarrowing(db, target, parsed)
-        return parsed
-      })
+      return refusedOpening(db, target, () =>
+        controlTransaction(db, "narrowing", () => {
+          if (options.narrower?.(approved(db), parsed) !== true)
+            throw new OpensAccess(name)
+          storeNarrowing(db, target, parsed)
+          return parsed
+        })
+      )
     },
   }
 }

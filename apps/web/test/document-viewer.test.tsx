@@ -2,10 +2,7 @@
 import { act } from "react"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import type { CoreApiDocumentView } from "@eido/schemas"
-import {
-  DocumentViewer,
-  validateFromParam,
-} from "../components/document-viewer"
+import { DocumentViewer } from "../components/document-viewer"
 import DocumentThing from "../components/things/document"
 import {
   createdCollection,
@@ -154,27 +151,6 @@ const facts = () => {
 const marks = () =>
   [...page.el().querySelectorAll("mark")].map((el) => el.textContent)
 
-describe("validateFromParam", () => {
-  test("nothing to go back to when absent", () => {
-    expect(validateFromParam(undefined)).toBeNull()
-    expect(validateFromParam("")).toBeNull()
-  })
-
-  test.each([
-    "//evil.com",
-    "http://evil.com",
-    "javascript:alert(1)",
-    "/\\evil.com",
-    "/foo:bar",
-  ])("refuses %s, which leaves the app", (from) => {
-    expect(validateFromParam(from)).toBeNull()
-  })
-
-  test("keeps a path of the app with its query", () => {
-    expect(validateFromParam("/?open=bills&at=a:b")).toBe("/?open=bills&at=a:b")
-  })
-})
-
 describe("the document card", () => {
   test("the title is its name, the facts come first, and the text is full size", async () => {
     core()
@@ -260,10 +236,10 @@ describe("the document card", () => {
   test("nothing read in it: whose it is and where it came from instead", async () => {
     core(viewWith({ name: null }, { extractions: [] }))
     await page.show(<DocumentViewer sha256={SHA256} size="card" />)
-    expect(page.title()).toBe("drive (aaaaaaaa)")
+    expect(page.title()).toBe("Google Drive (aaaaaaaa)")
     expect(facts()).toEqual([
       "Business: Acme Corp",
-      "From: Drive",
+      "From: Google Drive",
       "Added: Mar 1, 2026",
     ])
   })
@@ -303,7 +279,7 @@ describe("a document, full size", () => {
       "Vendor: Example Roofing Co. · line 1 · verified",
       "Total: $3,250.00 · line 9 · verified",
       "Business: Acme Corp",
-      "From: Drive",
+      "From: Google Drive",
       "Added: Mar 1, 2026",
     ])
     expect(page.href("Pay invoice")).toBe("/?open=bills&obligation=10")
@@ -341,12 +317,18 @@ describe("a document, full size", () => {
     expect(page.text()).toContain("Page 2")
   })
 
-  test("Back is there only for a document opened from somewhere in the app", async () => {
-    core()
-    await page.show(<DocumentViewer sha256={SHA256} from="/?open=bills" />)
-    expect(page.href("Back")).toBe("/?open=bills")
-    await page.show(<DocumentViewer sha256={SHA256} from="//evil.com" />)
-    expect(page.find("Back")).toHaveLength(0)
+  test.each([
+    "../../../auth/logout?x=",
+    "..",
+    `${SHA256}/../../connectors`,
+    `${SHA256}?x=1`,
+    "A".repeat(64),
+    "",
+  ])("%j is no document, and nothing is asked for it", async (id) => {
+    const asked = core()
+    await page.show(<DocumentThing params={{ id }} size="card" />)
+    expect(page.text()).toBe("This document is not here.")
+    expect(asked).toEqual([])
   })
 
   test("a place outside the text still opens the document, and says so", async () => {

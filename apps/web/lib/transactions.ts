@@ -16,8 +16,9 @@ export interface CachedTransactions {
   data: CoreApiTransactionList
 }
 
+// Reading `window.localStorage` itself throws where storage is blocked, so it is always in a try.
+
 export function loadCachedTransactions(): CachedTransactions | null {
-  if (typeof window === "undefined" || !window.localStorage) return null
   try {
     const raw = window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)
     if (!raw) return null
@@ -47,7 +48,6 @@ export function saveCachedTransactions(
   data: CoreApiTransactionList,
   now: Date = new Date()
 ): void {
-  if (typeof window === "undefined" || !window.localStorage) return
   try {
     const entry: CachedTransactions = {
       storedAt: now.toISOString(),
@@ -60,11 +60,10 @@ export function saveCachedTransactions(
 }
 
 export function clearCachedTransactions(): void {
-  if (typeof window === "undefined" || !window.localStorage) return
   try {
     window.localStorage.removeItem(TRANSACTIONS_CACHE_KEY)
   } catch {
-    // Storage disabled
+    // Storage is blocked, so nothing was kept.
   }
 }
 

@@ -117,6 +117,18 @@ const BY_ITSELF: ReadonlySet<string> = new Set([
   ...GATE_AUDIT_READ_ACTIONS,
 ])
 
+/** Moves a proposal from one state to the next, whoever does it. */
+const STEP: GateAuditAction = "intent.transition"
+
+/**
+ * Whether eido writes such a row by itself. That includes a waiting proposal it lets go: the way to
+ * do it is gone, the to-do is like that already, or the owner's rules had closed it. As `system` the
+ * gate can do nothing else to a proposal (`EDGES` in its intents.ts), so nothing ran and nobody
+ * decided; to the version before it waits again, and that one lets it go or asks.
+ */
+const byItself = (action: string, actor: string): boolean =>
+  BY_ITSELF.has(action) || (action === STEP && actor === "system")
+
 /**
  * Whether the audit log at `path` still holds `head`, with nothing after it but what eido writes by
  * itself. Then nothing was approved, sent or signed since, and an older copy forgets none of that.
@@ -141,9 +153,9 @@ export function nothingDecided(
         return false
     }
     return db
-      .prepare("SELECT DISTINCT action FROM audit_log WHERE seq > ?")
+      .prepare("SELECT DISTINCT action, actor FROM audit_log WHERE seq > ?")
       .all(Number(seq))
-      .every(({ action }) => BY_ITSELF.has(String(action)))
+      .every(({ action, actor }) => byItself(String(action), String(actor)))
   } finally {
     db.close()
   }

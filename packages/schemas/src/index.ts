@@ -92,12 +92,14 @@ export {
   validateAccessTryAnswer,
   validateAccessTryRequest,
   validateGateAccessCompletion,
+  validateGateAccessDrops,
   validateGateAccessPrepared,
   validateGateAccessSuggestion,
   validateGateAccessSuggestionAnswer,
   validateGateAccessValue,
   validateGateAccessView,
   validateGateAssistantLookFacts,
+  validateGateAssistantLookFound,
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
@@ -237,7 +239,6 @@ export {
   validateCoreApiEntityList,
   validateCoreApiAssignmentList,
   validateCoreApiAccountList,
-  validateCoreApiSendFrom,
   validateCoreApiConnectorSyncStatus,
   validateCoreApiError,
   validateCoreApiTodayDueSoon,
@@ -449,6 +450,7 @@ export {
   accessRulesProblem,
   areaThing,
   decide,
+  groupAreas,
   groupThing,
   itemThing,
   joinReading,
@@ -460,15 +462,20 @@ export {
 export type {
   AccessChange,
   AccessDecision,
-  AccessMatch,
   AccessPlace,
   AccessThing,
 } from "./access/decide"
 export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
-export { TOPIC_UNJUDGED, groupsOf, matchEntry } from "./access/groups"
-export type { AccessFacts } from "./access/groups"
+export {
+  TOPIC_UNJUDGED,
+  groupsOf,
+  lacksCountryCode,
+  matchEntry,
+} from "./access/groups"
+export type { AccessFacts, AccessMatch } from "./access/groups"
 export {
   findPrivate,
+  flaggedText,
   foldText,
   holdsPassword,
   maskText,
@@ -483,16 +490,32 @@ export type {
 } from "./access/mask"
 export { readsAsAddress, wholeRun } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
+export {
+  COMMON_STOP_WORDS,
+  normalize,
+  searchWords,
+  soundex,
+  SPELLED_FROM,
+  tokenize,
+  viewHolds,
+  withinOneEdit,
+  wordsHeld,
+} from "./access/find"
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {
-  ACT_WORDS,
   AREA_WORDS,
   HIDE_WORDS,
-  dialName,
+  actInWords,
+  actTip,
+  actWords,
+  areasInWords,
+  hideInWords,
   hideWords,
   levelWords,
+  possibleAreas,
   ruleSentence,
+  seeInWords,
   seeWords,
   sentenceText,
 } from "./access/words"

@@ -24,7 +24,7 @@ const bridgeVault = (home: string): string =>
  * How many Bridges run, from `ps -axo pid=,ppid=,args=`: a launcher starts further processes of the
  * same app, so only those whose parent is not Bridge count.
  */
-export function bridgeCopies(ps: string): number {
+function bridgeCopies(ps: string): number {
   const rows = ps.split("\n").flatMap((line) => {
     const [, pid, parent, args = ""] =
       /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? []

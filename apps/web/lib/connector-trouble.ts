@@ -100,7 +100,7 @@ export function connectorTrouble(
 }
 
 /** The gate's problems, or none while it does not give them: the connections still show then. */
-export async function loadProblems(
+async function loadProblems(
   signal: AbortSignal
 ): Promise<readonly SetupProblem[]> {
   try {

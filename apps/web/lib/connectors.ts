@@ -75,6 +75,39 @@ const MAIL_NAMES: Readonly<Record<string, string>> = {
 export const sendsMail = (name: string): boolean =>
   Object.hasOwn(MAIL_NAMES, name)
 
+export type SendingAccount = {
+  name: string
+  address?: string
+  /** A newer setup waits for the owner; until then it may not be able to send. */
+  waits?: true
+}
+
+/** What eido sends email from: each mail connector that is on and holds the sign-in it sends with. */
+export function sendingAccounts({
+  connectors,
+  googleTargets,
+}: Pick<
+  GateConnectorSettings,
+  "connectors" | "googleTargets"
+>): SendingAccount[] {
+  return connectors.flatMap(({ name, enabled, update, accountEmail }) => {
+    const mail = MAIL_NAMES[name]
+    if (
+      mail === undefined ||
+      !enabled ||
+      (name === "gmail" && googleTargets?.gmail?.credentialStored === false)
+    )
+      return []
+    return [
+      {
+        name: mail,
+        ...(accountEmail === undefined ? {} : { address: accountEmail }),
+        ...(update === undefined ? {} : { waits: true }),
+      },
+    ]
+  })
+}
+
 /** "owner@example.com (Gmail)": the account an email is sent from. */
 export function mailAccountLabel(
   connector: string | undefined,

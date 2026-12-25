@@ -71,7 +71,7 @@ describeStates("Recovery states", [
     state: "matured: ready to create the passkey",
     render: card(waiting(recoveryFixtures.matured), "ABCD"),
     role: "status",
-    message: "The wait is over. Create a new passkey on this phone.",
+    message: "The wait is over.",
   },
   {
     state: "loading: waiting for the passkey",
@@ -91,7 +91,7 @@ describeStates("Recovery states", [
     state: "expired",
     render: card(waiting(recoveryFixtures.expired), "ABCD"),
     role: "status",
-    message: "This recovery ran out. Start again with your key.",
+    message: "Start again with your key.",
   },
   {
     state: "cancelled from a signed-in device",

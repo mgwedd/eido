@@ -35,54 +35,63 @@ afterEach(() => {
 })
 
 function press(init: KeyboardEventInit, target: EventTarget = document.body) {
-  return act(() => {
+  return act(async () => {
     target.dispatchEvent(
       new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
     )
+    await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
 
 const isDark = () => document.documentElement.classList.contains("dark")
 
-test("starts dark and toggles with the d key", () => {
+test("starts dark and toggles with the d key", async () => {
   expect(isDark()).toBe(true)
-  press({ key: "d" })
+  await press({ key: "d" })
   expect(isDark()).toBe(false)
-  press({ key: "D" })
+  await press({ key: "D" })
   expect(isDark()).toBe(true)
 })
 
-test("ignores other keys, modifiers and repeats", () => {
-  press({ key: "x" })
-  press({ key: "d", metaKey: true })
-  press({ key: "d", ctrlKey: true })
-  press({ key: "d", altKey: true })
-  press({ key: "d", repeat: true })
+test("ignores other keys, modifiers and repeats", async () => {
+  await press({ key: "x" })
+  await press({ key: "d", metaKey: true })
+  await press({ key: "d", ctrlKey: true })
+  await press({ key: "d", altKey: true })
+  await press({ key: "d", repeat: true })
   expect(isDark()).toBe(true)
 })
 
-test("ignores events that were already handled", () => {
+test("ignores events that were already handled", async () => {
   const handled = (event: Event) => event.preventDefault()
   document.body.addEventListener("keydown", handled)
-  press({ key: "d" })
+  await press({ key: "d" })
   document.body.removeEventListener("keydown", handled)
   expect(isDark()).toBe(true)
 })
 
-test("does not toggle while typing in a form field", () => {
-  const field = container.querySelector("input")!
-  press({ key: "d" }, field)
+test("ignores a key that a later listener takes, as in g then d", async () => {
+  const taken = (event: Event) => event.preventDefault()
+  window.addEventListener("keydown", taken)
+  await press({ key: "d" })
+  window.removeEventListener("keydown", taken)
   expect(isDark()).toBe(true)
 })
 
-test("does not toggle while typing in an editable element", () => {
+test("does not toggle while typing in a form field", async () => {
+  const field = container.querySelector("input")!
+  await press({ key: "d" }, field)
+  expect(isDark()).toBe(true)
+})
+
+test("does not toggle while typing in an editable element", async () => {
   const editable = container.querySelector("[data-testid=editable]")!
   Object.defineProperty(editable, "isContentEditable", { value: true })
-  press({ key: "d" }, editable)
+  await press({ key: "d" }, editable)
   expect(isDark()).toBe(true)
 })
 
-test("toggles when the event target is not an element", () => {
-  press({ key: "d" }, window)
+test("toggles when the event target is not an element", async () => {
+  await press({ key: "d" }, window)
   expect(isDark()).toBe(false)
 })

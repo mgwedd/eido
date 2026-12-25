@@ -52,7 +52,11 @@ export function createAskStops(): AskStops {
 export type AskStopResult =
   { ok: true } | { ok: false; code: "invalid"; issues: readonly string[] }
 
-/** `POST /ask/stop`. The answer is the same whether or not the question still ran. */
+/**
+ * `POST /ask/stop`. The answer is the same whether or not the question still ran. A question whose
+ * change the gate had accepted goes on to its end: nothing more is proposed, and its answer, with
+ * what was proposed, is stored in the thread and sent as the stream's `final`.
+ */
 export function askStopRoute(stops: AskStops, raw: unknown): AskStopResult {
   const checked = validateCoreApiAskStopRequest(raw)
   if (!checked.ok) return { ok: false, code: "invalid", issues: checked.errors }

@@ -74,8 +74,7 @@ describeStates("Ask designed states", [
     render: () =>
       render({ status: "ready", question: "Find invoice", result: truncated }),
     role: "alert",
-    message:
-      "The model may not have read all supplied context. Treat this answer with caution.",
+    message: "Eido may not have read everything for this answer.",
   },
   {
     state: "error: the model is not answering",
