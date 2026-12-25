@@ -24,6 +24,8 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     /// `tap` when the gate takes the owner's tap for this one: eido can undo it and nobody else is
     /// told. Anything else, or nothing, is signed.
     var confirm: String?
+    /// What the gate knows of it beside the payload. Never part of what is hashed or signed.
+    var about: ApprovalAbout?
 }
 
 /// A proposal whose payload this iPhone checked: the text hashes to what the gate said, it has one

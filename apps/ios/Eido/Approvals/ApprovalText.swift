@@ -42,6 +42,17 @@ struct ApprovalClock: Equatable, Sendable {
     /// "Thu, Jan 7, 2027, 10:00 AM EST"
     func moment(_ date: Date) -> String { "\(day(date)), \(zonedTime(date))" }
 
+    /// "Thu, Jan 7, 2027, 10:00 AM to 11:00 AM EST", with both days where they differ.
+    func span(_ from: Date, _ to: Date) -> String {
+        dayKey(from) == dayKey(to)
+            ? "\(day(from)), \(time(from)) to \(zonedTime(to))" : "\(moment(from)) to \(moment(to))"
+    }
+
+    /// "Fri, Jan 8, 2027 to Sat, Jan 9, 2027, all day"
+    static func allDay(_ first: String, _ last: String) -> String {
+        first == last ? "\(first), all day" : "\(first) to \(last), all day"
+    }
+
     private var style: Date.FormatStyle {
         Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
     }

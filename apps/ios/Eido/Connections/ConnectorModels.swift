@@ -42,6 +42,10 @@ struct Connector: Decodable, Equatable, Sendable {
     /// It works, and its newer rules wait for the owner.
     var waitingUpdate: Update? { enabled ? update : nil }
 
+    /// All that differs between the rules it was approved with and the ones that wait, line by line.
+    /// Nil for a paused connection whose new rules the Mac does not have yet, or does not list.
+    var difference: Update? { waitingUpdate ?? (pausedByChange == nil ? nil : update) }
+
     /// It answers only while someone is signed in on the Mac, and nobody is.
     var needsMacSignIn: Bool { enabled && unavailable == "session_unavailable" }
 

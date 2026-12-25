@@ -24,7 +24,7 @@ enum DemoApprovals {
         var nonce: String?
 
         var hash: String { ApprovalChallenge.hash(of: payload) }
-        var isBatchable: Bool { kind.hasPrefix("things.") }
+        var isBatchable: Bool { kind.hasPrefix("things.") || kind.hasPrefix("apple.") }
         var needsFace: Bool { isAlwaysSigned || !DemoApprovals.tapped.contains(kind) }
 
         /// When a new event would be, for the day to show it as proposed.
@@ -49,6 +49,8 @@ enum DemoApprovals {
         var waiting: [Proposal]
         var decided: [Decided] = []
         fileprivate var count = 0
+        /// The mailbox answers from the second time it is asked, so an approval that waits for it shows.
+        fileprivate var isMailboxAsleep = true
 
         init(now: Date) { waiting = DemoApprovals.proposals(now: now) }
     }
@@ -107,7 +109,10 @@ enum DemoApprovals {
 
     private static func proposals(now: Date) -> [Proposal] {
         let days = Days(now: now)
-        return [email(days), event(days), todo(days), schedule(days), long(days), confirm(days)]
+        return [
+            email(days), event(days), todo(days), schedule(days), long(days), confirm(days), guest(days),
+            cancelled(days), trash(days), reminder(days), alike(days),
+        ]
     }
 
     private static func email(_ days: Days) -> Proposal {
@@ -126,8 +131,13 @@ enum DemoApprovals {
         return Proposal(
             id: "demo-email", kind: "email.send", payload: canonical(payload), createdAt: days.ago(minutes: 190),
             documentIds: ["demo-mail-workshop", "demo-doc-room"],
-            rationale: "You haven't approved a new email to someone it goes to before.", isFromGate: true)
+            rationale: "\(asked) \(firstEmail)", isFromGate: true)
     }
+
+    /// What the gate writes on everything a remote assistant proposes, and on this email.
+    private static let asked = "Proposed by Claude through the eido connector. Approve only if you asked for it."
+    private static let firstEmail =
+        "You haven't approved a new email to someone it goes to before. Once this one is sent, later emails to the business addresses in To may go without asking."
 
     private static func event(_ days: Days) -> Proposal {
         let args: JSONValue = [
@@ -171,6 +181,52 @@ enum DemoApprovals {
             createdAt: days.ago(minutes: 40), documentIds: ["demo-doc-lease", "demo-doc-insurance"],
             rationale: "You asked for a full list of questions about the lease.")
     }
+
+    /// Adds someone to an event, who is then sent all of it.
+    private static func guest(_ days: Days) -> Proposal {
+        let args: JSONValue = ["eventUid": "demo-dinner", "guests": ["ada@example.com", "rosa@example.net"]]
+        return Proposal(
+            id: "demo-guest", kind: "calendar.edit", payload: canonical(["kind": "calendar.edit", "args": args]),
+            createdAt: days.ago(minutes: 18), rationale: "Ada asked whether Rosa can come too.")
+    }
+
+    private static func cancelled(_ days: Days) -> Proposal {
+        Proposal(
+            id: "demo-cancel", kind: "calendar.delete",
+            payload: canonical(["kind": "calendar.delete", "args": ["eventUid": "demo-sail"]]),
+            createdAt: days.ago(minutes: 16), rationale: "The forecast for that afternoon is 35 knots.")
+    }
+
+    private static func trash(_ days: Days) -> Proposal {
+        Proposal(
+            id: "demo-trash", kind: "email.trash",
+            payload: canonical(["kind": "email.trash", "connector": "gmail", "args": ["messageIds": ["demo-19a4"]]]),
+            createdAt: days.ago(minutes: 14), rationale: "You said that you keep slip 22 over the winter.")
+    }
+
+    private static func reminder(_ days: Days) -> Proposal {
+        Proposal(
+            id: "demo-reminder", kind: "apple.reminder_complete",
+            payload: canonical(["kind": "apple.reminder_complete", "args": ["id": "demo-rem-7"]]),
+            createdAt: days.ago(minutes: 12), rationale: "The marina wrote that the pump is fixed.")
+    }
+
+    /// An address that is easy to take for the marina's.
+    private static func alike(_ days: Days) -> Proposal {
+        let args: JSONValue = [
+            "to": [.string("office@\(alikeDomain)")], "subject": "Slip 22: new bank details",
+            "body": "Hello,\n\nThanks for the new details. Which month do they start with?\n\nSam",
+        ]
+        let payload: JSONValue = [
+            "kind": "email.send", "connector": "gmail", "from": "sam@example.com",
+            "recipientDomains": [["domain": .string(alikeDomain), "kind": "business"]], "args": args,
+        ]
+        return Proposal(
+            id: "demo-alike", kind: "email.send", payload: canonical(payload), createdAt: days.ago(minutes: 10),
+            rationale: asked, isFromGate: true)
+    }
+
+    private static let alikeDomain = "harborrnarina.example.com"
 
     private static func confirm(_ days: Days) -> Proposal {
         let source: JSONValue = ["docSha256": "demo-doc-lease", "page": 2, "line": 14, "start": 0, "end": 7]
@@ -261,7 +317,99 @@ enum DemoApprovals {
         prepared["rationale"] = proposal.rationale.map(JSONValue.string)
         if proposal.isFromGate { prepared["rationaleFrom"] = "gate" }
         prepared["confirm"] = proposal.needsFace ? "passkey" : "tap"
+        if var said = about(proposal, &world) {
+            said["version"] = 1
+            prepared["about"] = .object(said)
+        }
         return .object(prepared)
+    }
+
+    // MARK: - What the gate says beside the payload
+
+    /// What an id in the payload names, and the gate's own sentences, worked out again each time.
+    private static func about(_ proposal: Proposal, _ world: inout DemoWorld) -> [String: JSONValue]? {
+        guard let args = (try? StrictJSON.parse(proposal.payload))?["args"]?.members else { return nil }
+        switch proposal.kind {
+        case "calendar.create":
+            guard args["guests"]?.items?.isEmpty == false else { return nil }
+            return ["event": ["sent": seen(args)]]
+        case "calendar.edit", "calendar.delete":
+            guard let uid = args["eventUid"]?.string, let stored = events(Days(now: world.now))[uid] else {
+                return missing("eido no longer has this event, so it can't say which one it is and can't change it.")
+            }
+            guard proposal.kind == "calendar.edit" else {
+                return [
+                    "event": ["now": seen(stored)], "notes": [note("Each guest gets an email that it is cancelled.")],
+                ]
+            }
+            let changed = stored.merging(args) { _, new in new }
+            let before = stored["guests"]?.strings ?? []
+            let after = changed["guests"]?.strings ?? []
+            var event: [String: JSONValue] = ["now": seen(stored), "sent": seen(changed)]
+            let joins = after.filter { !before.contains($0) }
+            let leaves = before.filter { !after.contains($0) }
+            if !joins.isEmpty { event["joins"] = .array(joins.map(JSONValue.string)) }
+            if !leaves.isEmpty { event["leaves"] = .array(leaves.map(JSONValue.string)) }
+            guard !after.isEmpty else { return ["event": .object(event)] }
+            let whole = "Each guest gets the whole event by email: its title, place, notes and time."
+            return ["event": .object(event), "notes": [note(whole)]]
+        case "email.trash":
+            guard !world.approvals.isMailboxAsleep else {
+                world.approvals.isMailboxAsleep = false
+                return missing("eido can't read this email right now, so it can't say which one it is.")
+            }
+            return ["emails": [[
+                "id": "demo-19a4", "subject": "Winter storage, last places", "date": demoStamp(world.at(8, day: -3)),
+                "from": "Cove Boatyard <hello@coveboatyard.example.com>",
+            ]]]
+        case "apple.reminder_complete":
+            return ["reminder": [
+                "title": "Ask about the bilge pump", "list": "Boat", "due": demoStamp(world.at(17, day: 1)),
+            ]]
+        case "email.send":
+            let to = args["to"]?.strings ?? []
+            if to.contains(where: { $0.hasSuffix("@\(alikeDomain)") }) {
+                let words = "\(alikeDomain) looks like harbormarina.example.com, which you know, but it is another address."
+                return ["notes": [note(words, warns: true)]]
+            }
+            return proposal.isFromGate ? ["notes": [note(firstEmail)]] : nil
+        default: return nil
+        }
+    }
+
+    private static func note(_ text: String, warns: Bool = false) -> JSONValue {
+        ["text": .string(text), "warns": .bool(warns)]
+    }
+
+    private static func missing(_ text: String) -> [String: JSONValue] {
+        ["missing": ["text": .string(text), "waits": true]]
+    }
+
+    /// The events eido made that a proposal here is about.
+    private static func events(_ days: Days) -> [String: [String: JSONValue]] {
+        [
+            "demo-dinner": [
+                "entity": "personal", "category": "friends", "title": "Dinner after the workshop",
+                "start": days.at(19, 0, on: days.thursday), "end": days.at(21, 30, on: days.thursday), "allDay": false,
+                "location": "Kai's place, 5 Elm Street", "description": "The street door code is 4412. Bring the good bread.",
+                "guests": ["ada@example.com"],
+            ],
+            "demo-sail": [
+                "entity": "personal", "title": "Afternoon sail", "start": days.at(14, 0, on: days.thursday),
+                "end": days.at(17, 0, on: days.thursday), "allDay": false, "location": "Harbor Marina, slip 22",
+                "guests": ["ada@example.com", "kai@example.org"],
+            ],
+        ]
+    }
+
+    /// An event as its guests get it: the gate puts the calendar and the category before the title.
+    private static func seen(_ event: [String: JSONValue]) -> JSONValue {
+        let kept = ["start", "end", "allDay", "location", "description", "guests"]
+        var sent = event.filter { kept.contains($0.key) }
+        let place = [event["entity"]?.string, event["category"]?.string].compactMap { $0 }.joined(separator: " - ")
+        sent["title"] = .string("[\(place)] \(event["title"]?.string ?? "")")
+        if sent["guests"] == nil { sent["guests"] = [] }
+        return .object(sent)
     }
 
     /// The kinds the gate takes a tap for: eido can undo them and nobody else is told.
@@ -288,6 +436,9 @@ enum DemoApprovals {
         case "email.draft": "Saved an email draft in Gmail"
         case "email.trash": "Moved an email to the trash in Gmail"
         case "calendar.create": "Sent a calendar invitation"
+        case "calendar.edit": "Changed a calendar event"
+        case "calendar.delete": "Cancelled a calendar event"
+        case "apple.reminder_complete": "Completed a reminder in Apple Reminders"
         case "things.add_todo": "Added a to-do in Things"
         case "things.schedule_todo": "Scheduled a to-do in Things"
         case "confirm.field": "Confirmed a value"

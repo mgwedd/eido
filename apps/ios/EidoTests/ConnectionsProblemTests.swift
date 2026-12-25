@@ -48,7 +48,7 @@ struct ConnectionsProblemTests {
         #expect(drift?.why == "What Drive can do changed since you approved it, so eido paused it.")
         #expect(drift?.needsOwner == true)
         let moved = try problem("drive", #""enabled":false,"drift":{"added":[],"removed":[]}"#)
-        #expect(moved?.why == "An eido update changed how it reads Drive.")
+        #expect(moved?.why == "An eido update changed its rules for Drive, so eido paused it.")
     }
 
     @Test("eido tries again by itself and says when")

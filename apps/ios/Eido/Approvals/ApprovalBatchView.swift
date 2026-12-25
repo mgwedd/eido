@@ -129,10 +129,10 @@ struct BatchScreen: View {
                         Text("Changed. This is how it is now.").foregroundStyle(Palette.waiting)
                     }
                     if let settled = settled(item) { Text(verbatim: settled).foregroundStyle(Palette.ink) }
-                    ApprovalBody(content: item.content, names: names, state: .waiting, session: session) { long in
-                        // Two of them can each have a text of the same name.
-                        reading = ApprovalReading(id: "\(item.id) \(long.id)", title: long.title, text: long.text)
-                    }
+                    ApprovalBody(
+                        content: item.content, names: names, state: .waiting, session: session, read: open(item))
+                    ApprovalFactsView(facts: item.facts, read: open(item))
+                    ApprovalNotesView(facts: item.facts)
                     ApprovalOrigin(approval: item.approval, waited: nil, session: session)
                 }
                 .padding(16)
@@ -140,6 +140,13 @@ struct BatchScreen: View {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.waiting, style: .flowWaiting)
                 }
             }
+        }
+    }
+
+    /// Two of them can each have a text of the same name.
+    private func open(_ item: ApprovalBatchModel.Read) -> (ApprovalReading) -> Void {
+        return { long in
+            reading = ApprovalReading(id: "\(item.id) \(long.id)", title: long.title, text: long.text)
         }
     }
 

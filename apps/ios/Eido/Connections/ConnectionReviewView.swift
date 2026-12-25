@@ -38,7 +38,7 @@ struct ConnectionReviewView: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
             if review.new.isEmpty && review.gone.isEmpty {
-                Text("What it can do is the same. An address or a limit it uses changed.").foregroundStyle(Palette.secondary)
+                Text(review.unchanged).foregroundStyle(Palette.secondary)
             }
             list(rows)
             if !review.places.isEmpty {

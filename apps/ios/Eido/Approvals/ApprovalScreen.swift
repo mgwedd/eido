@@ -144,8 +144,10 @@ private struct ApprovalPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ApprovalBody(
-                content: content, names: names, state: state, session: session, original: model.original
+                content: content, names: names.unless(model.facts), state: state, session: session,
+                original: model.original
             ) { reading = $0 }
+            if let facts = model.facts { ApprovalFactsView(facts: facts) { reading = $0 } }
             ApprovalOrigin(approval: approval, waited: waited, session: session)
         }
     }

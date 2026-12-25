@@ -53,7 +53,12 @@ struct ApprovalBar: View {
 
     @ViewBuilder
     private var ready: some View {
-        ApprovalReach(text: model.content?.reach)
+        if let facts = model.facts, let content = model.content {
+            ApprovalNotesView(facts: facts)
+            if facts.held != nil, !model.isSpent { lookAgain }
+            ApprovalReach(text: facts.name)
+            ApprovalReach(text: facts.reach(content))
+        }
         if model.waitsForOriginal, !model.isSpent { original }
         if model.isSpent, model.work == nil {
             if model.isSlow { LoadingNote(isSlow: true) }
@@ -68,6 +73,13 @@ struct ApprovalBar: View {
                 approveButton
             }
         }
+    }
+
+    /// The gate looks once more for what this is about. Turning it down needs no wait.
+    private var lookAgain: some View {
+        Button("Try again") { Task { await model.reload() } }
+            .buttonStyle(.outlineWide)
+            .disabled(model.work != nil)
     }
 
     /// A forward can't go before the email it passes on was on screen. Turning it down needs no wait.

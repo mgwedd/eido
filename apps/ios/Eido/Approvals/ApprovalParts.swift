@@ -107,6 +107,10 @@ struct ApprovalFieldList: View {
                 Text(verbatim: name).foregroundStyle(Palette.ink)
                 Text("Its name now, not part of what you approve").font(.footnote).foregroundStyle(Palette.muted)
             }
+            if field.named == .messages, names.isMailUnnamed {
+                Text(field.lines.count == 1 ? "eido can't say which email this is" : "eido can't say which emails these are")
+                    .foregroundStyle(Palette.waiting)
+            }
             if field.isLong {
                 ApprovalLongText(
                     reading: ApprovalReading(id: field.id, title: field.label, text: field.value), read: read)
@@ -213,7 +217,7 @@ struct ApprovalOrigin: View {
                 if approval.prepared.rationaleFrom == "gate" {
                     Text("Claude asked for this").foregroundStyle(Palette.secondary)
                 }
-                if let rationale = approval.prepared.rationale { note(rationale) }
+                if let rationale = ApprovalFacts.rationale(approval.prepared) { note(rationale) }
                 if !ids.isEmpty { madeFrom }
                 if approval.prepared.editedFrom != nil {
                     Text("Edited from an earlier version").foregroundStyle(Palette.secondary)
