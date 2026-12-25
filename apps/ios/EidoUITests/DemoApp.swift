@@ -160,7 +160,7 @@ struct DemoApp {
 
     /// Scrolls until `element` can be tapped.
     func reach(_ element: XCUIElement, _ step: String, in surface: XCUIElement) throws {
-        for _ in 0..<8 {
+        for _ in 0..<12 {
             if element.exists, element.isHittable { return }
             scroll(surface)
         }
@@ -175,11 +175,16 @@ struct DemoApp {
 
     /// Holds at the end of the drag, so the page stops where it was let go.
     private func scroll(_ surface: XCUIElement) {
-        // The chat runs on under its dock, and a drag that starts there does not move it.
-        let covered = app.navigationBars.firstMatch.exists ? 0 : max(surface.frame.maxY - visiblePage.maxY, 0)
-        let free = 1 - min(covered / max(surface.frame.height, 1), 0.6)
-        let from = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8 * free))
-        let to = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25 * free))
+        // The chat runs on under its header and its dock. A drag that starts there does not move it, and
+        // one that is longer than what shows between them could pass a row by.
+        let frame = surface.frame
+        let shown = app.navigationBars.firstMatch.exists ? frame : frame.intersection(visiblePage)
+        let free = shown.height < 100 ? frame : shown
+        func point(_ part: CGFloat) -> XCUICoordinate {
+            let y = (free.minY + free.height * part - frame.minY) / max(frame.height, 1)
+            return surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y))
+        }
+        let from = point(0.8), to = point(0.25)
         from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.1)
     }
 
@@ -191,6 +196,9 @@ struct DemoApp {
         var top = page.minY, bottom = page.maxY
         if bar.exists {
             top = max(top, bar.frame.maxY)
+            // The foot of an approval scrolls by itself.
+            let foot = app.scrollViews.element(boundBy: 1)
+            if foot.exists, foot.frame.minY > top { bottom = min(bottom, foot.frame.minY) }
         } else {
             if header.exists { top = max(top, header.frame.maxY) }
             if dock.exists { bottom = min(bottom, dock.frame.minY) }

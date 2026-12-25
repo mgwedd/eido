@@ -8,6 +8,7 @@ struct ChatView: View {
     @State private var grown: ThingRef?
     @Namespace private var zoom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The last card and the last question. Whichever is new is what the chat moves to.
     private struct Newest: Equatable {
@@ -137,7 +138,11 @@ struct ChatView: View {
             RowOrStack(spacing: 12, stackSpacing: 0, spreads: true) {
                 HStack(spacing: 8) {
                     EidoMark()
-                    Text("eido").font(.headline).foregroundStyle(Palette.ink)
+                    // At the largest text sizes the mark alone keeps the header to one line, and the
+                    // room goes to the chat.
+                    if !typeSize.isAccessibilitySize {
+                        Text("eido").font(.headline).foregroundStyle(Palette.ink)
+                    }
                 }
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .ignore)
@@ -148,7 +153,7 @@ struct ChatView: View {
             if session.isDemo { DemoNote() }
         }
         .padding(.horizontal, 16)
-        .background(.bar)
+        .background(ground)
         .overlay(alignment: .bottom) { edge }
         // The chat scrolls under the bars, and VoiceOver still reads them before and after it.
         .accessibilityElement(children: .contain)
@@ -156,13 +161,24 @@ struct ChatView: View {
         .accessibilitySortPriority(1)
     }
 
+    /// What the bars stand on. Large words that pass behind a clear one make its own hard to read.
+    private var ground: AnyShapeStyle {
+        typeSize.isAccessibilitySize ? AnyShapeStyle(Palette.background) : AnyShapeStyle(.bar)
+    }
+
     private var everything: some View {
         Button { session.chat.isEverythingShown = true } label: {
-            Label("Everything", systemImage: "square.grid.2x2")
-                .font(.subheadline)
-                .foregroundStyle(Palette.secondary)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+            Group {
+                if typeSize.isAccessibilitySize {
+                    Text("Everything")
+                } else {
+                    Label("Everything", systemImage: "square.grid.2x2")
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(Palette.secondary)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.press)
     }
@@ -175,7 +191,7 @@ struct ChatView: View {
         }
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .background(.bar)
+        .background(ground)
         .overlay(alignment: .top) { edge }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dock")

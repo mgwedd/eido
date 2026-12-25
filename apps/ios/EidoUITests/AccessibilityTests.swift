@@ -65,7 +65,7 @@ final class AccessibilityTests: XCTestCase {
             // Name the screen and the element, since the log is all there is to go by on CI.
             let verdict = artefact.map { "let by (\($0))" } ?? "failed"
             let element = issue.element.map { "\($0.label) \($0.frame)" } ?? "no element"
-            print("AUDIT \(verdict) \(screen): \(issue.compactDescription) [\(element)]")
+            print("AUDIT \(verdict) \(screen): \(issue.compactDescription) [\(element)] page \(visible)")
             return artefact != nil
         }
     }
