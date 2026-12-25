@@ -10,6 +10,7 @@ import { clearTextDrafts, saveTextDraft } from "../lib/text-draft"
 import { gmail } from "./fixtures/connectors"
 import { NOW, PROPERTY } from "./fixtures/ledger"
 import {
+  ARCHIVE_12,
   archiveIntent,
   boatyard,
   DOCS,
@@ -1194,13 +1195,69 @@ describe("mail of one sender", () => {
   })
 
   test("another number in the payload signs nothing and needs a new press", async () => {
+    let lists = 0
     const server = await openShop(
-      archiving({ [NONCE]: waits(archiveIntent(12)) })
+      archiving({
+        [LIST]: () =>
+          listOf({
+            others: [
+              // Six of them were archived somewhere else since the list was read.
+              lists++ === 0
+                ? shop
+                : { ...shop, archivable: 12, archive: ARCHIVE_12 },
+            ],
+          }),
+        [NONCE]: waits(archiveIntent(12)),
+      })
     )
     await page.press(BUTTON)
     await shows("Nothing was archived. This takes 12 messages, not 18.")
     expect(server.to(TAP)).toEqual([])
+    await waitUntil(
+      () => server.to(LIST).length === 2,
+      "the list was not read again"
+    )
+    await page.settle()
     await page.press("Archive 12")
+    await shows("Archived 12 messages from Example Shop.")
+  })
+
+  test("as many messages of somebody else are never archived, however often it is pressed", async () => {
+    const server = await openShop(
+      archiving({ [NONCE]: waits(archiveIntent(18, "other")) })
+    )
+    for (let presses = 0; presses < 2; presses += 1) {
+      await page.press(BUTTON)
+      await shows(
+        "Nothing was archived. These are other messages than the list had."
+      )
+    }
+    expect(server.to(NONCE)).toHaveLength(2)
+    expect(server.to(TAP)).toEqual([])
+    expect(page.find("Discard")).toHaveLength(1)
+  })
+
+  test("the same messages in another order are the same archive", async () => {
+    const { args, ...rest } = archiveIntent(18)
+    const messageIds = "messageIds" in args ? args.messageIds : []
+    await openShop(
+      archiving({
+        [NONCE]: waits({
+          ...rest,
+          args: { messageIds: [...messageIds].reverse() },
+        } as ReturnType<typeof archiveIntent>),
+      })
+    )
+    await page.press(BUTTON)
+    await shows("Archived 18 messages from Example Shop.")
+  })
+
+  test("two accounts: the button says how many of them one archive takes", async () => {
+    await openShop(archiving({ [NONCE]: waits(archiveIntent(12)) }), {
+      ...shop,
+      archive: ARCHIVE_12,
+    })
+    await page.press("Archive 12 of 18")
     await shows("Archived 12 messages from Example Shop.")
   })
 

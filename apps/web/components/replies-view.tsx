@@ -455,6 +455,7 @@ export function RepliesView({
               }
         }
         onChanged={changed}
+        onStale={reload}
         onSaid={(next) => {
           setSaid(next)
           reload()

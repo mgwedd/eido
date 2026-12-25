@@ -1,10 +1,12 @@
 import {
   validateIntent,
   type AccessConfirm,
+  type CoreApiMailSender,
   type GateDecisionResult,
   type GatePrepareApproval,
   type Intent,
 } from "@eido/schemas"
+import { canonicalize, sha256 } from "@/lib/approval/canonical"
 import { confirmStep } from "@/lib/approval/confirm"
 import {
   prepareApproval,
@@ -230,15 +232,18 @@ export async function signMessage(
 
 export type ArchiveOutcome =
   | { status: "approved"; execution: Execution }
-  /** It would archive another number of messages than the button said. Nothing was signed. */
+  /** It would archive other messages than those of the sender on screen. Nothing was signed. */
   | { status: "different"; count: number; strength: AccessConfirm }
   /** `strength` once the gate's text was read. */
   | { status: "failed"; code: ApprovalCode; strength?: AccessConfirm }
 
-/** Signs a waiting archive, and only when it is one and takes as many messages as the button said. */
+/** What the button says it takes, and which messages of the sender on screen those are. */
+export type ArchiveOnScreen = NonNullable<CoreApiMailSender["archive"]>
+
+/** Signs a waiting archive, and only when it is one and takes the very messages on screen. */
 export async function signArchive(
   intentId: string,
-  shownCount: number
+  shown: ArchiveOnScreen
 ): Promise<ArchiveOutcome> {
   const answer = await prepareApproval(intentId)
   if (!answer.ok) return { status: "failed", code: answer.error.code }
@@ -246,8 +251,12 @@ export async function signArchive(
   if (intent?.kind !== "email.archive" || answer.value.intentId !== intentId)
     return { status: "failed", code: "unreadable" }
   const strength = strengthOf(answer.value)
-  const count = new Set(intent.args.messageIds).size
-  if (count !== shownCount) return { status: "different", count, strength }
+  const ids = [...new Set(intent.args.messageIds)].sort()
+  if (
+    ids.length !== shown.messages ||
+    (await sha256(canonicalize(ids))) !== shown.idsHash
+  )
+    return { status: "different", count: ids.length, strength }
   const signed = await confirmStep(answer.value)
   return signed.ok
     ? { status: "approved", execution: signed.value.execution }

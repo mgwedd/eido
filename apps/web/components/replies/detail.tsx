@@ -151,6 +151,7 @@ export function Detail({
   onDone,
   onRead,
   onChanged,
+  onStale,
   onSaid,
 }: {
   item: Item
@@ -171,6 +172,8 @@ export function Detail({
   onRead?: ((documentIds: readonly string[]) => void) | undefined
   /** What the gate holds may have changed. */
   onChanged: () => void
+  /** The list is behind what the gate holds. */
+  onStale: () => void
   onSaid: (said: Said) => void
 }) {
   const [read, retry] = useConversation(docOf(item))
@@ -236,6 +239,7 @@ export function Detail({
           }
           signing={signing}
           onChanged={onChanged}
+          onStale={onStale}
           onSaid={onSaid}
         />
       ) : null}
