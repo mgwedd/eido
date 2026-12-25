@@ -6,20 +6,27 @@ import type { AddressObject } from "mailparser"
 import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { PROTON_CONNECTOR } from "./bridge/config"
 import { createExecutor } from "./executor"
+import type { WriteRequest } from "./executor"
 import type { WriteTransport } from "./executor"
-import { gmailProbe, gmailWriteTransport } from "./gmail-transport"
+import {
+  gmailConversation,
+  gmailProbe,
+  gmailWriteTransport,
+} from "./gmail-transport"
 import { BRIDGE_WRITERS } from "./bridge/writers"
 import {
   GMAIL_BATCH_MODIFY_PATH,
   GMAIL_HOST,
   GMAIL_WRITERS,
   gmailMarkReadWriter,
+  gmailUntrashWriter,
 } from "./gmail-writers"
 import { propose } from "./intents"
 import { dataPlaneHandler } from "./routes"
 import {
   MAIL_OPS,
   manifest,
+  sample,
   setup,
   signedAccess,
   signedPin,
@@ -38,7 +45,7 @@ import {
   validateGatePrepareApproval,
   validateGateProposeResult,
 } from "@eido/schemas"
-import { payloadHash } from "./canonical"
+import { canonicalize, payloadHash } from "./canonical"
 import type { Setup } from "./test-fixtures"
 import { InMemoryVault } from "./vault/vault"
 
@@ -50,6 +57,7 @@ afterEach(() => {
 
 const TOKEN = "write-token-for-tests"
 const MESSAGE_PATH = "/gmail/v1/users/me/messages/{id}"
+const THREAD_PATH = "/gmail/v1/users/me/threads/{id}"
 const PROFILE_PATH = "/gmail/v1/users/me/profile"
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -129,6 +137,16 @@ function pinnedGmail(withRead: boolean): Setup {
       untrustedOutput: true,
       authScopes: ["write"],
       routes: [{ host: GMAIL_HOST, method: "GET", pathPattern: MESSAGE_PATH }],
+    })
+    gmail.operations.push({
+      name: "get_thread",
+      effect: "read",
+      reversibility: "reversible",
+      defaultTier: "auto",
+      sensitivity: "normal",
+      untrustedOutput: true,
+      authScopes: ["write"],
+      routes: [{ host: GMAIL_HOST, method: "GET", pathPattern: THREAD_PATH }],
     })
     gmail.operations.push({
       name: "get_profile",
@@ -2056,5 +2074,178 @@ describe("gmailProbe", () => {
       fetch: send,
     })
     expect(await probe()).toBe("unavailable")
+  })
+})
+
+describe("Gmail conversation check", () => {
+  const SINCE = Date.parse("2026-12-20T10:00:00.000Z")
+  const intent = sample("email.reply", { messageId: "msg-1" })
+  const entry = (
+    id: string,
+    after: number,
+    labelIds: unknown = ["INBOX"],
+    threadId = "thread-1"
+  ) => ({ id, threadId, labelIds, internalDate: String(SINCE + after) })
+
+  /** Gmail holding one thread; `thread` replaces the whole answer about it. */
+  async function check(messages: unknown[], thread?: unknown) {
+    const setUp = pinnedGmail(true)
+    const asked: string[] = []
+    const send = vi.fn((input: string | URL | Request) => {
+      const { pathname, search } = new URL(
+        input instanceof Request ? input.url : input
+      )
+      asked.push(`${pathname.split("/").slice(-2).join("/")}${search}`)
+      return Promise.resolve(
+        pathname.endsWith("/messages/msg-1")
+          ? Response.json(entry("msg-1", -1000))
+          : pathname.endsWith("/threads/thread-1")
+            ? Response.json(thread ?? { id: "thread-1", messages })
+            : new Response("{}", { status: 404 })
+      )
+    })
+    return {
+      asked,
+      moved: gmailConversation({
+        db: setUp.db,
+        vault: await vaultWithToken(),
+        fetch: send,
+      }),
+    }
+  }
+
+  it.each([
+    ["someone wrote since", [entry("msg-2", 1)], true],
+    ["the owner wrote since", [entry("msg-2", 1, ["SENT"])], true],
+    ["nobody wrote since", [], false],
+    ["the last message came before", [entry("msg-0", 0)], false],
+    [
+      "only a draft, trash and spam came since",
+      [
+        entry("d", 1, ["DRAFT"]),
+        entry("t", 1, ["TRASH"]),
+        entry("s", 1, ["SPAM"]),
+      ],
+      false,
+    ],
+  ])("when %s", async (_case, messages, expected) => {
+    const { moved } = await check([entry("msg-1", -1000), ...messages])
+    expect(await moved(intent, SINCE)).toBe(expected)
+  })
+
+  it("asks for no body, and for the message's thread only once", async () => {
+    const { asked, moved } = await check([entry("msg-1", -1000)])
+    await moved(intent, SINCE)
+    await moved(intent, SINCE)
+    expect(asked).toEqual([
+      "messages/msg-1?format=minimal",
+      "threads/thread-1?format=minimal",
+      "threads/thread-1?format=minimal",
+    ])
+  })
+
+  it.each([
+    ["a message of another thread", [entry("m", 1, [], "thread-10")]],
+    ["a message with no date", [{ id: "m", threadId: "thread-1" }]],
+    ["a date that is no number", [{ ...entry("m", 1), internalDate: "soon" }]],
+    ["labels that are no list", [entry("m", 1, "INBOX")]],
+    ["an odd message after one that moved", [entry("m", 1), null]],
+    ["no messages", []],
+  ])("throws for a thread with %s", async (_case, messages) => {
+    const { moved } = await check(messages)
+    await expect(moved(intent, SINCE)).rejects.toThrow("unreadable")
+  })
+
+  it("throws when Gmail answers about another thread, and says no once the message is gone", async () => {
+    const other = await check([], {
+      id: "thread-10",
+      messages: [entry("m", 1)],
+    })
+    await expect(other.moved(intent, SINCE)).rejects.toThrow("another item")
+    s?.cleanup()
+    const { moved } = await check([])
+    expect(
+      await moved(sample("email.reply", { messageId: "gone" }), SINCE)
+    ).toBe(false)
+  })
+})
+
+describe("a Gmail write while the Mac is offline", () => {
+  const failure = (code: string, syscall: string) =>
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error(code), { code, syscall }),
+    })
+  const OFFLINE = failure("ENOTFOUND", "getaddrinfo")
+
+  /** A transport whose calls fail with `error` from the `from`th on. */
+  async function transport(from: number, error: Error) {
+    const setUp = pinnedGmail(true)
+    const gmail = fakeGmailApi({ a: ["INBOX"], b: ["INBOX"] })
+    let calls = 0
+    return {
+      setUp,
+      gmail,
+      write: gmailWriteTransport({
+        db: setUp.db,
+        vault: await vaultWithToken(),
+        fetch: (input, init) => {
+          calls += 1
+          return calls >= from ? Promise.reject(error) : gmail.send(input, init)
+        },
+      }),
+    }
+  }
+  const untrash = (ids: string[]): WriteRequest => {
+    const intent = sample("email.untrash", {
+      messageIds: ids,
+      priorLabels: ids.map((messageId) => ({ messageId, labels: ["INBOX"] })),
+    })
+    const { method, url, body } = gmailUntrashWriter.buildRequest({
+      ...intent,
+      connector: "gmail",
+    } as Intent)
+    return {
+      method,
+      url,
+      body: canonicalize(body),
+      connector: "gmail",
+      operation: "restore_trash",
+      intentKind: "email.untrash",
+      idempotencyKey: "id",
+    }
+  }
+
+  it("keeps the approval, and runs on the retry", async () => {
+    const offline = await transport(1, OFFLINE)
+    const id = proposeMarkRead(offline.setUp, ["a"])
+    expect(
+      await createExecutor(
+        offline.setUp.db,
+        [gmailMarkReadWriter],
+        offline.write
+      ).execute(id)
+    ).toEqual({ ok: false, code: "connector_unavailable" })
+    expect(
+      await createExecutor(
+        offline.setUp.db,
+        [gmailMarkReadWriter],
+        gmailWriteTransport({
+          db: offline.setUp.db,
+          vault: await vaultWithToken(),
+          fetch: offline.gmail.send,
+        })
+      ).execute(id)
+    ).toMatchObject({ ok: true })
+  })
+
+  it("is a plain failure once Gmail took one change of several", async () => {
+    const { write } = await transport(2, OFFLINE)
+    await expect(write(untrash(["a", "b"]))).rejects.toBe(OFFLINE)
+  })
+
+  it("is a plain failure when a connection that was open broke", async () => {
+    const broken = failure("ECONNRESET", "read")
+    const { write } = await transport(1, broken)
+    await expect(write(untrash(["a"]))).rejects.toBe(broken)
   })
 })

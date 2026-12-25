@@ -27,7 +27,7 @@ import type {
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { GMAIL_CONNECTOR, gmailSendsExactly } from "../gmail-writers"
-import { foresee, intentStatus, newestOf, propose } from "../intents"
+import { foresee, intentStatus, latestOf, propose } from "../intents"
 import type { ProposeInput } from "../intents"
 import type { MailSender } from "../mail-senders"
 import type { MessagesReader } from "../messages/reader-client"
@@ -41,6 +41,7 @@ import {
   otherRunsSince,
   proposedFor,
   recordProposed,
+  routineRequestKey,
   stepsHash,
 } from "./record"
 import { verifiedRoutines } from "./table"
@@ -323,7 +324,7 @@ async function storeStep(
 ): Promise<({ ok: true } & Stored) | Refused | BadIntent> {
   const { db, policy } = gate
   const { slot, step } = request
-  const key = { routineId, slot, step }
+  const key = routineRequestKey({ routineId, slot, step })
   const before = proposedFor(db, key)
   if (before !== undefined) return { ok: true, ...before, created: false }
   const first = planOf(db, routineId, request, now)
@@ -352,7 +353,7 @@ async function storeStep(
       )
     const subject = subjectOf(request)
     lapseEarlier(db, routineId, step, subject)
-    const result = propose(db, policy, change.input)
+    const result = propose(db, policy, { ...change.input, requestKey: key })
     // It was looked at a moment ago in this same transaction. Throwing keeps what was let go.
     if (!result.ok) throw new Error(`a routine’s change is ${result.code}`)
     recordProposed(
@@ -428,7 +429,7 @@ export async function proposeStep(
   )
     await execute(stored.id)
   // The owner may have changed it since, and theirs is the one that counts.
-  const { id } = newestOf(db, stored.id)
+  const { id } = latestOf(db, stored.id)
   const status = intentStatus(db, id)
   if (status === undefined) throw new Error("a stored intent went missing")
   if (stored.created && status.state === "pending") gate.notifyPending?.()

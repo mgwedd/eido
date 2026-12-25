@@ -35,6 +35,7 @@ const LABELS = {
   // Changes eido makes, and the way they are decided.
   execute: "Did what was approved or allowed",
   "execute.started": "Started a change",
+  "execute.released": "Nothing was sent: the service was not reached",
   "execute.replayed": "Already done, so not done again",
   "execute.outcome_unknown": "Can't tell whether a change went through",
   undo: "Undid a change",
@@ -160,6 +161,8 @@ const LABELS = {
   "recovery.completed": "Account recovery finished",
   "recovery.complete_refused": "Refused to finish account recovery",
   "recovery.cancelled": "You cancelled an account recovery",
+  "control.restored":
+    "eido was restored from a backup, and what waited was let go",
   "control.epoch_established": "Signed settings were started afresh",
   "control.keychain_locked": "The Mac's keychain was locked",
   "control.keychain_lock_cleared": "The Mac's keychain was unlocked",

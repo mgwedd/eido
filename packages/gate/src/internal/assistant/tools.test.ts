@@ -1662,7 +1662,11 @@ describe("proposal_status", () => {
     transition(ctx.db, done, "executed", "executor")
     transition(ctx.db, broken, "failed", "executor", "Upstream said: Waiting")
     expect(await statuses(ctx, waiting, rejected, done, broken)).toEqual([
-      { proposalId: waiting, state: "pending" },
+      {
+        proposalId: waiting,
+        state: "pending",
+        lapsesAt: expect.any(String) as string,
+      },
       { proposalId: rejected, state: "rejected", reason: "not_needed" },
       { proposalId: done, state: "executed" },
       // Text that is not a code never leaves the gate.

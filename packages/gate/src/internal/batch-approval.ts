@@ -10,7 +10,12 @@ import type { RefusalReason, VerifiedApproval } from "./approvals"
 import { append } from "./audit"
 import { batchEligible } from "./batch-kinds"
 import { hashCanonicalString, payloadHash } from "./canonical"
-import { decidePending, expireAgain, expireClosed } from "./intents"
+import {
+  decidePending,
+  expireAgain,
+  expireClosed,
+  expireLapsed,
+} from "./intents"
 import { atomically } from "./transaction"
 import { batchApprovalChallenge, sha256 } from "./webauthn"
 import type { WebAuthnConfig } from "./webauthn"
@@ -46,7 +51,8 @@ type CheckedItem = {
 /** One item's own checks: it exists, is pending, may be batched and holds this unused nonce. */
 function checkItem(
   db: DatabaseSync,
-  item: GateBatchDecisionRequest["items"][number]
+  item: GateBatchDecisionRequest["items"][number],
+  now: Date
 ): CheckedItem | BatchRefusal {
   const intent = db
     .prepare(
@@ -58,7 +64,11 @@ function checkItem(
   if (!batchEligible(intent["kind"], intent["injection_reasons_json"])) {
     return "ineligible"
   }
-  if (expireClosed(db, item.intentId) || expireAgain(db, item.intentId))
+  if (
+    expireLapsed(db, item.intentId, now.getTime()) !== undefined ||
+    expireClosed(db, item.intentId) ||
+    expireAgain(db, item.intentId)
+  )
     return "not_pending"
   const nonce = db
     .prepare("SELECT intent_id, used_at FROM approval_nonces WHERE nonce = ?")
@@ -82,7 +92,8 @@ function checkItem(
 function check(
   db: DatabaseSync,
   config: WebAuthnConfig,
-  request: GateBatchDecisionRequest
+  request: GateBatchDecisionRequest,
+  now: Date
 ): VerifiedApproval[] | Refused {
   const refuse = (
     reason: BatchRefusal,
@@ -102,7 +113,7 @@ function check(
     }
     ids.add(item.intentId)
     nonces.add(item.nonce)
-    const checked = checkItem(db, item)
+    const checked = checkItem(db, item, now)
     if (typeof checked === "string") return refuse(checked, item.intentId)
     items.push(checked)
   }
@@ -183,10 +194,10 @@ export function verifyBatchApproval(
 ): BatchApprovalResult {
   const nudged = nudgeRule(options)
   return atomically(db, (): BatchApprovalResult => {
-    let checked = check(db, config, request)
+    const now = (options.now ?? (() => new Date()))()
+    let checked = check(db, config, request, now)
     if (Array.isArray(checked)) {
       const approvals = checked
-      const now = (options.now ?? (() => new Date()))()
       const committed = commitApprovals(db, approvals, now, () => {
         append(db, {
           actor: "approver",

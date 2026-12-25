@@ -13,6 +13,12 @@ import { MailSignals } from "@/components/mail-signals"
 import { ApprovalCard, type Decision } from "@/components/queue-approval"
 import { QueueBatch } from "@/components/queue-batch"
 import { useRefreshQueueCount } from "@/components/queue-count"
+import {
+  LapsedFold,
+  ProposeAgain,
+  RowWithAgain,
+  type AgainHandlers,
+} from "@/components/queue-lapsed"
 import { useReachability } from "@/components/reachability"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import {
@@ -33,7 +39,12 @@ import { whoAsked } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
 import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import type { Waiting } from "@/lib/queue/batch-stop"
-import { isKeyForCard, mayTakeFocus } from "@/lib/card-keys"
+import { hasFocus, isKeyForCard, mayTakeFocus } from "@/lib/card-keys"
+import {
+  canProposeAgain,
+  lapsedText,
+  type LapsedIntent,
+} from "@/lib/queue/lapsed"
 import { fromRoutine } from "@/lib/queue/routine"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import {
@@ -69,6 +80,9 @@ function useQueue(held: boolean) {
                 status: "ready",
                 intents: result.value,
                 ...(result.total === undefined ? {} : { total: result.total }),
+                ...(result.lapsed === undefined
+                  ? {}
+                  : { lapsed: result.lapsed }),
               }
             : { status: "unreachable" }
         )
@@ -120,6 +134,8 @@ function outcomeOf({ intent, decision, at }: Decided): {
 } {
   if (decision.kind === "already-decided")
     return { mark: "past", text: "Already decided", alert: false }
+  if (decision.kind === "lapsed")
+    return { mark: "past", text: lapsedText(decision.why), alert: false }
   if (decision.kind === "let-go")
     return {
       mark: "stopped",
@@ -345,6 +361,7 @@ function rowWords(
 }
 
 const NONE: readonly PendingIntent[] = []
+const NONE_LAPSED: readonly LapsedIntent[] = []
 
 /**
  * What waits for the owner, oldest first, one open at a time. A card holds a few rows and opens
@@ -375,11 +392,15 @@ export function QueueView({
   const [read, setRead] = React.useState<ReadonlyMap<string, string>>(
     () => new Map()
   )
+  /** Undefined shows what lapsed only when a link led to one of them. */
+  const [lapsedOpen, setLapsedOpen] = React.useState<boolean>()
   const root = React.useRef<HTMLDivElement>(null)
   /** The one shown next takes the focus, because the open one goes away with it. */
   const refocus = React.useRef(false)
 
   const intents = state.status === "ready" ? state.intents : NONE
+  const allLapsed =
+    (state.status === "ready" ? state.lapsed : undefined) ?? NONE_LAPSED
   const todos = useThingsTodos(intents, held)
   const count = intents.length
   /** The gate lists the newest; the rest come up as these are decided. */
@@ -395,20 +416,27 @@ export function QueueView({
         : `${String(total)} waiting for you`
   )
 
-  // The one a link named, or the one open when they left, is no longer waiting: say so before
-  // another stands in its place.
+  const full = size === "full"
+  // The one a link named, or the one open when they left, lapsed: its row below says why, and in
+  // a card nothing else opens above it.
+  const named = intents.some((intent) => intent.id === selectedId)
+    ? undefined
+    : allLapsed.find((item) => item.id === selectedId)
+  // It is no longer waiting for another reason: say so before another stands in its place.
   const gone =
     typeof selectedId === "string" &&
     state.status === "ready" &&
+    named === undefined &&
     !intents.some((intent) => intent.id === selectedId)
   const selected =
-    selectedId === null
+    selectedId === null || (named !== undefined && !full)
       ? undefined
       : (intents.find((intent) => intent.id === selectedId) ?? intents[0])
   useRefreshOnReturn(
     () => {
       if (selected !== undefined) setSelectedId(selected.id)
       setDecided([])
+      setLapsedOpen((open) => open || undefined)
       refresh()
     },
     { paused: held }
@@ -476,11 +504,15 @@ export function QueueView({
       : undefined
 
   const decide = (intent: PendingIntent, decision: Decision) => {
-    refocus.current = true
+    // One can lapse as it opens, which is nothing the owner did: then the focus moves only from here.
+    refocus.current =
+      decision.kind !== "lapsed" ||
+      (root.current !== null && hasFocus(root.current))
     setNotice(null)
     // A payload that holds only a to-do's id has no name for it; the row has the one Things gave.
     const title =
-      decision.title === kindAction(intent.kind)
+      decision.title === kindAction(intent.kind) ||
+      decision.title === describeKind(intent.kind)
         ? rowWords(intent, now, todos, read).title
         : decision.title
     setDecided((current) => [
@@ -499,6 +531,27 @@ export function QueueView({
     reload()
   }
 
+  /** What a lapsed one leaves behind here goes, since another proposal took its place. */
+  const forget = (id: string) =>
+    setDecided((current) =>
+      current.filter(
+        ({ decision }) => decision.kind !== "lapsed" || decision.intentId !== id
+      )
+    )
+  const againFor = (id: string): AgainHandlers => ({
+    onProposed: (intentId) => {
+      forget(id)
+      replaced(intentId, "Proposed again.")
+      refreshCount()
+    },
+    onOver: (why) => {
+      forget(id)
+      refocus.current = true
+      setNotice(why)
+      refresh()
+    },
+  })
+
   const skip = (id: string) => {
     refocus.current = true
     setSelectedId(nextAfter(id))
@@ -515,7 +568,13 @@ export function QueueView({
     refreshCount()
   }
 
-  const full = size === "full"
+  // One that lapsed just now stands where it waited, not in the fold too.
+  const lapsed = allLapsed.filter(
+    ({ id }) =>
+      !decided.some(
+        ({ decision }) => decision.kind === "lapsed" && decision.intentId === id
+      )
+  )
   const rows = [
     ...intents
       .filter(
@@ -531,6 +590,14 @@ export function QueueView({
   const listed = rows.filter(({ item }) => item === undefined).length
   const hidden = full ? 0 : total - listed
   const latest = decided.at(-1)
+  const lapsedAgain = (decision: Decision) =>
+    decision.kind === "lapsed" && canProposeAgain(decision.why) ? (
+      <ProposeAgain
+        intentId={decision.intentId}
+        title={decision.title}
+        {...againFor(decision.intentId)}
+      />
+    ) : null
 
   return (
     <div
@@ -617,7 +684,11 @@ export function QueueView({
                   key={intent.id}
                   className="min-w-0 @3xl:in-data-full:col-start-1"
                 >
-                  <DecidedRow item={item} latest={item === latest} />
+                  <RowWithAgain
+                    row={<DecidedRow item={item} latest={item === latest} />}
+                  >
+                    {lapsedAgain(item.decision)}
+                  </RowWithAgain>
                 </li>
               )
             const open = intent === selected
@@ -717,6 +788,16 @@ export function QueueView({
             </Button>
           ) : null}
         </div>
+      ) : null}
+      {lapsed.length > 0 && !batching ? (
+        <LapsedFold
+          items={lapsed}
+          namedId={named?.id}
+          now={now}
+          open={lapsedOpen ?? named !== undefined}
+          onOpenChange={setLapsedOpen}
+          againFor={againFor}
+        />
       ) : null}
     </div>
   )

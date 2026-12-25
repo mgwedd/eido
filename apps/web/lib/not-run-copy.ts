@@ -1,3 +1,4 @@
+import { LAPSE_REASONS, isLapseReason } from "@eido/schemas"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { displayName } from "@/lib/connectors"
 import {
@@ -7,6 +8,7 @@ import {
   type NotRun,
   type NotRunItem,
 } from "@/lib/exec-outcome"
+import { lapsedText } from "@/lib/queue/lapsed"
 import { thingHref } from "@/lib/things"
 
 /** What the "Did not run" list says about one write: what happened and the next step. */
@@ -178,6 +180,12 @@ export function notRunCopy(
       canSettle: !closed,
     }
   }
+  if (isLapseReason(item.code))
+    return {
+      label: "Lapsed before it ran",
+      text: lapsedText(LAPSE_REASONS[item.code]),
+      canSettle: false,
+    }
   const reason =
     item.code !== undefined && Object.hasOwn(REASONS, item.code)
       ? REASONS[item.code]?.(place, ruleOf(item))

@@ -13,7 +13,7 @@ import type { Intent } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CONTROL_DB_FILE, gateConfig, runGate } from "../../main"
 import { createAssistantServer } from "../assistant/mcp"
-import { contextOf, workOf } from "../assistant/rules.test-support"
+import { contextOf, keyed, workOf } from "../assistant/rules.test-support"
 import { offeredTools } from "../assistant/tools"
 import { verifyChain } from "../audit"
 import {
@@ -159,7 +159,7 @@ async function claude(tool: string, args: Fields): Promise<unknown> {
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: tool, arguments: args },
+    params: { name: tool, arguments: keyed(tool, args) },
   })
   const row = newest()
   if (row !== undefined && row["rowid"] !== last)

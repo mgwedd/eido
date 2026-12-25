@@ -1,5 +1,6 @@
 import {
   endedBy,
+  isLapseReason,
   localParts,
   nextRun,
   parseSlot,
@@ -40,6 +41,7 @@ function became({ state, kind, reason }: GateRoutineProposal): {
   label: string
   mark: Mark
 } {
+  if (isLapseReason(reason)) return { label: "Lapsed", mark: "past" }
   switch (state) {
     case "proposed":
     case "pending":
@@ -51,15 +53,7 @@ function became({ state, kind, reason }: GateRoutineProposal): {
     case "failed":
       return { label: "Did not go through", mark: "stopped" }
     case "rejected":
-      return {
-        label:
-          reason === "lapsed"
-            ? "Lapsed"
-            : reason === "routine_changed"
-              ? "Let go"
-              : "Turned down",
-        mark: "past",
-      }
+      return { label: "Turned down", mark: "past" }
   }
 }
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateProposeResult",
-  "description": "Response of POST /intents (#42) when the gate stored the intent. 201: tier auto lands in approved, tier approval in pending. 403: policy refused it, so tier is forbidden, state is rejected and reason says why (for example connector_disabled).",
+  "description": "Response of POST /intents (#42) when the gate stored the intent. 201: tier auto lands in approved, tier approval in pending. 403: policy refused it, so tier is forbidden, state is rejected and reason says why (for example connector_disabled). 200: the requestKey already names this proposal, so nothing new was stored; id, tier and state are the ones it has now, after the owner's edit those of the edited one, and reason is why it lapsed when it did.",
   "type": "object",
   "properties": {
     "id": {

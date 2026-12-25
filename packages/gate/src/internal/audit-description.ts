@@ -1,11 +1,13 @@
-import { ROUTINE_REASONS, isRoutineReason, validateIntent } from "@eido/schemas"
+import { LAPSE_REASONS, isLapseReason, validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
 import {
   AGAIN_REASON,
   CLOSED_REASON,
+  RENEWED,
   RESOLVED_HAPPENED,
   RESOLVED_NOT_HAPPENED,
 } from "./intents"
+import { RESTORED_REASON } from "./control-db"
 import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
@@ -118,7 +120,14 @@ export function describeTransition(
   reason: unknown
 ): string | undefined {
   const yours = actor === "approver"
+  // Its time was up while it waited, or after it was approved and before it could run.
+  if (isLapseReason(reason))
+    return `${LAPSE_REASONS[reason]}, so eido let it go`
+  if (reason === RESTORED_REASON)
+    return "eido was restored from a backup and cannot tell whether this was done, so it let it go"
   switch (to) {
+    case "proposed":
+      return reason === RENEWED ? "You asked for it again" : undefined
     case "pending":
       return "Asked for your approval"
     case "approved":
@@ -133,7 +142,6 @@ export function describeTransition(
       if (reason === AGAIN_REASON)
         return "Asked for again meanwhile, so eido let this one go"
       if (isSettledReason(reason)) return SETTLED_REASONS[reason]
-      if (isRoutineReason(reason)) return ROUTINE_REASONS[reason]
       return actor === "policy"
         ? "Not allowed by eido's rules"
         : "Stopped, because it no longer matched what was shown"

@@ -139,7 +139,10 @@ export type IntentProposal = Omit<GateIntentProposal, "intent"> & {
 }
 
 export type IntentClient = {
-  /** Resolves for a stored intent, including one policy refused (state rejected). */
+  /**
+   * Resolves for a stored intent, including one policy refused (state rejected). With a
+   * `requestKey`, proposing the same thing again after a lost answer resolves with that intent.
+   */
   propose: (proposal: IntentProposal) => Promise<GateProposeResult>
   /** Creates a fresh approval-tier restore proposal from an executed Gmail trash receipt. */
   restoreTrash: (trashIntentId: string) => Promise<GateProposeResult>
@@ -271,7 +274,7 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
       if (answer.status === 422) throw invalidIntent(answer)
       return expect(
         answer,
-        [201, 403],
+        [200, 201, 403],
         validateGateProposeResult,
         "GateProposeResult"
       )

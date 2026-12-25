@@ -601,36 +601,28 @@ test("one change lists its steps in order, with when, who and why", async () => 
   expect(localStorage.length).toBe(0)
 })
 
-test.each([
-  [
-    "lapsed",
-    "Nobody answered before its routine asked again, so eido let this one go",
-  ],
-  ["routine_changed", "You changed or deleted its routine, so eido let it go"],
-])(
-  "a change of a routine that ended by itself says why: %s",
-  async (reason, words) => {
-    serveSteps(() =>
-      Response.json({
-        ...history,
-        entries: [
-          history.entries[0],
-          {
-            ...history.entries[1],
-            from: "pending",
-            to: "rejected",
-            actor: "system",
-            reason,
-          },
-        ],
-      })
-    )
-    await render(INTENT_ID)
-    const step = container.querySelector("ol > li:last-child")?.textContent
-    expect(step).toMatch(/^Turned downBy eido, /)
-    expect(step?.endsWith(`. ${words}`)).toBe(true)
-  }
-)
+test("a change that lapsed says so and why, not that it was turned down", async () => {
+  serveSteps(() =>
+    Response.json({
+      ...history,
+      entries: [
+        { ...history.entries[0], reason: "renewed" },
+        {
+          ...history.entries[1],
+          to: "rejected",
+          actor: "system",
+          reason: "lapsed_waited",
+        },
+      ],
+    })
+  )
+  await render(INTENT_ID)
+  const items = [...container.querySelectorAll("ol > li")].map(
+    (li) => li.textContent
+  )
+  expect(items[0]).toMatch(/You asked for it again$/)
+  expect(items[1]).toMatch(/^LapsedBy eido, .*\. It waited too long$/)
+})
 
 test("a change that still waits says that it waits for the owner", async () => {
   serveSteps(() =>

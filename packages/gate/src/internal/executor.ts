@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  isLapseReason,
   validateIntent,
   validateGateFileHelperRequest,
   validateGateFileRoots,
@@ -18,6 +19,7 @@ import { createHash, randomUUID } from "node:crypto"
 import type { FileHelper } from "./files/file-helper"
 import { approvedFileRoot } from "./files/file-roots"
 import { createFile, moveFile, trashFile } from "./files/file-ops"
+import { NothingSentError } from "./mail-send"
 import { outcomeUnknown, sentNothing } from "./session-bridge/client"
 import { append } from "./audit"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./bridge/config"
@@ -29,7 +31,14 @@ import {
 } from "./connectors"
 import { UNDOABLE_KINDS } from "./decisions/places"
 import { ownerApproved, runProblem } from "./decisions/run"
-import { AGAIN_REASON, CLOSED_REASON } from "./intents"
+import { answersConversation } from "./conversation"
+import type { ConversationCheck } from "./conversation"
+import {
+  AGAIN_REASON,
+  CLAIM_RELEASED,
+  CLOSED_REASON,
+  answersSince,
+} from "./intents"
 import { atomically } from "./transaction"
 import {
   clearConnectorSessionUnavailable,
@@ -558,7 +567,9 @@ export function createExecutor(
   db: DatabaseSync,
   writers: readonly UpstreamWriter[],
   transport: WriteTransport,
-  files?: FileHelper
+  files?: FileHelper,
+  /** Whether the conversation a reply answers moved on since it was proposed; absent, none is asked. */
+  moved?: ConversationCheck
 ): {
   execute(id: string): Promise<ExecutionResult>
   undo(id: string): Promise<ExecutionResult>
@@ -657,6 +668,16 @@ export function createExecutor(
       return refuse(id, direction, "session_unavailable")
     })
 
+  /** As `unsent`, for a write whose service was never reached: the owner can retry it. */
+  const unreached = (id: string, direction: Direction): ExecutionResult =>
+    atomically(db, () => {
+      db.prepare(
+        "DELETE FROM execution_attempts WHERE intent_id=? AND direction=?"
+      ).run(id, direction)
+      if (direction === "execute") auditEvent(db, id, CLAIM_RELEASED, {})
+      return refuse(id, direction, "connector_unavailable")
+    })
+
   /**
    * The request was sent and the gate gave up waiting for the answer (#893): the write may have
    * happened. It is recorded as outcome unknown, not as failed; the claim stays, so it is never
@@ -705,21 +726,24 @@ export function createExecutor(
   ): ExecutionResult =>
     sentNothing(error)
       ? unsent(id, direction, connector)
-      : outcomeUnknown(error)
-        ? unknown(id, direction)
-        : direction === "undo" &&
-            error instanceof WriteRefusedError &&
-            ["item_changed", "item_unreadable"].includes(error.code)
-          ? nothingUndone(id, error)
-          : fail(
-              id,
-              direction,
-              error instanceof WriteRefusedError ? error.code : code
-            )
+      : error instanceof NothingSentError
+        ? unreached(id, direction)
+        : outcomeUnknown(error)
+          ? unknown(id, direction)
+          : direction === "undo" &&
+              error instanceof WriteRefusedError &&
+              ["item_changed", "item_unreadable"].includes(error.code)
+            ? nothingUndone(id, error)
+            : fail(
+                id,
+                direction,
+                error instanceof WriteRefusedError ? error.code : code
+              )
 
   /**
    * The answer for a step that may not run now. One whose proposer the owner has since closed ends
-   * there, and so does a resend whose change was asked for again; any other stays as it is.
+   * there, and so does one that lapsed and a resend whose change was asked for again; any other
+   * stays as it is.
    */
   const notAllowed = (
     id: string,
@@ -728,7 +752,9 @@ export function createExecutor(
   ): ExecutionResult | undefined => {
     const problem = runProblem(db, { id, ...stored }, intent)
     if (problem === undefined) return undefined
-    return problem === CLOSED_REASON || problem === AGAIN_REASON
+    return problem === CLOSED_REASON ||
+      problem === AGAIN_REASON ||
+      isLapseReason(problem)
       ? fail(id, "execute", problem)
       : refuse(id, "execute", problem)
   }
@@ -1338,6 +1364,32 @@ export function createExecutor(
     })
   }
 
+  /**
+   * The answer for an approved reply whose conversation moved on since it was proposed, which ends
+   * there, or cannot be read, which keeps its approval. Nothing has been claimed or sent by this run.
+   */
+  async function movedOn(
+    id: string,
+    { intent }: Ready,
+    check: ConversationCheck
+  ): Promise<ExecutionResult | undefined> {
+    let on: boolean | undefined
+    try {
+      on = await check(intent, answersSince(db, id))
+    } catch {
+      on = undefined
+    }
+    if (on === false) return undefined
+    return atomically(db, () => {
+      // Another run may have sent this same reply meanwhile, and that is what the check then saw.
+      const current = prepare(id, "execute")
+      if ("ok" in current) return current
+      return on === undefined
+        ? refuse(id, "execute", "connector_unavailable")
+        : fail(id, "execute", "lapsed_moved_on")
+    })
+  }
+
   async function run(
     id: string,
     direction: Direction
@@ -1359,6 +1411,14 @@ export function createExecutor(
       return prepare(id, direction)
     })
     if ("ok" in ready) return ready
+    if (
+      direction === "execute" &&
+      moved !== undefined &&
+      answersConversation(ready.intent.kind)
+    ) {
+      const stopped = await movedOn(id, ready, moved)
+      if (stopped !== undefined) return stopped
+    }
     const prepared = await build(id, direction, ready)
     if ("ok" in prepared) return prepared
     let response: UpstreamResult

@@ -3,11 +3,14 @@ import type {
   GateIntentRoutine,
   GateRoutine,
   GateRoutineProposal,
-  RoutineReason,
+  GateLapseReason,
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
-import { decidePending, intentSummary, lastReason, newestOf } from "../intents"
+import { EIDO } from "../decisions/places"
+import { decidePending, intentSummary, lastReason, latestOf } from "../intents"
+import { findRequestKey } from "../request-keys"
+import type { RequestKey } from "../request-keys"
 
 // What routines proposed (ADR 0026): one row for each step of a run that became an intent. It is
 // what makes a step propose once, what an approval's card is told about the routine behind it, and
@@ -16,9 +19,15 @@ import { decidePending, intentSummary, lastReason, newestOf } from "../intents"
 /** One step of one run. */
 export type RoutineStepKey = { routineId: string; slot: string; step: number }
 
-/** The one name of a step of a run: asked for twice, it is the same proposal. */
-export const routineRequestKey = ({ routineId, slot, step }: RoutineStepKey) =>
-  `routine:${routineId}:${slot}:${String(step)}`
+/** The request key of a step of a run (`request-keys.ts`): asked for twice, it is the same proposal. */
+export function routineRequestKey({
+  routineId,
+  slot,
+  step,
+}: RoutineStepKey): RequestKey {
+  const call = payloadHash({ routineId, slot, step })
+  return { key: `routine:${call.slice(0, 56)}`, call }
+}
 
 /** What a routine's waiting changes were made by: other steps, and they no longer stand. */
 export const stepsHash = (routine: GateRoutine): string =>
@@ -27,16 +36,14 @@ export const stepsHash = (routine: GateRoutine): string =>
 /** The intent this step of this run proposed, with the hash of the steps it came from, or undefined. */
 export function proposedFor(
   db: DatabaseSync,
-  { routineId, slot, step }: RoutineStepKey
+  key: RequestKey
 ): { id: string; stepsHash: string } | undefined {
+  const found = findRequestKey(db, EIDO, key)
+  if (found === undefined || found === "other") return undefined
   const row = db
-    .prepare(
-      "SELECT intent_id, steps_hash FROM routine_intents WHERE routine_id = ? AND slot = ? AND step = ?"
-    )
-    .get(routineId, slot, step)
-  return row === undefined
-    ? undefined
-    : { id: String(row["intent_id"]), stepsHash: String(row["steps_hash"]) }
+    .prepare("SELECT steps_hash FROM routine_intents WHERE intent_id = ?")
+    .get(found.intentId)
+  return { id: found.intentId, stepsHash: String(row?.["steps_hash"]) }
 }
 
 /** Records what a step of a run proposed. The caller holds the transaction that stored the intent. */
@@ -63,7 +70,7 @@ export function recordProposed(
     action: "routine.proposed",
     target: run.intentId,
     detailHash: payloadHash({
-      request_key: routineRequestKey({ routineId: routine.id, ...run }),
+      request_key: routineRequestKey({ routineId: routine.id, ...run }).key,
       steps_hash: stepsHash(routine),
     }),
   })
@@ -143,7 +150,7 @@ function proposedBehind(
 /** Lets go of every waiting change of a routine that `ends` picks, the owner's edits included. */
 function letGo(
   db: DatabaseSync,
-  reason: RoutineReason,
+  reason: GateLapseReason,
   ends: (proposed: Proposed) => boolean
 ): void {
   for (const row of db
@@ -168,7 +175,7 @@ export function lapseEarlier(
 ): void {
   letGo(
     db,
-    "lapsed",
+    "lapsed_replaced",
     (earlier) =>
       earlier.routineId === routineId &&
       earlier.step === step &&
@@ -189,7 +196,7 @@ export function letGoChanged(
   )
   letGo(
     db,
-    "routine_changed",
+    "lapsed_routine_changed",
     (proposed) => standing.get(proposed.routineId) !== proposed.stepsHash
   )
 }
@@ -226,7 +233,7 @@ export function routineOf(
     .iterate(routineId, step, place)) {
     const same = earlier["steps_hash"] === proposed.stepsHash
     if (changed && !same) continue
-    const at = carriedOut(db, newestOf(db, String(earlier["intent_id"])).id)
+    const at = carriedOut(db, latestOf(db, String(earlier["intent_id"])).id)
     if (at === undefined) continue
     if (same) return { ...routine, last: at }
     changed = true
@@ -245,7 +252,7 @@ export function routineProposals(db: DatabaseSync): GateRoutineProposal[] {
     )
     .all(MOST_PROPOSALS)
     .flatMap((row) => {
-      const intentId = newestOf(db, String(row["intent_id"])).id
+      const intentId = latestOf(db, String(row["intent_id"])).id
       const intent = intentSummary(db, intentId)
       if (intent === undefined) return []
       const reason = lastReason(db, intentId)

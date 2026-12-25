@@ -5,6 +5,7 @@ import type { StepRules } from "../decisions/places"
 import type { Handler } from "../http"
 import type { MailSender } from "../mail-senders"
 import type { Policy } from "../policy"
+import type { RequestKey } from "../request-keys"
 import type { AssistantWork } from "./work"
 
 // What the remote assistant's tools share: what a call gets and what it answers.
@@ -35,6 +36,8 @@ export type AssistantContext = {
   /** The work channel to core (#1337); absent, a tool that needs core fails. */
   work?: AssistantWork
   now: () => number
+  /** The name the client gave the proposal this call makes (request-key.ts). */
+  requestKey?: RequestKey
 }
 
 /** Why an answer did not reach the remote client; written to the local audit only. */

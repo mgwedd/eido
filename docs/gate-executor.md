@@ -75,6 +75,55 @@ An intent that was not stopped this way, or was discarded, answers 409 `already_
 
 A pending intent whose to-do or reminder is already as it asks is withdrawn: `pending` to `rejected`, actor `system`, with the reason `todo_completed`, `todo_canceled` or `reminder_completed` (`packages/gate/src/internal/settled.ts`). It uses the same conditional update as every decision (`decidePending`), so an approval and a withdrawal cannot both win, and it never reaches the executor. The evidence is only what Things answered when the gate asked it for that one to-do by id, as one whole row, or what the Eido Helper listed for reminders. A Things list is never evidence: its rows hold the text of other to-dos, which could be made to look like one. Core and the assistant can start a read but cannot say what it found, and no route takes a withdrawal. An intent whose current nonce is less than ten minutes old is skipped, because preparing a card issues that nonce. The assistant's proposal status says `rejected` with no reason.
 
+## Request keys
+
+A caller that loses an answer cannot know whether its proposal was stored. So it names a proposal before the first try, and sends the same request with the same name again (`packages/gate/src/internal/request-keys.ts`). One key means one proposal and at most one run:
+
+- **The same request:** the answer is that proposal as it is now, at any point of its life. Nothing is stored and nothing runs. After the owner's edit, or once they put it up again, the answer is about the one it became.
+- **A different request:** refused as `key_reused`, and nothing is stored.
+- **A request that was refused** and stored nothing leaves its key free.
+
+Keys belong to the party that made them up. A key is stored in the transaction that stores its proposal, with a hash of what was asked for, and is never changed or freed. Every proposing tool of the assistant requires `request_key` (`packages/gate/src/internal/assistant/request-key.ts`): it is checked before the tool reads anything, and a repeat costs none of the tool's own hourly calls. Core may send `requestKey` with `POST /intents`: a repeat answers 200 with `GateProposeResult`, another request 409. Triage names each card by its event.
+
+## Lifetimes
+
+A proposal answers a moment, so it waits only so long. `KIND_LIFETIME` in `packages/schemas/src/lifetimes.ts` is the one table:
+
+| What                                        | Lapses                                                                   |
+| ------------------------------------------- | ------------------------------------------------------------------------ |
+| A reply or a text                           | after 2 days, or once someone writes in the conversation                 |
+| Other mail                                  | after 7 days                                                             |
+| A calendar event                            | when it begins; after 14 days where the gate cannot tell or it had begun |
+| A to-do, a reminder or a file               | after 14 days                                                            |
+| A detail to confirm                         | after 30 days                                                            |
+| Anything approved that has not begun to run | a day after the approval, or at its own time if that is sooner           |
+
+The time is worked out from the stored proposal each time and never stored, so proposals from before lifetimes follow it too. For a change to an event, the start as it was when the change was proposed counts as well (`intents.event_start`).
+
+A waiting proposal that lapses goes `pending` to `rejected`, and an approved one `approved` to `failed`, both by `system` with a reason: `lapsed_waited`, `lapsed_event_began`, `lapsed_moved_on` or `lapsed_approval_old`. A write that a run has claimed never lapses, since its call may have gone out. Neither does one that is no longer what was approved: the executor stops that as altered (ADR 0024). The gate checks when a card is prepared, signed, tapped, edited or listed, once more before a write runs, and every minute (`lapse-sweep.ts`). A signature that comes too late answers 409 `lapsed`. There is no ten-minute hold: a change whose time is up must not be signed. No route lets a proposal go on a caller's word.
+
+`GET /api/gate/approvals` lists what lapsed in the last three days as `lapsed`. `POST /api/gate/approvals/:id/again` with `{}` (a signed-in session) puts one up as a new proposal with the same payload and answers with its `GatePrepareApproval`. Nothing runs: it always waits, policy runs on it again, and a text's conversation is checked again. An email says what its domains count as now, not what the old card said. One whose event has begun answers 409 `lapsed`. When the same change was asked for again since, and waits, ran or may have run, it answers 409 `already_decided`; that is checked again when the new one is approved and before it runs.
+
+### A conversation that moved on
+
+A proposed reply (`email.reply`, `messages.send`) answers the conversation as it stood. When anyone, the owner included, wrote there after the intent was proposed or put up again, it lapses with the reason `lapsed_moved_on` (`packages/gate/src/internal/conversation.ts`). Drafts, Trash and spam do not count. Only the gate decides this, from its own reads through the connector the reply would go out through:
+
+- **Gmail:** the message's thread, in the `minimal` format, which holds no body.
+- **Proton Bridge:** the References and In-Reply-To headers of newer messages in the search folders (`EIDO_BRIDGE_SEARCH_FOLDERS`) and Sent.
+- **Messages:** the newest 50 messages of that conversation, while it is on the signed allowlist.
+
+A waiting reply is withdrawn, `pending` to `rejected` by `system`. `lapse-sweep.ts` looks when the gate starts and every hour, since each look is a request that a mail service may count, and opening the card looks too. An edit does not move the time it looks from. An approved reply is looked at once more right before its write is claimed, and fails if the conversation moved on. A conversation that cannot be read settles nothing: what waits stays, and an approved reply is refused as `connector_unavailable` with its approval kept.
+
+## After a restore
+
+A restored control database stands where it stood when the backup was made, so a change that ran since then would wait again. The backup marks its copy of that file (`application_id`), and a gate that opens a marked file first lets go of everything that waits or was approved and had not begun to run, with the reason `restored`, and ends all sessions (`packages/gate/src/internal/restored.ts`). Then it takes the mark off. Nothing offers these again, nor what had lapsed or was stopped as altered before the restore, because nothing on the Mac can say whether they ran.
+
+A copy from a backup is whole without a write-ahead log, so opening a marked file deletes the `-wal` and `-shm` found beside it (`control-db.ts`). They belong to the database that was replaced.
+
+## A mail service that was not reached
+
+A write to Gmail or Proton Bridge whose connection never opened sent nothing. The claim is given back and the answer is `connector_unavailable`, so the approval stands and Retry runs it, for a day. Once one change of several was taken, or a connection that was open broke, this does not hold: the write failed, or its outcome is unknown.
+
 ## Routines
 
 A routine (ADR 0026) is a list of steps the owner saved. Core says when one runs, and asks the gate for one step of one run at a time (`packages/gate/src/internal/routines/run.ts`). A routine has no access of its own: each change goes through `propose` as one of eido's own, and `runProblem` has the last word on it like on any other.
@@ -91,8 +140,8 @@ All four answer 503 `unavailable` while nobody can say what the owner saved: the
 - **Whose words.** An `email` or `todo` step is filled in by the gate from the stored list and the date of the run. A request that brings any text for one is refused. A `write` step brings the change the local model wrote; it is stored with `waits`, so no rule lets it run unasked. An email of either kind takes the passkey every time, whatever the rules say.
 - **Which runs.** The routine is in force and on, has not ended, and has the step. A date is one it runs on, not before it was turned on (with a day of leeway for time zones), not later than today anywhere on earth, not older than the last date it proposed for, and not older than one whose time has come everywhere. A bill is not past due everywhere, and not due later than the days the routine says from today. A mail or a bill fits only a routine that listens for one, and starts at most 20 runs a day. The routine is looked up again in the transaction that stores the intent.
 - **Its end.** The last date and the number of runs are checked here too. The gate counts the other runs that proposed something since the routine began to count, so it may let through more than core does. It cannot see that a mail ended a routine: only core knows that.
-- **Once.** `routine_intents` holds one row for each routine, run and step, and its key refuses a second. It is append-only. A change that was let go and never started, because the gate stopped in between, runs when core asks again, unless the routine is no longer in force or has other steps now. A row from later than now, written while the clock was ahead, is not counted as the last date.
-- **Never two to answer.** Before a new change is stored, what earlier runs of the same step still have waiting about the same thing ends as `rejected` with the reason `lapsed`, an edit of it too. When a routine is deleted or its steps change, what it has waiting ends as `routine_changed`. Pausing keeps it.
+- **Once.** `routine_intents` holds one row for each routine, run and step, and its key refuses a second. It is append-only. The step has a request key as well, made of the same three, so asking again finds the proposal it made or the one that became. A change that was let go and never started, because the gate stopped in between, runs when core asks again, unless the routine is no longer in force or has other steps now. A row from later than now, written while the clock was ahead, is not counted as the last date.
+- **Never two to answer.** Before a new change is stored, what earlier runs of the same step still have waiting about the same thing ends as `lapsed_replaced`, an edit of it too. When a routine is deleted or its steps change, what it has waiting ends as `lapsed_routine_changed`. Neither is put up again or listed as lapsed. Pausing keeps it.
 - **Refusals** answer 403 `rules`, or 409 `connection`, `account`, `stopped`, `limit` or `failed`, store no intent, and leave a `routine.refused.<why>` audit row. A change that is not a valid one answers 422 like `POST /intents`.
 
 `GET /api/gate/approvals` and the prepared approval name the routine behind a change, from the gate's own rows: with when the last one of the same steps was carried out (`last`), or, when only one with other steps was, that the owner changed them since (`changed`).

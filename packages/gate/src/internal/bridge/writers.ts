@@ -6,7 +6,7 @@ import {
   bridgeDestinationFor,
   WriteRefusedError,
 } from "../executor"
-import { sentFromApproved } from "../mail-send"
+import { NothingSentError, sentFromApproved } from "../mail-send"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -20,7 +20,7 @@ import type {
   ProtonBridge,
 } from "./bridge"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./config"
-import { BridgeError } from "./errors"
+import { BridgeError, BridgeNotOpenedError } from "./errors"
 import { executeCalendarIntent, type ExecuteCalendarOptions } from "./calendar"
 
 // The executor's writers and transport for Proton Bridge (#195). Each approved (or auto-tier)
@@ -322,5 +322,28 @@ export function bridgeTransport(
   bridge: ProtonBridge,
   options?: ExecuteCalendarOptions
 ): WriteTransport {
-  return async (request) => run(bridge, bridgeIntent(request), options)
+  return async (request) => {
+    let wrote = false
+    const writing = async <R>(write: Promise<R>): Promise<R> => {
+      const result = await write
+      wrote = true
+      return result
+    }
+    try {
+      return await run(
+        {
+          ...bridge,
+          send: (mail) => writing(bridge.send(mail)),
+          appendDraft: (raw) => writing(bridge.appendDraft(raw)),
+          moveToTrash: (refs) => writing(bridge.moveToTrash(refs)),
+        },
+        bridgeIntent(request),
+        options
+      )
+    } catch (error) {
+      throw error instanceof BridgeNotOpenedError && !wrote
+        ? new NothingSentError(error)
+        : error
+    }
+  }
 }

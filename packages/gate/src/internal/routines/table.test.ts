@@ -289,7 +289,7 @@ describe("what waits when a routine changes", () => {
     const id = await proposed("rent-note", "2027-02-01")
     await gate.save([])
     expect(intentStatus(gate.db, id)?.state).toBe("rejected")
-    expect(lastReason(gate.db, id)).toBe("routine_changed")
+    expect(lastReason(gate.db, id)).toBe("lapsed_routine_changed")
   })
 
   it("goes when its steps change, and nothing else goes with it", async () => {
@@ -300,7 +300,7 @@ describe("what waits when a routine changes", () => {
     })
     if (!other.ok) throw new Error(other.code)
     await gate.save([routine([{ do: "todo", title: "Write to Rowan" }])])
-    expect(lastReason(gate.db, id)).toBe("routine_changed")
+    expect(lastReason(gate.db, id)).toBe("lapsed_routine_changed")
     expect(intentStatus(gate.db, other.intentId)?.state).toBe("pending")
   })
 })
@@ -311,8 +311,7 @@ describe("the update that brings routines", () => {
     gate.stop()
     const db = new DatabaseSync(gate.dbPath)
     db.exec(`DROP TABLE routine_intents; DROP TABLE routine_alerts;
-      DROP TABLE routine_suggestions; DROP INDEX intents_edited_from;
-      PRAGMA user_version = 36;`)
+      DROP TABLE routine_suggestions; PRAGMA user_version = 37;`)
     db.close()
   }
 

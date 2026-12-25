@@ -100,13 +100,13 @@ describe("describeTransition", () => {
     [
       "rejected",
       "system",
-      "lapsed",
-      "Nobody answered before its routine asked again, so eido let this one go",
+      "lapsed_replaced",
+      "Its routine made a newer one, so eido let it go",
     ],
     [
       "rejected",
       "system",
-      "routine_changed",
+      "lapsed_routine_changed",
       "You changed or deleted its routine, so eido let it go",
     ],
     [
@@ -140,6 +140,25 @@ describe("describeTransition", () => {
       "reminder_completed",
       "Already done in Apple Reminders, so eido let it go",
     ],
+    [
+      "rejected",
+      "system",
+      "lapsed_waited",
+      "It waited too long, so eido let it go",
+    ],
+    [
+      "rejected",
+      "system",
+      "lapsed_event_began",
+      "The event has begun, so eido let it go",
+    ],
+    [
+      "failed",
+      "executor",
+      "lapsed_moved_on",
+      "The conversation moved on, so eido let it go",
+    ],
+    ["proposed", "approver", "renewed", "You asked for it again"],
     [
       "executed",
       "approver",

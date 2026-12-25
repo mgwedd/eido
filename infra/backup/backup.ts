@@ -14,7 +14,11 @@ import {
 } from "node:fs"
 import { dirname, join, sep } from "node:path"
 
-import { MAX_SNAPSHOT_AGE_HOURS, type BackupConfig } from "./config.ts"
+import {
+  CONTROL_DB_FILE,
+  MAX_SNAPSHOT_AGE_HOURS,
+  type BackupConfig,
+} from "./config.ts"
 import { copyDatabase } from "./copy-database.ts"
 import { BackupError } from "./errors.ts"
 import {
@@ -83,7 +87,7 @@ export async function runBackup(
   mkdirSync(config.stagingDir, { recursive: true, mode: 0o700 })
   try {
     for (const db of config.databases) {
-      copyDatabase(db.path, db.staged)
+      copyDatabase(db.path, db.staged, { mark: db.name === CONTROL_DB_FILE })
       log(`copied ${db.name}: integrity_check ok`)
     }
     const hasBlobs = isDirectory(config.blobDir)

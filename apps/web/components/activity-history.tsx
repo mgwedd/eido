@@ -2,8 +2,8 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { ROUTINE_REASONS } from "@eido/schemas"
 
+import { isLapseReason } from "@eido/schemas"
 import { ReadProblem } from "@/components/day-section"
 import { DeedRow } from "@/components/deed-row"
 import {
@@ -27,6 +27,7 @@ import {
   type HistoryEntry,
   type HistoryLoad,
 } from "@/lib/activity"
+import { lapseStepText } from "@/lib/queue/lapsed"
 import { thingHref } from "@/lib/things"
 
 type HistoryState =
@@ -41,6 +42,9 @@ const STEP: Readonly<Record<HistoryEntry["to"], { text: string; mark: Mark }>> =
     executed: { text: "Done", mark: "so" },
     failed: { text: "Did not go through", mark: "stopped" },
   }
+
+/** Nobody turned it down: its time was up. */
+const LAPSED = { text: "Lapsed", mark: "past" } as const
 
 /** Who took a step, in words; the gate's own name for them stays in the record. */
 const BY: Readonly<Record<HistoryEntry["actor"], string>> = {
@@ -58,11 +62,13 @@ const REASONS: Readonly<Record<string, string>> = {
   closed: "You closed this while it waited",
   asks_now: "Your rule now asks you first",
   needs_passkey: "It needs your passkey",
-  ...ROUTINE_REASONS,
 }
 
 function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
-  const { text, mark } = STEP[entry.to]
+  const { text, mark } =
+    entry.to === "rejected" && isLapseReason(entry.reason)
+      ? LAPSED
+      : STEP[entry.to]
   return (
     <li>
       <ThingRow
@@ -73,7 +79,7 @@ function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
             {`By ${BY[entry.actor]}, `}
             <time dateTime={entry.at}>{formatTimestamp(entry.at)}</time>
             {entry.reason
-              ? `. ${REASONS[entry.reason] ?? `Reason: ${entry.reason}`}`
+              ? `. ${lapseStepText(entry.reason) ?? REASONS[entry.reason] ?? `Reason: ${entry.reason}`}`
               : ""}
           </>
         }

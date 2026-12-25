@@ -225,7 +225,7 @@ describe("runs", () => {
     [{ state: "approved" }, "On its way", "so"],
     [{ state: "failed" }, "Did not go through", "stopped"],
     [{ state: "rejected" }, "Turned down", "past"],
-    [{ state: "rejected", reason: "routine_changed" }, "Let go", "past"],
+    [{ state: "rejected", reason: "lapsed_routine_changed" }, "Lapsed", "past"],
   ] as const)("%j reads %s", (over, label, mark) => {
     const changed: GateRoutineProposal[] = proposals.map((one) => ({
       ...one,

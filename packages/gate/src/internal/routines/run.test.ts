@@ -11,11 +11,13 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { tapApproval } from "../approvals"
 import { runProblem } from "../decisions/run"
+import { lapsedIntents } from "../phone/lapsed"
 import {
   editIntent,
   intentStatus,
   lastReason,
   pendingIntents,
+  renewable,
   transition,
 } from "../intents"
 import { auditRows, passkeyApprover, sample } from "../test-fixtures"
@@ -552,8 +554,12 @@ describe("what the last run still has waiting", () => {
       await gate.propose("rent-note", { slot: MAR, step: 0 })
     ).id
     expect(intentStatus(gate.db, first)?.state).toBe("rejected")
-    expect(lastReason(gate.db, first)).toBe("lapsed")
+    expect(lastReason(gate.db, first)).toBe("lapsed_replaced")
     expect(pendingIntents(gate.db).map(({ id }) => id)).toEqual([second])
+    // The newer one is there to answer, so the old one is neither offered nor listed.
+    const now = Date.now()
+    expect(renewable(gate.db, first, now)).toEqual({ ok: false, code: "over" })
+    expect(lapsedIntents(gate.db, now)).toEqual([])
     // In the log the old one ended before the new one was proposed.
     const rows = auditRows(gate.db)
     const ended = rows.filter((row) => row.target === first).at(-1)?.seq ?? 0
@@ -577,7 +583,7 @@ describe("what the last run still has waiting", () => {
     if (!edited.ok) throw new Error(edited.code)
     at("2027-03-01T14:00:00.000Z")
     resultOf(await gate.propose("rent-note", { slot: MAR, step: 0 }))
-    expect(lastReason(gate.db, edited.intentId)).toBe("lapsed")
+    expect(lastReason(gate.db, edited.intentId)).toBe("lapsed_replaced")
   })
 
   it("stays when it is about another mail, or from another step", async () => {
@@ -597,7 +603,7 @@ describe("what the last run still has waiting", () => {
     const unnamed = await ask(3, 0)
     const newer = await ask(4, 0, "thread-1")
     await ask(5, 0)
-    expect(lastReason(gate.db, one)).toBe("lapsed")
+    expect(lastReason(gate.db, one)).toBe("lapsed_replaced")
     for (const id of [step, other, unnamed, newer])
       expect(intentStatus(gate.db, id)?.state).toBe("pending")
   })
@@ -1138,7 +1144,7 @@ describe("the routine behind a change", () => {
       expect.objectContaining({
         intentId: second,
         state: "rejected",
-        reason: "lapsed",
+        reason: "lapsed_replaced",
       }),
       expect.objectContaining({
         slot: FEB,

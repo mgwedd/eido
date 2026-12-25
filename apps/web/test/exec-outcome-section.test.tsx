@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { createHash } from "node:crypto"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
@@ -7,6 +8,7 @@ import {
   useNotRun,
   type NotRunRow,
 } from "../components/exec-outcome-section"
+import { OpenThingProvider } from "../components/things/context"
 import {
   FAILED_ID,
   REFUSED_ID,
@@ -530,4 +532,53 @@ test("a row says which item it is about, and what Things says became of it", asy
     "Water the ferns · Already completed in Things",
     "Email · Send",
   ])
+})
+
+test("one that lapsed before it ran offers no Retry but a new proposal, which opens to approve", async () => {
+  const waited = {
+    ...failedRow,
+    kind: "email.send",
+    connector: "gmail",
+    code: "lapsed_waited",
+    title: "Quote for the roof",
+  }
+  const began = { ...unknownRow, outcome: "failed", code: "lapsed_event_began" }
+  serve({
+    list: [listing(waited, began as NotRunRow)],
+    retry: () =>
+      Response.json({
+        intentId: "new-1",
+        kind: "email.send",
+        origin: "reactive",
+        state: "pending",
+        payload: "{}",
+        payloadHash: createHash("sha256").update("{}").digest("hex"),
+        nonce: "n".repeat(43),
+        documentIds: [],
+      }),
+  })
+  const open = vi.fn()
+  await act(async () => {
+    root.render(
+      <OpenThingProvider value={open}>
+        <Listed startOpen onSettled={onSettled} />
+      </OpenThingProvider>
+    )
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(items()[0]?.textContent).toContain(
+    "Lapsed. It waited too long. Nothing was done."
+  )
+  expect(retryButtons()).toHaveLength(0)
+  const again = [...container.querySelectorAll("button")].filter(
+    (b) => b.textContent === "Propose again"
+  )
+  // The other one's event has begun.
+  expect(again.map((b) => b.getAttribute("aria-label"))).toEqual([
+    "Propose again: Quote for the roof",
+  ])
+  act(() => again[0]?.click())
+  await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
+  expect(posts).toEqual([`/api/gate/approvals/${FAILED_ID}/again`])
+  expect(open).toHaveBeenCalledWith("waiting", { intent: "new-1" })
 })
