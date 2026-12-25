@@ -1,4 +1,4 @@
-import { meaningfulWords, stemOf } from "../memory/told"
+import { meaningfulWords, stemOf } from "../memory/words"
 import type { Captured, KnownMemories } from "../memory/types"
 import { claimsForgotten, claimsKept } from "./answer"
 import { CHAT_MEMORY_UNCHANGED, chatResult } from "./chat"
@@ -199,7 +199,7 @@ export function withCapture(result: AskResult, captured: Captured): AskResult {
 
 /** What somebody else said: "Kai wrote: I'll remember the keys". */
 const QUOTED =
-  /["“«][^"”»\n]*["”»]|\b(?:wrote|writes|said|says|asked)[ \t]*[:,][^\n]*/giu
+  /["“«][^"“«”»\n]*["”»]|(?<!\byou )\b(?:wrote|writes|said|says|asked)[ \t]*:[^\n]*/giu
 
 /**
  * `result`, and when it says it kept or deleted something, that it did not: what an answer was

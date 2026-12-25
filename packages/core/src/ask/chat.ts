@@ -13,7 +13,7 @@ import {
 } from "../memory/prompt"
 import type { MemoryBlock } from "../memory/prompt"
 import { isAboutKeeping } from "../memory/capture"
-import { meaningfulWords, numbersIn } from "../memory/told"
+import { meaningfulWords, numbersIn } from "../memory/words"
 import type { KnownMemories } from "../memory/types"
 import {
   checkTags,

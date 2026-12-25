@@ -1,6 +1,6 @@
 import { findPrivate, holdsPassword } from "@eido/schemas"
 import { fence, normalizeMaterial, toMaterial } from "../inference/fence"
-import { inDigits } from "./told"
+import { inDigits } from "./words"
 import type { MemoryRefusal } from "./types"
 
 // What may be kept as a memory (ADR 0026). Every way in goes through `memoryText`, so the chat, the

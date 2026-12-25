@@ -188,7 +188,7 @@ const doneOf = (done: string): RegExp[] => [
     "i"
   ),
   new RegExp(
-    `\\b(?:${IT}(?:\\s+\\w+)?|${MEMORY})(?:['’]s|\\s+(?:is|are|was|were|has|have))(?:\\s+(?:now|been|all|already))*\\s+(?:${done})(?=\\s*(?:[.,!]|$)|\\s+(?:now|for\\s+(?:you|next|later)|(?:from|in|to)\\s+${MEMORY})\\b)`,
+    `\\b(?:${IT}(?:\\s+\\w+)?|${MEMORY}(?:\\s+(?:about|that|of)(?:\\s+[\\w'’]+){1,8}?)?)(?:['’]s|\\s+(?:is|are|was|were|has|have))(?:\\s+(?:now|been|all|already))*\\s+(?:${done})(?=\\s*(?:[.,!]|$)|\\s+(?:now|for\\s+(?:you|next|later)|(?:from|in|to)\\s+${MEMORY})\\b)`,
     "i"
   ),
 ]
@@ -224,6 +224,10 @@ const FORGOTTEN = [
     `${WILL}(?:forget\\s+about|(?:clear|wipe)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
     "i"
   ),
+  new RegExp(
+    `(?:${HAVE}|${OPENS})(?:dropp(?:ed|ing)|g(?:ot|otten|etting)\\s+rid\\s+of)(?:\\s+\\w+){0,6}?\\s+${MEMORY}\\b`,
+    "i"
+  ),
   /\bI(?:['’]ll|\s+will)?\s+(?:no\s+longer|not|stop)\s+remember(?:ing)?\b|\bI\s+won['’]t\s+remember\b/i,
 ]
 
@@ -231,7 +235,8 @@ const FORGOTTEN = [
 const HOW_TO =
   /\b(?:if|when(?:ever)?|once)\s+you\s+(?:\w+\s+)?(?:tell|type|say|write|want|add|give)\b|^(?:(?:you\s+can|just|please|simply)\s+)*(?:tell|type|say|write)\b/i
 
-const OF_MEMORY = new RegExp(`\\b${MEMORY}\\b`, "i")
+/** In an answer about something else, "the notes" are most often those of a meeting. */
+const OF_MEMORY = /\b(?:memor(?:y|ies)|preferences?)\b/i
 
 const says = (own: readonly RegExp[], anyone: readonly RegExp[]) => {
   return (text: string, asked: boolean): boolean =>

@@ -245,6 +245,8 @@ describe("claimsKept and claimsForgotten", () => {
     "Type :w and press Enter. Your file is saved.",
     "It means the show was not live, it was recorded.",
     "After 30 days, your account is deleted.",
+    "The meeting notes are gone.",
+    "Your profile was deleted last week.",
   ])(
     "about something else when the owner asked for no such thing: %s",
     (text) => {
@@ -258,5 +260,14 @@ describe("claimsKept and claimsForgotten", () => {
   test.each(["I'll remember that.", "That memory has been saved."])(
     "kept, whatever was asked: %s",
     (text) => expect(claimsKept(text, false)).toBe(true)
+  )
+
+  test.each([
+    "The memory about coffee is gone.",
+    "I dropped your memory about coffee.",
+    "I got rid of that memory.",
+    "As you asked, I've deleted your memory.",
+  ])("forgotten, whatever was asked: %s", (text) =>
+    expect(claimsForgotten(text, false)).toBe(true)
   )
 })

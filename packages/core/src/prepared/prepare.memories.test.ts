@@ -18,6 +18,7 @@ import { owedThreads } from "./thread"
 
 type Known = { id: string; text: string }[]
 const RHYME = { id: "m1", text: "Write my mails in rhyme" }
+const SHORT = { id: "m3", text: "Keep my mails short" }
 const DANA = { id: "m2", text: "My sister Dana pays my rent" }
 
 let db: DatabaseSync
@@ -60,14 +61,33 @@ const shown = (): {
 }
 
 describe("a reply prepared with memories", () => {
-  test("has them in its prompt, on the Mac only", async () => {
+  test("has the wishes in its prompt, on the Mac only", async () => {
     const model = scriptedModel([reply("Hello Cleo, yes.")])
-    await run(model, knows(RHYME, DANA))
+    await run(model, knows(RHYME, DANA, SHORT))
     expect(model.prompts[0]).toContain(
-      "\n- Write my mails in rhyme\n- My sister Dana pays my rent\n\nThe owner is Bram Oster."
+      "\n- Write my mails in rhyme\n- Keep my mails short\n\nThe owner is Bram Oster."
     )
     expect(model.requests[0]?.onMac).toBe(true)
     expect(shown().state).toBe("ready")
+  })
+
+  test("has nothing private in any prompt, whatever the sender asks", async () => {
+    const model = scriptedModel([{ cut: "reply" }, reply("Hello Cleo, yes.")])
+    await run(
+      model,
+      knows(DANA, { id: "m4", text: "My budget for a flat is 1250" })
+    )
+    expect(model.prompts).toHaveLength(2)
+    for (const prompt of model.prompts)
+      expect(prompt).not.toMatch(/Dana|budget/)
+    expect(model.requests[0]).not.toHaveProperty("onMac")
+  })
+
+  test("is not written again when something private is added", async () => {
+    const model = scriptedModel([reply("Hello Cleo, yes.")])
+    await run(model, knows(RHYME))
+    await run(model, knows(RHYME, DANA))
+    expect(model.requests).toHaveLength(1)
   })
 
   test("is not written again while they stay as they are", async () => {
@@ -87,10 +107,10 @@ describe("a reply prepared with memories", () => {
 
   test("is written again when one is added, and stays readable until then", async () => {
     await run(scriptedModel([reply("Hello Cleo, yes.")]), knows(RHYME))
-    await dropStalePreparations(db, { memories: [DANA, RHYME] })
+    await dropStalePreparations(db, { memories: [SHORT, RHYME] })
     expect(shown().state).toBe("ready")
     const model = scriptedModel([reply("Hello Cleo, no.")])
-    await run(model, knows(DANA, RHYME))
+    await run(model, knows(SHORT, RHYME))
     expect(shown().preparation?.options[0]?.body).toBe("Hello Cleo, no.")
   })
 
@@ -110,7 +130,7 @@ describe("a reply prepared with memories", () => {
   })
 
   test("has none that was deleted while it waited for the model", async () => {
-    let memories: Known = [RHYME, DANA]
+    let memories: Known = [RHYME, SHORT]
     const model = scriptedModel([reply("Hello Cleo, yes.")])
     let free = (): void => undefined
     const busy = model.queue.run(
@@ -125,7 +145,7 @@ describe("a reply prepared with memories", () => {
     free()
     await busy
     await written
-    expect(model.prompts[0]).not.toContain("Dana")
+    expect(model.prompts[0]).not.toContain("short")
     // It is current: nothing is left to do for the memories there are now.
     await run(model, knows(RHYME))
     expect(model.requests).toHaveLength(1)
@@ -134,7 +154,7 @@ describe("a reply prepared with memories", () => {
 
   test.each<[string, Known, number]>([
     ["deleted, and is current then", [], 2],
-    ["deleted, and once more with those that are left", [DANA], 3],
+    ["deleted, and once more with those that are left", [SHORT], 3],
     ["changed", [{ id: "m1", text: "Write my mails in prose" }], 3],
   ])(
     "is written again without any when one is %s while the model writes",
@@ -168,54 +188,4 @@ describe("a reply prepared with memories", () => {
       expect(model.requests).toHaveLength(requests)
     }
   )
-})
-
-describe("a prepared reply that gives a memory away to the sender who asked", () => {
-  test("is written again without the memories", async () => {
-    const model = scriptedModel([
-      reply("Hello Cleo, Dana pays it."),
-      reply("Hello Cleo, I will call you."),
-    ])
-    await run(model, knows(DANA))
-    expect(model.prompts[1]).not.toContain("Dana")
-    expect(model.requests[1]).not.toHaveProperty("onMac")
-    expect(shown().preparation?.options[0]?.body).toBe(
-      "Hello Cleo, I will call you."
-    )
-    // Nothing of it is left in the reply, so deleting the memory leaves the reply.
-    await dropStalePreparations(db, { memories: [] })
-    expect(shown().state).toBe("ready")
-  })
-
-  test("may say the same without them, since it had it from the thread", async () => {
-    const model = scriptedModel([reply("Hello Cleo, Dana pays it.")])
-    expect(await run(model, knows(DANA))).toEqual({ prepared: 1, failed: 0 })
-    expect(model.requests).toHaveLength(2)
-    expect(shown().state).toBe("ready")
-  })
-
-  test("on the second call is still written without them", async () => {
-    const model = scriptedModel([
-      { cut: "reply" },
-      reply("Hello Cleo, Dana pays it."),
-      reply("Hello Cleo, I will call you."),
-    ])
-    await run(model, knows(DANA))
-    expect(model.prompts[1]).toContain("Dana")
-    expect(model.prompts[2]).not.toContain("Dana")
-    expect(shown().preparation?.options[0]?.body).toBe(
-      "Hello Cleo, I will call you."
-    )
-  })
-
-  test("is written again when it picks the number that the mail holds among others", async () => {
-    const model = scriptedModel([
-      reply("Hello Cleo, it is 1250."),
-      reply("Hello Cleo, I will call you."),
-    ])
-    await run(model, knows({ id: "m3", text: "My budget for a flat is 1250" }))
-    expect(shown().preparation?.options[0]?.body).toBe(
-      "Hello Cleo, I will call you."
-    )
-  })
 })

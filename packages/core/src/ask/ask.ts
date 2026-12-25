@@ -26,7 +26,7 @@ import {
 } from "../memory/prompt"
 import type { MemoryBlock, PromptMemories } from "../memory/prompt"
 import { askedUntyped, asksToRemember } from "../memory/capture"
-import { stillKnown } from "../memory/told"
+import { stillKnown } from "../memory/known"
 import type { Captured } from "../memory/types"
 import type { Turn } from "../conversation/types"
 import { indexedFollowUps } from "./follow-ups"

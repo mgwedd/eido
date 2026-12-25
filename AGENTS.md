@@ -63,7 +63,7 @@ Work is worktree-driven, and claimed on an issue. Read the rule file before you 
 - Tokens are read only by the gate.
 - Inference is local by default. A request reaches a remote model only through the gate, for a task kind on the remote-eligible list in code, under an assignment the owner signed; with no signed assignment every request runs on the local model. Mail, calendar, file, finance and message content and any fenced material never go to a remote model (ADR 0012, ADR 0017), with one exception that is off until the owner signs it: a section of a Proton Mail thread can go to Lumo, Proton's own model, to be summarized. That is only mail that already crossed Proton's servers in the clear, only after the gate has replaced names, addresses, numbers and links, and never to another vendor (ADR 0012, "Amendment: Lumo and Proton mail").
 - That content leaves the Mac in one other way: the gate gives the remote assistant connector what the access rules open to it, item by item, from a count up to every word (ADR 0018, ADR 0023). Nothing but `decide` opens it, and the work it needs from a model runs on the local model.
-- A memory (ADR 0026) holds words the owner typed and comes from nowhere else, stays on the Mac unless a line of theirs opens it, is never told in a draft, and never decides an access or an approval.
+- A memory (ADR 0026) holds words the owner typed and comes from nowhere else, stays on the Mac unless a line of theirs opens it, reaches a draft only as a wish on writing or times, and never decides an access or an approval.
 - The audit log is append-only.
 
 ## Conventions

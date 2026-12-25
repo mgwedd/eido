@@ -1,8 +1,7 @@
 import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { normalize, tokenize } from "../index/text"
 import { normalizeMaterial } from "../inference/fence"
-import { digitsOf, numbersIn, shownNumbers, tellsMemory } from "../memory/told"
-import type { KnownMemories } from "../memory/types"
+import { digitsOf, numbersIn } from "../memory/words"
 import { parseAddress } from "../propose/draft-recipients"
 import { MAX_OPTIONS } from "./prompt"
 import type { ReplyPrompt } from "./prompt"
@@ -78,7 +77,12 @@ const squeeze = (value: string): string =>
 
 /** Whether every number and day in `body` is in `shown`, comparing numbers by their digits. */
 function factsAreShown(body: string, shown: string): boolean {
-  const numbers = shownNumbers(shown)
+  const numbers = new Set(
+    numbersIn(shown).flatMap((number) => [
+      digitsOf(number),
+      ...number.split(/\D/u),
+    ])
+  )
   const words = new Set(tokenize(shown))
   return (
     numbersIn(body).every((number) => numbers.has(digitsOf(number))) &&
@@ -86,18 +90,13 @@ function factsAreShown(body: string, shown: string): boolean {
   )
 }
 
-/** A draft gives one of the owner's memories away. */
-export const TELLS_MEMORY = "tells_a_memory"
-
 export function checkReply(
   text: string,
   prompt: Pick<ReplyPrompt, "refs" | "shown">,
   /** The people of the thread: a body may name no other address. */
   mails: readonly Pick<ThreadMail, "from" | "to">[],
   ownerName: string,
-  form: "mail" | "text" = "mail",
-  /** The memories the reply was written with: no body may give one away. */
-  memories: KnownMemories["memories"] = []
+  form: "mail" | "text" = "mail"
 ): ReplyCheck {
   let parsed: unknown
   try {
@@ -147,8 +146,11 @@ export function checkReply(
   const ask = cited(parsed["ask"])
   const deadline = cited(parsed["deadline"])
 
-  const named = mails.flatMap((mail) => [mail.from, ...mail.to])
-  const people = new Set(named.flatMap((person) => parseAddress(person) ?? []))
+  const people = new Set(
+    mails.flatMap((mail) =>
+      [mail.from, ...mail.to].flatMap((person) => parseAddress(person) ?? [])
+    )
+  )
   const allowed = `${prompt.shown}\n${ownerName}`
   const options = (parsed["options"] as unknown[]).map((option) => ({
     outcome: (isRecord(option) ? clean(option["outcome"]) : undefined) ?? "",
@@ -187,14 +189,6 @@ export function checkReply(
       failures.add("address_outside_the_thread")
     if (!factsAreShown(written, allowed))
       failures.add("number_or_day_not_in_the_material")
-    if (
-      tellsMemory(written, memories, {
-        owner: ownerName,
-        people: named.join("\n"),
-        material: prompt.shown,
-      })
-    )
-      failures.add(TELLS_MEMORY)
   }
   if (outcomes.size < options.length) failures.add("duplicate_outcomes")
   if (bodies.size < options.length) failures.add("duplicate_bodies")

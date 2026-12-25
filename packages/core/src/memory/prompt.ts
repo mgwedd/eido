@@ -1,6 +1,6 @@
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import { normalizeMaterial } from "../inference/fence"
-import { meaningfulWords } from "./told"
+import { meaningfulWords } from "./words"
 import type { KnownMemories } from "./types"
 
 // How memories get into a prompt (ADR 0026). They are the owner's own words, so they are trusted

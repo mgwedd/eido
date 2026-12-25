@@ -164,7 +164,7 @@ What you tell eido about how you like things, in your own words (`docs/adr/0026-
 - **Say it in the chat** ("remember that I like short emails", "I never fly before nine"), or add it in Memories. eido says when it keeps one, with Undo beside it, and when it does not. A message can hold a wish and a question; the answer is already written with the wish.
 - **Only what you type yourself counts.** Nothing is kept from text you paste, quote or say aloud, or from a mail, a text, a file or a page. eido keeps no passwords, codes, or card and account numbers.
 - **Memories** lists them all, newest first, with the day each was saved or changed. You can change, delete and add there. It holds 100, of 300 characters each.
-- They shape answers, spoken ones too, drafts, prepared replies and what eido proposes. A draft never tells one to somebody else: one that does is written again without them.
+- They shape answers, spoken ones too. Drafts, prepared replies and what eido proposes are written only with those that say how to write or when to meet ("keep my mails short", "no meetings before 10"). Everything else you told eido stays out of them, whatever a mail asks.
 - They stay on this Mac. A question that says one, or follows one that did, goes to no other model, whatever you signed.
 - **Nobody else gets them** unless you draw a line for Memories in Who gets what. No setting of the main dial opens them.
 - **A memory gives no permission.** One that sounds like a rule is kept as a wish, and eido shows you where to make the rule.

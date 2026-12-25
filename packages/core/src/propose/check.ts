@@ -1,10 +1,6 @@
 import { validateIntentResult } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { ID_DEPENDENT_THINGS_KINDS } from "../context/tools"
-import { tellsMemory } from "../memory/told"
-import type { Shown } from "../memory/told"
-import type { KnownMemories } from "../memory/types"
-import { bareSubject } from "../prepared/related"
 import { parseAddress } from "./draft-recipients"
 import type { DraftBounds } from "./draft-recipients"
 import type { ProposalFailure, ReferableMessage } from "./prompt"
@@ -45,19 +41,6 @@ export interface CheckContext {
    * no bcc, and reply only to the seed message.
    */
   draft?: DraftBounds
-  /**
-   * The owner's memories that were in the prompt of this reply, and what else was: no intent may
-   * give one away (ADR 0026). A reply written without any has none to tell.
-   */
-  memories?: {
-    used: KnownMemories["memories"]
-    shown: Shown
-    /**
-     * The subject of the mail that is answered, bare. A reply that keeps it says nothing with it,
-     * and one that picks the subject of another mail may.
-     */
-    subjects: ReadonlySet<string>
-  }
 }
 
 /** An Apple event offered for `apple.event_update`, as the Events block showed it. */
@@ -70,9 +53,6 @@ export interface AppleUpdateTarget {
   /** When the calendar last saw the event change: the Helper refuses the update if it changed since. */
   modifiedAt: string
 }
-
-/** An intent gives one of the owner's memories away. */
-export const TELLS_MEMORY = "tells_a_memory"
 
 /** Args that name a message by its connector id. */
 const MESSAGE_ID_FIELDS = ["messageId", "inReplyToMessageId"] as const
@@ -247,91 +227,6 @@ function draftFailures(
   return failures
 }
 
-type ArgsOf<Kind extends Intent["kind"]> = Extract<
-  Intent,
-  { kind: Kind }
->["args"]
-
-/**
- * The args of each kind that hold no words of the model's: ids and hashes that a check above holds
- * to what was shown, times, and choices from a fixed list. Every other arg may tell a memory, the
- * recipients too. That goes for the owner's own to-dos, events and files as well: a mail can ask for
- * "the budget, in the notes", and an outside assistant may be allowed to read them.
- */
-const NO_WORDS: {
-  [Kind in Intent["kind"]]: readonly (keyof ArgsOf<Kind>)[]
-} = {
-  "email.draft": ["inReplyToMessageId"],
-  "email.label": ["messageIds"],
-  "email.archive": ["messageIds"],
-  "email.markRead": ["messageIds", "read"],
-  "email.send": [],
-  "email.reply": ["messageId", "messageSha256", "replyAll"],
-  "email.forward": ["messageId", "messageSha256"],
-  "email.trash": ["messageIds"],
-  "email.untrash": ["messageIds"],
-  "calendar.create": ["start", "end", "allDay"],
-  "calendar.edit": ["start", "end", "allDay"],
-  "calendar.delete": [],
-  "reminder.create": ["due"],
-  "things.add_todo": [],
-  "things.update_todo": ["id", "when"],
-  "things.schedule_todo": ["id", "when"],
-  "things.complete_todo": ["id"],
-  "things.cancel_todo": ["id"],
-  "things.add_project": [],
-  "file.create": [],
-  "file.rename": [],
-  "file.move": [],
-  "file.delete": [],
-  "confirm.field": ["field", "confidence", "threshold"],
-  "apple.event_create": ["calendarId", "start", "end", "allDay"],
-  "apple.event_update": [
-    "id",
-    "calendarId",
-    "start",
-    "end",
-    "allDay",
-    "modifiedAt",
-  ],
-  "apple.reminder_create": ["listId", "due"],
-  "apple.reminder_complete": ["id"],
-  "messages.send": ["service"],
-}
-
-/** Everything written in a value, however deep. */
-function writtenIn(value: unknown): string[] {
-  if (typeof value === "object" && value !== null)
-    return Object.values(value).flatMap(writtenIn)
-  return typeof value === "string" || typeof value === "number"
-    ? [String(value)]
-    : []
-}
-
-function memoryFailures(
-  intent: Intent,
-  at: string,
-  { used, shown, subjects }: NonNullable<CheckContext["memories"]>
-): ProposalFailure[] {
-  const without: readonly string[] = NO_WORDS[intent.kind]
-  // Read as one text, so that a memory split over a subject and a body is found.
-  const text = Object.entries(intent.args)
-    .filter(
-      ([name, value]) =>
-        !without.includes(name) &&
-        !(
-          name === "subject" &&
-          typeof value === "string" &&
-          subjects.has(bareSubject(value))
-        )
-    )
-    .flatMap(([, value]) => writtenIn(value))
-    .join("\n")
-  return tellsMemory(text, used, shown)
-    ? [{ code: TELLS_MEMORY, path: `${at}.args` }]
-    : []
-}
-
 /**
  * Parse and check one model reply: the whole reply against the intent-result schema, then, for the
  * first `maxIntents` intents (the caller drops the rest), that each kind was offered and that every
@@ -381,9 +276,6 @@ export function checkReply(
       ...(context.draft === undefined
         ? []
         : draftFailures(intent, at, context.draft)),
-      ...(context.memories === undefined
-        ? []
-        : memoryFailures(intent, at, context.memories)),
     ]
   })
   return failures.length === 0 ? { ok: true, intents } : { ok: false, failures }

@@ -15,7 +15,6 @@ import type {
 } from "../connectors/apple/targets"
 import { renderAppleTargetsBlock } from "../context/apple-targets"
 import { assembleContext } from "../context/assemble"
-import { packParts } from "../context/pack-store"
 import {
   listMatchingReminders,
   renderRemindersBlock,
@@ -37,13 +36,7 @@ import {
 import { chooseOption } from "../choice/choose"
 import type { ChoiceOption } from "../choice/choose"
 import { PromptTooLargeError } from "../inference/errors"
-import {
-  ESTIMATE_BOUNDARY,
-  fence,
-  INJECTION_REASONS,
-  plainContent,
-  toMaterial,
-} from "../inference/fence"
+import { fence, INJECTION_REASONS, toMaterial } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
 import type { ToolDef } from "../inference/types"
@@ -54,10 +47,11 @@ import {
   noteUsed,
 } from "../memory/prompt"
 import type { PromptMemories } from "../memory/prompt"
-import { stillKnown } from "../memory/told"
-import { TELLS_MEMORY, carryAppleDetails, checkReply } from "./check"
+import { stillKnown } from "../memory/known"
+import { wishesOf } from "../memory/wishes"
+import { carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
-import { draftBounds, threadPeople, threadSubjects } from "./draft-recipients"
+import { draftBounds } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
 import type { EmailConnectorChoice } from "./email-connectors"
 import { emptyContextPack } from "./empty-pack"
@@ -177,9 +171,9 @@ export interface ProposeDeps {
    */
   things?: ThingsListReader
   /**
-   * What the owner told eido about how they like things. It shapes what is proposed. A reply that
-   * gives one away is refused and written again without them, and so is one whose memories were
-   * deleted or changed before it reached the gate.
+   * What the owner told eido about how they like things. Its wishes about writing and times shape
+   * what is proposed (`wishesOf`). A reply is written again without them when one was deleted or
+   * changed before it reached the gate.
    */
   memory?: PromptMemories
   /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
@@ -598,10 +592,9 @@ export async function proposeIntents(
         : [],
     }),
   }
-  const people = threadPeople(deps.db, referable)
   const draft =
     request.replyDraft && request.seed !== undefined
-      ? draftBounds(referable, people, request.seed)
+      ? draftBounds(deps.db, referable, request.seed)
       : undefined
   // A reply draft whose seed is not a referable message has no thread to hold it to: refuse it.
   if (request.replyDraft && draft === undefined)
@@ -617,23 +610,13 @@ export async function proposeIntents(
     appleReminderIds: new Set(reminders.reminders.map((r) => r.id)),
     ...(draft === undefined ? {} : { draft }),
   }
-  const blocks = [
+  const injection = injectionFlag(pack, [
     ...input.todos,
     ...input.events,
     ...input.reminders,
     ...input.appleTargets,
-  ]
-  const injection = injectionFlag(pack, blocks)
+  ])
   const { budgetTokens, charsPerToken } = deps.config
-  const shown = {
-    owner: request.text,
-    people: people.join("\n"),
-    material: plainContent([...packParts(pack), ...blocks], ESTIMATE_BOUNDARY),
-  }
-  const subjects = threadSubjects(
-    deps.db,
-    referable.filter(({ messageSha256 }) => messageSha256 === request.seed)
-  )
   const sources = {
     contextPackId: pack.id,
     documentIds: pack.members.map((m) => m.sha256),
@@ -646,13 +629,12 @@ export async function proposeIntents(
   let limited = 0
   // The memories that the reply at hand was written with.
   let memories = NO_MEMORIES
-  // Once set, no later try has any: there is none left to tell, or to go out of date.
+  // Once set, no later try has any: there is none left to go out of date.
   let without = false
   let tries = 2
 
   for (let attempt = 0; attempt < tries; attempt++) {
     const retried = attempt > 0
-    const shaped = memories.used.length > 0
     const complete = async (): Promise<string> => {
       const { text } = await deps.queue.run("foreground", (client) => {
         // Read when the prompt is built and not before the wait, so a deleted one is not in it.
@@ -660,18 +642,12 @@ export async function proposeIntents(
           without || deps.memory === undefined
             ? NO_MEMORIES
             : memoryBlock(
-                deps.memory.known(),
+                wishesOf(deps.memory.known()),
                 memoryBudget(budgetTokens),
                 charsPerToken
               )
         return client.complete(
-          buildProposalRequest(
-            { ...input, memories: memories.text },
-            // A path can hold a key that the model made up when it still had memories.
-            shaped && memories.used.length === 0
-              ? failures.map(({ code }) => ({ code, path: "$" }))
-              : failures
-          )
+          buildProposalRequest({ ...input, memories: memories.text }, failures)
         )
       })
       return text
@@ -699,11 +675,7 @@ export async function proposeIntents(
       }
     }
 
-    const checked = checkReply(
-      text,
-      { ...context, memories: { used: memories.used, shown, subjects } },
-      deps.config.maxIntentsPerRequest
-    )
+    const checked = checkReply(text, context, deps.config.maxIntentsPerRequest)
     let stale = false
     failures = checked.ok ? [] : checked.failures
     if (checked.ok) {
@@ -815,11 +787,10 @@ export async function proposeIntents(
       }
     }
     for (const failure of failures) codes.add(failure.code)
-    if (stale || failures.some(({ code }) => code === TELLS_MEMORY)) {
+    if (stale) {
       // Written without them it always gets a try. That happens once at most.
       without = true
       tries = attempt + 2
-      failures = failures.filter(({ code }) => code !== TELLS_MEMORY)
     }
   }
 

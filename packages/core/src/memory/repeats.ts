@@ -1,5 +1,11 @@
 import { tokenize } from "../index/text"
-import { meaningfulWords, saysAlone, stemOf, withPlainNumbers } from "./told"
+import {
+  meaningfulWords,
+  readable,
+  saysAlone,
+  stemOf,
+  withPlainNumbers,
+} from "./words"
 
 // Whether a chat turn holds a memory's words (ADR 0026, rules 6 and 10). A turn can say one without
 // having been written with it: "Forget that I like tea", a pasted question, or words that were
@@ -68,20 +74,21 @@ interface Read {
 
 const spaced = (words: readonly string[]): string => ` ${words.join(" ")} `
 
-/** "10am" and "10 am" are 10, "2 pm" is 14:00, and "80kg" is "80 kg". */
+/** An hour as a clock face shows it: 14 and 2 are 2, 0 and 12 are 12. */
+const onClock = (hour: string, minutes = ""): string =>
+  `${String(Number(hour) % 12 || 12)}${minutes.replace(".", ":")}`
+
+/** "10am" is 10, "2 pm", "14:00" and "2 o'clock" are 2, noon is 12, and "80kg" is "80 kg". */
 const withPlainUnits = (text: string): string =>
   text
+    .replace(/\b(?:noon|midday|midnight)\b/giu, "12")
     .replace(
-      /(?<![\d.,:])(\d{1,2})([:.]\d\d)? ?(?:([ap])\.?m\b\.?|o['’]?clock\b)/giu,
-      (
-        _,
-        hour: string,
-        minutes: string | undefined,
-        half: string | undefined
-      ) => {
-        const later = half?.toLowerCase() === "p" && Number(hour) < 12
-        return `${String(Number(hour) + (later ? 12 : 0))}${minutes?.replace(".", ":") ?? ""}`
-      }
+      /(?<![\d.,:])(\d{1,2})([:.]\d\d)? ?(?:[ap]\.?m\b\.?|o['’]?clock\b)/giu,
+      (_, hour: string, minutes?: string) => onClock(hour, minutes)
+    )
+    .replace(
+      /(?<![\d.,:])([01]?\d|2[0-3])(:[0-5]\d)(?![\d:])/gu,
+      (_, hour: string, minutes: string) => onClock(hour, minutes)
     )
     .replace(/(?<=\d)(?!(?:k|m|st|nd|rd|th)\b)(?=\p{L})/giu, " ")
 
@@ -101,9 +108,7 @@ function createReader(): (text: string) => Read {
     return form
   }
   return (text) => {
-    let plain = text
-      .normalize("NFKC")
-      .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+    let plain = readable(text)
     for (const [short, long] of CONTRACTIONS) plain = plain.replace(short, long)
     const read = tokenize(withPlainNumbers(withPlainUnits(plain))).map(formOf)
     const words = read.map(({ word }) => word)

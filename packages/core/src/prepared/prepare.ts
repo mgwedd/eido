@@ -11,9 +11,10 @@ import type { InferenceQueue } from "../inference/queue"
 import type { InferenceResult } from "../inference/types"
 import { NO_MEMORIES, memoryBlock, memoryBudget } from "../memory/prompt"
 import type { MemoryBlock } from "../memory/prompt"
-import { stillKnown } from "../memory/told"
+import { stillKnown } from "../memory/known"
+import { wishesOf } from "../memory/wishes"
 import type { KnownMemories } from "../memory/types"
-import { TELLS_MEMORY, checkReply } from "./check"
+import { checkReply } from "./check"
 import type { CheckedReply, ReplyCheck } from "./check"
 import {
   conversationTexts,
@@ -98,27 +99,22 @@ interface Material {
   /** The mails or texts it is written from. */
   sources: readonly string[]
   build: (options: ReplyPromptOptions) => ReplyPrompt
-  check: (
-    text: string,
-    prompt: ReplyPrompt,
-    memories: MemoryBlock["used"]
-  ) => ReplyCheck
+  check: (text: string, prompt: ReplyPrompt) => ReplyCheck
 }
 
 const budgetFor = (deps: PrepareDeps): number =>
   Math.min(MAX_BUDGET_TOKENS, Math.floor(deps.contextTokens / 2))
 
+/** The wishes a reply is written with. What else is remembered never gets near one. */
 const knownTo = (deps: PrepareDeps): KnownMemories =>
-  deps.memories?.() ?? { memories: [] }
+  wishesOf(deps.memories?.() ?? { memories: [] })
 
 const memoriesFor = (deps: PrepareDeps): MemoryBlock =>
   memoryBlock(knownTo(deps), memoryBudget(budgetFor(deps)))
 
 /**
- * Two model calls at most, and one more when the second gave a memory away. A cut reply is asked
- * for shorter, a cut prompt sent smaller. A smaller prompt goes without the memories, and so does
- * the call after one that gave a memory away: then there is none left to tell. With `without`
- * there are none from the start.
+ * At most two model calls. A cut reply is asked for shorter, a cut prompt sent smaller, without the
+ * memories. With `without` there are none from the start.
  */
 async function generate(
   deps: PrepareDeps,
@@ -131,8 +127,7 @@ async function generate(
   let short = false
   let refused: readonly string[] = []
   let reason: FailureReason = "cut_short"
-  let calls = MAX_CALLS
-  for (let call = 0; call < calls; call++) {
+  for (let call = 0; call < MAX_CALLS; call++) {
     let written: { prompt: ReplyPrompt; result: InferenceResult } | undefined
     let memories = NO_MEMORIES
     try {
@@ -169,7 +164,7 @@ async function generate(
       reason = "cut_short"
       continue
     }
-    const checked = material.check(result.text, prompt, memories.used)
+    const checked = material.check(result.text, prompt)
     if (checked.ok)
       return {
         ok: true,
@@ -178,12 +173,7 @@ async function generate(
         memories: memories.used,
         given: given.used,
       }
-    if (checked.failures.includes(TELLS_MEMORY)) {
-      // Written without them it always gets a call. That happens once at most.
-      without = true
-      calls = call + 2
-    }
-    refused = checked.failures.filter((failure) => failure !== TELLS_MEMORY)
+    refused = checked.failures
     reason = "refused_by_checks"
   }
   return { ok: false, reason, given: given.used }
@@ -240,8 +230,7 @@ function mailJob(deps: PrepareDeps, thread: OwedThread): Job {
         related,
         sources: mails.map((mail) => mail.sha256),
         build: (options) => buildReplyPrompt(input, options),
-        check: (text, prompt, memories) =>
-          checkReply(text, prompt, mails, ownerName, "mail", memories),
+        check: (text, prompt) => checkReply(text, prompt, mails, ownerName),
       }
     },
   }
@@ -280,14 +269,13 @@ function conversationJob(deps: PrepareDeps, thread: OwedThread): Job {
         related,
         sources: texts.map(({ sha256 }) => sha256),
         build: (options) => buildTextPrompt(input, options),
-        check: (text, prompt, memories) =>
+        check: (text, prompt) =>
           checkReply(
             text,
             prompt,
             texts.map(({ sender }) => ({ from: sender ?? "", to: [] })),
             ownerName,
-            "text",
-            memories
+            "text"
           ),
       }
     },

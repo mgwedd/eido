@@ -1,7 +1,7 @@
 import type { AskRemembered } from "@eido/schemas"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import type { InferenceRequest } from "../inference/types"
-import { meaningfulWords } from "./told"
+import { meaningfulWords } from "./words"
 import type { MemoryText } from "./text"
 import type {
   Captured,

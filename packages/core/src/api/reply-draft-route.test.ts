@@ -251,28 +251,24 @@ describe("POST /replies/draft", () => {
     ])
   })
 
-  test("a draft is written with the owner's memories and never tells one", async () => {
+  test("a draft is written with the owner's wishes and nothing else they told", async () => {
     const id = await owedThread()
     const gate = gateWith()
-    const told = {
-      ...DRAFT,
-      args: { ...DRAFT.args, body: "Dana pays the rent." },
-    }
     const handle = handlerFor({
-      ...(await drafterDeps([reply([told]), reply([DRAFT])], gate)),
+      ...(await drafterDeps([reply([DRAFT])], gate)),
       memory: {
         known: () => ({
-          memories: [{ id: "m1", text: "My sister Dana pays my rent" }],
+          memories: [
+            { id: "m1", text: "My sister Dana pays my rent" },
+            { id: "m2", text: "I like short mails" },
+          ],
         }),
       },
     })
     const response = await post(handle, { obligationId: id })
     expect(response.status).toBe(201)
-    expect(
-      server
-        ?.completions()
-        .map(({ turns }) => turns.at(-1)?.content.includes("My sister Dana"))
-    ).toEqual([true, false])
+    expect(lastPrompt()).toContain("I like short mails")
+    expect(lastPrompt()).not.toContain("Dana")
     expect(gate.proposals.map((p) => p.intent)).toEqual([
       { ...DRAFT, connector: "gmail" },
     ])

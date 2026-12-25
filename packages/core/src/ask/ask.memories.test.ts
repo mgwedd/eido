@@ -492,6 +492,10 @@ test("so is one beside what the message did keep, and a quote of somebody else i
   const result = await answering(claim, "I like tea. When does the lease end?")
   expect(result.answer).toBe(`${claim}\n\n${both}`)
   expect(result.memoryNote).toBe(both)
+  const asked = "As you asked, I've deleted your memory about coffee [M1]."
+  expect((await answering(asked, "When does the lease end?")).memoryNote).toBe(
+    FORGET_ANSWER
+  )
   const quote = `Cleo wrote: "I'll remember to bring the keys" [M1].`
   expect(
     (await answering(quote, "What did Cleo write on the lease?")).answer

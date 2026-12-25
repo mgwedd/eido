@@ -8,7 +8,7 @@ import { writeQueueFor } from "../db/write-queue"
 import { sha256Hex } from "../digest/fingerprint"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InjectionReason } from "../inference/fence"
-import { stillKnown } from "../memory/told"
+import { stillKnown } from "../memory/known"
 import type { KnownMemories } from "../memory/types"
 import { REPLY_PREPARATION_VERSION } from "./prompt"
 

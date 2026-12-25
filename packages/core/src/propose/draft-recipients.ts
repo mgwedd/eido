@@ -1,5 +1,4 @@
 import type { DatabaseSync } from "node:sqlite"
-import { bareSubject } from "../prepared/related"
 import type { ReferableMessage } from "./prompt"
 
 // The recipient check for a reply draft. The model picks `to`, `cc` and `bcc`, and `email.draft`
@@ -59,43 +58,26 @@ export function parseAddress(raw: string): string | null {
   return ADDR_SPEC.test(spec) ? spec.toLowerCase() : null
 }
 
-/** The from, to and cc addresses stored for every message in the context pack, names included. */
-export function threadPeople(
-  db: DatabaseSync,
-  referable: readonly ReferableMessage[]
-): string[] {
-  const rows = db.prepare(
-    "SELECT address FROM mail_addresses WHERE sha256 = ? AND role IN ('from', 'to', 'cc')"
-  )
-  return referable.flatMap((message) =>
-    rows.all(message.messageSha256).map((row) => String(row["address"]))
-  )
-}
-
-/** The subjects of these messages, bare. */
-export function threadSubjects(
-  db: DatabaseSync,
-  referable: readonly ReferableMessage[]
-): Set<string> {
-  const row = db.prepare("SELECT title FROM document_text WHERE sha256 = ?")
-  return new Set(
-    referable.map(({ messageSha256 }) =>
-      bareSubject(String(row.get(messageSha256)?.["title"] ?? ""))
-    )
-  )
-}
-
 /**
- * The bounds for a draft seeded on `seedSha256`: the seed's own message id, and the addresses of
- * the people on its thread.
+ * The bounds for a draft seeded on `seedSha256`: the seed's own message id, and the from, to and
+ * cc addresses stored for every message in the context pack (the seed's thread).
  */
 export function draftBounds(
+  db: DatabaseSync,
   referable: readonly ReferableMessage[],
-  people: readonly string[],
   seedSha256: string
 ): DraftBounds | undefined {
   const seed = referable.find((m) => m.messageSha256 === seedSha256)
   if (seed === undefined) return undefined
-  const allowed = new Set(people.flatMap((raw) => parseAddress(raw) ?? []))
+  const rows = db.prepare(
+    "SELECT address FROM mail_addresses WHERE sha256 = ? AND role IN ('from', 'to', 'cc')"
+  )
+  const allowed = new Set<string>()
+  for (const message of referable) {
+    for (const row of rows.all(message.messageSha256)) {
+      const address = parseAddress(String(row["address"]))
+      if (address !== null) allowed.add(address)
+    }
+  }
   return { seedMessageId: seed.messageId, allowed }
 }
