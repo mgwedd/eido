@@ -156,6 +156,13 @@ function RunStep({
   )
 }
 
+const LEFT_OUT: Readonly<Record<NonNullable<PastRun["leftOut"]>, string>> = {
+  asleep:
+    "Your Mac was asleep at its time, and this routine leaves such a run out.",
+  ended: "The routine had ended by then.",
+  newer: "A newer run came before this one could start.",
+}
+
 function PastDetail({
   run,
   routine,
@@ -169,11 +176,8 @@ function PastDetail({
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
         {`${momentInWords(new Date(run.at), timezone)}.`}
-        {run.state === "skipped"
-          ? " Your Mac was asleep at its time, and this routine leaves such a run out."
-          : run.late
-            ? " It ran late, because your Mac was asleep."
-            : ""}
+        {run.leftOut === undefined ? "" : ` ${LEFT_OUT[run.leftOut]}`}
+        {run.late ? " It ran late, because your Mac was asleep." : ""}
       </p>
       {run.steps.length === 0 ? null : (
         <ul className="flex flex-col gap-4">
