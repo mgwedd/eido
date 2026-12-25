@@ -39,10 +39,13 @@ function StepLine({
   )
 }
 
-/** A mark in a column of its own, so what stands beside it lines up whatever the mark is. */
+/**
+ * A mark in a column of its own, as high as one line: what stands beside it lines up whatever the
+ * mark is, and the mark stays with the first line of longer words.
+ */
 function Bullet({ mark }: { mark: Mark }) {
   return (
-    <span className="flex w-3.5 shrink-0 justify-center">
+    <span className="flex h-[1lh] w-3.5 shrink-0 items-center justify-center">
       <Dot mark={mark} />
     </span>
   )
@@ -62,7 +65,7 @@ function Headline({
     <h3
       ref={ref}
       tabIndex={-1}
-      className="flex min-w-0 items-center gap-2.5 font-heading text-base font-medium outline-none"
+      className="flex min-w-0 items-start gap-2.5 font-heading text-base font-medium outline-none"
     >
       <Bullet mark={mark} />
       <span className="min-w-0">{children}</span>

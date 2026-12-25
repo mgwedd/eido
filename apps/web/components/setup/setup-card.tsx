@@ -177,7 +177,7 @@ function StepView({
           Done
         </p>
       ) : elsewhere ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <p className="flex items-start gap-2 text-sm text-muted-foreground">
           <Bullet mark="waits" />
           eido notices when this is done.
         </p>
@@ -246,11 +246,13 @@ function FeatureRow({
         : `${String(doneCount(feature))} of ${String(feature.steps.length)}`
   return (
     <li className="flex min-h-12 flex-wrap items-center gap-x-2.5 py-0.5">
-      <Bullet mark={markOf(feature)} />
       {/* With large text the state goes under the name, so no word is cut in two. */}
-      <span className="flex min-w-0 flex-1 basis-32 items-center gap-1">
-        <span className="min-w-0 text-sm break-words">{feature.title}</span>
-        <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
+      <span className="flex min-w-0 flex-1 basis-36 items-center gap-2.5">
+        <Bullet mark={markOf(feature)} />
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="min-w-0 text-sm break-words">{feature.title}</span>
+          <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
+        </span>
       </span>
       {open ? (
         <Button
@@ -337,7 +339,7 @@ function Overview({
   return (
     <div className="flex flex-col gap-4">
       {finished === null ? null : (
-        <p className="flex items-center gap-2.5 text-sm">
+        <p className="flex items-start gap-2.5 text-sm">
           <Bullet mark="so" />
           <span className="min-w-0">Done: {finished}</span>
         </p>
