@@ -83,6 +83,11 @@
                   "type": "string",
                   "enum": ["done", "changed", "todo", "skipped"]
                 },
+                "how": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 220
+                },
                 "tip": {
                   "type": "string",
                   "minLength": 1,

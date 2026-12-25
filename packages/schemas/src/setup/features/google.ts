@@ -14,7 +14,7 @@ export const googleProject = (api: string) =>
     id: "google-project",
     version: 1,
     title: "Make a Google project for eido",
-    tip: "Turn the service on, then make a client of the type Web application. The connection's card has the address Google asks for. Publish the project, or Google signs eido out every week.",
+    how: "Turn the service on, then make a client of the type Web application. The connection's card has the address Google asks for. Publish the project, or Google signs eido out every week.",
     action: {
       kind: "link",
       label: "Open Google Cloud",

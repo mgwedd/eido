@@ -22,7 +22,7 @@ export const simplefin = defineFeature({
       id: "token",
       version: 1,
       title: "Connect your banks at SimpleFIN",
-      tip: "Then make a setup token there and copy it. It works once.",
+      how: "Then make a setup token there and copy it. It works once.",
       opens: ["SimpleFIN sees the accounts you connect there."],
       action: bridge,
       done: { check: "simplefin.connection", codes: CONNECTED },

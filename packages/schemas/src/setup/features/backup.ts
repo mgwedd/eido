@@ -52,7 +52,7 @@ export const backup = defineFeature({
       id: "password",
       version: 1,
       title: "Choose a password for the backup",
-      tip: "Keep a copy in your password manager. Without it, nobody can open the backup, you included.",
+      how: "Keep a copy in your password manager. Without it, nobody can open the backup, you included.",
       only: { platform: "darwin", plane: "single" },
       action: passphrase,
       done: {
@@ -64,7 +64,7 @@ export const backup = defineFeature({
       id: "create",
       version: 1,
       title: "Connect a drive named EidoBackup",
-      tip: "Name it exactly that in Disk Utility, then run the command. It makes an empty, encrypted backup on it.",
+      how: "Name it exactly that in Disk Utility, then run the command. It makes an empty, encrypted backup on it.",
       only: { platform: "darwin", plane: "single" },
       action: create,
       done: { check: "backup.setup", codes: ["ready", "no-schedule"] },

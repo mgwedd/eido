@@ -87,6 +87,7 @@ test("words are short, plain and free of dashes, commands are one line", () => {
       feature.tip,
       ...feature.steps.flatMap((step) => [
         step.title,
+        step.how ?? "",
         step.tip ?? "",
         step.changed ?? "",
         ...(step.opens ?? []),
@@ -300,10 +301,10 @@ test("no step waits for a check that only a later step can pass", () => {
 })
 
 test("the step for Claude's to-do changes names what the rule's own sentence says", () => {
-  const tip = features
+  const how = features
     .find(({ id }) => id === "things")
-    ?.steps.find(({ id }) => id === "claude")?.tip
+    ?.steps.find(({ id }) => id === "claude")?.how
   const [unasked] = actInWords("claude", "todos", 2).split(";")
-  expect(tip).toContain(`"${actInWords("claude", "todos", 1)}"`)
-  expect(tip).toContain(`"${String(unasked)}"`)
+  expect(how).toContain(`"${actInWords("claude", "todos", 1)}"`)
+  expect(how).toContain(`"${String(unasked)}"`)
 })

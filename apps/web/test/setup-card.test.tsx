@@ -87,6 +87,9 @@ test("Later is kept on the Mac and the next step comes; Back returns to it", asy
     { step: "basics/phone", version: 1, state: "skipped" },
   ])
   expect(heading()).toEqual(["Do start"])
+  // What to do stands there; what it is waits behind the tip.
+  expect(card.text()).toContain("Allow it twice.")
+  expect(card.text()).not.toContain("It comes back by itself")
   await card.press("Back")
   expect(heading()).toEqual(["Do phone"])
   await card.press("Back")

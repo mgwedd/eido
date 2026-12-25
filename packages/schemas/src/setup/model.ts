@@ -88,7 +88,12 @@ export type SetupStep = {
   changed?: string
   /** An act, starting with a verb: "Sign in to Proton Bridge". */
   title: string
-  /** For the tooltip. Never something the person must know before signing: that is `opens`. */
+  /**
+   * Always visible: what to do there, when the button alone does not tell, or what cannot be put
+   * right afterwards.
+   */
+  how?: string
+  /** For the tooltip, about what it is and why. What to do is `how`, and what it allows is `opens`. */
   tip?: string
   /** Always visible, next to the button: what this lets eido, Claude or a company read or do. */
   opens?: readonly string[]

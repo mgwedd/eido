@@ -16,7 +16,7 @@ export const iphone = defineFeature({
       id: "build",
       version: 1,
       title: "Put the app on your iPhone",
-      tip: "It takes a Mac with Xcode and an Apple developer account.",
+      how: "It takes a Mac with Xcode and an Apple developer account.",
       action: guide("How to build it", "apps/ios/README.md"),
       done: { check: "iphone.app", codes: ["enrolled"] },
       ticks: true,
@@ -25,7 +25,7 @@ export const iphone = defineFeature({
       id: "enrol",
       version: 1,
       title: "Add the app as a device",
-      tip: "Make a code on the card and type it in the app, with eido's address.",
+      how: "Make a code on the card and type it in the app, with eido's address.",
       opens: [
         "The app can sign in to eido and ask it questions, with your Face ID.",
       ],

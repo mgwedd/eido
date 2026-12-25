@@ -33,7 +33,7 @@ export const gmail = defineFeature({
       id: "read",
       version: 1,
       title: "Sign in to read your Gmail",
-      tip: "Choose the read-only sign-in on the card, and leave the Gmail box ticked on Google's page.",
+      how: "Choose the read-only sign-in on the card, and leave the Gmail box ticked on Google's page.",
       opens: ["eido can read all your Gmail, on this Mac."],
       action: signIn,
       done: { check: "gmail.sign-in", codes: ["both", "no-writing"] },

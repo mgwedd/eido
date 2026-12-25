@@ -28,7 +28,7 @@ export const protonCalendar = defineFeature({
       id: "connect",
       version: 1,
       title: "Connect invitations",
-      tip: "Set up Proton Mail first. It is the same Bridge password.",
+      how: "Set up Proton Mail first. It is the same Bridge password.",
       opens: ["eido can read the invitations in your Proton mail."],
       action: enterPassword,
       done: { check: "proton-calendar.connection", codes: CONNECTED },

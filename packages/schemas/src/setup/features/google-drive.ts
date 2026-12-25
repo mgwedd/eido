@@ -20,7 +20,7 @@ export const googleDrive = defineFeature({
     {
       ...googleProject("drive.googleapis.com"),
       title: "Turn on Drive in your Google project",
-      tip: "Use the project you made for Gmail. Without one, make it here, with a client of the type Web application.",
+      how: "Use the project you made for Gmail. Without one, make it here, with a client of the type Web application.",
       done: { check: "google-drive.connection", codes: CONNECTED },
       ticks: true,
     },
@@ -36,7 +36,7 @@ export const googleDrive = defineFeature({
       id: "sign-in",
       version: 1,
       title: "Sign in to Google Drive",
-      tip: "Leave the Drive box ticked on Google's page.",
+      how: "Leave the Drive box ticked on Google's page.",
       opens: ["eido can read every file in your Google Drive, on this Mac."],
       action: signIn,
       done: { check: "google-drive.connection", codes: CONNECTED },

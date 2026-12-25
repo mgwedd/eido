@@ -73,7 +73,10 @@ const fresh = setup({
       "part",
       [
         step("phone", { opens: ["Your phone can approve things."] }),
-        step("start", { tip: "It comes back by itself after a restart." }),
+        step("start", {
+          how: "Allow it twice.",
+          tip: "It comes back by itself after a restart.",
+        }),
       ],
       { needed: true }
     ),

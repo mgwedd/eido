@@ -39,7 +39,7 @@ export const alerts = defineFeature({
       id: "device",
       version: 1,
       title: "Turn on alerts on your phone",
-      tip: "On an iPhone, add eido to the Home Screen first and open it from there.",
+      how: "On an iPhone, add eido to the Home Screen first and open it from there.",
       action: thisDevice,
       done: { check: "alerts.devices", codes: ["on"] },
     },

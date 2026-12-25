@@ -72,12 +72,12 @@ function withoutFirstTime(
   features: readonly SetupFeature[],
   records: readonly StepRecord[]
 ): SetupFeature[] {
-  const answered = new Set(records.map(({ step }) => step))
+  const recorded = new Set(records.map(({ step }) => step))
   return features.map((feature) => ({
     ...feature,
     steps: feature.steps.filter(
       ({ id, firstTime }) =>
-        firstTime !== true || answered.has(`${feature.id}/${id}`)
+        firstTime !== true || recorded.has(`${feature.id}/${id}`)
     ),
   }))
 }

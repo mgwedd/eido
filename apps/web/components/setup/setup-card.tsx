@@ -153,6 +153,9 @@ function StepView({
         {step.changed === undefined ? null : (
           <p className="text-sm">{step.changed}</p>
         )}
+        {step.how === undefined || done ? null : (
+          <p className="text-sm text-muted-foreground">{step.how}</p>
+        )}
       </div>
       {undone === undefined ? null : (
         <p role="alert" className="text-sm">

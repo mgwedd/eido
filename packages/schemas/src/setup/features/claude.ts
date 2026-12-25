@@ -81,7 +81,7 @@ export const claude = defineFeature({
       id: "link",
       version: 1,
       title: "Link eido to the relay",
-      tip: "The command prints a code for the relay. The guide says where the relay takes it.",
+      how: "The command prints a code for the relay. The guide says where the relay takes it.",
       only: { platform: "darwin" },
       action: newLink,
       done: { check: "claude.link", codes: ["connected", "not-answering"] },
@@ -90,7 +90,7 @@ export const claude = defineFeature({
       id: "add",
       version: 1,
       title: "Add eido in Claude",
-      tip: "In Claude's settings, add a connector with the relay's address, then sign in with the passphrase you chose.",
+      how: "In Claude's settings, add a connector with the relay's address, then sign in with the passphrase you chose.",
       action: {
         kind: "link",
         label: "Open Claude's connectors",

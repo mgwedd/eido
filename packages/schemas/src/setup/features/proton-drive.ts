@@ -19,7 +19,7 @@ export const protonDrive = defineFeature({
       id: "share",
       version: 1,
       title: "Share a folder in Proton Drive",
-      tip: "Make a link that lets people view, not edit. eido turns down a link that can edit.",
+      how: "Make a link that lets people view, not edit. eido turns down a link that can edit.",
       opens: [
         "Whoever has the link can open the folder, so give it a password or keep the link to yourself.",
       ],

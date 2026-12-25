@@ -23,7 +23,7 @@ export const passkeys = defineFeature({
       id: "first",
       version: 1,
       title: "Make your passkey",
-      tip: "Open eido's address on your phone and type the code. It works once, for ten minutes.",
+      how: "Open eido's address on your phone and type the code. It works once, for ten minutes.",
       opens: ["This device can sign in to eido and approve what it does."],
       action: firstCode,
       done: { check: "passkeys.count", codes: ["one", "several"] },
@@ -33,7 +33,7 @@ export const passkeys = defineFeature({
       id: "recovery-key",
       version: 1,
       title: "Keep your recovery key somewhere safe",
-      tip: "eido shows it once, when you make the first passkey. If you no longer have it, add a second device instead.",
+      how: "eido shows it once, when you make the first passkey. If you no longer have it, add a second device instead.",
       action: {
         kind: "open",
         label: "See how recovery works",

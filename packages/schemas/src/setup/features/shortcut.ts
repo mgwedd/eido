@@ -33,7 +33,7 @@ export const shortcut = defineFeature({
       id: "address",
       version: 1,
       title: "Turn on the short address",
-      tip: "Tailscale asks you in the browser to approve a new device. Turn off its key expiry there, or it ends after some months.",
+      how: "Tailscale asks you in the browser to approve a new device. Turn off its key expiry there, or it ends after some months.",
       only: { platform: "darwin" },
       opens: [
         "A second device named eido joins your Tailscale. It only forwards to eido.",

@@ -24,6 +24,7 @@ export type StepView = {
   version: number
   title: string
   state: StepState
+  how?: string
   tip?: string
   opens?: readonly string[]
   /** What is new about it for this person, who used the feature before. */
@@ -139,6 +140,7 @@ export function featureViews(
         version: step.version,
         title: step.title,
         state,
+        ...(step.how === undefined ? {} : { how: step.how }),
         ...(step.tip === undefined ? {} : { tip: step.tip }),
         ...(step.opens === undefined ? {} : { opens: step.opens }),
         ...(isNews && step.changed !== undefined
