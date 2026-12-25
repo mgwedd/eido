@@ -33,6 +33,7 @@ final class PictureTests: XCTestCase {
         let several = demo.app.buttons["Approve several"].firstMatch
         try demo.reach(several, "Approve several", in: demo.app.scrollViews.firstMatch)
         several.tap()
+        try demo.expectMark("approving several")
         try keepAll("approve-several", demo)
         try demo.close()
 

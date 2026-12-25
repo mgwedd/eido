@@ -59,7 +59,7 @@ struct ApprovalContentTests {
              args: #"{"bcc":["d@example.com"],"body":"Hello there","cc":["c@example.org"],"draftId":"draft-7","subject":"Slides","to":["a@example.com","b@example.com"]}"#,
              beside: #","connector":"gmail","from":"sam@example.com","recipientDomains":[{"domain":"example.com","kind":"business"},{"domain":"example.org","kind":"provider"}],"sensitivity":"sensitive""#,
              seen: ["a@example.com", "b@example.com", "c@example.org", "d@example.com", "Hello there", "Slides",
-                    "draft-7", "Gmail", "sam@example.com", "To, Business", "Cc, Personal", "Bcc, hidden from the others, Business",
+                    "draft-7", "Sending uses up this draft, so it leaves your drafts", "Gmail", "sam@example.com", "To, Business", "Cc, Personal", "Bcc, hidden from the others, Business",
                     "Sensitive"]),
         Case(kind: "email.draft",
              args: #"{"body":"Words","inReplyToMessageId":"m-9","subject":"","to":["a@example.com"]}"#,
@@ -125,6 +125,19 @@ struct ApprovalContentTests {
         for words in item.seen {
             #expect(shown.contains { $0.contains(words) }, "\(words) is missing from \(shown)")
         }
+    }
+
+    @Test("new tags of a to-do say that they replace the ones it has, and those of a new to-do do not", arguments: [
+        (#"["Boat"]"#, "Boat"), ("[]", "None"),
+    ])
+    func tagsReplace(tags: String, shown: String) throws {
+        let change = try #require(try ApprovalFixture.content("things.update_todo", args: #"{"id":"td-1","tags":\#(tags)}"#))
+        let field = try #require(change.fields.first { $0.id == "tags" })
+        #expect(field.value == shown)
+        #expect(field.remark == "This replaces all the tags the to-do has now")
+        let new = try #require(try ApprovalFixture.content("things.add_todo", args: #"{"tags":\#(tags),"title":"Order rope"}"#))
+        #expect(new.fields.first { $0.id == "tags" }?.value == shown)
+        #expect(new.fields.allSatisfy { $0.remark == nil })
     }
 
     @Test("a field this app does not know is shown by its own name, for every kind", arguments: ApprovalContentTests.cases)
@@ -389,24 +402,59 @@ struct ApprovalTextTests {
         #expect(took < .seconds(20))
     }
 
+    @Test("two hundred thousand characters are cleared for a box in a moment too", arguments: ["\u{200C}", "x", "x "])
+    func longInABox(unit: String) {
+        let text = String(repeating: unit, count: 200_000 / unit.unicodeScalars.count)
+        var kept = ""
+        let took = ContinuousClock().measure { kept = ApprovalText.withoutUnseen(text) }
+        #expect(kept.unicodeScalars.count == (unit == "\u{200C}" ? 0 : 200_000))
+        #expect(took < .seconds(20))
+    }
+
+    @Test("a long run of marks is written out in full")
+    func manyMarks() {
+        let shown = ApprovalText.visible("e" + String(repeating: "\u{0301}", count: 1000))
+        #expect(shown.unicodeScalars.count == 4 + 997 * 8)
+        #expect(shown.hasSuffix("[U+0301][U+0301]"))
+    }
+
     @Test("a text that hides its length is not shown whole", arguments: [
         "Hi" + String(repeating: "\u{200C}", count: 1000),
         // One character to Swift, and a thousand pictures on screen.
         String(repeating: "\u{1F469}\u{200D}", count: 1000) + "\u{1F469}",
     ])
     func hiddenLength(text: String) throws {
-        let start = try #require(ApprovalText.excerpt(ApprovalText.visible(text)))
-        #expect(start.unicodeScalars.count <= 421)
+        let shown = ApprovalText.visible(text)
+        let excerpt = try #require(ApprovalText.excerpt(shown))
+        #expect(excerpt.start.unicodeScalars.count <= 421)
+        // The start ends with a mark of its own, which is not of the text.
+        #expect(excerpt.left == shown.unicodeScalars.count - (excerpt.start.unicodeScalars.count - 1))
     }
 
     @Test("a short text is shown whole, and a long one says it goes on")
     func excerpts() throws {
         #expect(ApprovalText.excerpt("Hello there.") == nil)
         let long = Array(repeating: "word", count: 400).joined(separator: " ")
-        let start = try #require(ApprovalText.excerpt(long))
-        #expect(start.hasSuffix("word\u{2026}"))
-        #expect(start.count < 430)
-        #expect(ApprovalText.excerpt(Array(repeating: "x", count: 40).joined(separator: "\n")) != nil)
+        let excerpt = try #require(ApprovalText.excerpt(long))
+        // 84 whole words and the spaces between them, out of 1,999 characters.
+        #expect(excerpt.start == Array(repeating: "word", count: 84).joined(separator: " ") + "\u{2026}")
+        #expect(excerpt.left == 1580)
+        let lines = try #require(ApprovalText.excerpt(Array(repeating: "x", count: 40).joined(separator: "\n")))
+        #expect(lines.start == Array(repeating: "x", count: 12).joined(separator: "\n") + "\u{2026}")
+        #expect(lines.left == 56)
+    }
+
+    @Test("a long text without a space shows where it starts, and how much is left")
+    func longWord() throws {
+        let said = "Hi Ada, the notes are here: "
+        let link = "https://example.com/notes?page=" + String(repeating: "a", count: 19_000)
+        let excerpt = try #require(ApprovalText.excerpt(said + link))
+        #expect(excerpt.start == String((said + link).prefix(420)) + "\u{2026}")
+        #expect(excerpt.left == 28 + 31 + 19_000 - 420)
+
+        let unspaced = try #require(ApprovalText.excerpt(String(repeating: "\u{65E5}", count: 1000)))
+        #expect(unspaced.start == String(repeating: "\u{65E5}", count: 420) + "\u{2026}")
+        #expect(unspaced.left == 580)
     }
 
     @Test("the reader's pieces hold the whole text and nothing else", arguments: [

@@ -545,9 +545,11 @@ struct ApprovalContent: Equatable, Sendable {
             }
         }
 
-        /// What a time comes to if the event lasts all day, and that a day is over: approving still
-        /// does what it says.
+        /// What the value does beyond what it says: tags and a draft take something away, a time may
+        /// count only as its day, and a day that is over is still used.
         private func remark(_ key: String, _ value: JSONValue) -> String? {
+            if kind == "things.update_todo", key == "tags" { return "This replaces all the tags the to-do has now" }
+            if kind == "email.send", key == "draftId" { return "Sending uses up this draft, so it leaves your drafts" }
             if mayBeAllDay, key == "start" || key == "end" {
                 return value.string.flatMap { allDayText(key, $0) }.map { "If this event lasts all day, only the day counts: \($0)" }
             }

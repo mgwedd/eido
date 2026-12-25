@@ -29,6 +29,7 @@ struct BatchScreen: View {
                 if let text { AccessibilityNotification.Announcement(text).post() }
             }
             .background(Palette.background)
+            .demoMark(session.isDemo)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -14,9 +14,9 @@ struct ApprovalLongText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let start = ApprovalText.excerpt(reading.text) {
-                Text(verbatim: start).foregroundStyle(Palette.secondary)
-                Button("Read all \(ApprovalText.words(reading.text)) words") { read(reading) }
+            if let excerpt = ApprovalText.excerpt(reading.text) {
+                Text(verbatim: excerpt.start).foregroundStyle(Palette.secondary)
+                Button("Read the other \(excerpt.left) characters") { read(reading) }
                     .buttonStyle(.outline)
                     .accessibilityHint("Only the start is shown here")
             } else {

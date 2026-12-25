@@ -87,7 +87,7 @@ enum ApprovalText {
 
     private static func written(_ text: String, isLine: Bool) -> String {
         let scalars = Array(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars)
-        var out = String.UnicodeScalarView()
+        var out: [Unicode.Scalar] = []
         var marks = 0
         var index = 0
         while index < scalars.count {
@@ -112,8 +112,12 @@ enum ApprovalText {
             }
             index = end
         }
-        return String(out)
+        return string(out)
     }
+
+    /// The scalars as one text. They are gathered in an array first: each run added to a text copies
+    /// all of the text so far, and a long one can hold hundreds of thousands of runs.
+    private static func string(_ scalars: [Unicode.Scalar]) -> String { String(String.UnicodeScalarView(scalars)) }
 
     // MARK: Text in a box, which can't write it out
 
@@ -122,7 +126,7 @@ enum ApprovalText {
         let scalars = Array(
             text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{2028}", with: "\n")
                 .replacingOccurrences(of: "\u{2029}", with: "\n").unicodeScalars)
-        var out = String.UnicodeScalarView()
+        var out: [Unicode.Scalar] = []
         var index = 0
         while index < scalars.count {
             let end = emojiEnd(scalars, index) ?? index + 1
@@ -131,7 +135,7 @@ enum ApprovalText {
             }
             index = end
         }
-        return String(out)
+        return string(out)
     }
 
     /// The lines that hold something a person can't see, with it written out. Nil when none does.
@@ -229,9 +233,7 @@ enum ApprovalText {
 
     private static func spaces(_ run: ArraySlice<Unicode.Scalar>) -> String {
         guard run.count <= mostSpaces else { return "[\(run.count) spaces]" }
-        var text = String.UnicodeScalarView()
-        text.append(contentsOf: run)
-        return String(text)
+        return string(Array(run))
     }
 
     // MARK: Values
@@ -269,19 +271,34 @@ enum ApprovalText {
 
     // MARK: Long texts
 
+    /// The start of a long text, and how much of it that leaves.
+    struct Excerpt: Equatable, Sendable {
+        let start: String
+        /// The characters not shown, counted as they are drawn. Words would not say how long the rest
+        /// is: a link is one, and some languages write none.
+        let left: Int
+    }
+
+    /// A word cut in two loses its start only when that is no longer than this. Past it, dropping it
+    /// would leave no sign of the long thing that comes next.
+    private static let longestDrop = 30
+
     /// The start of a long text, or nil when the text is short enough to show whole.
-    static func excerpt(_ text: String, characters: Int = 420, lines: Int = 12) -> String? {
+    static func excerpt(_ text: String, characters: Int = 420, lines: Int = 12) -> Excerpt? {
         let all = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard text.unicodeScalars.count > characters * 3 / 2 || all.count > lines + 4 else { return nil }
+        let count = text.unicodeScalars.count
+        guard count > characters * 3 / 2 || all.count > lines + 4 else { return nil }
         var start = all.prefix(lines).joined(separator: "\n")
         if start.unicodeScalars.count > characters {
             start = String(start[..<end(of: start[...], within: characters)])
-            if let space = start.lastIndex(where: \.isWhitespace) { start = String(start[..<space]) }
+            if let space = start.lastIndex(where: \.isWhitespace),
+               start[space...].unicodeScalars.count <= longestDrop + 1 {
+                start = String(start[..<space])
+            }
         }
-        return start.trimmingCharacters(in: .whitespacesAndNewlines) + "\u{2026}"
+        start = start.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Excerpt(start: start + "\u{2026}", left: count - start.unicodeScalars.count)
     }
-
-    static func words(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 
     /// How far `text` goes in `size` scalars without parting a character. One character can be made
     /// of any number of scalars and be drawn as wide as they are, so they are what is counted.

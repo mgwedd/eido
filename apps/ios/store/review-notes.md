@@ -5,7 +5,7 @@ Paste these into Notes for Review.
 > Eido for iPhone is the client for eido, an assistant that a person runs on their own Mac. It is free, sells nothing, has no account with us, and sends us no data.
 >
 > HOW TO REVIEW
-> On the first screen, tap "Try the demo". It needs no sign-in, no Mac and no network, and it shows every feature on made-up data. The chat says that it is a demo. To leave it, tap Everything, then Leave the demo.
+> On the first screen, tap "Try the demo". It needs no sign-in, no Mac and no network, and it shows every feature on made-up data. The chat says that it is a demo, and so does every approval. To leave it, tap Everything, then Leave the demo.
 >
 > 1. The day opens first. The button at its top right shows it full size.
 > 2. Tap "Waiting for you", then the email. Read it, then edit it, turn it down or approve it. Where Face ID is set up, approving asks for it. Nothing is sent.
