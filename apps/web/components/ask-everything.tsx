@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import {
+  FileText,
   Keyboard,
   LogOut,
   MessageSquare,
@@ -17,9 +18,10 @@ import {
   InputGroupInput,
 } from "@eido/ui/components/input-group"
 import { cn } from "@eido/ui/lib/utils"
+import { useSignOut } from "@/components/ask-chat"
 import { ShortcutKeys } from "@/components/shortcuts-provider"
 import { useServerFacts } from "@/components/things/server-facts"
-import { performSignOut } from "@/lib/auth/sign-out"
+import { useAccessReview } from "@/hooks/use-access-review"
 import type { QueueCount } from "@/lib/queue/badge"
 import {
   findThings,
@@ -52,6 +54,9 @@ function useRows(
   { queue, onOpen, onAsk, onLegend, onDone }: EverythingProps
 ): { title: string; rows: Row[] }[] {
   const { devPanel } = useServerFacts()
+  // For as long as they wait, also once the line about them was put away.
+  const defaults = useAccessReview() !== null
+  const signOut = useSignOut()
   const words = query.trim()
   const then = (run: () => void) => () => {
     onDone()
@@ -66,8 +71,15 @@ function useRows(
       ...(kind === "waiting" && queue.status === "ready" && queue.count > 0
         ? { detail: `${String(queue.count)} waiting` }
         : {}),
+      ...(kind === "access" && defaults
+        ? { detail: "New defaults to answer" }
+        : {}),
       ...(key === undefined ? {} : { keys: ["g", key] }),
-      run: then(() => onOpen(kind)),
+      run: then(() =>
+        kind === "access" && defaults
+          ? onOpen(kind, { review: "1" })
+          : onOpen(kind)
+      ),
     })),
   }))
   const doing = [
@@ -82,7 +94,7 @@ function useRows(
       id: "sign-out",
       icon: LogOut,
       title: "Sign out",
-      run: then(() => void performSignOut()),
+      run: then(signOut),
     },
   ].filter(({ title }) => title.toLowerCase().includes(words.toLowerCase()))
   if (doing.length > 0) {
@@ -100,6 +112,12 @@ function useRows(
           icon: MessageSquare,
           title: `Ask eido: ${words}`,
           run: then(() => onAsk(words)),
+        },
+        {
+          id: "documents",
+          icon: FileText,
+          title: `Search documents: ${words}`,
+          run: then(() => onOpen("documents", { q: words })),
         },
         {
           id: "past",

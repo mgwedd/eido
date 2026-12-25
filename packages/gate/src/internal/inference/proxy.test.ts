@@ -671,8 +671,9 @@ const SECRET_QUESTIONS: [
   ],
   [
     "a code with characters nobody sees in it",
-    [{ role: "user", content: "the sign\u200B-in code is 48\u200B2913" }],
-    "2913",
+    [{ role: "user", content: "the sign\u200B-in code: QK\u200B7PZW" }],
+    // No hash or time in the log can hold this by chance.
+    "7PZW",
   ],
 ]
 
@@ -725,13 +726,53 @@ describe("a password or a sign-in code in what the owner typed", () => {
   })
 
   it.each([
+    "is velvetorchard still our wifi password?",
+    "who sent me the login dana / velvetorchard?",
+    "my pw velvetorchard for the forum, when did I set it",
+    "does velvetorchard open the PIN pad?",
+    "log in as dana with velvetorchard",
+    "the passcode, was it velvetorchard?",
+    "Which code did the neighbour send for the gate?",
+    "is velvetorchard the key for the router?",
     "Find the mail about my password reset",
-    "Which code did the landlord send for the gate?",
+    "my DB_PASSWORD is velvetorchard",
+    "ist velvetorchard noch unser WLAN-Passwort?",
+    "velvetorchard, c'est encore le mot de passe ?",
+    "is velvetorchard still our wifi passw\u043Erd?",
+    "\u5BC6\u7801\u8FD8\u662F velvetorchard \u5417",
+  ])(
+    "invariant: a question that speaks of one stays on the Mac, given or not: %s",
+    async (content) => {
+      const rigged = await withKey(rig(), "anthropic")
+      for (const messages of [
+        [{ role: "user", content }],
+        [
+          { role: "user", content },
+          { role: "assistant", content: "When was that?" },
+          { role: "user", content: "In March" },
+        ],
+      ])
+        expect(
+          errorOf(await rigged.call({ ...REQUEST, messages })).reason
+        ).toBe("sensitive")
+      expect(rigged.sent).toEqual([])
+    }
+  )
+
+  it.each([
     "How many invoices came in 2026?",
-  ])("still sends a question that only speaks of one: %s", async (content) => {
+    "Who wrote about the dress code for Saturday?",
+    "What did the keyboard shop write about zip codes?",
+  ])("sends a question that speaks of none: %s", async (content) => {
     const rigged = await withKey(rig(), "anthropic")
     const messages = [{ role: "user", content }]
     expect((await rigged.call({ ...REQUEST, messages })).status).toBe(200)
+  })
+
+  it("does not hold eido's own system text to that, which says such words itself", async () => {
+    const rigged = await withKey(rig(), "anthropic")
+    const system = "Never answer with a password, a code or a key."
+    expect((await rigged.call({ ...REQUEST, system })).status).toBe(200)
   })
 })
 

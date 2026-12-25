@@ -39,8 +39,7 @@ describeStates("Transactions", [
     state: "empty",
     render: body(ready([])),
     role: "status",
-    message:
-      "No transactions yet. They come in once a bank is connected. Connections",
+    message: "No transactions yet. Connect a bank",
   },
   {
     state: "no results",
@@ -70,6 +69,6 @@ describeStates("Transactions", [
     state: "load more failed",
     render: body(ready([groceries], { more: "error" })),
     role: "alert",
-    message: "Could not load more.",
+    message: "Couldn't load more.",
   },
 ])

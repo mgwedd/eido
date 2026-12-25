@@ -1,9 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { Check, Copy, Download, KeyRound, TriangleAlert } from "lucide-react"
+import { Check, Copy, Download, KeyRound } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { Checkbox } from "@eido/ui/components/checkbox"
@@ -46,9 +45,12 @@ function saveAsFile(recoveryKey: string) {
 function RecoveryKeyPanel({
   recoveryKey,
   onContinue,
+  done = "Continue",
 }: {
   recoveryKey: string
   onContinue: () => void
+  /** What the last button says: in a card there is nothing to go on to. */
+  done?: "Continue" | "Done"
 }) {
   const [saved, setSaved] = React.useState(false)
   const [save, setSave] = React.useState<SaveState>("idle")
@@ -71,13 +73,16 @@ function RecoveryKeyPanel({
 
   return (
     <>
+      <p role="note" className="text-sm">
+        You see this key once. If your passkey is in the same password manager,
+        keep a printed copy too.
+      </p>
       <div
         role="group"
         aria-label="Recovery key"
-        className="flex flex-col gap-2 rounded-xl border bg-background p-4"
+        className="rounded-xl bg-muted px-4 py-3"
       >
-        <span className="text-xs text-muted-foreground">Recovery key</span>
-        <span className="font-mono text-xl leading-normal tracking-wide break-all">
+        <span className="font-mono text-lg leading-normal tracking-wide break-all">
           {keyLines(recoveryKey).map((line, index) => (
             <React.Fragment key={line}>
               {index > 0 ? <br /> : null}
@@ -103,49 +108,39 @@ function RecoveryKeyPanel({
           value={recoveryKey}
           onChange={() => undefined}
         />
-        <Button type="submit" size="lg" className="h-12 rounded-xl">
+        <Button type="submit" className="min-h-11">
           <KeyRound aria-hidden />
           Save in password manager
         </Button>
       </form>
 
       <div className="flex flex-col gap-2">
-        <Button
-          type="button"
-          size="lg"
-          variant="outline"
-          onClick={() => void copyKey()}
-          className="h-12 rounded-xl"
-        >
-          {save === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
-          Copy key
-        </Button>
-        <Button
-          type="button"
-          size="lg"
-          variant="outline"
-          onClick={() => saveAsFile(recoveryKey)}
-          className="h-12 rounded-xl"
-        >
-          <Download aria-hidden />
-          Save as file
-        </Button>
-        <p role="status" className="min-h-4 text-xs text-muted-foreground">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void copyKey()}
+            className="min-h-11 flex-1"
+          >
+            {save === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
+            Copy key
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => saveAsFile(recoveryKey)}
+            className="min-h-11 flex-1"
+          >
+            <Download aria-hidden />
+            Save as file
+          </Button>
+        </div>
+        <p role="status" className="min-h-5 text-sm text-muted-foreground">
           {SAVE_MESSAGE[save]}
         </p>
       </div>
 
-      <Alert role="note">
-        <TriangleAlert aria-hidden />
-        <AlertDescription>
-          Shown once. Eido keeps no copy it can show again. A password manager
-          is the best place for it, and for all your passwords. If your passkey
-          is in the same one, keep a printed copy too: losing the manager would
-          lose both.
-        </AlertDescription>
-      </Alert>
-
-      <label className="flex min-h-11 items-center gap-2.5 text-sm">
+      <label className="flex min-h-11 items-center gap-2.5 border-t pt-3 text-sm">
         <Checkbox
           checked={saved}
           onCheckedChange={(checked) => setSaved(checked)}
@@ -155,35 +150,26 @@ function RecoveryKeyPanel({
 
       <Button
         type="button"
-        size="lg"
         disabled={!saved}
         onClick={onContinue}
-        className="h-12 rounded-xl"
+        className="min-h-11"
       >
-        Continue
+        {done}
       </Button>
     </>
   )
 }
 
 /** The key on a page of its own: after the first enrollment and after a recovery completes. */
-function RecoveryKeyCard({
-  overline,
-  ...panel
-}: React.ComponentProps<typeof RecoveryKeyPanel> & { overline: string }) {
+function RecoveryKeyCard(panel: React.ComponentProps<typeof RecoveryKeyPanel>) {
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
-          <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              {overline}
-            </p>
-            <h1 className="text-xl font-semibold tracking-tight">
-              Save your recovery key
-            </h1>
-          </header>
+          <h1 className="text-xl font-semibold tracking-tight">
+            Save your recovery key
+          </h1>
           <RecoveryKeyPanel {...panel} />
         </CardContent>
       </Card>

@@ -6,8 +6,11 @@ import { useRouter } from "next/navigation"
 import {
   InputGroup,
   InputGroupAddon,
+  InputGroupButton,
   InputGroupInput,
 } from "@eido/ui/components/input-group"
+import { Kbd } from "@eido/ui/components/kbd"
+import { ReadProblem } from "@/components/day-section"
 import { DocumentRow, waitsForTrash } from "@/components/document-row"
 import { DocumentsUpload } from "@/components/documents-upload"
 import {
@@ -15,7 +18,6 @@ import {
   CardFoot,
   FilterPills,
   ListNote,
-  LoadFailed,
   LoadingRows,
   LoadMore,
   OpenButton,
@@ -24,6 +26,7 @@ import type { ThingSize } from "@/components/things/context"
 import { ThingRows } from "@/components/things/marks"
 import { useBusinesses } from "@/hooks/use-businesses"
 import { usePages } from "@/hooks/use-pages"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { threadHref } from "@/lib/things"
 import {
   formatSourceLabel,
@@ -44,6 +47,7 @@ function SearchBox({
   onSearch: (query: string) => void
 }) {
   const [typed, setTyped] = React.useState(value)
+  const waits = typed.trim() !== "" && typed.trim() !== value
   return (
     <form
       role="search"
@@ -69,6 +73,16 @@ function SearchBox({
             if (next === "") onSearch("")
           }}
         />
+        {waits ? (
+          <InputGroupAddon align="inline-end" className="py-0">
+            <InputGroupButton type="submit" className="h-11 text-sm">
+              Search
+              <Kbd aria-hidden className="hidden pointer-fine:inline-flex">
+                Enter
+              </Kbd>
+            </InputGroupButton>
+          </InputGroupAddon>
+        ) : null}
       </InputGroup>
     </form>
   )
@@ -120,6 +134,8 @@ export function DocumentsView({
       page: { rows: documents, nextOffset, extra: pending },
     }
   })
+  // A file that was to go to the trash went there, or stays.
+  useWorkChanged(reload)
 
   const rows = state.status === "ready" ? state.page.rows : []
   const shown = full ? rows : rows.slice(0, CARD_ROWS)
@@ -166,7 +182,7 @@ export function DocumentsView({
       {state.status === "loading" ? (
         <LoadingRows label="Loading documents…" rows={full ? 6 : 3} />
       ) : state.status !== "ready" ? (
-        <LoadFailed message="Couldn't load your documents." onRetry={retry} />
+        <ReadProblem text="Couldn't load your documents." onRetry={retry} />
       ) : (
         <>
           {rows.length === 0 ? (

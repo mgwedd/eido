@@ -46,7 +46,7 @@ export function answeredItself(response: Response): boolean {
   )
 }
 
-type Heard = "answered" | "proxy-error" | "network-error"
+type Heard = "answered" | "proxy-error" | "network-error" | "slow"
 type Listener = (backend: Backend, heard: Heard) => void
 const listeners = new Set<Listener>()
 
@@ -55,6 +55,9 @@ export function onBackendHeard(listener: Listener): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
+
+/** After this long without an answer the app asks whether the Mac is there at all. */
+const SLOW_MS = 8_000
 
 /** Reports one request to the listeners. The caller's promise is not touched. */
 export function watchBackend(
@@ -67,9 +70,14 @@ export function watchBackend(
   const tell = (heard: Heard) => {
     for (const listener of listeners) listener(backend, heard)
   }
+  const timer = setTimeout(() => tell("slow"), SLOW_MS)
   request.then(
-    (response) => tell(answeredItself(response) ? "answered" : "proxy-error"),
+    (response) => {
+      clearTimeout(timer)
+      tell(answeredItself(response) ? "answered" : "proxy-error")
+    },
     (error: unknown) => {
+      clearTimeout(timer)
       // `fetch` gives a TypeError for a network failure; an aborted request says nothing.
       if (error instanceof TypeError) tell("network-error")
     }

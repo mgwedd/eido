@@ -213,7 +213,7 @@ describe("moving one password", () => {
     await show()
     expect(page.alert()).toBe("This could not be read.")
     down = false
-    await page.press("Try again")
+    await page.press("Retry")
     expect(page.text()).toContain("Boat papers")
   })
 

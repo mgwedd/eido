@@ -1,103 +1,1582 @@
 {
   "now": "2026-12-20T09:00:00.000Z",
+  "site": {
+    "rpId": "eido.example.invalid",
+    "origin": "https://eido.example.invalid"
+  },
+  "texts": {
+    "intent 1": {
+      "args": {
+        "body": "lorem-ipsum-body-7f3a",
+        "subject": "First",
+        "to": ["lee@seedlings.example"]
+      },
+      "connector": "gmail",
+      "kind": "email.send",
+      "recipientDomains": [
+        {
+          "domain": "seedlings.example",
+          "kind": "business"
+        }
+      ]
+    },
+    "intent 2": {
+      "args": {
+        "body": "See you then.",
+        "subject": "A plot",
+        "to": ["ann@compost.example"]
+      },
+      "connector": "gmail",
+      "from": "owner@example.com",
+      "kind": "email.send",
+      "recipientDomains": [
+        {
+          "domain": "compost.example",
+          "kind": "business"
+        }
+      ]
+    },
+    "intent 3": {
+      "args": {
+        "deadline": "2026-12-30",
+        "id": "t1"
+      },
+      "kind": "things.update_todo"
+    },
+    "intent 4": {
+      "args": {
+        "body": "See you then.",
+        "subject": "It went",
+        "to": ["pat@greenhouse.example"]
+      },
+      "connector": "gmail",
+      "from": "owner@example.com",
+      "kind": "email.send",
+      "recipientDomains": [
+        {
+          "domain": "greenhouse.example",
+          "kind": "business"
+        }
+      ]
+    },
+    "intent 5": {
+      "args": {
+        "messageIds": ["msg-1"]
+      },
+      "connector": "gmail",
+      "kind": "email.trash"
+    },
+    "value things": {
+      "auth": {
+        "scopes": ["Things3"],
+        "type": "macos-automation"
+      },
+      "description": "Things 3 over macOS AppleScript: task management read and written by the gate; core syncs items and proposes intents.",
+      "egress": {
+        "hosts": []
+      },
+      "health": {
+        "backoff": {
+          "baseMs": 1000,
+          "jitter": true,
+          "maxMs": 300000
+        },
+        "breaker": {
+          "failureThreshold": 3,
+          "halfOpenProbeAfterMs": 60000
+        }
+      },
+      "ledgerMapping": {
+        "refField": "source_ref",
+        "source": "things"
+      },
+      "name": "things",
+      "operations": [
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_todos",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "get_todo",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_deadline",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_projects",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "get_project",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_areas",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_tags",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "auto",
+          "effect": "write",
+          "intentKind": "things.add_todo",
+          "name": "add_todo",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "things.update_todo",
+          "name": "update_todo",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "things.schedule_todo",
+          "name": "schedule_todo",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "things.complete_todo",
+          "name": "complete_todo",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "things.cancel_todo",
+          "name": "cancel_todo",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["Things3"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "things.add_project",
+          "name": "add_project",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        }
+      ],
+      "triggers": [
+        {
+          "intervalSeconds": 60,
+          "kind": "poll",
+          "stream": "todos"
+        }
+      ],
+      "version": 1
+    },
+    "challenge things": [
+      "eido.control.v1",
+      "manifest.pin",
+      "things",
+      "00000000-0000-4000-8000-000000000012",
+      "{{sha256 value things}}",
+      "{{nonce 2}}"
+    ],
+    "reference things": {
+      "credentialHash": "{{sha256 passkey}}",
+      "id": "00000000-0000-4000-8000-000000000012",
+      "nonceHash": "{{sha256 nonce 2}}",
+      "payloadHash": "{{sha256 value things}}",
+      "purpose": "manifest.pin",
+      "signCount": 0,
+      "signatureHash": "{{sha256 signature things}}",
+      "target": "things"
+    },
+    "value apple-eventkit": {
+      "auth": {
+        "scopes": ["Calendars", "Reminders"],
+        "type": "macos-eventkit"
+      },
+      "description": "Apple Calendar and Reminders through the gate-owned local EventKit Helper. Every write needs signed approval.",
+      "egress": {
+        "hosts": []
+      },
+      "health": {
+        "backoff": {
+          "baseMs": 1000,
+          "jitter": true,
+          "maxMs": 300000
+        },
+        "breaker": {
+          "failureThreshold": 3,
+          "halfOpenProbeAfterMs": 60000
+        }
+      },
+      "ledgerMapping": {
+        "refField": "id",
+        "source": "apple-eventkit"
+      },
+      "name": "apple-eventkit",
+      "operations": [
+        {
+          "authScopes": ["Calendars", "Reminders"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_calendars",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Calendars", "Reminders"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_reminder_lists",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Calendars", "Reminders"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_events",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Calendars", "Reminders"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "list_reminders",
+          "reversibility": "reversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["Calendars", "Reminders"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "apple.event_create",
+          "name": "create_event",
+          "reversibility": "irreversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["Calendars", "Reminders"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "apple.event_update",
+          "name": "update_event",
+          "reversibility": "irreversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["Calendars", "Reminders"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "apple.reminder_create",
+          "name": "create_reminder",
+          "reversibility": "irreversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["Calendars", "Reminders"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "apple.reminder_complete",
+          "name": "complete_reminder",
+          "reversibility": "irreversible",
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        }
+      ],
+      "triggers": [],
+      "version": 1
+    },
+    "challenge apple-eventkit": [
+      "eido.control.v1",
+      "manifest.pin",
+      "apple-eventkit",
+      "00000000-0000-4000-8000-000000000002",
+      "{{sha256 value apple-eventkit}}",
+      "{{nonce 3}}"
+    ],
+    "reference apple-eventkit": {
+      "credentialHash": "{{sha256 passkey}}",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "nonceHash": "{{sha256 nonce 3}}",
+      "payloadHash": "{{sha256 value apple-eventkit}}",
+      "purpose": "manifest.pin",
+      "signCount": 0,
+      "signatureHash": "{{sha256 signature apple-eventkit}}",
+      "target": "apple-eventkit"
+    },
+    "value gmail": {
+      "auth": {
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.readonly",
+          "https://www.googleapis.com/auth/gmail.modify"
+        ],
+        "type": "oauth2"
+      },
+      "description": "Gmail through the Gmail REST API: core reads through the gate's egress proxy and proposes intents; the gate's executor writes.",
+      "egress": {
+        "hosts": [
+          {
+            "host": "gmail.googleapis.com",
+            "methods": ["GET", "POST"],
+            "pathPrefixes": ["/gmail/v1/users/me"]
+          },
+          {
+            "host": "oauth2.googleapis.com",
+            "methods": ["POST"],
+            "pathPrefixes": ["/token"]
+          }
+        ]
+      },
+      "health": {
+        "backoff": {
+          "baseMs": 1000,
+          "jitter": true,
+          "maxMs": 300000
+        },
+        "breaker": {
+          "failureThreshold": 3,
+          "halfOpenProbeAfterMs": 60000
+        }
+      },
+      "ledgerMapping": {
+        "refField": "source_ref",
+        "source": "gmail"
+      },
+      "name": "gmail",
+      "operations": [
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "mail_search",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "GET",
+              "pathPattern": "/gmail/v1/users/me/messages"
+            },
+            {
+              "host": "gmail.googleapis.com",
+              "method": "GET",
+              "pathPattern": "/gmail/v1/users/me/history"
+            },
+            {
+              "host": "gmail.googleapis.com",
+              "method": "GET",
+              "pathPattern": "/gmail/v1/users/me/profile"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "mail_thread",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "GET",
+              "pathPattern": "/gmail/v1/users/me/threads/{id}"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "mail_get",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "GET",
+              "pathPattern": "/gmail/v1/users/me/messages/{id}"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+          "defaultTier": "auto",
+          "effect": "read",
+          "name": "attachment_text",
+          "reversibility": "reversible",
+          "routes": [],
+          "sensitivity": "sensitive",
+          "untrustedOutput": true
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "auto",
+          "effect": "write",
+          "intentKind": "email.draft",
+          "name": "draft_create",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/drafts"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "auto",
+          "effect": "write",
+          "intentKind": "email.label",
+          "name": "label",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/messages/batchModify"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "auto",
+          "effect": "write",
+          "intentKind": "email.archive",
+          "name": "archive",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/messages/batchModify"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "auto",
+          "effect": "write",
+          "intentKind": "email.markRead",
+          "name": "mark_read",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/messages/batchModify"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "email.send",
+          "name": "send",
+          "reversibility": "irreversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/messages/send"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "email.reply",
+          "name": "reply",
+          "reversibility": "irreversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/messages/send"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "email.forward",
+          "name": "forward",
+          "reversibility": "irreversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/messages/send"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "email.trash",
+          "name": "trash",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/messages/batchModify"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        },
+        {
+          "authScopes": ["https://www.googleapis.com/auth/gmail.modify"],
+          "defaultTier": "approval",
+          "effect": "write",
+          "intentKind": "email.untrash",
+          "name": "restore_trash",
+          "reversibility": "reversible",
+          "routes": [
+            {
+              "host": "gmail.googleapis.com",
+              "method": "POST",
+              "pathPattern": "/gmail/v1/users/me/messages/batchModify"
+            }
+          ],
+          "sensitivity": "sensitive",
+          "untrustedOutput": false
+        }
+      ],
+      "triggers": [
+        {
+          "intervalSeconds": 60,
+          "kind": "poll",
+          "stream": "INBOX"
+        },
+        {
+          "intervalSeconds": 60,
+          "kind": "poll",
+          "stream": "SENT"
+        }
+      ],
+      "version": 3
+    },
+    "challenge gmail": [
+      "eido.control.v1",
+      "manifest.pin",
+      "gmail",
+      "00000000-0000-4000-8000-000000000011",
+      "{{sha256 value gmail}}",
+      "{{nonce 4}}"
+    ],
+    "reference gmail": {
+      "credentialHash": "{{sha256 passkey}}",
+      "id": "00000000-0000-4000-8000-000000000011",
+      "nonceHash": "{{sha256 nonce 4}}",
+      "payloadHash": "{{sha256 value gmail}}",
+      "purpose": "manifest.pin",
+      "signCount": 0,
+      "signatureHash": "{{sha256 signature gmail}}",
+      "target": "gmail"
+    },
+    "value permissions": {
+      "tiers": {
+        "email.archive": "approval"
+      },
+      "version": 1
+    },
+    "challenge permissions": [
+      "eido.control.v1",
+      "policy.set",
+      "permissions",
+      "00000000-0000-4000-8000-000000000001",
+      "{{sha256 value permissions}}",
+      "{{nonce 5}}"
+    ],
+    "reference permissions": {
+      "credentialHash": "{{sha256 passkey}}",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "nonceHash": "{{sha256 nonce 5}}",
+      "payloadHash": "{{sha256 value permissions}}",
+      "purpose": "policy.set",
+      "signCount": 0,
+      "signatureHash": "{{sha256 signature permissions}}",
+      "target": "permissions"
+    },
+    "value assistant-access": {
+      "email": {
+        "allow": [],
+        "ask": [],
+        "business": "known_address",
+        "holdSensitive": true,
+        "perDay": 10
+      },
+      "tools": [
+        {
+          "approval": "auto",
+          "enabled": true,
+          "name": "propose_things_todo"
+        },
+        {
+          "approval": "each",
+          "enabled": true,
+          "name": "propose_things_update"
+        },
+        {
+          "approval": "policy",
+          "enabled": true,
+          "name": "propose_things_schedule"
+        },
+        {
+          "approval": "auto",
+          "enabled": true,
+          "name": "propose_things_complete"
+        },
+        {
+          "enabled": false,
+          "name": "propose_things_cancel"
+        },
+        {
+          "approval": "rules",
+          "enabled": true,
+          "name": "propose_email"
+        },
+        {
+          "enabled": true,
+          "name": "reply_tracking"
+        },
+        {
+          "enabled": true,
+          "name": "ask_local"
+        }
+      ]
+    },
+    "challenge assistant-access": [
+      "eido.control.v1",
+      "policy.set",
+      "assistant-access",
+      "00000000-0000-4000-8000-000000000008",
+      "{{sha256 value assistant-access}}",
+      "{{nonce 6}}"
+    ],
+    "reference assistant-access": {
+      "credentialHash": "{{sha256 passkey}}",
+      "id": "00000000-0000-4000-8000-000000000008",
+      "nonceHash": "{{sha256 nonce 6}}",
+      "payloadHash": "{{sha256 value assistant-access}}",
+      "purpose": "policy.set",
+      "signCount": 0,
+      "signatureHash": "{{sha256 signature assistant-access}}",
+      "target": "assistant-access"
+    },
+    "value assistant-access 2": {
+      "email": {
+        "allow": ["pat@greenhouse.example"],
+        "ask": ["sales@greenhouse.example"],
+        "business": "known_address",
+        "holdSensitive": true,
+        "perDay": 10
+      },
+      "tools": [
+        {
+          "approval": "auto",
+          "enabled": true,
+          "name": "propose_things_todo"
+        },
+        {
+          "approval": "each",
+          "enabled": true,
+          "name": "propose_things_update"
+        },
+        {
+          "approval": "policy",
+          "enabled": true,
+          "name": "propose_things_schedule"
+        },
+        {
+          "approval": "auto",
+          "enabled": true,
+          "name": "propose_things_complete"
+        },
+        {
+          "enabled": false,
+          "name": "propose_things_cancel"
+        },
+        {
+          "approval": "rules",
+          "enabled": true,
+          "name": "propose_email"
+        },
+        {
+          "enabled": true,
+          "name": "reply_tracking"
+        },
+        {
+          "enabled": true,
+          "name": "ask_local"
+        }
+      ]
+    },
+    "challenge assistant-access 2": [
+      "eido.control.v1",
+      "policy.set",
+      "assistant-access",
+      "00000000-0000-4000-8000-000000000004",
+      "{{sha256 value assistant-access 2}}",
+      "{{nonce 7}}"
+    ],
+    "reference assistant-access 2": {
+      "credentialHash": "{{sha256 passkey}}",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "nonceHash": "{{sha256 nonce 7}}",
+      "payloadHash": "{{sha256 value assistant-access 2}}",
+      "purpose": "policy.set",
+      "signCount": 0,
+      "signatureHash": "{{sha256 signature assistant-access 2}}",
+      "target": "assistant-access"
+    },
+    "challenge first email": [
+      "{{sha256 intent 1}}",
+      "00000000-0000-4000-8000-000000000007",
+      "{{nonce 9}}"
+    ],
+    "detail 1": {
+      "credential_sha256": "{{sha256 passkey}}",
+      "outcome": "registered"
+    },
+    "row 1": [
+      1,
+      "2026-12-20T09:00:00.000Z",
+      "owner",
+      "credential.registered",
+      "credential",
+      "{{sha256 detail 1}}",
+      "0000000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "detail 2": {
+      "approvalRefHash": "{{sha256 reference things}}",
+      "manifestHash": "{{sha256 value things}}"
+    },
+    "row 2": [
+      2,
+      "2026-12-20T09:00:00.000Z",
+      "owner",
+      "connector.pinned",
+      "things",
+      "{{sha256 detail 2}}",
+      "{{sha256 row 1}}"
+    ],
+    "detail 3": {
+      "approvalRefHash": "{{sha256 reference apple-eventkit}}",
+      "manifestHash": "{{sha256 value apple-eventkit}}"
+    },
+    "row 3": [
+      3,
+      "2026-12-20T09:00:00.000Z",
+      "owner",
+      "connector.pinned",
+      "apple-eventkit",
+      "{{sha256 detail 3}}",
+      "{{sha256 row 2}}"
+    ],
+    "detail 4": {
+      "approvalRefHash": "{{sha256 reference gmail}}",
+      "manifestHash": "{{sha256 value gmail}}"
+    },
+    "row 4": [
+      4,
+      "2026-12-20T09:00:00.000Z",
+      "owner",
+      "connector.pinned",
+      "gmail",
+      "{{sha256 detail 4}}",
+      "{{sha256 row 3}}"
+    ],
+    "detail 5 after_hash": {
+      "overlay": null,
+      "shipped": {
+        "tiers": {
+          "calendar.create": "auto",
+          "calendar.delete": "auto",
+          "calendar.edit": "auto",
+          "confirm.field": "approval",
+          "email.archive": "auto",
+          "email.draft": "auto",
+          "email.forward": "approval",
+          "email.label": "auto",
+          "email.markRead": "auto",
+          "email.reply": "approval",
+          "email.send": "approval",
+          "email.trash": "approval",
+          "email.untrash": "approval",
+          "file.create": "auto",
+          "file.delete": "approval",
+          "file.move": "auto",
+          "file.rename": "auto",
+          "things.add_project": "approval",
+          "things.add_todo": "auto",
+          "things.cancel_todo": "approval",
+          "things.complete_todo": "approval",
+          "things.schedule_todo": "approval",
+          "things.update_todo": "approval"
+        },
+        "version": 1
+      }
+    },
+    "detail 5": {
+      "after_hash": "{{sha256 detail 5 after_hash}}"
+    },
+    "row 5": [
+      5,
+      "2026-12-20T09:00:00.000Z",
+      "system",
+      "policy.loaded",
+      "/nonexistent/permissions.json",
+      "{{sha256 detail 5}}",
+      "{{sha256 row 4}}"
+    ],
+    "detail 6": {
+      "context_pack_id": null,
+      "document_ids": [],
+      "from": null,
+      "origin": "task",
+      "payload_hash": "{{sha256 intent 1}}",
+      "reason": null,
+      "to": "proposed"
+    },
+    "row 6": [
+      6,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.proposed",
+      "00000000-0000-4000-8000-000000000007",
+      "{{sha256 detail 6}}",
+      "{{sha256 row 5}}"
+    ],
+    "detail 7": {
+      "payload_hash": "{{sha256 intent 1}}"
+    },
+    "row 7": [
+      7,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.remote_proposed",
+      "00000000-0000-4000-8000-000000000007",
+      "{{sha256 detail 7}}",
+      "{{sha256 row 6}}"
+    ],
+    "detail 8": {
+      "from": "proposed",
+      "payload_hash": "{{sha256 intent 1}}",
+      "reason": null,
+      "to": "pending"
+    },
+    "row 8": [
+      8,
+      "2026-12-20T09:00:00.000Z",
+      "policy",
+      "intent.transition",
+      "00000000-0000-4000-8000-000000000007",
+      "{{sha256 detail 8}}",
+      "{{sha256 row 7}}"
+    ],
+    "detail 9": {
+      "from": "pending",
+      "payload_hash": "{{sha256 intent 1}}",
+      "reason": null,
+      "to": "approved"
+    },
+    "row 9": [
+      9,
+      "2026-12-20T09:00:00.000Z",
+      "approver",
+      "intent.transition",
+      "00000000-0000-4000-8000-000000000007",
+      "{{sha256 detail 9}}",
+      "{{sha256 row 8}}"
+    ],
+    "detail 10": {
+      "from": "approved",
+      "payload_hash": "{{sha256 intent 1}}",
+      "reason": null,
+      "to": "executed"
+    },
+    "row 10": [
+      10,
+      "2026-12-20T09:00:00.000Z",
+      "executor",
+      "intent.transition",
+      "00000000-0000-4000-8000-000000000007",
+      "{{sha256 detail 10}}",
+      "{{sha256 row 9}}"
+    ],
+    "detail 11": {
+      "approvalRefHash": "{{sha256 reference permissions}}",
+      "policyHash": "{{sha256 value permissions}}"
+    },
+    "row 11": [
+      11,
+      "2026-12-20T09:00:00.000Z",
+      "approver",
+      "policy.changed",
+      "permissions",
+      "{{sha256 detail 11}}",
+      "{{sha256 row 10}}"
+    ],
+    "detail 12": {
+      "accessHash": "{{sha256 value assistant-access}}",
+      "approvalRefHash": "{{sha256 reference assistant-access}}"
+    },
+    "row 12": [
+      12,
+      "2026-12-20T09:00:00.000Z",
+      "approver",
+      "assistant.access.changed",
+      "assistant-access",
+      "{{sha256 detail 12}}",
+      "{{sha256 row 11}}"
+    ],
+    "detail 13": {
+      "accessHash": "{{sha256 value assistant-access 2}}",
+      "approvalRefHash": "{{sha256 reference assistant-access 2}}"
+    },
+    "row 13": [
+      13,
+      "2026-12-20T09:00:00.000Z",
+      "approver",
+      "assistant.access.changed",
+      "assistant-access",
+      "{{sha256 detail 13}}",
+      "{{sha256 row 12}}"
+    ],
+    "detail 14 after_hash": {
+      "overlay": {
+        "tiers": {
+          "email.archive": "approval"
+        },
+        "version": 1
+      },
+      "shipped": {
+        "tiers": {
+          "calendar.create": "auto",
+          "calendar.delete": "auto",
+          "calendar.edit": "auto",
+          "confirm.field": "approval",
+          "email.archive": "auto",
+          "email.draft": "auto",
+          "email.forward": "approval",
+          "email.label": "auto",
+          "email.markRead": "auto",
+          "email.reply": "approval",
+          "email.send": "approval",
+          "email.trash": "approval",
+          "email.untrash": "approval",
+          "file.create": "auto",
+          "file.delete": "approval",
+          "file.move": "auto",
+          "file.rename": "auto",
+          "things.add_project": "approval",
+          "things.add_todo": "auto",
+          "things.cancel_todo": "approval",
+          "things.complete_todo": "approval",
+          "things.schedule_todo": "approval",
+          "things.update_todo": "approval"
+        },
+        "version": 1
+      }
+    },
+    "detail 14": {
+      "after_hash": "{{sha256 detail 14 after_hash}}"
+    },
+    "row 14": [
+      14,
+      "2026-12-20T09:00:00.000Z",
+      "system",
+      "policy.loaded",
+      "/nonexistent/permissions.json",
+      "{{sha256 detail 14}}",
+      "{{sha256 row 13}}"
+    ],
+    "detail 15": {
+      "context_pack_id": null,
+      "document_ids": [],
+      "from": null,
+      "origin": "reactive",
+      "payload_hash": "{{sha256 intent 2}}",
+      "reason": null,
+      "to": "proposed"
+    },
+    "row 15": [
+      15,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.proposed",
+      "00000000-0000-4000-8000-000000000009",
+      "{{sha256 detail 15}}",
+      "{{sha256 row 14}}"
+    ],
+    "detail 16": {
+      "payload_hash": "{{sha256 intent 2}}"
+    },
+    "row 16": [
+      16,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.remote_proposed",
+      "00000000-0000-4000-8000-000000000009",
+      "{{sha256 detail 16}}",
+      "{{sha256 row 15}}"
+    ],
+    "detail 17": {
+      "from": "proposed",
+      "payload_hash": "{{sha256 intent 2}}",
+      "reason": null,
+      "to": "pending"
+    },
+    "row 17": [
+      17,
+      "2026-12-20T09:00:00.000Z",
+      "policy",
+      "intent.transition",
+      "00000000-0000-4000-8000-000000000009",
+      "{{sha256 detail 17}}",
+      "{{sha256 row 16}}"
+    ],
+    "detail 18 request": {
+      "to": ["ann@compost.example"],
+      "subject": "A plot",
+      "body": "See you then."
+    },
+    "detail 18 reply": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"proposalId\":\"00000000-0000-4000-8000-000000000009\",\"state\":\"pending\",\"account\":\"gmail\",\"next\":\"It waits for the owner, who sees all of it in eido and can change it before they approve it with their passkey. It has not been sent. Check proposal_status for what became of it.\"}"
+        }
+      ],
+      "structuredContent": {
+        "proposalId": "00000000-0000-4000-8000-000000000009",
+        "state": "pending",
+        "account": "gmail",
+        "next": "It waits for the owner, who sees all of it in eido and can change it before they approve it with their passkey. It has not been sent. Check proposal_status for what became of it."
+      }
+    },
+    "detail 18": {
+      "tool": "propose_email",
+      "request": "{{sha256 detail 18 request}}",
+      "reply": "{{sha256 detail 18 reply}}"
+    },
+    "row 18": [
+      18,
+      "2026-12-20T09:00:00.000Z",
+      "gate",
+      "assistant.tool_call.ok",
+      "propose_email",
+      "{{sha256 detail 18}}",
+      "{{sha256 row 17}}"
+    ],
+    "row 19": [
+      19,
+      "2026-12-20T09:00:00.000Z",
+      "system",
+      "policy.loaded",
+      "/nonexistent/permissions.json",
+      "{{sha256 detail 14}}",
+      "{{sha256 row 18}}"
+    ],
+    "detail 20": {
+      "context_pack_id": null,
+      "document_ids": [],
+      "from": null,
+      "origin": "reactive",
+      "payload_hash": "{{sha256 intent 3}}",
+      "reason": null,
+      "to": "proposed"
+    },
+    "row 20": [
+      20,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.proposed",
+      "00000000-0000-4000-8000-000000000005",
+      "{{sha256 detail 20}}",
+      "{{sha256 row 19}}"
+    ],
+    "detail 21": {
+      "payload_hash": "{{sha256 intent 3}}"
+    },
+    "row 21": [
+      21,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.remote_proposed",
+      "00000000-0000-4000-8000-000000000005",
+      "{{sha256 detail 21}}",
+      "{{sha256 row 20}}"
+    ],
+    "detail 22": {
+      "from": "proposed",
+      "payload_hash": "{{sha256 intent 3}}",
+      "reason": null,
+      "to": "pending"
+    },
+    "row 22": [
+      22,
+      "2026-12-20T09:00:00.000Z",
+      "policy",
+      "intent.transition",
+      "00000000-0000-4000-8000-000000000005",
+      "{{sha256 detail 22}}",
+      "{{sha256 row 21}}"
+    ],
+    "detail 23 request": {
+      "id": "t1",
+      "deadline": "2026-12-30"
+    },
+    "detail 23 reply": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"proposalId\":\"00000000-0000-4000-8000-000000000005\",\"state\":\"pending\",\"next\":\"It waits for the owner to approve it with their passkey in eido. Nothing has changed yet.\"}"
+        }
+      ],
+      "structuredContent": {
+        "proposalId": "00000000-0000-4000-8000-000000000005",
+        "state": "pending",
+        "next": "It waits for the owner to approve it with their passkey in eido. Nothing has changed yet."
+      }
+    },
+    "detail 23": {
+      "tool": "propose_things_update",
+      "request": "{{sha256 detail 23 request}}",
+      "reply": "{{sha256 detail 23 reply}}"
+    },
+    "row 23": [
+      23,
+      "2026-12-20T09:00:00.000Z",
+      "gate",
+      "assistant.tool_call.ok",
+      "propose_things_update",
+      "{{sha256 detail 23}}",
+      "{{sha256 row 22}}"
+    ],
+    "row 24": [
+      24,
+      "2026-12-20T09:00:00.000Z",
+      "system",
+      "policy.loaded",
+      "/nonexistent/permissions.json",
+      "{{sha256 detail 14}}",
+      "{{sha256 row 23}}"
+    ],
+    "detail 25": {
+      "context_pack_id": null,
+      "document_ids": [],
+      "from": null,
+      "origin": "reactive",
+      "payload_hash": "{{sha256 intent 4}}",
+      "reason": null,
+      "to": "proposed"
+    },
+    "row 25": [
+      25,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.proposed",
+      "00000000-0000-4000-8000-000000000006",
+      "{{sha256 detail 25}}",
+      "{{sha256 row 24}}"
+    ],
+    "detail 26": {
+      "payload_hash": "{{sha256 intent 4}}"
+    },
+    "row 26": [
+      26,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.remote_proposed",
+      "00000000-0000-4000-8000-000000000006",
+      "{{sha256 detail 26}}",
+      "{{sha256 row 25}}"
+    ],
+    "row 27": [
+      27,
+      "2026-12-20T09:00:00.000Z",
+      "policy",
+      "intent.email_rule.listed",
+      "00000000-0000-4000-8000-000000000006",
+      "{{sha256 detail 26}}",
+      "{{sha256 row 26}}"
+    ],
+    "detail 28": {
+      "from": "proposed",
+      "payload_hash": "{{sha256 intent 4}}",
+      "reason": null,
+      "to": "approved"
+    },
+    "row 28": [
+      28,
+      "2026-12-20T09:00:00.000Z",
+      "policy",
+      "intent.transition",
+      "00000000-0000-4000-8000-000000000006",
+      "{{sha256 detail 28}}",
+      "{{sha256 row 27}}"
+    ],
+    "detail 29": {
+      "from": "approved",
+      "payload_hash": "{{sha256 intent 4}}",
+      "reason": "connector_unavailable",
+      "to": "failed"
+    },
+    "row 29": [
+      29,
+      "2026-12-20T09:00:00.000Z",
+      "executor",
+      "intent.transition",
+      "00000000-0000-4000-8000-000000000006",
+      "{{sha256 detail 29}}",
+      "{{sha256 row 28}}"
+    ],
+    "detail 30 request": {
+      "to": ["pat@greenhouse.example"],
+      "subject": "It went",
+      "body": "See you then."
+    },
+    "detail 30 reply": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"proposalId\":\"00000000-0000-4000-8000-000000000006\",\"state\":\"failed\",\"account\":\"gmail\",\"next\":\"The owner's rules let this email go without their passkey, but it was not sent. eido shows them why.\"}"
+        }
+      ],
+      "structuredContent": {
+        "proposalId": "00000000-0000-4000-8000-000000000006",
+        "state": "failed",
+        "account": "gmail",
+        "next": "The owner's rules let this email go without their passkey, but it was not sent. eido shows them why."
+      }
+    },
+    "detail 30": {
+      "tool": "propose_email",
+      "request": "{{sha256 detail 30 request}}",
+      "reply": "{{sha256 detail 30 reply}}"
+    },
+    "row 30": [
+      30,
+      "2026-12-20T09:00:00.000Z",
+      "gate",
+      "assistant.tool_call.ok",
+      "propose_email",
+      "{{sha256 detail 30}}",
+      "{{sha256 row 29}}"
+    ],
+    "detail 31": {
+      "context_pack_id": null,
+      "document_ids": [],
+      "from": null,
+      "origin": "task",
+      "payload_hash": "{{sha256 intent 5}}",
+      "reason": null,
+      "to": "proposed"
+    },
+    "row 31": [
+      31,
+      "2026-12-20T09:00:00.000Z",
+      "data-plane",
+      "intent.proposed",
+      "00000000-0000-4000-8000-000000000013",
+      "{{sha256 detail 31}}",
+      "{{sha256 row 30}}"
+    ],
+    "detail 32": {
+      "from": "proposed",
+      "payload_hash": "{{sha256 intent 5}}",
+      "reason": null,
+      "to": "pending"
+    },
+    "row 32": [
+      32,
+      "2026-12-20T09:00:00.000Z",
+      "policy",
+      "intent.transition",
+      "00000000-0000-4000-8000-000000000013",
+      "{{sha256 detail 32}}",
+      "{{sha256 row 31}}"
+    ],
+    "snapshot": {
+      "approvals": [
+        {
+          "approvalRefHash": "{{sha256 reference permissions}}",
+          "auditRowHash": "{{sha256 row 11}}",
+          "auditSeq": 11,
+          "id": "00000000-0000-4000-8000-000000000001",
+          "payloadHash": "{{sha256 value permissions}}",
+          "purpose": "policy.set",
+          "target": "permissions"
+        },
+        {
+          "approvalRefHash": "{{sha256 reference apple-eventkit}}",
+          "auditRowHash": "{{sha256 row 3}}",
+          "auditSeq": 3,
+          "id": "00000000-0000-4000-8000-000000000002",
+          "payloadHash": "{{sha256 value apple-eventkit}}",
+          "purpose": "manifest.pin",
+          "target": "apple-eventkit"
+        },
+        {
+          "approvalRefHash": "{{sha256 reference assistant-access 2}}",
+          "auditRowHash": "{{sha256 row 13}}",
+          "auditSeq": 13,
+          "id": "00000000-0000-4000-8000-000000000004",
+          "payloadHash": "{{sha256 value assistant-access 2}}",
+          "purpose": "policy.set",
+          "target": "assistant-access"
+        },
+        {
+          "approvalRefHash": "{{sha256 reference gmail}}",
+          "auditRowHash": "{{sha256 row 4}}",
+          "auditSeq": 4,
+          "id": "00000000-0000-4000-8000-000000000011",
+          "payloadHash": "{{sha256 value gmail}}",
+          "purpose": "manifest.pin",
+          "target": "gmail"
+        },
+        {
+          "approvalRefHash": "{{sha256 reference things}}",
+          "auditRowHash": "{{sha256 row 2}}",
+          "auditSeq": 2,
+          "id": "00000000-0000-4000-8000-000000000012",
+          "payloadHash": "{{sha256 value things}}",
+          "purpose": "manifest.pin",
+          "target": "things"
+        }
+      ],
+      "connectors": [
+        {
+          "manifestHash": "{{sha256 value apple-eventkit}}",
+          "name": "apple-eventkit",
+          "pinApprovalId": "00000000-0000-4000-8000-000000000002",
+          "pinApprovalRefHash": "{{sha256 reference apple-eventkit}}"
+        },
+        {
+          "manifestHash": "{{sha256 value gmail}}",
+          "name": "gmail",
+          "pinApprovalId": "00000000-0000-4000-8000-000000000011",
+          "pinApprovalRefHash": "{{sha256 reference gmail}}"
+        },
+        {
+          "manifestHash": "{{sha256 value things}}",
+          "name": "things",
+          "pinApprovalId": "00000000-0000-4000-8000-000000000012",
+          "pinApprovalRefHash": "{{sha256 reference things}}"
+        }
+      ],
+      "head": {
+        "rowHash": "{{sha256 row 13}}",
+        "seq": 13
+      },
+      "roster": [
+        {
+          "credentialId": "{{passkey}}",
+          "publicKey": "{{public key}}",
+          "revoked": false
+        }
+      ],
+      "values": [
+        {
+          "approvalId": "00000000-0000-4000-8000-000000000001",
+          "kind": "policy",
+          "payloadHash": "{{sha256 value permissions}}"
+        },
+        {
+          "approvalId": "00000000-0000-4000-8000-000000000004",
+          "kind": "assistant-access",
+          "payloadHash": "{{sha256 value assistant-access 2}}"
+        }
+      ]
+    }
+  },
   "record": {
     "version": 1,
-    "installationId": "a2d03c07-a397-45b6-86cd-5278510318cb",
-    "epoch": "3d0e28e0-ef25-4da6-b8da-c1d2776d270c",
+    "installationId": "00000000-0000-4000-8000-000000000003",
+    "epoch": "00000000-0000-4000-8000-000000000010",
     "generation": 8,
-    "snapshotHash": "e332fe76a0406693796ac80a2b134e06e01ecbdd6e658b207b5708a6c4ed8c27",
+    "snapshotHash": "{{sha256 snapshot}}",
     "roster": [
       {
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
-        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMRpkDoQ8sV5Y3B84m0cfTnnN8prFWJh-x0n8QuB7UnoosJ7Nh95uab4khJD-WLofbebiLYK2AGrQ6vOG22EuCA",
+        "credentialId": "{{passkey}}",
+        "publicKey": "{{public key}}",
         "revoked": false
       }
     ],
     "provenance": [
       {
-        "approvalId": "aa8f4e86-b261-4d4e-b7b1-5fef9fc93095",
+        "approvalId": "00000000-0000-4000-8000-000000000012",
         "purpose": "manifest.pin",
         "target": "things",
-        "payloadHash": "8ae732b2e928da266c1a94427db973418ed9cb70e87a5c873f07a78c81bde954",
-        "nonce": "Fru3WveJmRDyo_Msv8L9_MMGSKIAVfGGAjYAoe8-bco",
-        "approvalRefHash": "73474f42dcb2515f5a1304f6589e686a6f93d4ca780911f32095c3dcdc1735f5",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "payloadHash": "{{sha256 value things}}",
+        "nonce": "{{nonce 2}}",
+        "approvalRefHash": "{{sha256 reference things}}",
+        "credentialId": "{{passkey}}",
         "signCount": 0,
         "auditSeq": 2,
         "assertion": {
-          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiemFIY1BRYUlScGFFeXFMd3RRekNlQjJfNEg0aXJiMDNIZmJnOVNNTFFaUSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEQCIC_S3BfYqVA_7U9J32Pc4vjGO4p76gd49YAT_QCX4ULfAiBJRknJCGSrOhDI9chWCTjmY1vhnIi7xpcEGwuwBAeBqg"
+          "authenticatorData": "{{authenticator}}",
+          "clientDataJSON": "{{client things}}",
+          "signature": "{{signature things}}"
         },
-        "auditRowHash": "924a2cc8398888d8a5fc323f3c7571f08a991f5371ca5a8433c0c2b105245989"
+        "auditRowHash": "{{sha256 row 2}}"
       },
       {
-        "approvalId": "a819fd99-5639-4094-982b-7045d2e5dd4c",
+        "approvalId": "00000000-0000-4000-8000-000000000002",
         "purpose": "manifest.pin",
         "target": "apple-eventkit",
-        "payloadHash": "8b072b97ebbfc76ed9b05b83c16cfff033e465225807543931c2a858fb9805e8",
-        "nonce": "uDkXCe6aW7d6TVg-24goKHUkG5ceMga3ZHhxqeP-t7s",
-        "approvalRefHash": "fab5fde96b311f31e2b7bf06fc68d7302ce2c68fcf6da08cd81587003cb2564d",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "payloadHash": "{{sha256 value apple-eventkit}}",
+        "nonce": "{{nonce 3}}",
+        "approvalRefHash": "{{sha256 reference apple-eventkit}}",
+        "credentialId": "{{passkey}}",
         "signCount": 0,
         "auditSeq": 3,
         "assertion": {
-          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibFkyQWhrXzNXMllZeTlIdWVMakc3U3hNb2pCSGowenJQZ2Nnb2hwc0o4byIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEUCIEuFQ2JhfaapE0FAvOr8waZ-SmHqKhywvGnCfZSKD_AOAiEA6ZqBc04RdC8o2LSWOgeC_Zv6o_GNTqcUfBRhwo39iMA"
+          "authenticatorData": "{{authenticator}}",
+          "clientDataJSON": "{{client apple-eventkit}}",
+          "signature": "{{signature apple-eventkit}}"
         },
-        "auditRowHash": "6b2d6dee6c33b34929c8646025a10aea128f0f3950bc50687f1461ff6622394f"
+        "auditRowHash": "{{sha256 row 3}}"
       },
       {
-        "approvalId": "8c18da07-8bd1-43db-92a4-e59c190db112",
+        "approvalId": "00000000-0000-4000-8000-000000000011",
         "purpose": "manifest.pin",
         "target": "gmail",
-        "payloadHash": "38a81b8471bb8be40b4bfa6d8eea6f14068931d72ad09a3f8b127dd913920463",
-        "nonce": "WNJzhwrGOHJYuUHsnhN46fUz-8OSTGSA84XB5A77rGU",
-        "approvalRefHash": "a750110c873086622c78bab3cb82201f2165224f29c84a862e3212d1d279b4ae",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "payloadHash": "{{sha256 value gmail}}",
+        "nonce": "{{nonce 4}}",
+        "approvalRefHash": "{{sha256 reference gmail}}",
+        "credentialId": "{{passkey}}",
         "signCount": 0,
         "auditSeq": 4,
         "assertion": {
-          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieWYwX1hQNWF4Yllab1k4Tl9tVkExU0ZwVmNxZENXaG4xMkQ4Ni11WF9nTSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEYCIQDjmukI3DONFq5NUUK90rbxNkDTkhc_HawkhNxp-0E0AQIhAJaScVFQ8CpHVRuRrYDm6BqgWGdb-_A1adJPcXWBOyTo"
+          "authenticatorData": "{{authenticator}}",
+          "clientDataJSON": "{{client gmail}}",
+          "signature": "{{signature gmail}}"
         },
-        "auditRowHash": "87b5bd6731c0e3ed56572d5185e1fe59249d426a372a236dafb1a7ee251cec40"
+        "auditRowHash": "{{sha256 row 4}}"
       },
       {
-        "approvalId": "9eaf176d-9168-4510-9cff-ac26a266ec5c",
+        "approvalId": "00000000-0000-4000-8000-000000000001",
         "purpose": "policy.set",
         "target": "permissions",
-        "payloadHash": "e1015761fefa398491f43eadd2c784a64f4c808a3a75cea73df092f1987a08a4",
-        "nonce": "pYpPLy4nynFoqWjHvJihJo3UzQUgtzk-SSkP5Kt0ntg",
-        "approvalRefHash": "1d7dd4459a3eee4040784043a9307168cd6fd1dc1b44b22ca3c5fd78e4b207e0",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "payloadHash": "{{sha256 value permissions}}",
+        "nonce": "{{nonce 5}}",
+        "approvalRefHash": "{{sha256 reference permissions}}",
+        "credentialId": "{{passkey}}",
         "signCount": 0,
         "auditSeq": 11,
         "assertion": {
-          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMTE4N3JJMkh2RHpZbG0zMDd4eE1lYUNiT3ZQX05xSEM2S2NXdnBtaEZ4VSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEYCIQDhHHYwjjf_i_N9e8_EXlq3UV372owlG8yCVY1HM7sR3wIhAMVT6rK4LbETuLoQA7QI-TxP2C02ntEJMKGTeL6Tb2c_"
+          "authenticatorData": "{{authenticator}}",
+          "clientDataJSON": "{{client permissions}}",
+          "signature": "{{signature permissions}}"
         },
-        "auditRowHash": "2181f9547d5d50931e42c57e2c6c944af21c14891ca7b89279e8183531f61ca7"
+        "auditRowHash": "{{sha256 row 11}}"
       },
       {
-        "approvalId": "095781e6-2936-4cbf-81ab-32472543859f",
+        "approvalId": "00000000-0000-4000-8000-000000000004",
         "purpose": "policy.set",
         "target": "assistant-access",
-        "payloadHash": "2175d443f30490f84adce02bbc44d4654925e0aea8e6a818cc3e266b3333610c",
-        "nonce": "DkiWyWYQJgbUcD1BCt1uEs4vxv179QGBWuBmYnEgAhE",
-        "approvalRefHash": "3a4e5e6360d80c5e6b5d031a95de8e01ad673de588b91e4ac37e44e99b5f6018",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "payloadHash": "{{sha256 value assistant-access 2}}",
+        "nonce": "{{nonce 7}}",
+        "approvalRefHash": "{{sha256 reference assistant-access 2}}",
+        "credentialId": "{{passkey}}",
         "signCount": 0,
         "auditSeq": 13,
         "assertion": {
-          "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRlMtdW5nalY0bEs2UUE5dVoyRnBHTmhBRXhuVEtIa0tWeFJzTTZqLXAwTSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEYCIQDqv-drBhmYzANZkG-sW-vSfDggfz6eiN6lqQcFmhUSOgIhAJVCdoxO22rHwSfsvEuZuwyLr4g6ffu4TAoquVmhSRqA"
+          "authenticatorData": "{{authenticator}}",
+          "clientDataJSON": "{{client assistant-access 2}}",
+          "signature": "{{signature assistant-access 2}}"
         },
-        "auditRowHash": "db808eb822cedd4a8911e9c10883d9ee5428b8487b04d7c762123e76f8182820"
+        "auditRowHash": "{{sha256 row 13}}"
       }
     ]
   },
@@ -119,7 +1598,7 @@
         },
         {
           "id": "t2",
-          "name": "Call 555-010-0123 about the boat",
+          "name": "Call 555-010-0123 about the shed roof",
           "status": "open",
           "notes": "",
           "tags": [],
@@ -162,7 +1641,7 @@
         },
         {
           "id": "t2",
-          "name": "Call 555-010-0123 about the boat",
+          "name": "Call 555-010-0123 about the shed roof",
           "status": "open",
           "notes": "",
           "tags": [],
@@ -203,7 +1682,7 @@
     },
     "/things/items/t2": {
       "id": "t2",
-      "name": "Call 555-010-0123 about the boat",
+      "name": "Call 555-010-0123 about the shed roof",
       "status": "open",
       "notes": "",
       "tags": [],
@@ -231,7 +1710,7 @@
       "projects": [
         {
           "id": "p1",
-          "name": "Boat",
+          "name": "Garden",
           "area": null,
           "status": "open",
           "headings": [],
@@ -272,7 +1751,7 @@
           "start": "2026-12-21T10:00:00.000Z",
           "end": "2026-12-21T11:00:00.000Z",
           "allDay": false,
-          "location": "12 Harbor Street",
+          "location": "12 Garden Street",
           "notes": "Bring the papers",
           "hasAttendees": false,
           "recurring": false,
@@ -331,14 +1810,14 @@
         {
           "direction": "owed",
           "counterparty": "Ada",
-          "subject": "The boat",
+          "subject": "The shed roof",
           "days": 2
         }
       ]
     },
     "ask": {
       "status": "answered",
-      "answer": "The survey is on Tuesday."
+      "answer": "The delivery is on Tuesday."
     }
   },
   "claude": [
@@ -399,7 +1878,7 @@
           {
             "direction": "owed",
             "counterparty": "Ada",
-            "subject": "The boat",
+            "subject": "The shed roof",
             "days": 2
           }
         ]
@@ -408,11 +1887,11 @@
     {
       "tool": "ask_local",
       "args": {
-        "question": "When is the survey?"
+        "question": "When is the delivery?"
       },
       "before": {
         "status": "answered",
-        "answer": "The survey is on Tuesday."
+        "answer": "The delivery is on Tuesday."
       }
     },
     {
@@ -511,7 +1990,7 @@
         "projects": [
           {
             "id": "p1",
-            "title": "Boat",
+            "title": "Garden",
             "area": null,
             "deadline": null,
             "todos": 1
@@ -560,7 +2039,7 @@
             "start": "2026-12-21T10:00:00.000Z",
             "end": "2026-12-21T11:00:00.000Z",
             "allDay": false,
-            "place": "12 Harbor Street",
+            "place": "12 Garden Street",
             "calendar": "Home"
           },
           {
@@ -683,7 +2162,7 @@
       "tool": "propose_calendar_event",
       "args": {
         "calendarId": "c1",
-        "title": "Survey",
+        "title": "Delivery",
         "start": "2026-12-26T12:00:00Z",
         "end": "2026-12-26T13:00:00Z"
       },
@@ -701,8 +2180,8 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["pat@harbor.example"],
-        "subject": "Slip for March",
+        "to": ["pat@greenhouse.example"],
+        "subject": "Plot for March",
         "body": "See you then."
       },
       "before": "runs"
@@ -710,17 +2189,17 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["pat@harbor.example"],
+        "to": ["pat@greenhouse.example"],
         "subject": "Read this",
-        "body": "See https://harbor.example/x"
+        "body": "See https://greenhouse.example/x"
       },
       "before": "waits"
     },
     {
       "tool": "propose_email",
       "args": {
-        "to": ["sales@harbor.example"],
-        "subject": "Slip for April",
+        "to": ["sales@greenhouse.example"],
+        "subject": "Plot for April",
         "body": "See you then."
       },
       "before": "waits"
@@ -728,8 +2207,8 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["lee@northpier.example"],
-        "subject": "The survey",
+        "to": ["lee@seedlings.example"],
+        "subject": "The delivery",
         "body": "See you then."
       },
       "before": "runs"
@@ -737,8 +2216,8 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["kim@northpier.example"],
-        "subject": "The survey too",
+        "to": ["kim@seedlings.example"],
+        "subject": "The delivery too",
         "body": "See you then."
       },
       "before": "waits"
@@ -746,7 +2225,7 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["ann@quayworks.example"],
+        "to": ["ann@compost.example"],
         "subject": "A quote",
         "body": "See you then."
       },
@@ -764,7 +2243,7 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["lee@northpier.example", "sales@harbor.example"],
+        "to": ["lee@seedlings.example", "sales@greenhouse.example"],
         "subject": "Both of you",
         "body": "See you then."
       },

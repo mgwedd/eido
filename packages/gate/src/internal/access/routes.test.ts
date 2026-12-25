@@ -4,6 +4,7 @@ import {
   accessOffers,
   decide,
   takeOffers,
+  validateGateAccessDrops,
   validateGateAccessPrepared,
   validateGateAccessView,
   validateGateApiError,
@@ -119,8 +120,10 @@ describe("the access routes", () => {
   it.each([
     ["GET", "/access"],
     ["POST", "/access/prepare"],
+    ["POST", "/access/prepare/tools"],
     ["POST", "/access/complete"],
     ["POST", "/access/close"],
+    ["POST", "/access/close/drops"],
     ["POST", "/access/suggestions/decline"],
     ["POST", "/control/narrow"],
   ] as const)("%s %s needs a session", async (method, path) => {
@@ -272,8 +275,10 @@ describe("closing over the routes", () => {
 
   it.each([
     ["/access/prepare", {}],
+    ["/access/prepare/tools", {}],
     ["/access/complete", {}],
     ["/access/close", {}],
+    ["/access/close/drops", {}],
     ["/access/suggestions/decline", { id: "x" }],
     ["/control/narrow", { target: "access-rules", value: {} }],
   ])("%s refuses a body it cannot read", async (path, body) => {
@@ -421,6 +426,150 @@ describe("what waits when the rules change", () => {
       expect(intentHistory(gate.db, waiting).at(-1)?.reason).toBe("closed")
     }
   )
+
+  it("lets the others go when one that waits was altered to no JSON", async () => {
+    const propose = proposesCancel()
+    const [altered, waiting] = [propose("one"), propose("two")]
+    gate.db
+      .prepare("UPDATE intents SET payload_json = 'not json' WHERE id = ?")
+      .run(altered)
+    const first = await view()
+    expect(first.waiting).toMatchObject([{ area: "todos", count: 1 }])
+    viewOf(
+      await call("POST", "/access/close", {
+        rules: email(0),
+        replaces: first.hash,
+      })
+    )
+    expect(intentStatus(gate.db, waiting)?.state).toBe("rejected")
+  })
+})
+
+describe("what the screen says beside the rules", () => {
+  /** The rules with the assistant's to-do line at another act. */
+  const todosAt = (rules: GateAccessRules, act: 0 | 1): GateAccessRules => ({
+    ...rules,
+    lines: rules.lines.map((line) =>
+      line.party === "claude" && line.thing === "area:todos"
+        ? { ...line, act }
+        : line
+    ),
+  })
+  const close = (rules: GateAccessRules, replaces: string) =>
+    call("POST", "/access/close", { rules, replaces })
+
+  it("names what waits, by who asked and where, and which of it a closing would drop", async () => {
+    const waiting = proposesCancel()
+    waiting("one")
+    waiting("two")
+    const first = await view()
+    const all = [{ party: "claude", area: "todos", count: 2 }]
+    expect(first.waiting).toEqual(all)
+    const drops = async (rules: GateAccessRules, replaces = first.hash) => {
+      const reply = await call("POST", "/access/close/drops", {
+        rules,
+        replaces,
+      })
+      if (reply.status !== 200) return refused(reply)
+      const checked = validateGateAccessDrops(reply.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value.drops
+    }
+    expect(await drops(todosAt(first.rules, 0))).toEqual(all)
+    expect(await drops(first.rules)).toEqual([])
+    expect(
+      await drops({
+        ...first.rules,
+        lines: [
+          ...first.rules.lines,
+          { party: "claude", thing: "item:todos:one", act: 0 },
+        ],
+      })
+    ).toEqual([{ party: "claude", area: "todos", count: 1 }])
+    // Asking changes nothing, and is refused for what closing would refuse, without a row.
+    const rows = () =>
+      gate.db
+        .prepare("SELECT action FROM audit_log ORDER BY seq")
+        .all()
+        .map(({ action }) => action)
+    const before = rows()
+    expect(await drops(email(100, 2))).toEqual([409, "opens_access"])
+    expect(await drops(first.rules, "0".repeat(64))).toEqual([409, "stale"])
+    expect(new Set(rows().slice(before.length))).toEqual(
+      new Set(["policy.loaded"])
+    )
+    expect(await view()).toEqual(first)
+
+    const closed = viewOf(await close(todosAt(first.rules, 0), first.hash))
+    expect(closed.waiting).toEqual([])
+  })
+
+  it("keeps the rules from before a closing, to start a draft from", async () => {
+    const first = await view()
+    expect(first.signed).toBeUndefined()
+    const closed = viewOf(await close(todosAt(first.rules, 0), first.hash))
+    expect(closed.signed).toEqual(first.rules)
+    const further = viewOf(
+      await close({ ...closed.rules, lines: [] }, closed.hash)
+    )
+    expect(further.signed).toEqual(first.rules)
+    const signed = viewOf(await sign(first.rules, further.hash))
+    expect(signed.rules).toEqual(first.rules)
+    expect(signed.signed).toBeUndefined()
+    // It would open what was closed, so a session alone cannot put it back.
+    expect(
+      refused(await close({ ...first.rules, dial: 5 }, signed.hash))
+    ).toEqual([409, "opens_access"])
+  })
+
+  it("says what the update stopped, until the owner opens enough for it", async () => {
+    expect((await view()).stopped).toBeUndefined()
+    gate.set(ownerTable(OLD_ASSISTANT_ACCESS), {
+      tools: [
+        { name: "reply_tracking", enabled: true },
+        { name: "ask_local", enabled: true },
+        { name: "things_list", enabled: false },
+      ],
+    })
+    const first = await view()
+    expect(first.stopped).toEqual(["replies", "questions"])
+    const counted = viewOf(await sign(email(0), first.hash))
+    expect(counted.stopped).toEqual(["replies", "questions"])
+    const some = viewOf(await sign(email(20), counted.hash))
+    expect(some.stopped).toEqual(["questions"])
+    const enough = viewOf(await sign(email(45), some.hash))
+    expect(enough.stopped).toBeUndefined()
+  })
+
+  it("names the tools the owner had switched off, which come back with a signature", async () => {
+    gate.set(ownerTable(OLD_ASSISTANT_ACCESS), {
+      tools: [
+        { name: "calendar_events", enabled: false },
+        { name: "reply_tracking", enabled: false },
+        { name: "things_list", enabled: true },
+      ],
+    })
+    const first = await view()
+    expect(first.off).toEqual(["calendar_events", "reply_tracking"])
+    expect(first.stopped).toBeUndefined()
+    const told = (rules: GateAccessRules, replaces = first.hash) =>
+      call("POST", "/access/prepare/tools", { rules, replaces })
+    expect(await told(email(20))).toMatchObject({
+      status: 200,
+      body: { tools: ["reply_tracking"] },
+    })
+    // Asking changes nothing, and is refused for what a signature would be refused.
+    expect(await view()).toEqual(first)
+    expect(refused(await told(email(20), "0".repeat(64)))).toEqual([
+      409,
+      "stale",
+    ])
+    const signed = viewOf(await sign(email(20), first.hash))
+    expect(signed.off).toBeUndefined()
+    expect(await told(email(45), signed.hash)).toMatchObject({
+      body: { tools: [] },
+    })
+  })
 })
 
 describe("POST /access/suggestions/decline", () => {

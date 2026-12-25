@@ -138,7 +138,7 @@ describe("adding a folder", () => {
     const stop = onConnectionsChanged(changed)
     const calls = await open(ONE)
     type("Name", "Home papers")
-    type("Share link", NEW_LINK)
+    type("View-only link", NEW_LINK)
     type("Password on the link", "own words")
     await press("Add with passkey")
     const settings = {
@@ -156,7 +156,7 @@ describe("adding a folder", () => {
         ],
       },
     ])
-    expect(field("Share link").value).toBe("")
+    expect(field("View-only link").value).toBe("")
     expect(field("Password on the link").value).toBe("")
     expect(text()).toContain("Signed and saved.")
     expect(changed).toHaveBeenCalledOnce()
@@ -167,7 +167,7 @@ describe("adding a folder", () => {
   test("sends no password when there is none", async () => {
     const calls = await open(EMPTY)
     type("Name", "Trips")
-    type("Share link", NEW_LINK)
+    type("View-only link", NEW_LINK)
     await press("Add with passkey")
     expect(sent(calls, "/proton-drive/complete")).toMatchObject([
       { secrets: [{ id: "trips", key: "link-secret" }] },
@@ -176,17 +176,17 @@ describe("adding a folder", () => {
 
   test("keeps a browser from filling a saved login into either secret", async () => {
     await open(EMPTY)
-    expect(field("Share link").autocomplete).toBe("new-password")
+    expect(field("View-only link").autocomplete).toBe("new-password")
     expect(field("Password on the link").autocomplete).toBe("new-password")
   })
 
   test("asks for a name and for a whole share link before anything is sent", async () => {
     const calls = await open(EMPTY)
-    type("Share link", NEW_LINK)
+    type("View-only link", NEW_LINK)
     await press("Add with passkey")
     expect(text()).toContain("Give the folder a name.")
     type("Name", "Trips")
-    type("Share link", "https://drive.proton.me/urls/TOKEN2")
+    type("View-only link", "https://drive.proton.me/urls/TOKEN2")
     await press("Add with passkey")
     expect(text()).toContain("That is not a Proton Drive share link.")
     expect(calls).toHaveLength(1)
@@ -218,7 +218,7 @@ describe("a signed folder", () => {
       { target: "proton-drive", value: { folders: [] } },
     ])
     expect(passkey).not.toHaveBeenCalled()
-    expect(text()).toContain("Done. It took effect at once.")
+    expect(text()).toContain("Done.")
   })
 
   test("stays, and says why, when the gate does not take the removal", async () => {
@@ -270,7 +270,7 @@ describe("a signed folder", () => {
 
   test("says when the gate does not hold its link", async () => {
     await open({ ...ONE, locked: ["trips"] })
-    expect(text()).toContain("The gate does not hold this folder")
+    expect(text()).toContain("eido has no link to this folder")
     expect(button("Show what eido sees").disabled).toBe(true)
   })
 })
@@ -278,7 +278,7 @@ describe("a signed folder", () => {
 describe("what stops it", () => {
   test("says when the stored folders do not verify", async () => {
     await open({ ...EMPTY, verified: false })
-    expect(text()).toContain("could not be verified")
+    expect(text()).toContain("could not be checked")
   })
 
   test("offers another try when the gate does not answer", async () => {
@@ -304,9 +304,32 @@ describe("what stops it", () => {
     const calls = await open(ONE)
     stubPasskey(() => Promise.reject(new DOMException("no", "NotAllowedError")))
     type("Name", "Home papers")
-    type("Share link", NEW_LINK)
+    type("View-only link", NEW_LINK)
     await press("Add with passkey")
     expect(text()).toContain("Nothing changed.")
     expect(sent(calls, "/proton-drive/complete")).toEqual([])
   })
+})
+
+/** The owner comes back to the page after some minutes. */
+async function comeBack(minutes: number) {
+  const later = Date.now() + minutes * 60_000
+  vi.spyOn(Date, "now").mockReturnValue(later)
+  act(() => {
+    window.dispatchEvent(new Event("focus"))
+  })
+  await settle()
+  vi.mocked(Date.now).mockRestore()
+}
+
+test("coming back shows a folder added elsewhere, and a failed read keeps what is there", async () => {
+  const answers = [json(200, EMPTY), json(500, {}), json(200, ONE)]
+  await open(EMPTY, {
+    "/proton-drive": () => answers.shift() ?? json(500, {}),
+  })
+  await comeBack(1)
+  expect(answers).toHaveLength(1)
+  expect(text()).toContain("Add a folder")
+  await comeBack(2)
+  expect(text()).toContain("Trips")
 })

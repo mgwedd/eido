@@ -60,13 +60,13 @@ describeStates("Ask search designed states", [
     state: "no results",
     render: () => render({ status: "none", query: "roof" }),
     role: "status",
-    message: 'No conversations match "roof".',
+    message: "No chats about “roof”.",
   },
   {
     state: "error",
     render: () => render({ status: "error" }),
     role: "alert",
-    message: "Search is not responding. Check the host.Retry",
+    message: "Search is not answering. Check the Mac.",
   },
   {
     state: "offline",
@@ -76,7 +76,7 @@ describeStates("Ask search designed states", [
   },
   {
     state: "viewer loading",
-    selector: '[aria-label="Loading conversation"]',
+    selector: '[aria-label="Loading the chat"]',
     render: () => render(results, { status: "loading" }),
     role: "status",
     message: null,
@@ -85,12 +85,12 @@ describeStates("Ask search designed states", [
     state: "conversation gone",
     render: () => render(results, { status: "gone" }),
     role: "alert",
-    message: "This conversation is no longer stored.Back",
+    message: "This chat is no longer kept.Back",
   },
   {
     state: "viewer error",
     render: () => render(results, { status: "error" }),
     role: "alert",
-    message: "Search is not responding. Check the host.Retry",
+    message: "Couldn't load this chat.",
   },
 ])

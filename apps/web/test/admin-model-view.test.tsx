@@ -364,7 +364,7 @@ test("an unreachable gate shows the shared message and Retry reads again", async
   gate({})
   await render()
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "Can't reach the gate on the host."
+    "No answer from your Mac. Check that Tailscale is connected."
   )
   const calls = gate(okRoutes)
   await click(container.querySelector("button"))
@@ -379,7 +379,7 @@ test("an unreadable answer shows the error with Retry", async () => {
   })
   await render()
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "Could not read the models from the gate."
+    "The models could not be read."
   )
 })
 
@@ -397,7 +397,7 @@ test("Use that cannot reach the gate shows the shared message", async () => {
   await render()
   await click(buttonIn(qwen.id, "Use"))
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "Can't reach the gate on the host."
+    "No answer from your Mac. Check that Tailscale is connected."
   )
 })
 
@@ -473,7 +473,7 @@ test("a cancelled Fetch step-up sends nothing; an unreachable gate or a dead sup
   gate(okRoutes)
   await click(buttonIn(gptOss.id, "Fetch"))
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "Can't reach the gate on the host."
+    "No answer from your Mac. Check that Tailscale is connected."
   )
 
   await click(container.querySelector("button"))

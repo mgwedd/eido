@@ -3,6 +3,7 @@
 import { AdminProvider } from "@/components/admin-step-up"
 import { AskView } from "@/components/ask-view"
 import { QueueCountProvider } from "@/components/queue-count"
+import { useCodeAhead } from "@/components/things/code"
 import {
   ServerFactsProvider,
   type ServerFacts,
@@ -13,6 +14,7 @@ import {
  * cards that need one, so its prompt shows once however many are open.
  */
 export function ChatShell({ facts }: { facts: ServerFacts }) {
+  useCodeAhead(facts.devPanel)
   return (
     <ServerFactsProvider value={facts}>
       <AdminProvider>

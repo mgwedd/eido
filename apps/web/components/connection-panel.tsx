@@ -19,14 +19,15 @@ import {
   GoogleButton,
   GoogleChecklist,
   GoogleSteps,
-  NoticeLine,
   scopeName,
   useConnect,
   useGoogleSignIn,
   type ConnectorActions,
 } from "@/components/connector-sign-in"
+import { NoticeLine } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   APPLE,
   PROTON,
@@ -303,7 +304,7 @@ function GooglePanel({
       {full && readClient?.clientIdConfigured === true ? (
         <>
           <ThingRow
-            title="Read-only client"
+            title="Read-only sign-in"
             detail={
               (readClient.credentialStored ?? setUp)
                 ? "Signed in"
@@ -380,8 +381,8 @@ function ProtonPanel(props: PanelProps) {
         <CredentialField
           setUp={setUp}
           label="Bridge password"
-          submitLabel="Seal and connect"
-          busyLabel="Sealing…"
+          submitLabel="Save and connect"
+          busyLabel="Saving…"
           onSeal={(read) => actions.sealBridge(pin, read)}
           onClose={credential.close}
           secondary={{
@@ -407,10 +408,7 @@ function ProtonPanel(props: PanelProps) {
         </CredentialField>
       ) : null}
       {connection.connectors.some(invitationsWait) ? (
-        <p className="text-sm">
-          Invitations wait while Bridge is paused. They are sent when it
-          recovers.
-        </p>
+        <p className="text-sm">Invitations are sent once Bridge recovers.</p>
       ) : null}
       <Review {...props} />
       <Question {...props} />
@@ -448,8 +446,8 @@ function BankPanel(props: PanelProps) {
         <CredentialField
           setUp={setUp}
           label="Setup token"
-          submitLabel="Seal and connect"
-          busyLabel="Sealing…"
+          submitLabel="Save and connect"
+          busyLabel="Saving…"
           onSeal={actions.sealSimpleFin}
           onClose={credential.close}
         />
@@ -479,7 +477,7 @@ function MacAppPanel({
     mark === "none"
       ? "Connect"
       : mark === "stopped" && !needsYou
-        ? "Try again"
+        ? "Retry"
         : "Reconnect"
   return (
     <>
@@ -519,9 +517,7 @@ function FoldersPanel(props: PanelProps) {
       </Standing>
       <Review {...props} />
       {data.roots === null ? (
-        <p role="alert" className="text-sm">
-          Could not read the allowed folders from the gate.
-        </p>
+        <ProblemLine>The allowed folders could not be read.</ProblemLine>
       ) : null}
       <Options
         label="Allowed folders"
@@ -592,9 +588,7 @@ function MessagesPanel(props: PanelProps) {
         />
       ) : null}
       {load === null ? null : load.status !== "ready" ? (
-        <p role="alert" className="text-sm">
-          {CONVERSATION_FAILURES[load.status]}
-        </p>
+        <ProblemLine>{CONVERSATION_FAILURES[load.status]}</ProblemLine>
       ) : allowed.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
           No conversations allowed yet.
@@ -828,11 +822,6 @@ function PanelBody(props: PanelProps) {
 /** The chosen connection: how it stands, the one thing to do, and its options. */
 export function ConnectionPanel(props: PanelProps) {
   const { connection, data, full } = props
-  const open = useOpenThing()
-  const readClient = data.gate.googleTargets?.["gmail-read"]
-  const hasMore =
-    connection.connectors.length > 0 ||
-    (connection.id === "gmail" && readClient?.clientIdConfigured === true)
   return (
     <section
       aria-label={connection.name}
@@ -848,17 +837,6 @@ export function ConnectionPanel(props: PanelProps) {
             />
           ))
         : null}
-      {!full && hasMore ? (
-        <Button
-          variant="link"
-          className="min-h-11 self-start px-0"
-          onClick={() =>
-            open("connections", { connector: connection.id }, { full: true })
-          }
-        >
-          All settings
-        </Button>
-      ) : null}
     </section>
   )
 }

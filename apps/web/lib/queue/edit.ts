@@ -37,7 +37,7 @@ export type EditField = {
   /** The approved file root a "folders" choice lists, from the payload's `root`. */
   root?: string
   /** Fields that share a group sit together under one legend, for example "When". */
-  group?: "When" | "How Eido counts each domain"
+  group?: "When" | "How eido counts each domain"
   /** The payload may leave it out: the form still offers it, empty, so the owner can add it. */
   optional?: boolean
   /** A "when" field that also offers This evening: only a to-do or project being added can take it. */
@@ -317,7 +317,7 @@ const domainFields = (whole: Record<string, unknown>): EditField[] =>
             key: `${DOMAIN_KEY}${domain}`,
             label: domain,
             type: "domain",
-            group: "How Eido counts each domain",
+            group: "How eido counts each domain",
             initial: kind,
           },
         ]
@@ -509,26 +509,26 @@ export function editRefusal(failure: {
     case "tier_changed":
       return {
         message:
-          "This change moves the request to a different approval tier, so it was not saved. Turn it down and ask again instead.",
+          "This edit needs another kind of approval, so it was not saved. Turn it down and ask again.",
         locked: false,
         retry: false,
       }
     case "invalid_request":
       return {
-        message: "The gate could not accept these changes.",
+        message: "eido could not accept this edit.",
         detail: failure.message,
         locked: false,
         retry: false,
       }
     case "forbidden":
       return {
-        message: "You cannot edit this request.",
+        message: "You can’t edit this one.",
         locked: true,
         retry: false,
       }
     case "network":
       return {
-        message: "The gate is not reachable. Your changes are kept.",
+        message: "No connection to your Mac. Your edit is kept.",
         locked: false,
         retry: true,
       }

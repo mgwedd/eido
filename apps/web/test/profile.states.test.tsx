@@ -43,7 +43,7 @@ describeStates("Profile", [
     state: "gate unreachable (data store down)",
     render: body({ status: "unreachable" }),
     role: "alert",
-    message: "Could not reach the data store.",
+    message: "Couldn't load your profile.",
   },
   {
     state: "no entities",
@@ -114,6 +114,6 @@ describeStates("Profile", [
     interact: chooseRental,
     role: "alert",
     selector: '[data-slot="default-entity-error"]',
-    message: "Not saved. Retry.",
+    message: "Not saved. Try again.",
   },
 ])

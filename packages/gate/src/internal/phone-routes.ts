@@ -1,10 +1,12 @@
 import {
   closeAccessRoute,
+  closeDropsRoute,
   completeAccessRoute,
   declineSuggestionRoute,
   getAccess,
   narrowRoute,
   prepareAccessRoute,
+  switchedOnRoute,
 } from "./access/routes"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
@@ -41,7 +43,10 @@ import {
   getMessagesConversations,
   prepareMessagesConversationsRoute,
 } from "./messages/routes"
-import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
+import {
+  listPushSubscriptions,
+  removePushSubscription,
+} from "./push-subscriptions"
 import {
   completeSettingsToolsRoute,
   getSettingsTools,
@@ -92,13 +97,9 @@ import {
 import { notRunList } from "./phone/not-run"
 import { batchDecision, tapMany } from "./phone/batch"
 import { undo, undoRun } from "./phone/undo"
-import {
-  backupStatusRoute,
-  auditPage,
-  permissionList,
-  passkeyList,
-} from "./phone/pages"
+import { backupStatusRoute, auditPage, passkeyList } from "./phone/pages"
 import { namedPendingIntents } from "./phone/pending"
+import { pendingCount } from "./intents"
 import {
   repinPrepare,
   repinDecision,
@@ -214,7 +215,6 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/passkeys", tier: "session" },
   { method: "POST", path: "/passkeys/revoke/prepare", tier: "session" },
   { method: "POST", path: "/passkeys/revoke", tier: "signed" },
-  { method: "GET", path: "/permissions", tier: "session" },
   { method: "GET", path: "/approvals/:id/history", tier: "session" },
   { method: "POST", path: "/approvals/:id/nonce", tier: "session" },
   // Before "/approvals/:id/decision", which would otherwise read "batch" as an intent id.
@@ -264,8 +264,10 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
   { method: "GET", path: "/access", tier: "session" },
   { method: "POST", path: "/access/prepare", tier: "session" },
+  { method: "POST", path: "/access/prepare/tools", tier: "session" },
   { method: "POST", path: "/access/complete", tier: "signed" },
   { method: "POST", path: "/access/close", tier: "session" },
+  { method: "POST", path: "/access/close/drops", tier: "session" },
   { method: "POST", path: "/access/suggestions/decline", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
@@ -403,6 +405,7 @@ function route(
     case "/approvals": {
       const list: GatePendingIntentList = {
         intents: namedPendingIntents(state.db),
+        total: pendingCount(state.db),
       }
       return { status: 200, body: list }
     }
@@ -426,8 +429,6 @@ function route(
       return passkeyRevokePrepareRoute(state, request)
     case "/passkeys/revoke":
       return passkeyRevokeRoute(state, request, elevations, now)
-    case "/permissions":
-      return permissionList(state)
     case "/approvals/:id/history":
       return history(state, matched.id)
     case "/approvals/:id/nonce":
@@ -470,11 +471,7 @@ function route(
       return request.method === "GET"
         ? {
             status: 200,
-            body: {
-              subscriptions: pushSubscriptions(state.db).map(({ id }) => ({
-                id,
-              })),
-            },
+            body: { subscriptions: listPushSubscriptions(state.db) },
           }
         : registerPush(state, request)
     case "/push/prepare":
@@ -557,10 +554,14 @@ function route(
       return getAccess(state, now)
     case "/access/prepare":
       return prepareAccessRoute(request, state)
+    case "/access/prepare/tools":
+      return switchedOnRoute(request, state)
     case "/access/complete":
       return completeAccessRoute(request, state, now)
     case "/access/close":
       return closeAccessRoute(request, state, now)
+    case "/access/close/drops":
+      return closeDropsRoute(request, state)
     case "/access/suggestions/decline":
       return declineSuggestionRoute(request, state, now)
     case "/control/narrow":

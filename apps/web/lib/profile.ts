@@ -1,3 +1,8 @@
+import {
+  loadConnectors,
+  sendingAccounts,
+  type SendingAccount,
+} from "@/lib/connectors"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiAccountList,
@@ -8,7 +13,6 @@ import {
   validateCoreApiError,
   validateCoreApiProfile,
   validateCoreApiProfileResponse,
-  validateCoreApiSendFrom,
   validateProfileAccountAssignment,
   type CoreApiAccountList,
   type CoreApiEntity,
@@ -55,8 +59,8 @@ export type ProfilePageData = {
   accounts: Account[] | null
   /** The entity accounts fall back to; null when none is set, undefined when unreadable. */
   defaultEntityId: string | null | undefined
-  /** The assistant address; null when Proton is not configured, undefined when unreadable. */
-  sendFrom: string | null | undefined
+  /** What eido can send email from; null when the gate could not be asked. */
+  sendsFrom: SendingAccount[] | null
 }
 
 export type ProfileLoad =
@@ -106,18 +110,18 @@ async function call(
   }
 }
 
-/** Reads the profile, entities, assignments, default entity, accounts and send-from address in parallel. */
+/** Reads the profile, entities, assignments, default entity, accounts and what sends email in parallel. */
 export async function loadProfilePage(
   signal: AbortSignal
 ): Promise<ProfileLoad> {
-  const [profile, entities, assignments, defaultEntity, accounts, sendFrom] =
+  const [profile, entities, assignments, defaultEntity, accounts, connectors] =
     await Promise.all([
       call("/profile", { signal }),
       call("/entities", { signal }),
       call("/entity-assignments", { signal }),
       call("/default-entity", { signal }),
       call("/connectors/accounts", { signal }),
-      call("/connectors/send-from", { signal }),
+      loadConnectors(signal),
     ])
   if (!profile.ok || !entities.ok || !assignments.ok)
     return { status: "unreachable" }
@@ -132,9 +136,6 @@ export async function loadProfilePage(
   const accountBody = accounts.ok
     ? validateCoreApiAccountList(accounts.body)
     : null
-  const sendFromBody = sendFrom.ok
-    ? validateCoreApiSendFrom(sendFrom.body)
-    : null
   return {
     status: "ready",
     data: {
@@ -145,7 +146,8 @@ export async function loadProfilePage(
         ? defaultEntityBody.value.entityId
         : undefined,
       accounts: accountBody?.ok ? accountBody.value.accounts : null,
-      sendFrom: sendFromBody?.ok ? sendFromBody.value.address : undefined,
+      sendsFrom:
+        connectors.status === "ready" ? sendingAccounts(connectors) : null,
     },
   }
 }
@@ -186,7 +188,7 @@ export const FIELD_MESSAGES = {
   tag: `Use 1 to ${MAX_TAG_LENGTH} characters, no brackets.`,
   tagDuplicate: "Another business uses this tag.",
   signature: "Keep the sign-off under 2000 characters.",
-  generic: "Not saved. Retry.",
+  generic: "Not saved. Try again.",
 } as const
 
 const EMAIL =
@@ -391,7 +393,7 @@ const REFERENCE_LABELS: Readonly<Record<string, string>> = {
   documents: "documents",
   entity_assignments: "assigned accounts",
   default_entity: "the default business",
-  obligations: "ledger obligations",
+  obligations: "bills",
 }
 
 function referenceLabel(table: string): string {

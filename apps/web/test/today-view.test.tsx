@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { accessRules, accessView } from "./fixtures/access"
 import { TodayView } from "../components/needs-you"
 import {
   OpenThingProvider,
@@ -82,6 +83,45 @@ test("lists pending intents from the gate, oldest first, and counts them", async
   expect(needsYou()?.textContent).toContain("2 items need you")
 })
 
+test("counts what waits beyond the gate's list, and says once that new defaults wait", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) => {
+      const path = toUrlString(url)
+      if (path === "/api/gate/access")
+        return Promise.resolve(
+          Response.json(
+            accessView({
+              rules: accessRules({ dial: 0, groups: [], lines: [] }),
+              chosen: false,
+              review: true,
+              stopped: ["replies"],
+            })
+          )
+        )
+      return Promise.resolve(
+        path.includes("/api/gate/approvals")
+          ? Response.json({ intents: pendingIntents.slice(0, 1), total: 640 })
+          : new Response(null, { status: 404 })
+      )
+    })
+  )
+  await render()
+  expect(needsYou()?.textContent).toContain("640 items need you")
+  expect(needsYou()?.textContent).toContain("639 more")
+  const stopped = "Claude can’t see who is owed a reply until you let it."
+  expect(container.textContent).toContain(stopped)
+  // The card says both on its own lines.
+  act(() => root.unmount())
+  root = createRoot(container)
+  await render("card")
+  expect(linksOf(container)).toEqual([
+    ["Choose", "/?open=access&review=1"],
+    ["640 waiting for you", "/?open=waiting"],
+  ])
+  expect(container.textContent).toContain(stopped)
+})
+
 test("says how many more wait when the card does not show them all", async () => {
   const many = (count: number) =>
     Array.from({ length: count }, (_, i) => ({
@@ -114,8 +154,22 @@ test("says how many more wait when the card does not show them all", async () =>
 test("changes that did not go through are one row to what eido did, counted once", async () => {
   const at = new Date(Date.now() - 60_000).toISOString()
   const items = [
-    { id: "w-1", kind: "things.add_todo", outcome: "failed", code: "x", at },
-    { id: "w-2", kind: "email.send", outcome: "refused", code: "x", at },
+    {
+      id: "w-1",
+      kind: "things.add_todo",
+      party: "claude",
+      outcome: "failed",
+      code: "x",
+      at,
+    },
+    {
+      id: "w-2",
+      kind: "email.send",
+      party: "eido",
+      outcome: "refused",
+      code: "x",
+      at,
+    },
   ]
   vi.stubGlobal(
     "fetch",

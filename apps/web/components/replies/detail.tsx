@@ -17,9 +17,16 @@ import {
   type Read,
 } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import type { ObligationItem } from "@/lib/ledger"
 import { oneLine } from "@/lib/replies/plain"
-import { answerBy, count, partyName, type Waiter } from "@/lib/replies/waiter"
+import {
+  answerBy,
+  count,
+  partyName,
+  sendsFrom,
+  type Waiter,
+} from "@/lib/replies/waiter"
 
 /** Everything the list can open, by the group it is in. */
 export type Item =
@@ -139,9 +146,11 @@ export function Detail({
   signing,
   full,
   now,
+  cameUp,
   saving,
   onDone,
   onRead,
+  onChanged,
   onSaid,
 }: {
   item: Item
@@ -152,12 +161,16 @@ export function Detail({
   signing: Signing
   full: boolean
   now: Date
+  /** It opened by itself, as the next one does once one is done. */
+  cameUp: boolean
   /** Done is on its way to core. */
   saving: boolean
   /** Takes it off the owner's hands; absent for what is nobody's to do, or already done. */
   onDone?: (() => void) | undefined
   /** The messages an address led to, so the row they belong to can open. */
   onRead?: ((documentIds: readonly string[]) => void) | undefined
+  /** What the gate holds may have changed. */
+  onChanged: () => void
   onSaid: (said: Said) => void
 }) {
   const [read, retry] = useConversation(docOf(item))
@@ -168,6 +181,7 @@ export function Detail({
     if (read.status === "ready") tell(read.value)
   }, [read])
 
+  const pressable = useSecondPressOver(cameUp ? "shown" : null)
   const sender = senderOf(item)
   const conversation = (
     <Conversation read={read} onRetry={retry} now={now} whole={full} />
@@ -177,7 +191,7 @@ export function Detail({
       <Button
         variant="ghost"
         className="min-h-11 px-4"
-        disabled={signing.offline || saving}
+        disabled={signing.offline || saving || !pressable}
         aria-busy={saving}
         title={signing.offline ? "Unavailable offline" : undefined}
         onClick={onDone}
@@ -197,6 +211,8 @@ export function Detail({
           signing={signing}
           full={full}
           now={now}
+          from={sendsFrom(item.waiter, list.accounts)}
+          namesFrom={list.accounts.length > 1}
           done={done}
         >
           {conversation}
@@ -219,6 +235,7 @@ export function Detail({
             owed.some(({ party }) => sameAddress(sender.address, party))
           }
           signing={signing}
+          onChanged={onChanged}
           onSaid={onSaid}
         />
       ) : null}

@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { performSignOut } from "@/lib/auth/sign-out"
+import { followSignOut, performSignOut } from "@/lib/auth/sign-out"
+import { clearUserCaches } from "@/lib/clear-user-caches"
+import { saveTextDraft } from "@/lib/text-draft"
 import { TRANSACTIONS_CACHE_KEY } from "@/lib/transactions"
 
 describe("performSignOut", () => {
@@ -76,5 +78,63 @@ describe("performSignOut", () => {
     await performSignOut()
 
     expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
+  })
+})
+
+describe("signing out in another tab", () => {
+  const TYPED = "eido.ask.draft"
+  const { pathname } = window.location
+  let stop: () => void
+  let location: { href: string; pathname: string }
+  const at = (path: string) => {
+    location = { href: "", pathname: path }
+    vi.stubGlobal("location", location)
+  }
+  /** What the browser tells the other tabs of a change to localStorage. */
+  const elsewhere = (key: string, newValue: string | null) =>
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue }))
+  beforeEach(() => {
+    saveTextDraft("ask", "half a question")
+    stop = followSignOut()
+  })
+  afterEach(() => {
+    stop()
+    clearUserCaches()
+    vi.unstubAllGlobals()
+    expect(window.location.pathname).toBe(pathname)
+  })
+
+  /** The key one tab writes, as the others are told of it. */
+  const written = async (): Promise<[string, string | null]> => {
+    window.localStorage.clear()
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")))
+    await performSignOut()
+    const key = Object.keys(window.localStorage)[0]
+    if (key === undefined) throw new Error("The other tabs are not told")
+    saveTextDraft("ask", "half a question")
+    location.href = ""
+    return [key, window.localStorage.getItem(key)]
+  }
+
+  it("leaves the chat with nothing typed kept", async () => {
+    at("/")
+    elsewhere(...(await written()))
+    expect(window.sessionStorage.getItem(TYPED)).toBeNull()
+    expect(location.href).toBe("/unlock")
+  })
+
+  it("forgets what waited at the unlock page, and leaves a page beside the chat open", async () => {
+    at("/recover")
+    elsewhere(...(await written()))
+    expect(window.sessionStorage.getItem(TYPED)).toBeNull()
+    expect(location.href).toBe("")
+  })
+
+  it("is not taken from any other change", () => {
+    at("/")
+    elsewhere("eido-not-paid", "[]")
+    elsewhere("eido-signed-out", null)
+    expect(window.sessionStorage.getItem(TYPED)).toBe("half a question")
+    expect(location.href).toBe("")
   })
 })

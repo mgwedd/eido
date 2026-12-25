@@ -44,7 +44,12 @@ const credential = (recovery?: unknown) => () =>
 const alertsTo =
   (...ids: string[]) =>
   () =>
-    Response.json({ subscriptions: ids.map((id) => ({ id })) })
+    Response.json({
+      subscriptions: ids.map((id, index) => ({
+        id,
+        addedAt: `2026-10-0${String(index + 1)}T12:00:00.000Z`,
+      })),
+    })
 const keys =
   (...passkeys: (typeof activePasskey)[]) =>
   () =>
@@ -182,14 +187,26 @@ test("alerts on another device can be stopped, and the list is read again", asyn
   }
   await render("full", true)
   expect(rows("Browsers that get alerts")).toEqual([
-    "This devicehere-000Stop",
-    "Another devicegone-000Stop",
+    "This deviceAdded Oct 2, 2026Stop",
+    "Another iPhone, iPad or MacAdded Oct 1, 2026Stop",
   ])
-  await press("Stop alerts on gone-000")
+  await press("Stop alerts on another device, added Oct 1, 2026")
   expect(calls).toContain("POST /push/gone-0002-long/remove")
-  expect(rows("Browsers that get alerts")).toEqual(["This devicehere-000Stop"])
+  expect(rows("Browsers that get alerts")).toEqual([
+    "This deviceAdded Oct 1, 2026Stop",
+  ])
   // This device's own registration is untouched.
   expect(localStorage.getItem("eido.push.registration")).toContain("here-0001")
+})
+
+test("a gate that does not say when leaves the date out, and shows no id", async () => {
+  answers[ALERTS] = () =>
+    Response.json({ subscriptions: [{ id: "gone-0002" }] })
+  await render("full")
+  expect(rows("Browsers that get alerts")).toEqual([
+    "Another iPhone, iPad or MacStop",
+  ])
+  expect(button("Stop alerts on another device")).toBeDefined()
 })
 
 test("stopping alerts here also forgets this device's registration", async () => {
@@ -205,11 +222,11 @@ test("stopping alerts here also forgets this device's registration", async () =>
 test("alerts that could not be stopped say why, and an ended session signs in again", async () => {
   answers[ALERTS] = alertsTo("gone-0002")
   await render("full")
-  await press("Stop alerts on gone-000")
-  expect(alert()).toBe("The gate could not be reached.")
+  await press("Stop alerts on another device, added Oct 1, 2026")
+  expect(alert()).toBe("No answer from your Mac.")
   answers["POST /push/gone-0002/remove"] = () =>
     new Response("{}", { status: 401 })
-  await press("Stop alerts on gone-000")
+  await press("Stop alerts on another device, added Oct 1, 2026")
   expect(admin.sessionEnded).toHaveBeenCalledTimes(1)
 })
 
@@ -225,13 +242,15 @@ test("no alerts and an unreadable list each say so", async () => {
   root = createRoot(container)
   delete answers[ALERTS]
   await render("full")
-  expect(alert()).toBe("Can't reach the gate on the host.")
+  expect(alert()).toBe(
+    "No answer from your Mac. Check that Tailscale is connected."
+  )
 })
 
 test("passkeys that cannot be read say so, and Retry reads them", async () => {
   answers[PASSKEYS] = () => new Response("{}", { status: 500 })
   await render("card")
-  expect(alert()).toBe("Could not read your passkeys from the gate.")
+  expect(alert()).toBe("Your passkeys could not be read.")
   answers[PASSKEYS] = keys(currentPasskey)
   await press("Retry")
   expect(rows("Passkeys")).toHaveLength(1)

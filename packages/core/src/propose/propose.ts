@@ -10,6 +10,7 @@ import {
 } from "../connectors/apple-calendar/sync"
 import { loadAppleTargets } from "../connectors/apple/targets"
 import type {
+  AppleApp,
   AppleTargets,
   AppleTargetsRequest,
 } from "../connectors/apple/targets"
@@ -161,6 +162,8 @@ export interface ProposeDeps {
    * Inbox, and any project or area the reply named is dropped.
    */
   things?: ThingsListReader
+  /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
+  onProposed?: (intent: ProposedIntent) => void
   now?: () => Date
 }
 
@@ -203,6 +206,10 @@ export interface ProposalResult {
 function intentTitle(intent: Intent): string | undefined {
   return "title" in intent.args ? intent.args.title || undefined : undefined
 }
+
+/** The reason of a request that came to nothing while an app it needed could not be read. */
+const unreadReason = (apps: ReadonlySet<AppleApp>): string =>
+  `${[...apps].sort().join("_and_")}_unread`
 
 /** Every intent kind as a write verb, so `selectTools` picks the kinds a request may propose. */
 const INTENT_TOOLS: ToolDef[] = INTENT_KINDS.map((name) => ({
@@ -497,7 +504,7 @@ export async function proposeIntents(
           text: request.text,
           now: deps.now?.() ?? new Date(),
         })
-      : { reminders: [], matched: 0, ambiguous: false }
+      : { reminders: [], matched: 0, ambiguous: false, unread: false }
   const reminders = listedReminders.ambiguous
     ? { reminders: [], matched: 0 }
     : listedReminders
@@ -518,11 +525,15 @@ export async function proposeIntents(
     )
   const appleTargets =
     deps.apple === undefined || !(wantsEvent || wantsList)
-      ? { calendars: [], reminderLists: [] }
+      ? { calendars: [], reminderLists: [], unread: [] }
       : await loadAppleTargets({
           ...deps.apple,
           want: { calendars: wantsEvent, reminderLists: wantsList },
         })
+  const unread = new Set<AppleApp>([
+    ...appleTargets.unread,
+    ...(listedReminders.unread ? (["reminders"] as const) : []),
+  ])
   const kinds = picked.filter(
     (k) =>
       !(todos.todos.length === 0 && ID_DEPENDENT_THINGS_KINDS.has(k)) &&
@@ -707,7 +718,7 @@ export async function proposeIntents(
             ...injection,
           })
           const title = intentTitle(intent)
-          stored.set(key, {
+          const held: ProposedIntent = {
             intentId: proposed.id,
             kind: intent.kind,
             ...(title === undefined ? {} : { title }),
@@ -716,7 +727,9 @@ export async function proposeIntents(
             ...(proposed.reason === undefined
               ? {}
               : { reason: proposed.reason }),
-          })
+          }
+          stored.set(key, held)
+          deps.onProposed?.(held)
         } catch (error) {
           if (!(error instanceof GateRequestError)) throw error
           failures.push(...gateFailures(error, index))
@@ -724,6 +737,13 @@ export async function proposeIntents(
       }
       if (failures.length === 0) {
         const intents = [...stored.values()]
+        if (intents.length === 0 && unread.size > 0)
+          return {
+            ...base,
+            retried,
+            status: "refused",
+            reason: unreadReason(unread),
+          }
         return {
           intents,
           retried,
@@ -742,6 +762,13 @@ export async function proposeIntents(
     contextPackId: pack.id,
     failureCodes: [...codes],
   })
+  if (stored.size === 0 && unread.size > 0)
+    return {
+      ...base,
+      retried: true,
+      status: "refused",
+      reason: unreadReason(unread),
+    }
   return {
     intents: [...stored.values()],
     retried: true,

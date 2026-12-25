@@ -9,7 +9,6 @@ import { onConnectionsChanged } from "@/lib/connections"
 import { requestFromSigned, type FileRootsDevice } from "@/lib/file-roots"
 import { clearDraft, readDraft, saveDraft } from "@/lib/file-roots-draft"
 import {
-  challengeHex,
   firstFolderIdentified,
   firstFolderRequest,
   identifiedRoots,
@@ -97,7 +96,7 @@ afterEach(() => {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-const PREPARING = "Asking the host to identify each folder…"
+const PREPARING = "Checking the folders on the Mac…"
 
 /** WebCrypto hashing resolves over many ticks: let the page work until it leaves preparing. */
 async function render(device?: FileRootsDevice, untilPrepared = true) {
@@ -157,23 +156,15 @@ describe("reviewing", () => {
     await render()
     const rows = [...container.querySelectorAll("tbody tr")]
     expect(
-      rows.map((row) => row.textContent?.includes("Resolved through a link"))
+      rows.map((row) => row.textContent?.includes("Through a link"))
     ).toEqual([false, true])
-  })
-
-  test("shows the challenge beside Sign", async () => {
-    gate(reviewable)
-    await render()
-    expect(
-      button(/Sign with/).parentElement?.parentElement?.textContent
-    ).toContain(challengeHex(preparedFor(identifiedRoots).challenge))
   })
 
   test("no signed folders asks the host for nothing", async () => {
     const urls = gate({ [LIST]: json({ roots: [] }) })
     await render()
     expect(urls).toEqual([LIST])
-    expect(status()).toBe("No allowed folders are signed.")
+    expect(status()).toBe("No folders are allowed yet.")
   })
 
   test("a list the host cannot identify says so", async () => {
@@ -183,16 +174,14 @@ describe("reviewing", () => {
     })
     await render()
     expect(alertText()).toBe(
-      "The host couldn't identify every folder. Nothing was changed."
+      "The Mac couldn't find every folder. Nothing changed."
     )
   })
 
   test("a list that cannot be read says so", async () => {
     gate({ [LIST]: () => new Response("{}", { status: 500 }) })
     await render()
-    expect(alertText()).toBe(
-      "Could not read the allowed folders from the gate."
-    )
+    expect(alertText()).toBe("The allowed folders could not be read.")
   })
 
   test("an expired session sends the owner to unlock", async () => {
@@ -217,7 +206,7 @@ describe("signing", () => {
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
-    expect(status()).toBe("Waiting for your passkey…")
+    expect(status()).toContain("Waiting for your passkey…")
     expect(button(/Waiting for/).disabled).toBe(true)
     await act(async () => {
       approve()
@@ -225,13 +214,13 @@ describe("signing", () => {
     })
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Allowed folders updated.")
+      expect(open.mock.calls).toEqual([
+        ["connections", { connector: "files", saved: "folders" }],
+      ])
     })
     expect(urls).toEqual([LIST, PREPARE, COMPLETE])
     expect(changed).toHaveBeenCalledOnce()
     stop()
-    await click(button(/^Done$/))
-    expect(open).toHaveBeenCalledWith("connections", { connector: "files" })
   })
 
   test("a refused signature says the folders are unchanged", async () => {
@@ -249,7 +238,7 @@ describe("signing", () => {
     await vi.waitFor(async () => {
       await act(settle)
       expect(alertText()).toBe(
-        "The gate refused the signature. The allowed folders are unchanged."
+        "eido did not take the signature. Nothing changed."
       )
     })
   })
@@ -272,7 +261,7 @@ describe("signing", () => {
     await vi.waitFor(async () => {
       await act(settle)
       expect(alertText()).toBe(
-        "A folder changed on the host since you reviewed it. Review again."
+        "A folder changed on the Mac since you reviewed it. Review again."
       )
     })
     expect(urls).toEqual([LIST, PREPARE, COMPLETE])
@@ -323,7 +312,9 @@ describe("a list that only got shorter", () => {
     const { urls, getCredential } = await openShorter({ [NARROW]: json({}) })
     expect(container.textContent).not.toContain("Challenge")
     await click(button(/^Save$/))
-    expect(status()).toBe("Allowed folders updated.")
+    expect(open.mock.calls).toEqual([
+      ["connections", { connector: "files", saved: "folders" }],
+    ])
     expect(urls).toEqual([LIST, PREPARE, NARROW])
     const sent = vi.mocked(fetch).mock.calls[2]?.[1]?.body
     expect(JSON.parse(typeof sent === "string" ? sent : "")).toEqual({
@@ -344,7 +335,7 @@ describe("a list that only got shorter", () => {
   test("says so when the gate cannot be reached, and that nothing changed", async () => {
     await openShorter({})
     await click(button(/^Save$/))
-    expect(alertText()).toBe("The gate did not answer. Nothing changed.")
+    expect(alertText()).toBe("No answer from your Mac. Nothing changed.")
   })
 })
 
@@ -353,7 +344,7 @@ describe("cancelling", () => {
     const urls = gate(reviewable)
     await render(prompt().device)
     await click(button(/^Cancel$/))
-    expect(status()).toBe("Not signed. The allowed folders are unchanged.")
+    expect(status()).toBe("Not signed. Nothing changed.")
     expect(container.querySelector("table")).toBeNull()
     expect(urls).toEqual([LIST, PREPARE])
   })
@@ -363,7 +354,7 @@ describe("cancelling", () => {
     await render(prompt().device)
     await click(button(/Sign with/))
     await click(button(/^Cancel$/))
-    expect(status()).toBe("Not signed. The allowed folders are unchanged.")
+    expect(status()).toBe("Not signed. Nothing changed.")
     expect(urls).toEqual([LIST, PREPARE])
   })
 })
@@ -386,9 +377,7 @@ describe("an edited list", () => {
     expect(typeof sent === "string" ? JSON.parse(sent) : sent).toEqual(
       firstFolderRequest
     )
-    expect(status()).toBe(
-      "1 folder · check each one as the host sees it, then sign."
-    )
+    expect(status()).toBe("1 folder will be allowed, and no others.")
     await click(button(/Sign with/))
     await act(async () => {
       approve()
@@ -396,7 +385,10 @@ describe("an edited list", () => {
     })
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Allowed folders updated.")
+      expect(open).toHaveBeenCalledWith("connections", {
+        connector: "files",
+        saved: "folders",
+      })
     })
     expect(urls).toEqual([LIST, PREPARE, COMPLETE])
     expect(readDraft()).toBeUndefined()
@@ -416,7 +408,7 @@ describe("an edited list", () => {
     gate({ [PREPARE]: json(preparedFor(firstFolderIdentified)) })
     await render(prompt().device)
     await click(button(/^Cancel$/))
-    expect(status()).toBe("Not signed. The allowed folders are unchanged.")
+    expect(status()).toBe("Not signed. Nothing changed.")
     expect(readDraft()).toBeUndefined()
   })
 })

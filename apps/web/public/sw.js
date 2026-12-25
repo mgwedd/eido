@@ -1,5 +1,5 @@
 /* global RECEIPTS_URL, TRACE_HEADER, alertTarget, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, pageCacheKey, recordProbeReceipt, uploadProbeReceipts */
-/* Eido service worker. Routing and push rules live in sw-routing.js. */
+/* eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
 // v2: the pages before the chat are dropped with the old cache.
@@ -217,8 +217,7 @@ var REFRESH_MESSAGE = "eido:refresh"
 self.addEventListener("notificationclick", function (event) {
   event.notification.close()
   var data = event.notification.data
-  var alert = alertTarget(data && data.url)
-  var target = new URL(alert.path, self.location.origin)
+  var target = new URL(alertTarget(data && data.url), self.location.origin)
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
@@ -230,8 +229,9 @@ self.addEventListener("notificationclick", function (event) {
             url.origin === target.origin &&
             url.pathname === target.pathname
           ) {
-            if (alert.kind !== null)
-              client.postMessage({ type: "eido:open", kind: alert.kind })
+            // The chat opens what the address names, and reads it again if it is open already.
+            if (target.pathname === "/")
+              client.postMessage({ type: "eido:open", search: target.search })
             client.postMessage(REFRESH_MESSAGE)
             return client.focus()
           }

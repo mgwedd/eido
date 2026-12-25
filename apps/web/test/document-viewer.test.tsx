@@ -2,10 +2,7 @@
 import { act } from "react"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import type { CoreApiDocumentView } from "@eido/schemas"
-import {
-  DocumentViewer,
-  validateFromParam,
-} from "../components/document-viewer"
+import { DocumentViewer } from "../components/document-viewer"
 import DocumentThing from "../components/things/document"
 import {
   createdCollection,
@@ -154,27 +151,6 @@ const facts = () => {
 const marks = () =>
   [...page.el().querySelectorAll("mark")].map((el) => el.textContent)
 
-describe("validateFromParam", () => {
-  test("nothing to go back to when absent", () => {
-    expect(validateFromParam(undefined)).toBeNull()
-    expect(validateFromParam("")).toBeNull()
-  })
-
-  test.each([
-    "//evil.com",
-    "http://evil.com",
-    "javascript:alert(1)",
-    "/\\evil.com",
-    "/foo:bar",
-  ])("refuses %s, which leaves the app", (from) => {
-    expect(validateFromParam(from)).toBeNull()
-  })
-
-  test("keeps a path of the app with its query", () => {
-    expect(validateFromParam("/?open=bills&at=a:b")).toBe("/?open=bills&at=a:b")
-  })
-})
-
 describe("the document card", () => {
   test("the title is its name, the facts come first, and the text is full size", async () => {
     core()
@@ -260,10 +236,10 @@ describe("the document card", () => {
   test("nothing read in it: whose it is and where it came from instead", async () => {
     core(viewWith({ name: null }, { extractions: [] }))
     await page.show(<DocumentViewer sha256={SHA256} size="card" />)
-    expect(page.title()).toBe("drive (aaaaaaaa)")
+    expect(page.title()).toBe("Google Drive (aaaaaaaa)")
     expect(facts()).toEqual([
       "Business: Acme Corp",
-      "From: Drive",
+      "From: Google Drive",
       "Added: Mar 1, 2026",
     ])
   })
@@ -300,10 +276,10 @@ describe("a document, full size", () => {
     expect(scrolled).toHaveBeenCalledTimes(1)
     expect(page.text()).toContain("Thank you for your business")
     expect(facts()).toEqual([
-      "Vendor: Example Roofing Co. · line 1 · verified",
-      "Total: $3,250.00 · line 9 · verified",
+      "Vendor: Example Roofing Co. · line 1",
+      "Total: $3,250.00 · line 9",
       "Business: Acme Corp",
-      "From: Drive",
+      "From: Google Drive",
       "Added: Mar 1, 2026",
     ])
     expect(page.href("Pay invoice")).toBe("/?open=bills&obligation=10")
@@ -341,12 +317,18 @@ describe("a document, full size", () => {
     expect(page.text()).toContain("Page 2")
   })
 
-  test("Back is there only for a document opened from somewhere in the app", async () => {
-    core()
-    await page.show(<DocumentViewer sha256={SHA256} from="/?open=bills" />)
-    expect(page.href("Back")).toBe("/?open=bills")
-    await page.show(<DocumentViewer sha256={SHA256} from="//evil.com" />)
-    expect(page.find("Back")).toHaveLength(0)
+  test.each([
+    "../../../auth/logout?x=",
+    "..",
+    `${SHA256}/../../connectors`,
+    `${SHA256}?x=1`,
+    "A".repeat(64),
+    "",
+  ])("%j is no document, and nothing is asked for it", async (id) => {
+    const asked = core()
+    await page.show(<DocumentThing params={{ id }} size="card" />)
+    expect(page.text()).toBe("This document is not here.")
+    expect(asked).toEqual([])
   })
 
   test("a place outside the text still opens the document, and says so", async () => {
@@ -356,7 +338,7 @@ describe("a document, full size", () => {
     await page.show(<DocumentViewer sha256={SHA256} start={900} end={901} />)
     expect(asked.map(({ query }) => query)[1]).toEqual({})
     expect(page.text()).toContain(
-      "The place this was opened for is not in the text."
+      "The passage this points to is not in the text."
     )
     expect(page.text()).toContain("Invoice #1042")
   })
@@ -364,7 +346,7 @@ describe("a document, full size", () => {
   test("a file with no text, no party and nothing linked", async () => {
     core(viewWith({}, { lines: [], highlight: null, linked: undefined }))
     await page.show(<DocumentViewer sha256={SHA256} />)
-    expect(page.text()).toContain("There is no text to show for this file.")
+    expect(page.text()).toContain("No text in this file.")
     expect(page.text()).not.toContain("Goes with")
   })
 
@@ -394,7 +376,7 @@ describe("a document, full size", () => {
   })
 })
 
-describe("Move to Eido Trash", () => {
+describe("Move to eido trash", () => {
   test("asks for the move, which then waits for the owner", async () => {
     const asked = core(viewWith(LOCAL), ({ path }) =>
       path === "/api/core/intents"
@@ -402,7 +384,7 @@ describe("Move to Eido Trash", () => {
         : undefined
     )
     await page.show(<DocumentViewer sha256={SHA256} size="card" />)
-    await page.press("Move to Eido Trash")
+    await page.press("Move to eido trash")
     expect(asked.at(-1)?.body).toEqual({
       intent: {
         kind: "file.delete",
@@ -410,10 +392,10 @@ describe("Move to Eido Trash", () => {
       },
       origin: "reactive",
     })
-    expect(page.href("Move to Eido Trash waits for you")).toBe(
+    expect(page.href("Move to eido trash waits for you")).toBe(
       "/?open=waiting&intent=trash-1"
     )
-    expect(page.find("Move to Eido Trash")).toHaveLength(0)
+    expect(page.find("Move to eido trash")).toHaveLength(0)
   })
 
   test("a move already asked for is not asked again; it may have been asked while the owner was away", async () => {
@@ -422,7 +404,7 @@ describe("Move to Eido Trash", () => {
       path === "/api/gate/approvals" ? { intents: queue } : undefined
     )
     await page.show(<DocumentViewer sha256={SHA256} />)
-    expect(page.find("Move to Eido Trash")).toHaveLength(1)
+    expect(page.find("Move to eido trash")).toHaveLength(1)
     queue = [
       {
         id: "trash-1",
@@ -431,12 +413,12 @@ describe("Move to Eido Trash", () => {
         state: "pending",
         origin: "reactive",
         createdAt: "2026-10-18T10:00:00Z",
-        title: "Move to Eido Trash: Invoice 1042.pdf",
+        title: "Move to eido trash: Invoice 1042.pdf",
         subtitle: "docs/Invoice 1042.pdf",
       },
     ]
     await page.comeBack()
-    expect(page.href("Move to Eido Trash waits for you")).toBe("/?open=waiting")
+    expect(page.href("Move to eido trash waits for you")).toBe("/?open=waiting")
   })
 
   test("a refusal says so and leaves the button", async () => {
@@ -446,15 +428,15 @@ describe("Move to Eido Trash", () => {
         : undefined
     )
     await page.show(<DocumentViewer sha256={SHA256} />)
-    await page.press("Move to Eido Trash")
-    expect(page.alert()).toBe("Couldn't ask to move it. Core answered HTTP 503")
-    expect(page.find("Move to Eido Trash")).toHaveLength(1)
+    await page.press("Move to eido trash")
+    expect(page.alert()).toBe("Couldn't ask to move it. Try again.")
+    expect(page.find("Move to eido trash")).toHaveLength(1)
   })
 
   test("only a file on the Mac has it", async () => {
     core()
     await page.show(<DocumentViewer sha256={SHA256} />)
-    expect(page.find("Move to Eido Trash")).toHaveLength(0)
+    expect(page.find("Move to eido trash")).toHaveLength(0)
   })
 })
 

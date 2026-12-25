@@ -6,14 +6,18 @@ import type { CoreApiDocumentType, CoreApiDocumentView } from "@eido/schemas"
 import { validateCoreApiDocumentView } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { AskAbout } from "@/components/ask-about"
-import { documentName, waitsForTrash } from "@/components/document-row"
+import { ReadProblem } from "@/components/day-section"
+import {
+  documentName,
+  TRASH_WAITS,
+  waitsForTrash,
+} from "@/components/document-row"
 import { DocumentTypeControl } from "@/components/document-type-control"
 import {
   CardFoot,
   Facts,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
   RowLink,
@@ -21,9 +25,11 @@ import {
 import { MailSignals } from "@/components/mail-signals"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { askAboutDocument } from "@/lib/ask-about"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   formatDocumentSource,
   formatIngestedDate,
@@ -36,13 +42,8 @@ import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import { documentParams } from "@/lib/viewer-url"
 
-/** The address to go back to, when the document was opened from one on this origin. */
-export function validateFromParam(from: string | undefined): string | null {
-  if (!from) return null
-  if (!from.startsWith("/") || from.startsWith("//") || from.includes("\\"))
-    return null
-  return (from.split("?")[0] ?? "").includes(":") ? null : from
-}
+/** What names a stored document. Nothing else goes into the path of a request. */
+const DOCUMENT_ID = /^[0-9a-f]{64}$/
 
 export interface DocumentViewerProps {
   sha256: string
@@ -50,7 +51,6 @@ export interface DocumentViewerProps {
   end?: number
   page?: number
   line?: number
-  from?: string
   size?: ThingSize
 }
 
@@ -73,6 +73,7 @@ async function loadDocument(
   span: { start: number; end: number } | null,
   signal: AbortSignal
 ): Promise<DocumentLoad> {
+  if (!DOCUMENT_ID.test(sha256)) return { status: "not_found" }
   const read = (query: string) =>
     tracedFetch(`/api/core/documents/${sha256}${query}`, {
       cache: "no-store",
@@ -224,7 +225,7 @@ function Lines({
   )
 }
 
-/** What was read in the document. Full size also says how sure eido is of each. */
+/** What was read in the document, and what of it was not found in its text. */
 function DocumentFacts({
   view,
   full,
@@ -241,14 +242,12 @@ function DocumentFacts({
           <dt>{formatFieldLabel(field.field)}</dt>
           <dd>
             <span className="font-medium">{formatExtractedValue(field)}</span>
-            {full ? (
-              <span className="text-muted-foreground">
-                {field.line === null ? null : ` · line ${String(field.line)}`}
-                {field.verified ? " · verified" : " · unverified"}
-              </span>
-            ) : field.verified ? null : (
-              <span className="text-muted-foreground"> · unverified</span>
-            )}
+            <span className="text-muted-foreground">
+              {full && field.line !== null
+                ? ` · line ${String(field.line)}`
+                : null}
+              {field.verified ? null : " · unverified"}
+            </span>
           </dd>
         </React.Fragment>
       ))}
@@ -257,7 +256,7 @@ function DocumentFacts({
           <dt>Business</dt>
           <dd>{doc.entity.name}</dd>
           <dt>From</dt>
-          <dd>{formatDocumentSource(doc.source, undefined, doc.mime)}</dd>
+          <dd>{formatDocumentSource(doc.source, doc.mime)}</dd>
           <dt>Added</dt>
           <dd>{formatIngestedDate(doc.ingestedAt)}</dd>
         </>
@@ -317,11 +316,11 @@ function Linked({ linked }: { linked: CoreApiDocumentView["linked"] }) {
   )
 }
 
-/** Move to Eido Trash: a proposal, which then waits for the owner. Only a file on the Mac has one. */
+/** Move to eido trash: a proposal, which then waits for the owner. Only a file on the Mac has one. */
 function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
   const [waits, setWaits] = React.useState<{ intent?: string } | null>(null)
   const [busy, setBusy] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
+  const [failed, setFailed] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
   const place = parseFileLocation(doc.source, doc.sourceRef)
 
@@ -335,15 +334,17 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
     return () => controller.abort()
   }, [doc, attempt])
   useRefreshOnReturn(() => setAttempt((n) => n + 1))
+  const changed = useWorkChanged()
 
   if (place === null) return null
   const move = async () => {
     setBusy(true)
-    setError(null)
+    setFailed(false)
     const result = await proposeMoveToTrash(place.root, place.path)
     setBusy(false)
-    if (result.ok) setWaits({ intent: result.intentId })
-    else setError(result.message)
+    if (!result.ok) return setFailed(true)
+    setWaits({ intent: result.intentId })
+    changed()
   }
   if (waits !== null)
     return (
@@ -358,7 +359,7 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
         })}
       >
         <Dot mark="waits" />
-        <span role="status">Move to Eido Trash waits for you</span>
+        <span role="status">{TRASH_WAITS}</span>
       </Link>
     )
   return (
@@ -370,13 +371,13 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
         aria-busy={busy}
         onClick={() => void move()}
       >
-        {busy ? "Asking…" : "Move to Eido Trash"}
+        {busy ? "Asking…" : "Move to eido trash"}
       </Button>
-      {error === null ? null : (
-        <p role="alert" className="basis-full text-sm text-destructive">
-          Couldn&apos;t ask to move it. {error}
-        </p>
-      )}
+      {failed ? (
+        <ProblemLine className="basis-full">
+          Couldn&apos;t ask to move it. Try again.
+        </ProblemLine>
+      ) : null}
     </>
   )
 }
@@ -388,7 +389,6 @@ export function DocumentViewer({
   end,
   page,
   line,
-  from,
   size = "full",
 }: DocumentViewerProps) {
   const full = size === "full"
@@ -404,9 +404,7 @@ export function DocumentViewer({
     ).then((next) => {
       if (controller.signal.aborted) return
       if (next.status === "unauthenticated") {
-        window.location.replace(
-          expiredUnlockUrl(window.location.pathname + window.location.search)
-        )
+        goToUnlock()
         return
       }
       setState(next)
@@ -454,8 +452,8 @@ export function DocumentViewer({
     return <ListNote>This document is not here.</ListNote>
   if (state.status === "error")
     return (
-      <LoadFailed
-        message="Couldn't load this document."
+      <ReadProblem
+        text="Couldn't load this document."
         onRetry={() => {
           setState({ status: "loading" })
           setAttempt((n) => n + 1)
@@ -466,27 +464,15 @@ export function DocumentViewer({
   const { view, spanNotFound } = state
   const { document: doc, lines } = view
   const passage = passageOf(view, line)
-  const backHref = validateFromParam(from)
   const place =
     page === undefined ? "Referenced passage" : `Page ${String(page)}`
   return (
     <div className="@container flex flex-col gap-4">
-      {full && backHref !== null ? (
-        <Link
-          href={backHref}
-          className={buttonVariants({
-            variant: "ghost",
-            className: "-ml-3 min-h-11 self-start",
-          })}
-        >
-          Back
-        </Link>
-      ) : null}
       {doc.mime === "message/rfc822" ? (
         <MailSignals sha256={doc.sha256} defaultExpanded={full} />
       ) : null}
       {spanNotFound ? (
-        <ListNote>The place this was opened for is not in the text.</ListNote>
+        <ListNote>The passage this points to is not in the text.</ListNote>
       ) : null}
       <div
         className={
@@ -552,7 +538,7 @@ export function DocumentViewer({
             ) : null}
             {lines.length === 0 ? (
               <p className="py-10 text-center text-sm text-muted-foreground">
-                There is no text to show for this file.
+                No text in this file.
               </p>
             ) : (
               <Lines lines={lines} passage={passage} markRef={marked} />

@@ -209,7 +209,7 @@ describe("messages", () => {
       "Something else is starting or stopping."
     )
     expect(jobRefusal("start", ["core"], "stack_not_running")).toBe(
-      "The Gate is not running."
+      "eido's gate is not running."
     )
     expect(jobRefusal("start", ["core"], "supervisor_unavailable")).toBe(
       "eido cannot start or stop its parts right now."
@@ -252,7 +252,6 @@ describe("the title", () => {
   })
 
   test("healthy needs every part on, no failed check, a fresh backup and a whole record", () => {
-    expect(healthTitle(status(), {})).toBe("eido is healthy")
     expect(healthTitle(status(), { backup: backupFresh, chain: chainOk })).toBe(
       "eido is healthy"
     )
@@ -271,10 +270,20 @@ describe("the title", () => {
     )
   })
 
-  test("a warning alone does not make it unwell", () => {
-    expect(healthTitle(status(running, [keychainLocked]), {})).toBe(
-      "eido is healthy"
+  test("something that waits is in the title, so it never stands beside healthy", () => {
+    const record = { backup: backupFresh, chain: chainOk }
+    expect(healthTitle(status(running, [keychainLocked]), record)).toBe(
+      "eido works, with 1 thing to look at"
     )
+    expect(
+      healthTitle(status(running, [keychainLocked, keychainLocked]), record)
+    ).toBe("eido works, with 2 things to look at")
+  })
+
+  test("nothing is called healthy before the backup and the record are read", () => {
+    expect(healthTitle(status(), {})).toBeNull()
+    expect(healthTitle(status(), { backup: backupFresh })).toBeNull()
+    expect(healthTitle(status(), { chain: chainOk })).toBeNull()
   })
 })
 

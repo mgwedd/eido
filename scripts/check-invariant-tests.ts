@@ -229,7 +229,7 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   ],
   [
     "packages/gate/src/internal/policy.test.ts",
-    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not",
+    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not, at $name",
   ],
   [
     "packages/gate/src/internal/decisions/places.test.ts",
@@ -308,6 +308,10 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: masking never leaves readable what it hid before",
   ],
   [
+    "packages/gate/src/internal/inference/masking-before.test.ts",
+    "invariant: nor what the masking of #1489 hid, asked to hide %j",
+  ],
+  [
     "packages/gate/src/internal/phone-routes.test.ts",
     "invariant: approves none where there is %s",
   ],
@@ -327,6 +331,91 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/altered-approval.test.ts",
     "invariant: a tap never approves what was altered and put up again, nor an edit of it",
+  ],
+  // What a closing ends, and what no search, window or order may tell.
+  [
+    "packages/gate/src/internal/access/carried-every.test.ts",
+    "invariant: ends what they let run once the owner closes anything about to-dos",
+  ],
+  [
+    "packages/gate/src/internal/access/migration.test.ts",
+    "invariant: %s stays off until the owner signs rules, and nothing but that brings it back",
+  ],
+  [
+    "packages/gate/src/internal/access/layers.test.ts",
+    "invariant: reads again what another process wrote, and what this one closed or rolled back",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: a closed newer item changes nothing in the answer, at any limit (%j)",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: checks what core found again, on what goes out",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: a word that is hidden from the reader finds nothing",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: whether an item is found never depends on what another item holds",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: cuts nothing hidden in two, in a long text, a title or a payment",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: a guess at what is hidden",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: leaves out by its date only what the party is given the date of",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: hides in one text what another of that day says is a password",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: what an event or a to-do is kept in",
+  ],
+  [
+    "packages/gate/src/internal/assistant/answers.test.ts",
+    "invariant: goes by what an item is kept in: %s",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: gives no password that only a text across midnight says is one",
+  ],
+  [
+    "packages/core/src/assistant/replies.test.ts",
+    "invariant: leaves no half of %s in a subject that is cut",
+  ],
+  [
+    "packages/core/src/access/summary.test.ts",
+    "invariant: keeps no sentence that repeats the item word for word",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: is found or not whatever any other mail holds",
+  ],
+  [
+    "packages/core/src/access/ahead.test.ts",
+    "invariant: a summary of one item that the rules give to nobody any more",
+  ],
+  [
+    "packages/gate/src/internal/assistant/tools.test.ts",
+    "invariant: tells the day of no to-do whose dates are hidden, by a list or a window",
+  ],
+  [
+    "packages/gate/src/internal/assistant/tools.test.ts",
+    "invariant: finds the day of nothing by a shorter window where %s",
+  ],
+  [
+    "packages/gate/src/internal/things/things-undo.test.ts",
+    "invariant: a change that would replace the owner's words is not made while they cannot be kept",
   ],
 ]
 

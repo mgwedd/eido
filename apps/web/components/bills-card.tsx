@@ -8,11 +8,11 @@ import {
   BillStatus,
 } from "@/components/bill-row"
 import { BillLine } from "@/components/bill-line"
+import { ReadProblem } from "@/components/day-section"
 import {
   CardFoot,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
   RowLink,
@@ -21,11 +21,12 @@ import { LooksPaid } from "@/components/looks-paid"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { useLooksPaid } from "@/hooks/use-looks-paid"
 import { usePages } from "@/hooks/use-pages"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { nextBills } from "@/lib/bill-line"
 import { loadBills, type ObligationItem } from "@/lib/ledger"
 import { thingHref } from "@/lib/things"
 
-const ROWS = 4
+const ROWS = 3
 
 /** The next dates on a line, and the few bills behind them. */
 export function BillsCard({
@@ -35,28 +36,28 @@ export function BillsCard({
   entity?: string
   now?: Date
 }) {
-  const { state, retry } = usePages<ObligationItem, readonly ObligationItem[]>(
-    entity ?? "all",
-    async (_offset, signal) => {
-      const result = await loadBills(signal, now, entity)
-      return result.status === "ok"
-        ? {
-            status: "ok",
-            page: {
-              rows: result.open,
-              nextOffset: null,
-              extra: result.paidAhead,
-            },
-          }
-        : result
-    }
-  )
-  const actions = useLooksPaid()
+  const { state, retry, reload } = usePages<
+    ObligationItem,
+    readonly ObligationItem[]
+  >(entity ?? "all", async (_offset, signal) => {
+    const result = await loadBills(signal, now, entity)
+    return result.status === "ok"
+      ? {
+          status: "ok",
+          page: {
+            rows: result.open,
+            nextOffset: null,
+            extra: result.paidAhead,
+          },
+        }
+      : result
+  })
+  const actions = useLooksPaid(useWorkChanged(reload))
 
   if (state.status === "loading")
     return <LoadingRows label="Loading bills…" rows={3} />
   if (state.status !== "ready")
-    return <LoadFailed message="Couldn't load your bills." onRetry={retry} />
+    return <ReadProblem text="Couldn't load your bills." onRetry={retry} />
 
   const { rows: open, extra: paidAhead } = state.page
   const rows = nextBills(open, now, ROWS)
@@ -79,7 +80,7 @@ export function BillsCard({
         )}
       />
       {rows.length === 0 ? (
-        <ListNote>Nothing to pay.</ListNote>
+        <ListNote>No open bills or dates.</ListNote>
       ) : (
         <ThingRows aria-label="Next bills and dates">
           {rows.map((row) => (
@@ -96,7 +97,12 @@ export function BillsCard({
                 detail={
                   <>
                     {row.party === null ? null : `${row.party}, `}
-                    <BillStatus row={row} actions={actions} now={now} />
+                    <BillStatus
+                      row={row}
+                      actions={actions}
+                      now={now}
+                      form="short"
+                    />
                   </>
                 }
               >

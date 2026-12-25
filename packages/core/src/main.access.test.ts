@@ -151,7 +151,7 @@ async function start(replies: StubReply[]) {
 }
 
 const letter = (id: string, body: string) => ({
-  ...mail({ id, date: new Date().toISOString(), subject: "Boat", body }),
+  ...mail({ id, date: new Date().toISOString(), subject: "Plot", body }),
   entityId: "e",
 })
 const store = (
@@ -170,14 +170,14 @@ const access = {
     layer(
       [
         line("area:email", 45, ["sensitive"]),
-        line("group:boats", 60, ["sensitive"]),
+        line("group:garden", 60, ["sensitive"]),
       ],
-      [topicGroup("boats", "Boats", ["email"])]
+      [topicGroup("garden", "Garden", ["email"])]
     ),
   ],
   terms: [{ subject: "health", words: ["biopsy"] }],
 }
-const BODY = "The survey of the boat is booked for Tuesday."
+const BODY = "The inspection of the plot is booked for Tuesday."
 
 it("prepares by the rules a poll carries, then answers look and look_texts from that", async () => {
   const run = await start([
@@ -188,7 +188,7 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
       t2: ["yes", 0.92],
       z: ["yes", 1],
     }),
-    summary("A boat survey is booked."),
+    summary("A plot inspection is booked."),
   ])
   store(run.plane.db, letter("a", BODY))
   await run.gate.poll({ access })
@@ -196,15 +196,21 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
     () =>
       expect(
         run.plane.db.prepare("SELECT text FROM access_summaries").all()
-      ).toEqual([{ text: "A boat survey is booked." }]),
+      ).toEqual([{ text: "A plot inspection is booked." }]),
     10_000
   )
-  const topics = [{ id: "boats", name: "Boats", about: "" }]
   await run.gate.poll({
     jobs: [
       {
         id: jobId(1),
-        job: { kind: "look", area: "email", days: 7, limit: 5, topics },
+        job: {
+          kind: "look",
+          area: "email",
+          days: 7,
+          limit: 5,
+          party: "claude",
+          layers: access.layers,
+        },
       },
     ],
   })
@@ -212,7 +218,7 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
     items: [
       {
         id: sha("a"),
-        matches: { topics: [{ group: "boats", sure: 92 }], unjudged: [] },
+        matches: { topics: [{ group: "garden", sure: 92 }], unjudged: [] },
         sensitive: false,
       },
     ],
@@ -224,14 +230,20 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
         job: {
           kind: "look_texts",
           items: [
-            { id: sha("a"), part: "summary", cap: 80, hide: ["sensitive"] },
+            {
+              id: sha("a"),
+              version: sha("a"),
+              part: "summary",
+              cap: 80,
+              hide: ["sensitive"],
+            },
           ],
         },
       },
     ],
   })
   expect(await run.gate.answer(jobId(2))).toMatchObject({
-    items: [{ about: "Boat", summary: "A boat survey is booked." }],
+    items: [{ about: "Plot", summary: "A plot inspection is booked." }],
   })
   expect(run.model.completions()).toHaveLength(2)
   // A signed assignment names these kinds, and still nothing went to it.
@@ -240,7 +252,6 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
 
 it("counts a mail in the sent folder as the owner's only once the gate says it is", async () => {
   const run = await start([])
-  const topics: [] = []
   const eve = letter("in", "Hello again.")
   const sentMail = {
     ...letter("out", "Hello."),
@@ -263,7 +274,14 @@ it("counts a mail in the sent folder as the owner's only once the gate says it i
       jobs: [
         {
           id: jobId(id),
-          job: { kind: "look", area: "email", days: 7, limit: 5, topics },
+          job: {
+            kind: "look",
+            area: "email",
+            days: 7,
+            limit: 5,
+            party: "claude",
+            layers: access.layers,
+          },
         },
       ],
       access: { ...rules, ...(unasked === undefined ? {} : { unasked }) },
@@ -284,7 +302,7 @@ it("counts a mail in the sent folder as the owner's only once the gate says it i
 
 it("answers an ask only from what the job's rules open", async () => {
   const run = await start([
-    { deltas: [JSON.stringify({ terms: ["survey"], wants: "find" })] },
+    { deltas: [JSON.stringify({ terms: ["inspection"], wants: "find" })] },
     { deltas: ["It is booked."] },
   ])
   store(run.plane.db, letter("a", BODY))
@@ -292,7 +310,7 @@ it("answers an ask only from what the job's rules open", async () => {
     id,
     job: {
       kind: "ask" as const,
-      question: "Is the survey booked?",
+      question: "Is the inspection booked?",
       party,
       layers: [layer([line("area:email", 100)])],
     },
@@ -315,7 +333,7 @@ it("answers an ask only from what the job's rules open", async () => {
 it("serves the test bench and the password notice, and logs neither text", async () => {
   const run = await start([
     judged({ a: ["no", 1], t1: ["no", 0.98], z: ["yes", 1] }),
-    summary("A boat survey is booked."),
+    summary("A plot inspection is booked."),
   ])
   store(run.plane.db, letter("p", "The wifi password is Maple7Lantern."))
   run.plane.scheduleReplyObligations()
@@ -345,7 +363,7 @@ it("serves the test bench and the password notice, and logs neither text", async
     expect(await tried.json()).toMatchObject({
       see: 45,
       gets: "view",
-      text: [{ text: "A boat survey is booked." }],
+      text: [{ text: "A plot inspection is booked." }],
       summarized: true,
     })
   } finally {
@@ -353,5 +371,5 @@ it("serves the test bench and the password notice, and logs neither text", async
   }
   const log = readFileSync(run.config.logPath, "utf8")
   expect(log).toContain("/access/try")
-  expect(log).not.toMatch(/Maple7Lantern|survey/)
+  expect(log).not.toMatch(/Maple7Lantern|inspection/)
 }, 30_000)

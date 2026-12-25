@@ -11,10 +11,12 @@ import {
 } from "@/components/exec-outcome-section"
 import { HistoryRowsSkeleton } from "@/components/skeletons"
 import { useThingTitle } from "@/components/things/context"
-import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
+  proposedBy,
   entryName,
   entryTitle,
   formatTimestamp,
@@ -26,53 +28,32 @@ import {
   type HistoryEntry,
   type HistoryLoad,
 } from "@/lib/activity"
+import { stepOf, type Asker } from "@/lib/activity-steps"
 import { thingHref } from "@/lib/things"
 
 type HistoryState =
   { status: "loading" } | Exclude<HistoryLoad, { status: "unauthenticated" }>
 
-const STEP: Readonly<Record<HistoryEntry["to"], { text: string; mark: Mark }>> =
-  {
-    proposed: { text: "Asked for", mark: "so" },
-    pending: { text: "Waited for you", mark: "so" },
-    approved: { text: "Approved", mark: "so" },
-    rejected: { text: "Turned down", mark: "past" },
-    executed: { text: "Done", mark: "so" },
-    failed: { text: "Did not go through", mark: "stopped" },
-  }
-
-/** Who took a step, in words; the gate's own name for them stays in the record. */
-const BY: Readonly<Record<HistoryEntry["actor"], string>> = {
-  "data-plane": "eido",
-  policy: "your rules",
-  approver: "you",
-  owner: "you",
-  executor: "eido's gate",
-  system: "eido's gate",
-  gate: "eido's gate",
-}
-
-/** What a code in a change's history means; any other reason is already words. */
-const REASONS: Readonly<Record<string, string>> = {
-  closed: "Your access rules no longer let this be done",
-  asks_now: "Your access rules now ask you first",
-  needs_passkey: "It takes your passkey",
-}
-
-function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
-  const { text, mark } = STEP[entry.to]
+function StepRow({
+  entry,
+  last,
+  asker,
+}: {
+  entry: HistoryEntry
+  last: boolean
+  asker: Asker | undefined
+}) {
+  const { text, mark, by, why } = stepOf(entry, last, asker)
   return (
     <li>
       <ThingRow
-        mark={<Dot mark={last && entry.to === "pending" ? "waits" : mark} />}
-        title={last && entry.to === "pending" ? "Waits for you" : text}
+        mark={<Dot mark={mark} />}
+        title={text}
         detail={
           <>
-            {`By ${BY[entry.actor]}, `}
+            {by === undefined ? null : `By ${by}, `}
             <time dateTime={entry.at}>{formatTimestamp(entry.at)}</time>
-            {entry.reason
-              ? `. ${REASONS[entry.reason] ?? `Reason: ${entry.reason}`}`
-              : ""}
+            {why === undefined ? null : `. ${why}`}
           </>
         }
       />
@@ -82,9 +63,12 @@ function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
 
 function HistoryBody({
   state,
+  asker,
   onRetry,
 }: {
   state: HistoryState
+  /** Absent when the record read here does not go back to when it was asked for. */
+  asker?: Asker | undefined
   onRetry: () => void
 }) {
   if (state.status === "loading")
@@ -129,6 +113,7 @@ function HistoryBody({
             key={`${entry.at}-${String(index)}`}
             entry={entry}
             last={index === state.entries.length - 1}
+            asker={asker}
           />
         ))}
       </ol>
@@ -155,10 +140,15 @@ function ActivityHistory({ intentId }: { intentId: string }) {
       : NONE
   const { refresh: readSteps } = history
   const { refresh: readRecord } = recent
-  const settled = React.useCallback(() => {
+  const read = React.useCallback(() => {
     readSteps()
     readRecord()
   }, [readSteps, readRecord])
+  const changed = useWorkChanged(read)
+  const settled = React.useCallback(() => {
+    read()
+    changed()
+  }, [read, changed])
   const notRun = useNotRun(settled)
   const deed = (["you", "auto", "gate"] as const).flatMap((actor) =>
     latestDeeds(
@@ -186,10 +176,11 @@ function ActivityHistory({ intentId }: { intentId: string }) {
           <DeedRow entry={deed} todos={todos} onUndoSettled={settled} />
         </ThingRows>
       )}
-      <HistoryBody state={history.state} onRetry={history.retry} />
-      <p className="font-mono text-xs break-all text-muted-foreground">
-        {intentId}
-      </p>
+      <HistoryBody
+        state={history.state}
+        asker={proposedBy(own)}
+        onRetry={history.retry}
+      />
       <Link
         href={thingHref("done")}
         className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"

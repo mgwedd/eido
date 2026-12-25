@@ -7,16 +7,17 @@ import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Button } from "@eido/ui/components/button"
 import { useAdmin } from "@/components/admin-step-up"
-import { PasskeyManager } from "@/components/passkey-manager"
+import { ReadProblem } from "@/components/day-section"
+import { day, PasskeyManager } from "@/components/passkey-manager"
 import {
   Group,
   LoadingRows,
-  LoadProblem,
   OpenFull,
   UNREACHABLE,
 } from "@/components/settings-parts"
 import { useOpenThing, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { loadCredentialStatus } from "@/lib/auth/unlock"
@@ -150,6 +151,14 @@ function pendingRecovery(
     : null
 }
 
+/** The gate sends alerts through Apple alone (WEB_PUSH_HOSTS), so every other target is one of these. */
+const OTHER_DEVICE = "Another iPhone, iPad or Mac"
+
+const stopLabel = ({ here, addedAt }: PushTarget): string =>
+  here
+    ? "Stop alerts on this device"
+    : `Stop alerts on another device${addedAt === undefined ? "" : `, added ${day(addedAt)}`}`
+
 /** The browsers alerts go to, each with a way to stop them, such as for a phone that is gone. */
 function AlertTargets({
   load,
@@ -166,11 +175,11 @@ function AlertTargets({
   const [problem, setProblem] = React.useState<string | null>(null)
   if (load.status !== "ready")
     return (
-      <p role="alert" className="text-sm">
+      <ProblemLine>
         {load.status === "offline"
           ? UNREACHABLE
           : "Could not read where alerts go."}
-      </p>
+      </ProblemLine>
     )
 
   const stop = async (target: PushTarget) => {
@@ -195,16 +204,23 @@ function AlertTargets({
             <li key={target.id}>
               <ThingRow
                 mark={<Dot mark="so" />}
-                title={target.here ? "This device" : "Another device"}
+                title={target.here ? "This device" : OTHER_DEVICE}
                 detail={
-                  <span className="font-mono">{target.id.slice(0, 8)}</span>
+                  target.addedAt === undefined ? undefined : (
+                    <>
+                      Added{" "}
+                      <time dateTime={target.addedAt}>
+                        {day(target.addedAt)}
+                      </time>
+                    </>
+                  )
                 }
               >
                 <Button
                   variant="outline"
                   className="min-h-11"
                   disabled={busy}
-                  aria-label={`Stop alerts on ${target.here ? "this device" : target.id.slice(0, 8)}`}
+                  aria-label={stopLabel(target)}
                   onClick={() => void stop(target)}
                 >
                   Stop
@@ -214,11 +230,7 @@ function AlertTargets({
           ))}
         </ThingRows>
       )}
-      {problem === null ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          {problem}
-        </p>
-      )}
+      {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
     </>
   )
 }
@@ -236,11 +248,11 @@ function Keys({
 }) {
   if (load.status !== "ready")
     return (
-      <LoadProblem
-        message={
+      <ReadProblem
+        text={
           load.status === "offline"
             ? UNREACHABLE
-            : "Could not read your passkeys from the gate."
+            : "Your passkeys could not be read."
         }
         onRetry={onRetry}
       />

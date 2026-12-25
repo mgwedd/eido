@@ -13,16 +13,90 @@ export const placesOf = (text: string, pattern: RegExp): Span[] =>
 
 const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/gu
 
+const plainDigits = new Map<string, string>()
+
+/** The digit of another script as 0 to 9. The digits of a script stand in a row, from its zero. */
+function plainDigit(digit: string): string {
+  const known = plainDigits.get(digit)
+  if (known !== undefined) return known
+  const code = digit.codePointAt(0) ?? 0
+  let zero = code
+  while (code - zero < 9 && /\p{Nd}/u.test(String.fromCodePoint(zero - 1)))
+    zero--
+  const plain = String(code - zero)
+  plainDigits.set(digit, plain)
+  return plain
+}
+
 /**
- * Folds look-alike characters, line breaks among them, and drops invisible ones, so neither hides a
- * match.
+ * Folds look-alike characters, line breaks among them, and the digits of other scripts, and drops
+ * invisible characters, so none of them hides a match.
  */
 export function foldText(text: string): string {
   return text
     .normalize("NFKC")
     .replace(/[\u2028\u2029]/gu, "\n")
     .replace(INVISIBLE, "")
+    .replace(/(?![0-9])\p{Nd}/gu, plainDigit)
 }
+
+const CYRILLIC =
+  "\u0430\u0435\u0456\u0458\u043E\u0440\u0441\u0443\u0445\u0455\u0501\u051D\u04BB\u04CF"
+const LATIN = "aeijopcyxsdwhl"
+const LOOK_ALIKE = new Map(
+  [...CYRILLIC].flatMap((char, index) => {
+    const latin = LATIN.charAt(index)
+    return [
+      [char, latin],
+      [char.toUpperCase(), latin.toUpperCase()],
+    ] as const
+  })
+)
+
+/**
+ * The text with Latin letters for the Cyrillic ones that look the same, in words that mix the two.
+ * Every character keeps its place.
+ */
+export const latinLetters = (text: string): string =>
+  /[\u0400-\u052F]/u.test(text)
+    ? text.replace(/[A-Za-z\u0400-\u052F]+/gu, (word) =>
+        /[A-Za-z]/u.test(word)
+          ? word.replace(
+              /[\u0400-\u052F]/gu,
+              (char) => LOOK_ALIKE.get(char) ?? char
+            )
+          : word
+      )
+    : text
+
+/**
+ * The text without the accents on its letters, each in its place, so a name is found with them or
+ * without.
+ */
+export const plainLetters = (text: string): string =>
+  text.replace(
+    /[\u00C0-\u024F\u0370-\u03FF\u0400-\u052F\u1E00-\u1FFF]/gu,
+    (char) => {
+      const plain = char.normalize("NFD").replace(/\p{M}/gu, "")
+      return NO_ACCENT.get(char) ?? (plain.length === 1 ? plain : char)
+    }
+  )
+const NO_ACCENT = new Map([
+  ["\u00F8", "o"],
+  ["\u00D8", "O"],
+  ["\u0142", "l"],
+  ["\u0141", "L"],
+  ["\u0111", "d"],
+  ["\u0110", "D"],
+  ["\u0131", "i"],
+])
+
+/**
+ * A web address without "https://", told by the path after it: x.example/reset. The name of a file
+ * is none, nor that of a program: Node.js/React, com.example/x.
+ */
+export const BARE_LINK =
+  /(?<![\p{L}\p{N}@./:_-])(?!(?:com|org|net|io)\.)(?:[a-z0-9][a-z0-9-]{0,62}\.){1,5}(?!(?:js|ts|json|txt|pdf|html?|css|csv|docx?|xlsx?|pptx?|png|jpe?g)[/:])[a-z]{2,24}(?::\d{2,5})?\/[^\s<>"']+/giu
 
 // Characters that can melt into the one before them when a text is folded: marks, the vowels and
 // final consonants of Hangul, and the halfwidth forms of both and of the voiced marks.
@@ -68,15 +142,26 @@ export function foldKeepingPlace(raw: string): Folded {
   }
   return {
     text,
+    // Past the last character is the end of the other text, and before the first one its start.
     fold: ({ start, end }) => ({
       start: textStart[start] ?? text.length,
-      end: textEnd[end - 1] ?? text.length,
+      end: textEnd[end - 1] ?? 0,
     }),
     unfold: ({ start, end }) => ({
       start: rawStart[start] ?? raw.length,
-      end: rawEnd[end - 1] ?? raw.length,
+      end: rawEnd[end - 1] ?? 0,
     }),
   }
+}
+
+/**
+ * The text without the signs it ends in, whichever of `signs` they are. It is read from its end, so
+ * a long row of them anywhere takes one pass.
+ */
+export function withoutEnd(text: string, signs: string): string {
+  let end = text.length
+  while (end > 0 && signs.includes(text.charAt(end - 1))) end--
+  return text.slice(0, end)
 }
 
 /** An amount of money with its sign, and a month's name: what the kinds and the secrets share. */

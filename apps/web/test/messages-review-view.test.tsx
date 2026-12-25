@@ -15,12 +15,7 @@ import {
   readMessagesDraft,
   saveMessagesDraft,
 } from "@/lib/messages-draft"
-import {
-  challengeHex,
-  entries,
-  pendingDraft,
-  preparedFor,
-} from "./fixtures/messages"
+import { entries, pendingDraft, preparedFor } from "./fixtures/messages"
 import { stubWebAuthnGlobals } from "./push-device"
 
 ;(
@@ -185,23 +180,7 @@ describe("reviewing", () => {
     ])
   })
 
-  test("shows the challenge beside Sign", async () => {
-    gate(reviewable)
-    await render()
-    expect(container.querySelector("p.text-sm .font-mono")?.textContent).toBe(
-      challengeHex(preparedFor(request).challenge)
-    )
-  })
-
-  test("explains what signing does on a desktop only", async () => {
-    gate(reviewable)
-    await render()
-    expect(container.textContent).toContain(
-      "The gate replaces the whole list. Conversations not listed here stop being readable."
-    )
-  })
-
-  test("a phone gets cards and no explanation card", async () => {
+  test("a phone gets cards, and what signing does too", async () => {
     vi.stubGlobal("matchMedia", () => ({
       matches: true,
       addEventListener: () => undefined,
@@ -213,7 +192,7 @@ describe("reviewing", () => {
     expect(
       container.querySelectorAll('ul[aria-label="Conversations"] li')
     ).toHaveLength(4)
-    expect(container.textContent).not.toContain("What you sign")
+    expect(status()).toBe("3 conversations will be allowed, and no others.")
   })
 
   test("without a kept list it says so, asks the gate nothing and leads back to the picker", async () => {
@@ -262,7 +241,7 @@ describe("a shorter list", () => {
     gate(routes)
     await render(prompt().device)
     await click(button(/^Save$/))
-    expect(alertText()).toContain("The gate did not answer. Nothing changed.")
+    expect(alertText()).toContain("No answer from your Mac. Nothing changed.")
     expect(readMessagesDraft()).toEqual(shorter)
   })
 })
@@ -273,13 +252,13 @@ describe("signing", () => {
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
-    expect(status()).toBe("Waiting for your passkey…")
+    expect(status()).toContain("Waiting for your passkey…")
     expect(button(/Waiting for/).disabled).toBe(true)
     expect(button(/Waiting for/).getAttribute("aria-busy")).toBe("true")
     await sign(approve)
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Signed. Allowed conversations updated.")
+      expect(status()).toBe("Saved.")
     })
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE, COMPLETE])
     expect(calls[2]?.body).toMatchObject({ allowlist: request })
@@ -302,7 +281,7 @@ describe("signing", () => {
     await vi.waitFor(async () => {
       await act(settle)
       expect(alertText()).toBe(
-        "The passkey was not accepted Nothing changed. Sign again to apply the list."
+        "The passkey was not accepted. Nothing changed. Sign again."
       )
     })
     expect(button(/Sign with/).disabled).toBe(false)

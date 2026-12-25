@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { maskText, maskedText } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import {
   GROUP_CHAT,
@@ -20,9 +21,9 @@ import {
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
-import { nothingUnasked } from "./access.test-support"
+import { itemsAt, nothingUnasked } from "./access.test-support"
 import { createUnitReader } from "./units"
-import type { UnitReader } from "./units"
+import type { UnitQuery, UnitReader } from "./units"
 
 const OWNER = "bram.oster@example.invalid"
 const SINCE = new Date("2030-01-01T00:00:00.000Z")
@@ -47,8 +48,8 @@ const letter = (id: string, over: Partial<IndexedDocument> = {}) => ({
   ...mail({
     id,
     date: "2030-01-05T08:00:00.000Z",
-    subject: "Boat survey",
-    body: "The survey is on Tuesday.",
+    subject: "Plot inspection",
+    body: "The inspection is on Tuesday.",
     from: "Ada Quill",
   }),
   names: [{ role: "from" as const, name: "Ada Quill" }],
@@ -106,14 +107,14 @@ describe("a mail", () => {
       area: "email",
       id,
       who: "Ada Quill",
-      about: "Boat survey",
+      about: "Plot inspection",
       when: "2030-01-05T08:00:00.000Z",
-      text: "The survey is on Tuesday.",
-      length: 25,
+      text: "The inspection is on Tuesday.",
+      length: 29,
       material: "mail",
     })
-    expect([...(unit?.addresses ?? [])].sort()).toEqual([
-      "ada.quill@example.invalid",
+    expect(unit?.addresses).toEqual(["ada.quill@example.invalid"])
+    expect([...(unit?.others ?? [])].sort()).toEqual([
       "cleo.varn@example.net",
       "desk@example.org",
       "dov@example.com",
@@ -147,8 +148,25 @@ describe("a mail", () => {
       letter("m3", { addresses: crowd(60) }),
       letter("m4", { addresses: crowd(61) })
     )
-    expect(reader.ofDocument(sixty)?.addresses).toHaveLength(60)
+    expect(reader.ofDocument(sixty)?.others).toHaveLength(60)
     expect(reader.ofDocument(more)).toBeUndefined()
+  })
+
+  it("invariant: is left out when its senders' names hold more words than can be hidden in time", () => {
+    const words = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => `Name${String(from + i)}`).join(
+        " "
+      )
+    const named = (id: string, people: number, each: number) =>
+      letter(id, {
+        names: Array.from({ length: people }, (_, i) => ({
+          role: "cc" as const,
+          name: words(i * each, each),
+        })),
+      })
+    const [few = "", many = ""] = store(named("n1", 40, 4), named("n2", 40, 20))
+    expect(reader.ofDocument(few)?.names.length).toBeGreaterThan(39)
+    expect(reader.ofDocument(many)).toBeUndefined()
   })
 
   it("invariant: no password or sign-in code is in what is read of it", () => {
@@ -163,16 +181,96 @@ describe("a mail", () => {
     expect(unit).not.toContain("482913")
   })
 
+  it.each([
+    ["Re: velvetharbor for the cabin", "The wifi password is velvetharbor."],
+    ["Re: velvetharbor", "The password is velvetharbor for the cabin."],
+    ["Wifi password: velvetharbor", "Use velvetharbor for the guests."],
+    ["Wifi password cabin", "velvetharbor"],
+  ])(
+    "invariant: nor one that only its other half calls a password: %j over %j",
+    (title, body) => {
+      const [id = ""] = store(letter("m5", { title, body }))
+      expect(JSON.stringify(reader.ofDocument(id))).not.toContain(
+        "velvetharbor"
+      )
+    }
+  )
+
+  const inThread = (id: string, threadId: string, body: string) => ({
+    ...letter(id, { title: "Note", body }),
+    headers: { references: [], threadId },
+  })
+  const file = (id: string, mail: string, title: string, body: string) => ({
+    ...attachment(id, mail, body),
+    title,
+  })
+
+  it.each([
+    [
+      "its mail opens it",
+      [
+        letter("m1", { body: "The password is velvetharbor." }),
+        file("f1", "m1", "Statement.pdf", "Type velvetharbor to open it."),
+      ],
+    ],
+    [
+      "it opens its mail",
+      [
+        file("f1", "m1", "Wifi.pdf", "The password is velvetharbor."),
+        letter("m1", { body: "Is velvetharbor still right?" }),
+      ],
+    ],
+    [
+      "another file of the mail opens it",
+      [
+        letter("m1", { body: "Two files, one is velvetharbor.pdf." }),
+        file("f1", "m1", "a.pdf", "The password is velvetharbor."),
+        file("f2", "m1", "velvetharbor.pdf", "Use Velvetharbor."),
+      ],
+    ],
+    [
+      "an answer in the thread gives it away",
+      [
+        inThread("m1", "t1", "Is it velvetharbor?"),
+        inThread("m2", "t1", "Yes, the password is velvetharbor."),
+        file("f1", "m1", "a.pdf", "velvetharbor"),
+      ],
+    ],
+  ])(
+    "invariant: a password is hidden in all of a thread when %s",
+    (_, documents) => {
+      const units = store(...documents).map((id) => reader.ofDocument(id))
+      expect(units).toHaveLength(documents.length)
+      for (const unit of units) {
+        expect(`${unit?.about ?? ""} ${unit?.text ?? ""}`).toContain("[hidden]")
+        expect(JSON.stringify(unit)).not.toMatch(/velvetharbor/i)
+      }
+    }
+  )
+
+  it("invariant: gives nothing of a text past what is read of it", () => {
+    const [id = ""] = store(
+      letter("m1", {
+        body: `${"The shed is dry. ".repeat(8_000)}Bring dahlias.`,
+      })
+    )
+    const unit = reader.ofDocument(id)
+    expect(unit?.cut).toBe(true)
+    expect(unit?.text.length).toBeLessThanOrEqual(120_000)
+    expect(unit?.text).not.toContain("dahlias")
+  })
+
   it("gives an attachment the people of its mail, and none without the mail", () => {
     const [, file = "", stray = ""] = store(
       letter("m6"),
-      attachment("plan", "m6", "The hull plan."),
+      attachment("plan", "m6", "The shed roof plan."),
       attachment("stray", "gone", "Another plan.")
     )
     expect(reader.ofDocument(file)).toMatchObject({
       area: "email",
       addresses: ["ada.quill@example.invalid"],
       material: "attachment",
+      within: { id: sha("m6"), about: "Plot inspection", material: "mail" },
     })
     expect(reader.ofDocument(stray)).toBeUndefined()
   })
@@ -195,6 +293,7 @@ describe("a file", () => {
   it("says how long a very long one is and reads only its start", () => {
     const id = storeFile("f2", "word ".repeat(40_000))
     const unit = reader.ofDocument(id)
+    expect(unit?.cut).toBe(true)
     expect(unit?.length).toBe(200_000)
     expect(unit?.text.length).toBeLessThanOrEqual(120_000)
   })
@@ -210,12 +309,13 @@ describe("a conversation", () => {
       }),
       ownText("g3", "2030-01-03T10:00:00.000Z", "I will", { chat: GROUP_CHAT }),
     ])
-    const { units } = reader.list({ area: "texts", since: SINCE, limit: 10 })
+    const units = await itemsAt(reader, { area: "texts", since: SINCE })
     expect(units.map((unit) => unit.text)).toEqual([
       `${TOBIN}: Who brings cake?\nOwner: I will`,
       `${MIRA}: Hello all`,
     ])
-    expect([...(units[0]?.addresses ?? [])].sort()).toEqual([MIRA, TOBIN])
+    expect(units[0]?.addresses).toEqual([])
+    expect([...(units[0]?.others ?? [])].sort()).toEqual([MIRA, TOBIN])
     expect(units[0]?.when).toBe("2030-01-03T10:00:00.000Z")
   })
 
@@ -223,8 +323,40 @@ describe("a conversation", () => {
     await syncTexts(db, entityId, [
       ownText("d1", "2030-01-02T09:00:00.000Z", "On my way"),
     ])
-    const [unit] = reader.list({ area: "texts", since: SINCE, limit: 1 }).units
+    const [unit] = await itemsAt(reader, { area: "texts", since: SINCE })
     expect(unit).toMatchObject({ addresses: [MIRA], who: MIRA })
+  })
+
+  it("invariant: gives no password that only a text across midnight says is one", async () => {
+    await syncTexts(db, entityId, [
+      ownText("n1", "2030-01-02T23:59:00.000Z", "What's the gate code?"),
+      text("n2", "2030-01-03T00:01:00.000Z", "4829 and mind the step"),
+      text("n3", "2030-01-04T09:00:00.000Z", "Is it still 4829?"),
+      text("n4", "2030-01-06T09:00:00.000Z", "Bus 4829 is late"),
+      text("n5", "2030-01-03T08:00:00.000Z", "4829 bulbs came", {
+        chat: GROUP_CHAT,
+      }),
+    ])
+    const units = await itemsAt(reader, { area: "texts", since: SINCE })
+    expect(units.map((unit) => unit.text)).toEqual([
+      `${MIRA}: Bus 4829 is late`,
+      // The question was two days before.
+      `${MIRA}: Is it still 4829?`,
+      `${MIRA}: 4829 bulbs came`,
+      `${MIRA}: [hidden] and mind the step`,
+      "Owner: What's the gate code?",
+    ])
+    const night = units[3]
+    if (night === undefined) throw new Error("expected the night")
+    expect(reader.passwordsOf(night)).toEqual(["4829"])
+    // One that comes in later, just before midnight, counts for the day after it from then on.
+    const [day] = units
+    if (day === undefined) throw new Error("expected the day")
+    expect(reader.passwordsOf(day)).toEqual([])
+    await syncTexts(db, entityId, [
+      ownText("n6", "2030-01-05T23:59:00.000Z", "The door code is 4829"),
+    ])
+    expect(reader.read(day.ref)?.text).toBe(`${MIRA}: Bus [hidden] is late`)
   })
 
   it("keeps its id and changes its version when a text comes in or is unsent", async () => {
@@ -246,15 +378,70 @@ describe("a conversation", () => {
   })
 })
 
+it("names whoever an item is from whole, or by address, never by half a name", async () => {
+  const [mail = ""] = store(
+    letter("m1", {
+      addresses: [
+        { role: "from", address: "desk@example.org" },
+        { role: "to", address: OWNER },
+      ],
+      names: [{ role: "from", name: `${"Yard ".repeat(60)}555 010 7788` }],
+    })
+  )
+  expect(reader.ofDocument(mail)?.who).toBe("desk@example.org")
+
+  const people = Array.from(
+    { length: 40 },
+    (_, i) => `+15555550${String(100 + i)}`
+  )
+  await syncTexts(
+    db,
+    entityId,
+    people.map((sender, i) =>
+      text(`g${String(i)}`, "2030-01-05T09:00:00.000Z", "Hello", {
+        sender,
+        chat: GROUP_CHAT,
+      })
+    )
+  )
+  const [day] = await itemsAt(reader, { area: "texts", since: SINCE })
+  const named = day?.who?.split(", ") ?? []
+  expect(named.length).toBeGreaterThan(20)
+  expect(people).toEqual(expect.arrayContaining(named))
+})
+
 describe("a transaction", () => {
-  it("is one line, under an id that is not the bank's", () => {
-    storeTransaction("TRN-1", -12050, "HARBOR YACHTS")
-    const { units } = reader.list({ area: "money", since: SINCE, limit: 5 })
+  it.each([
+    ["Checking 4471", "Checking [hidden]"],
+    ["VISA *4471", "VISA [hidden]"],
+    ["Everyday ...4471", "Everyday [hidden]"],
+    ["Savings (4471)", "Savings [hidden]"],
+    ["Amex 44712290", "Amex [hidden]"],
+    ["Debit xxxx-4471 joint", "Debit [hidden] joint"],
+    ["Joint 360", "Joint 360"],
+  ])(
+    "lets the number in the account name %s be hidden",
+    async (name, shown) => {
+      storeTransaction("TRN-1", -100, "GREENHOUSE SUPPLY")
+      db.prepare("UPDATE accounts SET name = ?").run(name)
+      const [unit] = await itemsAt(reader, { area: "money", since: SINCE })
+      const masked = maskedText(
+        maskText(unit?.text ?? "", { hide: ["numbers"], terms: {} })
+      )
+      expect(masked).toBe(
+        `Payment: 1.00 USD to GREENHOUSE SUPPLY. Account: ${shown}.`
+      )
+    }
+  )
+
+  it("is one line, under an id that is not the bank's", async () => {
+    storeTransaction("TRN-1", -12050, "GREENHOUSE SUPPLY")
+    const units = await itemsAt(reader, { area: "money", since: SINCE })
     expect(units).toHaveLength(1)
     expect(units[0]).toMatchObject({
-      who: "HARBOR YACHTS",
+      who: "GREENHOUSE SUPPLY",
       about: "Payment",
-      text: "Payment: 120.50 USD to HARBOR YACHTS. Account: Checking.",
+      text: "Payment: 120.50 USD to GREENHOUSE SUPPLY. Account: Checking.",
       addresses: [],
     })
     expect(JSON.stringify([units[0]?.id, units[0]?.version])).not.toContain(
@@ -267,7 +454,7 @@ describe("to-dos and events", () => {
   it("go by the id their own app gave them, as the gate knows them", () => {
     const plain = createUnitReader(db, () => new Set(), nothingUnasked)
     const documents = [
-      { spec: { id: "todo-1", title: "Call the yard" }, area: "todos" },
+      { spec: { id: "todo-1", title: "Call the greenhouse" }, area: "todos" },
     ]
     db.exec("DROP TRIGGER documents_entity_on_insert")
     indexTodos(
@@ -275,15 +462,19 @@ describe("to-dos and events", () => {
       documents.map(({ spec }) => spec)
     )
     indexEvents(db, [
-      { uid: "event-1", title: "Haul out", start: "2030-01-04T09:00:00Z" },
+      { uid: "event-1", title: "Repotting", start: "2030-01-04T09:00:00Z" },
     ])
     expect(plain.ofDocument(sha("todo:todo-1:open"))).toMatchObject({
       area: "todos",
       id: "todo-1",
     })
     expect(
-      plain.ofDocument(sha("event:apple-eventkit:event-1:Haul out"))
-    ).toMatchObject({ area: "calendar", id: "event-1" })
+      plain.ofDocument(sha("event:apple-eventkit:event-1:Repotting"))
+    ).toMatchObject({ area: "calendar", id: "event-1", keptIn: ["cal-1"] })
+    // Things names its project and its area, and the index holds neither.
+    expect(plain.ofDocument(sha("todo:todo-1:open"))).not.toHaveProperty(
+      "keptIn"
+    )
   })
 
   it("says that an event is nobody's only when it is known to have no guests", () => {
@@ -294,7 +485,7 @@ describe("to-dos and events", () => {
       [
         { uid: "own", title: "Swim", start, hasAttendees: false },
         { uid: "met", title: "Meet", start, hasAttendees: true },
-        { uid: "old", title: "Moor", start },
+        { uid: "old", title: "Weed", start },
       ],
       entityId
     )
@@ -305,65 +496,98 @@ describe("to-dos and events", () => {
     }
     expect(kinds("own", "Swim")).toEqual([])
     expect(kinds("met", "Meet")).toBeUndefined()
-    expect(kinds("old", "Moor")).toBeUndefined()
+    expect(kinds("old", "Weed")).toBeUndefined()
   })
 })
 
-describe("list", () => {
-  it("gives the newest mails, without attachments, and says there were more", () => {
+describe("the items at a place", () => {
+  const ids = async (query: Omit<UnitQuery, "area">) =>
+    (await itemsAt(reader, { area: "email", ...query })).map((unit) => unit.id)
+
+  it("are the newest mails first, without attachments", async () => {
     store(
       letter("a", { occurredAt: "2030-01-01T08:00:00.000Z" }),
       letter("b", { occurredAt: "2030-01-03T08:00:00.000Z" }),
       letter("c", { occurredAt: "2030-01-02T08:00:00.000Z" }),
-      attachment("plan", "b", "The hull plan.")
+      attachment("plan", "b", "The shed roof plan.")
     )
-    const listed = reader.list({ area: "email", since: SINCE, limit: 2 })
-    expect(listed.units.map((unit) => unit.id)).toEqual([sha("b"), sha("c")])
-    expect(listed.more).toBe(true)
-    expect(
-      reader.list({
-        area: "email",
-        since: new Date("2030-01-02T12:00:00.000Z"),
-        limit: 5,
-      }).units
-    ).toHaveLength(1)
+    expect(await ids({ since: SINCE })).toEqual([sha("b"), sha("c"), sha("a")])
+    expect(await ids({ since: new Date("2030-01-02T12:00:00.000Z") })).toEqual([
+      sha("b"),
+    ])
   })
 
-  it("puts what holds every word before what holds some, and leaves out other areas", () => {
+  it("hold any of the words, newest first whatever each holds, and are of that area", async () => {
     store(
-      letter("both", { title: "Survey", body: "The boat survey is booked." }),
-      letter("one", { title: "Hello", body: "The boat is blue." }),
+      letter("one", {
+        title: "Hello",
+        body: "The shed is blue.",
+        occurredAt: "2030-01-03T08:00:00.000Z",
+      }),
+      letter("both", {
+        title: "Roof",
+        body: "The shed roof is mended.",
+        occurredAt: "2030-01-02T08:00:00.000Z",
+      }),
       letter("none", { title: "Hello", body: "Dinner on Sunday." })
     )
-    storeFile("f1", "A boat survey report.")
-    const { units } = reader.list({
-      area: "email",
-      since: SINCE,
-      limit: 5,
-      about: "find my latest emails about the boat survey",
-    })
-    expect(units.map((unit) => unit.id)).toEqual([sha("both"), sha("one")])
+    storeFile("f1", "A shed roof report.")
+    expect(
+      await ids({
+        since: SINCE,
+        about: "find my latest emails about the shed roof",
+      })
+    ).toEqual([sha("one"), sha("both")])
   })
 
-  it("treats a request of only filler words as no request", () => {
+  it("are all there are for a request of only filler words", async () => {
     store(letter("a"))
     expect(
-      reader.list({
-        area: "email",
-        since: SINCE,
-        limit: 5,
-        about: "show me the latest emails",
-      }).units
+      await ids({ since: SINCE, about: "show me the latest emails" })
     ).toHaveLength(1)
   })
 
-  it("finds transactions by what the bank wrote", () => {
-    storeTransaction("TRN-1", -12050, "HARBOR YACHTS")
+  it("are never read where the rules let nobody have one", async () => {
+    store(
+      letter("a"),
+      letter("b", { addresses: [{ role: "from", address: "bo@example.net" }] })
+    )
+    const asked: string[] = []
+    const found: string[] = []
+    for await (const { id } of reader.items(
+      { area: "email", since: SINCE },
+      ({ id, addresses }) => {
+        asked.push(id)
+        return addresses.includes("bo@example.net")
+      },
+      new AbortController().signal
+    ))
+      found.push(id)
+    expect(new Set(asked)).toEqual(new Set([sha("a"), sha("b")]))
+    expect(found).toEqual([sha("b")])
+  })
+
+  it("end when their time is up", async () => {
+    store(letter("a"), letter("b"))
+    const over = new AbortController()
+    const found: string[] = []
+    for await (const { id } of reader.items(
+      { area: "email", since: SINCE },
+      () => true,
+      over.signal
+    )) {
+      found.push(id)
+      over.abort()
+    }
+    expect(found).toHaveLength(1)
+  })
+
+  it("are transactions found by what the bank wrote", async () => {
+    storeTransaction("TRN-1", -12050, "GREENHOUSE SUPPLY")
     storeTransaction("TRN-2", 990, "BAKERY")
-    const { units } = reader.list({
+    const units = await itemsAt(reader, {
       area: "money",
       since: SINCE,
-      limit: 5,
       about: "bakery",
     })
     expect(units.map((unit) => unit.text)).toEqual([
@@ -371,15 +595,7 @@ describe("list", () => {
     ])
   })
 
-  it("invariant: a guess at a password does not find the mail that holds it", () => {
-    store(letter("a", { body: "The door code is Maple7Lantern, see you." }))
-    const found = (about: string) =>
-      reader.list({ area: "email", since: SINCE, limit: 5, about }).units.length
-    expect(found("maple7lantern")).toBe(0)
-    expect(found("door")).toBe(1)
-  })
-
-  it("invariant: what an agent asks for is only ever matched, never run", () => {
+  it("invariant: are only ever matched by what an agent asks for, which is never run", async () => {
     ingest(db, [])
     store(letter("a"))
     for (const about of [
@@ -387,12 +603,47 @@ describe("list", () => {
       "NEAR(a b) AND *",
       "'); DROP TABLE documents",
     ])
-      expect(
-        reader.list({ area: "email", since: SINCE, limit: 5, about }).units
-          .length
-      ).toBeLessThanOrEqual(1)
-    expect(
-      reader.list({ area: "email", since: SINCE, limit: 5 }).units
-    ).toHaveLength(1)
+      expect((await ids({ since: SINCE, about })).length).toBeLessThanOrEqual(1)
+    expect(await ids({ since: SINCE })).toHaveLength(1)
+  })
+})
+
+describe("what a question looks for", () => {
+  const found = (...words: string[]) =>
+    reader.candidates(words, ["gmail"]).found.map(({ sha256 }) => sha256)
+
+  it("holds every word, or a name that sounds like it, the best first", () => {
+    store(
+      letter("one", { title: "Shed", body: "The roof." }),
+      letter("much", { title: "Shed roof", body: "The shed roof, the roof." }),
+      letter("half", { title: "Shed", body: "Dinner." }),
+      letter("name", {
+        title: "Shed",
+        body: "Hello.",
+        names: [{ role: "from", name: "Jon Rufe" }],
+      })
+    )
+    storeFile("f1", "The shed roof.")
+    expect(found("shed", "roof").slice(0, 2)).toEqual([sha("much"), sha("one")])
+    // By its sound alone, so it comes last.
+    expect(found("shed", "john")).toEqual([sha("name")])
+    expect(found("shed", "zeppelin")).toEqual([])
+    expect(found()).toEqual([])
+  })
+
+  it("invariant: is found or not whatever any other mail holds", () => {
+    store(
+      letter("a", { body: "Hi", names: [{ role: "from", name: "Avery Jon" }] })
+    )
+    expect(found("john")).toEqual([sha("a")])
+    store(letter("b", { body: "Ask john." }))
+    expect(new Set(found("john"))).toEqual(new Set([sha("a"), sha("b")]))
+  })
+
+  it("names the words as they are spelled there", () => {
+    store(letter("a", { body: "The roofs." }))
+    expect(reader.candidates(["roof"], ["gmail"]).spelled).toEqual(
+      new Set(["roof", "roofs"])
+    )
   })
 })

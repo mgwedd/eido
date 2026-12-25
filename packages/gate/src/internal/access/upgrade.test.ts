@@ -117,6 +117,7 @@ function beforeTheUpdate(): void {
   db.exec(`DROP TABLE control_narrowed; DROP TABLE access_suggestions_declined;
     DROP TABLE approved_access_rules; DROP TABLE tap_approvals;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
+    DROP TRIGGER altered_resends_decided;
     ALTER TABLE intents DROP COLUMN party; PRAGMA user_version = 32;`)
   db.close()
 }
@@ -147,7 +148,7 @@ describe("invariant: an update never changes what the owner's record vouches for
       return { see, act }
     }
     expect(level("todos")).toEqual({ see: 100, act: 1 })
-    expect(level("calendar")).toEqual({ see: 10, act: 1 })
+    expect(level("calendar")).toEqual({ see: 11, act: 1 })
     expect(level("email")).toEqual({ see: 0, act: 0 })
     expect(level("email", "eido").act).toBe(1)
     expect(level("todos", "eido").act).toBe(2)

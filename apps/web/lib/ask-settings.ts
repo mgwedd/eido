@@ -220,7 +220,7 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
     case "saved":
       return { role: "status", text: "Signed and saved." }
     case "closed":
-      return { role: "status", text: "Done. It took effect at once." }
+      return { role: "status", text: "Done." }
     case "opens":
       return {
         role: "alert",
@@ -234,7 +234,7 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
     case "mismatch":
       return {
         role: "alert",
-        text: "The gate prepared a different change. Nothing was signed.",
+        text: "eido prepared another change, so nothing was signed.",
       }
     case "expired":
       return {
@@ -244,13 +244,13 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
     case "unreachable":
       return {
         role: "alert",
-        text: "The gate did not answer. Nothing changed.",
+        text: "No answer from your Mac. Nothing changed.",
       }
     case "refused":
       return {
         role: "alert",
         text:
-          outcome.message ?? "The gate refused the change. Nothing changed.",
+          outcome.message ?? "eido did not take the change. Nothing changed.",
       }
   }
 }

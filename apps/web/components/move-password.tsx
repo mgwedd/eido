@@ -12,13 +12,14 @@ import {
 } from "@eido/ui/components/native-select"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { goToUnlock } from "@/components/approval-parts"
+import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
 import { RemindersOff, usePasswordNotice } from "@/components/password-notice"
 import { Note } from "@/components/replies/parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
-import { formatDate } from "@/lib/connectors"
+import { formatDocumentDate } from "@/lib/documents"
 import {
   MANAGER_IDS,
   asManager,
@@ -53,7 +54,10 @@ function ItemRow({
       title={itemTitle(item)}
       detail={[
         `A password is written in this ${what}`,
-        ...(item.occurredAt === undefined ? [] : [formatDate(item.occurredAt)]),
+        // Without a title, the day stands in its place.
+        ...(item.occurredAt === undefined || item.title === undefined
+          ? []
+          : [formatDocumentDate(item.occurredAt)]),
       ].join(" · ")}
     >
       {children}
@@ -361,14 +365,7 @@ export function MovePassword({ id }: { id: string }) {
       </p>
     )
   if (load.status === "error")
-    return (
-      <div className="flex flex-col items-start gap-2">
-        <Note alert>This could not be read.</Note>
-        <Button variant="outline" className="min-h-11" onClick={again}>
-          Try again
-        </Button>
-      </div>
-    )
+    return <ReadProblem text="This could not be read." onRetry={again} />
   const { item, open } = load
   return (
     <div className="flex flex-col gap-3">

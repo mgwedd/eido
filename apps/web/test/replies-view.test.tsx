@@ -5,6 +5,8 @@ import type { CoreApiMailList } from "@eido/schemas"
 import { ReachabilityProvider } from "../components/reachability"
 import { RepliesView } from "../components/replies-view"
 import RepliesThing from "../components/things/replies"
+import { SECOND_PRESS_MS } from "../hooks/use-second-press"
+import { clearTextDrafts, saveTextDraft } from "../lib/text-draft"
 import { gmail } from "./fixtures/connectors"
 import { NOW, PROPERTY } from "./fixtures/ledger"
 import {
@@ -63,7 +65,10 @@ vi.setConfig({ testTimeout: WAITING_TEST_TIMEOUT_MS })
 
 const SEND = "Send with passkey"
 const page = cardPage()
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  clearTextDrafts()
+})
 
 const shows = (said: string) =>
   waitUntil(
@@ -105,6 +110,12 @@ const write = async (value: string) => {
 /** The line from the owner to them. */
 const line = () =>
   page.el().querySelector("div[data-mark]")?.getAttribute("data-mark")
+/** What the gate's text holds beside the people and the words. */
+const facts = () =>
+  [...page.el().querySelectorAll("dt")].map((term) => [
+    term.textContent,
+    term.nextElementSibling?.textContent,
+  ])
 const messages = () =>
   page.el().querySelector('ul[aria-label="Messages"]')?.textContent ?? ""
 const isOff = (name: string) => page.get(name).hasAttribute("disabled")
@@ -137,7 +148,7 @@ describe("who waits", () => {
     expect(page.title()).toBe("3 people wait for a reply")
     expect(names()).toEqual([
       "Kai MercerDinner on Sundayby email, 12 days",
-      "Harbor MarinaWinter storage form, answer by tomorrow, unreadby email, 1 day",
+      "Harbor Marina, unreadanswer by tomorrow, Winter storage formby email, 1 day",
       "Avery QuinnAre you home tonight?by text, today",
     ])
     expect(
@@ -244,7 +255,8 @@ describe("one conversation in the card", () => {
     const server = await card()
     await openRow("Kai Mercer")
     expect(isOpen("Kai Mercer")).toBe("true")
-    expect(line()).toBe("waits")
+    // The row says who. A line is drawn once the reply is sent or stopped.
+    expect(line()).toBeUndefined()
     expect(messages()).toContain("Did you see this?")
     expect(messages()).not.toContain("First hello")
     expect(page.text()).toContain(`To ${KAI}`)
@@ -379,6 +391,9 @@ describe(SEND, () => {
       nonce: "N".repeat(43),
     })
     expect(line()).toBe("so")
+    expect(
+      page.el().querySelector(".motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(row("Kai Mercer").textContent).toContain("sent")
     expect(page.title()).toBe("2 people wait for a reply")
     expect(page.find(SEND)).toHaveLength(0)
@@ -408,7 +423,7 @@ describe(SEND, () => {
     )
     await openRow("Kai Mercer")
     await page.press(SEND)
-    expect(page.text()).toContain("Asking the gate…")
+    expect(page.text()).toContain("Checking…")
     expect(field().readOnly).toBe(true)
     await openRow("Kai Mercer")
     answer(proposed())
@@ -431,7 +446,7 @@ describe(SEND, () => {
     expect(page.text()).not.toContain(`To ${KAI}`)
     expect(passkey).not.toHaveBeenCalled()
     expect(server.to(DECIDE)).toEqual([])
-    expect(line()).toBe("waits")
+    expect(line()).toBeUndefined()
 
     await page.press(SEND)
     await shows(`Sent to ${other}.`)
@@ -443,10 +458,83 @@ describe(SEND, () => {
     await card(sending({ [NONCE]: waits(replyIntent("Send money\u200b.")) }))
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate holds this text, not yours.")
+    await shows("eido holds this text, not yours.")
     expect(page.text()).toContain("Send money\ufffd.")
     expect(page.text()).not.toContain("Sunday works.")
     expect(passkey).not.toHaveBeenCalled()
+  })
+
+  /** The reply as the gate holds it, with something else beside its text. */
+  const besides = (over: { connector?: string; sensitivity?: "sensitive" }) => {
+    const intent = replyIntent(YES)
+    if (intent.kind !== "email.reply") throw new Error("fixture")
+    return waits({ ...intent, ...over })
+  }
+
+  test("another account signs nothing, and says which one before a new press", async () => {
+    const passkey = signs()
+    const server = await card(
+      sending({
+        [NONCE]: besides({ connector: "proton-mail" }),
+      })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("Nothing was sent. This goes out from Proton Mail.")
+    expect(facts()).toContainEqual(["From", "Proton Mail"])
+    expect(passkey).not.toHaveBeenCalled()
+    await page.press(SEND)
+    await shows(`Sent to ${KAI}.`)
+    expect(server.to(PROPOSE)).toHaveLength(1)
+  })
+
+  test("anything in the payload that Send did not say signs nothing and is listed", async () => {
+    const passkey = signs()
+    await card(
+      sending({
+        [NONCE]: besides({ sensitivity: "sensitive" }),
+      })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("eido holds more than you saw.")
+    expect(facts()).toEqual([
+      ["From", "Gmail"],
+      ["Message", "m-1"],
+      ["Marked", "Sensitive"],
+    ])
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test("with more than one account, the one it goes out from stands over the text", async () => {
+    await card({
+      [LIST]: listOf({
+        accounts: [
+          ...mailList.accounts,
+          {
+            id: "work@example.invalid",
+            label: "Work",
+            source: "proton",
+            unreadKnown: true,
+          },
+        ],
+      }),
+    })
+    await openRow("Kai Mercer")
+    expect(page.text()).toContain("From Gmail")
+  })
+
+  test("what a model wrote reaches the box without what cannot be seen", async () => {
+    await card(
+      preparing(
+        {},
+        { options: [{ outcome: "Yes", body: "Pay\u200b now\u202e", gaps: [] }] }
+      )
+    )
+    await openRow("Kai Mercer")
+    expect(field().value).toBe("Pay now")
+    await write("Pay\u200b now")
+    expect(page.text()).toContain("marked here:Pay\ufffd now")
   })
 
   test("another kind of action signs nothing", async () => {
@@ -454,7 +542,7 @@ describe(SEND, () => {
     await card(sending({ [NONCE]: waits(draftIntent(YES)) }))
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate holds this instead of what you chose.")
+    await shows("eido holds this instead of what you chose.")
     expect(page.text()).toContain("Subject Re: Dinner on Sunday")
     expect(passkey).not.toHaveBeenCalled()
   })
@@ -468,7 +556,7 @@ describe(SEND, () => {
     )
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate holds something else than this. Nothing was sent.")
+    await shows("This does not match what eido stored. Nothing was sent.")
     expect(page.text()).not.toContain("Forged")
     expect(page.find(SEND)).toHaveLength(0)
     expect(passkey).not.toHaveBeenCalled()
@@ -502,7 +590,7 @@ describe(SEND, () => {
     )
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate's answer did not arrive.")
+    await shows("No answer from your Mac.")
     expect(page.find(SEND)).toHaveLength(0)
     nonce = Response.json(
       { code: "already_decided", message: "for the log" },
@@ -514,7 +602,7 @@ describe(SEND, () => {
   })
 
   test.each([
-    ["refused", "The gate refused to run this. Nothing was sent."],
+    ["refused", "eido did not do it. Nothing was sent."],
     ["failed", "This failed. Nothing was sent."],
   ])(
     "an execution that %s is said, and can be written again",
@@ -581,7 +669,7 @@ describe(SEND, () => {
     [NETWORK_DOWN, "Can't reach eido. Nothing was sent. Try again."],
     [
       refusal("gate_unavailable", 503),
-      "The gate does not answer. Nothing was sent. Try again.",
+      "eido does not answer. Nothing was sent. Try again.",
     ],
     [
       refusal("connector_paused", 409),
@@ -589,7 +677,7 @@ describe(SEND, () => {
     ],
     [
       { ...proposed(), state: "rejected" },
-      "The gate did not take this. Nothing was sent.",
+      "eido did not accept this. Nothing was sent.",
     ],
     [{ odd: true }, "Can't reach eido. Nothing was sent. Try again."],
   ])(
@@ -631,7 +719,7 @@ describe(SEND, () => {
     })
     await openRow("Kai Mercer")
     expect(page.find(SEND)).toHaveLength(0)
-    expect(page.href("Enroll this device")).toBe(
+    expect(page.href("Set up this device")).toBe(
       `/enroll?next=${encodeURIComponent(`/?open=replies&doc=${DOCS.kai}`)}`
     )
   })
@@ -686,7 +774,7 @@ describe("a reply the gate already holds", () => {
       },
     })
     await openRow("Kai Mercer")
-    await shows("The gate's answer did not arrive.")
+    await shows("No answer from your Mac.")
     await page.press("Discard")
     expect(page.alert()).toBe("It was not discarded. Try again.")
     await page.press("Discard")
@@ -910,6 +998,7 @@ describe("full size", () => {
     expect(messages()).toContain("First hello")
     // A name is whatever the sender wrote, so its address stands beside it.
     expect(messages()).toContain(`Kai Mercer ${KAI}`)
+    expect(line()).toBe("waits")
     expect(page.text()).toContain("Kai invites you to dinner.")
     expect(page.text()).toContain("Wants A yes or a no, by Friday")
     expect(page.text()).toContain("Dinner last monthsame person, Sep 12")
@@ -922,6 +1011,16 @@ describe("full size", () => {
     expect(isOpen("Kai Mercer")).toBe("true")
     await openRow("Harbor Marina")
     expect(isOpen("Kai Mercer")).toBe("false")
+  })
+
+  test("the next one comes up after Done, and a second press does not close it too", async () => {
+    await fullSize()
+    await waitUntil(() => !isOff("Done"), "Done never worked")
+    await page.press("Done")
+    await page.settle()
+    expect(isOpen("Harbor Marina")).toBe("true")
+    expect(isOff("Done")).toBe(true)
+    await waitUntil(() => !isOff("Done"), "Done never worked")
   })
 
   test("saves the text as a draft, which no list calls sent", async () => {
@@ -946,9 +1045,13 @@ describe("full size", () => {
     })
     await page.press("Save as draft")
     await shows("Not saved yet: it waits for you.")
+    // eido cannot take a draft out of the mailbox, so it does not offer to.
+    expect(page.text()).toContain(
+      "Takes effect at once. The draft stays until you delete it in your mail."
+    )
     await page.press("Save as draft")
     await shows("Saved as a draft in your mailbox.")
-    // eido can undo a draft and nobody is told, so a tap is enough.
+    // Nobody is told of a draft, so a tap is enough.
     expect(passkey).not.toHaveBeenCalled()
   })
 
@@ -966,7 +1069,7 @@ describe("full size", () => {
     for (const name of groups) await page.press(name)
     expect(names().slice(3)).toEqual([
       "BoatyardQuote for the keel2 days",
-      "Robin ValePhotos from the weekend, unreadby email, 3 days",
+      "Robin Vale, unreadPhotos from the weekendby email, 3 days",
       "Policy renewsExample InsuranceNov 4",
       "Example ShopFrom Example Shop, 3 unreadby email, 18 messages",
       "Example NewsFrom Example Newsby email, 18 messages",
@@ -1107,7 +1210,7 @@ describe("mail of one sender", () => {
       archiving({ [NONCE]: waits(replyIntent(YES)) })
     )
     await page.press(BUTTON)
-    await shows("The gate holds something else than this.")
+    await shows("This does not match what eido stored.")
     expect(server.to(TAP)).toEqual([])
     expect(passkey).not.toHaveBeenCalled()
   })
@@ -1142,7 +1245,7 @@ describe("mail of one sender", () => {
   })
 
   test.each([
-    ["refused", "The gate refused to run this. Nothing was archived."],
+    ["refused", "eido did not do it. Nothing was archived."],
     [undefined, "The archive is not confirmed."],
   ])("an execution %s is not called archived", async (execution, said) => {
     await openShop(archiving({ [TAP]: decided(execution) }))
@@ -1161,7 +1264,7 @@ describe("mail of one sender", () => {
         covered: 18,
         left: 0,
       },
-      "The gate did not take this. Nothing was archived.",
+      "eido did not accept this. Nothing was archived.",
     ],
   ])("one that is not proposed says why", async (answer, said) => {
     await openShop(archiving({ [ARCHIVE]: answer }))
@@ -1324,17 +1427,28 @@ describe("keys", () => {
     expect((await page.key("Escape")).defaultPrevented).toBe(false)
   })
 
-  test("d is Done for the row in hand, once, and nothing with none in hand", async () => {
+  test("m is Done for the row in hand, once, and nothing with none in hand", async () => {
     const { asked } = await card()
-    expect((await page.key("d")).defaultPrevented).toBe(false)
+    expect((await page.key("m")).defaultPrevented).toBe(false)
     await page.key("j")
     await page.key("j")
-    await page.key("d", { repeat: true })
-    expect((await page.key("d")).defaultPrevented).toBe(true)
-    await page.key("d")
+    await page.key("m", { repeat: true })
+    expect((await page.key("m")).defaultPrevented).toBe(true)
+    await page.key("m")
     expect(
       asked.filter(({ method }) => method === "POST").map(({ path }) => path)
     ).toEqual(["/api/core/obligations/21/resolve"])
+  })
+
+  test("a second m leaves the row alone that the keyboard went on to", async () => {
+    const { asked } = await card()
+    const changes = () => asked.filter(({ method }) => method === "POST")
+    act(() => row("Harbor Marina").focus())
+    await page.key("m")
+    expect(changes()).toEqual([])
+    await act(() => new Promise((done) => setTimeout(done, SECOND_PRESS_MS)))
+    await page.key("m")
+    expect(changes()).toHaveLength(1)
   })
 
   test("only the card the keys are for answers", async () => {
@@ -1378,7 +1492,7 @@ describe("away and back", () => {
       expect(isOff(name), name).toBe(true)
     expect(page.get(SEND).title).toBe("Unavailable offline")
     await page.key("j")
-    await page.key("d")
+    await page.key("m")
     expect(asked.filter(({ method }) => method === "POST")).toEqual([])
   })
 
@@ -1402,6 +1516,109 @@ describe("away and back", () => {
   })
 })
 
+describe("a reply that is half written", () => {
+  const MINE = "Yes, see you at six"
+  /** The card closes, as it does when another one of its kind opens, and is opened again. */
+  const openAgain = async (routes: Routes = {}) => {
+    await page.show(null)
+    const server = await card(routes)
+    await openRow("Kai Mercer")
+    return server
+  }
+  const sending = (over: Routes = {}): Routes => ({
+    [PROPOSE]: proposed(),
+    [NONCE]: waits(replyIntent(MINE)),
+    [DECIDE]: decided("executed"),
+    ...over,
+  })
+  const kept = () => window.sessionStorage.length > 0
+
+  test("is there when the card is opened again, each in its own conversation", async () => {
+    await card()
+    await openRow("Kai Mercer")
+    await page.press("Another day")
+    await write(MINE)
+    await openAgain()
+    expect(field().value).toBe(MINE)
+    await page.press("Say yes")
+    expect(field().value).toBe(YES)
+    await openRow(names().find((name) => !name.startsWith("Kai")) ?? "")
+    expect(field().value).not.toBe(MINE)
+  })
+
+  test("is there after the session ended on Send", async () => {
+    const away = vi
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => undefined)
+    await card({ [PROPOSE]: new Response(null, { status: 401 }) })
+    await openRow("Kai Mercer")
+    await write(MINE)
+    await page.press(SEND)
+    expect(away).toHaveBeenCalledTimes(1)
+    await openAgain()
+    expect(field().value).toBe(MINE)
+  })
+
+  test("is forgotten once it is sent, also when the card closed meanwhile", async () => {
+    signs()
+    const server = await card(sending())
+    await openRow("Kai Mercer")
+    await write(MINE)
+    expect(kept()).toBe(true)
+    await page.press(SEND)
+    await page.show(null)
+    await waitUntil(() => server.to(DECIDE).length > 0, "it was never signed")
+    await waitUntil(() => !kept(), "the words of a sent reply stayed")
+  })
+
+  test("is forgotten when it was sent somewhere else", async () => {
+    await card()
+    await openRow("Kai Mercer")
+    await write(MINE)
+    await page.show(null)
+    await card({
+      [LIST]: listOf({
+        needsReply: [
+          {
+            ...kai,
+            live: {
+              intentId: "i-9",
+              kind: "email.reply",
+              tier: "approval",
+              state: "executed",
+            },
+          },
+        ],
+      }),
+    })
+    expect(kept()).toBe(false)
+  })
+
+  test("is forgotten when it is turned down, and kept when it did not go out", async () => {
+    cancels()
+    await card(sending())
+    await openRow("Kai Mercer")
+    await write(MINE)
+    await page.press(SEND)
+    await shows("Cancelled. Nothing was sent.")
+    expect(kept()).toBe(true)
+    await page.press("Discard")
+    expect(field().value).toBe(YES)
+    expect(kept()).toBe(false)
+  })
+
+  test("what is stored reads as nothing when it is not a reply", async () => {
+    saveTextDraft("replies", '{"12":{"edits":{"0":7}},"13":4}')
+    await card()
+    await openRow("Kai Mercer")
+    expect(field().value).toBe(YES)
+    await page.show(null)
+    saveTextDraft("replies", "{")
+    await openAgain()
+    expect(field().value).toBe(YES)
+  })
+})
+
 const settle = async () => {
   await page.settle()
   await page.settle()
@@ -1421,7 +1638,7 @@ describeStates("replies states", [
     },
     settle,
     role: "status",
-    message: "Nobody is waiting to hear from you.",
+    message: "You owe no replies",
   },
   {
     state: "core away",

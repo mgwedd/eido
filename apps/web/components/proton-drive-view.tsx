@@ -16,11 +16,22 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@eido/ui/components/collapsible"
-import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
+import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { FlatCard as Card } from "@/components/flat-card"
+import { InfoTip } from "@/components/info-tip"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
+import {
+  LoadingRows,
+  NoticeLine,
+  UNREACHABLE,
+  type Notice,
+} from "@/components/settings-parts"
+import { useUnsavedForm } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   closeSetting,
   outcomeMessage,
@@ -40,24 +51,6 @@ import {
   treeOf,
   type DriveTree,
 } from "@/lib/proton-drive"
-
-type Notice = { role: "status" | "alert"; text: string }
-
-function NoticeLine({ notice }: { notice: Notice | null }) {
-  if (notice === null) return null
-  return (
-    <p
-      role={notice.role}
-      className={
-        notice.role === "alert"
-          ? "text-sm text-destructive"
-          : "text-sm text-muted-foreground"
-      }
-    >
-      {notice.text}
-    </p>
-  )
-}
 
 /** shadcn's File Tree: a folder is a Collapsible, a file a row. Names are the folder's own text. */
 function FileTree({ tree }: { tree: DriveTree }) {
@@ -123,16 +116,13 @@ function FolderCard({
         <h3 id={id} className="min-w-0 truncate text-base font-semibold">
           {folder.name}
         </h3>
-        <Badge variant={locked ? "outline" : "secondary"}>
-          {locked ? "No link" : "Signed"}
-        </Badge>
+        {locked ? <Badge variant="outline">No link</Badge> : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {locked ? (
-          <p role="alert" className="text-sm text-destructive">
-            The gate does not hold this folder&apos;s link. Remove the folder
-            and add it again.
-          </p>
+          <ProblemLine>
+            eido has no link to this folder. Remove it and add it again.
+          </ProblemLine>
         ) : null}
         <div className="flex flex-wrap gap-2">
           <Button
@@ -189,6 +179,7 @@ function AddFolder({
   const password = React.useRef<HTMLInputElement>(null)
   const [name, setName] = React.useState("")
   const [problem, setProblem] = React.useState<string | null>(null)
+  const unsaved = useUnsavedForm()
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -215,6 +206,7 @@ function AddFolder({
     } finally {
       if (link.current) link.current.value = ""
       if (password.current) password.current.value = ""
+      unsaved.clear()
     }
   }
 
@@ -229,13 +221,9 @@ function AddFolder({
       <CardContent>
         <form
           className="flex flex-col gap-4"
+          onChange={unsaved.onChange}
           onSubmit={(event) => void submit(event)}
         >
-          <p className="text-sm text-muted-foreground">
-            In Proton Drive, share the folder with a link that lets people view
-            only, then paste the link here. The gate refuses a link that lets
-            people edit.
-          </p>
           <Field>
             <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
             <Input
@@ -248,11 +236,15 @@ function AddFolder({
           </Field>
           <Field data-invalid={problem !== null || undefined}>
             <SavedAs name="eido Proton Drive link" />
-            <FieldLabel htmlFor={`${id}-link`}>Share link</FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={`${id}-link`}>View-only link</FieldLabel>
+              <InfoTip label="How to get a view-only link">
+                In Proton Drive, share the folder with a link that only lets
+                people view; one that lets them edit is refused. The link stays
+                on your Mac and is not shown again.
+              </InfoTip>
+            </div>
             <Input ref={link} id={`${id}-link`} {...secret} />
-            <FieldDescription>
-              Kept in the gate&apos;s vault and never shown again.
-            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor={`${id}-password`}>
@@ -260,6 +252,9 @@ function AddFolder({
             </FieldLabel>
             <Input ref={password} id={`${id}-password`} {...secret} />
           </Field>
+          <p className="text-sm text-muted-foreground">
+            Its files join what eido searches on this Mac.
+          </p>
           <ConfirmButton
             type="submit"
             strength="passkey"
@@ -278,11 +273,11 @@ function AddFolder({
   )
 }
 
+type DriveLoad = ViewLoad<GateProtonDriveView> | { status: "loading" }
+
 /** Loads the view, signs each change and looks into folders. */
 function useProtonDrive() {
-  const [load, setLoad] = React.useState<
-    ViewLoad<GateProtonDriveView> | { status: "loading" }
-  >({ status: "loading" })
+  const [load, setLoad] = React.useState<DriveLoad>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
   const [busy, setBusy] = React.useState(false)
   /** What the last action came to, and the card it belongs under: a folder's id, or "add". */
@@ -304,13 +299,15 @@ function useProtonDrive() {
           )
           return
         }
-        setLoad(next)
+        setLoad(keepShown<DriveLoad>(next))
       })
       .catch(() => {
         // Aborted on unmount; nothing to show.
       })
     return () => controller.abort()
   }, [attempt])
+  // The passkey sheet gives the focus back as it closes, mid-change.
+  useRefreshOnReturn(() => setAttempt((n) => n + 1), { paused: busy })
 
   const folders = load.status === "ready" ? load.view.settings.folders : []
 
@@ -380,35 +377,25 @@ function useProtonDrive() {
 function ProtonDriveScreen(state: ReturnType<typeof useProtonDrive>) {
   const { load, folders, busy, look } = state
   if (load.status === "loading" || load.status === "expired")
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading Proton Drive…
-      </p>
-    )
+    return <LoadingRows label="Loading Proton Drive…" count={2} />
   if (load.status !== "ready")
     return (
-      <div className="flex flex-col gap-3">
-        <p role="alert" className="text-sm text-destructive">
-          {load.status === "unreachable"
-            ? "The gate did not answer. Check that Tailscale is connected."
-            : "The Proton Drive settings could not be read."}
-        </p>
-        <Button
-          variant="outline"
-          onClick={state.onRetry}
-          className="min-h-11 self-start"
-        >
-          Retry
-        </Button>
-      </div>
+      <ReadProblem
+        text={
+          load.status === "unreachable"
+            ? UNREACHABLE
+            : "Proton Drive could not be read."
+        }
+        onRetry={state.onRetry}
+      />
     )
   return (
     <>
       {load.view.verified ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          The stored folders could not be verified, so nothing is read from
-          Proton Drive. Add them again.
-        </p>
+        <ProblemLine>
+          These folders could not be checked, so nothing is read from Proton
+          Drive. Add them again.
+        </ProblemLine>
       )}
       {folders.map((folder) => (
         <FolderCard

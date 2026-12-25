@@ -10,6 +10,7 @@ import type {
   GateFileHelperRequest,
   GateFileHelperResponse,
   GateFileRoot,
+  GateNotPutBack,
   Intent,
   ThingsRestore,
 } from "@eido/schemas"
@@ -28,7 +29,7 @@ import {
 } from "./connectors"
 import { UNDOABLE_KINDS } from "./decisions/places"
 import { ownerApproved, runProblem } from "./decisions/run"
-import { CLOSED_REASON } from "./intents"
+import { AGAIN_REASON, CLOSED_REASON, FAILED_REASON } from "./intents"
 import { atomically } from "./transaction"
 import {
   clearConnectorSessionUnavailable,
@@ -95,10 +96,13 @@ export interface UpstreamWriter {
  */
 export class WriteRefusedError extends Error {
   readonly code: string
-  constructor(code: string) {
+  /** For an Undo that found the item changed: the parts it left, none of them put back. */
+  readonly notPutBack: readonly NotPutBack[] | undefined
+  constructor(code: string, notPutBack?: readonly NotPutBack[]) {
     super(`write refused: ${code}`)
     this.name = "WriteRefusedError"
     this.code = code
+    this.notPutBack = notPutBack
   }
 }
 
@@ -144,7 +148,9 @@ export function bridgeDestinationFor(kind: string): string | undefined {
 export type WriteTransport = (request: WriteRequest) => Promise<UpstreamResult>
 export type ExecutionResult =
   | { ok: true; upstreamRef: string | null; result: unknown }
-  | { ok: false; code: string }
+  | { ok: false; code: string; notPutBack?: readonly NotPutBack[] }
+
+type NotPutBack = GateNotPutBack["field"]
 
 type Direction = "execute" | "undo"
 type Stored = {
@@ -672,16 +678,21 @@ export function createExecutor(
     })
 
   /**
-   * The restore script found the item changed since eido's write and wrote nothing. As for a file
-   * create's `content_changed`, the claim is released, so a repeated Undo answers the same way and
-   * not as a write that may have run.
+   * An Undo of a change to Things that wrote nothing: nothing of the item reads as eido left it any
+   * more, or it could not be read. As for a file create's `content_changed`, the claim is released,
+   * so a repeated Undo looks again and does not answer as a write that may have run.
    */
-  const changedSince = (id: string): ExecutionResult =>
-    atomically(db, () => {
+  const nothingUndone = (id: string, error: WriteRefusedError) =>
+    atomically(db, (): ExecutionResult => {
       db.prepare(
         "DELETE FROM execution_attempts WHERE intent_id=? AND direction='undo'"
       ).run(id)
-      return refuse(id, "undo", "item_changed")
+      return {
+        ...refuse(id, "undo", error.code),
+        ...(error.notPutBack === undefined
+          ? {}
+          : { notPutBack: error.notPutBack }),
+      }
     })
 
   /** Where a write that threw goes: released, unknown, or failed with `code`. */
@@ -698,8 +709,8 @@ export function createExecutor(
         ? unknown(id, direction)
         : direction === "undo" &&
             error instanceof WriteRefusedError &&
-            error.code === "item_changed"
-          ? changedSince(id)
+            ["item_changed", "item_unreadable"].includes(error.code)
+          ? nothingUndone(id, error)
           : fail(
               id,
               direction,
@@ -708,7 +719,7 @@ export function createExecutor(
 
   /**
    * The answer for a step that may not run now. One whose proposer the owner has since closed ends
-   * there; any other stays as it is.
+   * there, and so does a resend whose change was asked for again; any other stays as it is.
    */
   const notAllowed = (
     id: string,
@@ -717,7 +728,7 @@ export function createExecutor(
   ): ExecutionResult | undefined => {
     const problem = runProblem(db, { id, ...stored }, intent)
     if (problem === undefined) return undefined
-    return problem === CLOSED_REASON
+    return problem === CLOSED_REASON || problem === AGAIN_REASON
       ? fail(id, "execute", problem)
       : refuse(id, "execute", problem)
   }
@@ -1360,7 +1371,7 @@ export function createExecutor(
         id,
         direction,
         error,
-        "upstream_error",
+        FAILED_REASON,
         prepared.request.connector
       )
     }
@@ -1394,7 +1405,7 @@ export function createExecutor(
         inverse = prepared.restore ?? prepared.intent
       }
     } catch {
-      return fail(id, direction, "upstream_error")
+      return fail(id, direction, FAILED_REASON)
     }
     return atomically(db, () => {
       const current = readIntent(db, id)

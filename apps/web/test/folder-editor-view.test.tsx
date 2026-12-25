@@ -111,7 +111,7 @@ describe("starting", () => {
   test("fills the editor with the signed list", async () => {
     gate(json(signedRoots))
     await render()
-    expect(status()).toBe("2 folders")
+    expect(status()).toBe("")
     expect(rows()).toEqual([
       ["notes", "/Users/owner.example/Notes", ".eido-trash"],
       ["studio", "/Users/owner.example/Studio", ".eido-trash"],
@@ -119,7 +119,7 @@ describe("starting", () => {
     const labels = [
       ...container.querySelectorAll("li")[0]!.querySelectorAll("label"),
     ].map((label) => label.textContent)
-    expect(labels).toEqual(["Id", "Path", "Trash name"])
+    expect(labels).toEqual(["Name", "Path", "Trash name"])
   })
 
   test("a list kept for review comes back without asking the gate", async () => {
@@ -146,15 +146,15 @@ describe("starting", () => {
   })
 })
 
-test("a list that could not be read is read again on Try again", async () => {
+test("a list that could not be read is read again on Retry", async () => {
   let up = false
   gate(() => (up ? json(signedRoots)() : json({}, 500)()))
   await render()
-  expect(alertText()).toBe("Could not read the allowed folders from the gate.")
+  expect(alertText()).toBe("The allowed folders could not be read.")
   up = true
-  await click(button(/^Try again$/))
+  await click(button(/^Retry$/))
   await act(settle)
-  expect(status()).toBe("2 folders")
+  expect(rows()).toHaveLength(2)
 })
 
 describe("editing", () => {
@@ -162,7 +162,6 @@ describe("editing", () => {
     gate(json(signedRoots))
     await render()
     await click(button(/^Add folder$/))
-    expect(status()).toBe("3 folders")
     expect(rows()[2]).toEqual(["", "", ".eido-trash"])
   })
 
@@ -210,7 +209,7 @@ describe("reviewing", () => {
     await click(button(/^Review$/))
     expect(open).not.toHaveBeenCalled()
     expect(readDraft()).toBeUndefined()
-    expect(alertText()).toBe("Ids use lowercase letters, digits and dashes.")
+    expect(alertText()).toBe("Names use lowercase letters, digits and dashes.")
     expect(
       [inputs(0)[0], inputs(1)[0]].map((input) =>
         input?.getAttribute("aria-invalid")

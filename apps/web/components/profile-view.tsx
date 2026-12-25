@@ -1,6 +1,7 @@
 "use client"
 
 import { LogOut, Mail, Pencil, Plus, X } from "lucide-react"
+import Link from "next/link"
 import * as React from "react"
 
 import { Badge } from "@eido/ui/components/badge"
@@ -12,6 +13,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { useSignOut } from "@/components/ask-chat"
+import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
 import {
   AddressDialog,
@@ -19,17 +22,12 @@ import {
   YouDialog,
   type AddressTarget,
 } from "@/components/profile-dialogs"
-import {
-  Group,
-  LoadingRows,
-  LoadProblem,
-  OpenFull,
-} from "@/components/settings-parts"
+import { Group, LoadingRows, OpenFull } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
-import { interceptSignOut } from "@/lib/auth/sign-out"
 import {
   FIELD_MESSAGES,
   accountRows,
@@ -41,6 +39,7 @@ import {
   type Entity,
   type ProfilePageData,
 } from "@/lib/profile"
+import { thingHref } from "@/lib/things"
 
 type ProfileState =
   | { status: "loading" }
@@ -141,31 +140,59 @@ const mailMark = (
   <Mail aria-hidden className="size-4 shrink-0 text-muted-foreground" />
 )
 
-/** The assistant's own address. It is set up on the Mac, so it has no edit control. */
-function SendsAs({ sendFrom }: { sendFrom: ProfilePageData["sendFrom"] }) {
-  return (
-    <li>
+const toConnections = (
+  <Link
+    href={thingHref("connections")}
+    className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+  >
+    Connections
+  </Link>
+)
+
+/** Every account eido sends email from. Connections is where one is added or signed in again. */
+function SendsFrom({ accounts }: { accounts: ProfilePageData["sendsFrom"] }) {
+  if (accounts === null || accounts.length === 0)
+    return (
+      <li>
+        <ThingRow
+          mark={mailMark}
+          title={
+            accounts === null
+              ? "Could not check what sends your email"
+              : "No account sends your email"
+          }
+        >
+          {toConnections}
+        </ThingRow>
+      </li>
+    )
+  return accounts.map(({ name, address, waits }) => (
+    <li key={name}>
       <ThingRow
         mark={mailMark}
-        title={
-          typeof sendFrom === "string"
-            ? sendFrom
-            : sendFrom === null
-              ? "Not configured"
-              : "Unavailable"
+        title={address ?? name}
+        detail={
+          waits
+            ? `${name} waits for you before it can send`
+            : `Sends your email with ${name}`
         }
-        detail="Sends your email"
-      />
+      >
+        {waits ? toConnections : null}
+      </ThingRow>
     </li>
-  )
+  ))
 }
 
 /** Sign out is a plain link, never a prefetched one. */
 function SignOut() {
+  const signOut = useSignOut()
   return (
     <a
       href="/auth/logout"
-      onClick={interceptSignOut}
+      onClick={(event) => {
+        event.preventDefault()
+        signOut()
+      }}
       className={`${buttonVariants({ variant: "outline" })} min-h-11`}
     >
       <LogOut aria-hidden />
@@ -242,9 +269,7 @@ function Addresses({
         ))}
       </ThingRows>
       {removeFailed ? (
-        <p role="alert" className="text-sm text-destructive">
-          {FIELD_MESSAGES.generic}
-        </p>
+        <ProblemLine>{FIELD_MESSAGES.generic}</ProblemLine>
       ) : null}
     </Group>
   )
@@ -352,13 +377,9 @@ function DefaultEntityControl({
             : `Default business: ${nameOf(current)}`}
       </p>
       {failed ? (
-        <p
-          role="alert"
-          data-slot="default-entity-error"
-          className="text-sm text-destructive"
-        >
+        <ProblemLine data-slot="default-entity-error">
           {FIELD_MESSAGES.generic}
-        </p>
+        </ProblemLine>
       ) : null}
     </div>
   )
@@ -380,7 +401,6 @@ function Businesses({
   return (
     <Group
       title="Businesses"
-      tip="The tag starts every calendar invitation and title for that business."
       action={
         <Button
           variant="outline"
@@ -570,7 +590,7 @@ function ProfileCards({
                 {profile === null ? <NoProfile /> : null}
                 <ThingRows>
                   <YouRows data={data} />
-                  <SendsAs sendFrom={data.sendFrom} />
+                  <SendsFrom accounts={data.sendsFrom} />
                 </ThingRows>
               </Group>
               {profile === null ? null : (
@@ -637,10 +657,7 @@ function ProfileBody({
   if (state.status === "unreachable")
     return (
       <>
-        <LoadProblem
-          message="Could not reach the data store."
-          onRetry={onRetry}
-        />
+        <ReadProblem text="Couldn't load your profile." onRetry={onRetry} />
         <div>
           <SignOut />
         </div>

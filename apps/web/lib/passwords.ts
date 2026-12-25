@@ -5,6 +5,7 @@ import {
   type PasswordTidyAct,
   type PasswordTidyResponse,
 } from "@eido/schemas"
+import { formatDocumentDate, formatSourceLabel } from "@/lib/documents"
 import { call, type Answer } from "@/lib/replies/core"
 
 // Moving a written-down password into a password manager (ADR 0023). The owner's manager makes the
@@ -141,8 +142,15 @@ const SOURCES: Readonly<Record<string, SourceWords>> = {
 export const sourceWords = (source: string): SourceWords =>
   SOURCES[source] ?? { what: "item", cleanUp: "take it out there." }
 
-/** What an item is called: its title, or what it is. */
-export const itemTitle = ({ title, source }: PasswordItem): string => {
-  const { what } = sourceWords(source)
-  return title ?? `${what.charAt(0).toUpperCase()}${what.slice(1)}`
-}
+/** An item by its title, or by where it is and its day: a conversation has no title of its own. */
+export const itemTitle = ({
+  title = "",
+  source,
+  occurredAt,
+}: PasswordItem): string =>
+  title !== ""
+    ? title
+    : [
+        formatSourceLabel(source),
+        ...(occurredAt === undefined ? [] : [formatDocumentDate(occurredAt)]),
+      ].join(" · ")

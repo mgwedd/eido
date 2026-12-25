@@ -1,5 +1,5 @@
-import { ACCESS_PARTIES } from "@eido/schemas"
-import type { AuditEntry, AuditRun } from "@/lib/activity"
+import { ACCESS_PARTIES, KIND_ACCESS } from "@eido/schemas"
+import { ACTOR_LABEL, type AuditEntry, type AuditRun } from "@/lib/activity"
 import { kindAction } from "@/lib/today"
 
 /** One line of the list: a row on its own, or a run shown at `entry`'s place with its loaded rows. */
@@ -54,12 +54,60 @@ export function mergeRuns(
 export const partyName = (party: string): string =>
   ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? party
 
+/** Who did what a row says. In a run, what went without asking is its party's: `party`. */
+export const actorText = (
+  { displayActor }: Pick<AuditEntry, "displayActor">,
+  party?: string
+): string =>
+  displayActor === "auto" && party !== undefined && party !== "eido"
+    ? `${partyName(party)} on its own`
+    : ACTOR_LABEL[displayActor]
+
 export const changesText = (count: number): string =>
   count === 1 ? "1 change" : `${String(count)} changes`
 
 /** "Add a to-do 8 · Complete a to-do 4", most first. */
-export const kindsText = (kinds: AuditRun["kinds"]): string =>
+export const kindsText = (kinds: Readonly<AuditRun["kinds"]>): string =>
   [...kinds]
     .sort((a, b) => b.count - a.count)
     .map(({ kind, count }) => `${kindAction(kind)} ${String(count)}`)
     .join(" · ")
+
+const TODO_KINDS: ReadonlySet<string> = new Set(
+  Object.entries(KIND_ACCESS).flatMap(([kind, { area }]) =>
+    area === "todos" ? [kind] : []
+  )
+)
+
+/** Whether a row is a change that was made, and not one that was asked for, waits or was let go. */
+export const wasMade = ({ undo, action }: AuditEntry): boolean =>
+  undo !== "none" || action === "execute"
+
+/**
+ * Whether a run changed the owner's to-dos without asking, so that Stop has something to stop. A
+ * change that was made and that nobody approved says so in its row.
+ */
+export const changedTodosUnasked = (
+  run: AuditRun,
+  entries: readonly AuditEntry[]
+): boolean =>
+  run.kinds.some(({ kind }) => TODO_KINDS.has(kind)) &&
+  entries.some((entry) => entry.displayActor === "auto" && wasMade(entry))
+
+/**
+ * What of a run can't be undone, by name: "Buy soil, Water the plot and 4 more". The gate names the
+ * newest few of each kind, and a kind it has no names for is counted.
+ */
+export function cannotUndoText({ cannotUndo }: AuditRun): string | undefined {
+  if (cannotUndo.length === 0) return undefined
+  return cannotUndo
+    .map((one) => {
+      const names = one.titles ?? []
+      const rest = one.count - names.length
+      if (names.length === 0) return kindsText([one])
+      return rest > 0
+        ? `${names.join(", ")} and ${String(rest)} more`
+        : names.join(", ")
+    })
+    .join(" · ")
+}

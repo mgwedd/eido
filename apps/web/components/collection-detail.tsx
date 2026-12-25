@@ -5,12 +5,12 @@ import * as React from "react"
 import { Button } from "@eido/ui/components/button"
 import { Input } from "@eido/ui/components/input"
 import { AskAbout } from "@/components/ask-about"
+import { ReadProblem } from "@/components/day-section"
 import { documentName } from "@/components/document-row"
 import {
   CardFoot,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
   RowActions,
@@ -18,6 +18,7 @@ import {
 } from "@/components/list-parts"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   archiveCollection,
@@ -179,15 +180,15 @@ export function CollectionDetail({
 
       {banner.kind === "removed" ? <ListNote>{banner.message}</ListNote> : null}
       {banner.kind === "failed" ? (
-        <LoadFailed message={banner.message} onRetry={banner.retry} />
+        <ReadProblem text={banner.message} onRetry={banner.retry} />
       ) : null}
 
       {members.kind === "loading" ? (
         <LoadingRows label="Loading the documents…" rows={2} />
       ) : null}
       {members.kind === "failed" ? (
-        <LoadFailed
-          message={LOAD_FAILED}
+        <ReadProblem
+          text={LOAD_FAILED}
           onRetry={() => {
             setMembers({ kind: "loading" })
             setAttempt((count) => count + 1)
@@ -319,9 +320,9 @@ export function CollectionDetail({
             Cancel
           </Button>
           {panel.taken ? (
-            <p role="alert" className="basis-full text-sm text-destructive">
+            <ProblemLine className="basis-full">
               A collection named {panel.value.trim()} already exists.
-            </p>
+            </ProblemLine>
           ) : null}
         </form>
       ) : null}

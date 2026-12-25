@@ -2,13 +2,19 @@ import { createHash } from "node:crypto"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import type { GatePrepareApproval } from "@eido/schemas"
 import { batchStrength, tapBatch } from "@/lib/approval/batch"
-import { strengthOf, tapApproval } from "@/lib/approval/sign"
+import {
+  strengthOf,
+  strengthOnceEdited,
+  tapApproval,
+  tapEffect,
+} from "@/lib/approval/sign"
 import { json, stubOwnerGate } from "./owner-gate"
 
 const payload = '{"args":{"title":"Buy stamps"},"kind":"things.add_todo"}'
 const step = (intentId: string): GatePrepareApproval => ({
   intentId,
   kind: "things.add_todo",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload,
@@ -25,6 +31,23 @@ const approved = (intentId: string) =>
   json(200, { intentId, state: "approved", nudge: false })
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe("what a tap is said to do", () => {
+  test("a draft is never said to be undone, and everything else is", () => {
+    expect(tapEffect(["things.add_todo", "email.label"])).toBe(
+      "Takes effect at once. You can undo it after."
+    )
+    expect(tapEffect(["email.draft"])).toBe(
+      "Takes effect at once. The draft stays until you delete it in your mail."
+    )
+    expect(tapEffect(["email.draft", "email.draft"])).toBe(
+      "Takes effect at once. Drafts stay until you delete them in your mail."
+    )
+    expect(tapEffect(["email.draft", "email.label"])).toBe(
+      "Takes effect at once. You can undo it after. The draft stays until you delete it in your mail."
+    )
+  })
+})
 
 describe("how a step is confirmed", () => {
   test("invariant: what others see, or cannot be taken back, is never a tap", () => {
@@ -46,6 +69,20 @@ describe("how a step is confirmed", () => {
     expect(strengthOf({ kind: "email.draft" })).toBe("tap")
     expect(strengthOf({ kind: "email.draft", injection })).toBe("passkey")
     expect(strengthOf({ kind: "things.add_todo", injection })).toBe("tap")
+  })
+
+  test("the gate's own word goes first, and an edited step takes the passkey but for to-dos and drafts", () => {
+    expect(strengthOf({ kind: "file.rename", confirm: "passkey" })).toBe(
+      "passkey"
+    )
+    expect(strengthOf({ kind: "file.rename", editedFrom: "x" })).toBe("passkey")
+    expect(strengthOnceEdited({ kind: "file.rename" })).toBe("passkey")
+    expect(strengthOnceEdited({ kind: "email.label" })).toBe("passkey")
+    expect(strengthOnceEdited({ kind: "email.draft" })).toBe("tap")
+    expect(strengthOnceEdited({ kind: "things.update_todo" })).toBe("tap")
+    expect(strengthOnceEdited({ kind: "apple.reminder_create" })).toBe(
+      "passkey"
+    )
   })
 
   test("one that was altered and put up again is signed, whatever the step", () => {

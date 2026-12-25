@@ -5,11 +5,15 @@ import type { Setup } from "../test-fixtures"
 import { propose } from "../intents"
 import { mailRules, openRules } from "./rules.test-support"
 import {
+  DRAFT_HOLD_WORDS,
+  givesSecret,
+  HOLD_WORDS,
   holdsSecret,
   judgeEmail,
   looksWeighty,
   plainAddress,
   recipientDomains,
+  saidBefore,
 } from "./email-rules"
 
 let current: Setup | undefined
@@ -73,7 +77,7 @@ describe("what a text looks to be about", () => {
     "Can you confirm that the shop opens at nine?",
   ])("lets %j through", (text) => {
     expect(looksWeighty(text, config)).toBe(false)
-    expect(holdsSecret(text)).toBe(false)
+    expect(holdsSecret({ subject: "Saturday", body: text })).toBe(false)
   })
 
   it.each([
@@ -86,8 +90,47 @@ describe("what a text looks to be about", () => {
     "ghp_abcdefghijklmnop1234",
     "QUJD".repeat(20),
     "-----BEGIN KEY-----",
-  ])("reads %j as a secret", (text) => {
-    expect(holdsSecret(text)).toBe(true)
+    "Here is the private key",
+    "The API-key will follow",
+    "one time code to follow",
+    "1.2.3.4.5.6.7.8.9.0.1.2",
+    "AKIAABCDEFGHIJKL",
+    "!-".repeat(120),
+    "\uff21".repeat(70),
+    "The codes are below: 4471",
+    // What only the shared finder knows.
+    "The guest wifi is Orchard, pwd VelvetHarbor9",
+    "The alarm pin is 4471, please lock up.",
+    "Door code: 77 31 90",
+    "pw = VelvetHarbor9",
+    "Das WLAN-Passwort ist velvetorchard",
+    "le mot de passe : velvetorchard",
+    "la contrase\u00F1a es velvetorchard",
+    "The passw\u043Erd is velvetorchard",
+    "What opens the gate? The keypad, 4417",
+    // It says nothing but that there is one, and so an email nobody asked for waits.
+    "Dein Passwort ist falsch",
+  ])("reads %j as a secret, in the text and in the subject", (text) => {
+    expect(holdsSecret({ subject: "Saturday", body: text })).toBe(true)
+    expect(holdsSecret({ subject: text, body: "See above." })).toBe(true)
+  })
+
+  it.each([
+    ["Your code", "482913"],
+    ["Wifi password", "velvetorchard"],
+    ["482913", "The subject is your sign-in code."],
+  ])("reads the subject %j and the text %j together", (subject, body) => {
+    expect(givesSecret({ subject, body })).toBe(true)
+    expect(holdsSecret({ subject, body })).toBe(true)
+  })
+})
+
+describe("the note on a card", () => {
+  it("drops the reason to wait once the owner edited the email", () => {
+    expect(saidBefore(`From Claude. ${HOLD_WORDS.secret}`)).toBe("From Claude.")
+    expect(saidBefore(DRAFT_HOLD_WORDS)).toBeUndefined()
+    expect(saidBefore("From Claude.")).toBe("From Claude.")
+    expect(saidBefore(null)).toBeUndefined()
   })
 })
 
@@ -154,6 +197,59 @@ describe("judgeEmail", () => {
       rule: "listed",
     })
   })
+
+  it.each([
+    [2, 0, "topic_ask"],
+    [2, 1, "topic_ask"],
+    // It would wait whatever it was about.
+    [1, 0, "asks"],
+  ] as const)(
+    "names the right reason with email at %i and a topic at %i",
+    (every, topic, hold) => {
+      confirm()
+      const rules = mailRules(every, { allow: ["ada@example.com"] })
+      if (current === undefined) throw new Error("not set up")
+      const { db, policy } = current
+      const judged = (thing: string, to: string) =>
+        judgeEmail(
+          db,
+          {
+            party: "claude",
+            layers: [
+              {
+                ...rules,
+                groups: [
+                  ...rules.groups,
+                  {
+                    id: "health",
+                    name: "Health",
+                    kind: "topic",
+                    about: "doctors and tests",
+                    match: [],
+                    areas: ["email"],
+                  },
+                ],
+                lines: [...rules.lines, { party: "claude", thing, act: topic }],
+              },
+            ],
+          },
+          {
+            kind: "email.send",
+            args: { to: [to], subject: "Saturday", body: "Is ten fine?" },
+          },
+          policy.sensitivity
+        )
+      expect(judged("group:health", "cy@example.com")).toEqual({
+        go: false,
+        hold,
+      })
+      // Who it is from beside the topic changes nothing: the topic is what nobody can tell.
+      expect(judged("group:health+listed-0", "ada@example.com")).toEqual({
+        go: false,
+        hold: "topic_ask",
+      })
+    }
+  )
 
   it("does not let a line for a whole mail provider vouch for everyone there", () => {
     const rules = { allow: ["gmail.com"] }
@@ -262,7 +358,7 @@ describe("judgeEmail", () => {
 
   it("holds a domain that looks like a listed one", () => {
     expect(
-      judge({ allow: ["harborline.com"] }, { to: ["ada@harbor1ine.com"] })
+      judge({ allow: ["greenline.com"] }, { to: ["ada@green1ine.com"] })
     ).toEqual({ go: false, hold: "lookalike" })
   })
 
@@ -276,6 +372,21 @@ describe("judgeEmail", () => {
       "sensitive_text",
     ],
     ["a password", { body: "The password is hunter2" }, "secret"],
+    ["a password by a short name", { body: "pwd VelvetHarbor9" }, "secret"],
+    ["a PIN", { body: "The alarm pin is 4471" }, "secret"],
+    ["a spaced code", { body: "Door code: 77 31 90" }, "secret"],
+    ["a code its subject names", { subject: "Code", body: "4829" }, "secret"],
+    ["a code in the subject", { subject: "Pin 4471" }, "secret"],
+    ["a word of a password", { body: "Do you have the password?" }, "secret"],
+    ["one in German", { body: "Hast du das WLAN-Passwort?" }, "secret"],
+    ["one in Spanish", { body: "\u00BFTienes la contrase\u00F1a?" }, "secret"],
+    [
+      "one in Japanese",
+      { body: "\u6697\u8A3C\u756A\u53F7\u306F\uFF1F" },
+      "secret",
+    ],
+    ["a look-alike letter", { body: "Do you have the c\u043Ede?" }, "secret"],
+    ["a card number", { body: "4111 1111 1111 1111" }, "secret"],
   ] as const)("holds %s, even to someone on the list", (_, args, hold) => {
     expect(judge({ allow: ["ada@example.com"] }, args)).toEqual({
       go: false,

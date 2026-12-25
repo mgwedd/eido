@@ -61,22 +61,28 @@ test("it is one line for everything found, with a way to each item and never the
     [PATH]: json(
       200,
       passwordNotice({
-        count: 2,
+        count: 3,
         items: [
           {
             documentId: "doc/1",
             source: "gmail",
-            title: "Boat papers",
+            title: "Garden papers",
             acts: ["trash"],
           },
-          { documentId: "doc-2", source: "messages", acts: [] },
+          {
+            documentId: "doc-2",
+            source: "messages",
+            occurredAt: "2030-01-06T09:00:00.000Z",
+            acts: [],
+          },
+          { documentId: "doc-3", source: "things", title: "", acts: [] },
         ],
       })
     ),
   })
   await show(<PasswordNoticeOnDay />)
   expect(container.querySelector("h3")?.textContent).toBe(
-    "A password is written down in 2 items"
+    "A password is written down in 3 items"
   )
   expect(
     [...container.querySelectorAll("a")].map((link) => [
@@ -84,8 +90,9 @@ test("it is one line for everything found, with a way to each item and never the
       link.textContent,
     ])
   ).toEqual([
-    ["/?open=passwords&id=doc%2F1", "Boat papers"],
-    ["/?open=passwords&id=doc-2", "Text"],
+    ["/?open=passwords&id=doc%2F1", "Garden papers"],
+    ["/?open=passwords&id=doc-2", "Messages · Jan 6"],
+    ["/?open=passwords&id=doc-3", "Things"],
   ])
   expect(container.textContent).toContain(
     "A password manager is a safer place for it."

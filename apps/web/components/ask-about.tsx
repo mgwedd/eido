@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@eido/ui/components/button"
+import { ProblemLine } from "@/components/trace-lines"
 import { threadHref } from "@/lib/things"
 
 /** Starts a chat about what the card shows and goes to it. `start` gives its id, or null when it failed. */
@@ -37,9 +38,9 @@ export function AskAbout({
         Ask about this
       </Button>
       {state === "failed" ? (
-        <p role="alert" className="basis-full text-sm text-destructive">
+        <ProblemLine className="basis-full">
           Couldn&apos;t start a chat about this. Try again.
-        </p>
+        </ProblemLine>
       ) : null}
     </>
   )

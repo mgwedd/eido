@@ -9,18 +9,30 @@ import {
   nameWords,
 } from "./exact"
 import type { Found, PrivateLabel } from "./exact"
-import { findSecrets } from "./mask-secrets"
+import { HIDDEN, findSecrets, secretsOf } from "./mask-secrets"
+import type { MaskedItem } from "./mask-secrets"
 import {
+  BARE_LINK,
   MONEY,
   MONTH,
   foldKeepingPlace,
   foldText,
   placesOf,
+  plainLetters,
   sentences,
 } from "./mask-text"
 import type { Span } from "./mask-text"
+import { isFirstName } from "./mask-words"
 
-export { holdsPassword } from "./mask-secrets"
+export {
+  HIDDEN,
+  askedFor,
+  filedAs,
+  holdsPassword,
+  mentionsSecret,
+  secretsOf,
+} from "./mask-secrets"
+export type { MaskedItem } from "./mask-secrets"
 export { foldText, sentences } from "./mask-text"
 
 // Takes the hidden kinds out of a text before a reader outside the Mac gets it (ADR 0023). The
@@ -32,19 +44,39 @@ export { foldText, sentences } from "./mask-text"
 export type HiddenKind = AccessHide | "secret"
 export type AccessSegment = { text: string } | { hidden: HiddenKind }
 
-export type MaskOptions = {
-  hide: readonly AccessHide[]
-  /** The people and companies on the item, as eido knows them. */
-  names?: readonly string[]
+/** What makes a text sensitive without asking a model. */
+export type SensitiveWords = {
   /** The owner's words for sensitive subjects, by subject. */
   terms: Readonly<Record<string, readonly string[]>>
+  /** The owner's own patterns for them. */
+  flags: readonly string[]
+}
+
+export type MaskOptions = Pick<SensitiveWords, "terms"> & {
+  hide: readonly AccessHide[]
+  /** The owner's own patterns for sensitive subjects, beside their words. */
+  flags?: SensitiveWords["flags"]
+  /** The people and companies on the item, as eido knows them. */
+  names?: readonly string[]
   /**
    * The subject or title the text stands under. "Your sign-in code" over a bare "4829" is what says
    * that the number is one.
    */
   under?: string
+  /**
+   * Every part of the item the text is a part of. A password that only another part gives away is
+   * hidden here too: "Re: x" over "the wifi password is x". Hand in the same list for each part.
+   */
+  item?: MaskedItem
+  /** Passwords that something else in the same answer or thread gives away, from `secretsOf`. */
+  given?: readonly string[]
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
+  /**
+   * A hidden amount or date gets its label only where this asks for it: those are mostly left out,
+   * and a reader who needs them back asks.
+   */
+  label?: readonly ("amount" | "date")[]
 }
 
 /** The owner's words for sensitive subjects as one pattern, or undefined when there are none. */
@@ -62,17 +94,33 @@ function termPattern(terms: MaskOptions["terms"]): RegExp | undefined {
       )
 }
 
-/** Whether the text is about one of the owner's sensitive subjects. */
-export function sensitiveText(
-  text: string,
-  terms: MaskOptions["terms"]
-): boolean {
-  const about = termPattern(terms)
+/** Whether a text, as it stands, holds one of the owner's words or what one of their patterns finds. */
+function sensitiveIn({
+  terms,
+  flags = [],
+}: Pick<MaskOptions, "terms" | "flags">): (text: string) => boolean {
+  const patterns = [
+    termPattern(terms) ?? [],
+    flags.map((source) => {
+      try {
+        return new RegExp(source, "i")
+      } catch {
+        // A malformed pattern of the owner's finds nothing.
+        return []
+      }
+    }),
+  ].flat(2)
+  return (text) => patterns.some((pattern) => pattern.test(text))
+}
+
+/**
+ * Whether a text, such as a title, is about one of the owner's sensitive subjects. This is the one
+ * place that says so without a model, for what every tool lists, finds and answers from.
+ */
+export function sensitiveText(text: string, words: SensitiveWords): boolean {
+  if (text === "") return false
   // Dropping an invisible character can join a word to the next one, so both are read.
-  return (
-    about !== undefined &&
-    [text, foldText(text)].some((form) => about.test(form))
-  )
+  return [text, foldText(text)].some(sensitiveIn(words))
 }
 
 const NUMBERS: readonly RegExp[] = [
@@ -81,16 +129,38 @@ const NUMBERS: readonly RegExp[] = [
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d(?:[ .-]?\d){7,}(?![\d,])/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d{5,}(?![\d,])/g,
   /\b(?=[A-Z0-9-]{0,40}\d)(?=[A-Z0-9-]{0,40}[A-Z])[A-Z0-9][A-Z0-9-]{4,40}\b/g,
+  // The end of a card or account number, as a bank shows it: VISA *4471, ...4471, xx-4471.
+  /(?:[*\u2022\u00B7]{1,20}|(?<!\.)\.{2,20}|(?<![\p{L}\p{N}])x{1,20})[ -]?\d{4,6}(?![\d*])/giu,
+  /\b(?:visa|mastercard|amex|maestro)\s{1,3}\d{4}\b/giu,
 ]
+
+/** A name someone goes by online. Not a place or a time after an "at" sign: "@home". */
+const HANDLE =
+  /(?<![\p{L}\p{N}.@/])@(?!(?:home|work|school|noon|midnight|the|my|our|your)\b)\p{L}[\p{L}\p{N}_.-]{0,39}[\p{L}\p{N}_]/giu
 
 const CONTACT: readonly RegExp[] = [
   /\b[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9-]{1,62}){0,3}\.(?:com|org|net|io|co|us|uk|gov|edu|info|biz|app|dev|me|ai|invalid|example)\b(?:\/[^\s<>"']*)?/giu,
   /(?<![\d$\u20AC\u00A3\u00A5.,])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]\d{3,4}[ .-]?\d{3,4}(?!\d)/g,
   /(?<!\d)\d{3}[ .-]\d{4}(?!\d)/g,
+  BARE_LINK,
+  HANDLE,
 ]
 
-const CURRENCY =
-  "usd|eur|gbp|cad|aud|nzd|chf|jpy|dollars?|euros?|pounds?|bucks|cents"
+const CODES =
+  "usd|eur|gbp|cad|aud|nzd|chf|jpy|sek|nok|dkk|pln|czk|huf|inr|cny|hkd|sgd|zar|mxn|brl|kr"
+const CURRENCY = `${CODES}|dollars?|euros?|pounds?|bucks|cents`
+/** What a sum of money is said to be, for a figure that stands beside it with no sign. */
+const SUM =
+  "(?:counter-?)?offer(?:s|ed|ing)?|bids?|pric(?:e[ds]?|ing)|asking|rents?|rental|salary|wages?|budget|deposit|fees?|costs?|costing|paid|pays?|paying|quot(?:e[ds]?|ing)|invoiced?|worth|valued|sold|loan|mortgage|down ?payment|refund(?:ed)?|owe[sd]?|bonus"
+/** What a figure counts or measures when it is no sum: a 10k run, a 4k screen, 3m of rope. */
+const NOT_A_SUM =
+  "(?! (?:runs?|races?|steps|tvs?|screens?|monitors?|videos?|cameras?|people|guests|seats|tickets|times|miles|km|wide|tall|long|high|deep|fence|hose|rope|of)\\b)"
+/** A figure that reads as a sum: 450k, 1.2m, 450,000. Not a 401k. */
+const FIGURE = `(?!401 ?k)(?:\\d{1,3}(?:[.,]\\d{3}){1,3}|\\d{1,4}(?:[.,]\\d{1,2})?(?: ?k|m| ?(?:mil|million|thousand)))(?![\\p{L}\\p{N}])${NOT_A_SUM}`
+/** A plain figure, but not a year. */
+const PLAIN = `(?!(?:19|20)\\d{2}(?!\\d))\\d{3,7}(?:[.,]\\d{2})?(?![\\d%:])${NOT_A_SUM}`
+const EACH =
+  "(?: ?/ ?| (?:a|an|per|each|every) )(?:month|mo|year|yr|week|wk|night|hour|hr)\\b"
 const AMOUNTS: readonly RegExp[] = [
   MONEY,
   new RegExp(
@@ -98,6 +168,45 @@ const AMOUNTS: readonly RegExp[] = [
     "giu"
   ),
   /\b\d{1,3}(?:\.\d{1,3})?\s?(?:%|percent\b)/giu,
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${CODES}|rs)\\.?\\s?-?\\d[\\d.,]{0,20}(?:\\s?(?:k|m|million|thousand)\\b)?`,
+    "giu"
+  ),
+  // Beside a word for a sum, on either side of it, or so much a month.
+  new RegExp(
+    `(?<![\\p{L}\\p{N}.,])(?=\\d)(?:(?<=\\b(?:${SUM})\\b[^\\n.!?]{1,30})${FIGURE}|${FIGURE}(?=[^\\n.!?\\d]{1,20}\\b(?:${SUM})\\b))`,
+    "giu"
+  ),
+  new RegExp(
+    `(?<![\\p{L}\\p{N}.,])(?=\\d)(?<=\\b(?:${SUM})(?: ?[:=]| (?:is|was|are|of|about|around|only|now|still)){0,4} ?)${PLAIN}`,
+    "giu"
+  ),
+  new RegExp(
+    `(?<![\\p{L}\\p{N}.,])(?=\\d)(?:${FIGURE}|${PLAIN})(?=${EACH})`,
+    "giu"
+  ),
+]
+
+const PAYS =
+  "venmo|zelle|paypal|cash ?app|wir(?:e|ed|ing)|(?:e-?)?transfer(?:red|ring)?|pay(?:ing)?|send(?:ing)?|sent|(?:check|cheque) (?:for|of)"
+/** Who is paid, for up to three words. After a word such as "by" comes a time or a place. */
+const PAID =
+  "(?: (?!(?:by|at|before|after|in|on|room|gate|unit|flight|until|till|around|page|ext|extension|version|about|from)\\b)[\\p{L}'\\u2019.]{1,20}){0,3}"
+const PAY_ENDS =
+  "(?=[.,;!?)]{0,2}(?:\\s*$|\\n)|[.,;!?)]\\s|\\s(?:for|to|by|on|via|from|today|tomorrow|tonight|now|and|before|with)\\b)"
+/**
+ * Sums that only a word for paying gives away, and figures with cents. They are no reason to leave a
+ * number shown where amounts are, so they stand apart from the others.
+ */
+const PAYMENTS: readonly RegExp[] = [
+  new RegExp(
+    `(?<![\\p{L}\\p{N}.,])(?=\\d)(?<=\\b(?:${PAYS})${PAID} )(?<!\\bto )(?:${FIGURE}|${PLAIN})${PAY_ENDS}`,
+    "giu"
+  ),
+  new RegExp(
+    `(?<![\\d.,:/])(?!(?:19|20)\\d{2}\\.(?:0[1-9]|1[0-2]))\\d{3,7}\\.\\d{2}(?![\\d%]|\\.\\d)${NOT_A_SUM}`,
+    "giu"
+  ),
 ]
 
 const DAY =
@@ -120,6 +229,20 @@ const NOT_NAMES =
   "Mon|Monday|Tue|Tues|Tuesday|Wed|Wednesday|Thu|Thurs|Thursday|Fri|Friday|Sat|Saturday|Sun|Sunday|January|February|March|July|September|October|November|December"
 // Bounded, since a run of capitals and hyphens can start a word at each of them.
 const WORD = `(?!(?:${NOT_NAMES})s?\\b)\\p{Lu}[\\p{L}\\p{M}'\\u2019-]{1,60}`
+/** One word of a name in the name of a file. */
+const PART = `(?!(?:${NOT_NAMES})s?(?!\\p{L}))\\p{Lu}\\p{Ll}[\\p{L}\\p{M}]{0,60}`
+/** Words that stand where a letter is signed, and are no name. */
+const NO_SIGNATURE =
+  "a|again|all|also|and|anyway|appreciate|as|awesome|both|bring|but|bye|call|can|cool|could|done|everybody|everyone|folks|for|friends?|from|good|got|great|guys|here|hope|i|if|in|is|it|just|later|let|lots?|loads|looking|maybe|much|no|noted|now|of|ok|okay|on|perfect|please|really|regards|see|send|sir|so|soon|sounds|sure|talk|team|that|the|then|there|this|to|today|tomorrow|tonight|too|until|very|we|will|wishes|would|yes|you"
+const SIGNER = `(?!(?:${NO_SIGNATURE})(?!\\p{L}))\\p{L}[\\p{L}\\p{M}'\\u2019-]{1,30}`
+const LINE_ENDS = "(?=[ \\t]{0,3}(?:\\n|$))"
+const SAME_LINE = "[ \\t]{0,3}[,.!\\u2013\\u2014-]{0,3}[ \\t]{1,3}"
+const NEXT_LINE =
+  "[ \\t]{0,3}[,.!\\u2013\\u2014-]{0,3}[ \\t]{0,3}(?:\\n[ \\t]{0,3}){1,2}"
+const THANKS = "\\b(?:thanks|thank you|thx|regards|cheers|sincerely)"
+/** These are ordinary words as well, so only where they start a line or a sentence. */
+const WARMLY =
+  "(?:^|\\n|[.!?] )[ \\t]{0,3}(?:all the |all my |much |with |warm )?(?:best|love|yours|warmly|take care)"
 const PEOPLE: readonly RegExp[] = [
   new RegExp(
     `\\b(?:Dr|Mr|Mrs|Ms|Mx|Prof|Rev|Judge|Officer|Aunt|Uncle)\\.?\\s+${WORD}(?:\\s+${WORD}){0,2}`,
@@ -131,25 +254,64 @@ const PEOPLE: readonly RegExp[] = [
   new RegExp(`(?<=[\\p{Ll}\\d,;:&]\\s)${WORD}`, "gu"),
   // A name alone on a line, as a greeting or a signature.
   new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s*(?:,\\s*)?(?=\\n|$)`, "gu"),
+  // Two or three in the name of a file: Dana_Whitlock, and Dana-Whitlock before its extension.
+  new RegExp(`(?<!\\p{L})${PART}(?:_${PART}){1,2}(?!\\p{L})`, "gu"),
+  new RegExp(
+    `(?<!\\p{L})${PART}(?:-${PART}){1,2}(?=[\\p{L}\\p{N}_-]{0,60}\\.[a-z][a-z0-9]{1,3}\\b)`,
+    "gu"
+  ),
+  // Where a letter is signed, in any case: "thanks, dana", or on the line after "best".
+  new RegExp(
+    `(?<=${THANKS}${SAME_LINE}|${WARMLY}[ \\t]{0,3}[,!\\u2013\\u2014-]{1,3}[ \\t]{1,3})${SIGNER}${LINE_ENDS}`,
+    "giu"
+  ),
+  new RegExp(
+    `(?<=(?:${THANKS}|${WARMLY})${NEXT_LINE})${SIGNER}(?: ${SIGNER})?${LINE_ENDS}`,
+    "giu"
+  ),
+  HANDLE,
 ]
 
-/** Only for words the text holds: an item may name hundreds of people. */
-function nameParts(names: readonly string[], text: string): RegExp[] {
+/**
+ * Where a text holds these names or a part of one, in any case, with accents or without. Only for
+ * words the text holds: an item may name hundreds of people.
+ */
+function namePlaces(names: readonly string[], given: string): Span[] {
+  if (names.length === 0) return []
+  const text = plainLetters(given)
   const folded = foldCase(text)
   const forms = names.flatMap((name) => {
     const words = nameWords(name)
-    return [words.join(" "), ...words]
+    // Run together as well, as in the name of a file or an account.
+    return [words.join(" "), words.join(""), ...words]
   })
   return [...new Set(forms)]
     .filter((part) => part !== "" && mayHold(folded, part.split(" ")))
-    .map(
-      (part) =>
+    .flatMap((part) =>
+      placesOf(
+        text,
         new RegExp(
-          `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,.]+")}(?:['\\u2019]s)?(?![\\p{L}\\p{N}])`,
+          `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,._-]+")}(?:['\\u2019]?s)?(?![\\p{L}\\p{N}])`,
           "giu"
         )
+      )
     )
 }
+
+/** First names in a short title, which stand there without a sentence: "Dana dentist". */
+const titleNames = (text: string): Span[] =>
+  text.length > 60 ||
+  /\S\s*\n\s*\S/u.test(text) ||
+  text.split(/\s+/u).length > 7
+    ? []
+    : placesOf(
+        plainLetters(text),
+        /(?<![\p{L}\p{N}])\p{L}{2,20}(?:['\u2019]s)?(?![\p{L}\p{N}])/gu
+      ).filter(({ start, end }) =>
+        isFirstName(
+          plainLetters(text.slice(start, end)).replace(/['\u2019]s$/u, "")
+        )
+      )
 
 /** Something found, of one kind. */
 type Mark = Span & { kind: HiddenKind }
@@ -174,26 +336,27 @@ function guessesIn(text: string, options: MaskOptions): Mark[] {
           placesOf(text, pattern).map((place) => ({ ...place, kind }))
         )
       : []
-  const about = hidden.has("sensitive") ? termPattern(options.terms) : undefined
+  const about = sensitiveIn(options)
   return [
-    about === undefined
-      ? []
-      : sentences(text)
-          .filter((part) => about.test(part.text))
+    hidden.has("sensitive")
+      ? sentences(text)
+          .filter((part) => about(part.text))
           .map((part) => ({
             kind: "sensitive" as const,
             start: part.at,
             end: part.at + part.text.trimEnd().length,
-          })),
+          }))
+      : [],
     all("contact", CONTACT),
     all("numbers", NUMBERS),
-    all("amounts", AMOUNTS),
+    all("amounts", [...AMOUNTS, ...PAYMENTS]),
     all("when", WHEN),
-    all(
-      "people",
-      hidden.has("people") ? nameParts(options.names ?? [], text) : []
-    ),
     all("people", PEOPLE),
+    hidden.has("people")
+      ? [...namePlaces(options.names ?? [], text), ...titleNames(text)].map(
+          (place) => ({ ...place, kind: "people" as const })
+        )
+      : [],
   ].flat()
 }
 
@@ -212,6 +375,10 @@ function findAll(raw: string, options: MaskOptions) {
   const { text } = folded
   const hidden = new Set<AccessHide>(options.hide)
   const under = foldText(options.under ?? "")
+  const given = [
+    ...(options.item === undefined ? [] : secretsOf(options.item)),
+    ...(options.given ?? []),
+  ]
   const find = exactFinder({
     hide: hidden,
     names: options.names ?? [],
@@ -233,11 +400,22 @@ function findAll(raw: string, options: MaskOptions) {
       : read(text).concat(
           read(raw).map((each) => ({ ...each, ...folded.fold(each) }))
         )
-  const exact = both(find)
+  const found = both(find)
+  const unasked = ({ label }: Found): boolean =>
+    (label === "amount" || label === "date") &&
+    options.label?.includes(label) !== true
+  const exact = found.filter((each) => !unasked(each))
   return {
     folded,
-    guesses: both((form) => guessesIn(form, options)),
-    secrets: both((form) => findSecrets(form, under)),
+    guesses: [
+      ...both((form) => guessesIn(form, options)),
+      ...found.filter(unasked).map(({ label, start, end }) => ({
+        kind: LABEL_KIND[label],
+        start,
+        end,
+      })),
+    ],
+    secrets: both((form) => findSecrets(form, under, given)),
     /** What has a label, whole; `more` is joined with what it overlaps. */
     exact: (more: readonly Found[] = []) =>
       joined([...exact, ...more]).filter(
@@ -379,7 +557,7 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
 /** The masked text as an outside reader gets it: every hidden stretch reads the same. */
 export function maskedText(segments: readonly AccessSegment[]): string {
   return segments
-    .map((segment) => ("text" in segment ? segment.text : "[hidden]"))
+    .map((segment) => ("text" in segment ? segment.text : HIDDEN))
     .join("")
-    .replace(/\[hidden\](?:[ ,]{0,2}\[hidden\])+/g, "[hidden]")
+    .replace(/\[hidden\](?:[ ,]{0,2}\[hidden\])+/g, HIDDEN)
 }

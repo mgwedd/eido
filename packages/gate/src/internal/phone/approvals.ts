@@ -15,14 +15,15 @@ import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { PreparedApproval, TapResult } from "../approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import { EIDO } from "../decisions/places"
 import type { ExecutionResult } from "../executor"
 import {
   approvalCard,
   editIntent,
+  expireAgain,
   expireClosed,
   intentHistory,
   intentSummary,
-  putUpAgain,
 } from "../intents"
 import type { EditResult } from "../intents"
 import { proposeDraftDiscard } from "../draft-discard"
@@ -47,6 +48,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
   const body: GatePrepareApproval = {
     intentId: approval.intentId,
     kind: card.kind,
+    party: card.party,
     origin: card.origin,
     state: "pending",
     payload: approval.payload,
@@ -61,12 +63,12 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
       ? {}
       : {
           rationale: card.rationale,
-          ...(card.gateRationale ? { rationaleFrom: "gate" as const } : {}),
+          // The gate writes the note for everything another party asks for.
+          ...(card.party === EIDO ? {} : { rationaleFrom: "gate" as const }),
+          ...(card.warnings.length === 0 ? {} : { warnings: card.warnings }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
-    ...(putUpAgain(state.db, approval.intentId)
-      ? { confirm: "passkey" as const }
-      : {}),
+    confirm: card.confirm,
   }
   return { status: 200, body }
 }
@@ -123,13 +125,15 @@ export function isExecuting(db: DatabaseSync, id: string): boolean {
 
 /**
  * `execute` for the writes that run without asking: nobody is watching those, so one that does
- * not run is reported to `notify`. The caller still gets the executor's answer, and a report
- * that cannot be sent never changes it. The phone's own runs report from `runApproved`.
+ * not run is reported to `notify`, and one that did to `made`. The caller still gets the
+ * executor's answer, and a report that cannot be sent never changes it. The phone's own runs report
+ * from `runApproved`.
  */
 export function executeUnasked(
   db: DatabaseSync,
   execute: (id: string) => Promise<ExecutionResult>,
-  notify: (outcome: NotRunOutcome) => Promise<void> | undefined
+  notify: (outcome: NotRunOutcome) => Promise<void> | undefined,
+  made: (id: string) => Promise<void> | undefined = () => undefined
 ): (id: string) => Promise<ExecutionResult> {
   return async (id) => {
     let outcome: ExecutionOutcome = "unknown"
@@ -140,9 +144,9 @@ export function executeUnasked(
       return result
     } finally {
       stopRunning(db, id)
-      if (outcome !== "executed") {
-        void notify(outcome)?.catch(() => undefined)
-      }
+      void (async () => {
+        await (outcome === "executed" ? made(id) : notify(outcome))
+      })().catch(() => undefined)
     }
   }
 }
@@ -215,6 +219,12 @@ const CLOSED = apiError(
   403,
   "forbidden",
   "your access rules no longer let this be done, so it was let go"
+)
+
+const AGAIN = apiError(
+  409,
+  "already_decided",
+  "the same change was asked for again, so this one was let go"
 )
 
 /**
@@ -318,6 +328,7 @@ export async function decision(
       return apiError(409, "already_decided", "the intent is no longer pending")
     }
     if (expireClosed(state.db, id)) return CLOSED
+    if (expireAgain(state.db, id)) return AGAIN
     // With no signature it is a tap, and is held to what a tap may approve.
     if (!("assertion" in decided) || !("nonce" in decided))
       return approveByTap(state, id, now, execute)

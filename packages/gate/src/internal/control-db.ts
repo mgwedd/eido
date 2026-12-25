@@ -431,7 +431,8 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    ALTER TABLE intents ADD COLUMN party TEXT;`,
   // What the owner approved, kept with the approval (ADR 0024), so a stored intent that is altered
   // before it runs can be compared with it and proposed again. The copy is never changed, and goes
-  // when the write is done, when the owner discards it, or with its intent. altered_resends holds
+  // when the write is done, when the owner discards it, when the proposal made from it is decided,
+  // or with its intent. altered_resends holds
   // the one proposal made from an altered intent's copy; its key is what makes that once only.
   `CREATE TABLE approved_payloads (
      intent_id    TEXT PRIMARY KEY REFERENCES intents (id) ON DELETE CASCADE,
@@ -443,6 +444,7 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      original_id TEXT PRIMARY KEY REFERENCES intents (id),
      intent_id   TEXT NOT NULL UNIQUE REFERENCES intents (id)
    ) STRICT;
+   CREATE TRIGGER altered_resends_decided AFTER UPDATE OF state ON intents WHEN NEW.state IN ('approved', 'rejected') BEGIN DELETE FROM approved_payloads WHERE intent_id IN (SELECT original_id FROM altered_resends WHERE intent_id = NEW.id); END;
    CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
    CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
 ]
@@ -476,19 +478,22 @@ export function openControlDb(path: string): DatabaseSync {
   }
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA journal_mode = WAL")
-  for (let v = userVersion(db); v < MIGRATIONS.length; v++) {
-    const sql = MIGRATIONS[v]
+  if (found < MIGRATIONS.length) {
+    // One transaction for all of them: an update that fails leaves the file as the last eido left
+    // it, and a new file takes one durable write where it took one for each step.
     db.exec("BEGIN IMMEDIATE")
     try {
-      // Re-check under the write lock so two openers never apply the same migration twice.
-      if (userVersion(db) === v && sql !== undefined) {
+      // Read again under the write lock, so two openers never apply the same migration twice.
+      const pending = MIGRATIONS.slice(userVersion(db))
+      for (const sql of pending)
         if (typeof sql === "string") db.exec(sql)
         else sql(db)
-        db.exec(`PRAGMA user_version = ${v + 1}`)
-      }
+      if (pending.length > 0)
+        db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
       db.exec("COMMIT")
     } catch (error) {
       db.exec("ROLLBACK")
+      db.close()
       throw error
     }
   }

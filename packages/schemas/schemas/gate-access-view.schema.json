@@ -34,7 +34,7 @@
     "carried": {
       "type": "array",
       "maxItems": 10,
-      "description": "To-do changes the owner once set apart, that still do more than the to-do line in `rules` says: 2 runs without asking, 1 waits. Until the owner signs rules, sends rules with `linesOnly`, or allows less in the to-do line; taking nothing from the defaults does not end it.",
+      "description": "To-do changes the owner once set apart, that still do more than the to-do line in `rules` says: 2 runs without asking, 1 waits. They end when the owner signs rules, and with any closing about to-dos: the to-do line or what one gets, the dial turned down, or the same rules sent again. `rules` then has `linesOnly`, and a later closing has to keep it. Taking nothing from the defaults does not end them.",
       "items": {
         "title": "GateAccessCarried",
         "type": "object",
@@ -51,6 +51,37 @@
         },
         "required": ["kind", "act"],
         "additionalProperties": false
+      }
+    },
+    "signed": {
+      "$ref": "gate-access-rules.schema.json",
+      "description": "The rules before anything was closed since: what the owner last signed, or what their earlier settings came to. Present only when `rules` is a closing on top of them. To put them back, start a draft from these; it needs the passkey, as any opening does."
+    },
+    "waiting": {
+      "$ref": "gate-access-waiting.schema.json",
+      "description": "What waits for the owner's yes now. A closing drops the steps it no longer lets the party ask for: `POST /access/close/drops` says which. The gate always sends it."
+    },
+    "stopped": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "description": "What the assistant could do before the update to access rules and cannot now, because it reads email: `replies` is how many replies are owed, `questions` is asking eido. Each stays here until the rules give the assistant enough of email for it, or for questions of any other area. Absent when nothing stopped.",
+      "items": {
+        "title": "GateAccessStopped",
+        "type": "string",
+        "enum": ["replies", "questions"],
+        "maxLength": 20
+      }
+    },
+    "off": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "description": "Tools of the assistant that the owner had switched off before there were rules. They stay off whatever `rules` says until the owner signs rules. `POST /access/prepare/tools` says which of them those rules switch on again, so say so before the signature. Absent when there are none.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
       }
     }
   },

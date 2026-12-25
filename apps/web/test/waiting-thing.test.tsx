@@ -9,6 +9,7 @@ import {
   ThingTitleProvider,
   type ThingProps,
 } from "../components/things/context"
+import { forgetQueue } from "../lib/queue/api"
 import type { PendingIntent } from "../lib/today"
 import { press, ready, stubBatchGate } from "./batch-gate-stub"
 import { batchQueue } from "./fixtures/queue-batch"
@@ -76,6 +77,7 @@ async function show(
   intents: readonly PendingIntent[],
   props: Partial<ThingProps> = {}
 ) {
+  forgetQueue()
   stubBatchGate({ intents })
   await draw(props)
   await waitUntil(
@@ -175,6 +177,25 @@ describe(
       expect(container.textContent).not.toContain("1 more")
     })
 
+    test("what waits behind the newest the gate lists is counted, and said full size", async () => {
+      stubBatchGate({ intents: many, total: 640 })
+      await draw({})
+      await waitUntil(() => rows().length === 5, "nothing was drawn")
+      expect(title).toHaveBeenLastCalledWith("640 waiting for you")
+      expect(ready(container, "635 more")).toBe(true)
+      await draw({ size: "full", params: { intent: "todo-1" } })
+      await waitUntil(() => rows().length === 7, "nothing was drawn")
+      expect(container.textContent).toContain("These are the newest 7 of 640.")
+      expect(ready(container, "more")).toBe(false)
+      signApproval.mockResolvedValue({
+        ok: true,
+        value: { intentId: "todo-1", state: "approved", execution: "executed" },
+      })
+      await waitUntil(() => ready(container, "Add to-do"), "never ready")
+      await step(() => press(container, "Add to-do"))
+      expect(title).toHaveBeenLastCalledWith("639 waiting for you")
+    })
+
     test("a decided one keeps its place with what happened, and only the newest shows its line", async () => {
       signApproval.mockResolvedValue({
         ok: true,
@@ -228,7 +249,10 @@ describe(
       expect(count()).toBe('{"status":"ready","count":3}')
       stubBatchGate({ intents: batchQueue.slice(1) })
       await step(() => press(container, "Add to-do"))
-      expect(count()).toBe('{"status":"ready","count":2}')
+      await waitUntil(
+        () => count() === '{"status":"ready","count":2}',
+        "the count is as before the decision"
+      )
     })
 
     test("turning down a change to the owner's own things says nothing changed", async () => {

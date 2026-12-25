@@ -20,8 +20,19 @@ import {
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { FlatCard as Card } from "@/components/flat-card"
+import { InfoTip } from "@/components/info-tip"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
+import {
+  LoadingRows,
+  NoticeLine,
+  UNREACHABLE,
+  type Notice,
+} from "@/components/settings-parts"
+import { useUnsavedForm, useUnsavedWork } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
   closeSetting,
@@ -55,25 +66,6 @@ import {
   type PassItem,
 } from "@/lib/password-manager"
 
-/** What a button last came to, under the card it is in. */
-export type Notice = { role: "status" | "alert"; text: string }
-
-function NoticeLine({ notice }: { notice: Notice | null }) {
-  if (notice === null) return null
-  return (
-    <p
-      role={notice.role}
-      className={
-        notice.role === "alert"
-          ? "text-sm text-destructive"
-          : "text-sm text-muted-foreground"
-      }
-    >
-      {notice.text}
-    </p>
-  )
-}
-
 /**
  * The access token's card. The token lives only in the uncontrolled password input and is read
  * at send time; the field is emptied after every attempt that reached the passkey.
@@ -102,6 +94,7 @@ function TokenCard({
   const [expiresOn, setExpiresOn] = React.useState("")
   const [problem, setProblem] = React.useState<string | null>(null)
   const read = React.useCallback(() => input.current?.value ?? "", [])
+  const unsaved = useUnsavedForm()
   const words = MANAGERS[manager]
   const expiry = expiryNote(manager, signedExpiry, now)
 
@@ -123,6 +116,7 @@ function TokenCard({
       await onSave(read, expiresOn)
     } finally {
       if (input.current) input.current.value = ""
+      unsaved.clear()
     }
   }
 
@@ -132,46 +126,48 @@ function TokenCard({
         <h3 id={`${id}-title`} className="text-base font-semibold">
           Access token
         </h3>
-        <Badge variant={tokenSet ? "secondary" : "outline"}>
-          {tokenSet ? "Stored" : "None"}
-        </Badge>
+        {tokenSet ? null : <Badge variant="outline">None</Badge>}
       </CardHeader>
       <CardContent>
         <form
           className="flex flex-col gap-4"
+          onChange={unsaved.onChange}
           onSubmit={(event) => void submit(event)}
         >
-          <p className="text-sm text-muted-foreground">
-            {words.tokenHelp} The token is kept in the gate&apos;s vault and
-            never shown again.
-          </p>
           {tokenSet ? (
-            <p
-              className={
-                expiry.urgent
-                  ? "text-sm text-destructive"
-                  : "text-sm text-muted-foreground"
-              }
-            >
-              {expiry.text}
-            </p>
+            expiry.urgent ? (
+              <ProblemLine role={undefined}>{expiry.text}</ProblemLine>
+            ) : (
+              <p className="text-sm text-muted-foreground">{expiry.text}</p>
+            )
           ) : null}
           <Field data-invalid={problem !== null || undefined}>
             <SavedAs name={`eido ${words.name} token`} />
-            <FieldLabel htmlFor={`${id}-token`}>
-              {tokenSet ? "New access token" : "Access token"}
-            </FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={`${id}-token`}>
+                {tokenSet ? "New access token" : "Access token"}
+              </FieldLabel>
+              <InfoTip label="How to make an access token">
+                {words.tokenHelp}
+              </InfoTip>
+            </div>
             <Input
               ref={input}
               id={`${id}-token`}
               {...SECRET_INPUT}
               disabled={busy}
               aria-invalid={problem !== null || undefined}
+              aria-describedby={`${id}-reach`}
             />
-            <FieldDescription>Cleared once signed.</FieldDescription>
+            <FieldDescription id={`${id}-reach`}>
+              Give it one vault with only your model API keys. It stays on your
+              Mac.
+            </FieldDescription>
           </Field>
           <Field>
-            <FieldLabel htmlFor={`${id}-expiry`}>Expires on</FieldLabel>
+            <FieldLabel htmlFor={`${id}-expiry`}>
+              {words.expiryNeeded ? "Expires on" : "Expires on, if it does"}
+            </FieldLabel>
             <Input
               id={`${id}-expiry`}
               type="date"
@@ -179,11 +175,6 @@ function TokenCard({
               disabled={busy}
               onChange={(event) => setExpiresOn(event.target.value)}
             />
-            {words.expiryNeeded ? null : (
-              <FieldDescription>
-                Leave it empty if the token has no expiry.
-              </FieldDescription>
-            )}
           </Field>
           <div className="flex flex-wrap gap-2">
             <ConfirmButton
@@ -316,7 +307,13 @@ function ManagerCard({
     <Card>
       <CardContent className="flex flex-col gap-4">
         <Field>
-          <FieldLabel htmlFor={id}>Your password manager</FieldLabel>
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor={id}>Your password manager</FieldLabel>
+            <InfoTip label="Why yours may not be listed">
+              Apple Passwords and browsers cannot give eido one key and nothing
+              else. They can still keep your eido recovery key.
+            </InfoTip>
+          </div>
           <NativeSelect
             id={id}
             value={manager ?? ""}
@@ -334,23 +331,14 @@ function ManagerCard({
               </NativeSelectOption>
             ))}
           </NativeSelect>
-          <FieldDescription>
-            Apple Passwords and browsers like Chrome, Safari, Firefox and Brave
-            have no way to give eido one key and nothing else. They can still
-            keep your eido recovery key.
-          </FieldDescription>
         </Field>
-        {problem === undefined ? null : (
-          <p role="alert" className="text-sm text-destructive">
-            {problem}
-          </p>
-        )}
+        {problem === undefined ? null : <ProblemLine>{problem}</ProblemLine>}
         {manager !== null && manager !== signed && view.tokenSet ? (
           <p role="status" className="text-sm">
-            eido reads {MANAGERS[signed].name} now. Saving a{" "}
-            {MANAGERS[manager].name} token deletes the {MANAGERS[signed].name}{" "}
-            token from eido and clears the items you picked there. Until you
-            pick new ones, eido uses any model key you typed in before.
+            Saving a {MANAGERS[manager].name} token deletes the{" "}
+            {MANAGERS[signed].name} token from eido and the items you picked
+            there. Until you pick new ones, eido uses any model key you typed in
+            before.
           </p>
         ) : null}
       </CardContent>
@@ -402,27 +390,17 @@ function PasswordManagerScreen({
 }) {
   const keysId = React.useId()
   if (load.status === "loading" || load.status === "expired")
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading the password manager…
-      </p>
-    )
+    return <LoadingRows label="Loading the password manager…" count={3} />
   if (load.status !== "ready")
     return (
-      <div className="flex flex-col gap-3">
-        <p role="alert" className="text-sm text-destructive">
-          {load.status === "unreachable"
-            ? "The gate did not answer. Check that Tailscale is connected."
-            : "The password manager settings could not be read."}
-        </p>
-        <Button
-          variant="outline"
-          onClick={onRetry}
-          className="min-h-11 self-start"
-        >
-          Retry
-        </Button>
-      </div>
+      <ReadProblem
+        text={
+          load.status === "unreachable"
+            ? UNREACHABLE
+            : "The password manager could not be read."
+        }
+        onRetry={onRetry}
+      />
     )
   const { view } = load
   const changed = draftChanged(view.settings, draft)
@@ -437,10 +415,10 @@ function PasswordManagerScreen({
   return (
     <>
       {view.verified ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          The stored settings could not be verified, so nothing is read from
-          your password manager. Sign them again.
-        </p>
+        <ProblemLine>
+          These settings could not be checked, so nothing is read from your
+          password manager. Save them again.
+        </ProblemLine>
       )}
       <ManagerCard
         view={view}
@@ -463,17 +441,15 @@ function PasswordManagerScreen({
       )}
       {manager === null || !inUse ? null : (
         <Card role="group" aria-labelledby={keysId}>
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center gap-1">
             <h3 id={keysId} className="text-base font-semibold">
               Model API keys
             </h3>
+            <InfoTip label="How these keys are used">
+              {`A key chosen here replaces the one typed into eido, and Claude never sees it. If ${MANAGERS[manager].name} cannot be read, the request runs on this Mac’s own model.`}
+            </InfoTip>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <p className="text-sm text-muted-foreground">
-              A vendor read from {MANAGERS[manager].name} never uses the key
-              typed into eido. If {MANAGERS[manager].name} cannot be read, the
-              request runs on this Mac&apos;s own model.
-            </p>
             <Button
               variant="outline"
               disabled={busy || !canRead}
@@ -525,15 +501,14 @@ function PasswordManagerScreen({
             {results === null ? null : (
               <ul role="status" className="flex flex-col gap-1 text-sm">
                 {results.map((result) => (
-                  <li
-                    key={result.vendor}
-                    className={
-                      result.status === "ok"
-                        ? "text-muted-foreground"
-                        : "text-destructive"
-                    }
-                  >
-                    {checkLine(manager, result)}
+                  <li key={result.vendor} className="text-muted-foreground">
+                    {result.status === "ok" ? (
+                      checkLine(manager, result)
+                    ) : (
+                      <ProblemLine role={undefined}>
+                        {checkLine(manager, result)}
+                      </ProblemLine>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -545,11 +520,11 @@ function PasswordManagerScreen({
   )
 }
 
+type PassLoad = ViewLoad<GatePassView> | { status: "loading" }
+
 /** Loads the view, keeps the owner's picks, and signs each change. */
 function usePasswordManager() {
-  const [load, setLoad] = React.useState<
-    ViewLoad<GatePassView> | { status: "loading" }
-  >({ status: "loading" })
+  const [load, setLoad] = React.useState<PassLoad>({ status: "loading" })
   const [now] = React.useState(() => Date.now())
   const [manager, setManager] = React.useState<PassManager | null>(null)
   const signed = React.useRef<string | null>(null)
@@ -583,13 +558,15 @@ function usePasswordManager() {
           signed.current = now
           setManager((shown) => shown ?? firstManager(next.view))
         }
-        setLoad(next)
+        setLoad(keepShown<PassLoad>(next))
       })
       .catch(() => {
         // Aborted on unmount; nothing to show.
       })
     return () => controller.abort()
   }, [attempt])
+  // The passkey sheet gives the focus back as it closes, mid-change.
+  useRefreshOnReturn(() => setAttempt((n) => n + 1), { paused: busy })
 
   async function save(
     run: () => Promise<ToolLimitOutcome>,
@@ -633,6 +610,7 @@ function usePasswordManager() {
   const settings: GatePassSettings =
     load.status === "ready" ? load.view.settings : { token: "keep", keys: [] }
   const next = keepToken(settings, draft)
+  useUnsavedWork(load.status === "ready" && draftChanged(settings, draft))
   const keysStrength = opened
     ? "passkey"
     : changeStrength("proton-pass", settings, next)

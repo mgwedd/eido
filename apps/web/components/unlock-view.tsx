@@ -5,10 +5,11 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Loader2 } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
+import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ProblemLine } from "@/components/trace-lines"
 import { passkeysSupported } from "@/lib/auth/passkey"
 import { enrolUrl } from "@/lib/enrol"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
@@ -34,11 +35,13 @@ type UnlockState =
   | { status: "wrong-origin" }
   | { status: "unsupported" }
 
+const CHECKING = "Checking this device…"
+
 const MESSAGES = {
   "not-enrolled": "This device has no passkey yet.",
-  revoked: "This passkey was revoked. Re-enroll this device from the Mac.",
-  offline: "Can't reach Eido. Check that Tailscale is connected.",
-  "wrong-origin": "Open Eido from its Tailscale address to unlock.",
+  revoked: "This passkey was revoked. Set up this device again from the Mac.",
+  offline: "Can't reach eido. Check that Tailscale is connected.",
+  "wrong-origin": "Open eido at its Tailscale address to unlock.",
   unsupported: "This browser can't use passkeys.",
 } as const
 
@@ -48,7 +51,7 @@ function alertMessage(
 ): string | null {
   switch (state.status) {
     case "cancelled":
-      return `${copy.subject} was cancelled. Eido is still locked.`
+      return `${copy.subject} was cancelled.`
     case "not-enrolled":
     case "revoked":
     case "offline":
@@ -58,9 +61,7 @@ function alertMessage(
     case "rejected":
       return state.message
     case "check-failed":
-      return state.offline
-        ? MESSAGES.offline
-        : "Couldn't check this device with the gate."
+      return state.offline ? MESSAGES.offline : "Couldn't check this device."
     default:
       return null
   }
@@ -87,56 +88,39 @@ function UnlockCard({
     state.status === "cancelled" ||
     state.status === "rejected" ||
     state.status === "offline"
+  const checking = state.status === "checking"
   const waiting = state.status === "waiting"
-  const progress =
-    state.status === "checking"
-      ? "Checking this device…"
-      : waiting
-        ? `Waiting for ${copy.waitingFor}…`
-        : state.status === "expired"
-          ? "Your session expired. Unlock to continue."
-          : ""
+  const expired = state.status === "expired"
+  const progress = checking
+    ? CHECKING
+    : waiting
+      ? `Waiting for ${copy.waitingFor}…`
+      : expired
+        ? "Your session expired. Unlock to continue."
+        : ""
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Locked
-            </p>
             <h1 className="text-xl font-semibold tracking-tight">
-              Unlock Eido
+              Unlock eido
             </h1>
+            {/* What the passkey is used on: an installed app shows no address bar. Known only in the
+                browser, so the page from the server holds its line open. */}
+            <p className="min-h-5 font-mono text-sm break-all text-muted-foreground">
+              {host}
+            </p>
           </header>
 
-          {host !== null ? (
-            <div className="flex flex-col gap-1 rounded-lg border p-3">
-              <span className="text-xs text-muted-foreground">
-                Passkey will be used on
-              </span>
-              <span className="font-mono text-sm break-all">{host}</span>
-            </div>
-          ) : null}
+          {/* The button shows what it waits for; this line only reads it out. */}
+          <p role="status" className={expired ? "text-sm" : "sr-only"}>
+            {progress}
+          </p>
 
-          <div role="status" className="flex items-center gap-2 text-sm">
-            {progress !== "" ? (
-              <>
-                <Loader2
-                  aria-hidden
-                  className="size-4 animate-spin text-muted-foreground"
-                />
-                <span>{progress}</span>
-              </>
-            ) : null}
-          </div>
-
-          {error !== null ? (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
+          {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
 
           {state.status === "check-failed" ? (
             <Button
@@ -145,7 +129,7 @@ function UnlockCard({
               onClick={onRetry}
               className="h-12 rounded-xl"
             >
-              Try again
+              Retry
             </Button>
           ) : null}
 
@@ -154,28 +138,39 @@ function UnlockCard({
               href={enrolUrl(next)}
               className={`${buttonVariants({ size: "lg" })} h-12 rounded-xl`}
             >
-              Enroll this device
+              Set up this device
             </Link>
           ) : null}
 
-          {canUnlock ? (
-            <Link
-              href="/recover"
-              className={buttonVariants({ variant: "ghost", size: "lg" })}
-            >
-              Lost your passkey?
-            </Link>
-          ) : null}
-
-          {canUnlock || waiting ? (
-            <ConfirmButton
-              strength="passkey"
-              action="Unlock"
-              size="lg"
-              onConfirm={onUnlock}
-              busy={waiting}
-              className="h-12 rounded-xl"
-            />
+          {canUnlock || checking || waiting ? (
+            <div className="flex flex-col gap-2">
+              {checking ? (
+                <Button size="lg" disabled className="h-12 rounded-xl">
+                  <Loader2 aria-hidden className="motion-safe:animate-spin" />
+                  {CHECKING}
+                </Button>
+              ) : (
+                <ConfirmButton
+                  strength="passkey"
+                  action="Unlock"
+                  size="lg"
+                  onConfirm={onUnlock}
+                  busy={waiting}
+                  className="h-12 rounded-xl"
+                />
+              )}
+              {/* It keeps its place while it cannot be pressed, so the button above never moves. */}
+              <Link
+                href="/recover"
+                className={cn(
+                  buttonVariants({ variant: "ghost", size: "lg" }),
+                  "min-h-11 text-muted-foreground",
+                  !canUnlock && "invisible"
+                )}
+              >
+                Lost your passkey?
+              </Link>
+            </div>
           ) : null}
         </CardContent>
       </Card>
@@ -218,12 +213,16 @@ function UnlockView({
       } else if (result.status.sessionExpiresAt !== null && !expired) {
         router.replace(next)
       } else {
-        // No live session (locked, expired or revoked): drop the cached user data.
-        clearUserCaches()
+        // No live session: drop the cached user data. What was typed waits only where the session ran
+        // out by itself: a lost phone's own key may be revoked while another one still stands.
+        const { revoked, enrolled } = result.status
+        clearUserCaches({
+          keepWork: expired && result.status.cookieKeyStands === true,
+        })
         setState({
-          status: result.status.revoked
+          status: revoked
             ? "revoked"
-            : !result.status.enrolled
+            : !enrolled
               ? "not-enrolled"
               : expired
                 ? "expired"

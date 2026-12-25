@@ -19,8 +19,8 @@ import { levelAt, placeOf } from "@/lib/access/draft"
 import { kindAction } from "@/lib/today"
 
 const SAID = {
-  2: "Claude still does these without asking",
-  1: "Claude can still ask to do these",
+  2: "Claude still does these without asking, as you set before",
+  1: "Claude can still ask to do these, as you set before",
 } as const
 
 /**
@@ -57,14 +57,19 @@ export function AccessCarried({
   async function end() {
     setBusy(true)
     setNotice(null)
-    const outcome = await onSave(
-      { rules: { ...rules, linesOnly: true }, replaces: hash },
-      "tap"
+    settle(
+      await onSave(
+        { rules: { ...rules, linesOnly: true }, replaces: hash },
+        "tap"
+      )
     )
+  }
+
+  function settle(outcome: AccessSave) {
     setBusy(false)
     if (outcome.status === "saved") return onEnded(outcome.view)
     if (outcome.status === "stale") onStale(outcome.view)
-    setNotice(noticeOf(outcome))
+    setNotice(noticeOf(outcome, settle))
   }
 
   return (
@@ -73,8 +78,9 @@ export function AccessCarried({
         const kinds = carried.filter((one) => one.act === act)
         return kinds.length === 0 ? null : (
           <p key={act}>
-            {SAID[act]}, from your earlier settings:{" "}
-            {kinds.map(({ kind }) => kindAction(kind)).join(", ")}.
+            {SAID[act]}:{" "}
+            {kinds.map(({ kind }) => kindAction(kind).toLowerCase()).join(", ")}
+            .
           </p>
         )
       })}

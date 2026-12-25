@@ -24,12 +24,12 @@ export type RepinOutcome =
   | { ok: false; expired?: undefined; message: string }
 
 const MESSAGES = {
-  network: "The gate could not be reached. Nothing was changed.",
-  unreadable: "The gate sent an unreadable answer. Nothing was changed.",
+  network: "No answer from your Mac. Nothing was changed.",
+  unreadable: "eido's answer could not be read. Nothing was changed.",
   mismatch:
-    "The manifest the gate prepared does not match the drift shown. Nothing was signed.",
-  refused: "The gate refused the signature. The old pin is unchanged.",
-  unavailable: "The gate cannot re-pin this connector right now.",
+    "eido prepared something else than what is shown. Nothing was signed.",
+  refused: "eido did not take the approval. Nothing was changed.",
+  unavailable: "This cannot be approved right now. Nothing was changed.",
 } as const
 
 const encoder = new TextEncoder()
@@ -81,7 +81,7 @@ async function post(
     status: response.status,
     outcome: fail(
       error.ok && response.status !== 403
-        ? `The gate cannot re-pin this connector: ${error.value.message}. Nothing was changed.`
+        ? `This cannot be approved: ${error.value.message}. Nothing was changed.`
         : MESSAGES.refused
     ),
   }

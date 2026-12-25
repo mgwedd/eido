@@ -12,7 +12,7 @@ import {
   TraceCollapsibleTrigger,
 } from "@eido/ui/components/trace"
 import { ActivityHistory } from "@/components/activity-history"
-import { ActivityRun } from "@/components/activity-run"
+import { ActivityRun, UndoRun } from "@/components/activity-run"
 import {
   DaySection,
   FoldButton,
@@ -24,22 +24,23 @@ import {
   ExecOutcomeSection,
   useNotRun,
 } from "@/components/exec-outcome-section"
+import { LoadMore } from "@/components/list-parts"
 import { ActivityRowsSkeleton } from "@/components/skeletons"
-import type { ThingSize } from "@/components/things/context"
+import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
-import { useQueueChange } from "@/hooks/use-queue-change"
 import { signedOut, useRead } from "@/hooks/use-read"
 import {
   useRefreshOnReturn,
   useRetryOnReturn,
 } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
-  ACTOR_LABEL,
   ROW_KIND_LABEL,
   chainBrokenMessage,
+  dayTimeWithin,
   entryConnector,
   entryName,
   entryTitle,
@@ -52,6 +53,7 @@ import {
   latestDeeds,
   loadAudit,
   loadChain,
+  loadRun,
   mergePage,
   mergeRefresh,
   nextCursor,
@@ -63,7 +65,12 @@ import {
 } from "@/lib/activity"
 import {
   activityLines,
+  actorText,
+  changesText,
+  kindsText,
   mergeRuns,
+  partyName,
+  wasMade,
   type ActivityLine,
 } from "@/lib/activity-runs"
 import { loadConnectors } from "@/lib/connectors"
@@ -198,7 +205,13 @@ function useAuditList() {
     })
   }, [view])
   useRefreshOnReturn(state.status === "ready" ? refresh : retry)
-  return { state, retry, loadMore, refresh, view, show }
+  const changed = useWorkChanged(refresh)
+  /** Something was undone or settled here. */
+  const settled = React.useCallback(() => {
+    refresh()
+    changed()
+  }, [refresh, changed])
+  return { state, retry, loadMore, settled, view, show }
 }
 
 /** Whether the record of every step still holds, and the way to check it again. */
@@ -222,9 +235,7 @@ function ChainBanner({
       mark={<Dot mark={broken !== null ? "stopped" : read ? "so" : "past"} />}
       title={
         broken !== null ? (
-          <p role="alert" className="text-destructive">
-            {chainBrokenMessage(broken)}
-          </p>
+          <p role="alert">{chainBrokenMessage(broken)}</p>
         ) : (
           <p role="status">
             {read && state.chain.ok
@@ -244,10 +255,13 @@ function ChainBanner({
 /** One entry of the record: what happened, who did it and when. It opens to the exact time, the code, the id and the hash. */
 function ActivityRow({
   entry,
+  party,
   todos,
   onUndoSettled,
 }: {
   entry: AuditEntry
+  /** Who made the run it is one of. */
+  party?: string | undefined
   /** What Things calls the to-dos the rows name by id. */
   todos: ThingsTodos
   onUndoSettled: () => void
@@ -278,11 +292,11 @@ function ActivityRow({
             detail={
               <>
                 {label === null ? null : (
-                  <span className="text-destructive">{label}, </span>
+                  <span className="text-foreground">{label}, </span>
                 )}
                 {name === undefined ? null : `${title}, `}
                 {connector === null ? null : `${connector}, `}
-                {ACTOR_LABEL[entry.displayActor]},{" "}
+                {actorText(entry, party)},{" "}
                 <time dateTime={entry.ts}>{formatTime(entry.ts)}</time>
               </>
             }
@@ -330,6 +344,28 @@ function ActivityRow({
   )
 }
 
+/** The rows of an opened run, which names its to-dos as the rest of the list does. */
+function RunRows({
+  entries,
+  party,
+  onUndoSettled,
+}: {
+  entries: readonly AuditEntry[]
+  party: string
+  onUndoSettled: () => void
+}) {
+  const todos = useThingsTodos(entries)
+  return entries.map((entry) => (
+    <ActivityRow
+      key={entry.seq}
+      entry={entry}
+      party={party}
+      todos={todos}
+      onUndoSettled={onUndoSettled}
+    />
+  ))
+}
+
 function EntryGroups({
   entries,
   runs,
@@ -367,9 +403,17 @@ function EntryGroups({
                 <ActivityRun
                   key={run.of.id}
                   run={run.of}
+                  entries={run.entries}
+                  todos={todos}
                   onSettled={onUndoSettled}
                 >
-                  {run.entries.map(row)}
+                  {(changes) => (
+                    <RunRows
+                      entries={changes}
+                      party={run.of.party}
+                      onUndoSettled={onUndoSettled}
+                    />
+                  )}
                 </ActivityRun>
               )
             })}
@@ -443,23 +487,11 @@ function ActivityBody({
         runs={state.runs}
         onUndoSettled={onUndoSettled}
       />
-      {state.more === "error" ? (
-        <OutcomeLine role="alert">Could not load more entries.</OutcomeLine>
-      ) : null}
-      {state.cursor !== null ? (
-        <Button
-          variant="outline"
-          onClick={onLoadMore}
-          disabled={state.more === "loading"}
-          className="min-h-11 self-center"
-        >
-          {state.more === "loading"
-            ? "Loading more…"
-            : state.more === "error"
-              ? "Retry loading more"
-              : "Load more"}
-        </Button>
-      ) : null}
+      <LoadMore
+        more={state.more}
+        hasNext={state.cursor !== null}
+        onLoadMore={onLoadMore}
+      />
     </>
   )
 }
@@ -469,6 +501,8 @@ const CARD_STOPS = 3
 const CARD_DEEDS = 3
 const CARD_OWN = 5
 
+const NO_ENTRIES: readonly AuditEntry[] = []
+
 const isFailed = ({ status }: { status: string }) =>
   status === "error" || status === "offline"
 
@@ -477,7 +511,10 @@ function useOpenEnds(onSettled: () => void) {
   const notRun = useNotRun(onSettled)
   const connectors = useRead(loadConnectors)
   const waiting = useRead(loadWaiting)
-  useQueueChange(waiting.refresh)
+  useWorkChanged(() => {
+    notRun.refresh()
+    waiting.refresh()
+  })
   const parts = [
     {
       name: "what did not run",
@@ -538,11 +575,7 @@ function OpenEnds({
               <OpenRow
                 href={thingHref("waiting")}
                 mark="waits"
-                title={
-                  ends.waiting === 1
-                    ? "1 waits for you"
-                    : `${String(ends.waiting)} wait for you`
-                }
+                title={`${String(ends.waiting)} waiting for you`}
               />
             </li>
           ) : null}
@@ -558,7 +591,7 @@ function OpenEnds({
   )
 }
 
-/** The latest things the owner did, and what eido did on its own behind one line. */
+/** The latest things the owner did, and what went without asking behind one line. */
 function LatestDeeds({
   entries,
   runs,
@@ -576,13 +609,19 @@ function LatestDeeds({
 }) {
   const [open, setOpen] = React.useState(false)
   const yours = latestDeeds(entries, "you", notRun)
-  const own = activityLines(latestDeeds(entries, "auto", notRun), runs)
+  const own = activityLines(
+    latestDeeds(entries.filter(wasMade), "auto", notRun),
+    runs
+  )
   const count = own.reduce((sum, { run }) => sum + (run?.of.changes ?? 1), 0)
   const shown = [
     ...yours.slice(0, CARD_DEEDS),
     ...(open ? own.slice(0, CARD_OWN).map(({ entry }) => entry) : []),
   ]
-  const todos = useThingsTodos(shown)
+  const todos = useThingsTodos([
+    ...shown,
+    ...(open ? own.flatMap(({ run }) => run?.entries ?? []) : []),
+  ])
   const oldest = entries.at(-1)
   const rows = (lines: readonly ActivityLine[]) => (
     <DeedLines lines={lines} todos={todos} onUndoSettled={onUndoSettled} />
@@ -600,15 +639,15 @@ function LatestDeeds({
             open={open}
             onToggle={() => setOpen(!open)}
             mark={<Beads count={count} />}
-            title={`eido did ${String(count)} on its own`}
+            title={`${String(count)} done without asking`}
             detail={
               hasMore && oldest !== undefined
-                ? `Since ${formatDayTime(oldest.ts)}`
+                ? `Since ${dayTimeWithin(oldest.ts)}`
                 : undefined
             }
           />
           {open ? (
-            <ThingRows aria-label="What eido did on its own">
+            <ThingRows aria-label="Done without asking">
               {rows(own.slice(0, CARD_OWN))}
             </ThingRows>
           ) : null}
@@ -616,16 +655,10 @@ function LatestDeeds({
       ) : null}
       {yours.length + own.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Nothing done yet.
+          {hasMore && oldest !== undefined
+            ? `Nothing done since ${dayTimeWithin(oldest.ts)}.`
+            : "Nothing done yet."}
         </p>
-      ) : null}
-      {entries.length > shown.length ? (
-        <Link
-          href={thingHref("done", {}, { full: true })}
-          className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"
-        >
-          Every step
-        </Link>
       ) : null}
     </>
   )
@@ -645,7 +678,7 @@ function Beads({ count }: { count: number }) {
 /** The short form: what stopped or waits, then the latest of what was done. */
 function DoneSummary() {
   const list = useAuditList()
-  const ends = useOpenEnds(list.refresh)
+  const ends = useOpenEnds(list.settled)
   const { state } = list
   return (
     <div className="flex flex-col gap-4">
@@ -658,7 +691,7 @@ function DoneSummary() {
           runs={state.runs}
           hasMore={state.cursor !== null}
           notRun={ends.notRun.rows.map(({ id }) => id)}
-          onUndoSettled={list.refresh}
+          onUndoSettled={list.settled}
         />
       ) : (
         <ListNotReady
@@ -676,7 +709,7 @@ function DoneSummary() {
 function ActivityList() {
   const chain = useChain()
   const list = useAuditList()
-  const ends = useOpenEnds(list.refresh)
+  const ends = useOpenEnds(list.settled)
   const reads = React.useId()
   return (
     <div className="flex flex-col gap-6">
@@ -704,22 +737,117 @@ function ActivityList() {
         onLoadMore={() => {
           if (list.state.status === "ready") list.loadMore(list.state)
         }}
-        onUndoSettled={list.refresh}
+        onUndoSettled={list.settled}
       />
     </div>
   )
 }
 
-/** What eido did: a short card, the whole record at full size, or one change with every step. */
+/** One run by itself, where an alert about many changes leads: Undo, Stop and all it changed. */
+function ActivityRunAlone({ runId, size }: { runId: string; size: ThingSize }) {
+  const load = React.useCallback(
+    (signal: AbortSignal) => loadRun(runId, signal),
+    [runId]
+  )
+  const { state, retry, refresh } = useRead(load)
+  const changed = useWorkChanged(refresh)
+  const settled = React.useCallback(() => {
+    refresh()
+    changed()
+  }, [refresh, changed])
+  const { entries, run } =
+    state.status === "ready" ? state : { entries: NO_ENTRIES, run: undefined }
+  const todos = useThingsTodos(entries)
+  useThingTitle(
+    run === undefined
+      ? null
+      : `${partyName(run.party)} made ${changesText(run.changes)}`
+  )
+  const shown = size === "card" ? entries.slice(0, CARD_OWN) : entries
+  const hidden = entries.length - shown.length
+  return (
+    <div className="flex flex-col gap-4">
+      {run === undefined ? null : (
+        <div className="flex flex-col">
+          <p className="text-sm text-muted-foreground">
+            {`${kindsText(run.kinds)}, `}
+            <time dateTime={run.to}>{formatDayTime(run.to)}</time>
+          </p>
+          <UndoRun
+            run={run}
+            entries={entries}
+            todos={todos}
+            onSettled={settled}
+            onSignedOut={signedOut}
+          />
+        </div>
+      )}
+      {state.status === "loading" ? (
+        <>
+          <p role="status" className="sr-only">
+            Loading the changes…
+          </p>
+          <ActivityRowsSkeleton />
+        </>
+      ) : null}
+      {state.status === "error" || state.status === "offline" ? (
+        <ReadProblem text="Couldn't load these changes." onRetry={retry} />
+      ) : null}
+      {state.status === "ready" && entries.length === 0 ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Nothing was changed here.
+        </p>
+      ) : null}
+      {shown.length > 0 ? (
+        <ul className="flex flex-col divide-y">
+          {shown.map((entry) => (
+            <ActivityRow
+              key={entry.seq}
+              entry={entry}
+              party={run?.party}
+              todos={todos}
+              onUndoSettled={settled}
+            />
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap gap-x-4">
+        {hidden > 0 ? (
+          <Link
+            href={thingHref("done", { run: runId }, { full: true })}
+            className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+          >
+            {`${String(hidden)} more`}
+          </Link>
+        ) : null}
+        <Link
+          href={thingHref("done")}
+          className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+        >
+          What eido did
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * What eido did: a short card, the whole record at full size, one change with every step, or the
+ * run a change belongs to.
+ */
 function ActivityView({
   intentId,
+  runId,
   size = "full",
 }: {
   intentId?: string | undefined
+  runId?: string | undefined
   size?: ThingSize
 }) {
   if (intentId !== undefined && intentId !== "")
     return <ActivityHistory key={intentId} intentId={intentId} />
+  if (runId !== undefined && runId !== "")
+    return <ActivityRunAlone key={runId} runId={runId} size={size} />
   return size === "card" ? <DoneSummary /> : <ActivityList />
 }
 

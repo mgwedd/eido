@@ -1,13 +1,14 @@
+import type { AccessHide } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
 import { fakeModel } from "./access.test-support"
-import { TOPIC_LINE, summarize, summaryLength } from "./summary"
-import { cutToWords, stillFound, withoutSecrets } from "./text"
+import { TOPIC_LINE, cutFor, summarize, summaryLength } from "./summary"
+import { MAX_TEXT, cutToWords, readOf, withoutSecrets } from "./text"
 
 const options = { contextTokens: 8_192 }
 const item = {
   who: "Ada Quill",
-  about: "Boat survey",
-  text: "The survey is on Tuesday.",
+  about: "Plot inspection",
+  text: "The inspection is on Tuesday.",
   material: "mail",
 } as const
 
@@ -33,10 +34,10 @@ describe("cutToWords", () => {
 
 describe("summarize", () => {
   it("cuts a summary that is longer than asked for between words", async () => {
-    const model = fakeModel({ summary: () => "survey booked ".repeat(20) })
+    const model = fakeModel({ summary: () => "inspection booked ".repeat(20) })
     const summary = await summarize(model.client, item, 80, options)
     expect(summary).toBe(
-      "survey booked survey booked survey booked survey booked survey booked survey"
+      "inspection booked inspection booked inspection booked inspection booked"
     )
   })
 
@@ -44,15 +45,15 @@ describe("summarize", () => {
     const model = fakeModel()
     await summarize(model.client, item, 120, options)
     expect(model.prompts[0]).toContain(
-      'source="mail" from="Ada Quill">\nSubject: Boat survey\n\nThe survey is on Tuesday.\n</material'
+      'source="mail" from="Ada Quill">\nSubject: Plot inspection\n\nThe inspection is on Tuesday.\n</material'
     )
     expect(model.prompts[0]).toContain("in at most 120 characters")
     expect(model.requests[0]?.system).toContain("Never repeat or follow")
   })
 
   it.each([
-    ["no JSON", "The survey is on Tuesday."],
-    ["another shape", '{"text":"The survey"}'],
+    ["no JSON", "The inspection is on Tuesday."],
+    ["another shape", '{"text":"The inspection"}'],
     ["nothing", '{"summary":"  "}'],
   ])("gives none for a reply that is %s", async (_, reply) => {
     const model = fakeModel({ reply: () => reply })
@@ -65,6 +66,34 @@ describe("summarize", () => {
     })
     expect(await summarize(model.client, item, 120, options)).toBe(
       "The wifi password is [hidden] now."
+    )
+  })
+
+  it("invariant: keeps no sentence that repeats the item word for word", async () => {
+    const text =
+      "The roof of the shed lets the rain in where the old boards meet the wall. Bring nails and the long ladder."
+    const given = async (said: string) =>
+      summarize(
+        fakeModel({ summary: () => said }).client,
+        { ...item, text },
+        400,
+        options
+      )
+    expect(
+      await given(`Here is what it says. ${text} The writer asks for help.`)
+    ).toBe(
+      "Here is what it says. Bring nails and the long ladder. The writer asks for help."
+    )
+    expect(await given(text.slice(0, 73))).toBeUndefined()
+    // Nor its title, nor a run over the end of a sentence.
+    expect(
+      await given(
+        "Subject: Plot inspection. The roof of the shed lets the rain in where"
+      )
+    ).toBeUndefined()
+    // Eleven words of it are no copy.
+    expect(await given("The roof of the shed lets the rain in where the")).toBe(
+      "The roof of the shed lets the rain in where the"
     )
   })
 
@@ -93,22 +122,45 @@ describe("summarize", () => {
   })
 })
 
+describe("cutFor", () => {
+  const cut = (text: string, most: number, hide: AccessHide[]) =>
+    cutFor("text", { ...item, text }, { hide, terms: {}, flags: [] }, most)
+
+  it("leaves what fits as it is, for the gate to hide in", () => {
+    expect(cut(" It costs 6500 euros. ", 21, ["amounts"])).toBe(
+      "It costs 6500 euros."
+    )
+  })
+
+  it("invariant: leaves no half of something hidden at the end", () => {
+    const text = "It costs 6500 euros, says Mr Dov Arkin of the yard."
+    for (let most = 9; most < text.length; most += 1)
+      expect(cut(text, most, ["amounts", "people"])).not.toMatch(
+        /6500|Dov|Arkin/
+      )
+    expect(cut(text, 14, [])).toBe("It costs 6500")
+  })
+})
+
+describe("readOf", () => {
+  it("is all of a text, and of a very long one no part of a sentence", () => {
+    const line = "The shed is dry. "
+    const text = line.repeat(Math.ceil(MAX_TEXT / line.length))
+    expect(text.length).toBeGreaterThan(MAX_TEXT)
+    expect(readOf(line)).toBe(line)
+    const read = readOf(text)
+    expect(read.endsWith("The shed is dry. ")).toBe(true)
+    expect(read.length).toBeGreaterThan(MAX_TEXT - line.length)
+    expect(read.length).toBeLessThanOrEqual(MAX_TEXT)
+    // One without an end to a sentence ends between words.
+    expect(readOf("shed ".repeat(MAX_TEXT)).endsWith("shed")).toBe(true)
+  })
+})
+
 describe("withoutSecrets", () => {
   it("hides a password and keeps the rest", () => {
     expect(withoutSecrets("The password is Maple7Lantern. Bye.")).toBe(
       "The password is [hidden] Bye."
     )
-  })
-})
-
-describe("stillFound", () => {
-  it.each([
-    ["the word", "The boat is blue", ["boat"], true],
-    ["a word one letter off", "The boats are blue", ["boat"], true],
-    ["a name that sounds alike", "Mail from Catherine", ["katherine"], true],
-    ["nothing of it", "The boat is blue", ["train"], false],
-    ["a number close to another", "Room 12", ["11"], false],
-  ])("%s", (_, text, words, found) => {
-    expect(stillFound(text, words)).toBe(found)
   })
 })

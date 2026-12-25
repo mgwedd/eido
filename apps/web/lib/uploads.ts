@@ -1,4 +1,4 @@
-import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role"
+import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role-path"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   newTraceId,
@@ -199,35 +199,32 @@ export type RowPhase =
   | { kind: "parsing" }
   | { kind: "settled"; outcome: SettledOutcome }
 
-export type ChipTone = "neutral" | "ok" | "warn" | "error"
-
-/** What a row says and how it announces it (the design's copy and live-region roles). */
+/** What a file's row says, how it announces it, and whether that waits for the owner or failed. */
 export type RowDisplay = {
   role: "status" | "alert"
   message: string
-  chip: { label: string; tone: ChipTone }
+  tone: "neutral" | "warn" | "error"
 }
+
+const says = (message: string): RowDisplay => ({
+  role: "status",
+  message,
+  tone: "neutral",
+})
+const failed = (message: string): RowDisplay => ({
+  role: "alert",
+  message,
+  tone: "error",
+})
 
 export function rowDisplay(phase: RowPhase): RowDisplay {
   switch (phase.kind) {
     case "needs_entity":
-      return {
-        role: "status",
-        message: "No business chosen",
-        chip: { label: "Needs a business", tone: "warn" },
-      }
+      return { ...says("Needs a business"), tone: "warn" }
     case "uploading":
-      return {
-        role: "status",
-        message: `Uploading · ${phase.percent}%`,
-        chip: { label: "Uploading", tone: "neutral" },
-      }
+      return says(`Uploading · ${phase.percent}%`)
     case "parsing":
-      return {
-        role: "status",
-        message: "Parsing",
-        chip: { label: "Parsing", tone: "neutral" },
-      }
+      return says("Reading…")
     case "settled":
       return settledDisplay(phase.outcome)
   }
@@ -236,43 +233,20 @@ export function rowDisplay(phase: RowPhase): RowDisplay {
 function settledDisplay(outcome: SettledOutcome): RowDisplay {
   switch (outcome.kind) {
     case "parsed":
-      return {
-        role: "status",
-        message: outcome.entityName,
-        chip: { label: "Parsed", tone: "ok" },
-      }
+      return says(`Added to ${outcome.entityName}`)
     case "duplicate":
-      return {
-        role: "status",
-        message: "Already uploaded. It can still go in a collection.",
-        chip: { label: "Duplicate", tone: "warn" },
-      }
+      return says("Already in Documents")
     case "failed":
-      return {
-        role: "alert",
-        message:
-          outcome.reason === "ocr_unavailable"
-            ? "Couldn't read this scan. Text recognition isn't available."
-            : "Couldn't read this file.",
-        chip: { label: "Failed", tone: "error" },
-      }
+      return failed(
+        outcome.reason === "ocr_unavailable"
+          ? "Couldn't read this scan. Text recognition isn't available."
+          : "Couldn't read this file."
+      )
     case "unsupported":
-      return {
-        role: "alert",
-        message: "This file type isn't supported.",
-        chip: { label: "Unsupported", tone: "error" },
-      }
+      return failed("eido can't read this type of file.")
     case "too_large":
-      return {
-        role: "alert",
-        message: "Larger than 25 MB.",
-        chip: { label: "Too large", tone: "error" },
-      }
+      return failed("Larger than 25 MB.")
     case "error":
-      return {
-        role: "alert",
-        message: "Couldn't upload this file.",
-        chip: { label: "Failed", tone: "error" },
-      }
+      return failed("Couldn't upload this file.")
   }
 }

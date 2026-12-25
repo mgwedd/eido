@@ -28,6 +28,13 @@
               "running"
             ],
             "description": "cannot: eido has no way back for it, or it was changed since. unavailable: it was not undone, and another try may work. unknown: it may have been undone, and is never tried again. running: still under way or waiting its turn."
+          },
+          "notPutBack": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "description": "What the undo left as it is, after undone or cannot.",
+            "items": { "$ref": "gate-not-put-back.schema.json" }
           }
         },
         "required": ["id", "outcome"],

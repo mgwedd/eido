@@ -5,8 +5,12 @@ import { ChevronDown, EyeOff } from "lucide-react"
 
 import {
   AREA_WORDS,
+  groupThing,
   HIDE_WORDS,
+  mostAct,
+  noWider,
   TOPIC_CLOSES,
+  TOPIC_OPENS,
   type AccessArea,
   type AccessParty,
   type AccessTryAnswer,
@@ -28,13 +32,23 @@ import {
 } from "@eido/ui/components/native-select"
 import { Textarea } from "@eido/ui/components/textarea"
 import { SignInLink } from "@/components/access/access-bar"
+import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import type { AccessTry } from "@/lib/access/api"
-import { areasFor, decidedBy, partsOf } from "@/lib/access/draft"
+import {
+  areasFor,
+  decidedBy,
+  levelAt,
+  partsOf,
+  placeOf,
+  type AccessPair,
+} from "@/lib/access/draft"
 import {
   EXAMPLE_PARTY,
   EXAMPLE_RULES,
   exampleFor,
   TOPIC_EXAMPLES,
+  type AccessSample,
 } from "@/lib/access/examples"
 
 /** Long enough that a drag, or a word being typed, asks the model once. */
@@ -101,24 +115,49 @@ function Answer({ answer }: { answer: AccessTryAnswer }) {
   }
 }
 
+/** How sure the model has to be of the rule's own topic, and what the rule does then. */
+function neededFor(
+  rules: GateAccessRules,
+  { thing, party }: AccessPair,
+  area: AccessArea
+): string | undefined {
+  const here = placeOf(rules, thing, area)
+  const { topic } = partsOf(rules, thing) ?? {}
+  if (topic === undefined) return undefined
+  const level = levelAt(rules, here, party)
+  const without = levelAt(
+    rules,
+    { ...here, groups: here.groups.filter(({ id }) => id !== topic.id) },
+    party
+  )
+  return noWider(level, without)
+    ? `closes from ${String(TOPIC_CLOSES)}%`
+    : `opens from ${String(TOPIC_OPENS)}%`
+}
+
 /** The topics the model on the Mac saw in the text, and how sure it was. */
 function matchesOf(
   answer: AccessTryAnswer,
   rules: GateAccessRules,
-  topic: string | undefined
+  topic: string | undefined,
+  needed: string | undefined
 ): string[] {
   const name = (id: string) =>
     rules.groups.find((group) => group.id === id)?.name
+  const own = (id: string) =>
+    id === topic && needed !== undefined ? `, ${needed}` : ""
   return [
     ...answer.matches.topics.flatMap(({ group, sure }) => {
       const known = name(group)
       return known !== undefined && (sure >= TOPIC_CLOSES || group === topic)
-        ? [`${known} · ${String(sure)}% sure`]
+        ? [`${known} · ${String(sure)}% sure${own(group)}`]
         : []
     }),
     ...answer.matches.unjudged.flatMap((group) => {
       const known = name(group)
-      return known === undefined ? [] : [`${known} · not judged yet`]
+      return known === undefined
+        ? []
+        : [`${known} · not judged yet${own(group)}`]
     }),
     ...(answer.sensitive ? ["Sensitive"] : []),
   ]
@@ -185,14 +224,20 @@ const PROBLEMS = {
 function Result({
   outcome: { answer, problem, asking, retry },
   rules,
-  topic,
+  pair,
+  area,
 }: {
   outcome: ReturnType<typeof useTry>
   rules: GateAccessRules
-  /** The topic the rule is about: how sure the model is of that one always shows. */
-  topic: string | undefined
+  /** The rule tested: how sure the model is of its own topic always shows. */
+  pair: AccessPair
+  area: AccessArea
 }) {
-  const found = answer === null ? [] : matchesOf(answer, rules, topic)
+  const topic = partsOf(rules, pair.thing)?.topic?.id
+  const found =
+    answer === null
+      ? []
+      : matchesOf(answer, rules, topic, neededFor(rules, pair, area))
   return (
     <>
       <div
@@ -200,29 +245,18 @@ function Result({
         className="min-h-20 rounded-xl bg-muted px-3.5 py-3 leading-relaxed wrap-anywhere"
       >
         {problem !== null ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="alert">{PROBLEMS[problem]}</p>
-            {problem === "expired" ? (
+          problem === "expired" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ProblemLine>{PROBLEMS[problem]}</ProblemLine>
               <SignInLink />
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-h-11"
-                onClick={retry}
-              >
-                Try again
-              </Button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <ReadProblem text={PROBLEMS[problem]} onRetry={retry} />
+          )
         ) : answer === null ? (
-          <p className="text-muted-foreground">
-            {asking ? "Testing on your Mac…" : "Type a text to test."}
-          </p>
+          <p>{asking ? "Testing on your Mac…" : "Type a text to test."}</p>
         ) : (
-          <div className={asking ? "opacity-60" : undefined}>
-            <Answer answer={answer} />
-          </div>
+          <Answer answer={answer} />
         )}
         <p role="status" className="sr-only">
           {problem !== null
@@ -236,7 +270,7 @@ function Result({
       </div>
       {answer === null || problem !== null ? null : (
         <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-          <p>{decidedBy(rules, answer, true)}</p>
+          <p>{decidedBy(rules, answer, mostAct(pair.party, area) > 0)}</p>
           {found.length === 0 ? null : (
             <ul aria-label="Found in it" className="flex flex-wrap gap-1">
               {found.map((one) => (
@@ -269,14 +303,18 @@ function OwnTest({
 }: AccessBenchProps) {
   const id = React.useId()
   const parts = partsOf(rules, thing) ?? {}
-  const example = exampleFor(area, parts)
-  const [typed, setTyped] = React.useState<Partial<typeof example>>({})
+  const { senderKinds, ...example } = exampleFor(area, parts, rules.groups)
+  const [typed, setTyped] = React.useState<Partial<AccessSample>>({})
   const sample = { ...example, ...typed }
   const own = Object.keys(typed).length > 0
   const outcome = useTry(
     {
       area,
       ...(sample.who.trim() === "" ? {} : { who: sample.who }),
+      // Of someone the owner typed, the Mac knows better.
+      ...(typed.who === undefined && senderKinds !== undefined
+        ? { senderKinds }
+        : {}),
       ...(sample.about.trim() === "" ? {} : { about: sample.about }),
       text: sample.text,
       rules,
@@ -322,7 +360,12 @@ function OwnTest({
           ))}
         </NativeSelect>
       ) : null}
-      <Result outcome={outcome} rules={rules} topic={parts.topic?.id} />
+      <Result
+        outcome={outcome}
+        rules={rules}
+        pair={{ thing, party: party.id }}
+        area={area}
+      />
       <Collapsible>
         <CollapsibleTrigger
           render={
@@ -333,7 +376,7 @@ function OwnTest({
             />
           }
         >
-          {own ? "Your text" : "This is an example. Try your own"}
+          {own ? "Your text" : "Example. Try your own"}
           <ChevronDown
             aria-hidden
             className="transition-transform group-data-panel-open/try:rotate-180 motion-reduce:transition-none"
@@ -392,7 +435,15 @@ function TopicTest({
   return (
     <>
       <p>{says}</p>
-      <Result outcome={outcome} rules={EXAMPLE_RULES} topic={id} />
+      <Result
+        outcome={outcome}
+        rules={EXAMPLE_RULES}
+        pair={{
+          thing: groupThing(id, { area: "email" }),
+          party: EXAMPLE_PARTY.id,
+        }}
+        area="email"
+      />
       <p className="text-xs text-muted-foreground">
         A made-up rule, agent and email.
       </p>
@@ -428,8 +479,8 @@ export function AccessBench(props: AccessBenchProps) {
     >
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2">
         <h3 id={`${id}-title`} className="font-medium">
-          What {example === undefined ? props.party.name : "an outside agent"}{" "}
-          gets
+          Test: what{" "}
+          {example === undefined ? props.party.name : "an outside agent"} gets
         </h3>
         <NativeSelect
           aria-label="Rule to test"

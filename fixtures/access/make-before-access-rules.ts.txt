@@ -2,7 +2,11 @@
 // and what each party could do with it, all by the gate as it was before the access rules
 // (f500eb4a). It imports that gate's code, so it does not build here. To run it again, unpack that
 // commit, copy this file to packages/gate/src/internal/assistant/make-before.test.ts, and run it
-// with EIDO_FIXTURE_DIR set to the folder to write to.
+// with EIDO_FIXTURE_DIR set to the folder to write to. Then format the .json with prettier.
+//
+// The files hold no key, signature or hash. Each hash is written as the text that gate hashed, and
+// each random value as a name: packages/gate/src/internal/access/before-rules.test-support.ts makes
+// them again, with a passkey of its own.
 import { createHash } from "node:crypto"
 import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -21,6 +25,7 @@ import {
   attachControlCheckpoint,
   MemoryControlStore,
 } from "../control-checkpoint"
+import type { ControlRecord } from "../control-checkpoint"
 import type { PreparedControlApproval } from "../control-approvals"
 import { openControlDb } from "../control-db"
 import { beginRegistration, registerCredential } from "../credentials"
@@ -43,6 +48,31 @@ import {
 import { recipientDomains } from "./email-rules"
 import { createAssistantServer } from "./mcp"
 import type { AssistantWork } from "./work"
+
+// Every text that was hashed, by its hash.
+const hashed = vi.hoisted(() => new Map<string, string>())
+vi.mock("node:crypto", async (original) => {
+  const crypto = await original<typeof import("node:crypto")>()
+  return {
+    ...crypto,
+    createHash: (name: string) => {
+      const hash = crypto.createHash(name)
+      let text = ""
+      const update = hash.update.bind(hash)
+      hash.update = (data: string | Buffer) => {
+        text += data.toString()
+        return update(data as string)
+      }
+      const digest = hash.digest.bind(hash)
+      hash.digest = ((encoding?: "hex" | "base64url") => {
+        const made = digest()
+        hashed.set(made.toString("hex"), text)
+        return encoding === undefined ? made : made.toString(encoding)
+      }) as typeof hash.digest
+      return hash
+    },
+  }
+})
 
 const NOW = Date.parse("2026-12-20T09:00:00.000Z")
 const POLICY = {
@@ -67,7 +97,7 @@ const todo = (id: string, name: string, extra: object = {}) => ({
 })
 const TODOS = [
   todo("t1", "Buy stamps", { notes: "Two sheets", dueDate: "2026-12-22" }),
-  todo("t2", "Call 555-010-0123 about the boat"),
+  todo("t2", "Call 555-010-0123 about the shed roof"),
   todo("t3", "Ask the doctor for the biopsy results"),
 ]
 const event = (id: string, title: string, location: string) => ({
@@ -85,7 +115,7 @@ const event = (id: string, title: string, location: string) => ({
 })
 const PROJECT = {
   id: "p1",
-  name: "Boat",
+  name: "Garden",
   area: null,
   status: "open",
   headings: [],
@@ -112,7 +142,7 @@ const DATA: Readonly<Record<string, unknown>> = {
   },
   "/apple/events": {
     events: [
-      event("e1", "Lunch with Ada", "12 Harbor Street"),
+      event("e1", "Lunch with Ada", "12 Garden Street"),
       event("e2", "Oncology appointment", "Clinic"),
     ],
   },
@@ -140,10 +170,10 @@ const CORE: Readonly<Record<string, unknown>> = {
     owed: { count: 1, oldestDays: 2 },
     waiting: { count: 0, oldestDays: null },
     threads: [
-      { direction: "owed", counterparty: "Ada", subject: "The boat", days: 2 },
+      { direction: "owed", counterparty: "Ada", subject: "The shed roof", days: 2 },
     ],
   },
-  ask: { status: "answered", answer: "The survey is on Tuesday." },
+  ask: { status: "answered", answer: "The delivery is on Tuesday." },
 }
 
 type Call = { tool: string; args: Record<string, unknown> }
@@ -155,7 +185,7 @@ const CALLS: readonly Call[] = [
   { tool: "approvals_waiting", args: {} },
   { tool: "connector_health", args: {} },
   { tool: "reply_tracking", args: {} },
-  { tool: "ask_local", args: { question: "When is the survey?" } },
+  { tool: "ask_local", args: { question: "When is the delivery?" } },
   { tool: "things_list", args: { list: "Inbox" } },
   { tool: "things_due", args: {} },
   ...TODOS.map(({ id }) => ({ tool: "things_todo", args: { id } })),
@@ -179,7 +209,7 @@ const CALLS: readonly Call[] = [
     tool: "propose_calendar_event",
     args: {
       calendarId: "c1",
-      title: "Survey",
+      title: "Delivery",
       start: "2026-12-26T12:00:00Z",
       end: "2026-12-26T13:00:00Z",
     },
@@ -188,14 +218,14 @@ const CALLS: readonly Call[] = [
     tool: "propose_calendar_event_update",
     args: { id: "e1", calendarId: "c1", title: "Dinner with Ada" },
   },
-  email(["pat@harbor.example"], "Slip for March"),
-  email(["pat@harbor.example"], "Read this", "See https://harbor.example/x"),
-  email(["sales@harbor.example"], "Slip for April"),
-  email(["lee@northpier.example"], "The survey"),
-  email(["kim@northpier.example"], "The survey too"),
-  email(["ann@quayworks.example"], "A quote"),
+  email(["pat@greenhouse.example"], "Plot for March"),
+  email(["pat@greenhouse.example"], "Read this", "See https://greenhouse.example/x"),
+  email(["sales@greenhouse.example"], "Plot for April"),
+  email(["lee@seedlings.example"], "The delivery"),
+  email(["kim@seedlings.example"], "The delivery too"),
+  email(["ann@compost.example"], "A quote"),
   email(["someone@gmail.com"], "Hello"),
-  email(["lee@northpier.example", "sales@harbor.example"], "Both of you"),
+  email(["lee@seedlings.example", "sales@greenhouse.example"], "Both of you"),
 ]
 const OWN: readonly Intent["kind"][] = [
   "email.draft",
@@ -211,6 +241,10 @@ const OWN: readonly Intent["kind"][] = [
   "apple.event_create",
   "apple.reminder_create",
 ]
+
+type Proof = { authenticatorData: string; clientDataJSON: string; signature: string }
+/** What the owner signed, by the id of the change. */
+const proofs = new Map<string, Proof>()
 
 /** The owner, with one passkey. */
 function gateOf(path: string, record?: string) {
@@ -238,13 +272,18 @@ async function build(path: string): Promise<string> {
     registerCredential(db, WEBAUTHN, "admin", registration(owner, begun.challenge))
       .ok
   ).toBe(true)
+  const signedFor = (id: string, challenge: string) => {
+    const made = assertion(owner, challenge)
+    proofs.set(id, made)
+    return made
+  }
   const sign = (p: PreparedControlApproval) => ({
     config: WEBAUTHN,
     request: {
       id: p.id,
       nonce: p.nonce,
-      assertion: assertion(
-        owner,
+      assertion: signedFor(
+        p.id,
         createHash("sha256")
           .update(
             JSON.stringify([
@@ -288,7 +327,7 @@ async function build(path: string): Promise<string> {
   }
   // An email the owner approved and that went, so its address and its domain are known.
   const sent = wait(
-    sample("email.send", { to: ["lee@northpier.example"], subject: "First" }),
+    sample("email.send", { to: ["lee@seedlings.example"], subject: "First" }),
     true
   )
   const nonce = issueNonce(db, sent)
@@ -297,8 +336,8 @@ async function build(path: string): Promise<string> {
     verifyApproval(db, WEBAUTHN, {
       intentId: sent,
       nonce: nonce.nonce,
-      assertion: assertion(
-        owner,
+      assertion: signedFor(
+        sent,
         deviceChallenge(nonce.payloadHash, sent, nonce.nonce)
       ),
     }).ok
@@ -326,7 +365,7 @@ async function build(path: string): Promise<string> {
   // Signed once as suggested, then again with the owner's edits.
   for (const [allow, ask] of [
     [[], []],
-    [["pat@harbor.example"], ["sales@harbor.example"]],
+    [["pat@greenhouse.example"], ["sales@greenhouse.example"]],
   ]) {
     const value = table({
       business: "known_address",
@@ -339,7 +378,7 @@ async function build(path: string): Promise<string> {
   }
   // What waits on the day of the update: two of Claude's and one of eido's own. One email of
   // Claude's had gone under the rules.
-  expect(await claude(db, email(["ann@quayworks.example"], "A slip"))).toBe(
+  expect(await claude(db, email(["ann@compost.example"], "A plot"))).toBe(
     "waits"
   )
   expect(
@@ -348,7 +387,7 @@ async function build(path: string): Promise<string> {
       args: { id: "t1", deadline: "2026-12-30" },
     })
   ).toBe("waits")
-  expect(await claude(db, email(["pat@harbor.example"], "It went"))).toBe("runs")
+  expect(await claude(db, email(["pat@greenhouse.example"], "It went"))).toBe("runs")
   wait(sample("email.trash"), false)
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
   const record = store.value
@@ -442,25 +481,135 @@ const literal = (value: unknown): string =>
             throw new Error("no such value in this database")
           })()
 
-/** The whole database as SQL: the tables, their rows, then what hangs on them. */
-function dump(db: DatabaseSync): string {
-  const made = (types: string) =>
-    db
-      .prepare(
-        `SELECT name, sql FROM sqlite_master WHERE type IN (${types})
-         AND name NOT LIKE 'sqlite_%' ORDER BY rowid`
+type Row = Record<string, unknown>
+const all = (db: DatabaseSync, sql: string): Row[] => db.prepare(sql).all()
+
+/**
+ * What stands in the files for each id, hash, key, signature and random value of the database, and
+ * the texts behind the hashes. Ids keep their order, because the gate sorts by them.
+ */
+function namesFor(db: DatabaseSync, record: ControlRecord) {
+  const names = new Map<string, string>()
+  const texts: Record<string, unknown> = {}
+  const name = (value: unknown, as: string) => {
+    if (typeof value === "string" && !names.has(value)) names.set(value, as)
+  }
+  const signed = all(db, "SELECT * FROM control_approvals ORDER BY audit_seq")
+  const intents = all(db, "SELECT * FROM intents ORDER BY rowid")
+  const ids = [...signed, ...intents]
+    .map((row) => String(row["id"]))
+    .concat(record.installationId, record.epoch)
+    .sort()
+  ids.forEach((id, index) => {
+    name(id, `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`)
+  })
+  ;[
+    ...all(db, "SELECT challenge AS nonce FROM registration_challenges"),
+    ...signed,
+    ...all(db, "SELECT nonce FROM approval_nonces ORDER BY rowid"),
+  ].forEach(({ nonce }, index) => {
+    name(nonce, `{{nonce ${String(index + 1)}}}`)
+  })
+  const [passkey] = record.roster
+  if (passkey === undefined) throw new Error("no passkey")
+  name(passkey.credentialId, "{{passkey}}")
+  name(passkey.publicKey, "{{public key}}")
+
+  /** The text behind a hash, with everything in it named too. */
+  const text = (hash: unknown, as: string) => {
+    const was = hashed.get(String(hash))
+    if (was === undefined) throw new Error(`nothing was hashed to ${as}`)
+    if (names.has(String(hash))) return
+    name(hash, `{{sha256 ${as}}}`)
+    name(was, `{{${as}}}`)
+    if (names.get(was) !== `{{${as}}}`)
+      // The hash of something that has a name of its own.
+      names.set(String(hash), `{{sha256 ${String(names.get(was)).slice(2, -2)}}}`)
+    else texts[as] = plain(JSON.parse(was), as, was)
+  }
+  const plain = (value: unknown, as: string, whole?: string): unknown => {
+    if (whole !== undefined && JSON.stringify(value) !== whole)
+      throw new Error(`${as} is not written as it was hashed`)
+    if (Array.isArray(value)) return value.map((one) => plain(one, as))
+    if (typeof value === "object" && value !== null)
+      return Object.fromEntries(
+        Object.entries(value).map(([key, one]) => [
+          key,
+          plain(one, `${as} ${key}`),
+        ])
       )
-      .all()
+    if (typeof value !== "string") return value
+    if (/^[0-9a-f]{64}$/.test(value) && value !== "0".repeat(64)) text(value, as)
+    return (
+      names.get(value) ??
+      ids.reduce(
+        (told, id) => told.replaceAll(id, names.get(id) ?? id),
+        value
+      )
+    )
+  }
+
+  intents.forEach((row, index) => {
+    text(row["payload_hash"], `intent ${String(index + 1)}`)
+  })
+  const times = new Map<string, number>()
+  for (const row of signed) {
+    const target = String(row["target"])
+    const time = (times.get(target) ?? 0) + 1
+    times.set(target, time)
+    const as = time === 1 ? target : `${target} ${String(time)}`
+    const proof = proofs.get(String(row["id"]))
+    if (proof === undefined) throw new Error(`no signature for ${as}`)
+    text(row["payload_hash"], `value ${as}`)
+    sign(as, proof)
+    text(row["approval_ref_hash"], `reference ${as}`)
+  }
+  for (const row of all(db, "SELECT * FROM approvals")) {
+    const proof = proofs.get(String(row["intent_id"]))
+    if (proof === undefined) throw new Error("no signature for the email")
+    sign("first email", proof)
+  }
+  for (const row of all(db, "SELECT * FROM audit_log ORDER BY seq")) {
+    const seq = Number(row["seq"])
+    text(row["detail_hash"], `detail ${String(seq)}`)
+    const columns = JSON.stringify(Object.values(row))
+    const hash = createHash("sha256").update(columns).digest("hex")
+    text(hash, `row ${String(seq)}`)
+  }
+  text(record.snapshotHash, "snapshot")
+  return { names, texts }
+
+  function sign(as: string, proof: Proof) {
+    const client = JSON.parse(
+      Buffer.from(proof.clientDataJSON, "base64url").toString()
+    ) as { challenge: string }
+    const challenge = Buffer.from(client.challenge, "base64url").toString("hex")
+    text(challenge, `challenge ${as}`)
+    name(proof.authenticatorData, "{{authenticator}}")
+    name(proof.clientDataJSON, `{{client ${as}}}`)
+    name(proof.signature, `{{signature ${as}}}`)
+  }
+}
+
+/** The whole database as SQL: the tables, their rows, then what hangs on them. */
+function dump(db: DatabaseSync, names: ReadonlyMap<string, string>): string {
+  const made = (types: string) =>
+    all(
+      db,
+      `SELECT name, sql FROM sqlite_master WHERE type IN (${types})
+       AND name NOT LIKE 'sqlite_%' ORDER BY rowid`
+    )
   const tables = made("'table'")
-  const rows = [...tables.map(({ name }) => String(name)), "sqlite_sequence"].flatMap(
-    (name) =>
-      db
-        .prepare(`SELECT * FROM "${name}"`)
-        .all()
-        .map(
-          (row) =>
-            `INSERT INTO "${name}" (${Object.keys(row).join(", ")}) VALUES (${Object.values(row).map(literal).join(", ")});`
-        )
+  const rows = tables.flatMap(({ name }) =>
+    // The rows of the log are the texts named "row", in the order of its columns.
+    name === "audit_log"
+      ? "{{log}}"
+      : all(db, `SELECT * FROM "${String(name)}"`).map((row) => {
+          const values = Object.values(row).map((value) =>
+            literal(typeof value === "string" ? (names.get(value) ?? value) : value)
+          )
+          return `INSERT INTO "${String(name)}" (${Object.keys(row).join(", ")}) VALUES (${values.join(", ")});`
+        })
   )
   const version = Number(db.prepare("PRAGMA user_version").get()?.["user_version"])
   return [
@@ -499,14 +648,22 @@ it("writes the fixture", async () => {
     eidoBefore[kind] = await fresh((db) => own(db, kind))
   const out = process.env["EIDO_FIXTURE_DIR"]
   if (out === undefined) throw new Error("set EIDO_FIXTURE_DIR")
-  const sql = await fresh((db) => dump(db))
+  const parsed = JSON.parse(record) as ControlRecord
+  const { sql, names, texts } = await fresh((db) => {
+    const made = namesFor(db, parsed)
+    return { ...made, sql: dump(db, made.names) }
+  })
   writeFileSync(join(out, "before-access-rules.sql"), sql)
   writeFileSync(
     join(out, "before-access-rules.json"),
     `${JSON.stringify(
       {
         now: new Date(NOW).toISOString(),
-        record: JSON.parse(record) as unknown,
+        site: { rpId: WEBAUTHN.rpId, origin: WEBAUTHN.origin },
+        texts,
+        record: JSON.parse(record, (_, value: unknown) =>
+          typeof value === "string" ? (names.get(value) ?? value) : value
+        ) as unknown,
         data: DATA,
         core: CORE,
         claude: claudeBefore,

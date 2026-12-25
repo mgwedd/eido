@@ -28,64 +28,87 @@ const setup = (id: string): ConnectorSetup => ({
 })
 
 /**
- * Every built-in connector, in the order Connections shows them. The gate reports only the
+ * Every built-in connector, in the order Connections shows them, and the one name it has on every
+ * card. The gate reports only the
  * connectors already pinned, so this list is what makes the rest reachable. Proton Mail and
  * Proton Calendar share Bridge, so they share its sign-in.
  */
 export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
   { id: "gmail", name: "Gmail", setup: setup("gmail") },
-  { id: "drive", name: "Drive", setup: setup("drive") },
+  { id: "drive", name: "Google Drive", setup: setup("drive") },
   {
     id: "proton-mail",
-    name: "Proton Mail (Bridge)",
+    name: "Proton Mail",
     setup: setup("proton-mail"),
   },
   {
     id: "proton-calendar",
-    name: "Proton Calendar (invitations via Bridge)",
+    name: "Proton Calendar",
     setup: setup("proton-mail"),
   },
-  { id: "simplefin", name: "SimpleFIN", setup: setup("simplefin") },
-  { id: "files", name: "Local folders", setup: setup("files") },
+  { id: "simplefin", name: "Bank", setup: setup("simplefin") },
+  { id: "files", name: "Folders", setup: setup("files") },
   { id: "things", name: "Things", setup: setup("things") },
   {
     id: "apple-eventkit",
-    name: "Apple Calendar & Reminders",
+    name: "Apple Calendar",
     setup: setup("apple-eventkit"),
   },
   { id: "messages", name: "Messages", setup: null },
 ]
 
-/** Display names for the built-in connectors; any other name is shown as sent. */
-const DISPLAY_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
-  CONNECTOR_CATALOG.map((entry) => [entry.id, entry.name])
+const NAMES: ReadonlyMap<string, string> = new Map(
+  CONNECTOR_CATALOG.map(({ id, name }) => [id, name])
 )
 
-export function displayName(name: string): string {
-  return DISPLAY_NAMES[name] ?? name
-}
+/** True for a connector this app knows; any other goes by the name the gate gave. */
+export const isBuiltIn = (id: string): boolean => NAMES.has(id)
 
-/** The mail connectors eido can send from, and what their account is called beside its address. */
-const MAIL_NAMES: Readonly<Record<string, string>> = {
-  gmail: "Gmail",
-  "proton-mail": "Proton Mail",
-}
+export const displayName = (id: string): string => NAMES.get(id) ?? id
+
+const SENDS_MAIL: ReadonlySet<string> = new Set(["gmail", "proton-mail"])
 
 /** True for a connector eido can send email from. */
-export const sendsMail = (name: string): boolean =>
-  Object.hasOwn(MAIL_NAMES, name)
+export const sendsMail = (name: string): boolean => SENDS_MAIL.has(name)
+
+export type SendingAccount = {
+  name: string
+  address?: string
+  /** A newer setup waits for the owner; until then it may not be able to send. */
+  waits?: true
+}
+
+/** What eido sends email from: each mail connector that is on and holds the sign-in it sends with. */
+export function sendingAccounts({
+  connectors,
+  googleTargets,
+}: Pick<
+  GateConnectorSettings,
+  "connectors" | "googleTargets"
+>): SendingAccount[] {
+  return connectors.flatMap(({ name, enabled, update, accountEmail }) => {
+    if (
+      !sendsMail(name) ||
+      !enabled ||
+      (name === "gmail" && googleTargets?.gmail?.credentialStored === false)
+    )
+      return []
+    return [
+      {
+        name: displayName(name),
+        ...(accountEmail === undefined ? {} : { address: accountEmail }),
+        ...(update === undefined ? {} : { waits: true }),
+      },
+    ]
+  })
+}
 
 /** "owner@example.com (Gmail)": the account an email is sent from. */
 export function mailAccountLabel(
   connector: string | undefined,
   address: string | undefined
 ): string {
-  const name =
-    connector === undefined
-      ? undefined
-      : sendsMail(connector)
-        ? MAIL_NAMES[connector]
-        : displayName(connector)
+  const name = connector === undefined ? undefined : displayName(connector)
   if (address === undefined) return name ?? ""
   return name === undefined ? address : `${address} (${name})`
 }

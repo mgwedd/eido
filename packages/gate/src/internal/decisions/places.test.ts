@@ -29,11 +29,11 @@ const GROUPS: GateAccessRules["groups"] = [
     areas: [],
   },
   {
-    id: "boats",
+    id: "garden",
     kind: "topic",
-    name: "Boats",
+    name: "Garden",
     match: [],
-    about: "buying a boat",
+    about: "the plot and what grows there",
     areas: [...ACCESS_AREAS],
   },
 ]
@@ -144,6 +144,32 @@ describe("decideStep", () => {
     expect(step(layers, sample("things.add_todo")).act).toBe(0)
   })
 
+  it("holds a step to the lines for what it puts something in", () => {
+    const shut = (thing: string): GateAccessRules => ({
+      edition: 1,
+      dial: 5,
+      groups: [],
+      lines: [{ party: "claude", thing, act: 0 }],
+    })
+    const act = (thing: string, kind: Intent["kind"], args: object) =>
+      decideStep({ layers: [shut(thing)] }, "claude", sample(kind, { ...args }))
+        .act
+    for (const [thing, kind, args, other] of [
+      ["todos:p1", "things.add_todo", { project: "p1" }, { project: "p2" }],
+      ["todos:a1", "things.add_project", { area: "a1" }, { area: "a2" }],
+      ["todos:l1", "apple.reminder_create", { listId: "l1" }, { listId: "l2" }],
+      [
+        "calendar:c1",
+        "apple.event_create",
+        { calendarId: "c1" },
+        { calendarId: "c2" },
+      ],
+    ] as const) {
+      expect(act(`item:${thing}`, kind, args), kind).toBe(0)
+      expect(act(`item:${thing}`, kind, other), kind).toBeGreaterThan(0)
+    }
+  })
+
   it.each([0, 1, 2] as const)(
     "makes a step wait where a topic's line at %s might be about it, and never refuses it for that",
     (act) => {
@@ -151,7 +177,7 @@ describe("decideStep", () => {
         step(
           rules(
             { thing: "area:todos", act: area },
-            { thing: "group:boats", act }
+            { thing: "group:garden", act }
           ),
           sample("things.add_todo")
         ).act
@@ -183,7 +209,7 @@ describe("decideStep", () => {
                     ? [
                         {
                           party: REMOTE_ASSISTANT,
-                          thing: "group:boats",
+                          thing: "group:garden",
                           act,
                         },
                       ]
@@ -223,6 +249,13 @@ describe("decideStep", () => {
   })
 })
 
+/** How a step of this kind is confirmed, as proposed or as the owner's session edited it. */
+const confirmedBy = (
+  kind: unknown,
+  flag: string | null = null,
+  edited: string | null = null
+) => confirmStored({ kind, injection_reasons_json: flag, edited_from: edited })
+
 describe("how a kind is confirmed and whether it can run unasked", () => {
   it("reads both from the table of kinds, and nothing for a party it does not name", () => {
     expect(unaskedKind("things.add_todo", REMOTE_ASSISTANT)).toBe("runs")
@@ -233,9 +266,7 @@ describe("how a kind is confirmed and whether it can run unasked", () => {
   })
 
   it("invariant: a tap is never enough for a kind that tells others or cannot be undone, for flagged material, or for a kind eido does not know", () => {
-    const passkey = KINDS.filter(
-      (kind) => confirmStored(kind, null) === "passkey"
-    )
+    const passkey = KINDS.filter((kind) => confirmedBy(kind) === "passkey")
     expect(passkey).toEqual(
       expect.arrayContaining([
         "email.send",
@@ -257,20 +288,38 @@ describe("how a kind is confirmed and whether it can run unasked", () => {
     // can be undone. There it takes what the kind takes.
     for (const kind of KINDS)
       for (const flag of ["{}", '{"reasons":["fence-tag"]}', ""])
-        expect(confirmStored(kind, flag), kind).toBe(
+        expect(confirmedBy(kind, flag), kind).toBe(
           KIND_ACCESS[kind].area === "todos"
             ? KIND_ACCESS[kind].confirm
             : "passkey"
         )
-    expect(confirmStored("money.send", null)).toBe("passkey")
-    expect(confirmStored(undefined, null)).toBe("passkey")
+    expect(confirmedBy("money.send")).toBe("passkey")
+    expect(confirmedBy(undefined)).toBe("passkey")
     expect(confirmFor("constructor", false)).toBe("passkey")
   })
 
-  it("lists as undoable what a tap approves, and a file put in the trash", () => {
+  it("invariant: an edited step takes the passkey, but for the owner's own to-dos and drafts", () => {
+    const tapped = KINDS.filter(
+      (kind) => confirmedBy(kind, null, "original") === "tap"
+    )
+    expect(tapped.sort()).toEqual([
+      "email.draft",
+      "things.add_project",
+      "things.add_todo",
+      "things.cancel_todo",
+      "things.complete_todo",
+      "things.schedule_todo",
+      "things.update_todo",
+    ])
+    expect(confirmedBy("email.draft", "{}", "original")).toBe("passkey")
+  })
+
+  it("lists as undoable what a tap approves but a mail draft, and a file put in the trash", () => {
     expect([...UNDOABLE_KINDS].sort()).toEqual(
       [
-        ...KINDS.filter((kind) => confirmStored(kind, null) === "tap"),
+        ...KINDS.filter(
+          (kind) => confirmedBy(kind) === "tap" && kind !== "email.draft"
+        ),
         "file.delete",
       ].sort()
     )

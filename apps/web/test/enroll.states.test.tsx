@@ -72,20 +72,19 @@ describeStates("Enroll states", [
     state: "enrolled",
     render: card({ status: "enrolled", createdAt: null, signedIn: true }),
     role: "status",
-    message: "This phone can now approve actions.",
+    message: "This device can now approve actions.",
   },
   {
     state: "passkey prompt cancelled",
     render: card({ status: "cancelled" }),
     role: "alert",
-    message:
-      "The passkey prompt was cancelled. Nothing was saved. You can try again.",
+    message: "The passkey prompt was cancelled. Nothing was saved.",
   },
   {
     state: "Face ID cancelled on an iPhone",
     render: iphone({ status: "cancelled" }),
     role: "alert",
-    message: "Face ID was cancelled. Nothing was saved. You can try again.",
+    message: "Face ID was cancelled. Nothing was saved.",
   },
   {
     state: "gate refused the enrollment",
@@ -97,32 +96,32 @@ describeStates("Enroll states", [
     state: "gate unreachable while enrolling",
     render: card({ status: "offline" }),
     role: "alert",
-    message: "Enrollment needs a connection to the Mac.",
+    message: "Can't reach eido. Check that Tailscale is connected.",
   },
   {
     state: "gate unreachable while checking",
     render: card({ status: "check-failed", offline: true }),
     role: "alert",
-    message: "Enrollment needs a connection to the Mac.",
+    message: "Can't reach eido. Check that Tailscale is connected.",
   },
   {
     state: "gate answered something unreadable while checking",
     render: card({ status: "check-failed", offline: false }),
     role: "alert",
-    message: "Couldn't check this device with the gate.",
+    message: "Couldn't check this device.",
   },
   {
     state: "opened from the wrong address",
     render: card({ status: "wrong-origin" }),
     role: "alert",
     message:
-      "Open Eido from its Tailscale address to enroll. Passkeys are bound to that address.",
+      "Open eido at its Tailscale address. The passkey works only there.",
   },
   {
     state: "browser without passkeys",
     render: card({ status: "unsupported" }),
     role: "alert",
     message:
-      "This browser cannot create passkeys. Use Safari on iOS 17+ or a current desktop browser.",
+      "This browser can't create passkeys. Use Safari on iOS 17 or later, or a current desktop browser.",
   },
 ])

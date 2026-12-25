@@ -1,6 +1,8 @@
 import type * as React from "react"
 import { ChevronRight } from "lucide-react"
 
+import { Exact } from "@/components/exact"
+
 // The one visual rule: solid is so, dashed waits for the owner, a gap or red is stopped.
 
 export type Mark = "so" | "waits" | "stopped" | "past"
@@ -23,25 +25,62 @@ export function Dot({ mark }: { mark: Mark }) {
   )
 }
 
-/** Where something goes: from, a line, to. Dashed until the owner approves it. */
+/** A short line that ends: nothing is on its way, and nothing waits. Decoration only. */
+export function RestMark() {
+  return (
+    <span aria-hidden className="flex w-9 shrink-0 items-center">
+      <span className="flex-1 border-t-2 border-flow" />
+      <Dot mark="so" />
+    </span>
+  )
+}
+
+/** Nothing to do, said so that it looks like rest and not like something missing. */
+export function Rest({ children }: { children: string }) {
+  return (
+    <p
+      role="status"
+      className="flex min-h-11 items-center gap-3 text-muted-foreground"
+    >
+      <RestMark />
+      <span className="min-w-0">{children}</span>
+    </p>
+  )
+}
+
+/**
+ * Where something goes: from, a line, to. Dashed until the owner approves it. Both ends stand whole,
+ * however long: an address cut short could be anybody's.
+ */
 export function FlowLine({
   from,
   to,
   mark,
+  waited = false,
 }: {
   from: string
   to: string
   mark: Mark
+  /** The owner saw it wait just now: when it is so, the dashes fill in from left to right. */
+  waited?: boolean
 }) {
-  const end = "min-w-0 truncate rounded-full border bg-card px-3.5 py-1.5"
+  const end =
+    "rounded-2xl border bg-card px-3.5 py-1.5 [overflow-wrap:anywhere]"
   const line = "min-w-6 flex-1 border-t-2"
   return (
     <div className="flex items-center text-sm font-medium" data-mark={mark}>
-      <span className={end}>{from}</span>
+      <span className={`${end} max-w-1/2 shrink-0`}>
+        <Exact>{from}</Exact>
+      </span>
       {mark === "stopped" ? (
         <span aria-hidden className="flex min-w-14 flex-1 gap-3">
           <span className={`${line} border-destructive`} />
           <span className={`${line} border-destructive`} />
+        </span>
+      ) : mark === "so" && waited ? (
+        <span aria-hidden className="relative min-w-6 flex-1">
+          <span className="block border-t-2 border-flow motion-safe:animate-line-drawn" />
+          <span className="absolute inset-x-0 top-0 hidden border-t-2 border-dashed border-wait motion-safe:block motion-safe:animate-line-gone" />
         </span>
       ) : (
         <span
@@ -53,7 +92,9 @@ export function FlowLine({
         aria-hidden
         className={`-ml-1 size-4 shrink-0 ${mark === "waits" ? "text-wait" : mark === "stopped" ? "text-destructive" : "text-flow"}`}
       />
-      <span className={end}>{to}</span>
+      <span className={`${end} min-w-0`}>
+        <Exact>{to}</Exact>
+      </span>
     </div>
   )
 }

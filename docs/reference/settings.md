@@ -294,7 +294,7 @@ Turns on web push and names the sender in the VAPID header.
 - Default: unset, which means push is off. It needs a vault.
 - Values: `mailto:name@example.invalid` or an `https://` URL.
 - Change: `stack.env` (restart).
-- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, or that a recovery started. They never say which or what. See `docs/push-reliability.md`.
+- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what. See `docs/push-reliability.md`.
 
 ### `EIDO_PUSH_WINDOW_MS`
 
@@ -1137,6 +1137,15 @@ The Ask routing eval cases file.
 - Change: shell environment.
 - Risk: none.
 
+### `EIDO_EVAL_CONTENT_CASES`
+
+The content eval cases file (sorting, summaries and masking). `eval-content` and the gate's `masking-spans` both read it.
+
+- Default: `fixtures/eval/content/cases.json` (synthetic).
+- Values: a file path.
+- Change: shell environment.
+- Risk: none.
+
 ### `EIDO_EVAL_OUT`
 
 Where results are written.
@@ -1183,7 +1192,7 @@ A Theme choice: three buttons that set the theme on this device only. Pressing D
 
 ### Notifications
 
-A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, or that a recovery started. They never say which or what.
+A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what.
 
 ### Devices and passkeys
 
@@ -1193,7 +1202,7 @@ The enrolled passkeys, by short fingerprint, with a way to add a device and to r
 
 Three cards about who may read or do what.
 
-- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in three steps: who it is for, what it is about, how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
 - **Password manager** (`/?open=pass`): model keys eido reads from 1Password, Bitwarden or Proton Pass ([password-managers.md](../password-managers.md)).
 - **Proton Drive**: shared folders eido may read and search ([proton-drive.md](../proton-drive.md)).
 

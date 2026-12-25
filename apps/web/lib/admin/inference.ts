@@ -29,28 +29,32 @@ const ROUTES_PATH = "/inference/routes"
 const CAPABILITIES_PATH = "/inference/capabilities"
 
 /**
- * Every task kind the gate's schema names. A record keyed by the schema's union, so a kind added
- * to the schema without an entry here fails to compile; the order is the order shown.
+ * What the owner calls each kind of work. A record keyed by the schema's union, so a kind added
+ * to the schema without a name here fails to compile; the order is the order shown.
  */
-const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
-  "ask.plan": true,
-  "ask.answer": true,
-  "ask.settings": true,
-  "ask.route": true,
-  "ask.chat": true,
-  "choice.resolve": true,
-  "conversation.compact": true,
-  "digest.summarize": true,
-  "extraction.fields": true,
-  "extraction.document_type": true,
-  "propose.intents": true,
-  "propose.sensitivity": true,
-  "reply.prepare": true,
-  "voice.turn": true,
+export const KIND_NAMES: Readonly<Record<InferenceTaskKind, string>> = {
+  "ask.plan": "Planning a search",
+  "ask.answer": "Answering questions",
+  "ask.settings": "Questions about settings",
+  "ask.route": "Reading what you ask",
+  "ask.chat": "Small talk",
+  "choice.resolve": "Picking an account or calendar",
+  "conversation.compact": "Shortening long chats",
+  "digest.summarize": "Summaries",
+  "extraction.fields": "Facts in documents",
+  "extraction.document_type": "Document types",
+  "propose.intents": "Turning requests into steps",
+  "propose.sensitivity": "Spotting private words",
+  "reply.prepare": "Preparing replies",
+  "voice.turn": "Voice",
 }
 
+/** "Planning a search, Voice": several kinds as the owner reads them. */
+export const kindNames = (kinds: Iterable<InferenceTaskKind>): string =>
+  [...kinds].map((kind) => KIND_NAMES[kind]).join(", ")
+
 export const TASK_KINDS: readonly InferenceTaskKind[] = Object.keys(
-  TASK_KIND_SET
+  KIND_NAMES
 ).flatMap((name) => {
   const kind = validateInferenceTaskKind(name)
   return kind.ok ? [kind.value] : []
@@ -296,9 +300,10 @@ export function bucketProblems(
     problems.name =
       "Use 1–64 characters: letters, digits, spaces, . _ -, starting with a letter or digit."
   else if (others.some((other) => other.name === bucket.name))
-    problems.name = "Another bucket already has this name."
+    problems.name = "Another route already has this name."
 
-  if (bucket.kinds.length === 0) problems.kinds = "Pick at least one task kind."
+  if (bucket.kinds.length === 0)
+    problems.kinds = "Pick at least one kind of work."
 
   const limit = bucket.maxInputTokens.trim()
   if (limit !== "") {
@@ -314,12 +319,12 @@ export function bucketProblems(
 
   const blocked = localOnlyKinds(bucket.kinds, capabilities)
   if (blocked.length > 0 && vendorProviders(bucket).length > 0)
-    problems.provider ??= `A vendor cannot serve ${blocked.join(", ")}. Remove the kind or use a provider on this Mac.`
+    problems.provider ??= `Stays on this Mac: ${kindNames(blocked)}. Remove it or use a provider on this Mac.`
   const refused = vendorProviders(bucket).find(
     ({ vendor }) => !vendorsFor(bucket.kinds, capabilities).includes(vendor)
   )
   if (blocked.length === 0 && bucket.kinds.length > 0 && refused !== undefined)
-    problems.provider ??= `${VENDOR_LABELS[refused.vendor]} cannot serve ${bucket.kinds.join(", ")}. Pick another vendor or a provider on this Mac.`
+    problems.provider ??= `${VENDOR_LABELS[refused.vendor]} cannot take: ${kindNames(bucket.kinds)}. Pick another vendor or a provider on this Mac.`
   if (
     vendorProviders(bucket).some(
       ({ vendor, headroomProxy }) => vendor === "lumo" && headroomProxy
@@ -338,7 +343,7 @@ export function listProblem(
   capabilities: GateInferenceCapabilities
 ): string | undefined {
   if (draft.length > capabilities.maxBuckets)
-    return `A list holds at most ${capabilities.maxBuckets} buckets.`
+    return `There is room for ${capabilities.maxBuckets} routes.`
   const bad = draft.find((bucket) =>
     hasProblems(
       bucketProblems(
@@ -348,9 +353,7 @@ export function listProblem(
       )
     )
   )
-  return bad === undefined
-    ? undefined
-    : `${bad.name || "A bucket"} needs a fix.`
+  return bad === undefined ? undefined : `${bad.name || "A route"} needs a fix.`
 }
 
 /** Missing keys on the vendors a bucket names, as the card's flag line, or undefined. */
@@ -491,8 +494,8 @@ function describeChange(before: DraftBucket, after: DraftBucket): string[] {
     out.push(`Name ${before.name} → ${after.name}`)
   const added = after.kinds.filter((kind) => !before.kinds.includes(kind))
   const dropped = before.kinds.filter((kind) => !after.kinds.includes(kind))
-  if (added.length > 0) out.push(`kinds ${added.join(", ")} added`)
-  if (dropped.length > 0) out.push(`kinds ${dropped.join(", ")} removed`)
+  if (added.length > 0) out.push(`${kindNames(added)} added`)
+  if (dropped.length > 0) out.push(`${kindNames(dropped)} removed`)
   if (before.maxInputTokens.trim() !== after.maxInputTokens.trim())
     out.push(
       `Max input ${limitText(before.maxInputTokens)} → ${limitText(after.maxInputTokens)}`
@@ -525,7 +528,7 @@ export function summarize(
         key: bucket.key,
         name: bucket.name,
         status: "added",
-        detail: `${providerLabel(bucket.provider)} · ${bucket.kinds.join(", ")}`,
+        detail: `${providerLabel(bucket.provider)} · ${kindNames(bucket.kinds)}`,
       }
     const parts = describeChange(before, bucket)
     const from = savedRank.indexOf(bucket.key)
@@ -595,6 +598,13 @@ export type SaveResult =
   | { kind: "expired" }
   | { kind: "refused"; reason: string }
 
+/** The gate's own words, with each kind of work under the name the owner knows. */
+const inPlainKinds = (message: string): string =>
+  TASK_KINDS.reduce(
+    (text, kind) => text.replaceAll(kind, `"${KIND_NAMES[kind]}"`),
+    message
+  )
+
 /** The gate's own words for a refusal, or ours when it gave none. */
 function reasonOf(
   outcome: Exclude<
@@ -605,19 +615,21 @@ function reasonOf(
 ): string {
   switch (outcome.kind) {
     case "unreachable":
-      return "the gate could not be reached"
+      return "no answer from your Mac"
     case "expired":
       return "the sign-in ended"
     case "step-up":
-      return "the gate asked for a fresh step-up"
+      return "it needs your passkey again"
     case "invalid":
-      return "the gate's answer was not understood"
+      return "eido's answer could not be read"
     case "mismatch":
-      return `the gate prepared a different ${subject} than asked, so nothing was signed`
+      return `eido prepared another ${subject}, so nothing was signed`
     case "refused":
       if (outcome.code === "verification_failed")
-        return "the passkey signature was refused"
-      return outcome.message ?? `the gate refused it (${outcome.code})`
+        return "your passkey was not accepted"
+      return outcome.message === undefined
+        ? `eido refused it (${outcome.code})`
+        : inPlainKinds(outcome.message)
   }
 }
 
@@ -676,7 +688,7 @@ export async function saveRoutes(
     return { kind: "refused", reason: reasonOf({ kind: "mismatch" }, "list") }
   const outcome = await signed(
     {
-      action: `Replace the routing list with ${draft.length} ${draft.length === 1 ? "bucket" : "buckets"}`,
+      action: `Save ${draft.length} ${draft.length === 1 ? "route" : "routes"}`,
       fields,
       payloadHash: prepared.value.payloadHash,
     },
@@ -766,7 +778,7 @@ export async function removeKey(
         action: `Remove the ${VENDOR_LABELS[vendor]} key`,
         fields: [
           ["Vendor", VENDOR_LABELS[vendor]],
-          ["Effect", "Deletes it from the gate's vault"],
+          ["Effect", "Deletes it from your Mac"],
         ],
       },
       () =>
@@ -786,5 +798,5 @@ function keyResult(outcome: SubmitOutcome<unknown>): SaveResult {
 
 /** The line shown when a signed save did not go through. */
 export function notSaved(reason: string): string {
-  return `Not saved: ${reason.replace(/\.$/, "")}. The list is unchanged.`
+  return `Not saved: ${reason.replace(/\.$/, "")}. Nothing changed.`
 }

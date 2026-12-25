@@ -174,10 +174,15 @@ test("a checked citation names its source and opens no link, unknown tags remain
   expect(container.querySelector('[aria-label="Source M99"]')).toBeNull()
   expect(container.querySelector("article a")).toBeNull()
   expect(container.querySelector("img")).toBeNull()
+  // The counts are one press behind the line that says how much was read.
+  expect(container.querySelectorAll("dd")).toHaveLength(0)
+  await click("read 1 of 12 matching messages in full")
   expect(
     [...container.querySelectorAll("dd")].map((node) => node.textContent)
   ).toEqual(["12", "1,284", "1"])
-  expect(container.textContent).toContain("Count from search, not the model")
+  expect(
+    container.querySelector('[aria-label="Where these counts come from"]')
+  ).not.toBeNull()
   expect(container.textContent).not.toContain("Found verbatim")
   expect(container.querySelector<HTMLTextAreaElement>("#ask-question")).toBe(
     document.activeElement
@@ -201,9 +206,9 @@ test.each([noMatch, refused])(
     expect(container.textContent).toContain(
       "read 0 of 0 matching messages in full"
     )
-    expect(container.textContent).not.toContain(
-      "Count from search, not the model"
-    )
+    expect(
+      container.querySelector('[aria-label="Where these counts come from"]')
+    ).toBeNull()
     if (result.status === "refused")
       expect(container.textContent).toContain(
         "The matching message exceeds the context budget."
@@ -220,9 +225,12 @@ test("a running question is locked against duplicate submits and aborts on unmou
   stubFetch(fetcher)
   await render()
   const input = await fill()
+  act(() => input.focus())
   await send(true)
   expect(fetcher).toHaveBeenCalledTimes(1)
-  expect(input.disabled).toBe(true)
+  // Locked, not off: turned off, it would drop the keyboard onto the page.
+  expect([input.readOnly, input.disabled]).toEqual([true, false])
+  expect(document.activeElement).toBe(input)
   expect(
     container.querySelector('[role="log"] [role="status"]')?.textContent
   ).toBe("Thinking…")
@@ -255,7 +263,7 @@ function fakeCoreStream() {
   }
 }
 const answerSoFar = () =>
-  container.querySelector('[aria-label="Eido\'s answer so far"]')?.textContent
+  container.querySelector('[aria-label="eido\'s answer so far"]')?.textContent
 
 test(
   "streamed text grows as it arrives, then the checked answer replaces it",
@@ -329,7 +337,7 @@ test(
       "the failed stream never showed an error"
     )
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The local model is not responding. Check the Mac.Retry"
+      "The AI model is not answering. Check the Mac."
     )
     expect(answerSoFar()).toBeUndefined()
     expect(container.textContent).not.toContain("The invoice")
@@ -369,7 +377,7 @@ test("retry resends the failed question; a later failure keeps the earlier turn 
     container.querySelector('[aria-label="Follow-up proposals"]')
   ).toBeNull()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Eido couldn't answer this. Try again.Retry"
+    "eido couldn't answer this."
   )
   expect(fetcher.mock.calls.map((call) => askedWith(call[1]))).toEqual([
     { question: "Find invoice" },
@@ -443,14 +451,14 @@ test("pending proposals lock every control and cannot be submitted twice", async
   expect(fetcher).toHaveBeenCalledTimes(2)
   expect(button.disabled).toBe(true)
   expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.readOnly
   ).toBe(true)
   expect(container.textContent).toContain("Proposing…")
   await flush(() => {
     complete(Response.json({ id: "p", tier: "approval", state: "pending" }))
   })
   expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.readOnly
   ).toBe(false)
   expect(
     container.querySelector('[aria-label="Follow-up proposals"]')?.textContent
@@ -471,7 +479,7 @@ test("a failed proposal stays visible and does not report success", async () => 
   await send()
   await click("Archive matching emails")
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not confirm the proposal. Check What eido did before trying again."
+    "Not sure this went through. Check before you ask again."
   )
   expect(
     container
@@ -629,7 +637,10 @@ test(
     expect(cards()?.querySelector("a")?.getAttribute("href")).toMatch(
       /^\/\?open=connections&connector=.+/
     )
-    expect(cards()?.textContent).toContain("manifest.pin")
+    // What is signed is told as what changes, from what and to what.
+    expect(cards()?.textContent).toContain(
+      "tool settings_readFromenabled, approval noneTodisabled, approval none"
+    )
     await click("Sign with passkey")
     await waitUntil(
       () =>
@@ -682,9 +693,7 @@ test(
     )
     await click("Turn off")
     await waitUntil(
-      () =>
-        cards()?.querySelector('[role="status"]')?.textContent ===
-        "Done. It took effect at once.",
+      () => cards()?.querySelector('[role="status"]')?.textContent === "Done.",
       "the card never said it was done"
     )
     expect(get).not.toHaveBeenCalled()
@@ -760,9 +769,6 @@ test("a chat reply is a plain answer: no sources, no coverage, no counted figure
   const reply = container.querySelector("article")
   expect(reply?.textContent).toBe(chatReply.answer)
   expect(container.textContent).not.toContain("Sources")
-  expect(container.textContent).not.toContain(
-    "Count from search, not the model"
-  )
   expect(container.textContent).not.toContain("matching messages")
 })
 
@@ -792,7 +798,48 @@ test("each turn joins the transcript, oldest first, and the box clears for the n
   ).toEqual([false, true])
 })
 
-test("Cancel stops the turn, puts the question back in the box and sends no answer", async () => {
+test(
+  "Stop keeps the words already on screen, until the whole answer comes after all",
+  async () => {
+    const core = fakeCoreStream()
+    stubFetch((url) =>
+      Promise.resolve(
+        url === "/api/core/ask"
+          ? core.response
+          : new Response(null, { status: 204 })
+      )
+    )
+    await render()
+    await fill()
+    await send()
+    await flush(() => core.send("delta", { text: "The invoice " }))
+    await waitUntil(
+      () => answerSoFar() === "The invoice ",
+      "the streamed text never appeared"
+    )
+    await click("Stop")
+    expect(answerSoFar()).toBeUndefined()
+    expect(container.textContent).toContain(
+      "The invoice Stopped before it was finished."
+    )
+    expect(container.querySelectorAll("article")).toHaveLength(0)
+    await flush(() => {
+      core.send("final", { ...answered, answer: "It was paid.", citations: [] })
+      core.end()
+    })
+    await waitUntil(
+      () => container.querySelector("article") !== null,
+      "the answer never came"
+    )
+    expect(container.textContent).not.toContain("Stopped before")
+    expect(
+      container.querySelectorAll('[aria-label="Your question"]')
+    ).toHaveLength(1)
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test("Stop ends the turn, puts the question back in the box and sends no answer", async () => {
   const sent: { url: unknown; body: unknown }[] = []
   const askedBody = (init?: RequestInit): unknown =>
     typeof init?.body === "string" ? JSON.parse(init.body) : undefined
@@ -807,8 +854,13 @@ test("Cancel stops the turn, puts the question back in the box and sends no answ
   await render()
   const input = await fill("Find invoice")
   await send()
-  expect(input.disabled).toBe(true)
-  await click("Cancel")
+  expect(input.readOnly).toBe(true)
+  vi.useFakeTimers({ toFake: ["setTimeout"] })
+  await click("Stop")
+  // What had already reached the gate would still be told, for a moment.
+  expect(requestSignal?.aborted).toBe(false)
+  await flush(() => void vi.advanceTimersByTime(60_000))
+  vi.useRealTimers()
   expect(requestSignal?.aborted).toBe(true)
   // A closed connection alone stops nothing in core: the stop names the question.
   const askId: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/)
@@ -821,7 +873,7 @@ test("Cancel stops the turn, puts the question back in the box and sends no answ
   )
   expect(stopped).toBe(asked)
   expect(input.value).toBe("Find invoice")
-  expect(input.disabled).toBe(false)
+  expect(input.readOnly).toBe(false)
   expect(container.querySelector('[aria-label="Your question"]')).toBeNull()
 })
 
@@ -838,7 +890,7 @@ test("offline, the question box is off and nothing is sent", async () => {
     )
   })
   await waitUntil(
-    () => container.textContent?.includes("Can't reach Eido.") === true,
+    () => container.textContent?.includes("Can't reach eido.") === true,
     "the offline notice never appeared"
   )
   expect(
@@ -857,7 +909,7 @@ test.each([
   ["search", answered, "The matching message exceeds the context budget."],
   ["search", answered, undefined],
 ])(
-  "a refused %s reply shows its reason, or says to narrow the question when it has none (%s)",
+  "a refused %s reply shows its reason, or says to ask about less when it has none (%s)",
   async (_route, base, reason) => {
     stubFetch(() =>
       Promise.resolve(
@@ -875,7 +927,7 @@ test.each([
     const shown = container.querySelector("article")?.textContent ?? ""
     if (reason === undefined)
       expect(shown).toContain(
-        "This question needs more context than fits in one pass. Narrow the question."
+        "That is more than eido can read at once. Ask about less."
       )
     else expect(shown).toContain(reason)
   }
@@ -953,7 +1005,7 @@ test("a dropped question core still works on says so, and Check again finds the 
   await fill()
   await send()
   expect(container.textContent).toContain(
-    "Connection dropped. Eido is still working on this."
+    "Connection dropped. eido is still working on it."
   )
   turns.push(storedTurn("assistant", "It was paid on Friday."))
   await click("Check again")
@@ -977,7 +1029,7 @@ test("a dropped question core never stored is kept for a reload and can be asked
   await fill()
   await send()
   expect(container.textContent).toContain(
-    "Connection dropped. Eido didn't get this question."
+    "Connection dropped. eido never got this question."
   )
   expect(readTextDraft("ask")).toBe("Find invoice")
   const input = await fill("Another thing")

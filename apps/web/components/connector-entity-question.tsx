@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from "@eido/ui/components/select"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   FIELD_MESSAGES,
   loadEntityChoice,
@@ -68,13 +69,9 @@ export function EntityQuestion({ connector }: { connector: string }) {
 
   if (loaded.status === "unavailable")
     return (
-      <p
-        role="alert"
-        data-slot="entity-question-status"
-        className="text-sm text-destructive"
-      >
+      <ProblemLine data-slot="entity-question-status">
         The choices could not be loaded.
-      </p>
+      </ProblemLine>
     )
 
   const { entities, defaultEntityId } = loaded.choice
@@ -137,13 +134,9 @@ export function EntityQuestion({ connector }: { connector: string }) {
             : null}
       </p>
       {failed ? (
-        <p
-          role="alert"
-          data-slot="entity-question-error"
-          className="text-sm text-destructive"
-        >
+        <ProblemLine data-slot="entity-question-error">
           {FIELD_MESSAGES.generic}
-        </p>
+        </ProblemLine>
       ) : null}
     </div>
   )

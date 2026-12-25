@@ -102,6 +102,7 @@ const CLEAN_PAYLOAD = JSON.stringify({
 export const cleanPrepared: GatePrepareApproval = {
   intentId: "intent-clean",
   kind: "email.reply",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload: CLEAN_PAYLOAD,
@@ -118,6 +119,7 @@ const FLAGGED_PAYLOAD = JSON.stringify({
 export const flaggedPrepared: GatePrepareApproval = {
   intentId: "intent-flagged",
   kind: "email.reply",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload: FLAGGED_PAYLOAD,

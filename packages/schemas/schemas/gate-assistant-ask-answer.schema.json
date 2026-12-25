@@ -25,7 +25,7 @@
           "id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 300
           },
           "addresses": {
             "type": "array",
@@ -34,7 +34,34 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 254
-            }
+            },
+            "description": "Who it is from, or for mail the owner sent, who it is to. Only what core is sure of: these may open it."
+          },
+          "others": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 254
+            },
+            "description": "Everyone else on it, and a sender core cannot vouch for. Anyone can put them there, so they only close. Left out when there is nobody."
+          },
+          "partOf": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The id of the item it is a part of, as an attachment is of its mail. It gets no more than that item does."
+          },
+          "keptIn": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "The ids of what it is kept in, as an event is in its calendar. Left out when core does not know, as for the project and the area of a to-do: the gate then holds it to every line about a single item there."
           },
           "matches": {
             "$ref": "access-topic-matches.schema.json"
@@ -61,6 +88,12 @@
               "maxLength": 200
             },
             "description": "Every name eido knows on it, so the gate can hide them in the answer. Never sent on."
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "How long its whole text is. An answer is no longer than the shortest summary its reader may have of anything it drew on. Without it, that is the shortest there is."
           }
         },
         "required": ["area", "id", "addresses", "matches", "sensitive"],

@@ -6,6 +6,7 @@ import Link from "next/link"
 import type { PasswordNotice, PasswordNoticeAnswer } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Dot, ThingRow } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { answerPasswordNotice, loadPasswordNotice } from "@/lib/access/api"
 import { itemTitle } from "@/lib/passwords"
@@ -80,9 +81,7 @@ export function PasswordNoticeSection({
         </Button>
       </div>
       {failed ? (
-        <p role="alert" className="text-sm text-destructive">
-          That was not saved. Try again.
-        </p>
+        <ProblemLine>That was not saved. Try again.</ProblemLine>
       ) : null}
     </section>
   )
@@ -158,9 +157,7 @@ export function RemindersOff({ failed, busy, onAnswer }: AnswerProps) {
         Turn on
       </Button>
       {failed ? (
-        <span role="alert" className="text-destructive">
-          That was not saved. Try again.
-        </span>
+        <ProblemLine>That was not saved. Try again.</ProblemLine>
       ) : null}
     </div>
   )

@@ -9,7 +9,7 @@ import {
 import { allowedCredentials, fromBase64url } from "@/lib/approval/challenge"
 import { toAssertion } from "@/lib/approval/sign"
 import { getPasskey } from "@/lib/auth/passkey"
-import { openCardHref } from "@/lib/open-cards"
+import { chatPlace } from "@/lib/open-cards"
 
 const GATE_URL = "/api/gate"
 const SAFE_NEXT_ORIGIN = "http://eido.invalid"
@@ -41,18 +41,27 @@ export function safeNext(next: string | undefined): string {
     return "/"
   }
   if (url.origin !== SAFE_NEXT_ORIGIN) return "/"
-  if (/^\/unlock(?:[/?#]|$)/.test(url.pathname + url.search + url.hash))
-    return "/"
-  return url.pathname + url.search + url.hash
+  const path = url.pathname + url.search + url.hash
+  // Dot segments go away while it is read, so `/.//host` is now `//host`: another site when the
+  // result is followed.
+  if (path.startsWith("//")) return "/"
+  return /^\/unlock(?:[/?#]|$)/.test(path) ? "/" : path
 }
 
 /**
  * The unlock page for a session that ended on `from` (a path and query on this origin). The chat
- * keeps its address clean, so its newest open card is what to come back to.
+ * keeps its address clean and says itself which conversation and card to come back to.
  */
 export function expiredUnlockUrl(from: string): string {
-  const next = from === "/" ? openCardHref() : safeNext(from)
+  const next = safeNext(from === "/" ? chatPlace() : from)
   return `/unlock?next=${encodeURIComponent(next)}&expired=1`
+}
+
+/** The session ended: to the unlock page, and back here after it. */
+export function goToUnlock(): void {
+  window.location.replace(
+    expiredUnlockUrl(window.location.pathname + window.location.search)
+  )
 }
 
 export type StatusResult =
@@ -91,7 +100,7 @@ export type UnlockResult =
       message: string
     }
 
-const UNREADABLE = "The gate sent an answer Eido could not read."
+const UNREADABLE = "eido's answer could not be read."
 
 function rejected(message: string): UnlockResult {
   return { ok: false, reason: "rejected", message }
@@ -117,7 +126,7 @@ async function refusal(response: Response): Promise<UnlockResult> {
   } catch {
     // Not JSON: fall through to the generic message.
   }
-  return rejected(`The gate answered ${response.status}.`)
+  return rejected(`eido could not do this (${response.status}).`)
 }
 
 /**

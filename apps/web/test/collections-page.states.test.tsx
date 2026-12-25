@@ -95,7 +95,7 @@ describeStates("collections page states", [
     { list: "empty" },
     {
       role: "status",
-      message: "No collections yet. Upload documents to put them in one.",
+      message: "No collections yet.",
     }
   ),
   list(
@@ -180,7 +180,7 @@ describeStates("collections page states", [
     },
     {
       role: "status",
-      message: "Rental taxes archived. Its chats stay readable.",
+      message: "Rental taxes archived.",
     }
   ),
   open(

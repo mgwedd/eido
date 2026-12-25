@@ -2,7 +2,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { ASSISTANT_SURFACES, INTENT_KINDS } from "@eido/schemas"
+import {
+  ASSISTANT_SURFACES,
+  INTENT_KINDS,
+  REVIEWED_MANIFESTS,
+  takeOffers,
+  validateConnectorManifest,
+} from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CONTROL_DB_FILE, gateConfig, runGate } from "../../main"
@@ -20,34 +26,32 @@ import type { GateRequest, Reply } from "../http"
 import { expireAllClosed, partyOf, propose } from "../intents"
 import { mailsSentUnasked } from "../mail-unasked"
 import { loadPolicy } from "../policy"
-import { sample, socketAddress, WEBAUTHN } from "../test-fixtures"
+import {
+  MAIL_OPS,
+  manifest,
+  sample,
+  setup,
+  signedAccess,
+  socketAddress,
+  THINGS_OPS,
+  WEBAUTHN,
+} from "../test-fixtures"
+import { BEFORE_RULES, fields, isFields } from "./before-rules.test-support"
+import type { Fields } from "./before-rules.test-support"
 import { accessHash, accessLayers, accessState, closeAccess } from "./layers"
+import { signedAssistantAccess } from "./old-settings.test-support"
 
 // The day an owner's Mac gets the access rules. The database in fixtures/access was made by the
-// gate as it was the commit before them, and so was the list of what each party could do with it:
+// gate as it was the commit before them (its hashes and signatures are made again here, from the
+// texts that gate hashed), and so was the list of what each party could do with it:
 // Things tools of every approval mode, one of them off, email rules signed and then changed,
 // questions and reply tracking on, a kind that eido itself had to ask about, and three changes
 // that wait. Here the same calls are made of this gate.
 
-const fixture = (name: string) =>
-  readFileSync(
-    new URL(`../../../../../fixtures/access/${name}`, import.meta.url),
-    "utf8"
-  )
-
-type Fields = Readonly<Record<string, unknown>>
-const isFields = (value: unknown): value is Fields =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-function fields(value: unknown): Fields {
-  if (!isFields(value)) throw new Error("not an object")
-  return value
-}
-
 const listOf = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : []
 
-const SQL = fixture("before-access-rules.sql")
-const BEFORE = fields(JSON.parse(fixture("before-access-rules.json")))
+const { sql: SQL, record: RECORD, file: BEFORE } = BEFORE_RULES
 const DATA = fields(BEFORE["data"])
 const CORE = fields(BEFORE["core"])
 const CALLS = listOf(BEFORE["claude"]).map((call) => {
@@ -59,6 +63,12 @@ const OWN = Object.entries(fields(BEFORE["eido"])).map(([name, before]) => {
   if (kind === undefined) throw new Error(`no kind ${name}`)
   return { kind, before }
 })
+
+const checkedApple = validateConnectorManifest(
+  structuredClone(REVIEWED_MANIFESTS["apple-eventkit"])
+)
+if (!checkedApple.ok) throw new Error("no Apple manifest")
+const APPLE = checkedApple.value
 
 let dir: string
 let db: DatabaseSync
@@ -81,7 +91,7 @@ beforeEach(() => {
   const path = join(dir, CONTROL_DB_FILE)
   oldDatabase(path)
   store = new MemoryControlStore()
-  store.value = JSON.stringify(BEFORE["record"])
+  store.value = RECORD
   db = openControlDb(path)
   guard = attachControlCheckpoint(db, { store })
 })
@@ -174,6 +184,21 @@ const leaves = (value: unknown, at = ""): string[] =>
  * section 7). Everything else is what it was.
  */
 const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
+  // eido's own step about a mail is in a part that is closed.
+  approvals_waiting: (before) => {
+    const byKind = { ...fields(fields(before)["byKind"]) }
+    delete byKind["email.trash"]
+    return { ...fields(before), waiting: 2, byKind }
+  },
+  // How many to-dos it holds would count those that are private.
+  things_projects: (before) => ({
+    ...fields(before),
+    projects: listOf(fields(before)["projects"]).map((project) => {
+      const rest = { ...fields(project) }
+      delete rest["todos"]
+      return rest
+    }),
+  }),
   // Both draw on mail, which stays closed until the owner's own rules open it.
   reply_tracking: () => "not offered",
   ask_local: () => "not offered",
@@ -183,7 +208,7 @@ const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
   // Contact details are hidden, and a street address is one.
   calendar_events: (before): unknown =>
     JSON.parse(
-      JSON.stringify(before).replaceAll('"12 Harbor Street"', '"[hidden]"')
+      JSON.stringify(before).replaceAll('"12 Garden Street"', '"[hidden]"')
     ),
 }
 
@@ -288,10 +313,129 @@ describe("what the owner had set", () => {
       chosen: false,
       carriedOver: true,
     })
-    expect(store.value).toBe(JSON.stringify(BEFORE["record"]))
+    expect(store.value).toBe(RECORD)
     expect(verifyChain(db)).toMatchObject({ ok: true })
     // Nothing was ever sent in this database: the gate stopped before the email went.
     expect(mailsSentUnasked(db)).toEqual([])
+  })
+})
+
+describe("a tool the owner had switched off", () => {
+  /** Every tool the assistant had before there were rules. */
+  const OLD_TOOLS = [
+    "approvals_waiting",
+    "connector_health",
+    "reply_tracking",
+    "ask_local",
+    "things_list",
+    "things_due",
+    "calendar_busy",
+    "reminders_list",
+    "things_todo",
+    "things_projects",
+    "things_areas_tags",
+    "calendar_events",
+    "calendar_list",
+    "propose_email",
+    "propose_things_todo",
+    "propose_things_schedule",
+    "propose_things_complete",
+    "propose_things_update",
+    "propose_things_cancel",
+    "propose_things_project",
+    "propose_reminder",
+    "propose_reminder_complete",
+    "propose_calendar_event",
+    "propose_calendar_event_update",
+  ]
+  /** The two that read mail, which stays closed whatever their switch said. */
+  const MAIL = ["reply_tracking", "ask_local"]
+
+  it.each(OLD_TOOLS)(
+    "invariant: %s stays off until the owner signs rules, and nothing but that brings it back",
+    (name) => {
+      const s = setup([
+        APPLE,
+        manifest("things", THINGS_OPS),
+        manifest("gmail", MAIL_OPS),
+      ])
+      const context = contextOf(s)
+      const offered = () =>
+        offeredTools(s.db, ASSISTANT_SURFACES, context).some(
+          ({ tool }) => tool.name === name
+        )
+      const table = (enabled: boolean) => {
+        signedAssistantAccess(s.db, {
+          tools: OLD_TOOLS.map((one) => ({
+            name: one,
+            enabled: one === name ? enabled : true,
+          })),
+        })
+      }
+      table(true)
+      expect(offered()).toBe(!MAIL.includes(name))
+      table(false)
+      expect(offered()).toBe(false)
+      const layers = accessLayers(s.db)
+      const [rules] = layers
+      if (rules === undefined) throw new Error("no rules")
+      closeAccess(s.db, {
+        rules: takeOffers(rules, false, ["eido", "claude"], new Set()),
+        replaces: accessHash(layers),
+      })
+      expect(offered()).toBe(false)
+      signedAccess(s.db, { dial: 5 })
+      expect(offered()).toBe(true)
+      s.cleanup()
+    }
+  )
+})
+
+describe("an owner whose assistant had busy times and no other part of the calendar", () => {
+  it("invariant: keeps exactly that, until they sign rules", async () => {
+    const s = setup([APPLE])
+    signedAssistantAccess(s.db, {
+      tools: [
+        { name: "calendar_events", enabled: false },
+        { name: "calendar_list", enabled: false },
+      ],
+    })
+    const start = new Date(Date.now() + 3_600_000).toISOString()
+    const end = new Date(Date.now() + 7_200_000).toISOString()
+    const context = contextOf(s, {
+      dataPlane: ({ path }) => ({
+        status: 200,
+        body:
+          path === "/apple/calendars"
+            ? { calendars: [{ id: "c1", title: "Work", writable: true }] }
+            : {
+                events: [
+                  {
+                    id: "e1",
+                    calendarId: "c1",
+                    title: "Water the garden",
+                    start,
+                    end,
+                    allDay: false,
+                    location: null,
+                    notes: null,
+                    hasAttendees: true,
+                    recurring: false,
+                    modifiedAt: null,
+                  },
+                ],
+              },
+      }),
+    })
+    const calendar = offeredTools(s.db, ASSISTANT_SURFACES, context).filter(
+      ({ tool }) => tool.areas.includes("calendar") && tool.readOnly
+    )
+    expect(calendar.map(({ tool }) => tool.name)).toEqual(["calendar_busy"])
+    expect(await calendar[0]?.tool.run({}, context)).toMatchObject({
+      outcome: "ok",
+      value: { busy: [{ start, end }] },
+    })
+    s.cleanup()
   })
 })
 

@@ -55,6 +55,8 @@ export type CompactErrorKind =
   | "does_not_fit"
   /** The model call failed, was refused as too large, or answered something unusable. */
   | "model_failed"
+  /** The model server gave no answer, or is still loading. This says nothing about the turns. */
+  | "model_away"
 
 export type CompactError = { kind: CompactErrorKind; message: string }
 

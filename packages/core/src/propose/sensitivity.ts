@@ -17,13 +17,13 @@ const LONG_DIGITS_PATTERN = /\b\d{12,}\b/
  */
 export const SENSITIVE_TERMS: Readonly<Record<string, readonly string[]>> = {
   health: words(
-    "doctor|physician|hospital|clinic|patient|diagnosis|prescription|medication|treatment|disease|illness|psychiatrist|psychologist|therapy|therapist|surgery|medical|cardiology|oncology|biopsy|vaccine"
+    "doctor|physician|hospital|clinic|patient|diagnosis|prescription|medication|treatment|disease|illness|psychiatrist|psychologist|therapy|therapist|surgery|medical|cardiology|oncology|biopsy|vaccine|dialysis|pregnancy|pregnant|miscarriage|abortion|ivf|prenatal|chemotherapy|chemo|radiotherapy|cancer|tumor|tumour|hiv|addiction|rehab center|overdose|suicide|suicidal|depression|bipolar|psychotherapy|mental health|hospice|antidepressant|antidepressants|diabetes|insulin"
   ),
   legal: words(
-    "lawyer|attorney|lawsuit|litigation|court|subpoena|affidavit|plaintiff|defendant|settlement|contract|nda|legal|juror|verdict|indictment|prosecutor"
+    "lawyer|attorney|lawsuit|litigation|court|subpoena|affidavit|plaintiff|defendant|settlement|contract|nda|legal|juror|verdict|indictment|prosecutor|divorce|divorced|custody|separation|alimony|child support|immigration|deportation|asylum|eviction|evicted|restraining order|parole|felony|prenup|prenuptial|domestic violence|sexual assault|harassment"
   ),
   money: words(
-    "salary|mortgage|ssn|social security|bank account|routing number|credit card|wire transfer|tax return|w-2|1099|financial aid|payroll"
+    "salary|mortgage|ssn|social security|bank account|routing number|credit card|wire transfer|tax return|w-2|1099|financial aid|payroll|bankruptcy|bankrupt|foreclosure|repossession|wage garnishment|debt collector|collection agency|debts|loans"
   ),
 }
 

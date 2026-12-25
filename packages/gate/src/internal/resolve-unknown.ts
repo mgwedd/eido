@@ -1,10 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { transition } from "./intents"
+import { RESOLVED_HAPPENED, RESOLVED_NOT_HAPPENED } from "./settled-reasons"
 import { atomically } from "./transaction"
-
-/** The reasons the owner's answer leaves on the intent's history row (never a payload). */
-export const RESOLVED_HAPPENED = "owner_resolved_happened"
-export const RESOLVED_NOT_HAPPENED = "owner_resolved_not_happened"
 
 export type ResolveResult =
   | { ok: true; state: "executed" | "failed" }

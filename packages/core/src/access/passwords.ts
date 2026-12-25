@@ -7,7 +7,7 @@ import type {
 } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { MAX_TEXT, withoutSecrets } from "./text"
+import { MAX_TEXT, itemWithoutSecrets } from "./text"
 
 // Notices when someone wrote a password down in a mail, a text or a note (ADR 0023), for one calm
 // reminder that a password manager is a safer place. Only which item it was and when are kept:
@@ -122,16 +122,13 @@ function foundRow(db: DatabaseSync, documentId: string): FoundRow | undefined {
 }
 
 /**
- * A title without the password. It can name one that only the body gives away, so both are read
- * together; undefined when what is left could still show it, or the body is too long to read whole.
+ * A title without the password, also one that only the body gives away. Undefined when the body is
+ * too long to read whole, since the rest of it could say that the title holds one.
  */
-function shownTitle(title: string, body: string): string | undefined {
-  if (title.length + body.length >= MAX_TEXT) return undefined
-  const read = withoutSecrets(`${title}\n${body}`)
-  return [title, withoutSecrets(title)].find((one) =>
-    read.startsWith(`${one}\n`)
-  )
-}
+const shownTitle = (title: string, body: string): string | undefined =>
+  body.length >= MAX_TEXT
+    ? undefined
+    : itemWithoutSecrets({ title, text: body }).title
 
 /** The name to list a document by: its title, but for a password in the title of a found item. */
 export function documentName(

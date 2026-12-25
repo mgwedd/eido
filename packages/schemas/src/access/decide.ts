@@ -12,6 +12,8 @@ import {
   SENDER_KINDS,
 } from "./model"
 import type { AccessAct, AccessLevel } from "./model"
+import { lacksCountryCode } from "./groups"
+import type { AccessMatch } from "./groups"
 
 // The one function that decides (ADR 0023). A place is one item, or a whole area; a party is who
 // would receive or change it. A line is a sentence with blanks: who gets how much, of which area,
@@ -19,18 +21,16 @@ import type { AccessAct, AccessLevel } from "./model"
 // a blank the other leaves empty, or names someone where the other names a kind of sender. When
 // neither is closer, the more private one does.
 
-export type AccessMatch = {
-  /** A group's id. */
-  id: string
-  /** How sure eido is, 0 to 100. A person or company matched by address is 100. */
-  sure: number
-}
-
 export type AccessPlace = {
   area: AccessArea
   groups: readonly AccessMatch[]
   /** One item's id within its area, when the place is one item. */
   item?: string
+  /**
+   * The id of the item this one is a part of, as an attachment is of its mail. It gets no more than
+   * a part of that item would.
+   */
+  partOf?: string
 }
 
 export type AccessDecision = AccessLevel & {
@@ -55,6 +55,15 @@ export function groupThing(
   const area = rest.area === undefined ? "" : `${rest.area}/`
   return `group:${area}${id}${rest.from === undefined ? "" : `+${rest.from}`}`
 }
+
+/**
+ * What the ids of all occurrences of one repeating event start with. The rest of such an id is when
+ * the occurrence starts.
+ */
+export const seriesOf = (area: AccessArea, id: string): string | undefined =>
+  area === "calendar"
+    ? /^recurrence:.+:(?=\d{4}-\d{2}-\d{2}T)/.exec(id)?.[0]
+    : undefined
 
 export type AccessThing =
   | { kind: "area"; area: AccessArea }
@@ -123,15 +132,43 @@ type Drawn = {
   who?: string
   /** `who` is a kind of sender rather than someone. */
   kind: boolean
-  /** Only takes access away, whatever it says: anyone can put themselves in it. */
+  /**
+   * Only takes access away, whatever it says: anyone can put themselves in it, or items of this
+   * area name nobody.
+   */
   closes: boolean
 }
 
-const senderOpens = (group: GateAccessGroup): boolean =>
+const senderOpens = (group: Pick<GateAccessGroup, "kind" | "match">): boolean =>
   group.kind !== "sender" ||
   SENDER_KINDS.some((kind) => kind.opens && group.match.includes(kind.id))
 
-/** A topic counts only in the areas it names; a person or company that names none, everywhere. */
+/** The areas whose items say who they are from. */
+const FROM_SOMEONE: readonly AccessArea[] = ["email", "texts"]
+
+/**
+ * The areas a group does something in. An event, a to-do, a payment or a file names nobody, so a
+ * person or a company is only ever found in email and texts. An event with guests may be anyone's,
+ * so there a kind of sender that closes counts too.
+ */
+export function groupAreas(
+  group: Pick<GateAccessGroup, "kind" | "match" | "areas">
+): AccessArea[] {
+  if (group.kind === "topic")
+    return ACCESS_AREAS.filter((area) => group.areas.includes(area))
+  return ACCESS_AREAS.filter(
+    (area) =>
+      (group.areas.length === 0 || group.areas.includes(area)) &&
+      (FROM_SOMEONE.includes(area) ||
+        (area === "calendar" && !senderOpens(group)))
+  )
+}
+
+/**
+ * Whether a line about a group is read in an area at all. One about a person, a company or a kind
+ * of sender is read everywhere its group names, so that rules stored before `groupAreas` still
+ * close what they closed; where the group does nothing it can only close (`drawnIn`).
+ */
 const countsIn = (group: GateAccessGroup, area: AccessArea): boolean =>
   group.areas.includes(area) ||
   (group.kind !== "topic" && group.areas.length === 0)
@@ -159,7 +196,7 @@ function drawnIn(
       else {
         drawn.who = group.id
         drawn.kind = group.kind === "sender"
-        drawn.closes = !senderOpens(group)
+        drawn.closes = !senderOpens(group) || !FROM_SOMEONE.includes(area)
       }
     }
     return [drawn]
@@ -205,15 +242,20 @@ function matched(lines: readonly Drawn[], place: AccessPlace): Matched[] {
 /** One layer's rules for one party in one area, ready to decide many places. */
 type Prepared = { start: AccessLevel; lines: Drawn[] }
 
+const prepareOne = (
+  rules: GateAccessRules,
+  area: AccessArea,
+  party: string
+): Prepared => ({
+  start: dialLevel(rules, area, party),
+  lines: drawnIn(rules, area, party),
+})
+
 const prepare = (
   layers: readonly GateAccessRules[],
   area: AccessArea,
   party: string
-): Prepared[] =>
-  layers.map((rules) => ({
-    start: dialLevel(rules, area, party),
-    lines: drawnIn(rules, area, party),
-  }))
+): Prepared[] => layers.map((rules) => prepareOne(rules, area, party))
 
 /**
  * The same rules for each of many places, with only the lines that can bear on it. The owner's
@@ -221,15 +263,17 @@ const prepare = (
  * someone else.
  */
 function nearby(
-  layers: readonly Prepared[]
+  layers: readonly Prepared[],
+  area: AccessArea
 ): (place: AccessPlace) => Prepared[] {
+  const single = (id: string) => itemThing(area, seriesOf(area, id) ?? id)
   const sorted = layers.map(({ start, lines }) => {
     const by = new Map<string, Drawn[]>()
     for (const line of lines) {
       const key =
         line.item === undefined
           ? (line.topic ?? line.who ?? "")
-          : line.line.thing
+          : single(line.item)
       const found = by.get(key)
       if (found === undefined) by.set(key, [line])
       else found.push(line)
@@ -240,13 +284,29 @@ function nearby(
     const keys = [
       "",
       ...place.groups.map((group) => group.id),
-      ...(place.item === undefined ? [] : [itemThing(place.area, place.item)]),
+      ...(place.item === undefined ? [] : [single(place.item)]),
     ]
     return sorted.map(({ start, by }) => ({
       start,
       lines: keys.flatMap((key) => by.get(key) ?? []),
     }))
   }
+}
+
+/**
+ * The lines about other occurrences of the repeating event a place is one of. What takes one away
+ * takes away all of them, since each says what the others are.
+ */
+function ofSeries(lines: readonly Drawn[], { area, item }: AccessPlace) {
+  const series = item === undefined ? undefined : seriesOf(area, item)
+  return series === undefined
+    ? []
+    : lines.filter(
+        (line) =>
+          line.item !== undefined &&
+          line.item !== item &&
+          seriesOf(area, line.item) === series
+      )
 }
 
 function decideOne({ start, lines }: Prepared, place: AccessPlace) {
@@ -318,28 +378,44 @@ function decideOne({ start, lines }: Prepared, place: AccessPlace) {
       actFrom = item.thing
     }
   }
+  for (const { line } of ofSeries(lines, place)) {
+    const own = reading(line)
+    if (own !== undefined) {
+      if (own.see < read.see) readFrom = line.thing
+      read = joinReading(read, own)
+    }
+    if (line.act !== undefined && line.act < act) {
+      act = line.act
+      actFrom = line.thing
+    }
+  }
   return { ...read, act, readFrom, actFrom }
 }
 
+/** Both decisions, the more private of the two in every respect. */
+const joinDecisions = (
+  a: AccessDecision,
+  b: AccessDecision
+): AccessDecision => ({
+  ...joinReading(a, b),
+  act: lower(a.act, b.act),
+  readFrom: noWider(a, b) ? a.readFrom : b.readFrom,
+  actFrom: a.act <= b.act ? a.actFrom : b.actFrom,
+})
+
 function decideAll(
   prepared: readonly Prepared[],
-  place: AccessPlace
+  { partOf, ...place }: AccessPlace
 ): AccessDecision {
-  const [signed, ...since] = prepared
-  if (signed === undefined)
-    return { ...NO_ACCESS, readFrom: "dial", actFrom: "dial" }
-  let result: AccessDecision = decideOne(signed, place)
-  for (const layer of since) {
-    const next = decideOne(layer, place)
-    const read = joinReading(result, next)
-    result = {
-      ...read,
-      act: lower(result.act, next.act),
-      readFrom: noWider(result, next) ? result.readFrom : next.readFrom,
-      actFrom: result.act <= next.act ? result.actFrom : next.actFrom,
-    }
-  }
-  return result
+  const [first, ...rest] = prepared.flatMap((layer) => [
+    decideOne(layer, place),
+    ...(partOf === undefined
+      ? []
+      : [decideOne(layer, { ...place, item: partOf })]),
+  ])
+  return first === undefined
+    ? { ...NO_ACCESS, readFrom: "dial", actFrom: "dial" }
+    : rest.reduce(joinDecisions, first)
 }
 
 /**
@@ -355,7 +431,46 @@ export function decide(
   return decideAll(prepare(layers, place.area, party), place)
 }
 
-/** The areas each group counts in, in any of the layers. */
+/** The areas whose items are kept in something with rules of its own: a project, a list, a calendar. */
+const KEPT_AREAS: readonly AccessArea[] = ["calendar", "todos"]
+
+/** A party's lines that are each about one single item in an area: about these, or about any. */
+export const itemLines = (
+  layers: readonly GateAccessRules[],
+  { area, party }: { area: AccessArea; party: string },
+  ids?: readonly string[]
+): { line: GateAccessLine; id: string }[] =>
+  layers.flatMap(({ lines }) =>
+    lines.flatMap((line) => {
+      const thing = line.party === party ? parseThing(line.thing) : undefined
+      return thing?.kind === "item" &&
+        thing.area === area &&
+        ids?.includes(thing.id) !== false
+        ? [{ line, id: thing.id }]
+        : []
+    })
+  )
+
+/**
+ * What a party gets of an item once what the item is kept in counts too: the more private of what
+ * the rules say of it and what a line says of any of those. A line that opens a project opens
+ * nothing in it by itself. Where nobody knows what an item is kept in (`keptIn` is left out), every
+ * line about a single item there may be about that.
+ */
+export function heldTo<Level extends Reading>(
+  level: Level,
+  layers: readonly GateAccessRules[],
+  place: { area: AccessArea; party: string },
+  keptIn?: readonly string[]
+): Level {
+  if (!KEPT_AREAS.includes(place.area)) return level
+  return itemLines(layers, place, keptIn).reduce((least, { line }) => {
+    const own = reading(line)
+    return own === undefined ? least : { ...least, ...joinReading(least, own) }
+  }, level)
+}
+
+/** The areas a line about each group is read in, in any of the layers. */
 function areasById(
   layers: readonly GateAccessRules[]
 ): Map<string, Set<AccessArea>> {
@@ -430,6 +545,11 @@ export type AccessChange = {
   after: AccessDecision
   /** Whether it lets more through, or lets the party do more. */
   wider: boolean
+  /**
+   * What a line about this thing itself opens: some item it was about gets more, or more may be done
+   * with it. Empty where the thing only follows a wider line, which has a change of its own.
+   */
+  opens: readonly Half[]
 }
 
 const sameLevel = (a: AccessLevel, b: AccessLevel): boolean =>
@@ -483,17 +603,16 @@ function opened(
   after: GateAccessRules,
   area: AccessArea,
   party: string
-): Set<string> {
-  const found = new Set<string>()
-  const start = (rules: GateAccessRules): Drawn => {
-    const { see, hide, act } = dialLevel(rules, area, party)
-    return {
-      line: { party, thing: "dial", see, hide: [...hide], act },
-      own: false,
-      kind: false,
-      closes: false,
-    }
-  }
+): Map<string, Half[]> {
+  const found = new Map<string, Half[]>()
+  const from = prepareOne(before, area, party)
+  const to = prepareOne(after, area, party)
+  const start = ({ start: { see, hide, act } }: Prepared): Drawn => ({
+    line: { party, thing: "dial", see, hide: [...hide], act },
+    own: false,
+    kind: false,
+    closes: false,
+  })
   const key = ({ line: { thing } }: Drawn) => thing
   const under = (a: Drawn, b: Drawn) =>
     b.line.thing === "dial" ? a.line.thing !== "dial" : closer(a, b)
@@ -502,22 +621,26 @@ function opened(
   const base = (one: Drawn) =>
     key(one) === "dial" || key(one) === areaThing(area)
   for (const half of ["see", "act"] as const) {
-    const lines = (rules: GateAccessRules) => {
-      const own = drawnIn(rules, area, party).filter((one) => says(one, half))
+    const lines = (rules: Prepared) => {
+      const own = rules.lines.filter((one) => says(one, half))
       // The area's own line stands in for the dial.
       return own.some((one) => one.line.thing === areaThing(area))
         ? own
         : [...own, start(rules)]
     }
-    const was = lines(before)
-    const is = lines(after)
+    const was = lines(from)
+    const is = lines(to)
     const line = (one: Drawn) => (base(one) ? "" : key(one))
+    const add = (one: Drawn) => {
+      const halves = found.get(shown(one)) ?? []
+      if (!halves.includes(half)) found.set(shown(one), [...halves, half])
+    }
     const wasBy = new Map(was.map((one) => [line(one), one]))
     const isBy = new Map(is.map((one) => [line(one), one]))
     for (const now of is) {
       const old = wasBy.get(line(now))
       if (old !== undefined) {
-        if (gives(half, now.line, old.line)) found.add(shown(now))
+        if (gives(half, now.line, old.line)) add(now)
         continue
       }
       // What only ever closes overrides nothing.
@@ -539,7 +662,7 @@ function opened(
             !had.some((wider) => under(wider, one))
         )
       )
-        found.add(shown(now))
+        add(now)
     }
     for (const old of was) {
       if (isBy.has(line(old))) continue
@@ -551,16 +674,20 @@ function opened(
             gives(half, one.line, old.line)
         )
       )
-        found.add(shown(old))
+        add(old)
     }
   }
   return found
 }
 
+const NO_RULES: GateAccessRules = { edition: 1, dial: 0, groups: [], lines: [] }
+
 /**
  * What changing the rules changes, for every party, in every area and for every group and item a
  * line names. `before` and `after` are layers; the last of each is the one in force, because a
- * layer is stored only when it opens nothing the one under it does not.
+ * layer is stored only when it opens nothing the one under it does not. A line about a person that
+ * rules from before `groupAreas` hold in an area where nobody is named is left out there, unless
+ * that is the only place where it opens something: `opensAccess` counts it, so it has to show.
  */
 export function accessChanges(
   before: readonly GateAccessRules[],
@@ -575,12 +702,27 @@ export function accessChanges(
     placesFor(areas, thing).map((place) => ({ thing, place }))
   )
   const meant = redefined(from, to)
+  const does = new Map<string, Set<AccessArea>>()
+  for (const group of both.flatMap((layer) => layer.groups))
+    does.set(
+      group.id,
+      new Set([...(does.get(group.id) ?? []), ...groupAreas(group)])
+    )
+  /** Whether a line can do anything in an area, so that a change of it there is worth showing. */
+  const shows = (thing: string, area: AccessArea): boolean => {
+    const parsed = parseThing(thing)
+    return (
+      parsed?.kind !== "group" ||
+      parsed.ids.every((id) => does.get(id)?.has(area) === true)
+    )
+  }
   return parties.flatMap((party) => {
     const found: AccessChange[] = []
+    const elsewhere: AccessChange[] = []
     for (const area of ACCESS_AREAS) {
       const opens = opened(from, to, area, party)
-      const old = nearby(prepare(before, area, party))
-      const now = nearby(prepare(after, area, party))
+      const old = nearby(prepare(before, area, party), area)
+      const now = nearby(prepare(after, area, party), area)
       const at = (thing: string, place: AccessPlace): AccessChange => {
         const was = decideAll(old(place), place)
         const is = decideAll(now(place), place)
@@ -591,6 +733,7 @@ export function accessChanges(
           before: was,
           after: is,
           wider: opens.has(thing) || !noWider(is, was) || is.act > was.act,
+          opens: opens.get(thing) ?? [],
         }
       }
       const plain = at(areaThing(area), { area, groups: [] })
@@ -608,8 +751,13 @@ export function accessChanges(
       }
       for (const { thing, place } of places) {
         if (place.area !== area) continue
+        if (!shows(thing, area)) {
+          if (opens.has(thing)) elsewhere.push(at(thing, place))
+          continue
+        }
         const change = at(thing, place)
-        if (redrawn(thing)) found.push({ ...change, wider: true })
+        if (redrawn(thing))
+          found.push({ ...change, wider: true, opens: ["see", "act"] })
         else if (thing === plain.thing) {
           if (change.wider || !sameLevel(change.before, change.after))
             found.push(change)
@@ -625,11 +773,12 @@ export function accessChanges(
           found.push(change)
       }
     }
-    return found
+    const told = new Set(
+      found.filter(({ opens }) => opens.length > 0).map(({ thing }) => thing)
+    )
+    return [...found, ...elsewhere.filter((change) => !told.has(change.thing))]
   })
 }
-
-const NO_RULES: GateAccessRules = { edition: 1, dial: 0, groups: [], lines: [] }
 
 /** Whether new rules let any party get or do more anywhere. They then need the owner's passkey. */
 export function opensAccess(
@@ -639,14 +788,78 @@ export function opensAccess(
 ): boolean {
   const ended = (layers: readonly GateAccessRules[]) =>
     layers.some((rules) => rules.linesOnly === true)
+  if (ended(before) && !ended(after)) return true
+  const from = before.at(-1) ?? NO_RULES
+  const to = after.at(-1) ?? NO_RULES
+  // First, because it is quicker than every change with what it was before.
   return (
-    (ended(before) && !ended(after)) ||
-    accessChanges(before, after, parties).some((change) => change.wider)
+    parties.some((party) =>
+      ACCESS_AREAS.some((area) => opened(from, to, area, party).size > 0)
+    ) || accessChanges(before, after, parties).some((change) => change.wider)
   )
 }
 
-/** What is wrong with a rules document that its schema cannot say, or undefined. */
-export function accessRulesProblem(rules: GateAccessRules): string | undefined {
+/** What is new in rules that are about to be saved, and could not do what it seems to. */
+function uselessNews(
+  rules: GateAccessRules,
+  inForce: readonly GateAccessRules[]
+): string | undefined {
+  const known = inForce.flatMap((layer) => layer.groups)
+  const drawn = new Set(
+    inForce.flatMap((layer) =>
+      layer.lines.map((line) => `${line.party} ${line.thing}`)
+    )
+  )
+  const anywhere = (group: GateAccessGroup) =>
+    groupAreas({ ...group, areas: [] })
+  const misplaced = (group: GateAccessGroup) =>
+    `${group.name} can only be found in ${anywhere(group).includes("calendar") ? "email, texts and the calendar" : "email and texts"}: nothing else says who it is from`
+  for (const group of rules.groups) {
+    if (group.kind === "topic") continue
+    const was = known.filter((one) => one.id === group.id)
+    const areas = anywhere(group)
+    if (
+      group.areas.some(
+        (area) =>
+          !areas.includes(area) && !was.some((one) => one.areas.includes(area))
+      )
+    )
+      return misplaced(group)
+    const lost = group.match.find(
+      (entry) =>
+        lacksCountryCode(entry) && !was.some((one) => one.match.includes(entry))
+    )
+    if (lost !== undefined)
+      return `${lost} has no country code, so eido cannot tell whose number it is: write it in full, such as +44 20 7946 0958`
+  }
+  for (const line of rules.lines) {
+    const thing = parseThing(line.thing)
+    if (
+      thing?.kind !== "group" ||
+      thing.area === undefined ||
+      drawn.has(`${line.party} ${line.thing}`)
+    )
+      continue
+    for (const group of rules.groups)
+      if (
+        group.kind !== "topic" &&
+        thing.ids.includes(group.id) &&
+        !anywhere(group).includes(thing.area)
+      )
+        return misplaced(group)
+  }
+  return undefined
+}
+
+/**
+ * What is wrong with a rules document that its schema cannot say, or undefined. For one that is
+ * about to be saved, pass the rules `inForce`: what it adds to them also has to be able to do
+ * something. Stored rules are not held to that, so they load, and closing a line of them works.
+ */
+export function accessRulesProblem(
+  rules: GateAccessRules,
+  inForce?: readonly GateAccessRules[]
+): string | undefined {
   const ids = rules.groups.map((group) => group.id)
   if (new Set(ids).size !== ids.length) return "a group is listed twice"
   for (const group of rules.groups) {
@@ -684,5 +897,5 @@ export function accessRulesProblem(rules: GateAccessRules): string | undefined {
     if (kinds.length === 2 && (kinds[0] !== "topic" || kinds[1] === "topic"))
       return "a line joins two groups that are not a topic and a sender"
   }
-  return undefined
+  return inForce === undefined ? undefined : uselessNews(rules, inForce)
 }

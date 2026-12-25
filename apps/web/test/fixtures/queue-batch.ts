@@ -55,6 +55,7 @@ export function batchPrepared(
     intentId,
     kind:
       intentId === "reminder-2" ? "apple.reminder_create" : "things.add_todo",
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload: PAYLOADS[intentId] ?? "{}",

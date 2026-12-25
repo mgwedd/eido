@@ -90,15 +90,15 @@ function reason(
     case "cancelled":
       return "The passkey prompt was cancelled."
     case "unreachable":
-      return "The gate did not answer. Check that Tailscale is connected."
+      return "No answer from your Mac. Check that Tailscale is connected."
     case "expired":
       return "Your session ended. Sign in again, then retry."
     case "refused":
       return outcome.message === undefined
-        ? "The gate refused."
+        ? "eido did not do this."
         : `Not done: ${outcome.message}.`
     default:
-      return "The gate's answer was not understood."
+      return "eido's answer could not be read."
   }
 }
 
@@ -131,17 +131,8 @@ export type ViewLoad<T> =
   | { status: "unreachable" }
   | { status: "error" }
 
-/** Reads a settings page's view from the gate. */
-export async function loadView<T>(
-  path: string,
-  validate: (value: unknown) => ValidationResult<T>,
-  signal?: AbortSignal
-): Promise<ViewLoad<T>> {
-  const outcome = await callGate(
-    path,
-    validate,
-    signal === undefined ? {} : { signal }
-  )
+/** What a page shows for the gate's answer to reading its view. */
+export function viewOf<T>(outcome: GateOutcome<T>): ViewLoad<T> {
   switch (outcome.kind) {
     case "ok":
       return { status: "ready", view: outcome.value }
@@ -153,4 +144,15 @@ export async function loadView<T>(
     default:
       return { status: "error" }
   }
+}
+
+/** Reads a settings page's view from the gate. */
+export async function loadView<T>(
+  path: string,
+  validate: (value: unknown) => ValidationResult<T>,
+  signal?: AbortSignal
+): Promise<ViewLoad<T>> {
+  return viewOf(
+    await callGate(path, validate, signal === undefined ? {} : { signal })
+  )
 }

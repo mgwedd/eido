@@ -4,8 +4,8 @@ import * as React from "react"
 
 import {
   ACCESS_HIDES,
-  ACT_WORDS,
-  hideWords,
+  actShort,
+  actWords,
   HIDE_WORDS,
   seeWords,
   type AccessAct,
@@ -17,10 +17,12 @@ import { Slider } from "@eido/ui/components/slider"
 import { Toggle } from "@eido/ui/components/toggle"
 import { cn } from "@eido/ui/lib/utils"
 import type { AccessSelection } from "@/components/access/access-graph"
+import { InfoTip } from "@/components/info-tip"
 import {
   actLimit,
   levelAt,
   lineOf,
+  partsOf,
   placeOf,
   readLimit,
   resetPart,
@@ -28,10 +30,19 @@ import {
   setAct,
   setReading,
   sourceWords,
+  type AccessPair,
 } from "@/lib/access/draft"
+import { isNamed } from "@/lib/access/sentence"
 
-/** Puts edited rules in the draft. Edits with the same `hold` are one step to undo. */
-export type EditRules = (rules: GateAccessRules, hold?: string) => void
+/**
+ * Puts edited rules in the draft. Edits with the same `hold` are one step to undo. `pair` is the
+ * rule it is about, when that is not the one on screen.
+ */
+export type EditRules = (
+  rules: GateAccessRules,
+  hold?: string,
+  pair?: AccessPair
+) => void
 
 /** A choice as a chip, solid when it is on. */
 export const CHIP =
@@ -41,18 +52,20 @@ function isAct(value: number): value is AccessAct {
   return value === 0 || value === 1 || value === 2
 }
 
-/** Where a setting comes from, and the way back to that when it was set here. */
+/** Where a setting comes from when that is not the main dial, and the way back to it when it was set here. */
 function Source({
   words,
   own,
   label,
   onReset,
 }: {
-  words: string
+  /** Null when it is as the main dial says. */
+  words: string | null
   own: boolean
   label: string
   onReset: () => void
 }) {
+  if (words === null) return <div aria-hidden className="h-3" />
   return (
     <div className="flex min-h-11 items-center justify-between gap-2 text-xs text-muted-foreground">
       <span>{words}</span>
@@ -96,10 +109,13 @@ export function AccessControls({
   const most = actLimit(draft, selection, selection.area)
   // A kind of sender anyone can be only takes away, so its scale ends at what there is without it.
   const limit = readLimit(draft, selection, selection.area)
-  const value = cn(
-    "text-right font-medium",
-    changed && "text-confirm-foreground"
+  const act = actWords(
+    party.id,
+    place.area,
+    level.act,
+    isNamed(partsOf(draft, selection.thing) ?? {})
   )
+  const value = cn("text-right font-medium", changed && "text-wait")
   return (
     <div className="flex flex-col gap-1">
       {party.reads ? (
@@ -107,11 +123,11 @@ export function AccessControls({
           <div role="group" aria-labelledby={`${id}-gets`}>
             <div className="flex items-baseline justify-between gap-3 text-sm">
               <span id={`${id}-gets`}>Gets</span>
-              <span className={value}>{seeWords(level.see)}</span>
+              <span className={value}>{seeWords(level.see, place.area)}</span>
             </div>
             <Slider
               aria-labelledby={`${id}-gets`}
-              valueText={seeWords(level.see)}
+              valueText={seeWords(level.see, place.area)}
               max={Math.max(limit?.see ?? 100, 1)}
               disabled={limit?.see === 0}
               value={level.see}
@@ -135,49 +151,55 @@ export function AccessControls({
               onReset={() => onEdit(resetPart(draft, selection, "reading"))}
             />
           </div>
-          <div
-            role="group"
-            aria-labelledby={`${id}-hides`}
-            className="flex flex-col gap-2 pb-3"
-          >
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span id={`${id}-hides`}>Hides</span>
-              <span className={value}>{hideWords(level.hide)}</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {ACCESS_HIDES.map((kind) => {
-                const hidden = level.hide.includes(kind)
-                return (
-                  <Toggle
-                    key={kind}
-                    variant="outline"
-                    pressed={hidden}
-                    disabled={
-                      level.see === 0 || limit?.hide.includes(kind) === true
-                    }
-                    onPressedChange={() =>
-                      onEdit(
-                        setReading(
-                          draft,
-                          selection,
-                          {
-                            see: level.see,
-                            hide: hidden
-                              ? level.hide.filter((one) => one !== kind)
-                              : [...level.hide, kind],
-                          },
-                          selection.area
+          {/* Where nothing gets through there is nothing to hide. */}
+          {level.see === 0 ? null : (
+            <div
+              role="group"
+              aria-labelledby={`${id}-hides`}
+              className="flex flex-col gap-2 pb-3"
+            >
+              <span className="flex items-center gap-1 text-sm">
+                <span id={`${id}-hides`}>Hides</span>
+                {place.area === "calendar" || place.area === "todos" ? (
+                  <InfoTip label="About sensitive subjects here">
+                    In the calendar and to-dos, sensitive subjects go by a fixed
+                    list of words.
+                  </InfoTip>
+                ) : null}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {ACCESS_HIDES.map((kind) => {
+                  const hidden = level.hide.includes(kind)
+                  return (
+                    <Toggle
+                      key={kind}
+                      variant="outline"
+                      pressed={hidden}
+                      disabled={limit?.hide.includes(kind) === true}
+                      onPressedChange={() =>
+                        onEdit(
+                          setReading(
+                            draft,
+                            selection,
+                            {
+                              see: level.see,
+                              hide: hidden
+                                ? level.hide.filter((one) => one !== kind)
+                                : [...level.hide, kind],
+                            },
+                            selection.area
+                          )
                         )
-                      )
-                    }
-                    className={CHIP}
-                  >
-                    {HIDE_WORDS[kind]}
-                  </Toggle>
-                )
-              })}
+                      }
+                      className={CHIP}
+                    >
+                      {HIDE_WORDS[kind]}
+                    </Toggle>
+                  )
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </>
       ) : null}
       {most === 0 && line?.act === undefined ? (
@@ -187,20 +209,22 @@ export function AccessControls({
       ) : (
         <div role="group" aria-labelledby={`${id}-act`}>
           <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span id={`${id}-act`}>May act</span>
-            <span className={value}>{ACT_WORDS[level.act]}</span>
+            <span id={`${id}-act`} className="shrink-0">
+              May change
+            </span>
+            <span className={value}>{actShort(level.act)}</span>
           </div>
           <Slider
             aria-labelledby={`${id}-act`}
-            valueText={ACT_WORDS[level.act]}
+            valueText={act}
             min={0}
             max={Math.max(most, 1)}
             value={level.act}
             disabled={most === 0}
-            onValueChange={(act) => {
-              if (isAct(act))
+            onValueChange={(to) => {
+              if (isAct(to))
                 onEdit(
-                  setAct(draft, selection, act, selection.area),
+                  setAct(draft, selection, to, selection.area),
                   `act ${selection.thing} ${selection.party}`
                 )
             }}

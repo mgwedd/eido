@@ -54,14 +54,10 @@ export function authenticatorCopy(label: AuthenticatorLabel) {
     unlockWith: `Unlock with ${label}`,
     /** Follows "Waiting for": "Face ID" / "your passkey" */
     waitingFor: named ? label : "your passkey",
-    /** Follows "by signing them with": "Face ID" / "your passkey" */
+    /** Follows "It will approve actions with": "Face ID" / "your passkey" */
     signWith: named ? label : "your passkey",
     /** Starts "was cancelled" and "did not complete": "Face ID" / "The passkey prompt" */
     subject: named ? label : "The passkey prompt",
-    /** Enrollment step three */
-    createPasskey: named
-      ? `Create a passkey with ${label}`
-      : "Create a passkey",
   } as const
 }
 
