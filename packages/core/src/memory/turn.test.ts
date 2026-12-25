@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, expect, test } from "vitest"
+import type { InferenceQueue } from "../inference/queue"
 import { openDataDb } from "../ledger/db"
 import { createMemoryStore } from "./store"
 import { fakeModel, picked } from "./capture.test-support"
@@ -33,8 +34,16 @@ const leftOut = (): unknown[] =>
     .prepare("SELECT turn_id FROM conversation_turns_left_out ORDER BY turn_id")
     .all()
     .map((row) => row["turn_id"])
-const turn = (earlier: string[] = []) =>
-  turnMemories({ store, question: "q2", earlier, typed: true })
+const idle = fakeModel({}).queue
+const said = (id: string, text = "What is new?") => ({ id, text })
+const turn = (earlier: string[] = [], question = "What is new?") =>
+  turnMemories({
+    store,
+    queue: idle,
+    question: said("q2", question),
+    earlier: earlier.map((id) => said(id)),
+    typed: true,
+  })
 
 test("an answer is linked to what its prompt held and to what the earlier turns were written with", async () => {
   const tea = await typed("I like tea")
@@ -76,7 +85,13 @@ test.each(["changed", "deleted"])(
 
 test("only a typed question can save one", () => {
   const given = (isTyped: boolean) =>
-    turnMemories({ store, question: "q2", earlier: [], typed: isTyped }).memory
+    turnMemories({
+      store,
+      queue: idle,
+      question: said("q2"),
+      earlier: [],
+      typed: isTyped,
+    }).memory
   expect(given(true).remember).toBeTypeOf("function")
   expect(given(false)).not.toHaveProperty("remember")
 })
@@ -93,22 +108,89 @@ test("an answer to words that were kept already goes with that memory", async ()
   expect(leftOut()).toEqual(["a2", "q2"])
 })
 
+test("an answer to a question that repeats a memory, or read a turn that does, goes with it", async () => {
+  const tea = await typed("I like tea")
+  await turn([], "Forget that I like tea").link("a2", {})
+  await turnMemories({
+    store,
+    queue: idle,
+    question: said("q4"),
+    earlier: [said("q3", "I'm told you like tea")],
+    typed: false,
+  }).link("a4", {})
+  await store.remove(tea)
+  expect(leftOut()).toEqual(["a2", "a4", "q2"])
+})
+
+test("a question that says a memory is left out with its answer when that is deleted as it is asked", async () => {
+  const tea = await typed("I like tea")
+  const { link } = turn([], "Do I like tea?")
+  await store.remove(tea)
+  await link("a2", {})
+  expect(leftOut()).toEqual(["a2", "q2"])
+})
+
+test("an answer to the question that changes a memory stays in use", async () => {
+  await typed("I like tea")
+  const words = "I like coffee, not that I like tea"
+  const { memory, link } = turn([], words)
+  const model = fakeModel({
+    "ask.remember": picked([{ words, replaces: 1 }]),
+  })
+  const captured = await memory.remember?.(words, model.queue)
+  expect(captured?.remembered[0]?.before).toBe("I like tea")
+  await link("a2", captured ?? {})
+  expect(leftOut()).toEqual([])
+})
+
 test("a prompt of turns that said a memory, or were written with one, stays on this Mac", async () => {
   const id = await typed("I like tea")
   await store.used("a1", [id])
   await store.save("I work on Tuesdays", { origin: "chat", turn: "q3" })
-  const sent = async (...ids: string[]) => {
+  const marked = async (
+    given: (queue: InferenceQueue) => InferenceQueue
+  ): Promise<boolean | undefined> => {
     const model = fakeModel({ "ask.route": "{}" })
-    await queueForTurns(
-      model.queue,
-      store,
-      ids.map((each) => ({ id: each }))
-    ).run("foreground", (client) =>
+    await given(model.queue).run("foreground", (client) =>
       client.complete({ kind: "ask.route", system: "", messages: [] })
     )
     return model.requests[0]?.onMac
   }
-  expect(await sent("q1", "a1")).toBe(true)
-  expect(await sent("q3")).toBe(true)
-  expect(await sent("q1")).toBeUndefined()
+  const nothing = said("q1")
+  const tea = "Are you sure I like tea?"
+  for (const [turns, expected] of [
+    [[nothing, said("a1")], true],
+    [[said("q3")], true],
+    [[nothing, said("q5", tea)], true],
+    [[nothing], undefined],
+  ] as const) {
+    expect(await marked((queue) => queueForTurns(queue, store, turns))).toBe(
+      expected
+    )
+    expect(
+      await marked(
+        (queue) =>
+          turnMemories({
+            store,
+            queue,
+            question: nothing,
+            earlier: turns,
+            typed: false,
+          }).queue
+      )
+    ).toBe(expected)
+  }
+  // The question alone, which is no earlier turn.
+  expect(
+    await marked(
+      (queue) =>
+        turnMemories({
+          store,
+          queue,
+          question: said("q6", tea),
+          earlier: [],
+          typed: false,
+        }).queue
+    )
+  ).toBe(true)
 })

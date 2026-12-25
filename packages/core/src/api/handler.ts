@@ -221,7 +221,10 @@ export interface ApiDeps {
        * memory is saved from any other.
        */
       typed?: true
-      /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
+      /**
+       * The thread this question continues: `"ask"` (the default thread) or one from
+       * `POST /conversations`. Only the owner's continues it; any other stands alone.
+       */
       conversationId: string
     }
   ) => Promise<AskResult>
@@ -277,8 +280,8 @@ export interface ApiDeps {
    */
   roleGuard?: RoleGuard
   /**
-   * The caller's role, for `/ask`: the assistant role is offered read settings tools only (ADR
-   * 0015). Absent (single-owner mode): the caller is the owner.
+   * The caller's role, for each route that reaches a model: the assistant role is offered read
+   * settings tools only (ADR 0015), and no memory or earlier turn of the owner's. Absent (single-owner mode): the caller is the owner.
    */
   callerRole?: CallerRole
   /**
@@ -851,7 +854,8 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         result = await deps.draftReply(
           validation.value.obligationId,
           validation.value.body,
-          validation.value.send
+          validation.value.send,
+          (await deps.callerRole?.(request)) ?? "owner"
         )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error

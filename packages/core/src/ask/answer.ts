@@ -159,3 +159,90 @@ const OWNER_DATA = [
 export function claimsOwnerData(text: string): boolean {
   return OWNER_DATA.some((re) => re.test(text))
 }
+
+// A chat reply saves and deletes no memory: only code does, and it says so itself.
+const ADVERBS =
+  "(?:\\s+(?:now|just|already|also|always|then|definitely|certainly|gladly|(?:be|make)\\s+sure\\s+(?:to|I)))*\\s+"
+const WILL = `\\b(?:I(?:['’]ll|\\s+will|\\s+shall|(?:['’]m|\\s+am)\\s+going\\s+to)|let\\s+me)${ADVERBS}`
+const HAVE = `\\bI(?:['’]ve|\\s+have|['’]m|\\s+am)?${ADVERBS}`
+/** How a reply starts before it says what it did: "Got it, noted." */
+const OPENS =
+  "^(?:(?:ok(?:ay)?|got\\s+it|sure(?:\\s+thing)?|great|perfect|thanks|thank\\s+you|all?\\s*right|understood|done|will\\s+do|of\\s+course|absolutely|certainly|yes|nice|good|and|consider\\s+(?:it|that|this)|duly|all)\\b[\\s,.:;!—–-]*)*"
+const IT = "(?:that|this|it|them|these|those|everything|your)"
+const MEMORY =
+  "(?:(?:my|your|the|that|this|all)\\s+){1,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|notes|preferences?|profile)"
+/** "that.", "that preference", "you like tea" and "it from my memory", but not "that Oslo is a city". */
+const WHAT = `(?:(?:\\s+${IT}(?:\\s+\\w+)?)?(?=\\s*(?:[.,;:!—–-]|$)|\\s+(?:that\\s+)?you(?!\\s+(?:a|some|the|time)\\b)|\\s+(?:down|for|as|now|too)\\b)|(?:\\s+\\w+){0,6}?\\s+${MEMORY}\\b)`
+
+/** The ways to say that something was done. `done` holds its other forms: "saving" and "saved". */
+const claimsOf = (does: string, done: string): RegExp[] => [
+  new RegExp(
+    `(?:${WILL}(?:${does})|(?:${HAVE}|${OPENS})(?:${done}))${WHAT}`,
+    "i"
+  ),
+  new RegExp(
+    `(?:[,;:—–-]|\\bgot\\s+${IT})\\s*(?:and\\s+)?(?:${done})\\s*[.!]?$`,
+    "i"
+  ),
+  new RegExp(
+    `\\b(?:${IT}(?:\\s+\\w+)?|${MEMORY})(?:['’]s|\\s+(?:is|are|was|were|has|have))(?:\\s+(?:now|been|all|already))*\\s+(?:${done})(?=\\s*(?:[.,!]|$)|\\s+(?:now|for\\s+(?:you|next|later)|(?:from|in|to)\\s+${MEMORY})\\b)`,
+    "i"
+  ),
+]
+
+const LASTING =
+  "(?:from\\s+(?:now|here)\\s+on|going\\s+forward|in\\s+(?:the\\s+)?future)"
+
+const KEPT = [
+  ...claimsOf(
+    "note|save|store|record|memori[sz]e",
+    "not(?:ed|ing)|sav(?:ed|ing)|stor(?:ed|ing)|record(?:ed|ing)|memori[sz](?:ed|ing)|remember(?:ed|ing)"
+  ),
+  // "I'll remember", "I'll keep that in mind", "I'll make a note"
+  new RegExp(
+    `(?:${WILL}|${OPENS}will\\s+)(?:remember|(?:not|never)\\s+forget|(?:keep|bear)\\s+(?:\\w+\\s+){1,4}in\\s+mind|(?:make|take)\\s+(?:a\\s+)?note|(?:add|update|change)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
+    "i"
+  ),
+  new RegExp(
+    `(?:${HAVE}|${OPENS})(?:(?:kept|keeping)\\s+(?:\\w+\\s+){1,4}in\\s+mind|(?:made|making|taken|took|taking)\\s+(?:a\\s+)?note|(?:add|updat|chang)(?:ed|ing)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
+    "i"
+  ),
+  /\bI\s+won['’]t\s+forget\b/i,
+  new RegExp(
+    `\\b${LASTING}\\b[^.!?]*\\bI(?:['’]ll|\\s+will)\\b|\\bI(?:['’]ll|\\s+will)\\b[^.!?]*\\b${LASTING}\\b`,
+    "i"
+  ),
+]
+
+const FORGOTTEN = [
+  ...claimsOf(
+    "forget|delete|remove|erase",
+    "forg(?:ot|otten|etting)|delet(?:ed|ing)|remov(?:ed|ing)|eras(?:ed|ing)|clear(?:ed|ing)|wip(?:ed|ing)"
+  ),
+  new RegExp(
+    `${WILL}(?:forget\\s+about|(?:clear|wipe)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
+    "i"
+  ),
+  /\bI(?:['’]ll|\s+will)?\s+(?:no\s+longer|not|stop)\s+remember(?:ing)?\b|\bI\s+won['’]t\s+remember\b/i,
+]
+
+/** "Tell me what you like and I'll remember it" says what eido can do, and claims nothing. */
+const HOW_TO =
+  /\b(?:if|when(?:ever)?|once)\s+you\s+(?:\w+\s+)?(?:tell|type|say|write|want|add|give)\b|^(?:(?:you\s+can|just|please|simply)\s+)*(?:tell|type|say|write)\b/i
+
+const says =
+  (claims: readonly RegExp[]) =>
+  (text: string): boolean =>
+    text.split(/(?<=[.!?])\s+|\n/).some((sentence) => {
+      const explained = sentence.search(HOW_TO)
+      return claims.some((claim) => {
+        const at = sentence.search(claim)
+        return at !== -1 && (explained === -1 || at < explained)
+      })
+    })
+
+/** True when the text says that something is remembered, noted or saved from now on. */
+export const claimsKept = says(KEPT)
+
+/** True when the text says that something is forgotten or deleted. */
+export const claimsForgotten = says(FORGOTTEN)

@@ -39,11 +39,20 @@ export type AskCitation = SchemaAskCitation
 export type AskCoverage = SchemaAskCoverage
 export type AskResult = CoreApiAskResponse
 
+/** What a chat reply is written with. */
+export interface ChatMemories extends PromptMemories {
+  /**
+   * This turn kept or changed a memory, or its words were kept already, so the reply may say so.
+   * Unset, a reply that claims it is replaced.
+   */
+  kept?: true
+}
+
 /**
  * What the owner told eido about how they like things, for one turn of theirs (ADR 0026). `ask`
  * drops it for the assistant role and for anything run for a reader outside the Mac.
  */
-export interface AskMemory extends PromptMemories {
+export interface AskMemory extends ChatMemories {
   /**
    * Saves what this message says (`createRemember`). Unset, nothing is ever saved: nobody saw the
    * message being typed.
@@ -69,7 +78,7 @@ export type AskChatHandler = (
   topic: ChatTopic,
   client: ModelClient,
   /** Given on an owner's turn: what the reply is written with (`ChatDeps.memory`). */
-  memory?: PromptMemories
+  memory?: ChatMemories
 ) => Promise<AskResult>
 
 /**

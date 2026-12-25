@@ -2218,7 +2218,6 @@ export async function serveDataPlane(
   config: CoreApiConfig
 ): Promise<CoreApi> {
   const modelBaseUrl = config.modelBaseUrl
-  const conversation = plane.conversation
   const { memories } = plane
   /** What a draft or a spoken answer is written with. Nothing here can save one. */
   const known: PromptMemories | undefined =
@@ -2262,31 +2261,13 @@ export async function serveDataPlane(
                 posture,
               }),
           }
-          if (conversation === undefined) {
-            if (question.trim() === "/compact") {
-              return compactAskResult("Nothing to compact yet")
-            }
-            const freshened = startFreshen(plane)
-            return askPipeline(question, plane.db, await getQueue(), {
-              freshened,
-              digest: await getDigestService(),
-              settings,
-              routing: askRouting(
-                plane.settingsRoutes.inference,
-                {
-                  leanings: NO_LEANINGS,
-                  budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
-                  ...onText,
-                },
-                proposer
-              ),
-              ...turn,
-            })
-          }
-          const modelQueue = await getQueue()
           const { conversationId } = caller
           const collectionId =
-            conversation.getConversation(conversationId)?.collectionId ?? null
+            plane.conversation?.getConversation(conversationId)?.collectionId ??
+            null
+          const inCollection = collectionId === null ? {} : { collectionId }
+          // The first call connects the model, which then says how much it reads.
+          const modelQueue = await getQueue()
           const askBudgetTokens = Math.max(
             1,
             Math.min(
@@ -2294,15 +2275,38 @@ export async function serveDataPlane(
               Math.floor(plane.getModelContextTokens() / 2)
             )
           )
+          // The threads are the owner's. Anyone else's question reads none of what was said there
+          // and is not added to it, where a later prompt would take it for the owner's own words.
+          const conversation =
+            caller.role === "owner" ? plane.conversation : undefined
+          if (conversation === undefined) {
+            if (question.trim() === "/compact") {
+              return compactAskResult("Nothing to compact yet")
+            }
+            const freshened = startFreshen(plane)
+            return askPipeline(question, plane.db, modelQueue, {
+              freshened,
+              digest: await getDigestService(),
+              budgetTokens: askBudgetTokens,
+              settings,
+              routing: askRouting(
+                plane.settingsRoutes.inference,
+                {
+                  leanings: NO_LEANINGS,
+                  budgetTokens: askBudgetTokens,
+                  ...onText,
+                },
+                proposer
+              ),
+              ...inCollection,
+              ...turn,
+            })
+          }
           const compactOptions = {
             thresholdTokens: Math.max(1, Math.floor(askBudgetTokens / 2)),
             keepRecentTokens: Math.max(1, Math.floor(askBudgetTokens / 4)),
           }
           const priorTurns = conversation.turnsForModel(conversationId)
-          const queue =
-            memories === undefined
-              ? modelQueue
-              : queueForTurns(modelQueue, memories, priorTurns)
           const questionTurn = randomUUID()
           // Together with the turns: a memory that goes while they are summed up is still known here.
           const remembering =
@@ -2310,11 +2314,13 @@ export async function serveDataPlane(
               ? undefined
               : turnMemories({
                   store: memories,
-                  question: questionTurn,
-                  earlier: priorTurns.map(({ id }) => id),
+                  queue: modelQueue,
+                  question: { id: questionTurn, text: question },
+                  earlier: priorTurns,
                   typed: caller.typed === true,
                   signal,
                 })
+          const queue = remembering?.queue ?? modelQueue
           const stoppable = abortable(queue, signal)
           const command = await dispatchCommand(question, conversationId, {
             store: conversation,
@@ -2385,19 +2391,25 @@ export async function serveDataPlane(
                 }
               }
             ),
-            ...(collectionId === null ? {} : { collectionId }),
+            ...inCollection,
             ...turn,
           })
           const answerTurn = randomUUID()
-          await remembering?.link(answerTurn, result)
-          await conversation.appendTurn(conversationId, {
-            id: answerTurn,
-            role: "assistant",
-            text: result.answer,
-            at: new Date().toISOString(),
-            sources: result.citations.map((citation) => citation.tag),
-            ...(result.route === undefined ? {} : { route: result.route }),
-          })
+          try {
+            await remembering?.link(answerTurn, result)
+            await conversation.appendTurn(conversationId, {
+              id: answerTurn,
+              role: "assistant",
+              text: result.answer,
+              at: new Date().toISOString(),
+              sources: result.citations.map((citation) => citation.tag),
+              ...(result.route === undefined ? {} : { route: result.route }),
+            })
+          } catch (error) {
+            // A memory that was saved is there, so the owner has to hear of it.
+            if (result.remembered === undefined) throw error
+            plane.log("ask_answer_not_stored")
+          }
           return result
         }
   // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).

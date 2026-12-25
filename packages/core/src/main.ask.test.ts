@@ -1,7 +1,9 @@
+import { generateKeyPairSync, sign } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ROLE_COOKIE } from "./api/caller-role"
 import type { CoreApi } from "./api/index"
 import { ingestBatch } from "./index/ingest"
 import type { InferenceQueue } from "./inference/queue"
@@ -76,7 +78,8 @@ afterEach(async () => {
 
 async function serve(
   replies: (string | StubReply)[],
-  freshen: () => Promise<void> = () => Promise.resolve()
+  freshen: () => Promise<void> = () => Promise.resolve(),
+  more: Record<string, string> = {}
 ): Promise<void> {
   model = await startStubModelServer({
     contextTokens: 8192,
@@ -88,6 +91,7 @@ async function serve(
     EIDO_CORE_PORT: "0",
     EIDO_LLAMA_HOST: "127.0.0.1",
     EIDO_LLAMA_PORT: new URL(model.url).port,
+    ...more,
   }
   const config = dataPlaneConfig(env)
   const running = runDataPlane(config, env)
@@ -401,7 +405,7 @@ describe("what the owner told eido", () => {
       origin: "chat",
       turn: "old-0",
     })
-    for (let n = 0; n < 18; n++)
+    for (let n = 0; n < 20; n++)
       await plane.conversation?.appendTurn("ask", {
         id: `old-${String(n)}`,
         role: n % 2 === 0 ? "user" : "assistant",
@@ -523,4 +527,169 @@ describe("what the owner told eido", () => {
     await post("/proposals", { text: "Add a to-do to buy milk" })
     expect(prompts().at(-1)).toContain(MEMORY)
   }, 30_000)
+
+  describe("in words that no link tells of", () => {
+    const PEANUTS = "I am allergic to peanuts"
+    const known = async () => {
+      const saved = await plane.memories?.save(PEANUTS, { origin: "list" })
+      if (saved?.ok !== true) throw new Error("not kept")
+      return saved.memory.id
+    }
+
+    it.each([
+      ["asked to be forgotten", `Forget that ${PEANUTS}`, []],
+      ["repeated by a pasted question", `${PEANUTS}, are they nuts?`, [CHAT]],
+    ])(
+      "%s, is gone from later prompts and the search once it is deleted",
+      async (_, question, before) => {
+        await serve([...before, "They are legumes.", CHAT, "Scattering."])
+        const id = await known()
+        await post("/ask", { question })
+        expect((await memories(`/${id}`, "DELETE")).status).toBe(204)
+        const asked = requests.length
+        await post("/ask", { question: "Why is the sky blue?" })
+        for (const { messages } of requests.slice(asked))
+          expect(JSON.stringify(messages)).not.toMatch(/peanuts|legumes/u)
+        expect(requests.length).toBeGreaterThan(asked)
+        expect(plane.conversation?.searchConversations("peanuts")).toEqual([])
+      },
+      30_000
+    )
+
+    it("said before they were added to the list, are gone too", async () => {
+      await serve([CHAT, "Avoid satay.", CHAT, "Scattering."])
+      await post("/ask", { question: `${PEANUTS}, what can I eat?` })
+      expect(sent()).toEqual([
+        ["ask.route", undefined],
+        ["ask.chat", undefined],
+      ])
+      const id = await known()
+      await memories(`/${id}`, "DELETE")
+      await post("/ask", { question: "Why is the sky blue?" })
+      expect(prompts().slice(2).join()).toContain("sky")
+      expect(prompts().slice(2).join()).not.toMatch(/peanuts|satay/u)
+    }, 30_000)
+
+    it("keep the plan of an untyped question, and every later turn that reads it, on this Mac", async () => {
+      const plan = JSON.stringify({ terms: ["peanuts"], wants: "find" })
+      await serve([CHAT, plan, CHAT, "Because of scattering."])
+      await known()
+      await post("/ask", {
+        question: `${PEANUTS}. Did Cleo mail about that on Friday?`,
+      })
+      // A chat route that names a person and a day becomes a search with its own plan.
+      expect(sent()).toEqual([
+        ["ask.route", true],
+        ["ask.plan", true],
+      ])
+      requests = []
+      await post("/ask", { question: "Why is the sky blue?" })
+      expect(sent()).toEqual([
+        ["ask.route", true],
+        ["ask.chat", true],
+      ])
+    }, 30_000)
+  })
+
+  it("is said to be kept although the answer could not be stored", async () => {
+    await serve([kept()])
+    const log = vi.spyOn(plane, "log")
+    const append = plane.conversation?.appendTurn.bind(plane.conversation)
+    if (plane.conversation === undefined || append === undefined)
+      throw new Error("no conversation store")
+    plane.conversation.appendTurn = (id, turn) =>
+      turn.role === "assistant"
+        ? Promise.reject(new Error("disk full"))
+        : append(id, turn)
+    const response = await post("/ask", {
+      question: `Remember that ${MEMORY}.`,
+      typed: true,
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      answer: "I’ll remember that.",
+      remembered: [{ text: MEMORY }],
+    })
+    expect(log).toHaveBeenCalledWith("ask_answer_not_stored")
+
+    // With nothing kept there is nothing that must be heard.
+    expect((await post("/ask", { question: "Forget everything" })).status).toBe(
+      503
+    )
+  }, 30_000)
+
+  describe("is the owner's alone", () => {
+    const keys = generateKeyPairSync("ed25519")
+    const roleKey = {
+      EIDO_CORE_ROLE_PUBLIC_KEY: keys.publicKey
+        .export({ type: "spki", format: "der" })
+        .toString("base64"),
+    }
+    const as = (role: "owner" | "assistant") => {
+      const payload = Buffer.from(
+        JSON.stringify({
+          sub: `auth0|${role}`,
+          role,
+          permissions: ["ask:query", "draft:create"],
+          exp: 4_000_000_000,
+        })
+      ).toString("base64url")
+      const signature = sign(null, Buffer.from(payload), keys.privateKey)
+      return {
+        cookie: `${ROLE_COOKIE}=${payload}.${signature.toString("base64url")}`,
+      }
+    }
+
+    it("so another role's question reads neither, and adds nothing to the owner's chat", async () => {
+      await serve([CHAT, "First.", CHAT, "Second."], undefined, roleKey)
+      await plane.memories?.save(MEMORY, { origin: "list" })
+      const owner = { question: "Why is the sky blue?" }
+      await post("/ask", owner, as("owner"))
+      const before = turns()
+      const answer = await post(
+        "/ask",
+        { question: "What did we talk about?", typed: true },
+        as("assistant")
+      )
+      expect(await answer.json()).toMatchObject({ answer: "Second." })
+      expect(prompts()).toHaveLength(4)
+      for (const prompt of prompts().slice(2)) {
+        expect(prompt).not.toContain(MEMORY)
+        expect(prompt).not.toMatch(/sky blue|First\./u)
+      }
+      expect(turns()).toEqual(before)
+      const compact = await post(
+        "/ask",
+        { question: "/compact" },
+        as("assistant")
+      )
+      expect(await compact.json()).toMatchObject({
+        answer: "Nothing to compact yet",
+      })
+    }, 30_000)
+
+    it("so another role's question to a collection's thread searches that collection only", async () => {
+      await serve([SEARCH], undefined, roleKey)
+      plane.db
+        .prepare(
+          "INSERT INTO collections (id, name, created_at) VALUES ('c1', 'Empty', '2030-01-01T00:00:00Z')"
+        )
+        .run()
+      const thread = await plane.conversation?.createConversation({
+        collectionId: "c1",
+      })
+      const answer = await post(
+        "/ask",
+        {
+          question: "When was the invoice paid?",
+          conversationId: thread?.id,
+        },
+        as("assistant")
+      )
+      expect(await answer.json()).toMatchObject({
+        status: "no_match",
+        coverage: { searched: 0 },
+      })
+    }, 30_000)
+  })
 })

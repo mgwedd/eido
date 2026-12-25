@@ -359,6 +359,44 @@ describe("forgetting", () => {
     expect(conversations.fingerprint("c1")).toBeUndefined()
   })
 
+  test("reaches turns that say it and that nothing links, with their answers", async () => {
+    await say(1, "I'm allergic to peanuts, what can I eat?")
+    await say(2, "Avoid satay sauce.")
+    await say(3, "Are peanuts nuts?")
+    await say(4, "Forget that I am allergic to peanuts")
+    await say(5, "Which nuts are cheap?")
+    await say(6, "You are allergic to peanuts.", "c2")
+    await say(7, "Thanks", "c2")
+    // Said first, and added to the list only then.
+    const peanuts = await typed("I am allergic to peanuts")
+    await sweep()
+    await memories.remove(peanuts.id)
+    expect([read(), read("c2")]).toEqual([["t3", "t5"], ["t7"]])
+    expect(found("allergic")).toEqual([])
+    expect(found("satay")).toEqual([])
+    expect(conversations.getConversationDigest("c1")).toBeUndefined()
+  })
+
+  test("a change leaves out turns that say the old words, but not the one that changes them", async () => {
+    await say(1, "Forget that I like tea")
+    await say(5, "Is tea healthy?")
+    await say(3, "I like coffee, not that I like tea")
+    const tea = await typed("I like tea")
+    await memories.change(tea.id, "I like coffee", { turn: "t3" })
+    expect(read()).toEqual(["t5", "t3"])
+  })
+
+  test("leaves the digest of a chat alone whose turns were left out before", async () => {
+    await say(1, "I like ferns and I like tea")
+    await say(3, "Plan the garden")
+    const ferns = await typed("I like ferns")
+    const tea = await typed("I like tea")
+    await memories.remove(ferns.id)
+    await sweep()
+    await memories.remove(tea.id)
+    expect(conversations.getConversationDigest("c1")).toBeDefined()
+  })
+
   test("a turn made with two memories goes with either", async () => {
     await say(1, "Plan my week")
     const tea = await typed("I like tea")
@@ -371,7 +409,7 @@ describe("forgetting", () => {
 
   test("/compact reads and sums up only what remains", async () => {
     await say(1, `Remember I like ferns ${words(300)}`)
-    await say(2, `Noted ${words(300)}`)
+    await say(5, `Noted ${words(300)}`)
     await say(3, `Plan ${words(300)}`)
     await say(4, "The newest turn")
     const ferns = kept(
@@ -456,7 +494,7 @@ describe("what was under way when a memory went", () => {
 
   test("a summary an ask was writing is not kept", async () => {
     await say(1, `I like ferns ${words(300)}`)
-    await say(2, `Noted ${words(300)}`)
+    await say(5, `Noted ${words(300)}`)
     await say(3, "The newest turn")
     const ferns = kept(
       await memories.save("I like ferns", { origin: "chat", turn: "t1" })
@@ -473,14 +511,14 @@ describe("what was under way when a memory went", () => {
     )
     await memories.remove(ferns.id)
     const { turns } = await asking
-    expect(turns.map(({ id }) => id)).toEqual(["t2", "t3"])
+    expect(turns.map(({ id }) => id)).toEqual(["t5", "t3"])
     expect(conversations.getConversationDigest("c1")).toBeUndefined()
-    expect(indexed()).toEqual(["t2", "t3"])
+    expect(indexed()).toEqual(["t3", "t5"])
   })
 
   test("nor is a digest the idle job was building, and its next run makes a clean one", async () => {
     await say(1, "I like ferns")
-    await say(2, "Plan the garden")
+    await say(3, "Plan the garden")
     const ferns = kept(
       await memories.save("I like ferns", { origin: "chat", turn: "t1" })
     )
@@ -501,22 +539,22 @@ describe("what was under way when a memory went", () => {
 
     test("is made good by the next start, and the search gives nothing away until then", async () => {
       await say(1, "I like ferns")
-      await say(2, "Plan the garden")
+      await say(3, "Plan the garden")
       const ferns = kept(
         await memories.save("I like ferns", { origin: "chat", turn: "t1" })
       )
       await sweep()
       await removeAndStop(ferns.id)
-      expect(indexed()).toEqual(["digest c1", "t1", "t2"])
+      expect(indexed()).toEqual(["digest c1", "t1", "t3"])
       expect(found("ferns")).toEqual([])
       expect(found("planned")).toEqual([])
       restart()
-      expect(indexed()).toEqual(["t2"])
+      expect(indexed()).toEqual(["t3"])
     })
 
     test("is seen also when the index holds the right number of turns", async () => {
       await say(1, "I like ferns")
-      await say(2, "Plan the garden")
+      await say(5, "Plan the garden")
       const ferns = kept(
         await memories.save("I like ferns", { origin: "chat", turn: "t1" })
       )
@@ -526,7 +564,7 @@ describe("what was under way when a memory went", () => {
         "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json) VALUES ('t3', 'c1', 2, 'user', 'And beans?', '2030-01-01T00:00:00Z', '[]')"
       ).run()
       restart()
-      expect(indexed()).toEqual(["t2", "t3"])
+      expect(indexed()).toEqual(["t3", "t5"])
     })
   })
 })

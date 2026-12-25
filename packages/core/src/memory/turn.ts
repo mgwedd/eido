@@ -1,16 +1,38 @@
 import { queueWith } from "../ask/queue"
 import type { AskMemory, AskResult } from "../ask/types"
+import type { Turn } from "../conversation/types"
 import type { InferenceQueue } from "../inference/queue"
 import { createRemember } from "./capture"
+import { repeatedIn } from "./repeats"
 import { memoryText } from "./text"
-import type { KnownMemories, MemoryStore, Remember } from "./types"
+import type { KnownMemories, Memory, MemoryStore, Remember } from "./types"
+
+type SaidTurn = Pick<Turn, "id" | "text">
+
+/** The memories these turns said, were written with, or hold the words of. */
+function memoriesOf(
+  store: Pick<MemoryStore, "list" | "usedBy">,
+  turns: readonly SaidTurn[]
+): Memory[] {
+  const memories = store.list()
+  const found = new Set(store.usedBy(turns.map(({ id }) => id)))
+  const repeated = repeatedIn(memories)
+  for (const { text } of turns)
+    for (const { id } of repeated(text)) found.add(id)
+  return memories.filter(({ id }) => found.has(id))
+}
+
+const onMac = (queue: InferenceQueue): InferenceQueue =>
+  queueWith(queue, { onMac: true })
 
 export interface TurnMemoriesDeps {
   store: MemoryStore
-  /** The id of the owner's stored question. */
-  question: string
-  /** The ids of the earlier turns the answer is written with. */
-  earlier: readonly string[]
+  /** The model queue of the turn. */
+  queue: InferenceQueue
+  /** The owner's question, with the id it is stored under. */
+  question: SaidTurn
+  /** The earlier turns the answer is written with. */
+  earlier: readonly SaidTurn[]
   /** Whether the question was typed. Nothing is saved from any other. */
   typed: boolean
   signal?: AbortSignal
@@ -19,33 +41,41 @@ export interface TurnMemoriesDeps {
 export interface TurnMemories {
   memory: AskMemory
   /**
-   * Links the answer to every memory it may hold words of, just before it is stored under this id:
-   * those in its prompts, those the earlier turns were written with, and those it says it kept.
+   * `queue` for every request of the turn: only on this Mac when the question or an earlier turn
+   * says a memory. What the question itself saves is `ask`'s to mark.
+   */
+  queue: InferenceQueue
+  /**
+   * Links the question to the memories it says, and the answer to every memory it may hold words
+   * of, just before it is stored under this id: those in its prompts, those the question or an
+   * earlier turn says, and those it says it kept.
    */
   link: (answer: string, result: Pick<AskResult, "remembered">) => Promise<void>
 }
 
 /** The memories of one owner's chat turn (ADR 0026). */
 export function turnMemories(deps: TurnMemoriesDeps): TurnMemories {
-  const { store, question, earlier, typed, signal } = deps
-  const used: KnownMemories["memories"][number][] = []
+  const { store, queue, question, earlier, typed, signal } = deps
   // With their words as they are now: one that changes while the answer is written must not leave
   // an answer that rests on the old ones.
-  const saidIn = (turns: readonly string[]): void => {
-    const ids = new Set(store.usedBy(turns))
-    used.push(...store.list().filter(({ id }) => ids.has(id)))
-  }
-  saidIn(earlier)
+  const used: KnownMemories["memories"][number][] = memoriesOf(store, earlier)
+  let asked = memoriesOf(store, [question])
+  const saysOne = used.length > 0 || asked.length > 0
   const save = createRemember({
     store,
-    turn: question,
+    turn: question.id,
     memoryText,
     ...(signal === undefined ? {} : { signal }),
   })
-  const remember: Remember = async (message, queue) => {
-    const captured = await save(message, queue)
-    // Those that were there already too: the answer is to a question that says them.
-    saidIn([question])
+  const remember: Remember = async (message, given) => {
+    const captured = await save(message, given)
+    // Those that were there already too: the answer is to a question that says them. One that the
+    // question itself changed counts as it is now.
+    const changed = new Set(captured?.remembered.map(({ id }) => id))
+    asked = [
+      ...asked.filter(({ id }) => !changed.has(id)),
+      ...memoriesOf(store, [question]),
+    ]
     return captured
   }
   return {
@@ -54,21 +84,22 @@ export function turnMemories(deps: TurnMemoriesDeps): TurnMemories {
       onUsed: (memories) => used.push(...memories),
       ...(typed ? { remember } : {}),
     },
-    link: (answer, { remembered = [] }) =>
-      store.used(answer, [...used, ...remembered]),
+    queue: saysOne ? onMac(queue) : queue,
+    link: async (answer, { remembered = [] }) => {
+      // It can have been stored just after a memory it says was deleted.
+      await store.used(question.id, asked)
+      await store.used(answer, [...used, ...asked, ...remembered])
+    },
   }
 }
 
 /**
- * `queue` for prompts that hold these turns: only on this Mac when one of them said a memory or
- * was written with one. Decided once for a turn or a summary, so no step of it can miss it.
+ * `queue` for a summary of these turns: only on this Mac when one of them says a memory or was
+ * written with one.
  */
-export function queueForTurns(
+export const queueForTurns = (
   queue: InferenceQueue,
-  store: Pick<MemoryStore, "usedBy">,
-  turns: readonly { id: string }[]
-): InferenceQueue {
-  return store.usedBy(turns.map(({ id }) => id)).length === 0
-    ? queue
-    : queueWith(queue, { onMac: true })
-}
+  store: Pick<MemoryStore, "list" | "usedBy">,
+  turns: readonly SaidTurn[]
+): InferenceQueue =>
+  memoriesOf(store, turns).length === 0 ? queue : onMac(queue)
