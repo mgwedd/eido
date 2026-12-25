@@ -26,6 +26,7 @@ import {
 } from "../memory/prompt"
 import type { MemoryBlock, PromptMemories } from "../memory/prompt"
 import { askedUntyped, asksToRemember } from "../memory/capture"
+import { stillKnown } from "../memory/told"
 import type { Captured } from "../memory/types"
 import type { Turn } from "../conversation/types"
 import { indexedFollowUps } from "./follow-ups"
@@ -59,6 +60,7 @@ import type {
   AskProposer,
   AskResult,
   AskRoutingDeps,
+  ChatMemories,
   ChatTopic,
   SearchPlan,
   SourceView,
@@ -72,6 +74,7 @@ import {
   asksToForget,
   captureAnswer,
   codeAnswer,
+  remembersIt,
   withCapture,
 } from "./memories"
 import { smallTalkTopic } from "./small-talk"
@@ -405,11 +408,10 @@ async function run(
   await whenFresh(deps)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const cap = deps.budgetTokens
-  const block =
+  let block =
     deps.memory === undefined
       ? NO_MEMORIES
       : memoryBlock(deps.memory.known(), memoryBudget(cap), charsPerToken)
-  const remembers = block.used.length > 0
   // The messages and the question come first: with no room for both, the memories go.
   const again = (): Promise<AskResult> =>
     run(
@@ -463,7 +465,7 @@ async function run(
 
   const hits = opened?.hits ?? prepared.ranked(limit)
   if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, hits))
-  const historyParts = conversationParts(deps.conversation?.())
+  let historyParts = conversationParts(deps.conversation?.())
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
   const focused =
@@ -496,7 +498,7 @@ async function run(
     reserveTokens
   const packBudgetTokens = cap - fixedTokens
   if (packBudgetTokens <= 0) {
-    if (remembers) return again()
+    if (block.used.length > 0) return again()
     return refused(
       `the prompt, conversation, question and follow-up reserve need ${String(fixedTokens)} tokens, over the ${String(cap)} ask budget`,
       matchCount,
@@ -546,7 +548,7 @@ async function run(
   const summaryParts =
     zoomed === undefined || "refused" in zoomed ? [] : zoomed.summaryParts
   if ("refused" in pack) {
-    if (remembers) return again()
+    if (block.used.length > 0) return again()
     return refused(
       `the top matching message needs ${String(pack.seedTokens)} tokens; the prompt, conversation, question and follow-up reserve leave ${String(pack.budgetTokens)} of ${String(cap)} ask tokens for messages`,
       matchCount,
@@ -573,6 +575,19 @@ async function run(
     plainContent([...summaryParts, ...packParts(pack)], ESTIMATE_BOUNDARY),
     pack.members.map((member) => member.sha256)
   )
+
+  // Packing took time, and the owner may have deleted something meanwhile. Both are read again, and
+  // only ever get shorter, so the request still fits.
+  if (deps.memory !== undefined) {
+    const known = deps.memory.known()
+    block = memoryBlock(
+      { memories: block.used.filter((memory) => stillKnown([memory], known)) },
+      memoryBudget(cap),
+      charsPerToken
+    )
+  }
+  historyParts = conversationParts(deps.conversation?.())
+  const remembers = block.used.length > 0
 
   // Step 2: the model answers from the pack.
   let answered
@@ -739,9 +754,15 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   if (captured === undefined) return answerTurn(question, deps)
   if (captured.only) return captureAnswer(captured)
   try {
-    // The question says a memory, new or known, or what is not kept: no step goes to a vendor.
-    const queue = queueWith(deps.queue, { onMac: true })
-    return withCapture(await answerTurn(question, { ...deps, queue }), captured)
+    const answered = await answerTurn(question, {
+      ...deps,
+      // The question says a memory, new or known, or what is not kept: no step goes to a vendor.
+      queue: queueWith(deps.queue, { onMac: true }),
+      ...(memory === undefined || !remembersIt(captured)
+        ? {}
+        : { memory: { ...memory, kept: true } }),
+    })
+    return withCapture(answered, captured)
   } catch (error) {
     // Failing the whole turn would leave a saved memory unsaid.
     if (captured.remembered.length === 0) throw error
@@ -811,9 +832,9 @@ function answerTurn(question: string, deps: AskDeps): Promise<AskResult> {
 function memoryTurn(
   question: string,
   deps: AskDeps,
-  memory: PromptMemories
+  memory: AskMemory
 ): Promise<AskResult> {
-  const asked: PromptMemories = { ...promptMemory(memory), asked: true }
+  const asked: ChatMemories = { ...chatMemory(memory), asked: true }
   const chat: AskChatHandler =
     deps.routing?.chat ??
     ((text, _topic, client, held) =>
@@ -841,6 +862,12 @@ const promptMemory = ({ known, onUsed }: PromptMemories): PromptMemories => ({
   onUsed,
 })
 
+/** The same for a chat reply, which has to know whether it may say that something was kept. */
+const chatMemory = ({ kept, ...memory }: AskMemory): ChatMemories => ({
+  ...promptMemory(memory),
+  ...(kept === undefined ? {} : { kept }),
+})
+
 /** Calls the chat handler, with the memories only when the turn has some. */
 const chatWith = (
   chat: AskChatHandler,
@@ -851,7 +878,7 @@ const chatWith = (
 ): Promise<AskResult> =>
   memory === undefined
     ? chat(question, topic, client)
-    : chat(question, topic, client, promptMemory(memory))
+    : chat(question, topic, client, chatMemory(memory))
 
 /**
  * A routed turn. Small talk (`smallTalkTopic`) needs no routing call: its one model call is the

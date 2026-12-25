@@ -395,6 +395,7 @@ test.each([
   "please stop remembering my coffee",
   "Forget everything",
   "Delete all my memories",
+  "Forget everything about me",
 ])("%j deletes nothing and says where to", async (question) => {
   const model = fakeModel({})
   const { result, store } = await turn(question, {
@@ -406,6 +407,75 @@ test.each([
   expect(result.answer).toBe(
     "You can delete it in Memories (/?open=memories). I never delete one from a message."
   )
+})
+
+test("a wish to forget beside a question leaves the question to the model", async () => {
+  const model = fakeModel({
+    "ask.route": SEARCH,
+    "ask.answer": "It ends in May [M1].",
+  })
+  const { result } = await turn("Forget I asked. When does the lease end?", {
+    model,
+    store: fakeStore(["I like tea"]),
+  })
+  expect(result.answer).toBe("It ends in May [M1].")
+})
+
+describe("what a chat reply says it kept", () => {
+  const chatting = (reply: string, remember?: object): FakeModel =>
+    fakeModel({
+      ...(remember === undefined ? {} : { "ask.remember": remember }),
+      "ask.route": { route: "chat", topic: "general" },
+      "ask.chat": reply,
+    })
+  const UNCHANGED =
+    "I haven’t changed what I remember. You can do that in Memories (/?open=memories)."
+
+  test("is replaced when nothing was", async () => {
+    const model = chatting("Got it, I'll remember that.", picked([], true))
+    const { result } = await turn("I like tea", { model })
+    expect(result.answer).toBe(UNCHANGED)
+  })
+
+  test("is replaced beside the reason when it was refused", async () => {
+    const model = chatting("Noted.")
+    const { result } = await turn(
+      "Remember that my PIN is 48213. Why is the sky blue?",
+      { model }
+    )
+    expect(result.answer).toBe(
+      `${UNCHANGED}\n\nI don’t keep passwords, codes or account numbers.`
+    )
+  })
+
+  test.each([[[]], [["I like tea"]]])(
+    "stands when it is there (known before: %j)",
+    async (before) => {
+      const model = chatting("Noted.", picked(["I like tea"], true))
+      const { result } = await turn("I like tea. Why is the sky blue?", {
+        model,
+        store: fakeStore(before),
+      })
+      expect(result.answer).toMatch(
+        /^Noted\.\n\nI(?:’ll| already) remember that\.$/u
+      )
+    }
+  )
+})
+
+test("a wish beside a secret is kept, and the answer says both", async () => {
+  const model = fakeModel({ "ask.remember": picked(["I like tea"]) })
+  const { result } = await turn(
+    "I like tea. Remember my wifi password is Harbor2",
+    {
+      model,
+    }
+  )
+  expect(result).toMatchObject({
+    answer:
+      "I’ll remember that. I don’t keep passwords, codes or account numbers.",
+    remembered: [{ text: "I like tea" }],
+  })
 })
 
 describe("a question about the memories", () => {
@@ -560,6 +630,59 @@ describe("where memories go", () => {
     expect(store.writes).toEqual([])
     expect(used).toEqual([])
   })
+
+  test.each([
+    ["one of them", ["m-tea"], true],
+    ["all of them", ["m-tea", "m-jam"], undefined],
+  ])(
+    "%s, deleted while the messages were packed, is in no prompt, nor is a turn left out then",
+    async (_, gone, onMac) => {
+      const model = fakeModel({
+        "ask.route": SEARCH,
+        "ask.answer": "It ends in May [M1].",
+      })
+      let deleted = false
+      const all = [
+        { id: "m-tea", text: "I like tea" },
+        { id: "m-jam", text: "I like jam" },
+      ]
+      const used: string[] = []
+      const { result } = await turn("When does the lease end?", {
+        model,
+        extra: {
+          memory: {
+            known: () => {
+              const memories = all.filter(
+                ({ id }) => !deleted || !gone.includes(id)
+              )
+              // Read, and deleted as soon as the turn waits for anything.
+              queueMicrotask(() => (deleted = true))
+              return { memories }
+            },
+            onUsed: (memories) => used.push(...memories.map(({ id }) => id)),
+          },
+          conversation: () =>
+            (deleted ? ["Which boats?"] : ["Which boats?", "Forget tea"]).map(
+              (text) => ({
+                id: text,
+                role: "user" as const,
+                text,
+                at: "2030-05-01T08:00:00.000Z",
+                sources: [],
+              })
+            ),
+        },
+      })
+      expect(result.answer).toBe("It ends in May [M1].")
+      expect(model.kinds()).toEqual(["ask.route", "ask.answer"])
+      expect(model.prompt(1)).not.toContain("tea")
+      expect(model.prompt(1)).toContain("Which boats?")
+      const left = all.filter(({ id }) => !gone.includes(id))
+      expect(model.prompt(1).includes("I like jam")).toBe(left.length > 0)
+      expect(model.requests[1]?.onMac).toBe(onMac)
+      expect(used).toEqual(left.map(({ id }) => id))
+    }
+  )
 
   test("they give way when the messages need the room", async () => {
     const model = fakeModel({

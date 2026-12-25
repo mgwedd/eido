@@ -25,31 +25,101 @@ const REST_REFUSED =
 const RULE_HINT =
   "A memory can’t change who sees or does what, but a rule can: Who gets what (/?open=access)."
 
-const LEAD = "^(?:(?:please|eido|hey|ok|okay|can you|could you)[\\s,]+)*"
-const FORGETS = new RegExp(
-  `${LEAD}(?:forget (?:that |what |about how )?(?:i|i['’]m|my|we|everything|all)\\b|forget that[.!]?$|stop remembering\\b|(?:forget|delete|remove|erase|clear) (?:that |this |my |the |all |your |all my |all the |all your )?memor(?:y|ies)\\b)`,
-  "iu"
-)
+// Code answers these alone only when the message holds nothing else: whatever is left over would be
+// lost. When in doubt the turn goes on, and `claimsForgotten` keeps its reply honest.
 
-/** The owner wants a memory gone. Code answers where to do that. */
-export const asksToForget = (question: string): boolean =>
-  FORGETS.test(question.trim())
+const LEAD =
+  /^(?:(?:please|eido|hey|ok|okay|so|and|can you|could you|will you|would you|tell me|remind me)[\s,]+)*/iu
 
+/** A longer message holds something else. */
+const MOST_CHARS = 300
+
+/** The sentences of a short message, without what ends them: a stop, "please", thanks. */
+const sentencesIn = (message: string): string[] =>
+  (message.length > MOST_CHARS ? "" : message)
+    .split(/(?<=[.!?…])\s+|\n+/u)
+    .map((sentence) =>
+      sentence
+        .replace(/[\s.!…]+$/u, "")
+        .replace(/[\s,]+(?:please|thanks|thank you|eido)(?=\??$)/iu, "")
+    )
+    .filter(
+      (sentence) =>
+        sentence !== "" && !/^(?:please|thanks|thank you)$/iu.test(sentence)
+    )
+
+/**
+ * Whether what follows a comma or an "and" goes on with the same thing: a single word ("tea and
+ * coffee"), or another clause of the same kind ("and that I hate jam").
+ */
+const goesOn = (parts: readonly string[]): boolean =>
+  parts.every((part) =>
+    /^(?:\S+|(?:that|what|how) (?:i|i['’]m|my|we)\b.*)$/iu.test(part)
+  )
+
+const PART =
+  /\s*(?:[,;:–—]|\s-\s)\s*(?:(?:and|or) )?|\s+(?:and|or|but|then)\s+/iu
+
+const FORGETS =
+  /^(?:forget (?:(?:that |what |about how |how )?(?:i|i['’]m|my|we|everything|all)\b|that$)|stop remembering\b|(?:forget|delete|remove|erase|clear) (?:(?:that|this|my|the|all|your) ){0,3}memor(?:y|ies)(?:$| (?:about|that|of|saying|where)\b))/iu
+const POLITE = /\b(?:can|could|will|would) you\b/iu
+/** "Forget I asked" takes back a question, and what follows it may be the new one. */
+const TAKES_BACK = /\b(?:asked|question|request|message)\b/iu
+
+/** The owner wants a memory gone, and nothing else. Code answers where to do that. */
+export function asksToForget(question: string): boolean {
+  const sentences = sentencesIn(question)
+  return (
+    sentences.length > 0 &&
+    sentences.every((sentence) => {
+      const [first = "", ...more] = sentence
+        .replace(LEAD, "")
+        .replace(/\?$/u, "")
+        .split(PART)
+      return (
+        (!sentence.endsWith("?") || POLITE.test(sentence)) &&
+        FORGETS.test(first) &&
+        !TAKES_BACK.test(first) &&
+        goesOn(more)
+      )
+    })
+  )
+}
+
+const USUALLY = "(?:usually |normally |generally |really )?"
 const LIKING = "(?:like|prefer|love|hate|dislike|avoid|enjoy)"
+const TASTES = "my (?:likes|dislikes|preferences|habits|tastes?)"
+const ABOUT_ME = `(?:about|on) (?:me|myself|how i\\b.*|what i\\b.*|${TASTES})`
 const ABOUT_MEMORIES = [
-  `\\bwhat (?:do|don['’]t) i (?:usually |normally |generally |really )?${LIKING}\\b`,
-  `\\b(?:which|what) \\w+ do i (?:usually |normally )?${LIKING}\\b`,
-  `\\bhow do i (?:usually |normally )?(?:like|prefer|take my)\\b`,
-  `^(?:and |so |eido,? )?do i (?:usually |normally )?${LIKING}\\b`,
-  `\\b(?:what|anything) (?:else )?(?:do|did) (?:you|i) (?:know|remember|tell you|have) (?:about|on) (?:me\\b|how i\\b|what i\\b|my (?:likes|preferences|habits|tastes?))`,
-  `\\bwhat (?:have i told|did i tell) you (?:about (?:me|myself|how i|what i|my (?:likes|preferences|habits|tastes?))|to remember)\\b`,
-  `\\bwhat do you remember(?: about me)?\\s*\\??$`,
-  `\\bwhat are my (?:memories|preferences|likes|dislikes)\\b`,
-].map((pattern) => new RegExp(pattern, "iu"))
+  `what (?:do|don['’]t) i ${USUALLY}${LIKING}\\b.*`,
+  `(?:which|what) \\w+ do i ${USUALLY}${LIKING}\\b.*`,
+  `how do i ${USUALLY}(?:(?:like|prefer)\\b.*|take my \\w+)`,
+  `do i ${USUALLY}${LIKING}\\b.*`,
+  `(?:what|anything) (?:else )?(?:do|did) (?:you|i) (?:know|remember|tell you|have) ${ABOUT_ME}`,
+  `what (?:have i told|did i tell) you (?:${ABOUT_ME}|to remember)`,
+  "what do you remember",
+  `what are (?:my memories|${TASTES})`,
+].map((pattern) => new RegExp(`^${pattern}\\?*$`, "iu"))
 
-/** Whether the owner asks about what they told eido, which no search of their mail can answer. */
-export const asksAboutMemories = (question: string): boolean =>
-  ABOUT_MEMORIES.some((pattern) => pattern.test(question.trim()))
+/** What asks about one thing at hand, which no memory knows: "about the lease Cleo sent". */
+const AT_HAND =
+  /\b(?:do i .*\b(?:like|prefer|love|hate|dislike|avoid|enjoy)\b.* (?:about|if|unless|because|this|that|these|those)|(?:avoid|enjoy) the|sent|said|wrote|asked|gave)\b/iu
+
+/** Whether the owner asks only about what they told eido, which no search of their mail can answer. */
+export function asksAboutMemories(question: string): boolean {
+  const [first = "", ...others] = sentencesIn(question)
+  const asked = first.replace(LEAD, "")
+  return (
+    others.length === 0 &&
+    ABOUT_MEMORIES.some((pattern) => pattern.test(asked)) &&
+    !AT_HAND.test(asked) &&
+    goesOn(asked.split(PART).slice(1))
+  )
+}
+
+/** Whether what the message says is remembered now, by this turn or an earlier one. */
+export const remembersIt = ({ remembered, refused }: Captured): boolean =>
+  remembered.length > 0 || refused === undefined
 
 /** What the owner hears of what was kept from their message, and of what was not. */
 function captureNote({ remembered, refused }: Captured): string {

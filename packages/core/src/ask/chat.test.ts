@@ -10,6 +10,7 @@ import type {
 } from "../inference/types"
 import type { Leanings } from "./capabilities"
 import { CHAT_SYSTEM, runChat } from "./chat"
+import type { ChatMemories } from "./types"
 
 const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
 
@@ -85,6 +86,47 @@ describe("runChat", () => {
       droppedTags: [],
       possiblyTruncated: false,
       route: "chat",
+    })
+  })
+
+  describe("a reply that claims to have kept or deleted a memory", () => {
+    const said = async (reply: string, memory?: ChatMemories) => {
+      const { client, requests } = model([reply])
+      const { answer } = await runChat(
+        "I like tea",
+        { leanings: NO_LEANINGS, budgetTokens: 4000, memory },
+        client
+      )
+      expect(requests[0]?.system).toContain("Never say that you will remember")
+      return answer
+    }
+    const known = () => ({ memories: [] })
+    const UNCHANGED =
+      "I haven’t changed what I remember. You can do that in Memories (/?open=memories)."
+
+    test.each([undefined, { known }])(
+      "is replaced when the turn kept none (%j)",
+      async (memory) => {
+        expect(await said("Got it, I'll remember that.", memory)).toBe(
+          UNCHANGED
+        )
+        expect(await said("I've deleted that memory.", memory)).toBe(UNCHANGED)
+      }
+    )
+
+    test("may say what the turn kept, and never that something was deleted", async () => {
+      const kept = { known, kept: true as const }
+      expect(await said("Nice, noted.", kept)).toBe("Nice, noted.")
+      expect(await said("I have forgotten that.", kept)).toBe(UNCHANGED)
+    })
+
+    test("may say what it was told before when the owner asks for it", async () => {
+      const told = {
+        known: () => ({ memories: [{ id: "m1", text: "I like tea" }] }),
+      }
+      const reply = "I've noted that you like tea."
+      expect(await said(reply, { ...told, asked: true })).toBe(reply)
+      expect(await said(reply, told)).toBe(UNCHANGED)
     })
   })
 

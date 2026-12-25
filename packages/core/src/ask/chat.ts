@@ -11,15 +11,21 @@ import {
   memoryBudget,
   noteUsed,
 } from "../memory/prompt"
-import type { MemoryBlock, PromptMemories } from "../memory/prompt"
+import type { MemoryBlock } from "../memory/prompt"
 import { meaningfulWords, numbersIn } from "../memory/told"
 import type { KnownMemories } from "../memory/types"
-import { checkTags, claimsAbsence, claimsOwnerData } from "./answer"
+import {
+  checkTags,
+  claimsAbsence,
+  claimsForgotten,
+  claimsKept,
+  claimsOwnerData,
+} from "./answer"
 import { orderedCapabilities } from "./capabilities"
 import type { Leanings } from "./capabilities"
 import { windowParts } from "./history"
 import { createProvisionalStream } from "./stream"
-import type { AskResult } from "./types"
+import type { AskResult, ChatMemories } from "./types"
 
 // The chat path of Ask (#1292): a plain conversational reply for a turn the router sends to
 // `chat` (a greeting, thanks, what Eido can do, a general question). Its prompt holds only what
@@ -37,6 +43,7 @@ export const CHAT_SYSTEM = [
   "You are Eido, the owner's assistant, in a plain conversation: greetings, thanks, what you can do, and general questions.",
   "In this conversation you have not searched or read the owner's mail, calendar, files or to-dos. Never state or guess anything about them: no counts, names, dates, senders or contents. When the owner asks about their own data, offer to search for it.",
   "When the owner asks what you can do, answer only from the capability list in the request.",
+  "You cannot save, change or delete anything you remember about the owner in a reply. Never say that you will remember, have noted or saved, or have forgotten or deleted something. The owner adds and deletes memories in Memories (/?open=memories).",
   "Never cite sources and never write tags such as [M1].",
   "Keep replies short.",
   MATERIAL_RULES,
@@ -45,6 +52,10 @@ export const CHAT_SYSTEM = [
 /** What replaces a chat reply that claimed the owner's data, or claimed something never happened. */
 export const CHAT_SEARCH_OFFER =
   "I haven't searched your data for that. Ask me to look it up and I'll search."
+
+/** What replaces a chat reply that claimed to have kept or deleted a memory. */
+export const CHAT_MEMORY_UNCHANGED =
+  "I haven’t changed what I remember. You can do that in Memories (/?open=memories)."
 
 /** The coverage label of a chat reply: nothing was searched or read. */
 export const CHAT_COVERAGE_LABEL = "nothing searched"
@@ -67,7 +78,7 @@ export interface ChatDeps {
    */
   onText?: (delta: string) => void
   /** What the owner told eido about how they like things. */
-  memory?: PromptMemories
+  memory?: ChatMemories
 }
 
 function chatMemories(
@@ -159,7 +170,8 @@ const refused = (reason: string, possiblyTruncated = false): AskResult =>
  * inference queue and pass that job's client; a voice turn passes its relabelled client, so its
  * call carries `voice.turn` and stays local too. The result carries `route: "chat"`, no
  * citations, no figures and an empty coverage. A reply that states anything about the owner's
- * data or claims something never happened is replaced by `CHAT_SEARCH_OFFER`.
+ * data or claims something never happened is replaced by `CHAT_SEARCH_OFFER`, and one that claims to
+ * have kept or deleted a memory, when the turn did not, by `CHAT_MEMORY_UNCHANGED`.
  */
 export async function runChat(
   question: string,
@@ -219,10 +231,18 @@ export async function runChat(
     deps.memory?.asked === true
       ? withoutMemories(checked.text, block.used)
       : checked.text
-  const claims = claimsAbsence(stated) || claimsOwnerData(stated)
+  // No turn deletes a memory. What it kept is said by code as well, so the reply may say it too.
+  const claimsMemory =
+    claimsForgotten(stated) ||
+    (deps.memory?.kept !== true && claimsKept(stated))
+  const claimsData = claimsAbsence(stated) || claimsOwnerData(stated)
   return chatResult({
     status: "answered",
-    answer: claims ? CHAT_SEARCH_OFFER : checked.text,
+    answer: claimsMemory
+      ? CHAT_MEMORY_UNCHANGED
+      : claimsData
+        ? CHAT_SEARCH_OFFER
+        : checked.text,
     droppedTags: checked.dropped,
     possiblyTruncated: replied.truncationSuspected,
   })

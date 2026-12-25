@@ -3,6 +3,8 @@ import {
   absenceReplacement,
   checkTags,
   claimsAbsence,
+  claimsForgotten,
+  claimsKept,
   claimsOwnerData,
   coverageLabel,
   formatCount,
@@ -154,5 +156,74 @@ describe("claimsOwnerData", () => {
     "I can check your calendar for Friday if you ask me to search.",
   ])("not: %s", (text) => {
     expect(claimsOwnerData(text)).toBe(false)
+  })
+})
+
+const KEPT = [
+  "Got it, I'll remember that.",
+  "I’ll remember you like tea.",
+  "Noted for next time.",
+  "Noted!",
+  "Okay, noted.",
+  "Tea it is, noted.",
+  "I've got that noted.",
+  "Sure, I've saved that preference.",
+  "I have noted that you prefer trains.",
+  "I just made a note of it.",
+  "I'll make sure to keep that in mind.",
+  "Will remember!",
+  "I won't forget it.",
+  "Let me save that for you.",
+  "Saving that now.",
+  "I've added tea to your memories.",
+  "Your preference has been saved.",
+  "Memory saved. That is now stored in my memory.",
+  "From now on I'll keep my answers short.",
+  "I'll answer briefly going forward.",
+  "Tea is lovely.\nI'll remember it.",
+]
+const FORGOTTEN = [
+  "I've deleted that memory.",
+  "I have forgotten that.",
+  "Done, it's deleted.",
+  "Consider it forgotten.",
+  "Okay, I'll forget that.",
+  "I'll forget about the tea.",
+  "I removed it from my memory.",
+  "That memory has been deleted.",
+  "I've cleared all my memories.",
+  "Forgotten.",
+  "I no longer remember that.",
+  "Deleting it now.",
+]
+
+describe("claimsKept and claimsForgotten", () => {
+  test.each(KEPT)("kept: %s", (text) => {
+    expect([claimsKept(text), claimsForgotten(text)]).toEqual([true, false])
+  })
+
+  test.each(FORGOTTEN)("forgotten: %s", (text) => {
+    expect([claimsKept(text), claimsForgotten(text)]).toEqual([false, true])
+  })
+
+  test.each([
+    "I remember you asked about the lease.",
+    "You like tea.",
+    "Tell me what you like and I'll remember it.",
+    "If you type it yourself, I'll remember it.",
+    "I can't delete a memory. You can do that in Memories.",
+    "I haven't saved that.",
+    "I have not deleted anything.",
+    "I'll note that Oslo is the capital of Norway.",
+    "Note that you can peel the peanuts first.",
+    "Let me save you some time: it is 42.",
+    "Let me clear that up.",
+    "Make a note of the deadline and keep it in mind.",
+    "The grain was harvested, saved for winter and sold.",
+    "It is stored in the liver.",
+    "Did you forget your keys?",
+    "Would you like me to look it up?",
+  ])("neither: %s", (text) => {
+    expect([claimsKept(text), claimsForgotten(text)]).toEqual([false, false])
   })
 })
