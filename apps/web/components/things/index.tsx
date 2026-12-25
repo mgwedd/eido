@@ -20,6 +20,7 @@ export const THING_COMPONENTS: Readonly<
   done: React.lazy(() => import("@/components/things/done")),
   chats: React.lazy(() => import("@/components/things/chats")),
   access: React.lazy(() => import("@/components/things/access")),
+  routines: React.lazy(() => import("@/components/things/routines")),
   connections: React.lazy(() => import("@/components/things/connections")),
   folders: React.lazy(() => import("@/components/things/folders")),
   "folders-review": React.lazy(

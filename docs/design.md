@@ -22,6 +22,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `done`          | What eido did, with undo and what did not run                         |
 | `chats`         | Past chats: conversations, search in them, and Leanings               |
 | `access`        | Who gets what                                                         |
+| `routines`      | Routines: what eido does by itself, when, and what became of it       |
 | `connections`   | Connections; opens the cards of the folders, messages, pass and drive |
 | `folders`       | The folders eido reads; `folders-review` signs a change to them       |
 | `messages`      | The Messages chats eido reads; `messages-review` signs a change       |

@@ -3,15 +3,17 @@ import { ChevronRight } from "lucide-react"
 
 import { Exact } from "@/components/exact"
 
-// The one visual rule: solid is so, dashed waits for the owner, a gap or red is stopped.
+// The one visual rule: solid is so, dashed waits for the owner, a gap or red is stopped. Dashed in
+// grey is still to come.
 
-export type Mark = "so" | "waits" | "stopped" | "past"
+export type Mark = "so" | "waits" | "stopped" | "past" | "next"
 
 const DOT: Readonly<Record<Mark, string>> = {
   so: "size-3 bg-flow",
   waits: "size-3.5 border-2 border-dashed border-wait bg-card",
   stopped: "size-3 border-2 border-destructive bg-card",
   past: "size-3 border-2 border-muted-foreground bg-card",
+  next: "size-3.5 border-2 border-dashed border-muted-foreground bg-card",
 }
 
 /** Decoration only: the row beside it says the same in words. */
