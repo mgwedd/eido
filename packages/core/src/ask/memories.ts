@@ -31,7 +31,7 @@ const RULE_HINT =
 // lost. When in doubt the turn goes on, and `claimsForgotten` keeps its reply honest.
 
 const LEAD =
-  /^(?:(?:please|eido|hey|ok|okay|so|and|can you|could you|will you|would you|tell me|remind me)[\s,]+)*/iu
+  /^(?:(?:please|eido|hey|ok|okay|so|and|can you|could you|you can|will you|would you|tell me|remind me)[\s,]+)*/iu
 
 /** A longer message holds something else. */
 const MOST_CHARS = 300
@@ -43,7 +43,7 @@ const sentencesIn = (message: string): string[] =>
     .map((sentence) =>
       sentence
         .replace(/[\s.!…]+$/u, "")
-        .replace(/[\s,]+(?:please|thanks|thank you|eido)(?=\??$)/iu, "")
+        .replace(/[\s,]+(?:please|thanks|thank you|eido|now)(?=\??$)/iu, "")
     )
     .filter(
       (sentence) =>
@@ -64,6 +64,8 @@ const PART =
 
 const FORGETS =
   /^(?:forget (?:(?:that |what |about how |how )?(?:i|i['’]m|my|we|everything|all)\b|that$)|stop remembering\b|(?:forget|delete|remove|erase|clear) (?:(?:that|this|my|the|all|your) ){0,3}memor(?:y|ies)(?:$| (?:about|that|of|saying|where)\b))/iu
+/** "Forget tea" and "forget about my allergy" count when a memory says each of these words. */
+const FORGETS_THING = /^forget (?:about )?(?!what|that|about)\S.{0,60}$/iu
 const POLITE = /\b(?:can|could|will|would) you\b/iu
 /** "Forget I asked" takes back a question, and what follows it may be the new one. */
 const TAKES_BACK = /\b(?:asked|question|request|message)\b/iu
@@ -76,21 +78,35 @@ const ABOUT_ANY = stemsIn(
   "memory forget delete remove erase clear stop remembering tell told like dislike preference habit taste"
 )
 
+const aboutIn = (text: string): string[] =>
+  [...stemsIn(text)].filter((word) => !ABOUT_ANY.has(word))
+
 /** Whether a message is about memories in general, or about something one of them says. */
-function meansMemory(message: string, { memories }: KnownMemories): boolean {
-  const about = [...stemsIn(message)].filter((word) => !ABOUT_ANY.has(word))
-  if (
+function meansMemory(message: string, known: ReadonlySet<string>): boolean {
+  const about = aboutIn(message)
+  return (
     about.length === 0 ||
-    /\b(?:memor(?:y|ies)|remembering)\b/iu.test(message)
+    /\b(?:memor(?:y|ies)|remembering)\b/iu.test(message) ||
+    about.some((word) => known.has(word))
   )
-    return true
-  const known = stemsIn(memories.map(({ text }) => text).join("\n"))
-  return about.some((word) => known.has(word))
+}
+
+const forgetsKnown = (text: string, known: ReadonlySet<string>): boolean => {
+  const about = aboutIn(text)
+  return (
+    FORGETS_THING.test(text) &&
+    about.length > 0 &&
+    about.every((word) => known.has(word))
+  )
 }
 
 /** The owner wants a memory gone, and nothing else. Code answers where to do that. */
-export function asksToForget(question: string, known: KnownMemories): boolean {
+export function asksToForget(
+  question: string,
+  { memories }: KnownMemories
+): boolean {
   const sentences = sentencesIn(question)
+  const known = stemsIn(memories.map(({ text }) => text).join("\n"))
   return (
     sentences.length > 0 &&
     meansMemory(question, known) &&
@@ -101,7 +117,7 @@ export function asksToForget(question: string, known: KnownMemories): boolean {
         .split(PART)
       return (
         (!sentence.endsWith("?") || POLITE.test(sentence)) &&
-        FORGETS.test(first) &&
+        (FORGETS.test(first) || forgetsKnown(first, known)) &&
         !TAKES_BACK.test(first) &&
         goesOn(more)
       )

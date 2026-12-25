@@ -424,9 +424,13 @@ export const isAboutKeeping = (message: string): boolean =>
     return isCue(sentence) || FORGET_LEAD.test(sentence)
   })
 
+/** The patterns above try every way to split a run of spaces. For a text whose places do not count. */
+const withoutRuns = (message: string): string =>
+  message.replace(/[^\S\n]{2,}/gu, " ")
+
 /** Whether the owner's own words ask outright for something to be kept ("remember that …"). */
 export const asksToRemember = (message: string): boolean => {
-  const own = ownWords(message)
+  const own = ownWords(withoutRuns(message))
   return sentencesOf(own).some(({ start, end }) =>
     isKeepRequest(own.slice(start, end))
   )
@@ -769,7 +773,7 @@ const TO_DO = /\b(?:have to|has to|need to|needs to|got to|must|should)\b/iu
  * and the owner hears why.
  */
 export function askedUntyped(message: string): Captured | undefined {
-  const { own, more } = typedPart(message)
+  const { own, more } = typedPart(withoutRuns(message))
   const asked = sentencesOf(own).filter(({ start, end }) =>
     isKeepRequest(own.slice(start, end))
   )

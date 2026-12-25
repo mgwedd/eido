@@ -23,6 +23,9 @@ test.each([
   "Stop remembering my coffee",
   "Delete all my memories, please",
   "Erase the memory about my allergy",
+  "forget about tea",
+  "You can forget tea now",
+  "Forget my peanut allergy",
 ])("%j only wants something forgotten", (message) => {
   expect(forgets(message)).toBe(true)
 })
@@ -43,6 +46,8 @@ test.each([
   "Clear the memory on my phone",
   "Did I forget my keys?",
   "Forget my dentist appointment",
+  "Forget the tea order",
+  "Forget about it",
   "Forget that I need to buy milk",
   "Forget all the meetings tomorrow",
   "Forget everything about the lease",

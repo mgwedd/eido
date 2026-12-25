@@ -182,6 +182,14 @@ const KEPT = [
   "From now on I'll keep my answers short.",
   "I'll answer briefly going forward.",
   "Tea is lovely.\nI'll remember it.",
+  "Memory updated!",
+  "Preference updated.",
+  "Your preference has been updated.",
+  "Okay, added to your preferences.",
+  "That's in my memory now.",
+  "I've committed that to memory.",
+  "I've logged that.",
+  "Got it, short answers from now on.",
 ]
 const FORGOTTEN = [
   "I've deleted that memory.",
@@ -198,6 +206,12 @@ const FORGOTTEN = [
   "Sure, that's gone now.",
   "I no longer remember that.",
   "Deleting it now.",
+  "Memory deleted.",
+  "Removed from memory.",
+  "Your memory about tea has been removed.",
+  "Okay, tea is no longer in my memory.",
+  "I've discarded that.",
+  "I no longer have that.",
 ]
 
 describe("claimsKept and claimsForgotten", () => {
@@ -246,6 +260,10 @@ describe("claimsKept and claimsForgotten", () => {
     "It means the show was not live, it was recorded.",
     "After 30 days, your account is deleted.",
     "The meeting notes are gone.",
+    "Human memories are changed a little each time they are recalled.",
+    "The laptop's memory was removed for repair.",
+    "Data is stored in memory while the program runs.",
+    "The lease is no longer in the shared folder.",
     "Your profile was deleted last week.",
   ])(
     "about something else when the owner asked for no such thing: %s",

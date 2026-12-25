@@ -9,8 +9,7 @@ import {
 
 // Whether a chat turn holds a memory's words (ADR 0026, rules 6 and 10). A turn can say one without
 // having been written with it: "Forget that I like tea", a pasted question, or words that were
-// added to the list later. `tellsMemory` answers another question, whether a text for somebody else
-// gives a memory away, and there one day or number is enough. Here that would take half the chat.
+// added to the list later.
 
 /** A memory's words in a row that count as repeating it, with two among them that carry meaning. */
 const RUN_WORDS = 4
