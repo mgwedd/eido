@@ -12,6 +12,8 @@ export function stackHere(
     env?: StackHere["env"]
     /** The exit codes of the stack commands, in order; 0 after them. */
     codes?: number[]
+    /** The disk is full: stack.env cannot be written. */
+    full?: boolean
   } = {}
 ) {
   const home = "/Users/o"
@@ -29,8 +31,9 @@ export function stackHere(
         file === path && text !== undefined
           ? { isFile: true, mode: 0o100600, size: text.length }
           : undefined,
-      write: (file, next) => {
+      replace: (file, next) => {
         if (file !== path) throw new Error(`wrote ${file}`)
+        if (options.full === true) throw new Error("no space left")
         text = next
       },
       ensurePrivateDir: () => undefined,
@@ -43,6 +46,7 @@ export function stackHere(
   return {
     deps,
     ran,
-    saved: (): StackSettings => parseStackSettings(text ?? ""),
+    saved: (): StackSettings =>
+      text === undefined ? {} : parseStackSettings(text),
   }
 }

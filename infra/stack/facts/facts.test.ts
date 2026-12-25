@@ -7,6 +7,7 @@ import {
   type StackUpdate,
 } from "@eido/schemas"
 
+import { SettingsError } from "../settings.ts"
 import {
   AGENTS,
   BRIDGE,
@@ -991,6 +992,28 @@ describe("how it looks", () => {
     })
     expect(mac.calls.join("\n")).not.toContain("lsof")
   })
+})
+
+it("names what is damaged in the settings, and looks for no update meanwhile", async () => {
+  const mac = installed()
+  crash(mac, "gate")
+  const names = ["EIDO_WEB_PORT", "line 2", "line 3", "line 4", "line 5"]
+  const { facts, codes } = await look(
+    mac,
+    {},
+    new SettingsError("damaged", "why", names)
+  )
+  // Nothing starts that part again until the settings are right.
+  expect(codes.slice(0, 2)).toEqual([
+    "mac.settings damaged",
+    "mac.processes crashed",
+  ])
+  expect(facts).toContainEqual({
+    check: "mac.settings",
+    code: "damaged",
+    detail: "EIDO_WEB_PORT, line 2, line 3 and 2 more",
+  })
+  expect(facts.filter(({ check }) => check.startsWith("updates."))).toEqual([])
 })
 
 it("says whether invitations have an address to go to, by either setting", async () => {

@@ -45,6 +45,8 @@ beforeAll(() => {
   digest = createHash("sha256").update(raw).digest("hex")
 }, 60_000)
 
+const CERT = "/stack/bridge-cert.pem"
+
 function setup(change: Partial<TrustDeps> = {}) {
   const out: string[] = []
   const err: string[] = []
@@ -62,7 +64,9 @@ function setup(change: Partial<TrustDeps> = {}) {
       })
     },
     certificate: () => Promise.resolve(raw),
+    read: () => undefined,
     write: (path, text) => did.push(["write", path, text]),
+    remove: (path) => did.push(["remove", path]),
     certificatePath: "/stack/bridge-cert.pem",
     saveSettings: (settings) => did.push(["save", settings]),
     reload: () => {
@@ -107,6 +111,21 @@ describe("trust", () => {
     expect(await trust(t.deps)).toBe(1)
     expect(t.out[0]).toBe("ok: eido trusts this Bridge already")
     expect(t.out.join("\n")).not.toContain("password")
+  })
+
+  it.each([
+    ["puts the old certificate back", "old", ["write", CERT, "old"]],
+    ["leaves none where there was none", undefined, ["remove", CERT]],
+  ])("%s when its pin cannot be saved", async (_name, old, last) => {
+    const t = setup({
+      read: () => old,
+      saveSettings: () => {
+        throw new Error("stack.env cannot be read")
+      },
+    })
+    await expect(trust(t.deps)).rejects.toThrow("stack.env cannot be read")
+    expect(t.did).toHaveLength(2)
+    expect(t.did.at(-1)).toEqual(last)
   })
 
   it("asks macOS for Proton's signature on that process, before the certificate and after", async () => {

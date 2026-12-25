@@ -492,7 +492,7 @@ describe("llama use", () => {
     expect(await main(["use", "qwen3.6-35b-a3b"], h.deps)).toBe(0)
     expect(h.written).toEqual({
       [SETTINGS]:
-        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_CORE_PORT=4000\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n",
+        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_CORE_PORT=4000\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n# END\n",
     })
     expect(h.privately).toEqual([SETTINGS])
     expect(h.out).toEqual([
@@ -507,7 +507,7 @@ describe("llama use", () => {
     expect(h.made).toEqual(["/stack"])
     expect(h.written).toEqual({
       "/stack/stack.env":
-        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n",
+        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n# END\n",
     })
   })
 
@@ -604,7 +604,7 @@ describe("llama use", () => {
     expect(await main(["use", "gemma-4-26b-a4b"], h.deps)).toBe(0)
     expect(h.written).toEqual({
       [`${root}\\stack.env`]:
-        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n",
+        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n# END\n",
     })
     expect(h.ran).toEqual([])
     expect(h.out.at(-1)).toBe(

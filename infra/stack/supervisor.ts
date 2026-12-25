@@ -45,6 +45,7 @@ import { agentBootoutArgs, agentLayout } from "./agent.ts"
 import {
   configFor,
   isRunning,
+  lookWithSettings,
   main as stackMain,
   readAgentState,
   repairsOf,
@@ -157,6 +158,8 @@ export function createSupervisor(deps: SupervisorDeps) {
       readStackSettings(deps.stack.files, settingsPath(), deps.stack.platform)
     ),
   })
+  /** The same for what only looks or stops, which it can with settings that cannot be read too. */
+  const lookStack = (): StackDeps => lookWithSettings(deps.stack).deps
   // Pid files live in the run directory, which neither the mode nor the host changes.
   const pidConfig = (s: StackDeps): StackConfig =>
     configFor(s, "dev", "localhost")
@@ -215,7 +218,7 @@ export function createSupervisor(deps: SupervisorDeps) {
   > = {
     core: {
       stop: async () => {
-        const s = stack()
+        const s = lookStack()
         await stopAll(s, pidConfig(s), ["core"])
       },
       start: async () => void (await startCore(stack())),
@@ -295,7 +298,7 @@ export function createSupervisor(deps: SupervisorDeps) {
   }
 
   async function processRows(): Promise<ProcessRow[]> {
-    const s = stack()
+    const s = lookStack()
     const config = pidConfig(s)
     const rows: ProcessRow[] = []
     for (const name of ["gate", "core", "web"] as const) {
@@ -346,7 +349,7 @@ export function createSupervisor(deps: SupervisorDeps) {
     const errors: string[] = []
     const code = await llamaMain(argv, {
       ...deps.llama,
-      settings: { ...deps.llama.settings, write: deps.writeSettings },
+      settings: { ...deps.llama.settings, replace: deps.writeSettings },
       out: (line) => deps.log(`llama | ${line}`),
       err: (line) => {
         errors.push(line)
@@ -383,7 +386,8 @@ export function createSupervisor(deps: SupervisorDeps) {
     if (deps.stack.updating())
       return refuse(409, "busy", "an update is running")
     const names = CONTROLLED.filter((name) => parsed.value.names.includes(name))
-    if (names.includes("core") && pidConfig(stack()).plane === "split")
+    const s = kind === "stop" ? lookStack() : stack()
+    if (names.includes("core") && pidConfig(s).plane === "split")
       return refuse(
         409,
         "unavailable",
@@ -548,7 +552,10 @@ export function createSupervisor(deps: SupervisorDeps) {
   }
 
   const byItself = repairsByItself(
-    () => repairsOf({ ...stack(), out: deps.log, err: deps.log }),
+    () => {
+      const { deps: now, unreadable } = lookWithSettings(deps.stack)
+      return repairsOf({ ...now, out: deps.log, err: deps.log }, unreadable)
+    },
     (line) => deps.log(`supervisor | ${line}`)
   )
 

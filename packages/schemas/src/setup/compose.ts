@@ -12,6 +12,7 @@ const REPAIRED: Record<Repair, string> = {
   "apply-routes": "Put back the address your phone uses.",
   "start-relay-agent": "Started Claude's connection again.",
   "clean-old-versions": "Removed old versions of eido.",
+  "mend-settings": "Put eido's settings right.",
 }
 
 function actionView(action: SetupAction): SetupActionView {

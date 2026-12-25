@@ -6,21 +6,15 @@
 // Re-run it after every upgrade: the gate refuses a helper that is not the pinned one.
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  statSync,
-} from "node:fs"
+import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import path from "node:path"
 import { pathsFor, stackDirOf } from "../infra/stack/config.ts"
 import { stackEffects } from "../infra/stack/effects.ts"
 import { recordHelperSource } from "../infra/stack/helper-source.ts"
 import {
   pinHelper,
+  pinnedSettings,
+  placeBinary,
   sourceRoot,
   stackCommand,
   type StackHere,
@@ -39,12 +33,14 @@ export function helperFileName(platform: NodeJS.Platform): string {
  * Copies `source` into `installDir` and returns its location and SHA-256. Refuses a relative
  * directory, and on POSIX a directory that group or others can write, since the pin only covers
  * the file at rest (ADR 0006). On Windows the directory must get a gate/admin-only ACL instead.
- * The location is the one without links: the gate does not start with a helper behind a link.
+ * The location is the one without links: the gate does not start with a helper behind a link. When
+ * `pin` throws, the helper from before is back.
  */
 export function installFileHelper(
   source: string,
   installDir: string,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  pin: (install: FileHelperInstall) => void = () => undefined
 ): FileHelperInstall {
   if (!path.isAbsolute(installDir))
     throw new Error("the install directory must be an absolute path")
@@ -57,13 +53,10 @@ export function installFileHelper(
     realpathSync.native(installDir),
     helperFileName(platform)
   )
-  // Copy beside the target and rename, so the gate never sees a half-written binary.
-  const staged = `${target}.new`
-  copyFileSync(source, staged)
-  if (platform !== "win32") chmodSync(staged, 0o700)
-  renameSync(staged, target)
-  const sha256 = createHash("sha256").update(readFileSync(target)).digest("hex")
-  return { path: target, sha256 }
+  const sha256 = createHash("sha256").update(readFileSync(source)).digest("hex")
+  const install = { path: target, sha256 }
+  placeBinary(source, target, 0o700, () => pin(install))
+  return install
 }
 
 export const pins = (install: FileHelperInstall): Record<string, string> => ({
@@ -77,13 +70,14 @@ export const pinLines = (install: FileHelperInstall): string =>
     .map(([key, value]) => `${key}=${value}`)
     .join("\n")
 
-/** Pins the installed helper and has the gate read it, or prints the lines. The exit code. */
+/** Has the gate read the pin, or prints the lines when no stack here took them. The exit code. */
 export function finish(
-  here: StackHere,
+  here: Pick<StackHere, "stack">,
   install: FileHelperInstall,
+  pinned: boolean,
   out: (line: string) => void
 ): number {
-  if (!pinHelper(here, pins(install))) {
+  if (!pinned) {
     out(pinLines(install))
     return 0
   }
@@ -106,34 +100,56 @@ export function installDirOf(
   )
 }
 
-function main(): number {
-  const checkout = path.resolve(import.meta.dirname, "..")
-  const stack = stackEffects()
-  const installDir = installDirOf(process.argv.slice(2), stack)
-  const root = sourceRoot(checkout, stack)
-  const crate = path.join(root, "packages/gate/native/file-helper")
-  const build = spawnSync(
-    "cargo",
-    [
+/** What cargo is asked, and where the binary is then, wherever this Mac's cargo usually builds. */
+export function cargoBuild(
+  crate: string,
+  platform: NodeJS.Platform
+): { args: string[]; built: string } {
+  const target = path.join(crate, "target")
+  return {
+    args: [
       "build",
       "--release",
       "--locked",
       "--manifest-path",
       path.join(crate, "Cargo.toml"),
+      "--target-dir",
+      target,
     ],
-    { stdio: "inherit" }
-  )
+    built: path.join(target, "release", helperFileName(platform)),
+  }
+}
+
+function main(): number {
+  const checkout = path.resolve(import.meta.dirname, "..")
+  const stack = stackEffects()
+  const installDir = installDirOf(process.argv.slice(2), stack)
+  pinnedSettings(stack)
+  const root = sourceRoot(checkout, stack)
+  const crate = path.join(root, "packages/gate/native/file-helper")
+  const { args, built } = cargoBuild(crate, process.platform)
+  const build = spawnSync("cargo", args, { stdio: "inherit" })
   if (build.status !== 0) throw new Error("cargo build failed")
-  const built = path.join(
-    crate,
-    "target/release",
-    helperFileName(process.platform)
+  let pinned = false
+  const install = installFileHelper(
+    built,
+    installDir,
+    process.platform,
+    (made) => {
+      pinned = pinHelper(stack, pins(made))
+    }
   )
-  const install = installFileHelper(built, installDir)
   recordHelperSource(install.path, root, "eido-file-helper")
-  return finish({ ...stack, stack: stackCommand(checkout) }, install, (line) =>
+  return finish({ stack: stackCommand(checkout) }, install, pinned, (line) =>
     console.log(line)
   )
 }
 
-if (import.meta.main) process.exitCode = main()
+if (import.meta.main) {
+  try {
+    process.exitCode = main()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
+}

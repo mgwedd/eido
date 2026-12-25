@@ -26,7 +26,7 @@ function install(): string {
   symlinkSync(`versions/${COMMIT}`, path.join(app, "current"))
   return version
 }
-const here = (settings = "") => ({
+const here = (settings = "# none\n") => ({
   ...stackHere({ settings, env: { EIDO_STACK_DIR: dir } }).deps,
   uid: process.getuid?.(),
 })

@@ -62,7 +62,7 @@ function fake(
     files: {
       read: (path) => texts.get(path),
       stat: (path) => stats.get(path),
-      write: (path, text) => {
+      replace: (path, text) => {
         texts.set(path, text)
         stats.set(path, { isFile: true, mode: 0o100600, size: text.length })
       },

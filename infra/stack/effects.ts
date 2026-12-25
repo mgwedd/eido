@@ -23,6 +23,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { readGreetingOverTcp } from "../bridge/health.ts"
 import { sha256File } from "../llama/verify.ts"
 
+import { writeWhole } from "../update/files.ts"
 import { appLayout, versionOf } from "../update/layout.ts"
 import { isReplacing, readUpdateState } from "../update/state.ts"
 import {
@@ -42,7 +43,6 @@ import { processControl } from "./process-control.ts"
 import { diskLogFile } from "./log-file.ts"
 import { stackLog } from "./log-lines.ts"
 import { webBuild } from "./web-build.ts"
-import { writeAtomic } from "./supervisor-server.ts"
 import { stableNodePath } from "../node-path.ts"
 
 const repoRoot = join(import.meta.dirname, "..", "..")
@@ -297,7 +297,7 @@ export function stackEffects(): Deps {
         }
       },
       rename: (from, to) => renameSync(from, to),
-      replace: writeAtomic,
+      replace: writeWhole,
     },
     nodeVersion: process.version,
     sha256: sha256File,

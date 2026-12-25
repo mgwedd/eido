@@ -1,9 +1,11 @@
-// What eido can put right by itself (ADR 0025): each repair is safe to run twice and opens nothing.
-// The app and `pnpm stack:doctor --fix` run one when asked. The supervisor's minute timer runs two
+// What eido can put right by itself (ADR 0025): each repair is safe to run twice, and brings back only
+// what the owner has set up. `apply-routes` opens eido's own address again, also after a start with
+// `--no-serve`. The app, behind a passkey, and `pnpm stack:doctor --fix` run one when asked. The supervisor's minute timer runs two
 // without asking: a crashed process (`heal`, cli.ts) and old versions. Serve routes that are gone wait
 // for the button, since nothing tells a route Tailscale lost from one the owner took away. None runs
-// while an update does. After `pnpm stack:stop` only the one that starts nothing does: the copies an
-// update left hold what the owner may have deleted since, and their week ends whether eido runs or not.
+// while an update does. After `pnpm stack:stop`, and while eido's settings cannot be read, only the two that start
+// nothing do: a part must not start without a limit the owner set, and the copies an update left hold
+// what the owner may have deleted since, so their week ends whether eido runs or not.
 import type { Repair } from "@eido/schemas"
 
 import {
@@ -33,23 +35,46 @@ export type Repairs = {
   updating: () => boolean
   /** The owner stopped eido, so nothing may start it. */
   stopped: () => boolean
+  /** Why eido's settings cannot be used, so nothing may start with what is left of them. */
+  unreadable: () => Error | undefined
   /** Each does its work and says whether there was any to do; it throws when it could not. */
   run: Readonly<Record<Repair, () => Promise<boolean>>>
   file: SetupFileDeps
 }
 
-/** What the timer repairs without asking. None starts anything, so a stopped eido gets them too. */
+/** What the timer repairs without asking. */
 const BY_ITSELF: readonly Repair[] = ["clean-old-versions"]
+const STARTS_NOTHING: ReadonlySet<Repair> = new Set([
+  "clean-old-versions",
+  "mend-settings",
+])
+
+/** Why `name` may not run now, whatever it would find to do. */
+export function repairRefusal(
+  deps: Pick<Repairs, "stopped" | "unreadable">,
+  name: Repair
+): RepairRefused | undefined {
+  if (STARTS_NOTHING.has(name)) return undefined
+  const unreadable = deps.unreadable()
+  if (unreadable !== undefined)
+    return new RepairRefused(
+      "unavailable",
+      `eido's settings have to be put right first: ${unreadable.message}`
+    )
+  return deps.stopped()
+    ? new RepairRefused(
+        "stack_not_running",
+        "eido is stopped; start it with pnpm stack:prod --background"
+      )
+    : undefined
+}
 
 /** Runs one repair and remembers it when it changed something. */
 export async function repair(deps: Repairs, name: Repair): Promise<boolean> {
   if (deps.updating())
     throw new RepairRefused("busy", "an update is running; it starts eido")
-  if (deps.stopped() && !BY_ITSELF.includes(name))
-    throw new RepairRefused(
-      "stack_not_running",
-      "eido is stopped; start it with pnpm stack:prod --background"
-    )
+  const refusal = repairRefusal(deps, name)
+  if (refusal !== undefined) throw refusal
   const changed = await deps.run[name]()
   if (changed) addRepaired(deps.file, name)
   return changed

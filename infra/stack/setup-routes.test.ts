@@ -1,13 +1,17 @@
+import { createHash } from "node:crypto"
+
 import { describe, expect, it } from "vitest"
 
 import { validateStackError, validateStackSetup } from "@eido/schemas"
 
 import { harness } from "../llama/test-support.ts"
 import { main } from "./cli.ts"
+import { formatStackSettings, parseStackSettings } from "./settings.ts"
 import { createSupervisor } from "./supervisor.ts"
 import { KEYCHAIN, RUN, SETTINGS, STACK, world } from "./test-support.ts"
 
 const FILE = `${STACK}/setup.json`
+const TRYING = `${RUN}/setting-trying`
 const RELAY = {
   key: "EIDO_ASSISTANT_RELAY_URL",
   value: "http://127.0.0.1:23917",
@@ -58,6 +62,9 @@ function setup(options: Parameters<typeof world>[0] = {}) {
     w.procs.find((p) => p.alive && p.spec.name === name)?.spec.env ?? {}
   return { w, log, supervisor, ask, post, start, pids, envOf }
 }
+
+const settingsOf = (t: ReturnType<typeof setup>) =>
+  parseStackSettings(t.w.files.get(SETTINGS) ?? "")
 
 function bodyOf(reply: { body: unknown }) {
   const checked = validateStackSetup(reply.body)
@@ -219,10 +226,9 @@ describe("POST /setup/settings", () => {
   })
 
   it("puts the old settings back and starts again when eido does not start with the new ones", async () => {
-    const options: Parameters<typeof world>[0] = {}
-    const t = setup(options)
+    const t = setup()
     await t.start()
-    const text = t.w.files.get(SETTINGS)
+    const settings = settingsOf(t)
     const { launch } = t.w.deps
     t.w.deps.launch = (spec, launchOptions) => {
       const launched = launch(spec, launchOptions)
@@ -232,7 +238,8 @@ describe("POST /setup/settings", () => {
     }
     await t.post("settings", { set: [RELAY] })
     await t.supervisor.settled()
-    expect(t.w.files.get(SETTINGS)).toBe(text)
+    expect(settingsOf(t)).toEqual(settings)
+    expect(t.w.files.has(TRYING)).toBe(false)
     expect(Object.keys(t.pids()).sort()).toEqual(["core", "gate", "web"])
     expect(t.envOf("gate")).not.toHaveProperty(RELAY.key)
     t.w.modified.set(`${RUN}/setting-put-back`, t.w.deps.clock.now())
@@ -246,6 +253,88 @@ describe("POST /setup/settings", () => {
     await t.post("settings", { set: [FILES_SYNC] })
     await t.supervisor.settled()
     expect(t.w.files.has(`${RUN}/setting-put-back`)).toBe(false)
+  })
+
+  /** From now on the gate does not start with the relay's setting. */
+  const refuseRelay = (t: ReturnType<typeof setup>, meanwhile = () => {}) => {
+    const { launch } = t.w.deps
+    t.w.deps.launch = (spec, options) => {
+      const launched = launch(spec, options)
+      if (spec.name === "gate" && spec.env[RELAY.key] !== undefined) {
+        meanwhile()
+        t.w.procs.at(-1)?.exit(1)
+      }
+      return launched
+    }
+  }
+
+  it("puts back only what it set: another setting saved meanwhile stays", async () => {
+    const t = setup()
+    await t.start()
+    let other: Promise<{ status: number }> | undefined
+    refuseRelay(t, () => {
+      other = t.ask("POST", "/settings", {
+        expectedSha256: createHash("sha256")
+          .update(t.w.files.get(SETTINGS) ?? "")
+          .digest("hex"),
+        set: { EIDO_FILES_SYNC: "1" },
+      })
+    })
+    await t.post("settings", { set: [RELAY] })
+    await t.supervisor.settled()
+    expect((await other)?.status).toBe(200)
+    expect(settingsOf(t)).toEqual({
+      EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
+      EIDO_FILES_SYNC: "1",
+    })
+    // What runs has it too.
+    expect(t.envOf("core")).toHaveProperty("EIDO_FILES_SYNC", "1")
+  })
+
+  it("starts what ran before when the settings are damaged while it tries, and tries nothing again later", async () => {
+    const t = setup()
+    await t.start()
+    refuseRelay(t, () => {
+      const text = t.w.files.get(SETTINGS) ?? ""
+      t.w.deps.files.replace(SETTINGS, `${text}EIDO_WEB_PORT='3\n`)
+    })
+    await t.post("settings", { set: [RELAY] })
+    await t.supervisor.settled()
+    expect(Object.keys(t.pids()).sort()).toEqual(["core", "gate", "web"])
+    expect(t.envOf("gate")).not.toHaveProperty(RELAY.key)
+    expect(t.log.join("\n")).toContain("EIDO_WEB_PORT: line")
+    await t.post("repairs", { repair: "mend-settings" })
+    await t.supervisor.settled()
+    await t.supervisor.tend()
+    expect(settingsOf(t)).toEqual({ EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN })
+  })
+
+  it.each(["boot", "heal"])(
+    "%s takes a setting back that was still being tried when the Mac lost power",
+    async (command) => {
+      const t = setup()
+      await t.start()
+      refuseRelay(t)
+      const { sleep } = t.w.deps.clock
+      t.w.deps.clock.sleep = () => new Promise(() => undefined)
+      await t.post("settings", { set: [RELAY] })
+      t.w.deps.clock.sleep = sleep
+      for (const { exit } of t.w.procs) exit(1)
+      expect(settingsOf(t)).toHaveProperty(RELAY.key)
+      expect(await main([command], t.w.deps)).toBe(0)
+      expect(settingsOf(t)).toEqual({ EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN })
+      expect(Object.keys(t.pids()).sort()).toEqual(["core", "gate", "web"])
+      expect(t.w.files.has(TRYING)).toBe(false)
+      expect(t.w.files.get(`${RUN}/setting-put-back`)).toContain(RELAY.key)
+    }
+  )
+
+  it("changes nothing while its settings cannot be read", async () => {
+    const text = "EIDO_ASSISTANT_SURFACES='status\n"
+    const t = setup({ settings: { text } })
+    const reply = await t.post("settings", { set: [FILES_SYNC] })
+    expect(errorOf(reply)[1]).toBe("unavailable")
+    expect(t.w.files.get(SETTINGS)).toBe(text)
   })
 
   it("starts nothing for somebody who stopped eido right after saving", async () => {
@@ -355,6 +444,96 @@ describe("POST /setup/settings", () => {
 
 describe("POST /setup/repairs", () => {
   const repairOf = (name: string) => ({ repair: name })
+
+  describe("while the settings are damaged", () => {
+    const LIMITS = {
+      EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
+      EIDO_ASSISTANT_RELAY_URL: RELAY.value,
+      EIDO_ASSISTANT_SURFACES: "status",
+    }
+    const damaged = async () => {
+      const text = formatStackSettings(LIMITS)
+      const t = setup({ settings: { text } })
+      await t.start()
+      t.w.files.set(SETTINGS, text.replace("=status", "='status"))
+      return t
+    }
+
+    it.each([
+      "start-again",
+      "start-core",
+      "restart-core",
+      "start-model",
+      "apply-routes",
+      "start-relay-agent",
+    ])("%s starts nothing", async (name) => {
+      const t = await damaged()
+      t.w.procs.find((p) => p.spec.name === "web")?.exit(1)
+      const before = t.pids()
+      const [status, code, why] = errorOf(
+        await t.post("repairs", repairOf(name))
+      )
+      expect([status, code]).toEqual([409, "unavailable"])
+      expect(why).toContain("EIDO_ASSISTANT_SURFACES")
+      await t.supervisor.settled()
+      expect(t.pids()).toEqual(before)
+    })
+
+    it("the app says which, and puts it back as it was at the last start", async () => {
+      const t = await damaged()
+      const said = async () => {
+        await t.w.deps.clock.sleep(5_000)
+        const { facts } = bodyOf(await t.ask("GET", "/setup"))
+        return facts.find(({ check }) => check === "mac.settings")
+      }
+      expect(await said()).toEqual({
+        check: "mac.settings",
+        code: "mendable",
+        detail: "EIDO_ASSISTANT_SURFACES",
+      })
+      expect((await t.ask("GET", "/jobs")).status).toBe(200)
+      expect((await t.post("repairs", repairOf("mend-settings"))).status).toBe(
+        202
+      )
+      await t.supervisor.settled()
+      expect(settingsOf(t)).toEqual(LIMITS)
+      expect((await said())?.code).toBe("ok")
+      expect(bodyOf(await t.ask("GET", "/setup")).repaired).toMatchObject([
+        { repair: "mend-settings" },
+      ])
+    })
+
+    it("core can be stopped, and not started again", async () => {
+      const t = await damaged()
+      const core = (kind: string) =>
+        t.ask("POST", `/jobs/${kind}`, { names: ["core"] })
+      expect((await core("restart")).status).toBe(500)
+      expect((await core("stop")).status).toBe(202)
+      await t.supervisor.settled()
+      expect(t.pids()).not.toHaveProperty("core")
+      expect((await core("start")).status).toBe(500)
+      await t.supervisor.settled()
+      expect(t.pids()).not.toHaveProperty("core")
+    })
+
+    it("still removes old versions by itself", async () => {
+      const t = setup({
+        settings: { text: "EIDO_WEB_PORT='3\n" },
+        oldVersions: true,
+      })
+      await t.supervisor.tend()
+      expect(t.log).toContain("supervisor | repaired: clean-old-versions")
+    })
+  })
+
+  it("makes settings that others can read the owner's alone", async () => {
+    const t = setup()
+    await t.start()
+    t.w.deps.files.setMode(SETTINGS, 0o644)
+    await t.post("repairs", repairOf("mend-settings"))
+    await t.supervisor.settled()
+    expect(t.w.stats.get(SETTINGS)?.mode).toBe(0o100600)
+  })
 
   it("starts core again after the reply, and remembers it", async () => {
     const t = setup()

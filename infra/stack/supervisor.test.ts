@@ -409,7 +409,7 @@ describe("models", () => {
     expect(written).toEqual([
       {
         path: LLAMA_SETTINGS,
-        text: "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n",
+        text: "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n# END\n",
       },
     ])
     // The CLI's own non-atomic writer is never used.
@@ -560,7 +560,7 @@ describe("settings", () => {
       })
     )
     const next =
-      "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_WEB_PORT=9443\n"
+      "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_WEB_PORT=9443\n# END\n"
     expect(written).toEqual([{ path: SETTINGS, text: next }])
     expect(reply).toEqual({
       status: 200,

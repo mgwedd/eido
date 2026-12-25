@@ -38,6 +38,7 @@ export type Repair =
   | "apply-routes"
   | "start-relay-agent"
   | "clean-old-versions"
+  | "mend-settings"
 
 /** What the person does, or presses, for one step or one fix. */
 export type SetupAction =

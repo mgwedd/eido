@@ -15,7 +15,8 @@
 //           program, `--fix` runs the repairs eido can make by itself. `--here` checks with this
 //           checkout's code, also when another version runs.
 //   setup   the part of the first setup only a terminal can do (setup.ts); safe to run again. It also
-//           makes a stack.env that cannot be read usable again (`mendStackSettings`)
+//           makes a stack.env that cannot be read usable again (`mendStackSettings`), from what eido
+//           last started with; bootstrap then stops once, so the owner sees what is as it was
 //   reload  starts gate, core and web again on the build they have, for a setting that changed
 //   gate    runs the gate's connect, enrol-code or passkeys script with the stack's gate environment
 // `pnpm stack:install`, `pnpm stack:uninstall` (#629, macOS)
@@ -119,12 +120,14 @@ import {
   tailscaleBin,
   type ProcessControl,
 } from "./process-control.ts"
+import { parseTried, putBackTried } from "./setting-trying.ts"
 import {
   applyStackSettings,
+  keepStartedSettings,
   mendStackSettings,
   readStackSettings,
+  settingsToLook,
   stackSettingsPath,
-  wholeSettings,
   type FileStat,
   type StackSettings,
 } from "./settings.ts"
@@ -551,26 +554,54 @@ export const controlSocket = (config: StackConfig): string | undefined =>
     "EIDO_GATE_CONTROL_SOCKET"
   ]
 
-/** `unreadable`: why stack.env cannot be used; `deps` then has the settings that are still whole. */
-async function doctor(
-  deps: Deps,
-  serve: boolean,
-  flags: DoctorFlags,
+const settingsPathOf = (deps: Deps): string =>
+  stackSettingsPath(deps.env, deps.home, deps.platform)
+
+/**
+ * `deps` with stack.env under the environment, for a command that only looks. When the file cannot be
+ * used, `unreadable` says why, and nothing may be started with what is left of it.
+ */
+export function lookWithSettings(deps: Deps): {
+  deps: Deps
   unreadable?: Error
+} {
+  const path = settingsPathOf(deps)
+  const under = (settings: StackSettings): Deps => ({
+    ...deps,
+    env: applyStackSettings(deps.env, settings),
+  })
+  try {
+    return { deps: under(readStackSettings(deps.files, path, deps.platform)) }
+  } catch (error) {
+    return {
+      deps: under(settingsToLook(deps.files, path, deps.platform).settings),
+      unreadable: error as Error,
+    }
+  }
+}
+
+/** `base` is without stack.env, which is read again for every look: a repair can have mended it. */
+async function doctor(
+  base: Deps,
+  serve: boolean,
+  flags: DoctorFlags
 ): Promise<number> {
-  let found = await look(deps, serve, unreadable)
-  const say = flags.json ? deps.err : deps.out
-  if (flags.fix && (await repairAll(deps, found, say)))
-    found = await look(deps, serve, unreadable)
+  const lookNow = () => {
+    const { deps, unreadable } = lookWithSettings(base)
+    return look(deps, serve, unreadable)
+  }
+  let found = await lookNow()
+  const say = flags.json ? base.err : base.out
+  if (flags.fix && (await repairAll(base, found, say))) found = await lookNow()
   if (flags.json)
-    deps.out(JSON.stringify(reportJson(found, flags), undefined, 2))
-  else for (const line of reportLines(found, flags)) deps.out(line)
+    base.out(JSON.stringify(reportJson(found, flags), undefined, 2))
+  else for (const line of reportLines(found, flags)) base.out(line)
   return found.problems.some(({ level }) => level === "stop") ? 1 : 0
 }
 
 /** `doctor --fix`: runs each repair a problem names and says how it went; true when one ran. */
 async function repairAll(
-  deps: Deps,
+  base: Deps,
   found: Diagnosis,
   say: (line: string) => void
 ): Promise<boolean> {
@@ -583,12 +614,20 @@ async function repairAll(
     say("Nothing here can be repaired without you.")
     return false
   }
-  // With --json the report alone goes to stdout, so a repair's own lines go where `say` does.
-  const repairs = repairsOf({ ...deps, out: say })
-  for (const [name, says] of wanted) {
+  // The settings first: every other repair needs them.
+  const order = [...wanted].sort(
+    ([a], [b]) => Number(b === "mend-settings") - Number(a === "mend-settings")
+  )
+  for (const [name, says] of order) {
     say(`${says} Repairing...`)
+    // With --json the report alone goes to stdout, so a repair's own lines go where `say` does.
+    const { deps, unreadable } = lookWithSettings({ ...base, out: say })
     try {
-      say((await repair(repairs, name)) ? "Done." : "It was already in order.")
+      say(
+        (await repair(repairsOf(deps, unreadable), name))
+          ? "Done."
+          : "It was already in order."
+      )
     } catch (error) {
       say(`That did not work: ${(error as Error).message}`)
     }
@@ -829,7 +868,12 @@ export async function launchInOrder(
     )
     // For doctor: the pid files are gone now, as they are after a deliberate stop.
     remember(deps, config, "start-failed", reason)
-  } else remember(deps, config, "start-failed", undefined)
+  } else {
+    remember(deps, config, "start-failed", undefined)
+    // A trial proves nothing yet: the version it tries may never run.
+    if (specs.every(({ env }) => env["EIDO_TRIAL"] === undefined))
+      keepStartedSettings(deps.files, settingsPathOf(deps), deps.platform)
+  }
   return { started, failure }
 }
 
@@ -1536,9 +1580,10 @@ export function isStopped(deps: Deps): boolean {
   )
 }
 
-/** The repairs (repairs.ts) as this Mac makes them. */
-export const repairsOf = (deps: Deps): Repairs => ({
+/** The repairs (repairs.ts) as this Mac makes them; `unreadable` as `lookWithSettings` says it. */
+export const repairsOf = (deps: Deps, unreadable?: Error): Repairs => ({
   updating: deps.updating,
+  unreadable: () => unreadable,
   stopped: () => isStopped(deps),
   run: {
     "start-again": async () => {
@@ -1553,6 +1598,10 @@ export const repairsOf = (deps: Deps): Repairs => ({
     "start-relay-agent": () =>
       startRelayAgent(deps, deps.env["EIDO_ASSISTANT_RELAY_URL"]),
     "clean-old-versions": deps.cleanVersions,
+    "mend-settings": () =>
+      Promise.resolve(
+        mendStackSettings(deps, settingsPathOf(deps)).changed !== "nothing"
+      ),
   },
   file: setupFileDeps(deps),
 })
@@ -1882,6 +1931,34 @@ async function bootstrap(
   return await handOver(setUp, "pnpm stack:bootstrap")
 }
 
+/**
+ * Takes back a setting from the app that was still being tried when eido was cut off. Damaged settings
+ * are left to whoever reads them next, who says so.
+ */
+function undoTriedSetting(deps: Deps): void {
+  const config = configFor(deps, "prod", "localhost")
+  const trying = runFilePath(config, "setting-trying")
+  const text = deps.files.read(trying)
+  if (text === undefined) return
+  let back: string[]
+  try {
+    back = putBackTried(
+      deps.files,
+      settingsPathOf(deps),
+      deps.platform,
+      parseTried(text)
+    )
+  } catch {
+    return
+  }
+  if (back.length > 0) {
+    const why = `eido was cut off while it tried ${back.join(", ")}`
+    remember(deps, config, "setting-put-back", why)
+    deps.out(`${why}; the old value is back`)
+  }
+  deps.files.remove(trying)
+}
+
 /** The commands that start something, which an update that is not over decides about. */
 const STARTS: ReadonlySet<Parsed["command"]> = new Set([
   "dev",
@@ -1915,11 +1992,7 @@ export const withStackSettings = (deps: Deps): Deps => ({
   ...deps,
   env: applyStackSettings(
     deps.env,
-    readStackSettings(
-      deps.files,
-      stackSettingsPath(deps.env, deps.home, deps.platform),
-      deps.platform
-    )
+    readStackSettings(deps.files, settingsPathOf(deps), deps.platform)
   ),
 })
 
@@ -1938,28 +2011,29 @@ export async function main(
       deps.err(`FAIL: ${refusal}`)
       return 1
     }
-    const settingsPath = stackSettingsPath(deps.env, deps.home, deps.platform)
+    if (parsed.command === "doctor")
+      return await doctor(deps, parsed.serve, parsed.flags)
+    // Closing never waits for settings: the pid files and the agent are found without them.
+    if (parsed.command === "stop")
+      return await stop(lookWithSettings(deps).deps)
+    if (parsed.command === "uninstall")
+      return await uninstall(lookWithSettings(deps).deps)
+    const settingsPath = settingsPathOf(deps)
+    // While the supervisor tries a setting it runs no `heal`, so one that is found there is left over.
+    if (STARTS.has(parsed.command) || parsed.command === "heal")
+      undoTriedSetting(deps)
     let fileSettings: StackSettings
-    try {
-      fileSettings = readStackSettings(deps.files, settingsPath, deps.platform)
-    } catch (error) {
-      if (parsed.command === "doctor")
-        return await doctor(
-          {
-            ...deps,
-            env: applyStackSettings(
-              deps.env,
-              wholeSettings(deps.files, settingsPath)
-            ),
-          },
-          parsed.serve,
-          parsed.flags,
-          error as Error
+    if (parsed.command === "setup" || parsed.command === "bootstrap") {
+      const { settings, changed } = mendStackSettings(deps, settingsPath)
+      if (changed === "settings" && parsed.command === "bootstrap") {
+        deps.err(
+          "Nothing was started, so you can look at these settings first. Run pnpm stack:bootstrap again to start with them."
         )
-      if (parsed.command !== "setup" && parsed.command !== "bootstrap")
-        throw error
-      fileSettings = mendStackSettings(deps, settingsPath)
-    }
+        return 1
+      }
+      fileSettings = settings
+    } else
+      fileSettings = readStackSettings(deps.files, settingsPath, deps.platform)
     const withSettings: Deps = {
       ...deps,
       env: applyStackSettings(deps.env, fileSettings),
@@ -1968,12 +2042,8 @@ export async function main(
       case "dev":
       case "prod":
         return await start(withSettings, parsed.command, parsed.flags)
-      case "stop":
-        return await stop(withSettings)
       case "status":
         return await status(withSettings, parsed.flags)
-      case "doctor":
-        return await doctor(withSettings, parsed.serve, parsed.flags)
       case "setup": {
         const code = await runSetup(withSettings, settingsPath, fileSettings)
         if (code !== 0) return code
@@ -2004,8 +2074,6 @@ export async function main(
         return await bootstrap(deps, settingsPath, fileSettings)
       case "install":
         return await installAgent(withSettings)
-      case "uninstall":
-        return await uninstall(withSettings)
       case "boot":
         return await boot(withSettings)
       case "heal": {

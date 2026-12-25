@@ -20,7 +20,6 @@ import {
 import { homedir, userInfo } from "node:os"
 import path from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { parseEnv } from "node:util"
 import { loginReaderBinary, loginReaderSocket } from "../infra/stack/config.ts"
 import type { EventKitAgentDeps } from "../infra/stack/eventkit-helper-agent.ts"
 import {
@@ -35,7 +34,7 @@ import {
 } from "../infra/stack/messages-reader-client.ts"
 import { recordHelperSource } from "../infra/stack/helper-source.ts"
 import { stackEffects } from "../infra/stack/effects.ts"
-import { sourceRoot, stackCommand } from "./helper-install.ts"
+import { isPlaneSplit, sourceRoot, stackCommand } from "./helper-install.ts"
 
 export const FULL_DISK_ACCESS_PANE =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
@@ -81,6 +80,8 @@ export function installReaderBinary(
 export type InstallDeps = {
   agent: EventKitAgentDeps
   env: Readonly<Record<string, string | undefined>>
+  /** Whether the plane runs the gate; throws when the stack's settings cannot be read. */
+  split: () => boolean
   /** Builds the reader and returns the built binary's path. */
   build: () => string
   doctor: (socketPath: string) => Promise<ReaderReply>
@@ -149,10 +150,7 @@ export async function installMessagesReader(
   const stackDir =
     env.EIDO_STACK_DIR ??
     path.join(agent.home, "Library/Application Support/eido-dev")
-  const settings = parseEnv(
-    agent.files.read(path.join(stackDir, "stack.env")) ?? ""
-  )
-  if ((env.EIDO_STACK_PLANE ?? settings.EIDO_STACK_PLANE) === "split")
+  if (deps.split())
     throw new Error(
       "EIDO_STACK_PLANE=split: the plane installs the reader (infra/plane-split.md, --messages-reader)"
     )
@@ -201,7 +199,8 @@ export async function installMessagesReader(
 }
 
 function installDeps(checkout: string): InstallDeps {
-  const repoRoot = sourceRoot(checkout, stackEffects())
+  const stack = stackEffects()
+  const repoRoot = sourceRoot(checkout, stack)
   const pkg = path.join(repoRoot, "apps/helper")
   return {
     agent: {
@@ -236,6 +235,7 @@ function installDeps(checkout: string): InstallDeps {
       },
     },
     env: process.env,
+    split: () => isPlaneSplit(stack),
     build: () => {
       const build = spawnSync(
         "swift",

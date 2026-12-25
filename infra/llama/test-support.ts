@@ -225,7 +225,7 @@ export function harness(o: Options = {}) {
         path in files
           ? { isFile: true, mode: o.settingsMode ?? 0o100600, size: 1 }
           : undefined,
-      write: (path, text) => {
+      replace: (path, text) => {
         privately.push(path)
         written[path] = text
         files[path] = text

@@ -111,7 +111,7 @@ Windows and the split plane keep the update in place: `stack:update` runs `pnpm 
 
 ### Settings: `stack.env` (#625)
 
-`stack.env` in the stack dir (`~/Library/Application Support/eido-dev/stack.env` on macOS) holds the stack's non-secret settings as `KEY=value` lines. `pnpm stack:setup` writes it; treat it as written by the system rather than by hand. Every stack command loads it, and a variable set in your environment wins over the same key in the file. It must be a regular file with mode 0600, every line must be a setting or a comment, and only these keys are accepted, so a typo or a secret fails with the key's name. `pnpm stack:setup` makes such a file usable again: it sets the mode, keeps a copy as `stack.env.damaged-<time>`, carries over every setting that is still whole and names what it left out.
+`stack.env` in the stack dir (`~/Library/Application Support/eido-dev/stack.env` on macOS) holds the stack's non-secret settings as `KEY=value` lines. `pnpm stack:setup` writes it; treat it as written by the system rather than by hand. Every stack command loads it, and a variable set in your environment wins over the same key in the file. It must be a regular file with mode 0600, every line must be a setting or a comment, and only these keys are accepted, so a typo or a secret fails with the key's name. The stack writes it whole or not at all, and ends it with `# END`, so a file that was cut short is refused too. With a damaged file nothing starts; only `stop`, `uninstall`, the doctor and the repair `mend-settings` go on. That repair, which `pnpm stack:setup` and `pnpm stack:bootstrap` make as well, sets the mode, carries over every setting that is still whole, and takes the rest from `stack.env.last-start`, the settings eido last started with. It keeps the file as it was as `stack.env.damaged-<time>` and names what it left out. `bootstrap` then stops once, so you see what is as it was. With no `stack.env.last-start` it changes nothing and says which lines to correct.
 
 The keys are:
 
@@ -123,7 +123,7 @@ Every name in core's `DATA_PLANE_ENV` (`packages/core/src/main.ts`) has a decisi
 
 Secrets never go in it: tokens and passwords live in the gate's vault. `infra/stack/settings.ts` is the typed store (`readStackSettings`, `getStackSetting`, `writeStackSetting`, `validateSettings`).
 
-The guided setup writes a few of these keys too (`POST /setup/settings` on the supervisor, `infra/stack/setup-routes.ts`): only the ones a step in `packages/schemas/src/setup/features` declares, and where the step fixes the value, only that value. It starts again the running parts that read the key, on the build they have. When eido does not start with the new value, the old file is put back, eido starts with that, and the doctor says so for a day. What the owner did about each step, and the last 20 repairs, are in `setup.json` beside `stack.env` (mode 0600). A `setup.json` that cannot be read is moved aside, and steps a check can prove are noticed again.
+The guided setup writes a few of these keys too (`POST /setup/settings` on the supervisor, `infra/stack/setup-routes.ts`): only the ones a step in `packages/schemas/src/setup/features` declares, and where the step fixes the value, only that value. It starts again the running parts that read the key, on the build they have. When eido does not start with the new value, the setting goes back to what it was, eido starts with that, and the doctor says so for a day. What is being tried is in `run/setting-trying`, so a try that a power cut ends goes back at the next start. What the owner did about each step, and the last 20 repairs, are in `setup.json` beside `stack.env` (mode 0600). A `setup.json` that cannot be read is moved aside, and steps a check can prove are noticed again.
 
 ### Doctor
 
@@ -161,7 +161,7 @@ pnpm --filter @eido/infra serve-routes private  # turn Funnel off for eido's por
 pnpm --filter @eido/infra serve-routes measure  # with the backends stopped: what path and Host each receives
 ```
 
-Each command takes `--port`, `--web-port`, `--core-port` and `--gate-port` to override the defaults.
+Each command takes `--port`, `--web-port`, `--core-port` and `--gate-port` to override what `stack.env` says. When `stack.env` is damaged and no longer says a port, that port has to be given.
 
 ### Open Eido as `eido` (#1373)
 

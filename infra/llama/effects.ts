@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url"
 import type { Deps, ServerProcess } from "./cli.ts"
 import { sha256File, type RunResult } from "./verify.ts"
 import { stableNodePath } from "../node-path.ts"
+import { writeWhole } from "../update/files.ts"
 import { stableRoot } from "../update/layout.ts"
 
 const run = (command: string, args: readonly string[]) =>
@@ -115,10 +116,7 @@ export function llamaEffects(): Deps {
           return undefined
         }
       },
-      write: (path, text) => {
-        writeFileSync(path, text, { mode: 0o600 })
-        chmodSync(path, 0o600)
-      },
+      replace: writeWhole,
       ensurePrivateDir: (path) => {
         mkdirSync(path, { recursive: true, mode: 0o700 })
         chmodSync(path, 0o700)

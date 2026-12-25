@@ -31,6 +31,12 @@ const checkSettings = {
   command: "pnpm stack:setup",
 } as const
 
+const mendSettings = {
+  kind: "repair",
+  label: "Put them back",
+  repair: "mend-settings",
+} as const
+
 const turnOnFileVault = {
   kind: "mac",
   label: "Open FileVault settings",
@@ -125,13 +131,20 @@ export const mac = defineFeature({
           level: "stop",
           says: "Other accounts on this Mac can read eido's settings.",
           means: "eido cannot start again until only you can.",
-          fix: { ...checkSettings, label: "Make them yours alone" },
+          fix: { ...mendSettings, label: "Make them yours alone" },
+        },
+        mendable: {
+          level: "stop",
+          says: "eido cannot read all of its settings.",
+          means:
+            "Damaged: {detail}. eido cannot start again like this. It can put back what is damaged as it was when it last started, and keeps a copy of the file.",
+          fix: mendSettings,
         },
         damaged: {
           level: "stop",
           says: "eido cannot read all of its settings.",
           means:
-            "It cannot start again like this. The command keeps a copy, saves every setting that is still whole and names the others.",
+            "Damaged: {detail}. eido cannot start again like this, so that no limit you set is lost. The command says where to look and what to do.",
           fix: checkSettings,
         },
         invalid: {
@@ -184,10 +197,10 @@ export const mac = defineFeature({
     },
     {
       id: "mac.processes",
+      // Not the settings: eido runs on with damaged ones, so they do not say that a part is down.
       after: [
         "mac.node",
         "mac.parts",
-        "mac.settings",
         "mac.volume",
         "mac.ports",
         "vault.keychain",
