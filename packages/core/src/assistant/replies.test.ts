@@ -149,6 +149,24 @@ describe("replyTracking", () => {
     expect(JSON.stringify(tracking)).not.toContain("@")
   })
 
+  test.each([
+    ["Re: velvetharbor for the cabin", "The wifi password is velvetharbor."],
+    ["Re: velvetharbor", "The password is velvetharbor for the cabin."],
+    ["Wifi password: velvetharbor", "See the subject."],
+  ])(
+    "invariant: a password is in no subject: %j over %j",
+    async (title, body) => {
+      await obligation(
+        "a",
+        { ...mail(title, "2026-07-01T00:00:00.000Z"), body },
+        "owed"
+      )
+      const [thread] = replyTracking(db, NOW).threads
+      expect(thread?.subject).toContain("[hidden]")
+      expect(thread?.subject).not.toContain("velvetharbor")
+    }
+  )
+
   test("reports nothing open as zero counts and no ages", () => {
     expect(replyTracking(db, NOW)).toEqual({
       owed: { count: 0, oldestDays: null },

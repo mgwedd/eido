@@ -1,4 +1,5 @@
 import {
+  hideSecrets,
   validateGateAssistantReplyTracking,
   validateGateAssistantWorkFailure,
 } from "@eido/schemas"
@@ -24,6 +25,9 @@ const UNAVAILABLE = "eido cannot answer this right now"
 export type ReplyTrackingResult =
   | { outcome: "ok"; value: Record<string, unknown> }
   | { outcome: "failed"; message: string }
+
+const withoutSecrets = (text: string | null): string | null =>
+  text === null ? null : hideSecrets(text)
 
 export async function replyTracking(
   args: Args,
@@ -53,17 +57,19 @@ export async function replyTracking(
       outcome: "failed",
       message: "eido answered in an unexpected shape",
     }
-  const threads = answer.value.threads
-    .slice(0, limit)
-    .map((thread) =>
-      [thread.counterparty, thread.subject].some(
-        (text) =>
-          text !== null &&
-          (containsAddress(text) || isDeterministicSensitive(text, sensitivity))
-      )
-        ? { direction: thread.direction, days: thread.days, withheld: true }
-        : thread
+  const threads = answer.value.threads.slice(0, limit).map((thread) =>
+    [thread.counterparty, thread.subject].some(
+      (text) =>
+        text !== null &&
+        (containsAddress(text) || isDeterministicSensitive(text, sensitivity))
     )
+      ? { direction: thread.direction, days: thread.days, withheld: true }
+      : {
+          ...thread,
+          counterparty: withoutSecrets(thread.counterparty),
+          subject: withoutSecrets(thread.subject),
+        }
+  )
   return {
     outcome: "ok",
     value: { owed: answer.value.owed, waiting: answer.value.waiting, threads },
