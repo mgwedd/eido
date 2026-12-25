@@ -21,11 +21,13 @@ type ActOf = (args: Args, account: string) => Omit<Act, "sends">
 const mailbox =
   (verb: string, done: string): ActOf =>
   (_args, account) => ({ verb, to: account || "Your mailbox", done })
+
 /** The one address, or how many people in all: the list under the line names each. */
 function everyone(...lists: readonly unknown[]): string {
   const all = new Set(lists.flat().filter((one) => one !== undefined))
   return all.size > 1 ? `${String(all.size)} people` : firstOf([...all])
 }
+
 const people =
   (verb: string, done: string): ActOf =>
   (args) => ({
@@ -173,7 +175,7 @@ export function whoAsked({
   return origin === "reactive" ? "You asked" : "eido suggests it"
 }
 
-/** The same for a row: when, only if it was before today. */
+/** "Claude asked", for a row, or "Claude asked, yesterday, 9:12 AM" for one from before today. */
 export const askedBriefly = (
   proposal: Parameters<typeof whoAsked>[0] & { createdAt: string },
   now: Date
