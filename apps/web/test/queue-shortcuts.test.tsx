@@ -4,6 +4,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
+import { ThingCard } from "../components/thing-card"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -392,4 +393,51 @@ describe("Working through the queue", () => {
     expect(openRow()).toBe("intent-a")
     expect(document.activeElement?.id).not.toBe("card-intent-a")
   })
+
+  test.each([
+    ["r", "Turn down", false],
+    ["e", "Edit before approving", false],
+    ["e", "Edit before approving", true],
+  ])(
+    "%s, then Escape, leaves the keys of a card that was just opened working (%s, full size: %s)",
+    async (key, title, full) => {
+      stubGate(intents)
+      const container = document.createElement("div")
+      document.body.append(container)
+      const root = createRoot(container)
+      roots.push(root)
+      const nothing = () => undefined
+      act(() =>
+        root.render(
+          <ThingCard
+            card={{ id: "card-1", kind: "waiting", params: {} }}
+            full={full}
+            active
+            asked={{}}
+            mayFocus={() => true}
+            onFull={nothing}
+            onClose={nothing}
+            onTouch={nothing}
+            onUnsaved={nothing}
+          />
+        )
+      )
+      await vi.waitFor(async () => {
+        await settle()
+        expect(openRow()).toBe("intent-a")
+      }, 10_000)
+      const sheet = () =>
+        document.querySelector('[data-slot="sheet-content"] h2')?.textContent
+      const frame = document.activeElement
+      expect(frame?.matches("[data-thing], [data-full-size]")).toBe(true)
+      for (let time = 0; time < 2; time++) {
+        await press(key, document.activeElement as HTMLElement)
+        expect(sheet()).toBe(title)
+        await press("Escape", document.activeElement as HTMLElement)
+        expect(sheet()).toBeUndefined()
+        expect(document.activeElement).toBe(frame)
+      }
+    },
+    20_000
+  )
 })
