@@ -152,20 +152,7 @@ const CHIPS = [
   "done",
 ] as const satisfies readonly ThingKind[]
 
-function waitingCount(queue: QueueCount): string | null {
-  return queue.status === "ready" ? badgeText(queue.count) : null
-}
-
-function ChatHeader({
-  queue,
-  onOpen,
-  onEverything,
-}: {
-  queue: QueueCount
-  onOpen: (kind: ThingKind) => void
-  onEverything: () => void
-}) {
-  const waiting = waitingCount(queue)
+function ChatHeader({ onEverything }: { onEverything: () => void }) {
   return (
     <header className="flex shrink-0 items-center gap-2 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:px-5">
       <h1 className="mr-auto flex items-center gap-2 text-lg font-semibold tracking-tight">
@@ -175,17 +162,6 @@ function ChatHeader({
         />
         eido
       </h1>
-      {waiting !== null && (
-        <Button
-          variant="ghost"
-          className="min-h-11 tabular-nums"
-          aria-label={`${waiting} waiting for you`}
-          onClick={() => onOpen("waiting")}
-        >
-          <Dot mark="waits" />
-          {waiting}
-        </Button>
-      )}
       <Button variant="outline" className="min-h-11" onClick={onEverything}>
         <LayoutGrid aria-hidden />
         Everything
@@ -204,7 +180,8 @@ function Chips({
   queue: QueueCount
   onOpen: (kind: ThingKind) => void
 }) {
-  const waiting = waitingCount(queue)
+  // The one count that stays on screen whatever the conversation shows.
+  const waiting = queue.status === "ready" ? badgeText(queue.count) : null
   return (
     <div
       role="group"
@@ -213,18 +190,20 @@ function Chips({
     >
       {CHIPS.map((kind) => {
         const { title, icon: Icon } = thingOf(kind)
+        const count = kind === "waiting" ? waiting : null
         return (
           <Button
             key={kind}
+            aria-label={count === null ? undefined : `${title}, ${count}`}
             variant="outline"
             className="min-h-11 shrink-0 rounded-full md:min-h-10"
             onClick={() => onOpen(kind)}
           >
             <Icon aria-hidden className="text-muted-foreground" />
             {title}
-            {kind === "waiting" && waiting !== null && (
+            {count !== null && (
               <span className="font-semibold text-wait tabular-nums">
-                {waiting}
+                {count}
               </span>
             )}
           </Button>
@@ -1200,11 +1179,7 @@ export function AskView() {
               inert={full !== null}
               className="flex h-dvh flex-col overflow-hidden"
             >
-              <ChatHeader
-                queue={queue}
-                onOpen={open}
-                onEverything={() => setEverything(true)}
-              />
+              <ChatHeader onEverything={() => setEverything(true)} />
               <ConnectionBanner />
               <RecoveryBanner open={activeCard(log)?.kind === "recovery"} />
               <AskScreen
