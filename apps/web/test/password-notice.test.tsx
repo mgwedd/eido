@@ -63,8 +63,13 @@ test("it is one line for everything found, with a way to each item and never the
       passwordNotice({
         count: 2,
         items: [
-          { documentId: "doc/1", source: "gmail", title: "Boat papers" },
-          { documentId: "doc-2", source: "imessage" },
+          {
+            documentId: "doc/1",
+            source: "gmail",
+            title: "Boat papers",
+            acts: ["trash"],
+          },
+          { documentId: "doc-2", source: "messages", acts: [] },
         ],
       })
     ),
@@ -79,8 +84,8 @@ test("it is one line for everything found, with a way to each item and never the
       link.textContent,
     ])
   ).toEqual([
-    ["/?open=document&id=doc%2F1", "Boat papers"],
-    ["/?open=document&id=doc-2", "imessage"],
+    ["/?open=passwords&id=doc%2F1", "Boat papers"],
+    ["/?open=passwords&id=doc-2", "Text"],
   ])
   expect(container.textContent).toContain(
     "A password manager is a safer place for it."
@@ -131,5 +136,31 @@ test("turned off, it can be turned on again", async () => {
   await show(<PasswordRemindersOff />)
   await press("Turn on")
   expect(sent(calls)).toEqual([{ answer: "on" }])
+  expect(container.textContent).toBe("")
+})
+
+test("a read that was under way does not undo an answer", async () => {
+  let answerLate: (response: Response) => void = () => undefined
+  const late = new Promise<Response>((resolve) => {
+    answerLate = resolve
+  })
+  let reads = 0
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) =>
+    init.method === "POST"
+      ? Promise.resolve(json(200, passwordNotice()))
+      : reads++ === 0
+        ? Promise.resolve(json(200, passwordNotice({ off: true })))
+        : late
+  )
+  await show(<PasswordRemindersOff />)
+  // Long enough away for a return to read again.
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
+  act(() => void window.dispatchEvent(new Event("focus")))
+  now.mockRestore()
+  await settle()
+  expect(reads).toBe(2)
+  await press("Turn on")
+  answerLate(json(200, passwordNotice({ off: true })))
+  await settle()
   expect(container.textContent).toBe("")
 })
