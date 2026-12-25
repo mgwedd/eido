@@ -40,6 +40,9 @@ final class Pocket {
     /// What was written and decided here. It opens by itself, with a Face ID of its own.
     let outbox: PocketOutbox
 
+    /// The demo's own, on made-up data. A session and a copy belong together only when both are, or
+    /// neither is.
+    @ObservationIgnored let isDemo: Bool
     @ObservationIgnored let store: PocketStore
     @ObservationIgnored private let key: any PocketKey
     @ObservationIgnored private let signer: any DeviceSigner
@@ -54,9 +57,10 @@ final class Pocket {
     /// `key` opens the copy and `draftKey` the outbox. `signer` is this iPhone's own key.
     init(
         store: PocketStore, key: any PocketKey, draftKey: any PocketKey, signer: any DeviceSigner,
-        transport: any HTTPTransport, now: @escaping @Sendable () -> Date = { Date() },
+        transport: any HTTPTransport, isDemo: Bool = false, now: @escaping @Sendable () -> Date = { Date() },
         origin: @escaping @MainActor () -> ServerOrigin?
     ) {
+        self.isDemo = isDemo
         self.store = store
         self.key = key
         self.signer = signer
@@ -165,7 +169,7 @@ final class Pocket {
     /// Everything there is to do once the Mac is there: hear how the copy stands, collect what is new,
     /// and send what waits in an open outbox. Called when a session opens, and when the app comes back.
     func meet(_ session: Session) async {
-        guard !session.isDemo, !isMeeting, let credentialId = try? credentialId() else { return }
+        guard session.isDemo == isDemo, !isMeeting, let credentialId = try? credentialId() else { return }
         isMeeting = true
         defer { isMeeting = false }
         // No answer, or one to a session that is over, says nothing about the copy.
@@ -312,6 +316,13 @@ final class Pocket {
         outbox.close()
     }
 
+    /// The Mac is back and a session is open, so the copy is put away. The outbox stays open for what it
+    /// has to say: the session shows the same things.
+    func putAway() { closeLibrary() }
+
+    /// Face ID is on screen for something of the copy, which stays in view behind it.
+    var isAskingFace: Bool { isBusy || outbox.isOpening || owner?.isSigning == true }
+
     private func closeLibrary() {
         turn += 1
         opener?.close()
@@ -346,7 +357,7 @@ final class Pocket {
     /// Sends what waits in the outbox, if it is open and a session is. Nil when nothing was tried.
     @discardableResult
     func sendOutbox(_ session: Session) async -> PocketOutbox.Sending? {
-        guard !session.isDemo, let credentialId = try? credentialId() else { return nil }
+        guard session.isDemo == isDemo, let credentialId = try? credentialId() else { return nil }
         // An empty one needs no Face ID, and the gate's newest row is kept all the same.
         if outbox.count == 0 { try? await outbox.open() }
         guard outbox.isOpen, !outbox.isSending else { return nil }
@@ -368,7 +379,7 @@ final class Pocket {
         guard let offer = known.copy?.offer ?? known.offer else {
             // Only asked for so far, and that stands on the Mac alone.
             guard known.isAsked else { return }
-            guard let session, !session.isDemo else { throw APIError.unreachable }
+            guard let session, session.isDemo == isDemo else { throw APIError.unreachable }
             try await session.gate.pocketDisable(fingerprint: fingerprint(try credentialId()))
             try await store.update { $0.isAsked = false }
             await load()
@@ -384,7 +395,7 @@ final class Pocket {
         }
         await load()
         // When the Mac does not hear it now, `goodbye` has it told at the next meeting.
-        guard let session, !session.isDemo,
+        guard let session, session.isDemo == isDemo,
               (try? await session.gate.pocketDisable(fingerprint: fingerprint(offer.credentialId))) != nil
         else { return }
         try await store.update { $0.goodbye = nil }

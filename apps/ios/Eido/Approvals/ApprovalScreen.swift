@@ -162,7 +162,7 @@ private struct ApprovalPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ApprovalBody(
-                content: content, names: names.unless(model.facts), state: state, session: session,
+                content: content, names: names.unless(model.facts), state: state, calendar: .mac(session),
                 original: model.original
             ) { reading = $0 }
                 .environment(\.flowIsDrawn, !isStillRunning)
@@ -239,7 +239,7 @@ struct ApprovalBody: View {
     let content: ApprovalContent
     let names: ApprovalNames
     let state: FlowState
-    let session: Session
+    let calendar: ApprovalCalendar
     /// The email that the message answers or passes on.
     var original: Loader<ApprovalReads.Original>?
     let read: (ApprovalReading) -> Void
@@ -262,7 +262,7 @@ struct ApprovalBody: View {
             }
             if let move = content.move { ApprovalMoveView(move: move, state: state) }
             if !content.fields.isEmpty { ApprovalFieldList(fields: content.fields, names: names, read: read) }
-            if let event = content.event { ApprovalEventView(event: event, state: state, session: session) }
+            if let event = content.event { ApprovalEventView(event: event, state: state, calendar: calendar) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -300,7 +300,7 @@ struct ApprovalMoveView: View {
 }
 
 /// The reasons for turning something down. Each is optional and none needs Face ID.
-private struct TurnDownSheet: View {
+struct TurnDownSheet: View {
     let choose: (RejectReason?) -> Void
 
     var body: some View {

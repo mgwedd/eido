@@ -150,6 +150,8 @@ final class PocketOutbox {
     /// The newest first. Empty while it is closed: `count` and `pending` are known then too.
     private(set) var entries: [PocketEntry] = []
     private(set) var isOpen = false
+    /// Face ID was asked for, and the outbox is being read.
+    private(set) var isOpening = false
     private(set) var isSending = false
     private(set) var count = 0
     /// How many are not over: they wait for the Mac, or for a choice.
@@ -165,7 +167,6 @@ final class PocketOutbox {
     @ObservationIgnored private let now: @Sendable () -> Date
     /// Goes up when it closes, so that an opening that was under way stays closed.
     @ObservationIgnored private var turn = 0
-    @ObservationIgnored private var isOpening = false
 
     init(folder: URL, key: any PocketKey, now: @escaping @Sendable () -> Date = { Date() }) {
         self.folder = folder

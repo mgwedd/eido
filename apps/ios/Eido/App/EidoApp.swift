@@ -6,6 +6,7 @@ struct EidoApp: App {
     @State private var model: AppModel
     @State private var push: PushCoordinator
     @State private var pocket: Pocket
+    @State private var away: AwayModel
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -24,6 +25,9 @@ struct EidoApp: App {
         PocketVisits.register(pocket)
         model.forgotten = { [weak pocket] in await pocket?.forget(because: $0) }
         _pocket = State(initialValue: pocket)
+        let away = AwayModel(model: model, pocket: pocket)
+        AwayDoor.shared.away = away
+        _away = State(initialValue: away)
         model.signedOut = { [weak push] gate, cookies in await push?.signOut(from: gate, carrying: cookies) }
         model.sessionConfirmed = { [weak push] in await push?.sessionConfirmed() }
         _model = State(initialValue: model)
@@ -34,7 +38,8 @@ struct EidoApp: App {
         WindowGroup {
             RootView(model: model)
                 .environment(model)
-                .modifier(PocketLife(pocket: pocket, model: model))
+                .modifier(PocketLife(pocket: pocket, model: model, away: away))
+                .environment(away)
                 .environment(push)
                 .preferredColorScheme(model.appearance.colorScheme)
                 .task { await model.start() }

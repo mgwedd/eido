@@ -102,11 +102,9 @@ final class PocketDatabase {
 
     // MARK: - What it must be
 
-    /// Everything a part holds, by kind and name, as `sqlite_master` keeps it. The last five rows are the
-    /// search index's own.
-    private static let schema: Set<[String]> = [
+    /// What makes an empty part: its kind, its name and the statement.
+    static let made: [[String]] = [
         ["table", "meta", "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"],
-        ["index", "sqlite_autoindex_meta_1", ""],
         ["table", "items", """
             CREATE TABLE items (id INTEGER PRIMARY KEY, area TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, \
             at TEXT, ends TEXT, title TEXT, who TEXT, body TEXT, thread TEXT, \
@@ -118,12 +116,20 @@ final class PocketDatabase {
             CREATE VIRTUAL TABLE items_fts USING fts5(title, who, body, content='items', content_rowid='id', \
             tokenize='unicode61 remove_diacritics 2')
             """],
+    ]
+
+    /// What SQLite and the search index add to that.
+    private static let added: [[String]] = [
+        ["index", "sqlite_autoindex_meta_1", ""],
         ["table", "items_fts_data", "CREATE TABLE 'items_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"],
         ["table", "items_fts_idx",
          "CREATE TABLE 'items_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"],
         ["table", "items_fts_docsize", "CREATE TABLE 'items_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"],
         ["table", "items_fts_config", "CREATE TABLE 'items_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"],
     ]
+
+    /// Everything a part holds, as `sqlite_master` keeps it.
+    private static let schema = Set(made + added)
 
     /// Exactly the tables of the format: nothing missing, nothing beside them, nothing defined otherwise.
     private func checkSchema() throws {

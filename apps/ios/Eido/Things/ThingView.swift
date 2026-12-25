@@ -12,8 +12,10 @@ struct ThingView: View {
     /// The things that scroll by themselves at full size, some with buttons pinned under the text.
     private static let scrolling: Set<ThingKind> = [.day, .waiting, .done, .access, .clean, .connections]
 
+    private var showsOutbox: Bool { ref.kind == .pocket && ref.params["show"] == "outbox" }
+
     var body: some View {
-        if size == .full, !Self.scrolling.contains(ref.kind) {
+        if size == .full, !Self.scrolling.contains(ref.kind), !showsOutbox {
             ScrollView { thing.padding(20) }
         } else {
             thing
@@ -39,6 +41,7 @@ struct ThingView: View {
         case .connections: ConnectionsCard(session: session, connector: ref.params["connector"], size: size)
         case .you: YouCard(session: session)
         case .devices: DevicesCard(session: session)
+        case .pocket: if showsOutbox { PocketOutboxCard() } else { PocketCard(session: session) }
         case .look: LookCard(session: session)
         case .setup: SetupCard(session: session, feature: ref.params["feature"], size: size)
         case .update: UpdateCard(session: session, size: size)

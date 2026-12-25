@@ -6,25 +6,31 @@ import UIKit
 struct PocketLife: ViewModifier {
     let pocket: Pocket
     let model: AppModel
+    let away: AwayModel
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content
-            .environment(pocket)
             .task {
                 await pocket.load()
                 await meet()
             }
             .onChange(of: model.session == nil) { _, hasEnded in
-                // The app locked, and the copy is part of what it locks.
-                if hasEnded { pocket.close() }
+                // The app locked, and the copy is part of what it locks. One that is on screen opened with a
+                // Face ID of its own, and stands in for the session too.
+                if hasEnded, !away.isOpen { pocket.close() }
                 Task { await meet() }
+            }
+            .onChange(of: model.session?.awaitsGate) { _, awaits in
+                // Back from the background, and the gate has said that the session still runs.
+                if awaits == false { Task { await meet() } }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await meet() } }
                 if phase == .background {
                     // At once: iOS may stop the app before anything later runs.
                     pocket.close()
+                    model.demo?.pocket.close()
                     PocketVisits.plan(for: pocket)
                 }
             }
@@ -35,6 +41,8 @@ struct PocketLife: ViewModifier {
 
     /// New files need no session. What the gate has to say, and the outbox, do.
     private func meet() async {
+        // The demo opens no connection, and has a copy of its own.
+        guard !model.isDemo else { return }
         if let session = model.session { await pocket.meet(session) } else { await pocket.collect() }
     }
 }

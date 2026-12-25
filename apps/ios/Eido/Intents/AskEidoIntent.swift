@@ -98,5 +98,11 @@ struct EidoShortcuts: AppShortcutsProvider {
             shortTitle: "Ask Eido",
             systemImageName: "bubble.left.and.text.bubble.right"
         )
+        AppShortcut(
+            intent: SearchCopyIntent(),
+            phrases: ["Search my \(.applicationName) copy", "Search the copy in \(.applicationName)"],
+            shortTitle: "Search my copy",
+            systemImageName: "magnifyingglass"
+        )
     }
 }

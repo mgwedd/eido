@@ -146,7 +146,7 @@ struct BatchScreen: View {
                     }
                     if let settled = settled(item) { Text(verbatim: settled).foregroundStyle(Palette.ink) }
                     ApprovalBody(
-                        content: item.content, names: names, state: .waiting, session: session, read: open(item))
+                        content: item.content, names: names, state: .waiting, calendar: .mac(session), read: open(item))
                     ApprovalFactsView(facts: item.facts, read: open(item))
                     ApprovalNotesView(facts: item.facts)
                     ApprovalOrigin(approval: item.approval, waited: nil, session: session)

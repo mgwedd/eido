@@ -11,10 +11,17 @@ final class DemoServer: HTTPTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private var world: DemoWorld
+    /// The demo's Mac is out of reach, as when a laptop is shut.
+    private var isAway = false
 
-    init(now: Date = Date()) { world = DemoWorld(now: now) }
+    /// With `phone` it has a copy for that iPhone, and says yes to a new one.
+    init(now: Date = Date(), phone: DemoPhone? = nil) { world = DemoWorld(now: now, phone: phone) }
+
+    func goAway(_ isAway: Bool) { lock.withLock { self.isAway = isAway } }
+    var isReachable: Bool { !lock.withLock { isAway } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if lock.withLock({ isAway }) { throw URLError(.cannotConnectToHost) }
         // Long enough for the wait to be seen, as on a real connection.
         try await Task.sleep(for: .milliseconds(120))
         let asked = DemoRequest(request)
@@ -23,6 +30,7 @@ final class DemoServer: HTTPTransport, @unchecked Sendable {
     }
 
     func stream(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
+        if lock.withLock({ isAway }) { throw URLError(.cannotConnectToHost) }
         let asked = DemoRequest(request)
         let events = lock.withLock { DemoChat.stream(asked, &world) }
         let response = try Self.response(to: request, status: 200, type: "text/event-stream")
@@ -43,7 +51,7 @@ final class DemoServer: HTTPTransport, @unchecked Sendable {
         let parts: [(DemoRequest, inout DemoWorld) -> DemoReply?] = [
             DemoApprovals.answer, DemoDay.answer, DemoActivity.answer, DemoLibrary.answer,
             DemoAccess.answer, DemoClean.answer, DemoConnections.answer, DemoSettings.answer, DemoSetup.answer,
-            DemoUpdate.answer, DemoEditing.answer, DemoOutside.answer, DemoChat.answer,
+            DemoUpdate.answer, DemoEditing.answer, DemoOutside.answer, DemoPocket.answer, DemoChat.answer,
         ]
         for part in parts {
             if let reply = part(request, &world) { return reply }
@@ -114,8 +122,9 @@ struct DemoWorld {
     var setup: DemoSetup.State
     var update: DemoUpdate.State
     var chat: DemoChat.State
+    var pocket: DemoPocket.State
 
-    init(now: Date) {
+    init(now: Date, phone: DemoPhone? = nil) {
         self.now = now
         approvals = .init(now: now)
         activity = .init(now: now)
@@ -128,6 +137,7 @@ struct DemoWorld {
         setup = .init(now: now)
         update = .init(now: now)
         chat = .init(now: now)
+        pocket = .init(now: now, phone: phone)
     }
 
     /// The date `hour:minute` on the day `offset` days from today, in this iPhone's time zone.
