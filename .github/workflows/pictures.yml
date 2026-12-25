@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: |
-          mkdir pages out && tar xJf pages.txz -C pages
+          rm -rf out && mkdir pages out && tar xJf pages.txz -C pages
           jq -r '.[] | [.file, .name, .width, .height] | @tsv' shots.json |
           while IFS=$'\t' read -r file name width height; do
             for mode in light dark; do
