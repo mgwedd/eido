@@ -95,8 +95,12 @@ jobs:
         run: pnpm check:invariants
       # The checks are one turbo run, defined by scripts/verify.ts and turbo.json: edit those to change CI and
       # `pnpm verify` together. Pull requests that only touch docs or images run the light checks.
+      # Two tasks at a time: each test task already uses every core, and with all of them at once a test
+      # took four times as long as alone and met its time limit by chance.
       - name: Verify
         run: pnpm verify --full
+        env:
+          TURBO_CONCURRENCY: 2
       # Feeds the "Restrict code coverage" ruleset rule (#125). It runs here because the rule does not wait for
       # uploads, so they must come from a required check. Docs-only pull requests skip the test task, write no
       # report, and so skip these steps. fail-on-error is off until Code Quality is enabled on the repo: the API
@@ -180,8 +184,13 @@ jobs:
       - name: Build EventKit Helper (macOS)
         if: matrix.os == 'macos-latest'
         run: swift build --package-path apps/helper -c release
+      # Windows keeps its temporary folder on the system disk, where a commit to a test's database now and
+      # then took seconds. The runner's own temporary folder is on the work disk.
       - name: Gate tests
         run: pnpm turbo run test --filter=@eido/gate
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
       - name: Gate protocol against the native EventKit Helper
         if: matrix.os == 'macos-latest'
         env:
@@ -191,6 +200,9 @@ jobs:
       - name: Infra tests (windows-latest)
         if: matrix.os == 'windows-latest'
         run: pnpm turbo run test --filter=@eido/infra
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
   # The gate's confined file helper (packages/gate/native/file-helper, ADR 0006). Rust, no crates; the
   # toolchain comes from the runner's preinstalled rustup, pinned by rust-toolchain.toml.
