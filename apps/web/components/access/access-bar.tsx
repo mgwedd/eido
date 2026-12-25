@@ -2,14 +2,23 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { ArrowRight } from "lucide-react"
 
 import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import type { SwitchesOn } from "@/hooks/use-switched-on"
 import type { AccessSave } from "@/lib/access/api"
-import { BAR_ROWS, leavesMac, type ChangeRow } from "@/lib/access/changes"
+import {
+  ARROW,
+  ARROW_ALOUD,
+  BAR_ROWS,
+  leavesMac,
+  type ChangeRow,
+} from "@/lib/access/changes"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 
 export type BarNotice = {
@@ -84,7 +93,7 @@ export function SignInLink() {
 
 /** What a press came to. The button may be gone, so focus moves here with each new one. */
 export function SaveNotice({ notice }: { notice: BarNotice | null }) {
-  const text = React.useRef<HTMLParagraphElement>(null)
+  const text = React.useRef<HTMLSpanElement>(null)
   React.useEffect(() => {
     if (notice !== null) text.current?.focus()
   }, [notice])
@@ -92,17 +101,15 @@ export function SaveNotice({ notice }: { notice: BarNotice | null }) {
   const { role, action, signIn } = notice
   return (
     <div className="flex flex-wrap items-center gap-x-3 text-sm">
-      <p
-        ref={text}
-        role={role}
-        tabIndex={-1}
-        className={cn(
-          "outline-none",
-          role === "alert" ? "text-destructive" : "text-foreground"
-        )}
-      >
-        {notice.text}
-      </p>
+      {role === "alert" ? (
+        <ProblemLine ref={text} tabIndex={-1} className="outline-none">
+          {notice.text}
+        </ProblemLine>
+      ) : (
+        <span ref={text} role={role} tabIndex={-1} className="outline-none">
+          {notice.text}
+        </span>
+      )}
       {signIn === true ? <SignInLink /> : null}
       {action === undefined ? null : (
         <Button
@@ -118,13 +125,35 @@ export function SaveNotice({ notice }: { notice: BarNotice | null }) {
   )
 }
 
-/** The rules a change shows on, each with what it does there. */
-export function ChangeRows({ rows }: { rows: readonly ChangeRow[] }) {
+/** What a change does: "nothing → a short summary", read aloud as "nothing to a short summary". */
+export function ArrowText({ text }: { text: string }) {
+  return text.split(ARROW).map((part, index) => (
+    <React.Fragment key={index}>
+      {index === 0 ? null : (
+        <>
+          <ArrowRight
+            aria-hidden
+            className="mx-1 inline size-3.5 align-[-0.125em]"
+          />
+          <span className="sr-only">{ARROW_ALOUD}</span>
+        </>
+      )}
+      {part}
+    </React.Fragment>
+  ))
+}
+
+/** What a change shows on, a rule or a setting, each with what it does there. */
+export function ChangeRows({
+  rows,
+}: {
+  rows: readonly Pick<ChangeRow, "name" | "text">[]
+}) {
   return (
     <ul className="flex flex-col gap-1">
-      {rows.map(({ pair, name, text }, index) => (
-        <li key={`${pair.party} ${pair.thing} ${String(index)}`}>
-          <span className="font-medium">{name}:</span> {text}
+      {rows.map(({ name, text }, index) => (
+        <li key={`${name} ${String(index)}`}>
+          <span className="font-medium">{name}:</span> <ArrowText text={text} />
         </li>
       ))}
     </ul>
@@ -168,8 +197,8 @@ const AlsoLess = ({ rows }: { rows: readonly ChangeRow[] }) => (
 
 export const dropsWords = (drops: number): string =>
   drops === 1
-    ? "1 change waiting in the Queue will be dropped."
-    : `${String(drops)} changes waiting in the Queue will be dropped.`
+    ? "1 change waiting for you will be dropped."
+    : `${String(drops)} changes waiting for you will be dropped.`
 
 /** Whether there is more than the bar has room for, so the one list holds the button. */
 const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
@@ -202,23 +231,17 @@ export function SwitchesOnLine({ switches }: { switches: SwitchesOn }) {
     case "expired":
       return (
         <div className="flex flex-wrap items-center gap-x-3">
-          <p>Your session ended.</p>
+          <ProblemLine>Your session ended.</ProblemLine>
           <SignInLink />
         </div>
       )
     case "failed":
       return (
-        <div className="flex flex-wrap items-center gap-x-3">
-          <p>Couldn’t check what this switches on.</p>
-          <Button
-            data-next
-            variant="outline"
-            size="sm"
-            className="min-h-11"
-            onClick={switches.retry}
-          >
-            Try again
-          </Button>
+        <div data-next>
+          <ReadProblem
+            text="Couldn’t check what this switches on."
+            onRetry={switches.retry}
+          />
         </div>
       )
   }
@@ -248,8 +271,7 @@ export function AfterRows({
 
 /**
  * What saving the draft does, and the one button that does it. It names the passkey exactly when
- * the change opens something, and then lists all of it; with more than a few, the list does. What
- * holds the editor sets `--below-bar` when something of its own covers the foot of the screen.
+ * the change opens something, and then lists all of it; with more than a few, the list does.
  */
 export function AccessBar({
   words,
@@ -285,10 +307,8 @@ export function AccessBar({
       role="group"
       aria-label="Changes"
       className={cn(
-        "sticky bottom-[var(--below-bar,0px)] z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t-2 bg-card px-4 py-3 @2xl/access:px-6",
-        words !== undefined && strength === "passkey"
-          ? "border-confirm-foreground"
-          : "border-primary"
+        "sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t-2 bg-card px-4 py-3 @2xl/access:px-6",
+        words !== undefined && "border-dashed border-wait"
       )}
     >
       <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1 text-sm">
@@ -348,7 +368,11 @@ function BarWords({
     switchedOnWords(switches.tools) === undefined
   return (
     <>
-      {dial === undefined ? null : <p className="font-medium">{dial}</p>}
+      {dial === undefined ? null : (
+        <p className="font-medium">
+          <ArrowText text={dial} />
+        </p>
+      )}
       {listed ? (
         <p>This opens {opens.length} things.</p>
       ) : (

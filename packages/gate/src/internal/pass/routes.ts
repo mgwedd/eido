@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import { PASS_MANAGER_NAMES, validateGatePassCompletion } from "@eido/schemas"
+import {
+  PASS_MANAGER_NAMES,
+  validateGatePassCompletion,
+  validateGatePassRequest,
+} from "@eido/schemas"
 import type {
   GatePassPrepared,
   GatePassSaved,
@@ -9,8 +13,8 @@ import type {
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { OwnerTableInvalid } from "../owner-table"
-import { jsonBody } from "../phone/shared"
+import { OwnerTableInvalid, SettingStale } from "../owner-table"
+import { invalid, jsonBody } from "../phone/shared"
 import type { Vault } from "../vault/vault"
 import type { WebAuthnConfig } from "../webauthn"
 import { managerOf, PassError, passTokenKey } from "./reader"
@@ -110,8 +114,15 @@ export async function preparePassRoute(
 ): Promise<Reply> {
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
+  const checked = validateGatePassRequest(parsed.value)
+  if (!checked.ok)
+    return invalid(
+      "password manager settings and what they replace",
+      checked.errors
+    )
   try {
-    const prepared = passSettings.prepare(state.db, parsed.value)
+    const { settings, replaces } = checked.value
+    const prepared = passSettings.prepare(state.db, settings, replaces)
     if (switchesWithoutToken(state, prepared.value))
       return apiError(400, "invalid_request", NEEDS_TOKEN)
     const body: GatePassPrepared = {
@@ -127,6 +138,8 @@ export async function preparePassRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
+    if (error instanceof SettingStale)
+      return apiError(409, "stale", error.message)
     return apiError(503, "unavailable", "the change could not be prepared")
   }
 }

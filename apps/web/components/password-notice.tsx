@@ -5,11 +5,12 @@ import Link from "next/link"
 
 import type { PasswordNotice, PasswordNoticeAnswer } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
+import { Dot, ThingRow } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { answerPasswordNotice, loadPasswordNotice } from "@/lib/access/api"
 import { formatDocumentDate, formatSourceLabel } from "@/lib/documents"
-import { buildViewerUrl } from "@/lib/viewer-url"
+import { thingHref } from "@/lib/things"
 
 type Answer = PasswordNoticeAnswer["answer"]
 
@@ -30,7 +31,7 @@ const nameOf = ({
  * One calm reminder that a password someone wrote down is safer in a password manager. It names
  * the items and never the password. Nothing shows when there is none, or once it is turned off.
  */
-export function PasswordNoticeCard({
+export function PasswordNoticeSection({
   notice,
   failed,
   busy,
@@ -45,58 +46,55 @@ export function PasswordNoticeCard({
   if (notice.off || notice.count === 0) return null
   const hidden = notice.count - notice.items.length
   return (
-    <Card role="region" aria-labelledby={id}>
-      <CardContent className="flex flex-col gap-3 text-sm">
-        <h2 id={id} className="font-medium">
-          {notice.count === 1
-            ? "A password is written down in one item"
-            : `A password is written down in ${String(notice.count)} items`}
-        </h2>
-        <ul className="flex flex-col">
-          {notice.items.map((item) => (
-            <li key={item.documentId}>
-              <Link
-                href={buildViewerUrl(
-                  encodeURIComponent(item.documentId),
-                  null,
-                  "/"
-                )}
-                className="flex min-h-11 items-center truncate underline underline-offset-4"
-              >
-                {nameOf(item)}
-              </Link>
-            </li>
-          ))}
-        </ul>
+    <section aria-labelledby={id} className="flex flex-col">
+      <ThingRow
+        mark={<Dot mark="waits" />}
+        title={
+          <h3 id={id}>
+            {notice.count === 1
+              ? "A password is written down in one item"
+              : `A password is written down in ${String(notice.count)} items`}
+          </h3>
+        }
+        detail="A password manager is a safer place for it."
+      />
+      <ul className="flex flex-wrap gap-x-4 text-sm">
+        {notice.items.map((item) => (
+          <li key={item.documentId} className="min-w-0">
+            <Link
+              href={thingHref("document", { id: item.documentId })}
+              className="flex min-h-11 items-center underline underline-offset-4"
+            >
+              <span className="truncate">{nameOf(item)}</span>
+            </Link>
+          </li>
+        ))}
         {hidden > 0 ? (
-          <p className="text-muted-foreground">{`and ${String(hidden)} more`}</p>
+          <li className="flex min-h-11 items-center text-muted-foreground">{`and ${String(hidden)} more`}</li>
         ) : null}
-        <p>A password manager is a safer place for it.</p>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            className="min-h-11"
-            disabled={busy}
-            onClick={() => onAnswer("seen")}
-          >
-            Got it
-          </Button>
-          <Button
-            variant="ghost"
-            className="min-h-11"
-            disabled={busy}
-            onClick={() => onAnswer("off")}
-          >
-            Don’t remind me
-          </Button>
-        </div>
-        {failed ? (
-          <p role="alert" className="text-destructive">
-            That was not saved. Try again.
-          </p>
-        ) : null}
-      </CardContent>
-    </Card>
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          className="min-h-11"
+          disabled={busy}
+          onClick={() => onAnswer("seen")}
+        >
+          Got it
+        </Button>
+        <Button
+          variant="ghost"
+          className="min-h-11"
+          disabled={busy}
+          onClick={() => onAnswer("off")}
+        >
+          Don’t remind me
+        </Button>
+      </div>
+      {failed ? (
+        <ProblemLine>That was not saved. Try again.</ProblemLine>
+      ) : null}
+    </section>
   )
 }
 
@@ -125,11 +123,11 @@ function usePasswordNotice() {
   return { notice, failed, busy, onAnswer }
 }
 
-/** The notice on Today. */
-export function PasswordNoticeOnToday() {
+/** The notice on My day. */
+export function PasswordNoticeOnDay() {
   const { notice, ...rest } = usePasswordNotice()
   return notice === null ? null : (
-    <PasswordNoticeCard notice={notice} {...rest} />
+    <PasswordNoticeSection notice={notice} {...rest} />
   )
 }
 
@@ -149,9 +147,7 @@ export function PasswordRemindersOff() {
         Turn on
       </Button>
       {failed ? (
-        <span role="alert" className="text-destructive">
-          That was not saved. Try again.
-        </span>
+        <ProblemLine>That was not saved. Try again.</ProblemLine>
       ) : null}
     </div>
   )

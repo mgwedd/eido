@@ -372,7 +372,7 @@ describe("assistantAsk yields the model", () => {
         { queue: createInferenceQueue(client) },
         { deadlineMs: 10 }
       )
-    ).rejects.toThrow("cut off")
+    ).rejects.toMatchObject({ name: "AbortError" })
     expect(signals).toHaveLength(1)
     expect(signals[0]?.aborted).toBe(true)
   })

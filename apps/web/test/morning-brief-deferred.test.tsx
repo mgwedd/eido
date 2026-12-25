@@ -3,7 +3,11 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type { CoreApiBrief } from "@eido/schemas"
-import { MorningBriefCard } from "../components/morning-brief-card"
+import {
+  MorningBriefWarnings,
+  MorningBriefSection,
+} from "../components/morning-brief-card"
+import { OpenThingProvider } from "../components/things/context"
 import { NOW, briefWith, confirmCardResponse } from "./fixtures/today"
 
 ;(
@@ -20,6 +24,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  open.mockReset()
   act(() => root.unmount())
   container.remove()
   vi.unstubAllGlobals()
@@ -27,22 +32,23 @@ afterEach(() => {
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
-function show(
-  brief: CoreApiBrief,
-  callbacks: {
-    onOpenQueue?: (href: string) => void
-    onSignedOut?: () => void
-  } = {}
-) {
+const open = vi.fn()
+
+function show(brief: CoreApiBrief, size: "card" | "full" = "full") {
+  const state = { status: "ready", brief } as const
   act(() => {
     root.render(
-      <MorningBriefCard
-        state={{ status: "ready", brief }}
-        now={NOW}
-        onRetry={() => undefined}
-        onOpenQueue={callbacks.onOpenQueue ?? (() => undefined)}
-        onSignedOut={callbacks.onSignedOut ?? (() => undefined)}
-      />
+      <OpenThingProvider value={open}>
+        {size === "card" ? (
+          <MorningBriefWarnings state={state} now={NOW} bill={undefined} />
+        ) : (
+          <MorningBriefSection
+            state={state}
+            now={NOW}
+            onRetry={() => undefined}
+          />
+        )}
+      </OpenThingProvider>
     )
   })
 }
@@ -57,9 +63,7 @@ function bodyOf(call: Parameters<typeof fetch>): string {
 }
 
 const extractionRow = () =>
-  container.querySelector<HTMLButtonElement>(
-    "section[aria-labelledby='morning-brief-deferred-heading'] button"
-  )
+  container.querySelector<HTMLButtonElement>("[aria-label='Put off'] button")
 
 const deferredLines: CoreApiBrief["lines"] = [
   {
@@ -79,19 +83,15 @@ const deferredLines: CoreApiBrief["lines"] = [
   },
 ]
 
-test("lists every deferred obligation line as a Ledger link, in order", () => {
+test("lists every deferred obligation line as a link to its bill, in order", () => {
   show(briefWith(deferredLines))
 
-  const links = [
-    ...container.querySelectorAll(
-      "section[aria-labelledby='morning-brief-deferred-heading'] a"
-    ),
-  ]
+  const links = [...container.querySelectorAll("[aria-label='Put off'] a")]
   expect(
     links.map((a) => [a.getAttribute("href"), a.textContent?.trim()])
   ).toEqual([
-    ["/ledger?obligation=42", "Sed do eiusmod tempor (Incididunt)"],
-    ["/ledger?obligation=7", "Ut enim ad minim veniam, due 2026-11-02"],
+    ["/?open=bills&obligation=42", "Sed do eiusmod tempor (Incididunt)"],
+    ["/?open=bills&obligation=7", "Ut enim ad minim veniam, due 2026-11-02"],
   ])
 })
 
@@ -99,30 +99,27 @@ test("deferred rows carry no citation chip and stay out of the brief items", () 
   show(briefWith(deferredLines))
 
   // Only the one cited body line has a document link.
-  expect(container.querySelectorAll("a[href^='/documents/']")).toHaveLength(1)
+  expect(container.querySelectorAll("a[href^='/?open=document']")).toHaveLength(
+    1
+  )
   const items = container.querySelector("[aria-label='Brief items']")
   expect(items?.textContent).toContain("Lorem ipsum dolor sit amet.")
   expect(items?.textContent).not.toContain("Sed do")
 })
 
-test("an extraction deferred line is a button in the Deferred list, after the obligation links", () => {
+test("an extraction deferred line is a button in the same list, after the obligation links", () => {
   show(briefWith(deferredLines))
 
-  const rows = [
-    ...container.querySelectorAll(
-      "section[aria-labelledby='morning-brief-deferred-heading'] [role='listitem']"
-    ),
-  ].map((row) => row.querySelector("a, button")?.tagName)
-  expect(rows).toEqual(["A", "A", "BUTTON"])
-  expect(extractionRow()?.getAttribute("aria-label")).toBe(
-    'Open confirm card: Confirm total: "$12.00"'
+  const rows = [...container.querySelectorAll("[aria-label='Put off'] li")].map(
+    (row) => row.querySelector("a, button")?.tagName
   )
+  expect(rows).toEqual(["A", "A", "BUTTON"])
 })
 
-test("the Deferred list shows when the only deferred line is an extraction one", () => {
+test("the list shows when the only deferred line is an extraction one", () => {
   show(briefWith([deferredLines[2]!]))
 
-  expect(container.textContent).toContain("Deferred")
+  expect(container.textContent).toContain("Put off")
   expect(extractionRow()?.textContent).toBe('Confirm total: "$12.00"')
 })
 
@@ -137,14 +134,13 @@ test("an extraction line with a non-numeric id is not shown", () => {
     ])
   )
 
-  expect(container.textContent).not.toContain("Deferred")
+  expect(container.textContent).not.toContain("Put off")
 })
 
-test("clicking an extraction line posts its id and opens the queue link core returns", async () => {
+test("clicking an extraction line posts its id and opens the card that waits", async () => {
   const fetchMock = reply(Response.json(confirmCardResponse, { status: 201 }))
   vi.stubGlobal("fetch", fetchMock)
-  const onOpenQueue = vi.fn()
-  show(briefWith(deferredLines), { onOpenQueue })
+  show(briefWith(deferredLines))
 
   await act(async () => {
     extractionRow()?.click()
@@ -154,9 +150,9 @@ test("clicking an extraction line posts its id and opens the queue link core ret
   expect(JSON.parse(bodyOf(fetchMock.mock.calls[0]!))).toEqual({
     extractionId: 17,
   })
-  expect(onOpenQueue).toHaveBeenCalledWith(
-    "/queue?intent=intent-extraction-fixture"
-  )
+  expect(open).toHaveBeenCalledExactlyOnceWith("waiting", {
+    intent: "intent-extraction-fixture",
+  })
 })
 
 test("the row is disabled while the request is open, so a double click posts once", async () => {
@@ -176,17 +172,17 @@ test("the row is disabled while the request is open, so a double click posts onc
 
 test("a 401 signs the user out and does not navigate", async () => {
   vi.stubGlobal("fetch", reply(new Response(null, { status: 401 })))
-  const onOpenQueue = vi.fn()
-  const onSignedOut = vi.fn()
-  show(briefWith(deferredLines), { onOpenQueue, onSignedOut })
+  const replace = vi.fn()
+  vi.stubGlobal("location", { pathname: "/", search: "", replace })
+  show(briefWith(deferredLines))
 
   await act(async () => {
     extractionRow()?.click()
     await tick()
   })
 
-  expect(onSignedOut).toHaveBeenCalledTimes(1)
-  expect(onOpenQueue).not.toHaveBeenCalled()
+  expect(replace).toHaveBeenCalledTimes(1)
+  expect(open).not.toHaveBeenCalled()
 })
 
 test("a refused open stays on the page and re-enables the row", async () => {
@@ -199,17 +195,14 @@ test("a refused open stays on the page and re-enables the row", async () => {
       )
     )
   )
-  const onOpenQueue = vi.fn()
-  const onSignedOut = vi.fn()
-  show(briefWith(deferredLines), { onOpenQueue, onSignedOut })
+  show(briefWith(deferredLines))
 
   await act(async () => {
     extractionRow()?.click()
     await tick()
   })
 
-  expect(onOpenQueue).not.toHaveBeenCalled()
-  expect(onSignedOut).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
   expect(extractionRow()?.disabled).toBe(false)
 })
 
@@ -244,7 +237,6 @@ test("a field to confirm in the main list opens its confirm card too", async () 
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
     .mockResolvedValueOnce(Response.json(confirmCardResponse, { status: 201 }))
   vi.stubGlobal("fetch", fetchMock)
-  const onOpenQueue = vi.fn()
   show(
     briefWith([
       {
@@ -253,12 +245,11 @@ test("a field to confirm in the main list opens its confirm card too", async () 
         ledger: { type: "extraction", id: "23" },
         source: { documentId: "b".repeat(64), span: { start: 0, end: 4 } },
       },
-    ]),
-    { onOpenQueue }
+    ])
   )
   const row = () =>
     container.querySelector<HTMLButtonElement>(
-      "[aria-label='Brief items'] button[aria-label^='Open confirm card']"
+      "[aria-label='Brief items'] button"
     )
   const press = () =>
     act(async () => {
@@ -275,19 +266,19 @@ test("a field to confirm in the main list opens its confirm card too", async () 
   expect(JSON.parse(bodyOf(fetchMock.mock.calls[1]!))).toEqual({
     extractionId: 23,
   })
-  expect(onOpenQueue).toHaveBeenCalledWith(
-    "/queue?intent=intent-extraction-fixture"
-  )
+  expect(open).toHaveBeenCalledExactlyOnceWith("waiting", {
+    intent: "intent-extraction-fixture",
+  })
 })
 
 test("deferred section sits above the coverage line", () => {
   show(briefWith(deferredLines))
 
   const text = container.textContent ?? ""
-  expect(text.indexOf("Deferred")).toBeGreaterThan(
+  expect(text.indexOf("Put off")).toBeGreaterThan(
     text.indexOf("Lorem ipsum dolor sit amet.")
   )
-  expect(text.indexOf("Deferred")).toBeLessThan(
+  expect(text.indexOf("Put off")).toBeLessThan(
     text.indexOf("Read 4 new messages")
   )
 })
@@ -325,17 +316,61 @@ test("gives each line its own row, linking replies and the counted rest to the r
   )
 
   const rows = (list: string) =>
-    [...container.querySelectorAll(`${list} [role='listitem']`)].map((row) => [
-      row.querySelector("a:not([href^='/documents/'])")?.getAttribute("href"),
+    [...container.querySelectorAll(`${list} li`)].map((row) => [
+      row
+        .querySelector("a:not([href^='/?open=document'])")
+        ?.getAttribute("href"),
       row.textContent?.replace(/\d+$/, ""),
     ])
   expect(rows("[aria-label='Brief items']")).toEqual([
-    ["/ledger?obligation=10", "Lorem ipsum dolor sit amet."],
-    ["/ledger/replies", "Reply to Avery Quinn: Venue options, waiting 3 days"],
-    ["/ledger/replies", "12 more replies"],
+    ["/?open=bills&obligation=10", "Lorem ipsum dolor sit amet."],
+    ["/?open=replies", "Reply to Avery Quinn: Venue options, waiting 3 days"],
+    ["/?open=replies", "12 more replies"],
   ])
-  expect(rows("section")).toEqual([
-    ["/ledger/replies", "Waiting on Blair Stone: Roof quote, for 5 days"],
-    ["/ledger", "4 more"],
+  expect(rows("[aria-label='Put off']")).toEqual([
+    ["/?open=replies", "Waiting on Blair Stone: Roof quote, for 5 days"],
+    ["/?open=bills", "4 more"],
   ])
+})
+
+test("a card shows what is overdue with its source, and counts the rest of that", () => {
+  const line = (
+    id: string,
+    kind: "due" | "overdue" = "overdue"
+  ): CoreApiBrief["lines"][number] => ({
+    kind,
+    text: `Lorem ${id}`,
+    ledger: { type: "obligation", id },
+    source: { documentId: "b".repeat(64), span: { start: 0, end: 4 } },
+  })
+  show(
+    briefWith([
+      line("11"),
+      line("12"),
+      line("13"),
+      line("14"),
+      ...deferredLines,
+    ]),
+    "card"
+  )
+  expect(
+    [...container.querySelectorAll("li")].map((li) => li.textContent)
+  ).toEqual(["Lorem 111", "Lorem 122"])
+  expect(container.querySelectorAll("a[href^='/?open=document']")).toHaveLength(
+    2
+  )
+  expect(
+    container.querySelector("a[href='/?open=day&full=1']")?.textContent
+  ).toBe("2 more overdue")
+
+  show(briefWith([line("11")]), "card")
+  expect(container.querySelector("a[href='/?open=day&full=1']")).toBeNull()
+
+  show(briefWith([line("11", "due")]), "card")
+  expect(container.textContent).toBe("")
+})
+
+test("a card says nothing about a brief whose lines are all settled", () => {
+  show({ ...briefWith([]), lines: [] }, "card")
+  expect(container.textContent).toBe("")
 })

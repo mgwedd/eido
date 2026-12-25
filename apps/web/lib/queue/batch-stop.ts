@@ -10,7 +10,7 @@ import {
   type BatchReason,
 } from "@/lib/approval/batch"
 import { signApproval } from "@/lib/approval/sign"
-import { loadQueue } from "@/lib/queue/api"
+import { forgetQueue, loadQueue } from "@/lib/queue/api"
 import { canJoin } from "@/lib/queue/batch"
 import type { PendingIntent } from "@/lib/today"
 
@@ -24,6 +24,9 @@ export type Stop = {
   /** The id to prepare to see it as it is now; absent when it can't go with the others any more. */
   look?: string
 }
+
+/** What waits, as it was just read. `total`: how many in all, when that is more than are listed. */
+export type Waiting = { intents: PendingIntent[]; total?: number }
 
 /** "Garden plan changed, so nothing was approved yet." */
 export function stopText(name: string, why: StopReason): string {
@@ -57,25 +60,31 @@ export async function findStop(
   ids: readonly string[],
   named: string | undefined,
   why: StopReason
-): Promise<{ stop?: Stop; waiting?: readonly PendingIntent[] }> {
+): Promise<{ stop?: Stop; waiting?: Waiting }> {
+  // The gate just said that the list is not what it was.
+  forgetQueue()
   const load = await loadQueue()
   if (!load.ok) {
     if (named === undefined) return {}
     const still = why === "changed" || why === "reopened"
     return { stop: { id: named, why, ...(still ? { look: named } : {}) } }
   }
-  const waiting = load.value
-  const waits = (id: string) => waiting.some((intent) => intent.id === id)
+  const waiting: Waiting = {
+    intents: load.value,
+    ...(load.total === undefined ? {} : { total: load.total }),
+  }
+  const { intents } = waiting
+  const waits = (id: string) => intents.some((intent) => intent.id === id)
   const id = named ?? ids.find((one) => !waits(one))
   if (id === undefined) return { waiting }
-  const edited = waiting.find((intent) => intent.editedFrom === id)
-  const now = edited ?? waiting.find((intent) => intent.id === id)
+  const edited = intents.find((intent) => intent.editedFrom === id)
+  const now = edited ?? intents.find((intent) => intent.id === id)
   if (now === undefined) return { stop: { id, why: "gone" }, waiting }
   if (
     why === "alone" ||
     !canJoin(
       now,
-      waiting.filter((intent) => intent.id !== id && ids.includes(intent.id))
+      intents.filter((intent) => intent.id !== id && ids.includes(intent.id))
     )
   )
     return { stop: { id, why: "alone" }, waiting }

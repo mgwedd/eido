@@ -2,8 +2,14 @@ import type { DatabaseSync } from "node:sqlite"
 import type { Intent } from "@eido/schemas"
 import { ControlStateError, requireControlState } from "../control-checkpoint"
 import { letGoByEmailRule } from "../email-rule-mark"
-import { CLOSED_REASON, partyOf } from "../intents"
-import { confirmStored, decideStep, unaskedKind } from "./places"
+import {
+  AGAIN_REASON,
+  askedAgain,
+  CLOSED_REASON,
+  confirmOf,
+  partyOf,
+} from "../intents"
+import { decideStep, unaskedKind } from "./places"
 import { stepRules } from "./step-rules"
 
 // The last word before a write runs (ADR 0023). A step may have waited for minutes or days, so
@@ -46,7 +52,7 @@ function tapped(
     .get(step.id)
   return (
     row?.["payload_hash"] === step.hash &&
-    confirmStored({
+    confirmOf(db, step.id, {
       kind,
       injection_reasons_json: step.injectionJson,
       edited_from: row["edited_from"],
@@ -73,11 +79,13 @@ export function runProblem(
   | "missing_approval"
   | "asks_now"
   | "connector_unavailable"
+  | typeof AGAIN_REASON
   | typeof CLOSED_REASON
   | undefined {
   const party = partyOf(db, step.id)
   if (step.tier === "approval") {
     if (!ownerApproved(db, step, intent.kind)) return "missing_approval"
+    if (askedAgain(db, step.id)) return AGAIN_REASON
   } else {
     const unasked = unaskedKind(intent.kind, party)
     if (

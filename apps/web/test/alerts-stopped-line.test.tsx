@@ -55,9 +55,7 @@ test("says that alerts stopped when the gate dropped this device, and links to t
   expect(container.querySelector('[role="status"]')?.textContent).toContain(
     TEXT
   )
-  expect(container.querySelector("a")?.getAttribute("href")).toBe(
-    "/settings#notifications"
-  )
+  expect(container.querySelector("a")?.getAttribute("href")).toBe("/?open=look")
 })
 
 test("says so when the browser dropped the subscription the gate still has", async () => {

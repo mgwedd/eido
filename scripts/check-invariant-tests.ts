@@ -327,6 +327,11 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/intents.test.ts",
     "invariant: closing a line takes effect on something already waiting",
   ],
+  // What was altered after it was approved takes a new signature (ADR 0024).
+  [
+    "packages/gate/src/internal/altered-approval.test.ts",
+    "invariant: a tap never approves what was altered and put up again, nor an edit of it",
+  ],
   // What a closing ends, and what no search, window or order may tell.
   [
     "packages/gate/src/internal/access/carried-every.test.ts",

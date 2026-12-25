@@ -73,7 +73,7 @@ afterEach(() => {
 })
 
 describe("Queue without a passkey", () => {
-  test("links to enrolment instead of Approve when no passkey is enrolled", async () => {
+  test("links to enrolment instead of Send when no passkey is enrolled", async () => {
     stubGate(() =>
       Promise.resolve(
         Response.json({
@@ -84,14 +84,14 @@ describe("Queue without a passkey", () => {
       )
     )
     await render()
-    const link = document.querySelector('a[href="/enroll?next=%2Fqueue"]')
-    expect(link?.textContent).toBe("Enroll this device")
-    expect(buttonLabels().some((label) => label.startsWith("Approve"))).toBe(
-      false
+    const link = document.querySelector(
+      'a[href="/enroll?next=%2F%3Fopen%3Dwaiting%26intent%3Dintent-a"]'
     )
+    expect(link?.textContent).toBe("Set up this device")
+    expect(buttonLabels().some((label) => label.startsWith("Send"))).toBe(false)
   })
 
-  test("keeps Approve when a passkey is enrolled", async () => {
+  test("keeps Send when a passkey is enrolled", async () => {
     stubGate(() =>
       Promise.resolve(
         Response.json({
@@ -103,17 +103,13 @@ describe("Queue without a passkey", () => {
     )
     await render()
     expect(document.querySelector('a[href^="/enroll"]')).toBeNull()
-    expect(buttonLabels().some((label) => label.startsWith("Approve"))).toBe(
-      true
-    )
+    expect(buttonLabels().some((label) => label.startsWith("Send"))).toBe(true)
   })
 
-  test("keeps Approve when the gate cannot say", async () => {
+  test("keeps Send when the gate cannot say", async () => {
     stubGate(() => Promise.resolve(new Response("down", { status: 503 })))
     await render()
     expect(document.querySelector('a[href^="/enroll"]')).toBeNull()
-    expect(buttonLabels().some((label) => label.startsWith("Approve"))).toBe(
-      true
-    )
+    expect(buttonLabels().some((label) => label.startsWith("Send"))).toBe(true)
   })
 })

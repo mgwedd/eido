@@ -2,6 +2,8 @@
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { Open } from "../components/things/context"
+import CollectionsThing from "../components/things/collections"
 import { CollectionsView } from "../components/collections-view"
 import { stubCollectionsCore } from "./collections-harness"
 import {
@@ -17,7 +19,9 @@ import {
   ROOF_ID,
   TAXES_ID,
   taxesMembers,
+  THREAD_ID,
 } from "./fixtures/collections"
+import { Shell } from "./thing-harness"
 import { button } from "./upload-harness"
 import { waitUntil, WAITING_TEST_TIMEOUT_MS } from "./wait-until"
 
@@ -25,8 +29,12 @@ import { waitUntil, WAITING_TEST_TIMEOUT_MS } from "./wait-until"
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
 
+const push = vi.fn()
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
+
 let container: HTMLElement
 let root: Root
+const openThing = vi.fn<Open>()
 
 beforeEach(() => {
   container = document.createElement("div")
@@ -38,11 +46,13 @@ afterEach(() => {
   act(() => root.unmount())
   container.remove()
   vi.unstubAllGlobals()
+  openThing.mockClear()
+  push.mockClear()
 })
 
 async function show(tree: ReactNode) {
   await act(async () => {
-    root.render(tree)
+    root.render(<Shell open={openThing}>{tree}</Shell>)
     await tick()
   })
 }
@@ -57,8 +67,8 @@ const listRows = () =>
   )
 const memberNames = () =>
   Array.from(
-    container.querySelectorAll('[aria-label^="Documents in "] > div > div')
-  ).map((row) => row.querySelector("span:nth-child(2) > span")?.textContent)
+    container.querySelectorAll('[aria-label^="Documents in "] > li')
+  ).map((row) => row.querySelector("a")?.textContent)
 
 async function open(core = stubCollectionsCore(), id: string = TAXES_ID) {
   await show(<CollectionsView selectedId={id} />)
@@ -71,18 +81,49 @@ const sent = (core: ReturnType<typeof stubCollectionsCore>, method: string) =>
 
 describe("opening a collection", () => {
   test(
-    "each row links to its collection and the open one is marked current",
+    "each row opens its collection, at the size the list has",
     async () => {
       stubCollectionsCore()
-      await show(<CollectionsView selectedId={ROOF_ID} />)
+      await show(<CollectionsThing params={{}} size="card" />)
       await waitUntil(() => listRows().length === 2, "list did not load")
       expect(listRows().map((row) => row.getAttribute("href"))).toEqual([
-        `/documents/collections?collection=${TAXES_ID}`,
-        `/documents/collections?collection=${ROOF_ID}`,
+        `/?open=collections&collection=${TAXES_ID}`,
+        `/?open=collections&collection=${ROOF_ID}`,
       ])
-      expect(listRows().map((row) => row.getAttribute("aria-current"))).toEqual(
-        [null, "true"]
+      await show(<CollectionsThing params={{}} size="full" />)
+      expect(listRows()[0]?.getAttribute("href")).toBe(
+        `/?open=collections&collection=${TAXES_ID}&full=1`
       )
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "All collections goes back to the list",
+    async () => {
+      await open()
+      await press(container, "All collections")
+      expect(openThing).toHaveBeenCalledWith("collections", undefined, {
+        full: true,
+      })
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "Ask about this starts a chat on the collection",
+    async () => {
+      const core = await open()
+      await press(container, "Ask about this")
+      await waitUntil(() => push.mock.calls.length > 0, "no chat")
+      expect(sent(core, "POST")).toEqual([
+        {
+          method: "POST",
+          url: "/api/core/conversations",
+          body: { collectionId: TAXES_ID, title: "Rental taxes" },
+        },
+      ])
+      expect(push).toHaveBeenCalledExactlyOnceWith(`/?thread=${THREAD_ID}`)
     },
     WAITING_TEST_TIMEOUT_MS
   )
@@ -160,7 +201,10 @@ describe("opening a collection", () => {
       await show(
         <CollectionsView selectedId="99999999-9999-4999-8999-999999999999" />
       )
-      await waitUntil(() => listRows().length === 2, "list did not load")
+      await waitUntil(
+        () => text().includes("This collection is not here."),
+        "list did not load"
+      )
       expect(heading()).toBeNull()
       expect(
         core.calls.some((call) => call.url.startsWith("/api/core/documents"))
@@ -221,13 +265,11 @@ describe("opening a collection", () => {
 
 describe("renaming a collection", () => {
   test(
-    "sends the trimmed name and shows it in the header and the list",
+    "sends the trimmed name and shows it",
     async () => {
       const core = await open()
-      await press(container, "Rename collection")
-      const input = container.querySelector<HTMLInputElement>(
-        'input[aria-label="Collection name"]'
-      )
+      await press(container, "Rename")
+      const input = container.querySelector<HTMLInputElement>("form input")
       expect(input?.value).toBe("Rental taxes")
       await typeName(container, "  Studio receipts ")
       await submitForm(container)
@@ -240,7 +282,6 @@ describe("renaming a collection", () => {
         },
       ])
       expect(container.querySelector("form")).toBeNull()
-      expect(listRows()[0]?.textContent).toContain("Studio receipts")
     },
     WAITING_TEST_TIMEOUT_MS
   )
@@ -249,7 +290,7 @@ describe("renaming a collection", () => {
     "Save is off for a blank name and nothing is sent",
     async () => {
       const core = await open()
-      await press(container, "Rename collection")
+      await press(container, "Rename")
       await typeName(container, "   ")
       expect(button(container, "Save").disabled).toBe(true)
       await submitForm(container)
@@ -262,7 +303,7 @@ describe("renaming a collection", () => {
     "keeping the same name closes the form without a call",
     async () => {
       const core = await open()
-      await press(container, "Rename collection")
+      await press(container, "Rename")
       await typeName(container, "Rental taxes ")
       await submitForm(container)
       expect(container.querySelector("form")).toBeNull()
@@ -275,7 +316,7 @@ describe("renaming a collection", () => {
     "Cancel closes the form and keeps the name",
     async () => {
       const core = await open()
-      await press(container, "Rename collection")
+      await press(container, "Rename")
       await typeName(container, "Something else")
       await press(container, "Cancel")
       expect(container.querySelector("form")).toBeNull()
@@ -289,7 +330,7 @@ describe("renaming a collection", () => {
     "a name that is taken keeps the form open with the name, until the next edit",
     async () => {
       await open(stubCollectionsCore({ rename: "taken" }))
-      await press(container, "Rename collection")
+      await press(container, "Rename")
       await typeName(container, "Roof repair")
       await submitForm(container)
       await waitUntil(
@@ -300,9 +341,7 @@ describe("renaming a collection", () => {
         "A collection named Roof repair already exists."
       )
       expect(
-        container
-          .querySelector('input[aria-label="Collection name"]')
-          ?.getAttribute("aria-invalid")
+        container.querySelector("form input")?.getAttribute("aria-invalid")
       ).toBe("true")
       expect(heading()).toBe("Rental taxes")
       await typeName(container, "Roof repairs")
@@ -315,7 +354,7 @@ describe("renaming a collection", () => {
     "a failed rename says nothing changed and Retry sends it again",
     async () => {
       const core = await open(stubCollectionsCore({ rename: "fail" }))
-      await press(container, "Rename collection")
+      await press(container, "Rename")
       await typeName(container, "Studio receipts")
       await submitForm(container)
       await waitUntil(
@@ -339,7 +378,7 @@ describe("renaming a collection", () => {
     "a rename core answers with something else counts as failed",
     async () => {
       await open(stubCollectionsCore({ rename: "malformed" }))
-      await press(container, "Rename collection")
+      await press(container, "Rename")
       await typeName(container, "Studio receipts")
       await submitForm(container)
       await waitUntil(
@@ -358,7 +397,7 @@ describe("archiving a collection", () => {
     "asks first, and Cancel sends nothing",
     async () => {
       const core = await open()
-      await press(container, "Archive collection")
+      await press(container, "Archive")
       expect(text()).toContain("Archive Rental taxes?")
       await press(container, "Cancel")
       expect(text()).not.toContain("Archive Rental taxes?")
@@ -368,15 +407,13 @@ describe("archiving a collection", () => {
   )
 
   test(
-    "Archive sends archived: true, drops the collection from the list and says so",
+    "Archive sends archived: true and says so",
     async () => {
       const core = await open()
-      await press(container, "Archive collection")
+      await press(container, "Archive")
       await press(container, "Archive")
       await waitUntil(
-        () =>
-          textOf(container, '[role="status"]') ===
-          "Rental taxes archived. Its threads stay readable.",
+        () => textOf(container, '[role="status"]') === "Rental taxes archived.",
         "not archived"
       )
       expect(sent(core, "PATCH")).toEqual([
@@ -385,9 +422,6 @@ describe("archiving a collection", () => {
           url: `/api/core/collections/${TAXES_ID}`,
           body: { archived: true },
         },
-      ])
-      expect(listRows().map((row) => row.textContent)).toEqual([
-        expect.stringContaining("Roof repair"),
       ])
       expect(heading()).toBeNull()
     },
@@ -398,7 +432,7 @@ describe("archiving a collection", () => {
     "a failed archive closes the question, says nothing changed and Retry sends it again",
     async () => {
       const core = await open(stubCollectionsCore({ archive: "fail" }))
-      await press(container, "Archive collection")
+      await press(container, "Archive")
       await press(container, "Archive")
       await waitUntil(
         () => textOf(container, '[role="alert"]') !== null,
@@ -408,7 +442,6 @@ describe("archiving a collection", () => {
         "Couldn't update the collection. Nothing changed."
       )
       expect(heading()).toBe("Rental taxes")
-      expect(listRows()).toHaveLength(2)
       core.mode.archive = "ok"
       await press(container, "Retry")
       await waitUntil(() => heading() === null, "not archived")
@@ -436,7 +469,7 @@ describe("removing a document", () => {
         },
       ])
       expect(textOf(container, '[role="status"]')).toBe(
-        "Removed roof-quote.pdf from Rental taxes. The document is still in Documents."
+        "Removed roof-quote.pdf. It is still in Documents."
       )
       expect(text()).not.toContain("Rental · Quote")
       expect(memberNames()).toHaveLength(taxesMembers.length - 1)

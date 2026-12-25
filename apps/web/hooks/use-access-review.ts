@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { accessOffers, LATEST_EDITION } from "@eido/schemas"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { loadAccess } from "@/lib/access/api"
 import { partiesOf } from "@/lib/access/draft"
 import { stoppedWords } from "@/lib/access/extra"
@@ -58,7 +59,10 @@ export function useAccessReview(): {
     )
     return () => controller.abort()
   }, [attempt])
-  useRefreshOnReturn(() => setAttempt((n) => n + 1))
+  const readAgain = () => setAttempt((n) => n + 1)
+  useRefreshOnReturn(readAgain)
+  // Answered in the access card, or put away on another copy of the day.
+  const changed = useSettingsChanged(readAgain)
   if (due === undefined) return null
   return {
     stopped: due.stopped,
@@ -70,6 +74,7 @@ export function useAccessReview(): {
       } catch {
         // Private browsing: it is put away until the page is opened again.
       }
+      changed()
     },
   }
 }

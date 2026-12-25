@@ -212,9 +212,7 @@ describe("places and names", () => {
   })
 
   test("what decided it is said by name", () => {
-    expect(sourceWords(bare(), "dial", "area:email")).toBe(
-      "Set by the main dial"
-    )
+    expect(sourceWords(bare(), "dial", "area:email")).toBeNull()
     expect(sourceWords(bare(), "area:email", "group:garden")).toBe(
       "Set by your Email rule"
     )
@@ -349,7 +347,7 @@ describe("stopping an area", () => {
       act: 0,
     })
     expect(gets(stopped, "email", [])).toMatchObject({ see: 60, act: 0 })
-    // Eido reads what the owner connected, so there is nothing else to stop.
+    // eido reads what the owner connected, so there is nothing else to stop.
     expect(
       lineOf(stopArea(bare(), { party: "eido", area: "email" }), {
         ...EMAIL,
@@ -415,6 +413,7 @@ describe("stopping an area", () => {
         expect(left, `${area} ${JSON.stringify(rules)}`).toEqual([])
       }
     }
+    // Three hundred sets of rules, each read for every area.
   }, 30_000)
 })
 

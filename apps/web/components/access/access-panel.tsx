@@ -9,7 +9,6 @@ import {
   actInWords,
   actTip,
   areasInWords,
-  areaThing,
   AREA_WORDS,
   groupAreas,
   mostAct,
@@ -44,7 +43,6 @@ import {
   partsOf,
   placeOf,
   removeLine,
-  stillGives,
   toggleArea,
   type Still,
   type AccessPair,
@@ -87,14 +85,14 @@ function tipsFor(
       ? [
           {
             label: "About topics",
-            text: "A topic is a guess. When Eido isn’t sure it keeps the item back, and a topic never lets a change skip asking you.",
+            text: "A topic is a guess. When eido isn’t sure it keeps the item back, and a topic never lets a change skip asking you.",
           },
         ]
       : who?.kind === "sender"
         ? [
             {
               label: kind,
-              text: "Eido goes by the mail you sent yourself, never by what a sender says.",
+              text: "It goes by the mail you sent yourself, never by what a sender says.",
             },
           ]
         : []
@@ -109,9 +107,11 @@ function Sentence({
   selection,
   parties,
   advice,
+  short = false,
   onFill,
   onAdd,
 }: Pick<RuleProps, "draft" | "selection" | "parties" | "onFill" | "onAdd"> & {
+  short?: boolean
   /** What eido recommends about the rule just drawn. */
   advice: string | null
 }) {
@@ -124,10 +124,11 @@ function Sentence({
           rules={draft}
           at={{ ...selection, area }}
           parties={parties}
+          short={short}
           onFill={onFill}
           onAdd={onAdd}
         />
-        <span className="-mt-1.5 flex shrink-0">
+        <span className="-mt-1.5 flex shrink-0 gap-6">
           {tipsFor(draft, selection, area).map(({ label, text }) => (
             <InfoTip key={label} label={label}>
               {text}
@@ -187,21 +188,27 @@ function stillWords(rules: GateAccessRules, { pair, areas }: Still): string {
 export function RuleHead({
   advice,
   waiting,
-  carried,
+  stops,
+  still,
   busy,
   onNew,
   onStop,
   onPutBack,
+  compact,
   ...props
 }: RuleProps & {
   advice: string | null
+  /** In a card: the rule, what goes on beside it and the way back. The rest is at full size. */
+  compact: boolean
   /**
-   * How many waiting changes the button lets go of; "some" when only the gate could tell which of
+   * How many waiting changes the buttons let go of; "some" when only the gate could tell which of
    * those that wait. Undefined when nothing says.
    */
   waiting: number | "some" | undefined
-  /** To-do changes still run from an earlier setting, whatever the rules say. */
-  carried: boolean
+  /** The rule gives something that one press can stop. */
+  stops: boolean
+  /** The rules that go on giving something though this one is closed. */
+  still: readonly Still[]
   busy: boolean
   /** Starts another rule beside this one. */
   onNew: () => void
@@ -212,22 +219,11 @@ export function RuleHead({
 }) {
   const { saved, draft, selection, party, onEdit } = props
   const { thing } = selection
-  const { area } = placeOf(draft, thing, selection.area)
-  const level = levelAt(draft, placeOf(draft, thing, area), party.id)
-  const gets = (party.reads && level.see > 0) || level.act > 0
-  // Worked out only when it is asked: with hundreds of rules it takes a moment.
-  const still =
-    (party.reads ? level.see : level.act) > 0
-      ? []
-      : stillGives(draft, selection)
-  const whole = thing === areaThing(area)
-  const stops =
-    gets || (whole && (still.length > 0 || (carried && area === "todos")))
   const drawn = lineOf(draft, selection) !== undefined
   return (
     <>
       <h2 className="sr-only">{ruleName(draft, selection)}</h2>
-      <Sentence {...props} advice={advice} />
+      <Sentence {...props} advice={advice} short={compact} />
       {still.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-3 text-sm">
           <p>
@@ -249,20 +245,20 @@ export function RuleHead({
           </Button>
         </div>
       ) : null}
-      {stops && waiting !== undefined && waiting !== 0 ? (
+      {waiting !== undefined && waiting !== 0 ? (
         <p className="text-sm">
           {waiting === "some"
-            ? "Stopping it can drop changes waiting in the Queue."
-            : `Stopping it drops ${waiting === 1 ? "1 change" : `${String(waiting)} changes`} waiting in the Queue.`}
+            ? "Stopping it can drop changes waiting for you."
+            : `Stopping it drops ${waiting === 1 ? "1 change" : `${String(waiting)} changes`} waiting for you.`}
         </p>
       ) : null}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 empty:hidden">
         {stops ? (
           <ConfirmButton
             strength="tap"
             action={stopWords(draft, thing, party)}
             variant="outline"
-            className="h-auto min-h-11 whitespace-normal"
+            className="min-h-11"
             busy={busy}
             onConfirm={() => onStop([{ thing, party: party.id }])}
           />
@@ -272,11 +268,13 @@ export function RuleHead({
             Put back
           </Button>
         )}
-        <Button variant="outline" className="min-h-11" onClick={onNew}>
-          <Plus aria-hidden />
-          New rule
-        </Button>
-        {drawn ? (
+        {compact ? null : (
+          <Button variant="outline" className="min-h-11" onClick={onNew}>
+            <Plus aria-hidden />
+            New rule
+          </Button>
+        )}
+        {drawn && !compact ? (
           <Button
             variant="ghost"
             className="min-h-11"

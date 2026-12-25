@@ -1,6 +1,7 @@
 import type {
   GateFileRoots,
   GateInferenceRoutes,
+  GateMessagesAllowlist,
   GatePassSettings,
   GateSettingsTools,
   InferenceBucket,
@@ -13,7 +14,7 @@ import { approvedFileRoots, fileRoots } from "./files/file-roots"
 import { inferenceRoutes } from "./inference/assignments"
 import { messagesAllowlist } from "./messages/allowlist"
 import { storeNarrowing } from "./narrowing"
-import { auditRows } from "./test-fixtures"
+import { auditRows, WEBAUTHN } from "./test-fixtures"
 import { OpensAccess, OwnerTableUnverified } from "./owner-table"
 import type { OwnerTable } from "./owner-table"
 import { passSettings } from "./pass/settings"
@@ -295,6 +296,23 @@ describe("the AI models a task may go to", () => {
 })
 
 describe("invariant: what the owner closed on a setting stays closed", () => {
+  it("cannot be opened again by a signature that was prepared before", () => {
+    const both: GateMessagesAllowlist = { conversations: ["chat-a", "chat-b"] }
+    gate.set(messagesAllowlist, both)
+    const prepared = messagesAllowlist.prepare(gate.db, both)
+    messagesAllowlist.narrow(gate.db, { conversations: ["chat-a"] })
+    expect(() =>
+      messagesAllowlist.set(gate.db, both, {
+        config: WEBAUTHN,
+        request: gate.sign(prepared),
+      })
+    ).toThrow("control approval refused")
+    expect(messagesAllowlist.approved(gate.db)).toEqual({
+      conversations: ["chat-a"],
+    })
+    expect(gate.denied()).toBeUndefined()
+  })
+
   it("is not used once the row is not the one the gate wrote", () => {
     gate.set(messagesAllowlist, { conversations: ["chat-a", "chat-b"] })
     messagesAllowlist.narrow(gate.db, { conversations: [] })

@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Connectors page. Imported by tests only; never by app code
+// Synthetic fixtures for the Connections card. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
 import type {
   CoreApiConnectorSyncStatus,
@@ -77,6 +77,14 @@ const driveDrifted: Connector = {
   ...drive,
   enabled: false,
   drift: { added: ["drive.move_bulk"], removed: ["drive.save"] },
+  update: {
+    manifestHash: "e".repeat(64),
+    added: [
+      "drive.move_bulk",
+      "network: POST files.example.invalid/v3 and below",
+    ],
+    removed: ["drive.save"],
+  },
 }
 
 const sharedBridgeOpen: GateConnectorSettings["connectors"] = [
@@ -115,10 +123,6 @@ const gmailNoEntity: SyncOutcome = {
   reason: "entity_required",
 }
 
-const driveNoEntity: SyncOutcome = { ...gmailNoEntity, name: "drive" }
-
-const protonNoEntity: SyncOutcome = { ...gmailNoEntity, name: "proton-mail" }
-
 const thingsRunFailed: SyncOutcome = {
   name: "things",
   outcome: "failed",
@@ -136,14 +140,12 @@ export {
   driveDisabled,
   driveDrifted,
   filesUnavailable,
-  driveNoEntity,
   gmail,
   gmailNoEntity,
   gmailSynced,
   protonCalendarOpen,
   macOfflineConnectors,
   protonMailOpen,
-  protonNoEntity,
   sharedBridgeOpen,
   thingsRunFailed,
   thingsUnavailable,

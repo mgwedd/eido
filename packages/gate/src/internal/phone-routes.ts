@@ -43,7 +43,10 @@ import {
   getMessagesConversations,
   prepareMessagesConversationsRoute,
 } from "./messages/routes"
-import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
+import {
+  listPushSubscriptions,
+  removePushSubscription,
+} from "./push-subscriptions"
 import {
   completeSettingsToolsRoute,
   getSettingsTools,
@@ -86,6 +89,11 @@ import {
   discardDraft,
   tap,
 } from "./phone/approvals"
+import {
+  alteredView,
+  discardAlteredRoute,
+  resendAltered,
+} from "./phone/altered"
 import { notRunList } from "./phone/not-run"
 import { batchDecision, tapMany } from "./phone/batch"
 import { undo, undoRun } from "./phone/undo"
@@ -146,7 +154,7 @@ import type { PhoneState } from "./phone/types"
 // plane's routes do not exist here, signed in or not. Revoking a passkey here (#1229) is a signed
 // control change, and never revokes the last passkey: that stays on the control socket. The stack admin routes (`/admin/*`,
 // #659) relay the stack supervisor; see admin-routes.ts. Issuing an enrolment code from the web
-// Admin page (`/admin/enrolment-codes`, #660) is a signed control change. The one
+// web app (`/admin/enrolment-codes`, #660) is a signed control change. The one
 // exception is the allowed-folder list (`GET /file-roots`, #574), served beside the signed
 // ceremony that changes it; file reads (`POST /files`) stay on the data plane. Credential
 // status, login and enrolment need no session: enrolment needs a single-use code the owner
@@ -221,6 +229,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
   { method: "POST", path: "/executions/:id/resolve", tier: "session" },
   { method: "GET", path: "/executions/not-run", tier: "session" },
+  // A write stopped because it was altered after its approval (ADR 0024). `resend` only proposes:
+  // what it answers with is signed through "/approvals/:id/decision".
+  { method: "GET", path: "/executions/:id/altered", tier: "session" },
+  { method: "POST", path: "/executions/:id/altered/resend", tier: "session" },
+  { method: "POST", path: "/executions/:id/altered/discard", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
@@ -442,6 +455,12 @@ function route(
       return discardDraft(state, request, matched.id)
     case "/executions/not-run":
       return notRunList(state, now)
+    case "/executions/:id/altered":
+      return alteredView(state, matched.id)
+    case "/executions/:id/altered/resend":
+      return resendAltered(state, request, matched.id)
+    case "/executions/:id/altered/discard":
+      return discardAlteredRoute(state, request, matched.id)
     case "/push/key":
       return state.push === undefined
         ? apiError(503, "unavailable", "push is not configured")
@@ -452,11 +471,7 @@ function route(
       return request.method === "GET"
         ? {
             status: 200,
-            body: {
-              subscriptions: pushSubscriptions(state.db).map(({ id }) => ({
-                id,
-              })),
-            },
+            body: { subscriptions: listPushSubscriptions(state.db) },
           }
         : registerPush(state, request)
     case "/push/prepare":

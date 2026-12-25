@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAlteredText",
+  "description": "Payload text, bounded. cut is true when only its start is here.",
+  "type": "object",
+  "properties": {
+    "payload": {
+      "type": "string",
+      "maxLength": 200000
+    },
+    "cut": {
+      "type": "boolean"
+    }
+  },
+  "required": ["payload", "cut"],
+  "additionalProperties": false
+}

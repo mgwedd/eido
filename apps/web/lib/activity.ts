@@ -1,5 +1,6 @@
 import { displayName } from "@/lib/connectors"
 import type { ThingsTodos } from "@/lib/queue/todos"
+import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   gateAuditActionLabel,
@@ -24,9 +25,9 @@ const CHAIN_URL = "/api/gate/audit/chain"
 const historyUrl = (intentId: string) =>
   `/api/gate/approvals/${encodeURIComponent(intentId)}/history`
 
-/** The page's own route for an intent's history view. */
+/** Opens one change with every step it took. */
 export const intentHref = (intentId: string) =>
-  `/activity?intent=${encodeURIComponent(intentId)}`
+  thingHref("done", { intent: intentId })
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -87,7 +88,11 @@ export function entryName(
     : todos.get(entry.thingsTodoId)?.title || undefined
 }
 
-export const ACTOR_LABEL = { you: "you", auto: "auto", gate: "Eido" } as const
+export const ACTOR_LABEL = {
+  you: "you",
+  auto: "eido on its own",
+  gate: "eido",
+} as const
 
 /** "Oct 18, 2026, 9:04:12 AM" in the viewer's locale and time zone. */
 export function formatTimestamp(iso: string): string {
@@ -133,6 +138,12 @@ export function formatDayTime(iso: string, now: Date = new Date()): string {
   }).format(date)
   return `${day}, ${time}`
 }
+
+/** The same inside a line: "today, 9:04 AM". */
+export const dayTimeWithin = (iso: string, now?: Date): string =>
+  formatDayTime(iso, now).replace(/^(?:Today|Yesterday)/, (day) =>
+    day.toLowerCase()
+  )
 
 export type DayGroup = { key: string; label: string; entries: AuditEntry[] }
 
@@ -184,6 +195,46 @@ export function mergePage(
   return [...loaded, ...page.filter((entry) => !seen.has(entry.seq))]
 }
 
+/** The owner signing in and out. A refused one is not among them: that is worth seeing. */
+const SIGN_INS: ReadonlySet<string> = new Set([
+  "session.created",
+  "session.stepped_up",
+  "session.elevation_used",
+  "session.logged_out",
+])
+
+/**
+ * The latest things done by one actor, one row for each change: its approval, its run and its undo
+ * are separate entries, and the one that can be undone stands for them. `except` holds the changes
+ * that are shown elsewhere. A sign-in is only in the full record.
+ */
+export function latestDeeds(
+  entries: readonly AuditEntry[],
+  actor: AuditEntry["displayActor"],
+  except: readonly string[] = []
+): AuditEntry[] {
+  const deeds = new Map<string, AuditEntry>()
+  for (const entry of entries) {
+    if (SIGN_INS.has(entry.action)) continue
+    const intentId = intentIdOf(entry)
+    if (intentId !== null && except.includes(intentId)) continue
+    const key = intentId ?? `entry ${String(entry.seq)}`
+    const known = deeds.get(key)
+    if (known === undefined || (known.undo === "none" && entry.undo !== "none"))
+      deeds.set(key, entry)
+  }
+  return [...deeds.values()].filter((entry) => entry.displayActor === actor)
+}
+
+/** Who asked for a change, from its own rows; undefined when they start after it was asked for. */
+export function proposedBy(
+  own: readonly AuditEntry[]
+): "Claude" | "eido" | undefined {
+  const did = (action: string) => own.some((entry) => entry.action === action)
+  if (did("intent.remote_proposed")) return "Claude"
+  return did("intent.proposed") ? "eido" : undefined
+}
+
 /** The cursor for the next page: the lowest seq loaded, or null when the gate said there is no more. */
 export function nextCursor(
   loaded: readonly AuditEntry[],
@@ -217,8 +268,8 @@ export function chainBrokenMessage(
   status: Extract<GateAuditChainStatus, { ok: false }>
 ): string {
   return status.brokenAtSeq >= 1
-    ? `Audit chain broken at entry ${status.brokenAtSeq}. Log entries after this point cannot be trusted.`
-    : "Audit chain failed verification."
+    ? `The record is broken at entry ${status.brokenAtSeq}. What comes after it can't be trusted.`
+    : "The record failed its check, so it can't be trusted."
 }
 
 export type Failure =

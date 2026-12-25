@@ -48,7 +48,7 @@ interface FocusDoc {
   attachment: boolean
 }
 
-function focusDoc(
+export function focusDoc(
   db: DatabaseSync,
   sha256: string,
   view?: SourceView

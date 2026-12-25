@@ -1,17 +1,12 @@
 "use client"
 
-import { PenLine } from "lucide-react"
 import * as React from "react"
 
 import {
   validateGateEnrolmentCode,
   validateGateEnrolmentCodePrepared,
 } from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { AdminError, AdminUnreachable } from "@/components/admin-shell"
 import { useAdmin } from "@/components/admin-step-up"
 import { prepareControl, submitControl } from "@/lib/admin/control"
 
@@ -51,10 +46,10 @@ function CodePanel({
         aria-label="Enrollment code"
         className="flex flex-col items-center gap-2 rounded-xl border p-4"
       >
-        <span className="font-mono text-2xl font-medium tracking-wider">
+        <span className="text-center font-mono text-2xl font-medium tracking-wider break-all">
           {code}
         </span>
-        <span className="text-xs text-muted-foreground">
+        <span className="text-center text-sm text-muted-foreground">
           Shown once · expires{" "}
           <span className="tabular-nums">{clockTime(expiresAt)}</span> · enter
           it at <code className="font-mono">/enroll</code> on the new device
@@ -71,88 +66,8 @@ function CodePanel({
   )
 }
 
-function DevicesBody({
-  state,
-  onIssue,
-  onDone,
-}: {
-  state: DevicesState
-  onIssue: () => void
-  onDone: () => void
-}) {
-  return (
-    <div className="flex max-w-xl flex-col gap-4">
-      {state.status === "unreachable" ? (
-        <AdminUnreachable onRetry={onIssue} />
-      ) : null}
-      {state.status === "error" ? (
-        <AdminError
-          message="Could not issue a code: the gate did not answer. Nothing was issued."
-          onRetry={onIssue}
-        />
-      ) : null}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-base font-semibold">Add a device</h2>
-            <Badge variant="outline">
-              <PenLine aria-hidden />
-              Signed
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          {state.status === "code" ? (
-            <CodePanel
-              code={state.code}
-              expiresAt={state.expiresAt}
-              onDone={onDone}
-            />
-          ) : (
-            <Button
-              disabled={state.status === "signing"}
-              aria-busy={state.status === "signing" || undefined}
-              onClick={onIssue}
-              className="min-h-12 self-start"
-            >
-              {state.status === "signing" ? (
-                "Waiting for your passkey…"
-              ) : (
-                <>
-                  <PenLine aria-hidden />
-                  Issue enrollment code
-                </>
-              )}
-            </Button>
-          )}
-          {state.status === "signing" ? (
-            <p role="status" className="sr-only">
-              Waiting for your passkey…
-            </p>
-          ) : null}
-          {state.status === "expired" ? (
-            <Alert role="alert">
-              <AlertDescription>
-                The code expired unused. Issue a new one.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {state.status === "refused" ? (
-            <Alert role="alert" variant="destructive">
-              <AlertDescription>
-                Not issued: the passkey signature was refused.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
-
 /**
- * Issues one enrolment code under a signed ceremony, the flow the Devices page and Settings
- * share. The code is dropped from state the moment it expires.
+ * Issues one enrolment code under a signed ceremony. The code is dropped from state the moment it expires.
  */
 function useEnrolmentCode(): {
   state: DevicesState
@@ -213,8 +128,8 @@ function useEnrolmentCode(): {
     }
     const outcome = await admin.signed(
       {
-        action: "Issue enrollment code",
-        fields: [["Action", "Issue one enrollment code"]],
+        action: "Get a code for a new device",
+        fields: [["Lets", "One new device sign in and approve"]],
         payloadHash: prepared.value.payloadHash,
       },
       () =>
@@ -257,10 +172,5 @@ function useEnrolmentCode(): {
   }
 }
 
-function AdminDevicesView() {
-  const { state, issue, done } = useEnrolmentCode()
-  return <DevicesBody state={state} onIssue={issue} onDone={done} />
-}
-
-export { AdminDevicesView, CodePanel, DevicesBody, useEnrolmentCode }
+export { CodePanel, useEnrolmentCode }
 export type { DevicesState }

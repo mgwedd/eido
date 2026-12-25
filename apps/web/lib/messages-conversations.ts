@@ -18,11 +18,6 @@ const CONVERSATIONS_URL = "/api/gate/messages/conversations"
 const PREPARE_URL = "/api/gate/messages/conversations/prepare"
 const COMPLETE_URL = "/api/gate/messages/conversations/complete"
 
-export const MESSAGES_PICKER_URL = "/admin/connectors/messages"
-export const MESSAGES_REVIEW_URL = "/admin/connectors/messages/review"
-/** The picker shows its saved line once when it is opened with this search. */
-export const MESSAGES_SAVED_SEARCH = "?saved=1"
-
 /** One conversation as the picker lists it, with whether the signed list holds it. */
 export type ConversationEntry =
   GateMessagesConversations["conversations"][number]
@@ -203,7 +198,7 @@ export type PreparedAllowlist = {
 /** A failed step: a session that expired (401), or what to show. */
 export type MessagesFailure =
   | { ok: false; expired: true }
-  | { ok: false; expired?: undefined; unreachable: boolean; message: string }
+  | { ok: false; expired?: undefined; message: string }
 
 export type PrepareOutcome =
   { ok: true; value: PreparedAllowlist } | MessagesFailure
@@ -216,23 +211,19 @@ export type SignOutcome =
   | MessagesFailure
 
 export const MESSAGES_FAILURES = {
-  unreachable: "Can't reach the gate on the host. Nothing was changed.",
-  unreadable: "The gate sent an unreadable answer. Nothing was changed.",
+  unreachable: "No answer from your Mac. Nothing changed.",
+  unreadable: "eido's answer could not be read. Nothing changed.",
   noAccess:
-    "The Messages reader has no Full Disk Access on the Mac. Nothing was changed.",
-  readerDown:
-    "Can't reach the Messages reader on the Mac. Nothing was changed.",
+    "The Messages reader has no Full Disk Access on the Mac. Nothing changed.",
+  readerDown: "Can't reach the Messages reader on the Mac. Nothing changed.",
   unknownConversation:
     "A conversation on the list is no longer on this Mac. Go back and review again.",
-  mismatch:
-    "The list the gate prepared does not match the list asked for. Nothing was signed.",
-  cannotCheck:
-    "The gate can't check the signature right now. Nothing was changed.",
+  mismatch: "eido prepared another list, so nothing was signed.",
+  cannotCheck: "eido can't check the signature right now. Nothing changed.",
 } as const
 
-const failure = (message: string, unreachable = false): MessagesFailure => ({
+const failure = (message: string): MessagesFailure => ({
   ok: false,
-  unreachable,
   message,
 })
 
@@ -255,7 +246,7 @@ async function post(
       signal,
     })
   } catch {
-    return { ok: false, outcome: failure(MESSAGES_FAILURES.unreachable, true) }
+    return { ok: false, outcome: failure(MESSAGES_FAILURES.unreachable) }
   }
   if (response.status === 401)
     return { ok: false, outcome: { ok: false, expired: true } }
@@ -269,7 +260,7 @@ async function post(
     return {
       ok: false,
       outcome: gateDown
-        ? failure(MESSAGES_FAILURES.unreachable, true)
+        ? failure(MESSAGES_FAILURES.unreachable)
         : failure(MESSAGES_FAILURES.unreadable),
     }
   }
@@ -331,7 +322,7 @@ export async function prepareAllowlist(
       if (code === "invalid_request")
         return failure(MESSAGES_FAILURES.unknownConversation)
       return status >= 500
-        ? failure(MESSAGES_FAILURES.readerDown, true)
+        ? failure(MESSAGES_FAILURES.readerDown)
         : failure(MESSAGES_FAILURES.unreadable)
     },
     signal

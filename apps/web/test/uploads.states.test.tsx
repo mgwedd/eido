@@ -65,19 +65,19 @@ describeStates("documents upload states", [
       xhr.sentAll()
     },
     "status",
-    "Parsing"
+    "Reading…"
   ),
   dropped(
     "parsed",
     (xhr) => xhr.respond(201, indexedResult),
     "status",
-    "Rental"
+    "Added to Rental"
   ),
   dropped(
     "duplicate",
     (xhr) => xhr.respond(200, indexedResult),
     "status",
-    "Already uploaded. It can still go in a collection."
+    "Already in Documents"
   ),
   dropped(
     "failed scan",
@@ -95,7 +95,7 @@ describeStates("documents upload states", [
     "unsupported",
     (xhr) => xhr.respond(415, coreError("unsupported_format", "no")),
     "alert",
-    "This file type isn't supported."
+    "eido can't read this type of file."
   ),
   dropped(
     "too large",
@@ -111,8 +111,7 @@ describeStates("documents upload states", [
       await drop(container, [new File(["x"], "lease.pdf")])
     },
     role: "alert",
-    message:
-      "Choose an entity Pick an entity, then upload these documents again.",
+    message: "Choose a business, then press Upload.",
   },
   {
     state: "needs entity, file row",
@@ -123,7 +122,7 @@ describeStates("documents upload states", [
     },
     role: "status",
     selector: `${FILE_ROW} [role="status"]`,
-    message: "No entity chosen",
+    message: "Needs a business",
   },
   {
     state: "gate unreachable (upload offline)",

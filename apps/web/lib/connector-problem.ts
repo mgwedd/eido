@@ -1,6 +1,5 @@
 import {
   CONNECTOR_CATALOG,
-  connectorAnchor,
   disabledByDrift,
   displayName,
   isSetUp,
@@ -8,6 +7,7 @@ import {
   type Connector,
 } from "@/lib/connectors"
 import { formatTime } from "@/lib/simplefin-sync"
+import { thingHref } from "@/lib/things"
 
 /** Why a connector is not working, in plain words, with the one step that fixes it. */
 export type ConnectorProblem = {
@@ -17,7 +17,7 @@ export type ConnectorProblem = {
   href?: string
   /** The link's words; set with `href`. */
   linkLabel?: string
-  /** True when it stays broken until the owner acts; false when Eido tries again by itself. */
+  /** True when it stays broken until the owner acts; false when eido tries again by itself. */
   needsOwner: boolean
 }
 
@@ -27,6 +27,7 @@ const SERVICES: Readonly<Record<string, string>> = {
   drive: "Google",
   "proton-mail": "Proton Bridge",
   "proton-calendar": "Proton Bridge",
+  simplefin: "SimpleFIN",
   files: "The folder reader",
   messages: "The Messages reader",
 }
@@ -34,7 +35,7 @@ const SERVICES: Readonly<Record<string, string>> = {
 const serviceOf = (name: string) => SERVICES[name] ?? displayName(name)
 const isBridge = (name: string) => SERVICES[name] === "Proton Bridge"
 
-/** The connector's card on Admin, where it is signed in again; nothing for one set up on the Mac only. */
+/** Connections, opened where it is signed in again; nothing for one set up on the Mac only. */
 function reconnect(
   name: string,
   linkLabel: string
@@ -53,21 +54,21 @@ function accessRefused(name: string): ConnectorProblem {
     }
   if (name === "apple-eventkit")
     return {
-      why: "The Mac does not let Eido read Calendar and Reminders.",
+      why: "The Mac does not let eido read Calendar and Reminders.",
       step: "Allow Eido Helper in Privacy & Security on the Mac, then reconnect.",
       ...reconnect(name, "Reconnect"),
       needsOwner: true,
     }
   if (name === "things")
     return {
-      why: "The Mac does not let Eido use Things.",
-      step: "On the Mac, open System Settings > Privacy & Security > Automation and turn on Things under “node”, the program that runs Eido. Then reconnect.",
+      why: "The Mac does not let eido use Things.",
+      step: "On the Mac, open System Settings > Privacy & Security > Automation and turn on Things under “node”, the program that runs eido. Then reconnect.",
       ...reconnect(name, "Reconnect"),
       needsOwner: true,
     }
   if (name === "simplefin")
     return {
-      why: "SimpleFIN refused Eido's access.",
+      why: "SimpleFIN refused eido's access.",
       step: "Add a new setup token.",
       ...reconnect(name, "Reconnect"),
       needsOwner: true,
@@ -80,7 +81,7 @@ function accessRefused(name: string): ConnectorProblem {
       needsOwner: true,
     }
   return {
-    why: `${serviceOf(name)} refused Eido's access.`,
+    why: `${serviceOf(name)} refused eido's access.`,
     step: "Sign in again.",
     ...reconnect(name, "Reconnect"),
     needsOwner: true,
@@ -92,10 +93,10 @@ function changed(name: string, drift: NonNullable<Connector["drift"]>) {
   const updated = drift.added.length === 0 && drift.removed.length === 0
   return {
     why: updated
-      ? `An Eido update changed how it reads ${displayName(name)}.`
+      ? `An eido update changed how it reads ${displayName(name)}.`
       : `What ${displayName(name)} can do changed since you approved it.`,
     step: "Review the change to turn it back on.",
-    href: `/connectors#${connectorAnchor(name)}`,
+    href: thingHref("connections", { connector: name }),
     linkLabel: "Review",
     needsOwner: true,
   }
@@ -103,18 +104,18 @@ function changed(name: string, drift: NonNullable<Connector["drift"]>) {
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
 
-/** "Eido tries again at 3:10 PM.", with the date when that is not today. */
+/** "eido tries again at 3:10 PM.", with the date when that is not today. */
 function retries(iso: string | undefined, now: Date): string {
-  if (iso === undefined) return "Eido tries again by itself."
+  if (iso === undefined) return "eido tries again by itself."
   const next = new Date(iso)
   if (next.getTime() <= now.getTime())
-    return "Eido tries again on its next check."
-  if (sameDay(next, now)) return `Eido tries again at ${formatTime(iso)}.`
+    return "eido tries again on its next check."
+  if (sameDay(next, now)) return `eido tries again at ${formatTime(iso)}.`
   const day = new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
   }).format(next)
-  return `Eido tries again on ${day} at ${formatTime(iso)}.`
+  return `eido tries again on ${day} at ${formatTime(iso)}.`
 }
 
 /** The gate's failure code for a connector, as a sentence. */
@@ -123,10 +124,10 @@ export function failureWhy(name: string, code: string | undefined): string {
   if (code === "unreachable") return `The Mac could not reach ${service}.`
   if (code === "auth_failed") return accessRefused(name).why
   if (code === "Daily limit")
-    return `Eido used up today's ${displayName(name)} reads.`
+    return `eido used up today's ${displayName(name)} reads.`
   if (code === "payment_required")
     return `${service} needs a payment before it answers.`
-  if (code === "rate_limited") return `${service} asked Eido to slow down.`
+  if (code === "rate_limited") return `${service} asked eido to slow down.`
   if (code === "not_open") return `${service} is not open on the Mac.`
   if (code === "timeout" && name === "things")
     return "Things took too long to answer."
@@ -192,7 +193,7 @@ function failing(connector: Connector, now: Date): ConnectorProblem {
       why: "Proton Bridge is not answering.",
       step:
         lastError === "handshake_failed"
-          ? "Open Proton Mail Bridge on the Mac. Eido connects again within about a minute."
+          ? "Open Proton Mail Bridge on the Mac. eido connects again within about a minute."
           : `Check that Proton Mail Bridge is running on the Mac. ${step}`,
       needsOwner: true,
     }
@@ -200,7 +201,7 @@ function failing(connector: Connector, now: Date): ConnectorProblem {
 }
 
 /**
- * The one rule for what is wrong with a connector; Today, Connectors and Admin all show it. Null
+ * The one rule for what is wrong with a connector; Today and Connections both show it. Null
  * when it works, and when it is not connected at all: that is a choice, not a problem.
  */
 export function connectorProblem(
@@ -214,7 +215,7 @@ export function connectorProblem(
     return connector.lastError === "auth_failed"
       ? accessRefused(name)
       : {
-          why: `Eido turned ${displayName(name)} off.`,
+          why: `eido turned ${displayName(name)} off.`,
           step: "It stays off until its access is approved again.",
           needsOwner: false,
         }
@@ -235,7 +236,7 @@ export function connectorProblem(
 
 /** The one line that stands for every connector the Mac could not reach. */
 export const MAC_OFFLINE =
-  "Your Mac is offline. Eido catches up by itself when it is back."
+  "Your Mac is offline. eido catches up by itself when it is back."
 
 /** Whether the line above says it for this connector, so its own reason is left out. */
 export const unreachable = (connector: Connector): boolean =>
@@ -256,41 +257,4 @@ export function macOffline(connectors: readonly Connector[]): boolean {
         name === "gmail" && enabled && health === "healthy"
     )
   )
-}
-
-export type ConnectorNotice = { text: string; href: string; linkLabel: string }
-
-/**
- * The one line Today shows on a phone when a connector needs the owner. Connectors stopped by the
- * same thing (both Proton rows, everything behind a signed-out Mac) count once; with several
- * different problems the line names them and leads to the list.
- */
-export function connectorNotice(
-  connectors: readonly Connector[],
-  now: Date
-): ConnectorNotice | null {
-  const waiting = connectors.flatMap((connector) => {
-    const problem = connectorProblem(connector, now)
-    return problem?.needsOwner === true
-      ? [{ name: displayName(connector.name), problem }]
-      : []
-  })
-  const first = waiting[0]
-  if (first === undefined) return null
-  const all = { href: "/connectors", linkLabel: "Open connectors" }
-  const { why, step, href, linkLabel } = first.problem
-  if (
-    waiting.every(({ problem }) => problem.why === why && problem.href === href)
-  )
-    return {
-      text: `${why} ${step}`,
-      ...(href === undefined || linkLabel === undefined
-        ? all
-        : { href, linkLabel }),
-    }
-  const names = waiting.map(({ name }) => name)
-  return {
-    text: `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""} need you.`,
-    ...all,
-  }
 }

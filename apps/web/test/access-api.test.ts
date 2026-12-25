@@ -74,7 +74,7 @@ describe("opening", () => {
     })
     expect(await saveAccess(value, "passkey")).toEqual({
       status: "failed",
-      message: "Eido prepared another change, so nothing was signed.",
+      message: "eido prepared another change, so nothing was signed.",
     })
     expect(get).not.toHaveBeenCalled()
     expect(calls).toHaveLength(1)

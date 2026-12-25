@@ -14,27 +14,24 @@ export function ServiceChip({
 export const typeLabel = (conversation: MessagesConversation) =>
   conversation.style === "group" ? "Group" : "Direct"
 
-const CHIP_CLASS = {
-  adding: "border-status-ok/40 text-status-ok",
-  removing: "border-status-warn/40 text-status-warn",
-} as const
-
 /**
- * What a row's change is. A signed row that stays reads `keepLabel` ("Allowed" in the picker,
- * "Keeping" in the review); a row that is neither signed nor selected has no chip.
+ * What a row's change is. A signed row that stays reads `keepLabel`, where nothing beside it says so
+ * (the picker has a tick); a row that is neither signed nor selected has no chip.
  */
 export function ChangeChip({
   change,
   keepLabel,
 }: {
   change: RowChange
-  keepLabel: string
+  keepLabel?: string
 }) {
   if (change === "none") return null
   if (change === "keeping")
-    return <Badge variant="secondary">{keepLabel}</Badge>
+    return keepLabel === undefined ? null : (
+      <Badge variant="secondary">{keepLabel}</Badge>
+    )
   return (
-    <Badge variant="outline" className={CHIP_CLASS[change]}>
+    <Badge variant="outline" className="border-dashed border-wait text-wait">
       {change === "adding" ? "Adding" : "Removing"}
     </Badge>
   )

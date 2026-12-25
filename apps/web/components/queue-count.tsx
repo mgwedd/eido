@@ -1,6 +1,5 @@
 "use client"
 
-import { usePathname } from "next/navigation"
 import {
   createContext,
   useCallback,
@@ -10,12 +9,11 @@ import {
   useState,
 } from "react"
 
-import { Badge } from "@eido/ui/components/badge"
-import { Skeleton } from "@eido/ui/components/skeleton"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadQueue } from "@/lib/queue/api"
 import { syncQueueAlerts } from "@/lib/queue/app-badge"
-import { badgeText, type QueueCount } from "@/lib/queue/badge"
+import type { QueueCount } from "@/lib/queue/badge"
 
 // Outside the provider nothing is known, so nothing is shown.
 const QueueCountContext = createContext<QueueCount>({ status: "unreachable" })
@@ -23,35 +21,45 @@ const QueueCountContext = createContext<QueueCount>({ status: "unreachable" })
 const RefreshQueueCountContext = createContext<() => void>(() => {})
 
 /**
- * Counts the pending intents on mount, on every navigation, when the owner comes back to the
- * page and when `useRefreshQueueCount()`'s function is called. Each count also goes to the app's
- * icon and closes the queue's alerts once nothing waits.
+ * Counts the pending intents on mount, when the owner comes back to the page, when something was
+ * decided in a card, and when `useRefreshQueueCount()`'s function is called, as the chat does for
+ * each card it opens. If that last one finds another list, the cards on screen are told. Each
+ * count also goes to the app's icon and closes the queue's alerts once nothing waits.
  */
 function QueueCountProvider({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname()
   const [queue, setQueue] = useState<QueueCount>({ status: "loading" })
   const controller = useRef(new AbortController())
 
-  const refresh = useCallback(() => {
+  const known = useRef<string>(undefined)
+
+  const count = useCallback((onOther?: () => void) => {
     controller.current.abort()
     const next = new AbortController()
     controller.current = next
-    void loadQueue(next.signal).then((result) => {
-      if (next.signal.aborted) return
-      if (result.ok) void syncQueueAlerts(result.total ?? result.value.length)
-      setQueue(
-        result.ok
-          ? { status: "ready", count: result.total ?? result.value.length }
-          : { status: "unreachable" }
-      )
-    })
+    void loadQueue(next.signal, { anew: onOther !== undefined }).then(
+      (result) => {
+        if (next.signal.aborted) return
+        if (!result.ok) return setQueue({ status: "unreachable" })
+        const now = result.total ?? result.value.length
+        const before = known.current
+        known.current = JSON.stringify([now, result.value.map(({ id }) => id)])
+        void syncQueueAlerts(now)
+        setQueue({ status: "ready", count: now })
+        if (before !== undefined && before !== known.current) onOther?.()
+      }
+    )
   }, [])
+  // The cards read again by themselves in these cases, so nobody has to be told.
+  const again = useCallback(() => count(), [count])
+  // They are told of another list with that list at hand, so they do not ask for it once more.
+  const other = useWorkChanged(again, { seen: true })
+  const refresh = useCallback(() => count(other), [count, other])
 
   useEffect(() => {
-    refresh()
+    again()
     return () => controller.current.abort()
-  }, [pathname, refresh])
-  useRefreshOnReturn(refresh)
+  }, [again])
+  useRefreshOnReturn(again)
 
   return (
     <RefreshQueueCountContext.Provider value={refresh}>
@@ -66,38 +74,9 @@ function useQueueCount(): QueueCount {
   return useContext(QueueCountContext)
 }
 
-/** Recounts the pending intents now, for the code that has just changed them. */
+/** Recounts the pending intents now, in case something came in meanwhile. */
 function useRefreshQueueCount(): () => void {
   return useContext(RefreshQueueCountContext)
 }
 
-/** The pill in the desktop sidebar. */
-function QueuePill({ queue }: { queue: QueueCount }) {
-  if (queue.status === "loading")
-    return <Skeleton aria-hidden className="ml-auto h-5 w-6" />
-  if (queue.status === "unreachable") return null
-  const text = badgeText(queue.count)
-  if (!text) return null
-  return (
-    <Badge aria-hidden variant="secondary" className="ml-auto">
-      {text}
-    </Badge>
-  )
-}
-
-/** The count beside the label on the phone tab bar: "Queue · 3". */
-function QueueTabCount({ queue }: { queue: QueueCount }) {
-  if (queue.status === "loading")
-    return <Skeleton aria-hidden className="h-2.5 w-3" />
-  if (queue.status === "unreachable") return null
-  const text = badgeText(queue.count)
-  return text ? <span aria-hidden>· {text}</span> : null
-}
-
-export {
-  QueueCountProvider,
-  QueuePill,
-  QueueTabCount,
-  useQueueCount,
-  useRefreshQueueCount,
-}
+export { QueueCountProvider, useQueueCount, useRefreshQueueCount }

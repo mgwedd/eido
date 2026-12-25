@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import {
   ExecOutcomeSection,
+  useNotRun,
   type NotRunRow,
 } from "../components/exec-outcome-section"
 import {
@@ -16,9 +17,33 @@ import {
 } from "./fixtures/exec-outcome"
 import { waitUntil, WAITING_TEST_TIMEOUT_MS } from "./wait-until"
 
+vi.mock("../components/altered-approval", () => ({
+  AlteredApproval: ({
+    intentId,
+    onSettled: settle,
+  }: {
+    intentId: string
+    onSettled: () => void
+  }) => (
+    <button type="button" onClick={settle}>
+      Altered {intentId}
+    </button>
+  ),
+}))
+
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
+
+/** The section with the list it reads. */
+function Listed({
+  onSettled,
+  ...props
+}: Omit<Parameters<typeof ExecOutcomeSection>[0], "state"> & {
+  onSettled: () => void
+}) {
+  return <ExecOutcomeSection state={useNotRun(onSettled)} {...props} />
+}
 
 let container: HTMLElement
 let root: Root
@@ -78,7 +103,7 @@ const onSettled = vi.fn()
 async function render() {
   onSettled.mockReset()
   await act(async () => {
-    root.render(<ExecOutcomeSection onSettled={onSettled} />)
+    root.render(<Listed startOpen onSettled={onSettled} />)
     await new Promise((r) => setTimeout(r, 0))
   })
 }
@@ -101,12 +126,13 @@ test(
       "unknown",
     ])
     expect(
-      items().map((li) => li.querySelector("[data-kind]")?.textContent)
+      items().map((li) => li.querySelector("[data-name]")?.textContent)
     ).toEqual(["Email · Send", "Calendar · Send invitation", "Email · Send"])
-    expect(
-      items().map((li) => li.querySelector("[data-connector]")?.textContent)
-    ).toEqual(["Gmail", "Apple Calendar & Reminders", undefined])
-    expect(container.querySelector("h2")?.textContent).toBe("Did not run · 3")
+    expect(items()[0]?.textContent).toContain("Gmail")
+    expect(items()[1]?.textContent).toContain("Apple Calendar")
+    expect(container.querySelector("ul")?.getAttribute("aria-label")).toBe(
+      "Did not run, 3"
+    )
   },
   WAITING_TEST_TIMEOUT_MS
 )
@@ -125,20 +151,20 @@ test(
 )
 
 test(
-  "offers Retry on a refused row only, and a link to the intent's history on every row",
+  "offers Retry on a refused row only, and the way to every step on every row",
   async () => {
     serve({ list: [listing(refusedRow, failedRow, unknownRow)] })
     await render()
     await waitUntil(() => items().length === 3, "rows never showed")
     expect(retryButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
-      `Retry #${REFUSED_ID.slice(0, 8)}`,
+      "Retry: Email · Send",
     ])
     expect(
       items().map((li) => li.querySelector("a")?.getAttribute("href"))
     ).toEqual([
-      `/activity?intent=${REFUSED_ID}`,
-      `/activity?intent=${FAILED_ID}`,
-      `/activity?intent=${UNKNOWN_ID}`,
+      `/?open=done&intent=${REFUSED_ID}`,
+      `/?open=done&intent=${FAILED_ID}`,
+      `/?open=done&intent=${UNKNOWN_ID}`,
     ])
   },
   WAITING_TEST_TIMEOUT_MS
@@ -161,7 +187,7 @@ test(
     expect(posts).toEqual([`/api/gate/executions/${REFUSED_ID}/retry`])
     expect(items()).toHaveLength(0)
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "Sent. Moved to Done."
+      "Email · Send went through."
     )
     expect(onSettled).toHaveBeenCalledTimes(1)
     await waitUntil(() => listReads(fetchMock) === 2, "list never re-read")
@@ -239,7 +265,7 @@ test(
   "a 401 on retry sends the owner to unlock and does not settle",
   async () => {
     const replace = vi.fn()
-    vi.stubGlobal("location", { pathname: "/activity", search: "", replace })
+    vi.stubGlobal("location", { pathname: "/", search: "?open=done", replace })
     serve({
       list: [listing(refusedRow)],
       retry: () => new Response(null, { status: 401 }),
@@ -260,7 +286,7 @@ test(
   "a 401 reading the list sends the owner to unlock",
   async () => {
     const replace = vi.fn()
-    vi.stubGlobal("location", { pathname: "/activity", search: "", replace })
+    vi.stubGlobal("location", { pathname: "/", search: "?open=done", replace })
     serve({ list: [() => new Response(null, { status: 401 })] })
     await render()
     await waitUntil(() => replace.mock.calls.length === 1, "no redirect")
@@ -270,7 +296,7 @@ test(
 )
 
 test(
-  "a failed read says so, and Check again reads the list once more and shows the row",
+  "a failed read says so, and Retry reads the list once more and shows the row",
   async () => {
     serve({
       list: [() => new Response(null, { status: 500 }), listing(refusedRow)],
@@ -282,7 +308,7 @@ test(
     )
     expect(items()).toHaveLength(0)
     const again = [...container.querySelectorAll("button")].find(
-      (b) => b.textContent === "Check again"
+      (b) => b.textContent === "Retry"
     )
     await act(async () => {
       again?.click()
@@ -308,7 +334,7 @@ test(
       await new Promise((r) => setTimeout(r, 0))
     })
     expect(items()).toHaveLength(1)
-    expect(text()).not.toContain("Could not check")
+    expect(text()).not.toContain("Couldn't check")
   },
   WAITING_TEST_TIMEOUT_MS
 )
@@ -420,22 +446,52 @@ test(
   WAITING_TEST_TIMEOUT_MS
 )
 
-test("opened from Today's link, it scrolls to the rows once they arrive", async () => {
-  const scrolled: string[] = []
-  const scroll = vi
-    .spyOn(Element.prototype, "scrollIntoView")
-    .mockImplementation(function (this: Element) {
-      scrolled.push(this.id)
-    })
-  window.location.hash = "#did-not-run"
-  try {
-    serve({ list: [listing(failedRow)] })
-    await render()
-    expect(scrolled).toEqual(["did-not-run"])
-  } finally {
-    window.location.hash = ""
-    scroll.mockRestore()
-  }
+test("in a card the rows are closed, and the ones past the limit are at full size", async () => {
+  serve({ list: [listing(refusedRow, failedRow, unknownRow)] })
+  await act(async () => {
+    root.render(<Listed limit={2} onSettled={onSettled} />)
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(items()).toHaveLength(2)
+  expect(retryButtons()).toHaveLength(0)
+  expect(
+    container.querySelector("a[href='/?open=done&full=1']")?.textContent
+  ).toBe("1 more that did not run")
+  const row = items()[0]?.querySelector<HTMLButtonElement>("button")
+  act(() => row?.click())
+  expect(row?.getAttribute("aria-expanded")).toBe("true")
+  expect(retryButtons()).toHaveLength(1)
+  act(() => row?.click())
+  expect(retryButtons()).toHaveLength(0)
+})
+
+test("one change alone leaves the others out", async () => {
+  serve({ list: [listing(refusedRow, failedRow)] })
+  await act(async () => {
+    root.render(<Listed intentId={FAILED_ID} onSettled={onSettled} />)
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(items().map((li) => li.dataset["outcome"])).toEqual(["failed"])
+})
+
+test("one that was altered after its approval opens to what changed, and settling it reads the list again", async () => {
+  const altered = { ...refusedRow, code: "hash_mismatch" }
+  const fetchMock = serve({ list: [listing(altered), listing()] })
+  await render()
+  expect(items()[0]?.textContent).toContain("Blocked, it had been altered")
+  // The two versions decide it: running it again as it stands is not offered.
+  expect(retryButtons()).toHaveLength(0)
+  expect(container.querySelector("[data-outcome-text]")).toBeNull()
+  const settle = [...container.querySelectorAll("button")].find(
+    (b) => b.textContent === `Altered ${REFUSED_ID}`
+  )
+  await act(async () => {
+    settle?.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(items()).toHaveLength(0)
+  expect(listReads(fetchMock)).toBe(2)
+  expect(onSettled).toHaveBeenCalledTimes(1)
 })
 
 test("a row says which item it is about, and what Things says became of it", async () => {
@@ -472,6 +528,29 @@ test("a row says which item it is about, and what Things says became of it", asy
   ).toEqual([
     "Buy stamps",
     "Water the ferns · Already completed in Things",
-    undefined,
+    "Email · Send",
   ])
+})
+
+test("emails that did not run are told apart by who they go to, in the row and on its buttons", async () => {
+  const to = ["dana@example.invalid", "office@example.invalid"]
+  serve({
+    list: [
+      listing(
+        ...to.map((address, index) => ({
+          ...refusedRow,
+          id: `row-${String(index)}`,
+          title: `Email to ${address}`,
+        }))
+      ),
+    ],
+  })
+  await render()
+  expect(
+    items().map((li) => li.querySelector("[data-name]")?.textContent)
+  ).toEqual(to.map((address) => `Email to ${address}`))
+  for (const address of to)
+    expect(
+      container.querySelector(`button[aria-label="Retry: Email to ${address}"]`)
+    ).not.toBeNull()
 })

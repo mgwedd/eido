@@ -70,43 +70,83 @@ export function selectNeedsYou(
     .slice(0, NEEDS_YOU_LIMIT)
 }
 
+/** Kinds whose title says what is done, not only to what: "Rename a.pdf". */
+const SAYS_ACTION = /^(?:email|file|messages|confirm)\./
+
+const GOES_TO =
+  /^((?:Email|Draft|Reply|Forward|Text) to )(.+?)( and \d+ more)?$/
+const NAMED = /^"?([^<>@"]*[^<>@"\s])"?\s*<([^<>\s]+@[^<>\s]+)>$/
+const ADDRESS = /^([^<>@\s]+)(@[^<>@\s]+)$/
+
 /**
- * One line that says what waits and one that says the rest, for every list of proposals: the
- * gate's title, else the name Things has for the to-do, else the action alone.
+ * "Email to dana", and "@yard.example.invalid" for the line under it, so that an address does not
+ * take three lines of a phone. Nothing is dropped, and anything but one plain address stays whole:
+ * a name with an address in it could be anybody's.
  */
-export function pendingLabel(
+function shortTo(
+  kind: string,
+  title: string
+): { title: string; rest?: string } {
+  const [, verb = "", who = "", more = ""] =
+    (/^(?:email|messages)\./.test(kind) && GOES_TO.exec(title)) || []
+  const [, name, rest] = NAMED.exec(who) ?? ADDRESS.exec(who) ?? []
+  return name === undefined || rest === undefined
+    ? { title }
+    : { title: `${verb}${name}${more}`, rest }
+}
+
+/**
+ * What a proposal is called in every list of them: the gate's title, else the name Things has for
+ * the to-do, else `read`, what its payload calls it once it was opened, else the action alone.
+ * `address` is what the title leaves of an address, and `about` all else that it does not say, with
+ * the kind of change in the words of `says`.
+ */
+export function pendingWords(
   intent: PendingIntent,
-  now: Date,
-  todos: ThingsTodos
-): { title: string; detail: string } {
+  todos: ThingsTodos,
+  read?: string,
+  says: (kind: string) => string = describeKind
+): { title: string; address?: string; about: string[] } {
   const todo =
     intent.thingsTodoId === undefined
       ? undefined
       : todos.get(intent.thingsTodoId)
   const action = describeKind(intent.kind)
-  const title = intent.title ?? (todo?.title || action)
+  const { title, rest } = shortTo(
+    intent.kind,
+    intent.title ?? (todo?.title || (read ?? action))
+  )
   return {
     title,
-    detail: [
-      intent.subtitle ?? (title === action ? undefined : action),
+    ...(rest === undefined ? {} : { address: rest }),
+    about: [
+      intent.subtitle ??
+        (title === action || SAYS_ACTION.test(intent.kind)
+          ? undefined
+          : says(intent.kind)),
       settledNote(todo),
-      // A card's own second line replaces the wait, as the gate wrote it for the row.
-      intent.subtitle === undefined
-        ? formatWaiting(intent.createdAt, now)
-        : undefined,
-    ]
-      .filter((part) => part !== undefined)
-      .join(" · "),
+    ].filter((part) => part !== undefined),
   }
 }
 
-/** "Sunday, October 18" for the calendar date `now` has on this device. */
-export function formatToday(now: Date): string {
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  }).format(now)
+/** One line that says what waits and one that says the rest, with how long it has waited. */
+export function pendingLabel(
+  intent: PendingIntent,
+  now: Date,
+  todos: ThingsTodos
+): { title: string; detail: string } {
+  const { title, address, about } = pendingWords(intent, todos)
+  return {
+    title,
+    detail: [
+      ...(address === undefined ? [] : [address]),
+      ...about,
+      // A card's own second line replaces the wait, as the gate wrote it for the row.
+      ...(intent.subtitle === undefined
+        ? [formatWaiting(intent.createdAt, now)]
+        : []),
+    ].join(" · "),
+  }
 }
 
 /** "2 items need you", "1 item needs you" or "Nothing needs you". */

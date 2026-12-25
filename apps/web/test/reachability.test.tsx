@@ -48,7 +48,7 @@ async function mount() {
 const settle = () => vi.advanceTimersByTimeAsync(0)
 
 const banner = () => container.textContent ?? ""
-const NOTICE = "Can't reach Eido"
+const NOTICE = "Can't reach eido"
 
 test("shows nothing while the probe succeeds", async () => {
   fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
@@ -119,6 +119,27 @@ test("registers the service worker in production", async () => {
     await settle()
   })
   expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/" })
+})
+
+test("a registration the browser refuses breaks nothing", async () => {
+  const unhandled = vi.fn()
+  process.on("unhandledRejection", unhandled)
+  let asked = 0
+  // No vi.fn here: it would handle the rejection itself.
+  const register = () => {
+    asked += 1
+    return Promise.reject(new DOMException("blocked", "SecurityError"))
+  }
+  vi.stubGlobal("navigator", { serviceWorker: { register } })
+  vi.stubEnv("NODE_ENV", "production")
+  vi.useRealTimers()
+  await act(async () => {
+    root.render(<ServiceWorkerRegister />)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  })
+  process.off("unhandledRejection", unhandled)
+  expect(asked).toBe(1)
+  expect(unhandled).not.toHaveBeenCalled()
 })
 
 test("does not register outside production", async () => {

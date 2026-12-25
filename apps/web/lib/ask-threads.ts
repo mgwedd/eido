@@ -5,8 +5,8 @@ import { tracedFetch } from "@/lib/traced-fetch"
 
 /** The default conversation core keeps when a question names no thread. */
 export const MAIN_THREAD_ID = "ask"
-export const MAIN_THREAD_NAME = "Main thread"
-const UNTITLED_THREAD_NAME = "Untitled thread"
+export const MAIN_THREAD_NAME = "Main chat"
+const UNTITLED_THREAD_NAME = "Untitled chat"
 const THREAD_PAGE_SIZE = 100
 const THREAD_PAGE_LIMIT = 5
 
@@ -124,16 +124,17 @@ export function activityDate(
   }).format(date)
 }
 
-/** The line under a thread's name: its reach, and for a bound thread when it was last used. */
+/** The line under a thread's name: when it was last used, and for a bound thread its reach first. */
 export function threadSubline(thread: Thread, now?: Date): string {
-  if (thread.scope === null) return "All documents"
+  const reach =
+    thread.scope === null
+      ? undefined
+      : documentsLabel(thread.scope.documentCount)
   const date =
     thread.lastActivityAt === null
       ? undefined
       : activityDate(thread.lastActivityAt, now)
-  return [documentsLabel(thread.scope.documentCount), date]
-    .filter((part) => part !== undefined)
-    .join(" · ")
+  return [reach, date].filter((part) => part !== undefined).join(" · ")
 }
 
 /** Names what a bound thread searches; the Main thread has none. */

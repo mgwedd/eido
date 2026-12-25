@@ -80,7 +80,7 @@ The steps below set up the whole stack on the Mac that will host Eido. Run them 
 
 7. Enrol your passkey: on the phone, open the printed `https://<host>.ts.net:8443/enroll` and type the code. `pnpm stack:gate enrol-code` issues a new code if it expired, and `pnpm stack:gate passkeys` lists what is enrolled.
 
-The stack now runs and starts at login. Download the model from the Admin page.
+The stack now runs and starts at login. Download the model on the AI model card (`/?open=model`).
 
 ### Proton Mail and Calendar
 

@@ -1,18 +1,21 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
+  actable,
   actingMessage,
+  healthTitle,
   checksSummary,
   jobRefusal,
   loadProcesses,
   loadStatus,
   requestJob,
-  runningSummary,
   setLoginItem,
   splitChecks,
   transitMessage,
 } from "../lib/admin/status"
 import {
+  doctorAllOk,
   doctorMixed,
+  keychainLocked,
   llamaOnly,
   running,
   stackAvailable,
@@ -21,6 +24,12 @@ import {
   stopped,
   stopping,
 } from "./fixtures/admin-status"
+import {
+  backupFresh,
+  backupStale,
+  chainBroken,
+  chainOk,
+} from "./fixtures/settings"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -146,12 +155,12 @@ describe("loadProcesses", () => {
 })
 
 describe("requests", () => {
-  test("a job posts both controllable names to its verb's path", async () => {
+  test("a job posts the named parts to its verb's path", async () => {
     const fetchMock = route({
       "/admin/stack/restart": () =>
         Response.json({ processes: starting, tasks: [] }, { status: 202 }),
     })
-    const outcome = await requestJob("restart")
+    const outcome = await requestJob("restart", ["core", "llama"])
     expect(outcome).toMatchObject({ kind: "ok", status: 202 })
     const [url, init] = fetchMock.mock.calls[0] ?? []
     expect(url).toBe("/api/gate/admin/stack/restart")
@@ -174,15 +183,17 @@ describe("requests", () => {
 })
 
 describe("messages", () => {
-  test("acting names the verb and both processes", () => {
-    expect(actingMessage("start")).toBe("Starting core and llama…")
-    expect(actingMessage("stop")).toBe("Stopping core and llama…")
-    expect(actingMessage("restart")).toBe("Restarting core and llama…")
+  test("acting names the verb and the parts", () => {
+    expect(actingMessage("start", ["core"])).toBe("Starting Core…")
+    expect(actingMessage("stop", ["llama"])).toBe("Stopping AI model…")
+    expect(actingMessage("restart", ["core", "llama"])).toBe(
+      "Restarting Core and AI model…"
+    )
   })
 
-  test("transit names only the processes on their way", () => {
-    expect(transitMessage(starting)).toBe("Starting core and llama…")
-    expect(transitMessage(stopping)).toBe("Stopping core and llama…")
+  test("transit names only the parts on their way", () => {
+    expect(transitMessage(starting)).toBe("Starting Core and AI model…")
+    expect(transitMessage(stopping)).toBe("Stopping Core and AI model…")
     expect(transitMessage(running)).toBeUndefined()
     expect(transitMessage(stopped)).toBeUndefined()
     expect(
@@ -190,25 +201,89 @@ describe("messages", () => {
         { name: "core", state: "starting", controllable: true },
         { name: "llama", state: "stopping", controllable: true },
       ])
-    ).toBe("Starting core… Stopping llama…")
+    ).toBe("Starting Core… Stopping AI model…")
   })
 
-  test("the running summary states each process, so a partial stack is not called running", () => {
-    expect(runningSummary(running)).toBe("core running, llama running.")
-    expect(runningSummary(llamaOnly)).toBe("core running, llama unavailable.")
+  test("refusals have their own words, others fall back to the verb and the part", () => {
+    expect(jobRefusal("stop", ["core"], "busy")).toBe(
+      "Something else is starting or stopping."
+    )
+    expect(jobRefusal("start", ["core"], "stack_not_running")).toBe(
+      "eido's gate is not running."
+    )
+    expect(jobRefusal("start", ["core"], "supervisor_unavailable")).toBe(
+      "eido cannot start or stop its parts right now."
+    )
+    expect(jobRefusal("restart", ["core", "llama"], "supervisor_failed")).toBe(
+      "Could not restart Core and AI model."
+    )
+  })
+})
+
+describe("what can be turned on or off", () => {
+  test("a running part can stop, a stopped one can start, others neither", () => {
+    expect(actable("stop", running)).toEqual(["core", "llama"])
+    expect(actable("start", running)).toEqual([])
+    expect(actable("start", stopped)).toEqual(["core", "llama"])
+    expect(actable("restart", llamaOnly)).toEqual(["core"])
+    expect(actable("start", llamaOnly)).toEqual([])
+    expect(actable("stop", starting)).toEqual([])
   })
 
-  test("refusals have their own words, others fall back to the verb", () => {
-    expect(jobRefusal("stop", "busy")).toBe("Another stack job is running.")
-    expect(jobRefusal("stop", "stack_not_running")).toBe(
-      "Core and llama are not running."
+  test("a Core the Mac itself runs is left alone", () => {
+    expect(
+      actable("stop", [
+        { name: "core", state: "running", controllable: false },
+        { name: "llama", state: "running", controllable: true },
+      ])
+    ).toEqual(["llama"])
+  })
+})
+
+describe("the title", () => {
+  const status = (
+    processes = running,
+    checks = doctorAllOk.checks
+  ): Parameters<typeof healthTitle>[0] => ({
+    status: "ready",
+    processes,
+    checks: { kind: "ready", checks },
+    loginItem: { kind: "unsupported" },
+  })
+
+  test("healthy needs every part on, no failed check, a fresh backup and a whole record", () => {
+    expect(healthTitle(status(), { backup: backupFresh, chain: chainOk })).toBe(
+      "eido is healthy"
     )
-    expect(jobRefusal("start", "supervisor_unavailable")).toBe(
-      "The stack supervisor is not answering."
+    expect(healthTitle(status(llamaOnly), {})).toBe("Part of eido is off")
+    expect(healthTitle(status(running, doctorMixed.checks), {})).toBe(
+      "eido needs a look"
     )
-    expect(jobRefusal("restart", "supervisor_failed")).toBe(
-      "Could not restart core and llama."
+    expect(healthTitle({ ...status(), checks: { kind: "failed" } }, {})).toBe(
+      "eido needs a look"
     )
+    expect(healthTitle(status(), { backup: backupStale })).toBe(
+      "eido needs a look"
+    )
+    expect(healthTitle(status(), { chain: chainBroken })).toBe(
+      "eido needs a look"
+    )
+  })
+
+  test("something that waits is in the title, so it never stands beside healthy", () => {
+    const record = { backup: backupFresh, chain: chainOk }
+    expect(healthTitle(status(running, [keychainLocked]), record)).toBe(
+      "eido works, with 1 thing to look at"
+    )
+    expect(
+      healthTitle(status(running, [keychainLocked, keychainLocked]), record)
+    ).toBe("eido works, with 2 things to look at")
+  })
+
+  test("nothing is called healthy before the backup and the record are read", () => {
+    expect(healthTitle(status(), {})).toBeNull()
+    expect(healthTitle(status(), { backup: backupFresh })).toBeNull()
+    expect(healthTitle(status(), { chain: chainOk })).toBeNull()
   })
 })
 

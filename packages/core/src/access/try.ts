@@ -125,7 +125,15 @@ export async function tryAccess(
   const sensitive = listed ? sensitiveText(about, words) : isSensitive(judged)
   const { see, hide, act, readFrom, actFrom } = accessTo(
     layers,
-    { area, id: "", ...factsIn(typedWho, area, senders) },
+    {
+      area,
+      id: "",
+      ...factsIn(typedWho, area, senders),
+      // A made-up sender is in no mail, so an example says which kind it stands for.
+      ...(request.senderKinds === undefined
+        ? {}
+        : { senderKinds: request.senderKinds }),
+    },
     matches,
     party
   )

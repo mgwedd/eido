@@ -10,7 +10,7 @@ import type { RefusalReason, VerifiedApproval } from "./approvals"
 import { append } from "./audit"
 import { batchEligible } from "./batch-kinds"
 import { hashCanonicalString, payloadHash } from "./canonical"
-import { decidePending, expireClosed } from "./intents"
+import { decidePending, expireAgain, expireClosed } from "./intents"
 import { atomically } from "./transaction"
 import { batchApprovalChallenge, sha256 } from "./webauthn"
 import type { WebAuthnConfig } from "./webauthn"
@@ -58,7 +58,8 @@ function checkItem(
   if (!batchEligible(intent["kind"], intent["injection_reasons_json"])) {
     return "ineligible"
   }
-  if (expireClosed(db, item.intentId)) return "not_pending"
+  if (expireClosed(db, item.intentId) || expireAgain(db, item.intentId))
+    return "not_pending"
   const nonce = db
     .prepare("SELECT intent_id, used_at FROM approval_nonces WHERE nonce = ?")
     .get(item.nonce)
@@ -124,6 +125,7 @@ function check(
   return hashed.map((item) => ({
     intentId: item.intentId,
     nonce: item.nonce,
+    payloadJson: item.payloadJson,
     payloadHash: item.payloadHash,
     credentialId: signed.credentialId,
     storedSignCount: signed.storedSignCount,

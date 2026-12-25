@@ -2,8 +2,6 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { AskView } from "../components/ask-view"
-import { withAskThreads } from "./ask-threads-stub"
 import { LeaningsView } from "../components/ask-leanings"
 import {
   questionsLabel,
@@ -24,7 +22,6 @@ let root: Root
 const machineZone = process.env.TZ
 beforeEach(() => {
   process.env.TZ = "America/Los_Angeles"
-  window.history.replaceState(null, "", "/ask")
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -49,7 +46,7 @@ function stubApi(api: Api) {
       )
     return Promise.reject(new Error(`unexpected ${url}`))
   })
-  vi.stubGlobal("fetch", withAskThreads(fetchMock))
+  vi.stubGlobal("fetch", fetchMock)
   return fetchMock
 }
 const text = () => container.textContent ?? ""
@@ -80,9 +77,9 @@ async function mount(node: React.ReactNode) {
   })
 }
 const rowOf = (label: string, within: string) => {
-  const card = [...container.querySelectorAll("h2")]
+  const card = [...container.querySelectorAll("h4")]
     .find((heading) => heading.textContent === within)
-    ?.closest('[data-slot="card"]')
+    ?.closest("section")
   const term = [...(card?.querySelectorAll("dt") ?? [])].find(
     (dt) => dt.textContent === label
   )
@@ -95,20 +92,20 @@ test(
     const fetchMock = stubApi({ get: () => Response.json(counted) })
     await mount(<LeaningsView onBack={() => {}} />)
     await loaded("212 questions")
-    expect(container.querySelector("h1")?.textContent).toBe("Leanings")
+    expect(container.querySelector("h3")?.textContent).toBe("Leanings")
     expect(text()).toContain("Since Sep 14")
-    expect(rowOf("Search", "Routes")).toBe("148")
-    expect(rowOf("Read", "Routes")).toBe("31")
-    expect(rowOf("Propose", "Routes")).toBe("22")
-    expect(rowOf("Chat", "Routes")).toBe("11")
-    expect(rowOf("Email", "Areas")).toBe("41")
-    expect(rowOf("Calendar", "Areas")).toBe("33")
-    expect(rowOf("Files", "Areas")).toBe("96")
-    expect(rowOf("Things", "Areas")).toBe("18")
+    expect(rowOf("Search", "How you ask")).toBe("148")
+    expect(rowOf("Read", "How you ask")).toBe("31")
+    expect(rowOf("Act", "How you ask")).toBe("22")
+    expect(rowOf("Chat", "How you ask")).toBe("11")
+    expect(rowOf("Email", "What you ask about")).toBe("41")
+    expect(rowOf("Calendar", "What you ask about")).toBe("33")
+    expect(rowOf("Files", "What you ask about")).toBe("96")
+    expect(rowOf("Things", "What you ask about")).toBe("18")
     expect(
       [...container.querySelectorAll("ol li")].map((li) => li.textContent)
     ).toEqual(["1 Files", "2 Email", "3 Calendar", "4 Things"])
-    expect(text()).not.toContain("Default order")
+    expect(text()).not.toContain("Default")
     expect(button("Reset leanings").disabled).toBe(false)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   },
@@ -121,11 +118,11 @@ test(
     stubApi({ get: () => Response.json(uncounted) })
     await mount(<LeaningsView onBack={() => {}} />)
     await loaded("No questions counted yet")
-    expect(text()).toContain("Default order")
+    expect(text()).toContain("Default")
     expect(
       [...container.querySelectorAll("ol li")].map((li) => li.textContent)
     ).toEqual(["1 Email", "2 Calendar", "3 Files", "4 Things"])
-    expect(container.querySelector("h2")?.textContent).toBe("Capability order")
+    expect(container.querySelector("h4")?.textContent).toBe("Looks here first")
     expect(button("Reset leanings").disabled).toBe(true)
   },
   WAITING_TEST_TIMEOUT_MS
@@ -185,7 +182,7 @@ test(
     await loaded("212 questions")
     await click("Reset leanings")
     await click("Reset leanings")
-    await loaded("Leanings reset. Counting from now.")
+    await loaded("Leanings reset.")
     expect(text()).toContain("No questions counted yet")
     expect(text()).not.toContain("212 questions")
     expect(text()).not.toContain("Reset leanings?")
@@ -248,7 +245,7 @@ test(
           : Response.json(counted),
     })
     await mount(<LeaningsView onBack={() => {}} />)
-    await loaded("Couldn't load leanings. Try again.")
+    await loaded("Couldn't load leanings.")
     expect(text()).not.toContain("212 questions")
     await click("Retry")
     await loaded("212 questions")
@@ -263,47 +260,7 @@ test(
   async () => {
     stubApi({ get: () => Response.json({ questions: "many" }) })
     await mount(<LeaningsView onBack={() => {}} />)
-    await loaded("Couldn't load leanings. Try again.")
-  },
-  WAITING_TEST_TIMEOUT_MS
-)
-
-test(
-  "the Leanings button opens the page and Back returns to the question box",
-  async () => {
-    stubApi({ get: () => Response.json(counted) })
-    await mount(<AskView />)
-    expect(container.querySelector("h1")?.textContent).toBe("Ask Eido")
-    await click("Leanings")
-    await loaded("212 questions")
-    expect(container.querySelector("h1")?.textContent).toBe("Leanings")
-    expect(
-      container.querySelector<HTMLInputElement>("#ask-question")
-    ).toBeNull()
-    await click("Back")
-    expect(container.querySelector("h1")?.textContent).toBe("Ask Eido")
-    expect(
-      container.querySelector<HTMLInputElement>("#ask-question")
-    ).not.toBeNull()
-  },
-  WAITING_TEST_TIMEOUT_MS
-)
-
-test(
-  "searching from the leanings page leaves it",
-  async () => {
-    stubApi({ get: () => Response.json(counted) })
-    await mount(<AskView />)
-    await click("Leanings")
-    await loaded("212 questions")
-    await act(async () => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "k", metaKey: true })
-      )
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    expect(window.location.search).toBe("?search=")
-    expect(container.querySelector("h1")?.textContent).not.toBe("Leanings")
+    await loaded("Couldn't load leanings.")
   },
   WAITING_TEST_TIMEOUT_MS
 )

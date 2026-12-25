@@ -31,7 +31,8 @@ export interface ToolConfig {
 
 /**
  * The signed ceremony a proposal needs: the phone posts `payload` to `route` on its listener, and
- * the owner signs the returned challenge with a passkey. Core never posts it.
+ * the owner signs the returned challenge with a passkey. Core never posts it. `replaces` is the hash
+ * of the list `payload` was made from (`payloadHash` of `@eido/gate`).
  */
 export type Ceremony =
   | {
@@ -39,12 +40,14 @@ export type Ceremony =
       target: "settings-tools"
       route: "/permissions/tools/prepare"
       payload: GateSettingsTools
+      replaces: string
     }
   | {
       purpose: "policy.set"
       target: "inference-routes"
       route: "/inference/routes/prepare"
       payload: GateInferenceRoutes
+      replaces: string
     }
   | {
       purpose: "policy.set"

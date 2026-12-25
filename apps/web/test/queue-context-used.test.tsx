@@ -66,9 +66,7 @@ describe("QueueContextUsed", () => {
     expect(urls[0]).toBe(
       `/api/core/documents?ids=${invoice},${quote}&limit=200`
     )
-    expect(container.textContent).toBe(
-      "Context used · 2 sourcesWater invoiceUntitled"
-    )
+    expect(container.textContent).toBe("Water invoiceUntitled")
   })
 
   test("falls back to the count when the lookup fails", async () => {
@@ -77,7 +75,7 @@ describe("QueueContextUsed", () => {
       vi.fn(() => Promise.resolve(new Response("nope", { status: 503 })))
     )
     await mount([invoice, quote])
-    expect(container.textContent).toBe("Context used · 2 linked sources")
+    expect(container.textContent).toBe("2 sources")
   })
 
   test("falls back to the count when core knows none of the documents", async () => {
@@ -88,7 +86,23 @@ describe("QueueContextUsed", () => {
       )
     )
     await mount([invoice])
-    expect(container.textContent).toBe("Context used · 1 linked sources")
+    expect(container.textContent).toBe("1 source")
+  })
+
+  test("a document core does not name is counted under the ones it does", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({
+            documents: [summary(invoice, "Water invoice")],
+            nextOffset: null,
+          })
+        )
+      )
+    )
+    await mount([invoice, quote])
+    expect(container.textContent).toBe("Water invoice1 more source")
   })
 
   test("shows the count while the names load", async () => {
@@ -97,7 +111,7 @@ describe("QueueContextUsed", () => {
       vi.fn(() => new Promise<Response>(() => {}))
     )
     await mount([invoice])
-    expect(container.textContent).toBe("Context used · 1 linked sources")
+    expect(container.textContent).toBe("1 source")
   })
 
   test("draws nothing and asks nothing without documents", async () => {

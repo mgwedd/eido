@@ -160,7 +160,7 @@ describe("egressReasonIn", () => {
 
   it("explains connector_unknown as a missing pin", () => {
     expect(EGRESS_HINTS.connector_unknown).toBe(
-      "The connector is not pinned in the gate. Connect it on /connectors; the gate pins its reviewed manifest when it does."
+      "The connector is not pinned in the gate. Connect it in Connections; the gate pins its reviewed manifest when it does."
     )
   })
 })

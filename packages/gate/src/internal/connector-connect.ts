@@ -137,7 +137,7 @@ const SELECT_ROW =
 /**
  * Runs a connector's health probe after it gets a new credential, re-enabling it when its old
  * credential was refused, and pinning it first from its reviewed manifest when it was never
- * pinned. The control socket's connected route, the Admin page's signed secret routes (#661) and
+ * pinned. The control socket's connected route, the web app's signed secret routes (#661) and
  * Google connect all use it.
  */
 export async function checkConnector(

@@ -1,6 +1,7 @@
 // Synthetic fixtures for the Admin Inference page. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
 import { createHash } from "node:crypto"
+import { validateGateInferenceRoutesRequest } from "@eido/schemas"
 import type {
   GateInferenceCapabilities,
   GateInferenceRoutes,
@@ -86,6 +87,13 @@ function canonical(value: unknown): string {
   return JSON.stringify(value)
 }
 
+/** The list a prepare was sent. */
+export function sentRoutes(body: unknown): GateInferenceRoutes {
+  const sent = validateGateInferenceRoutesRequest(body)
+  if (!sent.ok) throw new Error(sent.errors.join("; "))
+  return sent.value.routes
+}
+
 const ID = "routes-1"
 const NONCE = "R".repeat(43)
 
@@ -123,13 +131,13 @@ export function ready(overrides: Partial<ReadyState> = {}): ReadyState {
   return {
     status: "ready",
     capabilities,
+    inForce: routes,
     saved: draft,
     draft,
     selected: null,
     editor: null,
     sign: { phase: "idle" },
     keys: { vendor: null, busy: false, notice: null },
-    leaving: null,
     ...overrides,
   }
 }
@@ -151,6 +159,4 @@ export const noHandlers: InferenceHandlers = {
   onCancelKey: () => undefined,
   onSignKey: () => Promise.resolve(),
   onRemoveKey: () => undefined,
-  onStay: () => undefined,
-  onLeave: () => undefined,
 }

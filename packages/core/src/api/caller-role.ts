@@ -131,7 +131,7 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/connectors\/simplefin\/assignments$/,
     anyOf: ["connector:update"],
   },
-  { methods: ["POST"], path: /^\/ask$/, anyOf: ["ask:query"] },
+  { methods: ["POST"], path: /^\/ask(\/stop)?$/, anyOf: ["ask:query"] },
   // Counts Ask's leanings again from now (#1298); no turn is deleted.
   {
     methods: ["POST"],

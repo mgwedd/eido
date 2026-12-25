@@ -54,21 +54,21 @@ describeStates("Retry request designed states", [
     render: () =>
       render(done({ status: "answered", response: needsConnectorReply })),
     role: "status",
-    message: "Which mail account should this email use?",
+    message: "Which mail account?",
   },
   {
     state: "needs an Apple calendar",
     render: () =>
       render(done({ status: "answered", response: needsCalendarReply })),
     role: "status",
-    message: "Which calendar should this event go on?",
+    message: "Which calendar?",
   },
   {
     state: "needs an Apple reminders list",
     render: () =>
       render(done({ status: "answered", response: needsReminderListReply })),
     role: "status",
-    message: "Which reminders list should this reminder go in?",
+    message: "Which reminders list?",
   },
   {
     state: "asked to choose with nothing to choose from",
@@ -83,7 +83,7 @@ describeStates("Retry request designed states", [
     state: "proposed one action",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
-    message: "1 sent to the Queue",
+    message: "Email · SendSent for your approvalDetails",
   },
   {
     state: "refused again by policy, its row",
@@ -91,14 +91,13 @@ describeStates("Retry request designed states", [
       render(done({ status: "answered", response: ambiguousReply })),
     role: "status",
     selector: "li",
-    message:
-      "Email · SendEido couldn't tell which mail connector to use for this email.Activity",
+    message: "Email · Sendeido couldn't tell which mail account to use.Details",
   },
   {
     state: "rejected",
     render: () => render(done({ status: "answered", response: rejectedReply })),
     role: "alert",
-    message: "Eido couldn't turn that into an action. Try rewording it.",
+    message: "eido couldn't turn that into an action. Say it another way.",
   },
   {
     state: "error",
@@ -110,6 +109,6 @@ describeStates("Retry request designed states", [
     state: "gate unreachable",
     render: () => render(done({ status: "unreachable" })),
     role: "alert",
-    message: "Can't reach Eido on the Mac. Nothing was proposed.",
+    message: "Can't reach eido on the Mac. Nothing was proposed.",
   },
 ])

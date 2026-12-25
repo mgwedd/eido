@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type {
   AskCitation as SchemaAskCitation,
   AskCoverage as SchemaAskCoverage,
+  AskFound,
   CoreApiAskResponse,
 } from "@eido/schemas"
 import type { SearchHit } from "../index/search"
@@ -51,8 +52,11 @@ export type AskChatHandler = (
   client: ModelClient
 ) => Promise<AskResult>
 
-/** Proposes intents for the owner's request text (`createProposer`, with no picks). */
-export type AskProposer = (text: string) => Promise<ProposalOutcome>
+/** Proposes intents for the owner's request text (`createProposer`, with no picks), until `signal` aborts. */
+export type AskProposer = (
+  text: string,
+  signal?: AbortSignal
+) => Promise<ProposalOutcome>
 
 /** What the router sees of the conversation so far; both parts are optional context. */
 export interface RouteHistory {
@@ -149,6 +153,24 @@ export interface AskDeps {
    * (`isSettingsQuestion`) runs in settings mode instead of searching the index.
    */
   settings?: AskSettingsDeps
+  /**
+   * Stops the turn: a queued job is dropped, a running model call is cut off, nothing more is
+   * proposed, and `ask` rejects with the signal's reason. A turn whose proposal the gate had
+   * accepted by then cannot be taken back, so it ends as any other, with what was proposed. A stop
+   * is not a model failure, so no other provider is tried.
+   */
+  signal?: AbortSignal
+  /**
+   * Resolves once Things and Drive were looked at, or the wait for them is over. Only a turn that
+   * reads them waits: a search, a to-do read and a proposal. The wait runs beside the routing or
+   * plan call, whichever takes longer.
+   */
+  freshened?: () => Promise<void>
+  /**
+   * Hears what a search found, once, before the answer step. Never called for a remote
+   * assistant's question (`fenceQuestion`), nor when nothing matched.
+   */
+  onFound?: (items: AskFound["items"]) => void
   /**
    * Hears the answer step's text as the local model writes it, for a streamed response. The text
    * is provisional: counts are filled in and citation tags are left out, and the returned

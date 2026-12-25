@@ -14,6 +14,7 @@ import {
   itemThing,
   joinReading,
   levelWords,
+  shortLevelWords,
   mostAct,
   noWider,
   parseThing,
@@ -609,6 +610,15 @@ export const levelText = (
       ? "Changes nothing"
       : actShort(level.act)
 
+/** The same where a node is small. What it leaves out, its line draws and its label says. */
+export const shortLevelText = (
+  party: AccessParty,
+  level: AccessDecision
+): string =>
+  party.reads || level.act > 0
+    ? shortLevelWords({ ...level, see: party.reads ? level.see : 0 })
+    : "Changes nothing"
+
 /** Whether two results look and work the same. */
 export const sameLevel = (a: AccessDecision, b: AccessDecision): boolean =>
   a.act === b.act &&
@@ -677,12 +687,17 @@ export function shownExtras(
 const sourceOf = (rules: GateAccessRules, from: string): string =>
   from === "dial" ? "the main dial" : `your ${nameOf(rules, from)} rule`
 
-/** Where one half of a result came from, for the rule it is shown on. */
+/** Where one half of a result came from, for the rule it is shown on. Null when the main dial says it. */
 export const sourceWords = (
   rules: GateAccessRules,
   from: string,
   thing: string
-): string => (from === thing ? "Set here" : `Set by ${sourceOf(rules, from)}`)
+): string | null =>
+  from === thing
+    ? "Set here"
+    : from === "dial"
+      ? null
+      : `Set by ${sourceOf(rules, from)}`
 
 /** "Set by the main dial." Where two rules decide, it says which decides what. */
 export function decidedBy(

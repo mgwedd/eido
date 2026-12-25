@@ -4,12 +4,7 @@ import {
   type GateFileRootsRequest,
 } from "@eido/schemas"
 
-export const FOLDER_EDITOR_URL = "/settings/folders/edit"
-/** The review page prepares the edited list kept in this tab instead of the signed one. */
-export const REVIEW_EDITED_URL = "/settings/folders/review?list=edited"
-
-export const FOLDERS_READ_FAILED =
-  "Could not read the allowed folders from the gate."
+export const FOLDERS_READ_FAILED = "The allowed folders could not be read."
 
 /** The trash directory a new folder gets, as the review boards show it. */
 const DEFAULT_TRASH_DIR = ".eido-trash"
@@ -28,9 +23,9 @@ export type DraftProblem =
   "tooMany" | "badId" | "duplicateId" | "noPath" | "badTrash"
 
 export const DRAFT_MESSAGES = {
-  tooMany: "Eido allows at most 32 folders.",
-  badId: "Ids use lowercase letters, digits and dashes.",
-  duplicateId: "Each folder needs its own id.",
+  tooMany: "32 folders is the most.",
+  badId: "Names use lowercase letters, digits and dashes.",
+  duplicateId: "Each folder needs its own name.",
   noPath: "Every folder needs a path.",
   badTrash:
     "Trash names use letters, digits, dots, dashes and underscores, and don't end in a dot.",
@@ -162,9 +157,4 @@ export function clearDraft(): void {
   } catch {
     // Blocked storage holds nothing to clear.
   }
-}
-
-/** True when this page load was opened by the editor's Review. */
-export function reviewsEditedList(search: string): boolean {
-  return new URLSearchParams(search).get("list") === "edited"
 }

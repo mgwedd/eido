@@ -65,6 +65,7 @@ function Beside({
 export function AccessDial({
   saved,
   draft,
+  compact = false,
   onEdit,
   onRelease,
   onSelect,
@@ -72,6 +73,8 @@ export function AccessDial({
 }: {
   saved: GateAccessRules
   draft: GateAccessRules
+  /** In a card: where it stands and the slider, and nothing else. */
+  compact?: boolean
   onEdit: EditRules
   onRelease: () => void
   onSelect: (pair: AccessPair) => void
@@ -89,7 +92,12 @@ export function AccessDial({
   return (
     <section
       aria-labelledby={id}
-      className="grid items-center gap-x-8 gap-y-1 border-y px-4 py-3.5 @2xl/access:grid-cols-[minmax(13rem,20rem)_minmax(0,1fr)] @2xl/access:px-6"
+      className={cn(
+        "grid items-center",
+        compact
+          ? "grid-cols-[6rem_minmax(0,1fr)] gap-x-3 border-b px-4 pb-1"
+          : "gap-x-8 gap-y-1 border-y px-4 py-3.5 @2xl/access:grid-cols-[minmax(13rem,20rem)_minmax(0,1fr)] @2xl/access:px-6"
+      )}
     >
       <div>
         <h2 id={id} className="sr-only">
@@ -98,12 +106,14 @@ export function AccessDial({
         <p
           className={cn(
             "text-lg leading-tight font-semibold tracking-tight",
-            draft.dial !== saved.dial && "text-confirm-foreground"
+            draft.dial !== saved.dial && "text-wait"
           )}
         >
           {name}
         </p>
-        <p className="text-sm text-muted-foreground">{tick?.says}</p>
+        {compact ? null : (
+          <p className="text-sm text-muted-foreground">{tick?.says}</p>
+        )}
       </div>
       <div>
         <Slider
@@ -116,7 +126,12 @@ export function AccessDial({
           onValueCommitted={onRelease}
         />
         {/* The slider says all of this to a screen reader and is worked by the arrow keys. */}
-        <div aria-hidden className="hidden justify-between @2xl/access:flex">
+        <div
+          aria-hidden
+          className={
+            compact ? "hidden" : "hidden justify-between @2xl/access:flex"
+          }
+        >
           {dial.map((stop, at) => (
             <button
               key={stop.name}
@@ -133,8 +148,12 @@ export function AccessDial({
           ))}
         </div>
       </div>
-      <Beside label="less" pairs={held} {...beside} />
-      <Beside label="more" pairs={further} {...beside} />
+      {compact ? null : (
+        <>
+          <Beside label="less" pairs={held} {...beside} />
+          <Beside label="more" pairs={further} {...beside} />
+        </>
+      )}
     </section>
   )
 }

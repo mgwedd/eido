@@ -12,7 +12,7 @@ export function NotPutBack({
 }) {
   const before = stoodBefore(parts)
   return (
-    <span className="flex min-w-0 flex-col gap-1 text-xs break-words text-muted-foreground">
+    <span className="flex min-w-0 flex-col gap-1 text-sm break-words text-muted-foreground">
       <span>
         {name === undefined ? "" : `${name}: `}
         {notPutBackText(parts)}

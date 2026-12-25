@@ -28,7 +28,7 @@ Rejected for option 2: trusting `Tailscale-User-Login`. It names a tailnet ident
 | ---------------------------------------------------------------------------------------- | ------------------------------ |
 | `PATCH /profile`, `PUT /default-entity`, `/entities*`, `PUT\|DELETE /entity-assignments` | `profile:update`               |
 | `POST /connectors/simplefin/sync`, `PUT /connectors/simplefin/assignments`               | `connector:update`             |
-| `POST /ask`                                                                              | `ask:query`                    |
+| `POST /ask`, `POST /ask/stop`                                                            | `ask:query`                    |
 | `POST /replies/draft`                                                                    | `draft:create`                 |
 | `POST /proposals`                                                                        | `ask:query`                    |
 | `POST /intents`                                                                          | `document:update`, `ask:query` |

@@ -22,6 +22,8 @@ import {
 } from "@eido/ui/components/select"
 import { Textarea } from "@eido/ui/components/textarea"
 import { InfoTip } from "@/components/info-tip"
+import { useUnsavedForm } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   FIELD_MESSAGES,
   MAX_TAG_LENGTH,
@@ -48,7 +50,7 @@ import {
 } from "@/lib/profile"
 
 const TIP_TAG =
-  "The tag starts every calendar invitation and title for that entity."
+  "The tag starts every calendar invitation and title for that business."
 
 const KINDS: readonly { value: EntityKind; label: string }[] = [
   { value: "personal", label: "Personal" },
@@ -78,6 +80,7 @@ function FormDialog({
   children: React.ReactNode
   extraActions?: React.ReactNode
 }) {
+  const { onChange } = useUnsavedForm()
   return (
     <Dialog open={open} onOpenChange={(next) => onOpenChange(next)}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
@@ -86,6 +89,7 @@ function FormDialog({
         </DialogHeader>
         <form
           noValidate
+          onChange={onChange}
           onSubmit={(event) => {
             event.preventDefault()
             onSubmit()
@@ -93,11 +97,7 @@ function FormDialog({
           className="flex flex-col gap-4"
         >
           {children}
-          {failed ? (
-            <p role="alert" className="text-sm text-destructive">
-              {FIELD_MESSAGES.generic}
-            </p>
-          ) : null}
+          {failed ? <ProblemLine>{FIELD_MESSAGES.generic}</ProblemLine> : null}
           <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:flex-wrap">
             {extraActions}
             <Button
@@ -139,7 +139,7 @@ function TextField({
 >) {
   return (
     <Field data-invalid={error ? true : undefined}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-1">
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         {tip ? <InfoTip label={tip.label}>{tip.text}</InfoTip> : null}
       </div>
@@ -244,7 +244,7 @@ function YouForm({
         autoComplete="name"
       />
       <Field data-invalid={form.errors.timezone ? true : undefined}>
-        <FieldLabel htmlFor="profile-timezone">Timezone</FieldLabel>
+        <FieldLabel htmlFor="profile-timezone">Time zone</FieldLabel>
         <Select
           value={timezone}
           items={items}
@@ -273,10 +273,10 @@ function YouForm({
       </Field>
       {profile ? (
         <Field data-invalid={form.errors.signature ? true : undefined}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
             <FieldLabel htmlFor="profile-signature">Sign-off</FieldLabel>
             <InfoTip label="About Sign-off">
-              Added to the end of every draft Eido writes for you.
+              Added to the end of every draft eido writes for you.
             </InfoTip>
           </div>
           <Textarea
@@ -415,7 +415,8 @@ function EntityForm({
     onClose()
   })
   const nameOf = (id: string) =>
-    entities.find((candidate) => candidate.id === id)?.name ?? "another entity"
+    entities.find((candidate) => candidate.id === id)?.name ??
+    "another business"
 
   async function save(): Promise<FormResult | FieldErrors> {
     const local = checkEntityForm({ name, tag })
@@ -462,14 +463,14 @@ function EntityForm({
       onClose()
     } else if (result.status === "in_use")
       setRemoveMessage(inUseMessage(result.referencedBy))
-    else setRemoveMessage("Not removed. Retry.")
+    else setRemoveMessage("Not removed. Try again.")
   }
 
   return (
     <FormDialog
       open
       onOpenChange={(open) => !open && onClose()}
-      title={entity ? `Edit ${entity.name}` : "Add entity"}
+      title={entity ? `Edit ${entity.name}` : "Add business"}
       saving={form.saving}
       failed={form.failed}
       onSubmit={() => void submit(save)}
@@ -482,7 +483,7 @@ function EntityForm({
             disabled={form.saving}
             onClick={() => void remove()}
           >
-            Remove entity
+            Remove business
           </Button>
         ) : null
       }
@@ -575,11 +576,7 @@ function EntityForm({
           })
         )}
       </fieldset>
-      {removeMessage ? (
-        <p role="alert" className="text-sm text-destructive">
-          {removeMessage}
-        </p>
-      ) : null}
+      {removeMessage ? <ProblemLine>{removeMessage}</ProblemLine> : null}
     </FormDialog>
   )
 }

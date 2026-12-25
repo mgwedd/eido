@@ -128,6 +128,7 @@ describe("Core API Ask response metadata", () => {
       payload: {
         tools: [{ name: "settings_read", enabled: false, approval: "none" }],
       },
+      replaces: "a".repeat(64),
     },
   }
 
@@ -151,6 +152,18 @@ describe("Core API Ask response metadata", () => {
         ],
       }).ok
     ).toBe(true)
+  })
+
+  test("rejects a tool-limit proposal that does not say which table it was made from", () => {
+    const { payload, purpose, route, target } = toolProposal.ceremony
+    expect(
+      validateCoreApiAskResponse({
+        ...response,
+        proposals: [
+          { ...toolProposal, ceremony: { payload, purpose, route, target } },
+        ],
+      }).ok
+    ).toBe(false)
   })
 
   test("rejects a proposal whose ceremony mixes purpose and route", () => {
@@ -630,7 +643,7 @@ describe("core API confirm card schemas", () => {
     intentId: "int_1",
     field: "amount",
     created: false,
-    queueHref: "/queue?intent=int_1",
+    queueHref: "/?open=waiting&intent=int_1",
   }
 
   test("the response carries the intent id, the field and a relative queue link", () => {
@@ -644,7 +657,7 @@ describe("core API confirm card schemas", () => {
     expect(
       validateCoreApiConfirmCardResponse({
         ...response,
-        queueHref: "https://example.invalid/queue?intent=int_1",
+        queueHref: "https://example.invalid/?open=waiting&intent=int_1",
       }).ok
     ).toBe(false)
   })
@@ -695,7 +708,7 @@ describe("core API reply draft schemas", () => {
     intentId: "int_1",
     tier: "auto",
     state: "approved",
-    activityHref: "/activity?intent=int_1",
+    activityHref: "/?open=done&intent=int_1",
     created: true,
   }
 
@@ -713,7 +726,7 @@ describe("core API reply draft schemas", () => {
     expect(
       validateCoreApiReplyDraftResponse({
         ...response,
-        activityHref: "https://example.invalid/activity?intent=int_1",
+        activityHref: "https://example.invalid/?open=done&intent=int_1",
       }).ok
     ).toBe(false)
   })
@@ -1592,7 +1605,7 @@ describe("core API proposal schemas", () => {
     kind: "email.send",
     tier: "approval",
     state: "pending",
-    activityHref: "/activity?intent=int_1",
+    activityHref: "/?open=done&intent=int_1",
   }
 
   test("the response lists intents with state, tier and Activity link", () => {
@@ -1654,7 +1667,7 @@ describe("core API proposal schemas", () => {
         intents: [
           {
             ...intent,
-            activityHref: "https://example.invalid/activity?intent=int_1",
+            activityHref: "https://example.invalid/?open=done&intent=int_1",
           },
         ],
       }).ok

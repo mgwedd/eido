@@ -3,7 +3,6 @@
 import * as React from "react"
 
 import type { AccessConfirm } from "@eido/schemas"
-import { Alert, AlertDescription, AlertTitle } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { FieldGroup, FieldLegend, FieldSet } from "@eido/ui/components/field"
 import {
@@ -15,18 +14,22 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
+import { useKeptFocus } from "@/hooks/use-kept-focus"
 import {
   type EditField,
   type EditRefusal,
+  buildEditedIntent,
   editableFields,
   hasEdits,
 } from "@/lib/queue/edit"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { tapEffect } from "@/lib/approval/sign"
+import { actOf } from "@/lib/queue/acts"
 import { QueueEditField } from "@/components/queue-edit-fields"
+import { useUnsavedWork } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { type ChoiceLoad, loadChoices } from "@/lib/queue/edit-choices"
 import { describeKind } from "@/lib/today"
-import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 
 /** Consecutive fields of one group (When: Starts, Ends) share a fieldset. */
 function grouped(fields: readonly EditField[]) {
@@ -57,12 +60,13 @@ function useChoices(fields: readonly EditField[]) {
   return loads
 }
 
-/** The editor's form: fields, the replace-and-sign note, the gate's refusal and the buttons. */
+/** The editor's form: fields, what a tap does, the gate's refusal and the buttons. */
 export function QueueEditForm({
   intentId,
   kind,
   payload,
   strength,
+  why,
   busy,
   refusal,
   onSubmit,
@@ -72,18 +76,28 @@ export function QueueEditForm({
   kind: string
   payload: string
   strength: AccessConfirm
+  /** What the card says over its action: this one signs too, and covers the card. */
+  why?: React.ReactNode
   busy: boolean
   refusal: EditRefusal | null
   onSubmit: (values: Record<string, string>) => void
   onCancel: () => void
 }) {
-  const copy = authenticatorCopy(useAuthenticatorLabel())
   const fields = React.useMemo(() => editableFields(payload), [payload])
   const choices = useChoices(fields)
   const [values, setValues] = React.useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, field.initial]))
   )
   const changed = hasEdits(payload, values)
+  // The verb the card would have for what the form holds now.
+  const edited = buildEditedIntent(payload, values)
+  const { verb } = actOf(
+    String(edited?.["kind"]),
+    JSON.stringify(edited) ?? payload
+  )
+  const form = React.useRef<HTMLFormElement>(null)
+  useKeptFocus(form, form)
+  useUnsavedWork(changed)
   const locked = refusal?.locked === true
   const renderField = (field: EditField) => (
     <QueueEditField
@@ -100,7 +114,9 @@ export function QueueEditForm({
   )
   return (
     <form
-      className="flex min-h-0 flex-1 flex-col"
+      ref={form}
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col outline-none"
       onSubmit={(event) => {
         event.preventDefault()
         if (changed && !busy && !locked) onSubmit(values)
@@ -121,21 +137,16 @@ export function QueueEditForm({
             )
           )}
         </FieldGroup>
-        <Alert role="note">
-          <AlertDescription>
-            Saving creates a new request that replaces the original.{" "}
-            {strength === "tap"
-              ? tapEffect([kind])
-              : `You sign it once with ${copy.signWith}.`}
-          </AlertDescription>
-        </Alert>
+        {strength === "tap" ? (
+          <p className="text-sm text-muted-foreground">{tapEffect([kind])}</p>
+        ) : null}
         {refusal ? (
-          <Alert variant="destructive">
-            <AlertTitle>{refusal.message}</AlertTitle>
+          <ProblemLine>
+            {refusal.message}
             {refusal.detail ? (
-              <AlertDescription>{refusal.detail}</AlertDescription>
+              <span className="block"> {refusal.detail}</span>
             ) : null}
-          </Alert>
+          </ProblemLine>
         ) : null}
         {refusal?.retry ? (
           <Button
@@ -149,16 +160,21 @@ export function QueueEditForm({
           </Button>
         ) : null}
         {busy ? (
-          <p role="status" className="text-sm">
+          // The button says that it waits for the passkey; this is for a screen reader then.
+          <p
+            role="status"
+            className={strength === "tap" ? "text-sm" : "sr-only"}
+          >
             {strength === "tap" ? "Approving…" : "Waiting for your passkey"}
           </p>
         ) : null}
       </div>
-      <SheetFooter className="flex-row justify-end">
+      {why === undefined ? null : <div className="px-6 pt-4">{why}</div>}
+      <SheetFooter className="flex-col-reverse sm:flex-row sm:justify-end">
         <Button
           type="button"
           variant="ghost"
-          className="min-h-11 flex-1 sm:flex-none"
+          className="min-h-11"
           disabled={busy}
           onClick={onCancel}
         >
@@ -167,8 +183,8 @@ export function QueueEditForm({
         <ConfirmButton
           type="submit"
           strength={strength}
-          action="Approve"
-          className="min-h-11 flex-[2] sm:flex-none"
+          action={verb}
+          className="min-h-11"
           busy={busy}
           disabled={!changed || locked}
         />
@@ -187,6 +203,7 @@ export function QueueEditSheet({
   kind,
   payload,
   strength,
+  why,
   busy,
   refusal,
   onSubmit,
@@ -198,6 +215,7 @@ export function QueueEditSheet({
   payload: string
   /** How the edited request is confirmed. */
   strength: AccessConfirm
+  why: React.ReactNode
   busy: boolean
   refusal: EditRefusal | null
   onSubmit: (values: Record<string, string>) => void
@@ -220,6 +238,7 @@ export function QueueEditSheet({
           kind={kind}
           payload={payload}
           strength={strength}
+          why={why}
           busy={busy}
           refusal={refusal}
           onSubmit={onSubmit}

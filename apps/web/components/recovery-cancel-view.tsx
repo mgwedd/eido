@@ -5,16 +5,18 @@ import { Loader2, TriangleAlert } from "lucide-react"
 import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
-import { RecoveryKeyCard } from "@/components/recovery-key-card"
+import { ReadProblem } from "@/components/day-section"
+import { RecoveryKeyPanel } from "@/components/recovery-key-card"
 import {
   DelayProgress,
   PendingHeader,
   ReadyIn,
   WindowTimes,
 } from "@/components/recovery-window"
+import { useThingTitle } from "@/components/things/context"
+import { Dot, ThingRow } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { loadCredentialStatus } from "@/lib/auth/unlock"
 import { RECOVERY_POLL_MS, cancelRecovery, recoveryPhase } from "@/lib/recovery"
@@ -34,11 +36,11 @@ type CancelState =
     }
 
 const NOTICES = {
-  offline: "Cannot reach the Mac.",
-  unreadable: "The gate sent an answer Eido could not read.",
-  "signed-out": "Your session ended. Unlock Eido and try again.",
+  offline: "No answer from your Mac.",
+  unreadable: "eido's answer could not be read.",
+  "signed-out": "Your session ended. Unlock eido and try again.",
   "rate-limited": "Too many tries. Wait a few minutes.",
-  refused: "The gate did not accept the cancel. Try again.",
+  refused: "eido did not cancel it. Try again.",
 } as const
 
 function noticeMessage(
@@ -69,94 +71,94 @@ function RecoveryCancelCard({
   const copy = authenticatorCopy(useAuthenticatorLabel())
   const pending = state.status === "pending" ? state : null
   const error =
-    state.status === "failed"
-      ? state.offline
-        ? NOTICES.offline
-        : "Couldn't check recovery with the gate."
-      : pending === null
-        ? null
-        : noticeMessage(pending.notice, copy.subject)
+    pending === null ? null : noticeMessage(pending.notice, copy.subject)
 
   return (
-    <Card className="w-full max-w-md">
-      <CardContent className="flex flex-col gap-5">
-        <div role="status" className="flex items-center gap-2 text-sm">
-          {state.status === "loading" ? (
-            <>
-              <Loader2
-                aria-hidden
-                className="size-4 animate-spin text-muted-foreground"
-              />
-              <span>Checking…</span>
-            </>
-          ) : null}
-          {pending?.cancelling ? (
-            <>
-              <Loader2
-                aria-hidden
-                className="size-4 animate-spin text-muted-foreground"
-              />
-              <span>Waiting for {copy.waitingFor}…</span>
-            </>
-          ) : null}
-          {state.status === "none" ? (
-            <span>No recovery is pending.</span>
-          ) : null}
-        </div>
-
-        {error !== null ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-
-        {state.status === "failed" ? (
-          <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">
-            Try again
-          </Button>
-        ) : null}
-
-        {pending !== null ? (
+    <div className="flex max-w-md flex-col gap-4">
+      <div
+        role="status"
+        className="flex items-center gap-2 text-sm empty:hidden"
+      >
+        {state.status === "loading" ? (
           <>
-            <Alert role="note">
-              <TriangleAlert aria-hidden />
-              <AlertDescription>
-                <b className="font-medium">
-                  Someone entered your recovery key.
-                </b>{" "}
-                If this was not you, cancel it now.
-              </AlertDescription>
-            </Alert>
-            <PendingHeader window={pending.window} now={now} />
-            {recoveryPhase(pending.window, now) === "pending" ? (
-              <>
-                <ReadyIn window={pending.window} now={now} />
-                <DelayProgress window={pending.window} now={now} />
-              </>
-            ) : null}
-            <WindowTimes window={pending.window} />
-            <ConfirmButton
-              type="button"
-              strength="passkey"
-              action="Cancel recovery"
-              size="lg"
-              variant="destructive"
-              busy={pending.cancelling}
-              onConfirm={onCancel}
-              className="h-12 rounded-xl"
+            <Loader2
+              aria-hidden
+              className="size-4 text-muted-foreground motion-safe:animate-spin"
             />
-            <p className="text-xs text-muted-foreground">
-              Cancelling asks for your passkey and replaces your recovery key.
-            </p>
+            <span>Checking…</span>
           </>
         ) : null}
-      </CardContent>
-    </Card>
+        {pending?.cancelling ? (
+          <>
+            <Loader2
+              aria-hidden
+              className="size-4 text-muted-foreground motion-safe:animate-spin"
+            />
+            <span>Waiting for {copy.waitingFor}…</span>
+          </>
+        ) : null}
+        {state.status === "none" ? (
+          <ThingRow mark={<Dot mark="so" />} title="No recovery is under way" />
+        ) : null}
+      </div>
+
+      {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
+
+      {state.status === "failed" ? (
+        <ReadProblem
+          text={
+            state.offline
+              ? NOTICES.offline
+              : "The recovery could not be checked."
+          }
+          onRetry={onRetry}
+        />
+      ) : null}
+
+      {pending !== null ? (
+        <>
+          <Alert role="note">
+            <TriangleAlert aria-hidden />
+            <AlertDescription>
+              <b className="font-medium">Someone entered your recovery key.</b>{" "}
+              If this was not you, cancel it now.
+            </AlertDescription>
+          </Alert>
+          <PendingHeader window={pending.window} now={now} />
+          {recoveryPhase(pending.window, now) === "pending" ? (
+            <>
+              <ReadyIn window={pending.window} now={now} />
+              <DelayProgress window={pending.window} now={now} />
+            </>
+          ) : null}
+          <WindowTimes window={pending.window} />
+          <ConfirmButton
+            type="button"
+            strength="passkey"
+            action="Cancel recovery"
+            size="lg"
+            variant="destructive"
+            busy={pending.cancelling}
+            onConfirm={onCancel}
+            className="h-12 rounded-xl"
+          />
+          <p className="text-xs text-muted-foreground">
+            This also replaces your recovery key.
+          </p>
+        </>
+      ) : null}
+    </div>
   )
 }
 
 const subscribeNever = () => () => undefined
 const readHost = () => window.location.hostname
+
+/**
+ * The key that replaced the old one, until the owner says it is saved. It is shown once, and the
+ * card can close or change size at any moment, so it waits in this page's memory and nowhere else.
+ */
+let unsavedKey: string | null = null
 
 /** The signed-in side: shows a pending recovery and cancels it with this device's passkey. */
 function RecoveryCancelView() {
@@ -164,9 +166,7 @@ function RecoveryCancelView() {
   const [state, setState] = React.useState<CancelState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
   const [now, setNow] = React.useState(() => Date.now())
-  const [replacementKey, setReplacementKey] = React.useState<string | null>(
-    null
-  )
+  const [replacementKey, setReplacementKey] = React.useState(unsavedKey)
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -221,6 +221,7 @@ function RecoveryCancelView() {
     })
     const result = await cancelRecovery(host ?? window.location.hostname)
     if (result.ok) {
+      unsavedKey = result.value
       setReplacementKey(result.value)
       setState({ status: "none" })
       return
@@ -237,29 +238,42 @@ function RecoveryCancelView() {
     })
   }, [host, state])
 
+  useThingTitle(
+    replacementKey !== null
+      ? "Save your new recovery key"
+      : state.status === "pending"
+        ? "Someone started a recovery"
+        : null
+  )
+
   if (replacementKey !== null) {
     return (
-      <RecoveryKeyCard
-        recoveryKey={replacementKey}
-        overline="Recovery cancelled"
-        onContinue={() => setReplacementKey(null)}
-      />
+      <div className="flex max-w-md flex-col gap-4">
+        <p role="status" className="text-sm">
+          The recovery is cancelled.
+        </p>
+        <RecoveryKeyPanel
+          recoveryKey={replacementKey}
+          done="Done"
+          onContinue={() => {
+            unsavedKey = null
+            setReplacementKey(null)
+          }}
+        />
+      </div>
     )
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold tracking-tight">Recovery</h1>
-      <RecoveryCancelCard
-        state={state}
-        now={now}
-        onCancel={() => void cancel()}
-        onRetry={() => {
-          setState({ status: "loading" })
-          setAttempt((n) => n + 1)
-        }}
-      />
-    </div>
+    <RecoveryCancelCard
+      state={state}
+      now={now}
+      onCancel={() => void cancel()}
+      onRetry={() => {
+        setState({ status: "loading" })
+        setAttempt((n) => n + 1)
+      }}
+    />
   )
 }
 

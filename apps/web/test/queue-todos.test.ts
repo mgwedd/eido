@@ -96,6 +96,7 @@ describe("batch words", () => {
       togetherBy(waiting("f", { injection: { reasons: ["fence-tag"] } }))
     ).toBeUndefined()
     expect(togetherBy(waiting("c", { kind: "confirm.field" }))).toBeUndefined()
+    expect(togetherBy(waiting("again", { confirm: "passkey" }))).toBe("passkey")
   })
 
   test("a step the gate only takes by tap never joins a signature", () => {
@@ -134,7 +135,7 @@ describe("batch words", () => {
       "Your passkey wasn’t accepted. Nothing was approved."
     )
     expect(refusalText(undefined, "tap")).toBe(
-      "Eido could not approve these. Nothing was approved."
+      "eido couldn't approve these. Nothing was approved."
     )
   })
 

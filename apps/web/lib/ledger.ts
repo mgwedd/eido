@@ -1,3 +1,4 @@
+import { daysTo } from "@/lib/bill-line"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiError,
@@ -10,6 +11,15 @@ import {
 export type ObligationItem = CoreApiObligationList["obligations"][number]
 export type ObligationStatus = "open" | "done" | "dismissed"
 export type ObligationStatusFilter = "all" | ObligationStatus
+
+export const STATUS_FILTERS = ["all", "open", "done", "dismissed"] as const
+
+/** The `status` an address asks for; what is still open when it asks for none eido has. */
+export function parseStatusParam(
+  raw: string | undefined
+): ObligationStatusFilter {
+  return STATUS_FILTERS.find((status) => status === raw) ?? "open"
+}
 
 const OBLIGATIONS_URL = "/api/core/obligations"
 
@@ -97,6 +107,59 @@ export async function loadLedgerObligations(
       status: "error",
       message: error instanceof Error ? error.message : "Network error",
     }
+  }
+}
+
+/** The most core sends at once. */
+const MOST_ROWS = 200
+
+/** A bill, a date or a renewal: anything in the ledger but a reply, which is a list of its own. */
+export const isBill = (row: ObligationItem): boolean => row.direction === null
+
+/** Every open bill and date, and those already paid whose day is `today` or later. */
+export async function loadBills(
+  signal: AbortSignal,
+  today: Date,
+  entity?: string
+): Promise<
+  | { status: "ok"; open: ObligationItem[]; paidAhead: ObligationItem[] }
+  | { status: "unauthenticated" }
+  | { status: "error" }
+> {
+  const filter = entity === undefined ? {} : { entity }
+  // The newest are asked for, since core lists the rest from the oldest date on.
+  const paid = loadLedgerObligations(signal, {
+    ...filter,
+    status: "done",
+    order: "newest",
+    limit: MOST_ROWS,
+  }).catch(() => null)
+  const open: ObligationItem[] = []
+  let offset: number | null = 0
+  while (offset !== null) {
+    const result: LedgerLoadResult = await loadLedgerObligations(signal, {
+      ...filter,
+      status: "open",
+      limit: MOST_ROWS,
+      offset,
+    })
+    if (result.status === "unauthenticated") return result
+    if (result.status === "error") return { status: "error" }
+    open.push(...result.data.obligations.filter(isBill))
+    offset = result.data.nextOffset
+  }
+  const done = await paid
+  return {
+    status: "ok",
+    open,
+    // Only for the line: without them it still shows what is to be paid.
+    paidAhead:
+      done?.status === "ok"
+        ? done.data.obligations.filter(
+            (row) =>
+              isBill(row) && row.dueAt !== null && daysTo(row.dueAt, today) >= 0
+          )
+        : [],
   }
 }
 

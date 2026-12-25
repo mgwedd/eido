@@ -19,7 +19,7 @@ export function looksPaidNote(paid: LooksPaid, now: Date): string {
 /**
  * The bills the owner said are not paid, on this device, each with the day of the payment that was
  * suggested: another payment later is a new suggestion. Ids and dates only, no payee or amount, so
- * it stays when the session ends, like the entity picked on Today.
+ * it stays when the session ends, like the entity picked on My day.
  */
 const NOT_PAID_KEY = "eido-not-paid"
 /** The newest kept; an older one has long left the lists. */
@@ -91,9 +91,9 @@ export function markPaidFailureMessage(
 ): string {
   switch (reason) {
     case "invalid_transition":
-      return "This bill was already changed somewhere else. Reload the page."
+      return "This bill was changed somewhere else. Open it again."
     case "not_found":
-      return "This bill is gone. Reload the page."
+      return "This bill is gone."
     case "unauthenticated":
       return "Sign in again to change this bill."
     case "forbidden":
@@ -101,6 +101,6 @@ export function markPaidFailureMessage(
     case "network":
       return "Connection lost, so this may not be saved. Try again."
     default:
-      return "Eido could not save this. Try again."
+      return "eido could not save this. Try again."
   }
 }

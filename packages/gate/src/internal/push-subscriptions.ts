@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { GatePushSubscription } from "@eido/schemas"
+import type {
+  GatePushSubscription,
+  GatePushSubscriptionRef,
+} from "@eido/schemas"
 import { WEB_PUSH_HOSTS, validateGatePushSubscription } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
@@ -191,6 +194,22 @@ export function pushSubscriptions(db: DatabaseSync): PushSubscription[] {
       p256dh: String(row["p256dh"]),
       auth: String(row["auth"]),
       approvalId: String(row["approval_id"]),
+    }))
+}
+
+/** The same subscriptions as the owner's list shows them: never an endpoint or a key. */
+export function listPushSubscriptions(
+  db: DatabaseSync
+): GatePushSubscriptionRef[] {
+  retireUnsupportedPushSubscriptions(db)
+  return db
+    .prepare(
+      "SELECT id, created_at FROM push_subscriptions WHERE revoked_at IS NULL ORDER BY id"
+    )
+    .all()
+    .map((row) => ({
+      id: String(row["id"]),
+      addedAt: String(row["created_at"]),
     }))
 }
 

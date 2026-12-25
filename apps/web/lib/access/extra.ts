@@ -24,7 +24,7 @@ export function stoppedWords({
   stopped = [],
 }: Pick<GateAccessView, "stopped">): string | undefined {
   const parts = [
-    stopped.includes("questions") ? "ask Eido questions" : "",
+    stopped.includes("questions") ? "ask eido questions" : "",
     stopped.includes("replies") ? "see who is owed a reply" : "",
   ].filter((part) => part !== "")
   return parts.length === 0
@@ -63,11 +63,11 @@ export const putBack = (
  * more: the gate only reads that old setting.
  */
 const TOOLS: Readonly<Record<string, string>> = {
-  approvals_waiting: "seeing what waits in the Queue",
+  approvals_waiting: "seeing what waits for you",
   proposal_status: "seeing how a change ended",
   connector_health: "seeing which apps work",
   reply_tracking: "seeing who is owed a reply",
-  ask_local: "asking Eido questions",
+  ask_local: "asking eido questions",
   things_list: "seeing to-do lists",
   things_due: "seeing to-dos that are due",
   things_todo: "seeing one to-do",

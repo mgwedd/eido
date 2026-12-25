@@ -7,6 +7,7 @@ import {
 } from "../inference/fence"
 import type { InjectionReason } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
+import { InferenceError } from "../inference/errors"
 import type { InferenceQueue, Lane } from "../inference/queue"
 import { collectReferences, withPreservedReferences } from "./references"
 import type {
@@ -28,6 +29,19 @@ export type CompactDeps = {
   queue: InferenceQueue
   /** An ask in flight is foreground work; the idle digest job is background. Default foreground. */
   lane?: Lane
+  /** The conversation's stored summary. Unset, every compaction starts from nothing. */
+  stored?: StoredSummary
+}
+
+/** Where a conversation's summary is kept between questions (`storedSummary`). */
+export type StoredSummary = {
+  /** The stored summary when it covers a leading run of `turns` unchanged. */
+  load(turns: readonly Turn[]): SummaryStart | undefined
+  /** Keeps `summarized`, the summary of `covered`: the conversation's first turns. */
+  save(
+    covered: readonly Turn[],
+    summarized: { text: string; summary: string }
+  ): Promise<void>
 }
 
 const SYSTEM_PROMPT = [
@@ -121,6 +135,11 @@ function unchanged(turns: Turn[], error?: CompactError): CompactResult {
   }
 }
 
+/** 503 is llama-server loading its model. */
+const isAway = (error: unknown): boolean =>
+  error instanceof InferenceError &&
+  (error.kind === "unreachable" || error.status === 503)
+
 function parseSummary(text: string): string | undefined {
   let parsed: unknown
   try {
@@ -213,22 +232,38 @@ export async function summarizeTurns(
       return {
         ok: false,
         error: {
-          kind: "model_failed",
+          kind: isAway(error) ? "model_away" : "model_failed",
           message: `the summary call failed: ${error instanceof Error ? error.message : "unknown error"}`,
         },
       }
     }
   }
+  return { ok: true, summary: running, ...withReferences(running, turns) }
+}
+
+/** `summary` with every date and source tag of `turns` present, whatever the model kept. */
+function withReferences(
+  summary: string,
+  turns: readonly Turn[]
+): { text: string; preserved: Preserved } {
   const preserved = collectReferences(
     turns.map((t) => t.text),
     turns.flatMap((t) => t.sources)
   )
-  return {
-    ok: true,
-    text: withPreservedReferences(running, preserved),
-    summary: running,
-    preserved,
-  }
+  return { text: withPreservedReferences(summary, preserved), preserved }
+}
+
+/** Whether the stored summary and the turns still to be sent word for word fit together. */
+function fits(
+  turns: readonly Turn[],
+  start: SummaryStart,
+  keepFrom: number,
+  threshold: number
+): boolean {
+  const covered = turns.slice(0, start.coveredTurns)
+  const rest = turns.slice(Math.min(start.coveredTurns, keepFrom))
+  const { text } = withReferences(start.summary, covered)
+  return estimateTokens(text) + sum(rest) <= threshold
 }
 
 /**
@@ -237,6 +272,9 @@ export async function summarizeTurns(
  * of the replaced turns survive by code. A summary turn from an earlier pass is older text like
  * any other and its references carry forward. When the result still does not fit, an error
  * result names the cause and the turns come back unchanged: nothing is truncated.
+ *
+ * With `deps.stored`, a summary kept from an earlier question is used again with no model call
+ * while it and the turns after it fit, so only turns that no longer fit are ever folded in.
  */
 export async function compactConversation(
   turns: Turn[],
@@ -255,8 +293,16 @@ export async function compactConversation(
     kept += tokens
     keepFrom = i
   }
-  const older = turns.slice(0, keepFrom)
-  const recent = turns.slice(keepFrom)
+  const stored = deps.stored?.load(turns)
+  // One that covers just the older turns has nothing to fold in, whether it fits or not.
+  const reused =
+    stored !== undefined &&
+    (stored.coveredTurns === keepFrom ||
+      fits(turns, stored, keepFrom, threshold))
+  const coveredTurns = reused ? stored.coveredTurns : keepFrom
+  const older = turns.slice(0, coveredTurns)
+  // A stored digest can cover the newest turns too; they stay word for word all the same.
+  const recent = turns.slice(Math.min(coveredTurns, keepFrom))
   const lastOlder = older[older.length - 1]
   if (lastOlder === undefined) {
     return unchanged(turns, {
@@ -268,9 +314,13 @@ export async function compactConversation(
   const summarized = await summarizeTurns(
     older,
     deps,
-    opts.summaryChunkTokens ?? DEFAULT_SUMMARY_CHUNK_TOKENS
+    opts.summaryChunkTokens ?? DEFAULT_SUMMARY_CHUNK_TOKENS,
+    stored !== undefined && stored.coveredTurns <= coveredTurns
+      ? stored
+      : undefined
   )
   if (!summarized.ok) return unchanged(turns, summarized.error)
+  if (!reused) await deps.stored?.save(older, summarized)
 
   const injectionReasons = injectionReasonsOf(older)
   const summaryTurn: Turn = {
@@ -294,6 +344,6 @@ export async function compactConversation(
     turns: result,
     compacted: true,
     preserved: summarized.preserved,
-    replacedTurns: older.length,
+    replacedTurns: turns.length - recent.length,
   }
 }

@@ -209,7 +209,7 @@ describe("the graph answers both questions", () => {
       "Claude, Every word · some without asking"
     )
     expect(node("eido").getAttribute("aria-label")).toBe(
-      "Eido, Some without asking"
+      "eido, Some without asking"
     )
     expect(title()).toBe("To-dos for Claude")
   })
@@ -241,7 +241,7 @@ describe("the main dial", () => {
     expect(node("area:email").getAttribute("aria-label")).toBe(
       "Email, Most · some without asking, changed"
     )
-    expect(changes()).toEqual(["Balanced → Open", "This opens 5 things."])
+    expect(changes()).toEqual(["Balanced to Open", "This opens 5 things."])
     expect(onSave).not.toHaveBeenCalled()
   })
 
@@ -267,7 +267,7 @@ describe("the main dial", () => {
     expect(title()).toBe("Email for Claude")
     await click(button("Remove rule"))
     expect(sentence()).toMatch(/^Claude gets a short summary of email/)
-    expect(changes()).toContain("Email for Claude: nothing → a short summary")
+    expect(changes()).toContain("Email for Claude: nothing to a short summary")
     await click(button("Garden"))
     expect(title()).toBe("Garden for Claude")
     expect(document.activeElement?.hasAttribute("data-sentence")).toBe(true)
@@ -305,12 +305,12 @@ describe("saving", () => {
     await click(button("See all 6"))
     expect(document.activeElement?.textContent).toBe("Allow all of this?")
     expect(changes()).toEqual([
-      "Balanced → Relay",
-      "Email for Claude: a short summary → every word; sensitive subjects, contact details and amounts no longer hidden; sends without asking to businesses you’ve emailed before, and asks for the rest",
-      "Texts for Claude: who, when and the gist → every word; sensitive subjects, contact details and amounts no longer hidden",
-      "Money for Claude: who, when and the subject → every word; sensitive subjects, contact details and amounts no longer hidden",
-      "Documents for Claude: a short summary → every word; sensitive subjects, contact details and amounts no longer hidden",
-      "Calendar for Claude: most → every word; sensitive subjects no longer hidden",
+      "Balanced to Relay",
+      "Email for Claude: a short summary to every word; sensitive subjects, contact details and amounts no longer hidden; sends without asking to businesses you’ve emailed before, and asks for the rest",
+      "Texts for Claude: who, when and the gist to every word; sensitive subjects, contact details and amounts no longer hidden",
+      "Money for Claude: who, when and the subject to every word; sensitive subjects, contact details and amounts no longer hidden",
+      "Documents for Claude: a short summary to every word; sensitive subjects, contact details and amounts no longer hidden",
+      "Calendar for Claude: most to every word; sensitive subjects no longer hidden",
       "To-dos for Claude: sensitive subjects no longer hidden",
       "What Claude reads leaves your Mac and can’t be taken back. Hiding can miss something.",
     ])
@@ -335,15 +335,15 @@ describe("saving", () => {
     render(undefined, { start: { thing: "area:texts", party: "claude" } })
     key(slider("Gets"), "End")
     expect(changes()).toEqual([
-      "Texts for Claude: who, when and the gist → every word",
+      "Texts for Claude: who, when and the gist to every word",
       "What Claude reads leaves your Mac and can’t be taken back. Hiding can miss something.",
     ])
     expect(confirm().textContent).toBe("Allow with passkey")
-    // Eido itself is on the Mac, so nothing leaves it.
+    // eido itself is on the Mac, so nothing leaves it.
     await click(button("Undo"))
     await click(node("eido"))
     key(slider("May change"), "Home")
-    expect(changes()).toEqual(["Texts for Eido: may change nothing"])
+    expect(changes()).toEqual(["Texts for eido: may change nothing"])
   })
 
   test("back from the list leaves the draft, with the focus on the way on", async () => {
@@ -384,7 +384,7 @@ describe("saving", () => {
     expect(bar()).toBeNull()
     expect(document.activeElement?.hasAttribute("data-sentence")).toBe(true)
     await click(button("Undo"))
-    expect(changes()[0]).toBe("Balanced → Closed")
+    expect(changes()[0]).toBe("Balanced to Closed")
   })
 
   test.each<[string, AccessSave, string]>([
@@ -420,7 +420,7 @@ describe("saving", () => {
     key(slider("Main dial"), "ArrowLeft")
     expect(strength()).toBe("tap")
     await click(confirm())
-    expect(bar()?.textContent).toContain("Privacy gateway → Guarded")
+    expect(bar()?.textContent).toContain("Privacy gateway to Guarded")
     // What only closed something a moment ago now opens it.
     await click(button(/^See all/))
     expect(strength()).toBe("passkey")
@@ -550,14 +550,14 @@ describe("saving", () => {
     expect(read()).toBe("")
     await wait(1)
     expect(read()).toBe(
-      "Opens: Texts for Claude, who, when and the gist → every word. Needs your passkey."
+      "Opens: Texts for Claude, who, when and the gist to every word. Needs your passkey."
     )
   })
 
   test("rules that could not be checked are signed again, as shown", async () => {
     render(accessView({ verified: false, chosen: false }))
     expect(document.querySelector("[role=alert]")?.textContent).toContain(
-      "Eido couldn’t check your rules"
+      "Your rules could not be checked"
     )
     expect(confirm().textContent).toBe("Sign with passkey")
     expect(has("Cancel")).toBe(false)
@@ -567,7 +567,7 @@ describe("saving", () => {
 })
 
 describe("invariant: what is signed is what the words beside the button say", () => {
-  const EMAIL_ROW = /^Email for Claude: a short summary → /
+  const EMAIL_ROW = /^Email for Claude: a short summary to /
   /** What the gate answers when it is asked what these rules switch on again. */
   const asked = async () => {
     await act(async () => {
@@ -604,7 +604,7 @@ describe("invariant: what is signed is what the words beside the button say", ()
     expect(onSave).not.toHaveBeenCalled()
     // Once the words are about where it stopped, the same press signs that.
     await act(() => vi.advanceTimersByTimeAsync(0))
-    expect(changes()[0]).toMatch(/→ every word$/)
+    expect(changes()[0]).toMatch(/to every word$/)
     await click(confirm())
     expect(draft().lines.at(-1)).toMatchObject({
       thing: "area:email",
@@ -626,11 +626,11 @@ describe("invariant: what is signed is what the words beside the button say", ()
     expect(onSave).not.toHaveBeenCalled()
     await asked()
     expect(changes()).toContain(
-      "Switches on what you had off: asking Eido questions, adding to-dos."
+      "Switches on what you had off: asking eido questions, adding to-dos."
     )
     await act(() => vi.advanceTimersByTimeAsync(READ_OUT_MS))
     expect(document.querySelector("[data-read-out]")?.textContent).toMatch(
-      /Switches on what you had off: asking Eido questions, adding to-dos\. Needs your passkey\.$/
+      /Switches on what you had off: asking eido questions, adding to-dos\. Needs your passkey\.$/
     )
     const [value] = onSwitchedOn.mock.lastCall ?? []
     await click(confirm())
@@ -657,7 +657,7 @@ describe("invariant: what is signed is what the words beside the button say", ()
     expect(confirm()).toHaveProperty("disabled", true)
     await asked()
     expect(changes()).toContain(
-      "Switches on what you had off: asking Eido questions."
+      "Switches on what you had off: asking eido questions."
     )
     expect(confirm()).toHaveProperty("disabled", false)
   })
@@ -672,7 +672,7 @@ describe("invariant: what is signed is what the words beside the button say", ()
     )
     expect(confirm()).toHaveProperty("disabled", true)
     onSwitchedOn.mockResolvedValue({ status: "ready", tools: [] })
-    await click(button("Try again"))
+    await click(button("Retry"))
     await asked()
     expect(bar()?.textContent).not.toMatch(/switches on/i)
     expect(confirm()).toHaveProperty("disabled", false)
@@ -757,7 +757,7 @@ describe("one line", () => {
     await settle()
     expect(onTry).not.toHaveBeenCalled()
     key(slider("May change"), "Home")
-    expect(changes()).toEqual(["Email for Eido: may change nothing"])
+    expect(changes()).toEqual(["Email for eido: may change nothing"])
   })
 
   test("a recommendation shows once, when the line is drawn, and blocks nothing", async () => {
@@ -860,7 +860,7 @@ describe("the sentence", () => {
     })
     expect(strength()).toBe("passkey")
     expect(changes()[0]).toBe(
-      "Garden in email for Claude: nothing → most; sends without asking to businesses you’ve emailed before, and asks for the rest"
+      "Garden in email for Claude: nothing to most; sends without asking to businesses you’ve emailed before, and asks for the rest"
     )
     expect(changes()).not.toContain("Nothing changes for anyone.")
   })
@@ -903,7 +903,7 @@ describe("the sentence", () => {
     )
     expect(strength()).toBe("passkey")
     expect(changes()[0]).toBe(
-      "Any business I’ve written to in email for Claude: a short summary → every word; sensitive subjects, contact details and amounts no longer hidden"
+      "Any business I’ve written to in email for Claude: a short summary to every word; sensitive subjects, contact details and amounts no longer hidden"
     )
   })
 
@@ -937,10 +937,9 @@ describe("the sentence", () => {
   test("a kind anyone can be says so, and never gets more than the area", async () => {
     render(undefined, { start: { thing: "area:email", party: "claude" } })
     await pickIn("who", "Someone I’ve never written to")
-    const tip = button("About this kind of sender")
+    await click(button("About this kind of sender"))
     expect(
-      document.getElementById(tip.getAttribute("aria-describedby") ?? "")
-        ?.textContent
+      document.querySelector('[data-slot="popover-content"]')?.textContent
     ).toBe(
       "Anyone can be this, so it only takes away. It never gets more than the area gives."
     )
@@ -1003,8 +1002,8 @@ describe("the sentence", () => {
       kept,
       { ...kept, thing: "group:email/garden" },
     ])
-    await pickIn("party", "Eido")
-    expect(sentence()).toMatch(/^Eido works on email/)
+    await pickIn("party", "eido")
+    expect(sentence()).toMatch(/^eido works on email/)
   })
 
   test("anything has the topic looked for in every area, which opens those too", async () => {
@@ -1337,7 +1336,7 @@ describe("joining by tapping", () => {
     expect(bar()).toBeNull()
     tap(port(0))
     await click(node("eido"))
-    expect(said()).toBe("Eido is joined to Email already.")
+    expect(said()).toBe("eido is joined to Email already.")
   })
 
   test("a kind that only takes away cannot be joined where there is nothing", async () => {
@@ -1366,7 +1365,7 @@ describe("the graph's question and its room", () => {
     render()
     expect(caption()).toBe("What does Claude get?")
     await click(node("eido"))
-    expect(caption()).toBe("What may Eido do?")
+    expect(caption()).toBe("What may eido do?")
     await click(node("area:money"))
     expect(caption()).toBe("Who gets Money?")
   })
@@ -1395,8 +1394,8 @@ describe("the graph's question and its room", () => {
   })
 
   test.each([
-    ["a narrow screen", 360, 16],
-    ["large text", 700, 32],
+    ["a very narrow screen", 250, 16],
+    ["large text", 500, 32],
   ])(
     "%s has a plain list with the levels in place of it",
     async (_, width, rem) => {
@@ -1423,7 +1422,7 @@ describe("the graph's question and its room", () => {
       key(slider("Gets"), "End")
       expect(node("area:texts").textContent).toBe("TextsEvery word, changed")
       await click(node("eido"))
-      expect(title()).toBe("Texts for Eido")
+      expect(title()).toBe("Texts for eido")
     }
   )
 
@@ -1437,6 +1436,96 @@ describe("the graph's question and its room", () => {
     render(accessView({ rules: accessRules({ groups, lines: [] }) }))
     await click(button("295 more"))
     expect(all('[aria-label="People"] li')).toHaveLength(300)
+  })
+
+  describe("on the narrowest phones the parties stand over one column of things", () => {
+    const stage = () => document.querySelector('[aria-label="Access graph"]')
+    const lines = () =>
+      all("[data-line]").map((one) => one.getAttribute("data-line"))
+    const at = (id: string) => {
+      const { left, top, width, height } = node(id).style
+      return [left, top, width, height].map(parseFloat)
+    }
+
+    test("with every level in words, and a line for each thing", () => {
+      narrow(320)
+      render(accessView({ rules: accessRules({ dial: 1, lines: [] }) }))
+      expect(stage()).not.toBeNull()
+      const [, partyTop = 0, , partyHeight = 0] = at("claude")
+      const [left = 0, top = 0, width = 0, height = 0] = at("area:email")
+      expect(at("eido")[1]).toBe(partyTop)
+      expect(top).toBeGreaterThan(partyTop + partyHeight)
+      expect(at("area:todos")[0]).toBe(left)
+      expect(left + width).toBeLessThanOrEqual(320)
+      expect(Math.min(height, partyHeight)).toBeGreaterThanOrEqual(44)
+      expect(node("area:email").textContent).toBe("EmailCount")
+      expect(node("area:money").textContent).toBe("MoneyNothing")
+      expect(lines().slice(0, 3)).toEqual(["open", "closed", "closed"])
+    })
+
+    test("the arrow keys move as it is drawn", () => {
+      narrow(320)
+      render()
+      node("claude").focus()
+      const go = (name: string) => {
+        key(document.activeElement ?? document.body, name)
+        return document.activeElement?.getAttribute("data-node")
+      }
+      expect(go("ArrowLeft")).toBe("eido")
+      expect(go("ArrowDown")).toBe("area:email")
+      expect(go("ArrowRight")).toBe("area:email")
+      expect(go("ArrowDown")).toBe("area:texts")
+      expect(go("ArrowUp")).toBe("area:email")
+      expect(go("ArrowUp")).toBe("claude")
+      expect(go("ArrowRight")).toBe("claude")
+    })
+
+    test("a thing asks who gets it, with a line from each", async () => {
+      narrow(320)
+      render()
+      await click(node("area:docs"))
+      await click(node("area:docs"))
+      await click(node("eido"))
+      await click(node("area:docs"))
+      expect(caption()).toBe("Who gets Documents?")
+      expect(lines()).toHaveLength(ACCESS_PARTIES.length)
+      expect(node("claude").textContent).toBe("ClaudeShort summary")
+    })
+
+    test("what the draft changes waits, dashed", () => {
+      narrow(320)
+      render(undefined, { start: { thing: "area:email", party: "claude" } })
+      const dashes = () =>
+        all("[data-line] path[stroke-dasharray]").filter(
+          (one) => one.getAttribute("stroke-dasharray") === "8 5"
+        ).length
+      expect(dashes()).toBe(0)
+      key(slider("Gets"), "End")
+      expect(dashes()).toBe(1)
+      expect(node("claude").getAttribute("aria-label")).toMatch(/changed$/)
+    })
+  })
+
+  test("on a phone the card keeps the two sides, with short words that its label says in full", async () => {
+    narrow(356)
+    render(undefined, { size: "card" })
+    const { left, width } = node("claude").style
+    const email = node("area:email")
+    const end = parseFloat(email.style.left) + parseFloat(email.style.width)
+    expect(parseFloat(left) - end).toBeGreaterThanOrEqual(88)
+    expect(parseFloat(left) + parseFloat(width)).toBeLessThanOrEqual(356)
+    expect(email.textContent).toBe("EmailShort summary")
+    expect(email.getAttribute("aria-label")).toBe(
+      "Email, A short summary · asks first"
+    )
+    expect(email.title).toBe("Email, A short summary · asks first")
+    // What runs without asking is never what the narrow node cuts off.
+    expect(node("area:todos").textContent).toBe(
+      "To-dosSome unasked · every word"
+    )
+    await click(node("area:todos"))
+    expect(node("eido").textContent).toBe("eidoSome unasked")
+    expect(node("eido").title).toBe("eido, Some without asking")
   })
 
   test("on a narrow screen the rule and its way out come before the graph", () => {
@@ -1482,7 +1571,7 @@ describe("what is not there yet", () => {
 describe("a rule about a topic", () => {
   test.each([
     [100, "A wrong guess would show Claude every word of something else."],
-    [0, "Eido can miss some. Those follow the rule for the area."],
+    [0, "eido can miss some. Those follow the rule for the area."],
   ])("says what a wrong guess does, at %i", (see, words) => {
     render(
       accessView({
@@ -1500,10 +1589,9 @@ describe("a rule about a topic", () => {
 
 test("in the calendar and to-dos a tooltip says how sensitive subjects are known", async () => {
   render(undefined, { start: { thing: "area:calendar", party: "claude" } })
-  const tip = button("About sensitive subjects here")
+  await click(button("About sensitive subjects here"))
   expect(
-    document.getElementById(tip.getAttribute("aria-describedby") ?? "")
-      ?.textContent
+    document.querySelector('[data-slot="popover-content"]')?.textContent
   ).toBe(
     "In the calendar and to-dos, sensitive subjects go by a fixed list of words."
   )
@@ -1530,13 +1618,15 @@ describe("the test", () => {
     render(undefined, { start: { thing: "group:rowan-hale", party: "claude" } })
     await settle()
     expect(lastTry().who).toBe("Rowan Hale <rowan@example.com>")
-    await click(button("This is an example. Try your own"))
+    // The Mac knows whether the owner has written there; saying "no" could show less than Claude gets.
+    expect(lastTry()).not.toHaveProperty("senderKinds")
+    await click(button("Example. Try your own"))
     type(field("Text"), "My own words")
     await settle()
     expect(lastTry().text).toBe("My own words")
     await click(button("Back to the example"))
     await settle()
-    expect(lastTry().text).toContain("the visit is booked")
+    expect(lastTry().text).toContain("the window cleaners will be")
   })
 
   test("a topic is tested on a text about it, and says how sure it has to be", async () => {
@@ -1550,7 +1640,7 @@ describe("the test", () => {
     })
     render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await settle()
-    expect(lastTry().text).toContain("greenhouse")
+    expect(lastTry().text).toContain("This is about plots, plants and beds.")
     expect(
       document.querySelector('[aria-label="Found in it"]')?.textContent
     ).toBe("Garden · 55% sure, opens from 70%")
@@ -1559,7 +1649,7 @@ describe("the test", () => {
     )
   })
 
-  test("with no example about the topic, the fields are open for one's own", async () => {
+  test("a topic of any name has a text about it, and one not judged yet says so", async () => {
     const chess = { ...GARDEN, id: "chess", name: "Chess", about: "" }
     onTry.mockResolvedValue({
       status: "ready",
@@ -1577,13 +1667,7 @@ describe("the test", () => {
       { start: { thing: "group:chess", party: "claude" } }
     )
     await settle()
-    expect(onTry).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain(
-      "No example fits Chess. Type your own."
-    )
-    type(field("Text"), "Your move")
-    await settle()
-    expect(lastTry().text).toBe("Your move")
+    expect(lastTry().text).toContain("This is about Chess.")
     expect(
       document.querySelector('[aria-label="Found in it"]')?.textContent
     ).toBe("Chess · not judged yet, closes from 40%")
@@ -1789,7 +1873,7 @@ describe("the guide", () => {
     await next()
     await click(choice("Money"))
     await next()
-    // Eido knows nobody in Money.
+    // eido knows nobody in Money.
     expect(has("Add someone")).toBe(false)
     expect(has("Anyone I’ve written to")).toBe(false)
     await click(button("Add a topic"))
@@ -1806,8 +1890,8 @@ describe("the guide", () => {
     await click(button("Back"))
     await click(button("Back"))
     await click(button("Back"))
-    // Eido can do nothing in Money, so it is not asked about there.
-    await click(choice("Eido"))
+    // eido can do nothing in Money, so it is not asked about there.
+    await click(choice("eido"))
     await next()
     expect(() => choice("Money")).toThrow()
     await click(button("Back"))
@@ -1861,7 +1945,7 @@ describe("stopping", () => {
     await click(button("Put back"))
     expect(document.activeElement).toBe(confirm())
     expect(changes()[0]).toBe(
-      "Email for Claude: nothing → a short summary; may ask to make changes"
+      "Email for Claude: nothing to a short summary; may ask to make changes"
     )
     expect(strength()).toBe("passkey")
     await click(confirm())
@@ -1901,17 +1985,15 @@ describe("stopping", () => {
     }
     render(view, { start: { thing: "area:email", party: "claude" } })
     expect(document.body.textContent).toContain(
-      "Stopping it drops 3 changes waiting in the Queue."
+      "Stopping it drops 3 changes waiting for you."
     )
     // The same goes for closing it with the dials.
     key(slider("Gets"), "Home")
     expect(changes()).not.toContain(
-      "3 changes waiting in the Queue will be dropped."
+      "3 changes waiting for you will be dropped."
     )
     key(slider("May change"), "Home")
-    expect(changes()).toContain(
-      "3 changes waiting in the Queue will be dropped."
-    )
+    expect(changes()).toContain("3 changes waiting for you will be dropped.")
     await click(node("area:docs"))
     expect(
       document.querySelector('[aria-label="Rule"]')?.textContent
@@ -1941,22 +2023,56 @@ describe("stopping", () => {
     const rule = () =>
       document.querySelector('[aria-label="Rule"]')?.textContent ?? ""
     // Until it answers, no number is guessed.
-    expect(rule()).toContain(
-      "Stopping it can drop changes waiting in the Queue."
-    )
+    expect(rule()).toContain("Stopping it can drop changes waiting for you.")
     await act(() => vi.advanceTimersByTimeAsync(500))
-    expect(rule()).toContain("Stopping it drops 1 change waiting in the Queue.")
+    expect(rule()).toContain("Stopping it drops 1 change waiting for you.")
     expect(onDrops).toHaveBeenCalledOnce()
     // A draft that closes is asked about as it is on screen.
     key(slider("Gets"), "Home")
     key(slider("May change"), "Home")
     await act(() => vi.advanceTimersByTimeAsync(500))
     expect(onDrops).toHaveBeenCalledTimes(2)
-    expect(changes()).toContain(
-      "1 change waiting in the Queue will be dropped."
-    )
+    expect(changes()).toContain("1 change waiting for you will be dropped.")
     vi.useRealTimers()
   })
+
+  test.each(["card", "full"] as const)(
+    "what a rule under a closed one would drop is said at %s size too, and counted for that rule",
+    async (size) => {
+      const onDrops = vi.fn<NonNullable<AccessEditorProps["onDrops"]>>(() =>
+        Promise.resolve(2)
+      )
+      const line = { party: "claude", hide: [] }
+      render(
+        {
+          ...accessView({
+            rules: accessRules({
+              lines: [
+                { ...line, thing: "group:docs/garden", see: 0, act: 0 },
+                { ...line, thing: "group:garden", see: 100, act: 1 },
+              ],
+            }),
+          }),
+          waiting: [{ party: "claude", area: "email", count: 3 }],
+        },
+        {
+          size,
+          onDrops,
+          start: { thing: "group:docs/garden", party: "claude" },
+        }
+      )
+      const rule = () =>
+        document.querySelector('[aria-label="Rule"]')?.textContent ?? ""
+      expect(has("Stop that too")).toBe(true)
+      expect(rule()).toContain("Stopping it can drop changes waiting for you.")
+      await act(() => vi.advanceTimersByTimeAsync(500))
+      expect(rule()).toContain("Stopping it drops 2 changes waiting for you.")
+      expect(onDrops.mock.lastCall?.[0].rules.lines).toEqual([
+        expect.objectContaining({ thing: "group:docs/garden", see: 0 }),
+        expect.objectContaining({ thing: "group:garden", see: 0, act: 0 }),
+      ])
+    }
+  )
 
   test("nothing is asked where nothing waits", async () => {
     const onDrops = vi.fn(() => Promise.resolve(1))
@@ -2067,24 +2183,24 @@ describe("stopping", () => {
     await click(button("Stop everything from Kai Mercer for Claude"))
     expect(onSave).not.toHaveBeenCalled()
     expect(changes()).toEqual([
-      "Kai Mercer in email for Claude: a short summary → nothing; may change nothing",
-      "Kai Mercer in texts for Claude: who, when and the gist → nothing",
+      "Kai Mercer in email for Claude: a short summary to nothing; may change nothing",
+      "Kai Mercer in texts for Claude: who, when and the gist to nothing",
     ])
     await click(button("Cancel rule"))
     expect(changes()).toEqual(["Nothing changes for anyone."])
   })
 
-  test("Eido reads what the owner connected, so its changes are what stops", async () => {
+  test("eido reads what the owner connected, so its changes are what stops", async () => {
     takes()
     render(undefined, { start: { thing: "area:email", party: "eido" } })
-    await click(button("Stop Eido changing email"))
+    await click(button("Stop eido changing email"))
     expect(draft().lines.at(-1)).toEqual({
       party: "eido",
       thing: "area:email",
       act: 0,
     })
     expect(document.activeElement?.textContent).toBe(
-      "Eido changes nothing in email now."
+      "eido changes nothing in email now."
     )
   })
 })

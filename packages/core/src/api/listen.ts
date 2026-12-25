@@ -6,7 +6,6 @@ import type {
   GateConnectorHealth,
   Logger,
 } from "@eido/schemas"
-import type { AskResult } from "../ask/types"
 import type { ObligationStateStore } from "../ledger/obligation-state"
 import type { ProfileStore } from "../profile/store"
 import type { DocumentsDeps } from "./documents-route"
@@ -88,7 +87,7 @@ export function withListenHost(
 
 export type CoreApiOptions = {
   profile: ProfileStore
-  /** Gate-owned read-only connector health projection for the Today page. */
+  /** Gate-owned read-only connector health projection for the My day card. */
   connectorHealth?: () => Promise<GateConnectorHealth["connectors"]>
   /** The Apple calendars and lists behind `/apple/targets`; unset when Apple is not configured. */
   appleTargets?: AppleTargetsDeps
@@ -102,16 +101,7 @@ export type CoreApiOptions = {
   connectorAccounts?: () => readonly KnownAccount[]
   /** Each connector's last sync outcome, behind `/connectors/sync-status`. */
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
-  /** The Proton account behind `/connectors/send-from`. */
-  sendFrom?: string
-  ask?: (
-    question: string,
-    caller: {
-      role: "owner" | "assistant"
-      onText?: (delta: string) => void
-      conversationId: string
-    }
-  ) => Promise<AskResult>
+  ask?: ApiDeps["ask"]
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */
   voiceTurn?: VoiceTurner
   /** The drafter behind `POST /replies/draft`; unset without a local model. */
@@ -195,7 +185,6 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       simplefinAccounts: options.simplefinAccounts,
       connectorAccounts: options.connectorAccounts,
       connectorSyncStatus: options.connectorSyncStatus,
-      sendFrom: options.sendFrom,
       ask: options.ask,
       voiceTurn: options.voiceTurn,
       draftReply: options.draftReply,

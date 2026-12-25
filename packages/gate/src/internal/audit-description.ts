@@ -1,8 +1,12 @@
 import { validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
-import { CLOSED_REASON } from "./intents"
-import { RESOLVED_HAPPENED, RESOLVED_NOT_HAPPENED } from "./resolve-unknown"
-import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
+import { AGAIN_REASON, CLOSED_REASON } from "./intents"
+import {
+  RESOLVED_HAPPENED,
+  RESOLVED_NOT_HAPPENED,
+  SETTLED_REASONS,
+  isSettledReason,
+} from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
   gmail: "Gmail",
@@ -25,7 +29,7 @@ function fromConnector(connector: string | undefined): string {
 }
 
 /**
- * A short sentence for an executed change on Today and Activity (#696), built from the stored
+ * A short sentence for an executed change on My day and in What eido did (#696), built from the stored
  * intent's kind, counts and pinned connector. It never carries message bodies, subjects, names,
  * file names or any model text. Returns undefined for a payload that is not a valid intent, so
  * the reader falls back to the action's label.
@@ -126,6 +130,8 @@ export function describeTransition(
         return actor === "policy"
           ? "Not allowed by your rules"
           : "Your rules no longer let this be done, so eido let it go"
+      if (reason === AGAIN_REASON)
+        return "Asked for again meanwhile, so eido let this one go"
       if (isSettledReason(reason)) return SETTLED_REASONS[reason]
       return actor === "policy"
         ? "Not allowed by eido's rules"

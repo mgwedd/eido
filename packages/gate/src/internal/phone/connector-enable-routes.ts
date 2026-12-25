@@ -16,7 +16,7 @@ import { THINGS_CONNECTOR } from "../things/things-routes"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
-// Connect from the Admin page for a connector that takes no credential (#1248): what
+// Connect from the web app for a connector that takes no credential (#1248): what
 // `pnpm --filter @eido/gate connect things|apple-eventkit` does over the control socket, behind
 // the owner's passkey. The passkey signs a payload naming the action and the connector; once it
 // verifies, the gate pins the connector from its reviewed manifest if it was never pinned, turns
