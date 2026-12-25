@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react"
-import { createRoot } from "react-dom/client"
+import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
 import { OpenThingProvider } from "../components/things/context"
@@ -31,11 +31,14 @@ function stub(list: Response | Error) {
   )
 }
 
+let root: Root
+
 async function render(): Promise<HTMLElement> {
   const container = document.createElement("div")
   document.body.appendChild(container)
+  root = createRoot(container)
   await act(async () => {
-    createRoot(container).render(
+    root.render(
       <OpenThingProvider value={open}>
         <QueueView />
       </OpenThingProvider>
@@ -46,6 +49,7 @@ async function render(): Promise<HTMLElement> {
 }
 
 afterEach(() => {
+  act(() => root.unmount())
   open.mockReset()
   vi.unstubAllGlobals()
   document.body.innerHTML = ""

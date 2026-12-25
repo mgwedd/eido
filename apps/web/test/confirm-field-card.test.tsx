@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react"
-import { createRoot } from "react-dom/client"
+import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest"
 import { confirmValueText } from "../components/queue-bodies"
 import { QueueView } from "../components/queue-view"
@@ -100,7 +100,11 @@ async function settle() {
   throw new Error("fetches did not settle")
 }
 
+let root: Root | undefined
+
 afterEach(() => {
+  act(() => root?.unmount())
+  root = undefined
   vi.unstubAllGlobals()
   document.body.innerHTML = ""
 })
@@ -316,9 +320,9 @@ describe("ConfirmField Card in Queue", () => {
   async function renderQueue(): Promise<HTMLElement> {
     const container = document.createElement("div")
     document.body.appendChild(container)
-    act(() => {
-      createRoot(container).render(<QueueView initialId="intent-c1" />)
-    })
+    const page = createRoot(container)
+    root = page
+    act(() => page.render(<QueueView initialId="intent-c1" />))
     await settle()
     return container
   }

@@ -235,15 +235,17 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
 
   test("a read that a cancelled passkey cut short is made again after it", async () => {
     holds(todo, reminder)
-    signApproval.mockResolvedValue({
-      ok: false,
-      error: { code: "cancelled", message: "" },
-    })
+    let answer: (result: unknown) => void = () => undefined
+    signApproval.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await open()
     list = () => new Promise(() => undefined)
     await comeBack()
     holds(todo, reminder, mail)
     await pressApprove()
+    expect(listReads).toBe(2)
+    await step(() =>
+      answer({ ok: false, error: { code: "cancelled", message: "" } })
+    )
     await waitUntil(() => rows().length === 3, "the list was never read again")
     expect(openCard()).toBe("card-todo-1")
   })
