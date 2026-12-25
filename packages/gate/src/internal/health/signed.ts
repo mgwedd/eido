@@ -1,11 +1,20 @@
 import type { DatabaseSync } from "node:sqlite"
-import { fact } from "@eido/schemas"
-import type { CheckCode, Fact, InferenceVendor } from "@eido/schemas"
+import { fact, messagesScope } from "@eido/schemas"
+import type {
+  CheckCode,
+  Fact,
+  GateMessagesSetup,
+  InferenceVendor,
+} from "@eido/schemas"
+import { getConnectorState } from "../connectors"
 import { ControlStateError } from "../control-checkpoint"
 import { approvedFileRoots } from "../files/file-roots"
 import { approvedInferenceRoutes } from "../inference/assignments"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import { approvedMessagesAllowlist } from "../messages/allowlist"
+import { MESSAGES_CONNECTOR } from "../messages/destinations"
+import { needsList } from "../messages/scope"
+import { sendingState } from "../messages/sending-check"
 import { managerOf, passTokenKey } from "../pass/reader"
 import type { PassCommandStates } from "../pass/routes"
 import { passSettings } from "../pass/settings"
@@ -74,13 +83,40 @@ export function conversationFacts(
   /** Whether the Messages reader answers: only then is an empty list worth a word. */
   works: boolean
 ): Fact[] {
-  const list = signed(() => approvedMessagesAllowlist(db).conversations.length)
-  if (list === "unsigned") return [fact("messages.conversations", "unsigned")]
+  const choice = signed(() => approvedMessagesAllowlist(db))
+  if (choice === "unsigned") return [fact("messages.conversations", "unsigned")]
+  // How many the rule opens is known to the reader alone, and nobody is asked here.
+  if (needsList(choice.value))
+    return [fact("messages.conversations", "everyone")]
+  const open = messagesScope(choice.value, []).size
   return [
-    list.value > 0
-      ? fact("messages.conversations", "some", String(list.value))
+    open > 0
+      ? fact("messages.conversations", "some", String(open))
       : fact("messages.conversations", works ? "none" : "off"),
   ]
+}
+
+const SENDING = {
+  ready: "ready",
+  not_checked: "not-checked",
+  not_allowed: "not-allowed",
+  no_account: "no-account",
+  failed: "failed",
+} as const satisfies Record<
+  GateMessagesSetup["sending"],
+  CheckCode<"messages.sending">
+>
+
+/**
+ * What is known about sending a text, from the last check or the last real one. `checks` is false
+ * where this gate cannot check it, and then nobody is told that they have not.
+ */
+export function sendingFacts(db: DatabaseSync, checks: boolean): Fact[] {
+  if (getConnectorState(db, MESSAGES_CONNECTOR)?.enabled !== true) return []
+  const { sending } = sendingState(db)
+  return sending === "not_checked" && !checks
+    ? []
+    : [fact("messages.sending", SENDING[sending])]
 }
 
 /** What each way a folder's last read ended means; a lost link is the folder's own check. */

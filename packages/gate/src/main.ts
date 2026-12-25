@@ -1454,6 +1454,7 @@ export async function runGate(
           passCommands,
           alertKey: push === undefined ? undefined : VAPID_KEY,
           apns: push?.apns !== undefined,
+          checksSending: messagesScripts,
           assistant: config.assistant !== undefined,
         },
         log,

@@ -309,6 +309,7 @@ export function installed() {
     result: {
       fullDiskAccess: true,
       counts: { chats: 12, messages: 3456, handles: 7, attachments: 89 },
+      contacts: "granted",
     },
   })
   runs.set(

@@ -858,13 +858,41 @@ describe("the Messages reader", () => {
     [reply({ ok: "yes" }), "older"],
     [reply({ ok: false, code: "not_permitted" }), "not-running"],
     [doctor({ fullDiskAccess: true }), "older"],
-    [doctor({ fullDiskAccess: false, counts: null }), "no-access"],
-    [doctor({ fullDiskAccess: true, counts: null }), "new-layout"],
-    [doctor({ fullDiskAccess: true, counts }), "ready"],
+    // Without a word on Contacts it is from before eido showed names.
+    [doctor({ fullDiskAccess: false, counts: null }), "older"],
+    [doctor({ fullDiskAccess: true, counts }), "older"],
+    [
+      doctor({ fullDiskAccess: false, counts: null, contacts: "not_asked" }),
+      "no-access",
+    ],
+    [
+      doctor({ fullDiskAccess: true, counts: null, contacts: "denied" }),
+      "new-layout",
+    ],
+    [doctor({ fullDiskAccess: true, counts, contacts: "granted" }), "ready"],
   ])("takes %j for %s", async (answer, expected) => {
     const mac = installed()
     mac.reader = answer
     expect(await code(mac)).toBe(expected)
+  })
+
+  it.each([
+    [{ contacts: "granted" }, "on"],
+    [{ contacts: "denied" }, "denied"],
+    [{ contacts: "not_asked" }, "not-asked"],
+    [{}, undefined],
+  ])("says of names, when the reader says %j: %s", async (said, expected) => {
+    const mac = installed()
+    for (const access of [
+      { fullDiskAccess: true, counts },
+      { fullDiskAccess: false, counts: null },
+    ]) {
+      mac.reader = doctor({ ...access, ...said })
+      const { facts } = await look(mac)
+      expect(facts.find(({ check }) => check === "messages.names")?.code).toBe(
+        expected
+      )
+    }
   })
 
   it("is not a problem on a Mac that never had it", async () => {

@@ -1,11 +1,14 @@
 import { validateSetupFacts } from "@eido/schemas"
 import type {
   Fact,
+  GateAuditAction,
   GateInferenceRoutes,
+  GateMessagesAllowlist,
   InferenceVendor,
   PassManager,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { append } from "../audit"
 import { canonicalize } from "../canonical"
 import {
   prepareInferenceRoutes,
@@ -16,13 +19,20 @@ import {
   prepareMessagesAllowlist,
   setMessagesAllowlist,
 } from "../messages/allowlist"
+import { MESSAGES_CONNECTOR } from "../messages/destinations"
 import { CHAT_A, CHAT_B } from "../messages/fake-messages-reader.test-support"
 import { passTokenKey } from "../pass/reader"
 import type { PassCommandStates } from "../pass/routes"
 import { passSettings } from "../pass/settings"
 import { saveLinks } from "../proton-drive/links"
 import { driveSettings } from "../proton-drive/settings"
-import { controlAuthorization, setup, signedFileRoots } from "../test-fixtures"
+import {
+  controlAuthorization,
+  manifest,
+  setup,
+  signedFileRoots,
+  THINGS_OPS,
+} from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
 import type { Vault } from "../vault/vault"
@@ -35,6 +45,7 @@ import {
   driveFacts,
   folderFacts,
   passFacts,
+  sendingFacts,
 } from "./signed"
 import { createStored } from "./stored"
 
@@ -145,18 +156,26 @@ describe("folderFacts", () => {
 })
 
 describe("conversationFacts", () => {
-  const pick = (conversations: string[]) => {
+  const pick = (
+    conversations: string[],
+    rule: Pick<GateMessagesAllowlist, "everyoneWrittenTo"> = {}
+  ) => {
+    const choice = { conversations, ...rule }
     const prepared = prepareMessagesAllowlist(
       s.db,
-      { conversations },
+      choice,
       new Set([CHAT_A, CHAT_B])
     )
-    setMessagesAllowlist(
-      s.db,
-      { conversations },
-      controlAuthorization(s.db, prepared)
-    )
+    setMessagesAllowlist(s.db, choice, controlAuthorization(s.db, prepared))
   }
+
+  it("never calls the rule for everyone an empty choice, whether or not the reader works", () => {
+    pick([], { everyoneWrittenTo: true })
+    for (const works of [true, false])
+      expect(codes(conversationFacts(s.db, works))).toEqual({
+        "messages.conversations": "everyone",
+      })
+  })
 
   it("asks for a pick only once the reader works", () => {
     expect(codes(conversationFacts(s.db, false))).toEqual({
@@ -176,6 +195,49 @@ describe("conversationFacts", () => {
     expect(codes(conversationFacts(s.db, true))).toEqual({
       "messages.conversations": "unsigned",
     })
+  })
+})
+
+describe("sendingFacts", () => {
+  /** A gate with Messages turned on. */
+  const on = () => {
+    s.cleanup()
+    s = setup([manifest(MESSAGES_CONNECTOR, THINGS_OPS)])
+  }
+  const checked = (action: GateAuditAction) =>
+    append(s.db, {
+      actor: "owner",
+      action,
+      target: "messages",
+      detailHash: "0".repeat(64),
+    })
+
+  it("says nothing while Messages is off", () => {
+    checked("messages.sending_check.not_allowed")
+    expect(sendingFacts(s.db, true)).toEqual([])
+  })
+
+  it("tells of a check that was never made only where this gate can make one", () => {
+    on()
+    expect(codes(sendingFacts(s.db, true))).toEqual({
+      "messages.sending": "not-checked",
+    })
+    expect(sendingFacts(s.db, false)).toEqual([])
+  })
+
+  it.each([
+    ["messages.sending_check.imessage", "ready"],
+    ["messages.sending_check.not_allowed", "not-allowed"],
+    ["messages.sending_check.no_account", "no-account"],
+    ["messages.sending_check.failed", "failed"],
+  ] as const)("reads the last check, %s, as %s", (action, code) => {
+    on()
+    checked("messages.sending_check.sms")
+    checked(action)
+    for (const checks of [true, false])
+      expect(codes(sendingFacts(s.db, checks))).toEqual({
+        "messages.sending": code,
+      })
   })
 })
 

@@ -5,6 +5,8 @@ import {
   fact,
   validateMessagesReaderDoctor,
   validateMessagesReaderResponse,
+  type CheckCode,
+  type MessagesReaderDoctor,
 } from "@eido/schemas"
 
 import {
@@ -132,11 +134,21 @@ const messagesReaderSocket = (env: Env, home: string): string =>
 
 const MESSAGES_READER_INSTALLED_PATH = `${PLANE_ROOT}/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_PRODUCT}`
 
+/** What the reader's own Contacts permission means for the names beside numbers. */
+const NAMES = {
+  granted: "on",
+  denied: "denied",
+  not_asked: "not-asked",
+} as const satisfies Record<
+  NonNullable<MessagesReaderDoctor["contacts"]>,
+  CheckCode<"messages.names">
+>
+
 /**
  * The Messages reader (#1147, ADR 0017): the owner's login agent that reads chat.db, installed by
  * the plane plan on the split plane and by `pnpm install:messages-reader` on the login stack
  * (#1381). It is asked over its socket, as the owner, and answers only whether it can open chat.db
- * and four row counts, never an identifier or text.
+ * and Contacts, and four row counts, never an identifier or text.
  */
 export async function messagesReaderFact(probe: HostProbe): Promise<Found[]> {
   if (probe.platform !== "darwin") return []
@@ -191,17 +203,29 @@ export async function messagesReaderFact(probe: HostProbe): Promise<Found[]> {
   const doctor = validateMessagesReaderDoctor(envelope.value.result)
   if (!doctor.ok)
     return found("older", "its doctor answer does not match the contract")
-  const { fullDiskAccess, counts } = doctor.value
-  if (!fullDiskAccess) return found("no-access", noAccess)
+  const { fullDiskAccess, counts, contacts } = doctor.value
+  if (contacts === undefined)
+    return found("older", "it does not say whether it may see Contacts")
+  const names: Found = { fact: fact("messages.names", NAMES[contacts]) }
+  if (!fullDiskAccess) return [...found("no-access", noAccess), names]
   if (counts === null)
-    return found("new-layout", "it opens chat.db and finds no row counts")
+    return [
+      ...found("new-layout", "it opens chat.db and finds no row counts"),
+      names,
+    ]
   if (!split && (await lagsBehind(probe, binary, "eido-messages-reader")))
-    return found(
-      "older",
-      `${binary} was built from older sources than ${probe.repoRoot}`
-    )
-  return found(
-    "ready",
-    `${String(counts.chats)} chats, ${String(counts.messages)} messages`
-  )
+    return [
+      ...found(
+        "older",
+        `${binary} was built from older sources than ${probe.repoRoot}`
+      ),
+      names,
+    ]
+  return [
+    ...found(
+      "ready",
+      `${String(counts.chats)} chats, ${String(counts.messages)} messages`
+    ),
+    names,
+  ]
 }

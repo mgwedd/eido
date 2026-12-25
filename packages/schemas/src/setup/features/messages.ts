@@ -17,21 +17,27 @@ const fullDiskAccess = {
   where: "eido-messages-reader",
 } as const
 
-const choose = {
-  kind: "open",
-  label: "Choose conversations",
-  thing: "messages",
-} as const
+const openCard = <const Label extends string>(
+  label: Label,
+  params: Readonly<Record<string, string>> = {}
+) => ({ kind: "open", label, thing: "messages", params }) as const
+
+const choose = openCard("Choose people")
+// The card asks the Mac itself, once the person presses there; opening it asks for nothing.
+const askForNames = openCard("Show names", { ask: "contacts" })
+const checkSending = openCard("Check sending", { check: "sending" })
 
 export const messages = defineFeature({
   id: "messages",
   title: "Messages",
   group: "texts",
-  tip: "eido reads only the conversations you pick. Texts are never sent to an AI company.",
+  tip: "eido reads only the people you choose, shows who waits for you and drafts replies. Your texts stay on this Mac unless your own rules open them.",
   steps: [
     {
       id: "reader",
-      version: 1,
+      version: 2,
+      changed:
+        "The new reader shows names and leaves out more sign-in codes. Install it once more.",
       title: "Install the Messages reader",
       tip: "It is part of eido and is built on this Mac. The command opens the next setting and waits for you.",
       only: { platform: "darwin" },
@@ -43,7 +49,9 @@ export const messages = defineFeature({
     },
     {
       id: "access",
-      version: 1,
+      version: 2,
+      changed:
+        "macOS gives this to one version of the reader only. Give it to the new one.",
       title: "Give the reader Full Disk Access",
       tip: "macOS keeps your texts behind this setting. Only the reader gets it, not the rest of eido.",
       only: { platform: "darwin" },
@@ -57,16 +65,38 @@ export const messages = defineFeature({
       },
     },
     {
+      id: "names",
+      version: 1,
+      title: "Show names beside the numbers",
+      tip: "The Mac asks once, on its own screen.",
+      only: { platform: "darwin" },
+      opens: ["The reader can see the names and numbers in Contacts."],
+      optional: true,
+      action: askForNames,
+      done: { check: "messages.names", codes: ["on"] },
+    },
+    {
       id: "conversations",
       version: 1,
-      title: "Choose the conversations eido may read",
+      title: "Choose whose texts eido reads",
+      tip: "Pick people one by one, or everyone you have written to.",
       only: { platform: "darwin" },
       opens: [
-        "eido can read everything in the conversations you pick, older texts too.",
+        "eido can read everything in the conversations you choose, older texts too.",
         "It can send a text there only when you approve that text.",
       ],
       action: choose,
-      done: { check: "messages.conversations", codes: ["some"] },
+      done: { check: "messages.conversations", codes: ["some", "everyone"] },
+    },
+    {
+      id: "sending",
+      version: 1,
+      title: "Check that eido can send a text",
+      tip: "Nothing is sent. The Mac asks on its own screen, so do this while you are there.",
+      only: { platform: "darwin", plane: "single" },
+      opens: ["eido can have Messages send a text that you approved."],
+      action: checkSending,
+      done: { check: "messages.sending", codes: ["ready"] },
     },
   ],
   checks: [
@@ -93,7 +123,8 @@ export const messages = defineFeature({
         older: {
           level: "warn",
           says: "The Messages reader is older than this eido.",
-          means: `${lost} After installing it, give it Full Disk Access again.`,
+          means:
+            "Names and some texts may be missing. After installing it, give it Full Disk Access again.",
           fix: { ...installReader, label: "Update the reader" },
         },
         "new-layout": {
@@ -112,19 +143,78 @@ export const messages = defineFeature({
           level: "ok",
           says: "eido reads {detail} of your conversations.",
         },
+        everyone: {
+          level: "ok",
+          says: "eido reads the conversations of everyone you have written to.",
+        },
         off: { level: "off", says: "No conversation is read." },
         none: {
           level: "warn",
-          says: "The Messages reader works, but you have not picked a conversation.",
+          says: "The Messages reader works, but you have not chosen anyone.",
           means: "It looks connected, and eido reads no text.",
           fix: choose,
           unfinished: true,
         },
         unsigned: {
           level: "warn",
-          says: "eido cannot confirm which conversations you picked.",
-          means: "It reads none until you pick them again.",
+          says: "eido cannot confirm whose texts you chose.",
+          means: "It reads none until you choose again.",
           fix: choose,
+        },
+      },
+    },
+    {
+      id: "messages.names",
+      codes: {
+        on: { level: "ok", says: "Names from Contacts are shown." },
+        "not-asked": {
+          level: "off",
+          says: "eido shows numbers and not names.",
+        },
+        denied: {
+          level: "note",
+          says: "Contacts is off for the Messages reader.",
+          means: "eido shows numbers instead of names.",
+          fix: {
+            kind: "mac",
+            label: "Open Contacts access",
+            pane: "contacts",
+            where: "eido-messages-reader",
+          },
+        },
+      },
+    },
+    {
+      id: "messages.sending",
+      codes: {
+        ready: { level: "ok", says: "eido can send the texts you approve." },
+        "not-checked": {
+          level: "off",
+          says: "Nobody has checked yet that eido can send a text.",
+        },
+        "not-allowed": {
+          level: "warn",
+          says: "macOS does not let eido use Messages.",
+          means: "eido can read your texts and cannot send any.",
+          fix: {
+            kind: "mac",
+            label: "Open Automation",
+            pane: "automation",
+            where: "Messages, under node",
+          },
+        },
+        "no-account": {
+          level: "warn",
+          says: "Messages on the Mac is not signed in.",
+          means:
+            "eido cannot send any text. Sign in there under Settings, iMessage.",
+          fix: { ...checkSending, label: "Check again" },
+        },
+        failed: {
+          level: "warn",
+          says: "The last check of sending did not finish.",
+          means: "A question may be waiting on the Mac's screen.",
+          fix: { ...checkSending, label: "Check again" },
         },
       },
     },

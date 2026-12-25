@@ -232,16 +232,27 @@
   },
   {
     "step": "messages/reader",
-    "version": 1,
+    "version": 2,
     "title": "Install the Messages reader",
+    "changed": "The new reader shows names and leaves out more sign-in codes. Install it once more.",
     "only": {
       "platform": "darwin"
     }
   },
   {
     "step": "messages/access",
-    "version": 1,
+    "version": 2,
     "title": "Give the reader Full Disk Access",
+    "changed": "macOS gives this to one version of the reader only. Give it to the new one.",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "messages/names",
+    "version": 1,
+    "title": "Show names beside the numbers",
+    "optional": true,
     "only": {
       "platform": "darwin"
     }
@@ -249,9 +260,18 @@
   {
     "step": "messages/conversations",
     "version": 1,
-    "title": "Choose the conversations eido may read",
+    "title": "Choose whose texts eido reads",
     "only": {
       "platform": "darwin"
+    }
+  },
+  {
+    "step": "messages/sending",
+    "version": 1,
+    "title": "Check that eido can send a text",
+    "only": {
+      "platform": "darwin",
+      "plane": "single"
     }
   },
   {

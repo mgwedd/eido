@@ -166,6 +166,10 @@ const DID: readonly Mark[] = [
     sql: "SELECT count(*) AS n, max(marked_at) AS at FROM mail_sender_marks",
   },
   {
+    table: "message_clears",
+    sql: "SELECT count(*) AS n, group_concat(at, char(31)) AS at FROM (SELECT chat || through_at || through_rowid AS at FROM message_clears ORDER BY chat)",
+  },
+  {
     table: "password_finds",
     sql: "SELECT count(seen_at) AS n, max(seen_at) AS at FROM password_finds",
   },

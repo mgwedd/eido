@@ -28,6 +28,7 @@ import {
   driveFacts,
   folderFacts,
   passFacts,
+  sendingFacts,
 } from "./signed"
 import type { Stored } from "./stored"
 
@@ -57,6 +58,8 @@ export type HealthSources = {
     /** The key alerts are signed with; undefined without a contact address. */
     alertKey: VaultKey | undefined
     apns: boolean
+    /** This gate can check by itself that it may have Messages send a text. */
+    checksSending: boolean
     /** A relay is set, so Claude can be linked. */
     assistant: boolean
   }
@@ -180,6 +183,7 @@ export async function healthFacts(input: HealthSources): Promise<Fact[]> {
     area("conversations", () =>
       conversationFacts(db, stands("messages.connection", "healthy"))
     ),
+    area("sending", () => sendingFacts(db, configured.checksSending)),
     area("drive", () => driveFacts(db, vault, seen)),
     area("pass", () =>
       passFacts({

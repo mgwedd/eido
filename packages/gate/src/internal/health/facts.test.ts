@@ -74,6 +74,7 @@ const sources = ({ configured, ...more }: More = {}): HealthSources => ({
     passCommands: {},
     alertKey: undefined,
     apns: false,
+    checksSending: false,
     assistant: false,
     ...configured,
   },
