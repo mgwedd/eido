@@ -318,13 +318,7 @@ const changes = () =>
         ...(to.groups === rules.groups ? {} : { groups: to.groups }),
         opens: opensAccess([rules], [to], parties),
         rows: changeRows(rules, to, found).map(
-          ({ pair, name, short, text, wider }) => ({
-            ...pair,
-            name,
-            short,
-            text,
-            wider,
-          })
+          ({ pair, name, text, wider }) => ({ ...pair, name, text, wider })
         ),
         gone: goneRules(rules, to),
         dial: dialWords(rules, to) ?? "",

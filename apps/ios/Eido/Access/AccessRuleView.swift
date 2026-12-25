@@ -97,7 +97,7 @@ struct AccessRuleView: View {
         if source == pair.thing {
             Text("Set here").modifier(Aside())
         } else if source != "dial" {
-            Text(verbatim: "From your rule for \(book.name(source))").modifier(Aside())
+            Text(verbatim: "Set by your \(book.name(source)) rule").modifier(Aside())
         }
     }
 
@@ -203,10 +203,20 @@ struct AccessRuleView: View {
         }
     }
 
-    /// "Stop email for Claude".
-    private var stopTitle: String {
-        let name = book.parts(pair.thing).flatMap { $0.groups.isEmpty && $0.item == nil ? $0.area : nil }
-            .map { AccessWords.areas([$0]) } ?? book.name(pair.thing)
-        return party.reads ? "Stop \(name) for \(party.name)" : "Stop changes to \(name) by \(party.name)"
+    private var stopTitle: String { Self.stopTitle(book, pair.thing, party) }
+
+    /// "Stop all email for Claude": what the button takes away, by name.
+    static func stopTitle(_ book: AccessBook, _ thing: String, _ party: AccessParty) -> String {
+        switch AccessThing(thing) {
+        case .item?: return "Stop this item for \(party.name)"
+        case .area(let area)?:
+            let name = AccessWords.areas([area])
+            if !party.reads { return "Stop \(party.name) changing \(name)" }
+            return area == .calendar ? "Stop the whole calendar for \(party.name)" : "Stop all \(name) for \(party.name)"
+        case .group?, nil:
+            let about = book.about(thing)
+            return party.reads
+                ? "Stop everything \(about) for \(party.name)" : "Stop \(party.name) changing anything \(about)"
+        }
     }
 }

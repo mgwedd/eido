@@ -14,6 +14,9 @@ struct AccessPlace: Equatable, Sendable {
     var item: String?
 }
 
+/// The two halves of a rule, each compared on its own: what is seen and what may be done.
+enum AccessHalf: CaseIterable, Sendable { case see, act }
+
 /// What a change of the rules does in one place.
 struct AccessChange: Equatable, Sendable {
     let party: String
@@ -22,7 +25,10 @@ struct AccessChange: Equatable, Sendable {
     var before: AccessDecision
     let after: AccessDecision
     /// It lets more through, or lets the party do more.
-    let isWider: Bool
+    var isWider: Bool
+    /// What a rule about this thing itself opens. Empty where the thing only follows a wider rule, which
+    /// has a change of its own.
+    var opens: Set<AccessHalf> = []
 }
 
 /// eido's own `decide` and `accessChanges` (`packages/schemas/src/access/decide.ts`), for showing the
@@ -50,6 +56,14 @@ extension AccessBook {
         group.kind != .sender || group.match.contains { AccessKinds.openingSenders.contains($0) }
     }
 
+    /// What the ids of all occurrences of one repeating event start with. The rest of such an id is when
+    /// the occurrence starts.
+    fileprivate static func series(_ area: AccessArea, _ id: String) -> String? {
+        guard area == .calendar else { return nil }
+        let pattern = "^recurrence:.+:(?=[0-9]{4}-[0-9]{2}-[0-9]{2}T)"
+        return id.range(of: pattern, options: .regularExpression).map { String(id[$0]) }
+    }
+
     /// Whether a rule about a group is read in an area at all, where it may only ever close.
     fileprivate static func counts(_ group: AccessGroup, in area: AccessArea) -> Bool {
         group.areas.contains(area) || (group.kind != .topic && group.areas.isEmpty)
@@ -72,9 +86,6 @@ private struct DrawnLine {
     var isKind = false
     /// Only takes access away, whatever it says.
     var closes = false
-
-    /// Which of a place's groups or items it can bear on.
-    var key: String { item == nil ? topic ?? who ?? "" : line.thing }
 
     var reading: AccessLevel? { line.see.map { AccessLevel(see: $0, hide: Set(line.hide ?? []), act: 0) } }
 
@@ -125,16 +136,27 @@ private struct DrawnLine {
 /// One party's rules in one area, ready to decide many places.
 private struct AccessPrepared {
     let start: AccessLevel
+    private let area: AccessArea
+    /// The rules by which of a place's groups or items they can bear on.
     private var lines: [String: [DrawnLine]] = [:]
 
     init(_ book: AccessBook, _ area: AccessArea, _ party: String) {
         start = AccessDial.start(book, area, party)
-        for line in DrawnLine.all(in: book, area, party) { lines[line.key, default: []].append(line) }
+        self.area = area
+        for line in DrawnLine.all(in: book, area, party) {
+            let key = line.item.map { Self.single($0, in: area) } ?? line.topic ?? line.who ?? ""
+            lines[key, default: []].append(line)
+        }
+    }
+
+    /// One item, or all occurrences of the repeating event it is one of.
+    private static func single(_ id: String, in area: AccessArea) -> String {
+        "item:\(area.rawValue):\(AccessBook.series(area, id) ?? id)"
     }
 
     /// The rules that bear on a place, in the order they stand.
     private func matching(_ place: AccessPlace) -> [DrawnLine] {
-        let keys = [""] + place.groups + (place.item.map { ["item:\(place.area.rawValue):\($0)"] } ?? [])
+        let keys = [""] + place.groups + (place.item.map { [Self.single($0, in: area)] } ?? [])
         let isIn = { (id: String?) -> Bool in id.map { place.groups.contains($0) } ?? true }
         return keys.flatMap { lines[$0] ?? [] }
             .filter { isIn($0.topic) && isIn($0.who) }
@@ -151,7 +173,7 @@ private struct AccessPrepared {
         var decided = AccessDecision(level: start, readFrom: "dial", actFrom: "dial")
         read(others.filter { $0.line.see != nil }, into: &decided)
         act(others.filter { $0.line.act != nil }, into: &decided)
-        if let item = found.first(where: { $0.item != nil }) {
+        if let item = found.first(where: { $0.item != nil && $0.item == place.item }) {
             if let own = item.reading {
                 decided.level.see = own.see
                 decided.level.hide = own.hide
@@ -160,6 +182,18 @@ private struct AccessPrepared {
             if let own = item.line.act {
                 decided.level.act = own
                 decided.actFrom = item.line.thing
+            }
+        }
+        // What takes one occurrence of an event away takes away all of them, since each says what the
+        // others are.
+        for line in found where line.item != nil && line.item != place.item {
+            if let own = line.reading {
+                if own.see < decided.level.see { decided.readFrom = line.line.thing }
+                decided.level = decided.level.readingJoined(own)
+            }
+            if let own = line.line.act, own < decided.level.act {
+                decided.level.act = own
+                decided.actFrom = line.line.thing
             }
         }
         return decided
@@ -211,7 +245,7 @@ struct AccessComparison {
         let walk = AccessWalk(before, after)
         var changes: [AccessChange] = []
         for party in AccessParty.all(in: before, after).map(\.id) where walk.touches(party) {
-            for area in AccessArea.allCases { changes += walk.changes(for: party, in: area) }
+            changes += walk.changes(for: party)
         }
         self.changes = changes
         opens = changes.contains(where: \.isWider) || walk.opensAnything || (before.linesOnly && !after.linesOnly)
@@ -303,29 +337,50 @@ private struct AccessWalk {
         }
     }
 
-    func changes(for party: String, in area: AccessArea) -> [AccessChange] {
+    /// A rule about someone that is not read in an area says nothing there, so it is left out, unless
+    /// that is the only place where it opens something.
+    func changes(for party: String) -> [AccessChange] {
+        var found: [AccessChange] = [], elsewhere: [AccessChange] = []
+        for area in AccessArea.allCases {
+            let (shown, hidden) = changes(for: party, in: area)
+            found += shown
+            elsewhere += hidden
+        }
+        let told = Set(found.filter { !$0.opens.isEmpty }.map(\.thing))
+        return found + elsewhere.filter { !told.contains($0.thing) }
+    }
+
+    private func changes(for party: String, in area: AccessArea) -> (shown: [AccessChange], hidden: [AccessChange]) {
         let opens = opened(in: area, for: party)
         let old = AccessPrepared(before, area, party), now = AccessPrepared(after, area, party)
         func at(_ thing: String, _ place: AccessPlace) -> AccessChange {
             let was = old.decide(place), next = now.decide(place)
             return AccessChange(
                 party: party, thing: thing, area: area, before: was, after: next,
-                isWider: opens.contains(thing) || !next.level.readsNoMore(than: was.level) || next.level.act > was.level.act)
+                isWider: opens[thing] != nil || !next.level.readsNoMore(than: was.level) || next.level.act > was.level.act,
+                opens: opens[thing] ?? [])
         }
         let plain = at(area.thing, AccessPlace(area: area))
-        return places.compactMap { (thing, place) -> AccessChange? in
-            guard place.area == area, shows(thing, in: area) else { return nil }
-            let change = at(thing, place)
+        var shown: [AccessChange] = [], hidden: [AccessChange] = []
+        for (thing, place) in places where place.area == area {
+            guard shows(thing, in: area) else {
+                if opens[thing] != nil { hidden.append(at(thing, place)) }
+                continue
+            }
+            var change = at(thing, place)
             if isRedrawn(thing, for: party) {
-                return AccessChange(
-                    party: party, thing: thing, area: area, before: change.before, after: change.after, isWider: true)
+                change.isWider = true
+                change.opens = Set(AccessHalf.allCases)
+                shown.append(change)
+                continue
             }
             let isDifferent = !change.before.level.isSame(as: change.after.level)
-            if thing == plain.thing { return change.isWider || isDifferent ? change : nil }
             // One that only follows its area is already told by the area.
             let follows = plain.before.level.isSame(as: change.before.level) && plain.after.level.isSame(as: change.after.level)
-            return opens.contains(thing) || (isDifferent && !follows) ? change : nil
+            let isTold = thing == plain.thing ? change.isWider || isDifferent : opens[thing] != nil || (isDifferent && !follows)
+            if isTold { shown.append(change) }
         }
+        return (shown, hidden)
     }
 
     /// Whether a rule can do anything in an area, so that a change of it there is worth showing.
@@ -341,22 +396,20 @@ private struct AccessWalk {
 
     // MARK: What opens, for any mix of groups an item could be in
 
-    private enum Half: CaseIterable { case see, act }
-
     private static let dial = "dial"
 
-    private func says(_ line: DrawnLine, _ half: Half) -> Bool {
+    private func says(_ line: DrawnLine, _ half: AccessHalf) -> Bool {
         half == .see ? line.line.see != nil : line.line.act != nil
     }
 
     /// Whether `one` gives more than `other` in this half.
-    private func gives(_ half: Half, _ one: DrawnLine, _ other: DrawnLine) -> Bool {
+    private func gives(_ half: AccessHalf, _ one: DrawnLine, _ other: DrawnLine) -> Bool {
         if half == .act { return (one.line.act ?? 0) > (other.line.act ?? 0) }
         let level = { (line: AccessLine) -> AccessLevel in AccessLevel(see: line.see ?? 0, hide: Set(line.hide ?? []), act: 0) }
         return !level(one.line).readsNoMore(than: level(other.line))
     }
 
-    private func lines(_ book: AccessBook, _ area: AccessArea, _ party: String, _ half: Half) -> [DrawnLine] {
+    private func lines(_ book: AccessBook, _ area: AccessArea, _ party: String, _ half: AccessHalf) -> [DrawnLine] {
         let own = DrawnLine.all(in: book, area, party).filter { says($0, half) }
         // The area's own rule stands in for the dial.
         if own.contains(where: { $0.line.thing == area.thing }) { return own }
@@ -368,26 +421,26 @@ private struct AccessWalk {
 
     /// The things whose rules open something in this area: a rule that gives more than one it now
     /// overrides, or one that is gone and held back another.
-    private func opened(in area: AccessArea, for party: String) -> Set<String> {
-        var found: Set<String> = []
-        for half in Half.allCases {
+    private func opened(in area: AccessArea, for party: String) -> [String: Set<AccessHalf>] {
+        var found: [String: Set<AccessHalf>] = [:]
+        for half in AccessHalf.allCases {
             let was = lines(before, area, party, half), now = lines(after, area, party, half)
             let isBase = { (line: DrawnLine) -> Bool in line.line.thing == Self.dial || line.line.thing == area.thing }
             let key = { (line: DrawnLine) -> String in isBase(line) ? "" : line.line.thing }
             let shown = { (line: DrawnLine) -> String in line.line.thing == Self.dial ? area.thing : line.line.thing }
             for line in now {
                 if let old = was.last(where: { key($0) == key(line) }) {
-                    if gives(half, line, old) { found.insert(shown(line)) }
+                    if gives(half, line, old) { found[shown(line), default: []].insert(half) }
                 } else if !line.closes, half == .see || line.topic == nil, overrides(line, was, half) {
                     // What only ever closes overrides nothing.
-                    found.insert(shown(line))
+                    found[shown(line), default: []].insert(half)
                 }
             }
             for old in was where !now.contains(where: { key($0) == key(old) }) {
                 let isUncovered = now.contains { line in
                     !isUnder(line, old) && (line.item == nil || old.item == nil) && gives(half, line, old)
                 }
-                if isUncovered { found.insert(shown(old)) }
+                if isUncovered { found[shown(old), default: []].insert(half) }
             }
         }
         return found
@@ -398,7 +451,7 @@ private struct AccessWalk {
     }
 
     /// Whether a new rule gives more than an old one it is closer than, which no other rule gave before.
-    private func overrides(_ line: DrawnLine, _ was: [DrawnLine], _ half: Half) -> Bool {
+    private func overrides(_ line: DrawnLine, _ was: [DrawnLine], _ half: AccessHalf) -> Bool {
         let had = was.filter { old in
             old.line.thing != Self.dial && !old.closes && !(half == .act && old.topic != nil) && old.covers(line)
                 && !gives(half, line, old)

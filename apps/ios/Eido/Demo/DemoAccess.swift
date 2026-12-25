@@ -41,6 +41,10 @@ enum DemoAccess {
             guard isCurrent(request.body, world) else { return .refuse(409, "stale") }
             return prepared(request.body)
         }
+        if request.matches("POST", "/api/gate/access/prepare/tools") {
+            guard isCurrent(request.body, world) else { return .refuse(409, "stale") }
+            return .ok(["tools": []])
+        }
         if request.matches("POST", "/api/gate/access/complete") { return open(request.body["value"] ?? .null, &world) }
         if request.matches("POST", "/api/gate/access/close/drops") { return .ok(["drops": []]) }
         if request.matches("POST", "/api/gate/access/close") { return close(request.body, &world) }

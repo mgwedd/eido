@@ -189,8 +189,8 @@ private struct AccessOverview: View {
             ForEach([2, 1], id: \.self) { act in
                 let kinds = sheet.carried.filter { $0.act == act }.map { ApprovalWords.action($0.kind).lowercased() }
                 if !kinds.isEmpty {
-                    let does = act == 2 ? "Claude still does these without asking" : "Claude can still ask to do these"
-                    Text(verbatim: "\(does), from your earlier settings: \(kinds.joined(separator: ", ")).")
+                    let does = act == 2 ? "Claude still does these without asking, as you set before" : "Claude can still ask to do these, as you set before"
+                    Text(verbatim: "\(does): \(kinds.joined(separator: ", ")).")
                         .foregroundStyle(Palette.ink)
                 }
             }
@@ -271,7 +271,7 @@ private struct AccessSuggestions: View {
                         Text(verbatim: ApprovalWords.describe(suggestion.kind)).font(.footnote).foregroundStyle(Palette.muted)
                         Text(verbatim: Self.words(suggestion)).foregroundStyle(Palette.ink)
                         RowOrStack(spacing: 8, stackSpacing: 8) {
-                            Button("Change it") { model.take(suggestion) }.buttonStyle(.outline)
+                            Button("Change the rule") { model.take(suggestion) }.buttonStyle(.outline)
                             Button("No thanks") { Task { await model.decline(suggestion) } }.buttonStyle(.quiet)
                         }
                     }
@@ -284,9 +284,9 @@ private struct AccessSuggestions: View {
 
     static func words(_ suggestion: AccessSheet.Suggestion) -> String {
         if suggestion.suggests == "relax" {
-            return "You approved the last \(suggestion.answers) of these. Let these run without asking?"
+            return "You approved the last \(suggestion.answers). Let these run without asking?"
         }
-        return "You turned down the last \(suggestion.answers) of these. \(suggestion.line.act == 0 ? "Stop them?" : "Ask you every time?")"
+        return "You turned down the last \(suggestion.answers). \(suggestion.line.act == 0 ? "Stop them?" : "Ask you every time?")"
     }
 }
 
@@ -299,7 +299,7 @@ private struct AccessPromises: View {
             HStack(spacing: 0) {
                 PartTitle(text: "Always, whatever you set")
                 Tip(about: "About passwords and codes",
-                    text: "eido always hides the passwords and codes it finds. Finding them in text isn\u{2019}t perfect, so keep your passwords in a password manager.")
+                    text: "eido hides the passwords and codes it finds. It can miss one, so keep your passwords in a password manager.")
             }
             ForEach(Self.promises, id: \.self) { promise in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
