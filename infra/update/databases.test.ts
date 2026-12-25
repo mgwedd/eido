@@ -166,6 +166,9 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     ["execute.started", "executor", false],
     ["audit.ledger.obligation.done", "data-plane", false],
     ["session.logged_out", "approver", false],
+    // With the copy of the cleaner's file, a text the owner deleted would come back.
+    ["clean.saved", "approver", false],
+    ["clean.deleted", "approver", false],
   ])("takes %s by %s for its own doing: %s", (action, actor, own) => {
     change(GATE)
     change("ALTER TABLE audit_log ADD COLUMN action TEXT")
@@ -396,6 +399,7 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     }
     expect(databasePaths(config)).toEqual({
       gate: join(dir, "gate", "eido-control.db"),
+      clean: join(dir, "gate", "eido-clean.db"),
       core: join(dir, "core", "eido-data.db"),
     })
     const { third: at = "" } = databasePaths(config, [...DATABASES, third])

@@ -9,6 +9,7 @@ import {
   attachControlCheckpoint,
 } from "./control-checkpoint"
 import type { ControlStore } from "./control-checkpoint"
+import { tryCleanFile } from "./clean/store"
 import { ControlDbTooNew, openControlDb, userVersion } from "./control-db"
 import { checkFileHelperCopy } from "./files/file-helper-copy"
 import { assertFileHelperInstall } from "./files/file-install"
@@ -37,6 +38,8 @@ const RECENT_AUDIT_ROWS = 1000
 
 export type TrialInput = {
   dbPath: string
+  /** The text cleaner's own file; absent without a vault, which leaves the cleaner off. */
+  cleanPath?: string
   webAuthn: WebAuthnConfig
   policy: PolicyOptions
   /** Unlocks the vault's keychain as the live start does; absent when it is not locked. */
@@ -74,6 +77,7 @@ export async function tryGate(
     const chain = verifyChain(db, { last: RECENT_AUDIT_ROWS })
     if (!chain.ok && !wasBroken)
       throw new Error(`the audit chain is broken: ${chain.reason}`)
+    if (input.cleanPath !== undefined) tryCleanFile(input.cleanPath)
     problem = "checkpoint"
     const detach =
       input.checkpoint === undefined

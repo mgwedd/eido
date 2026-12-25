@@ -894,7 +894,12 @@ export async function runTrial(
         dbPath: join(config.dataDir, CONTROL_DB_FILE),
         webAuthn: config.webAuthn,
         policy: policySource(config).options,
-        ...(vault === undefined ? {} : { vault: () => vaultFactory(vault) }),
+        ...(vault === undefined
+          ? {}
+          : {
+              vault: () => vaultFactory(vault),
+              cleanPath: join(config.dataDir, CLEAN_DB_FILE),
+            }),
         ...(keychainUnlock === undefined
           ? {}
           : { unlock: () => unlockKeychain(keychainUnlock.path) }),
@@ -1372,6 +1377,7 @@ export async function runGate(
         db: gate.db,
         seen,
         stored,
+        clean: cleanStore,
         vault: secretVault,
         core: coreFacts,
         reviewed,

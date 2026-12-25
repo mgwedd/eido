@@ -32,7 +32,7 @@ const PREVIEWS = 3
 /** In code points: at most the schema's 80 UTF-16 units. */
 const PREVIEW_LENGTH = 40
 
-const KEY: VaultKey = {
+export const CLEAN_KEY: VaultKey = {
   connector: "eido-clean",
   kind: "api_key",
   client: "none",
@@ -57,6 +57,8 @@ export type CleanStore = {
   /** The list for the owner's screen. Without the key it still says which texts there are. */
   shares(): Promise<GateCleanShare[]>
   gone(): GateCleanGone[]
+  /** How many texts are saved now. Reads no key and changes nothing. */
+  count(): number
   save(request: GateCleanSaveRequest): Promise<void>
   /** False when no saved text has these letters. */
   remove(letters: string): boolean
@@ -137,13 +139,14 @@ function openFile(path: string): DatabaseSync {
 }
 
 function prepareFile(db: DatabaseSync): void {
-  // Deleted pages are overwritten, and no log file keeps an older copy of them.
-  db.exec("PRAGMA secure_delete = ON")
-  db.exec("PRAGMA journal_mode = DELETE")
+  // Asked before anything is written: the journal mode is kept in the file.
   const version = Number(
     db.prepare("PRAGMA user_version").get()?.["user_version"] ?? 0
   )
   if (version > 1) throw new Error("a newer eido wrote this file")
+  // Deleted pages are overwritten, and no log file keeps an older copy of them.
+  db.exec("PRAGMA secure_delete = ON")
+  db.exec("PRAGMA journal_mode = DELETE")
   if (version === 0)
     db.exec(`
     BEGIN IMMEDIATE;
@@ -171,6 +174,18 @@ const isBroken = (error: unknown): boolean =>
     typeof error.errcode === "number" &&
     BROKEN.has(error.errcode & 0xff))
 
+/**
+ * An update's trial start (ADR 0025): opens the file and brings it up to this version, or throws.
+ * Nothing is swept, and a damaged file is left as it is: a live start puts a new one in its place.
+ */
+export function tryCleanFile(path: string): void {
+  try {
+    openFile(path).close()
+  } catch (error) {
+    if (!isBroken(error)) throw error
+  }
+}
+
 /** A damaged file can bring nothing back for sure, so a new one takes its place. */
 function openOrReplace(path: string): DatabaseSync {
   try {
@@ -196,13 +211,13 @@ export function openCleanStore(options: {
 
   let sealingKey: Promise<Buffer> | undefined
   const readKey = async (): Promise<Buffer> => {
-    let secret = await vault.get(KEY)
+    let secret = await vault.get(CLEAN_KEY)
     if (secret === undefined) {
       // A key that is missing for a moment must not cost the owner what it sealed. If it is gone
       // for good, the texts run out by themselves and a new key is made then.
       if (count() > 0) throw new Error("the sealing key is missing")
       secret = randomBytes(32).toString("hex")
-      await vault.set(KEY, secret)
+      await vault.set(CLEAN_KEY, secret)
     }
     if (!/^[0-9a-f]{64}$/.test(secret))
       throw new Error("the sealing key is not usable")
@@ -328,6 +343,12 @@ export function openCleanStore(options: {
           savedAt: text(row, "saved_at"),
           deletedAt: text(row, "ended_at"),
         })),
+    count: () =>
+      Number(
+        db
+          .prepare("SELECT count(*) AS n FROM saved WHERE expires_at > ?")
+          .get(now().toISOString())?.["n"] ?? 0
+      ),
     async save(request) {
       const sealing = await key()
       const all = readAll(sealing)

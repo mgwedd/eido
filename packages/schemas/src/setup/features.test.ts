@@ -129,6 +129,7 @@ test("a fact is typed from the words", () => {
 /** The cards the app has, by the kinds agreed for it: a step can open no other. */
 const CARDS = [
   "access",
+  "clean",
   "connections",
   "devices",
   "drive",

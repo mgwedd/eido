@@ -213,6 +213,7 @@ describe("a trial", () => {
     // For a runner from a version that has fewer databases than this one.
     expect(databasesIn(good.w.out.join("\n"))).toEqual({
       gate: expect.stringMatching(/[\\/]gate[\\/]eido-control\.db$/) as string,
+      clean: expect.stringMatching(/[\\/]gate[\\/]eido-clean\.db$/) as string,
       core: expect.stringMatching(/[\\/]core[\\/]eido-data\.db$/) as string,
     })
     expect(databasesIn("checked: all good")).toEqual({})

@@ -1,7 +1,7 @@
 import { defineFeature } from "../model"
 import { guide } from "./shared"
 
-const keepOpen = {
+export const keepOpen = {
   kind: "terminal",
   label: "Unlock it and keep it open",
   command: "pnpm stack:keychain",

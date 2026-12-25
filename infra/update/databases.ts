@@ -32,6 +32,11 @@ export type Database = {
   file: string
   /** The files that hold its migrations. A change in one is taken for a new migration. */
   migrations: readonly string[]
+  /**
+   * Its copy goes when the update ends, also when the update is stuck and the others are kept: it
+   * would hold what the owner deletes from then on.
+   */
+  brief?: true
 }
 
 /**
@@ -39,13 +44,14 @@ export type Database = {
  * be missing, before the version that makes it has run or for good: going back then removes the one
  * the new version made. Its schema version is read from the file itself (`databaseState`).
  *
- * The text cleaner's `eido-clean.db` is left out on purpose: no copy of it may exist, or a text the
- * owner deleted would come back (docs/text-cleaner.md). It stays as it is when an update goes back,
- * and a trial does not open it.
+ * No backup holds the text cleaner's file, and an update still copies it: the version before could
+ * neither read a newer form of it nor delete a saved text on its day. Saving or deleting a text is a
+ * decision in the audit log, so no copy brings a deleted one back (`nothingDecided`).
  */
 // prettier-ignore
 export const DATABASES: readonly Database[] = [
   { name: "gate", of: "gate", dir: "EIDO_GATE_DATA_DIR", file: CONTROL_DB_FILE, migrations: ["packages/gate/src/internal/control-db.ts"] },
+  { name: "clean", of: "gate", dir: "EIDO_GATE_DATA_DIR", file: "eido-clean.db", migrations: ["packages/gate/src/internal/clean/store.ts"], brief: true },
   { name: "core", of: "core", dir: "EIDO_DATA_DIR", file: DATA_DB_FILE, migrations: ["packages/core/src/index/schema.ts", "packages/core/src/ledger/migration.ts"] },
 ]
 
@@ -261,7 +267,8 @@ const NOTICE = /^push\.[a-z_]*(?:sent|failed|gone|refused_egress|unavailable)\b/
 /**
  * The gate taking in what core suggests, by who wrote the row. A suggestion that still waits, or
  * was let go, never ran, and nobody decided it: core's database goes back too, so the version
- * before suggests it again. The executor moves one on like this only when it never began it; what
+ * before suggests it again. One that was there before the update and lapsed since, approved or not,
+ * stands again as it stood ("Lifetimes" in docs/gate-executor.md). The executor moves one on like this only when it never began it; what
  * ran has an `execute` row besides, and what came from outside this Mac has a row that says so.
  * Neither of those is here.
  */

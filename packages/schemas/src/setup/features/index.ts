@@ -7,6 +7,7 @@ import { alerts } from "./alerts"
 import { apple } from "./apple"
 import { backup } from "./backup"
 import { claude } from "./claude"
+import { clean } from "./clean"
 import { files } from "./files"
 import { gmail } from "./gmail"
 import { googleDrive } from "./google-drive"
@@ -54,6 +55,7 @@ export const FEATURES = [
   backup,
   shortcut,
   iphone,
+  clean,
   search,
   activity,
 ] as const
