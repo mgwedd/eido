@@ -20,7 +20,7 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 | A passkey recovery started               | `{v:1, recovery:"started"}`                     | `/unlock`            |
 | Probe                                    | `{v:1, probe:<id>, sentAt}`                     | `/?open=waiting`     |
 
-- Waiting approvals are pushed at most once a minute, however many arrive.
+- Waiting approvals are pushed at most once a minute, however many arrive. A suggestion that Eido makes by itself waits in the queue and sends no push; only something you, a task of yours or an assistant asked for does.
 - A write that did not run is pushed at once for a decision or a retry, and once for a whole batch. For writes that run without asking it is pushed at once, then at most once a minute, unless a later one ended worse.
 - A connector is pushed when a refused credential or permission turns it off, at most once a minute (one refused Google grant stops several). A failure that heals by itself (a breaker opening, a rate limit, a signed-out Mac session) is never pushed. Neither is the refusal of a credential the owner is entering at that moment: its page says so.
 - An alert may wait 12 hours at the push service (`ttl: 43200`) for a phone with no signal. A probe waits 60 seconds, because that is what it measures.
