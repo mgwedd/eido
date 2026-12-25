@@ -98,6 +98,38 @@ describe("Queue states", () => {
     )
   })
 
+  test("a closed row from today says what kind of change it is and who asked, not when", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url.endsWith("/approvals")
+            ? Response.json({
+                intents: ["intent-a", "intent-b"].map((id) => ({
+                  id,
+                  kind: "things.cancel_todo",
+                  tier: "approval",
+                  state: "pending",
+                  origin: "reactive",
+                  createdAt: new Date().toISOString(),
+                  title: "Buy stamps",
+                })),
+              })
+            : new Response(null, { status: 500 })
+        )
+      )
+    )
+    const view = await render()
+    expect(
+      [...view.querySelectorAll("[data-queue-row]")].map(
+        (row) => row.textContent
+      )
+    ).toEqual([
+      "Buy stampsCancel a to-do",
+      "Buy stampsCancel a to-do · You asked",
+    ])
+  })
+
   test("a pending intent opens, and its action stays disabled until the payload loads", async () => {
     vi.stubGlobal(
       "fetch",

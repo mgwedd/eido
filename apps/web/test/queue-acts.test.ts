@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest"
-import { actOf, askedText, waitsBecause, whoAsked } from "../lib/queue/acts"
+import {
+  actOf,
+  askedBriefly,
+  askedText,
+  waitsBecause,
+  whoAsked,
+} from "../lib/queue/acts"
 import { FULL_INTENTS } from "./fixtures/approvals"
 
 const act = (kind: string, rest: object) => {
@@ -122,6 +128,14 @@ test("who asked comes from what the gate says about the proposal", () => {
   expect(whoAsked({ origin: "reactive" })).toBe("You asked")
   expect(whoAsked({ origin: "proactive" })).toBe("eido suggests it")
   expect(whoAsked({ origin: "task" })).toBe("eido suggests it")
+})
+
+test("a row says when only for what was asked before today", () => {
+  const now = new Date("2026-10-18T12:00:00")
+  const at = (createdAt: string) =>
+    askedBriefly({ origin: "reactive", createdAt }, now)
+  expect(at("2026-10-18T09:04:00")).toBe("You asked")
+  expect(at("2026-10-17T09:04:00")).toMatch(/^You asked, yesterday, 9:04\sAM$/)
 })
 
 test("each kind says why it waits, and one without a reason of its own that the owner approves it", () => {

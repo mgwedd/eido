@@ -140,7 +140,34 @@ test("the card keeps to three, and the rest is at full size", async () => {
   })
   await show()
   expect(list("What you did")).toHaveLength(3)
-  expect(linksOf(container)).toEqual([["Full record", "/?open=done&full=1"]])
+  // The card's own header opens it at full size.
+  expect(linksOf(container)).toEqual([])
+})
+
+test("signing in is only in the full record, and a refused one is on the card too", async () => {
+  const session = (seq: number, action: string, description: string) =>
+    entry(seq, {
+      displayActor: "you",
+      actor: "gate",
+      action,
+      target: `session-${String(seq)}`,
+      description,
+    })
+  serveAnswers(
+    calm(
+      session(9, "session.created", "You signed in"),
+      session(8, "session.login_refused.bad_signature", "Sign-in refused"),
+      session(7, "session.logged_out", "You signed out"),
+      did(6, "you", "Moved the dentist")
+    )
+  )
+  await show()
+  expect(container.textContent).not.toContain("You signed")
+  expect(container.textContent).toContain("Sign-in refused")
+  expect(list("What you did")).toHaveLength(2)
+  await show("full")
+  expect(container.textContent).toContain("You signed in")
+  expect(container.textContent).toContain("You signed out")
 })
 
 test("how far back the count goes is said while the record goes on", async () => {

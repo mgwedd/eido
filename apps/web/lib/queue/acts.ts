@@ -173,6 +173,17 @@ export function whoAsked({
   return origin === "reactive" ? "You asked" : "eido suggests it"
 }
 
+/** The same for a row: when, only if it was before today. */
+export const askedBriefly = (
+  proposal: Parameters<typeof whoAsked>[0] & { createdAt: string },
+  now: Date
+): string => {
+  const at = dayTimeWithin(proposal.createdAt, now)
+  return at.startsWith("today, ")
+    ? whoAsked(proposal)
+    : `${whoAsked(proposal)}, ${at}`
+}
+
 /** "Claude asked, 9:12 AM", or "Claude asked, yesterday, 9:12 AM" for one from before today. */
 export const askedText = (
   proposal: Parameters<typeof whoAsked>[0] & { createdAt: string },

@@ -336,7 +336,6 @@ const MORE: readonly [ThingKind, string][] = [
   ["documents", "3 more"],
   ["collections", "3 more"],
   ["money", "3 more"],
-  ["done", "Full record"],
   ["connections", "2 more"],
   ["you", "Addresses and businesses"],
   ["model", "All models, routes and keys"],

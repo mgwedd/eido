@@ -195,10 +195,18 @@ export function mergePage(
   return [...loaded, ...page.filter((entry) => !seen.has(entry.seq))]
 }
 
+/** The owner signing in and out. A refused one is not among them: that is worth seeing. */
+const SIGN_INS: ReadonlySet<string> = new Set([
+  "session.created",
+  "session.stepped_up",
+  "session.elevation_used",
+  "session.logged_out",
+])
+
 /**
  * The latest things done by one actor, one row for each change: its approval, its run and its undo
  * are separate entries, and the one that can be undone stands for them. `except` holds the changes
- * that are shown elsewhere.
+ * that are shown elsewhere. A sign-in is only in the full record.
  */
 export function latestDeeds(
   entries: readonly AuditEntry[],
@@ -207,6 +215,7 @@ export function latestDeeds(
 ): AuditEntry[] {
   const deeds = new Map<string, AuditEntry>()
   for (const entry of entries) {
+    if (SIGN_INS.has(entry.action)) continue
     const intentId = intentIdOf(entry)
     if (intentId !== null && except.includes(intentId)) continue
     const key = intentId ?? `entry ${String(entry.seq)}`

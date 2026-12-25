@@ -653,16 +653,10 @@ function LatestDeeds({
       ) : null}
       {yours.length + own.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Nothing done yet.
+          {hasMore && oldest !== undefined
+            ? `Nothing done since ${dayTimeWithin(oldest.ts)}.`
+            : "Nothing done yet."}
         </p>
-      ) : null}
-      {entries.length > shown.length ? (
-        <Link
-          href={thingHref("done", {}, { full: true })}
-          className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"
-        >
-          Full record
-        </Link>
       ) : null}
     </>
   )

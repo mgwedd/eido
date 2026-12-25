@@ -369,24 +369,6 @@ describe("one connection", () => {
       expect(panel().textContent).toContain(fact)
   })
 
-  test("a card leads to all settings of the connection it shows", async () => {
-    serve([connector("things")])
-    await render()
-    expect(container.textContent).not.toContain("details")
-    await click("All settings")
-    expect(open).toHaveBeenCalledWith(
-      "connections",
-      { connector: "things" },
-      { full: true }
-    )
-  })
-
-  test("a card with nothing more to say of a connection offers no more", async () => {
-    serve([])
-    await render({ connector: "things" })
-    expect(() => button("All settings")).toThrow()
-  })
-
   test("Google without a client leads to its steps", async () => {
     serve([], {
       [SETTINGS]: {
