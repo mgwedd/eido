@@ -7,11 +7,11 @@ import type {
   CoreApiMailRow,
   CoreApiMailSender,
 } from "@eido/schemas"
+import { ReadProblem } from "@/components/day-section"
 import {
   BusinessFilter,
   CardFoot,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
 } from "@/components/list-parts"
@@ -525,7 +525,7 @@ export function RepliesView({
       {state.status === "loading" ? (
         <LoadingRows label="Loading replies…" rows={full ? 6 : 3} />
       ) : page === null ? (
-        <LoadFailed message="Couldn't load your replies." onRetry={retry} />
+        <ReadProblem text="Couldn't load your replies." onRetry={retry} />
       ) : (
         <>
           {paused === null ? null : <ListNote>{paused}</ListNote>}

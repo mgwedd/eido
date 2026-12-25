@@ -194,7 +194,7 @@ function RecoverCard({
 
           {state.status === "check-failed" ? (
             <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">
-              Try again
+              Retry
             </Button>
           ) : null}
 

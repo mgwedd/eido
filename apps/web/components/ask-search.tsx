@@ -23,6 +23,7 @@ import {
   TraceTitle,
 } from "@eido/ui/components/trace"
 import { PlainReply, QuestionBubble } from "@/components/ask-turn"
+import { ReadProblem } from "@/components/day-section"
 import { ConversationSkeleton } from "@/components/skeletons"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
@@ -297,18 +298,7 @@ function Viewer({
         </Alert>
       )}
       {viewer.status === "error" && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            <p>Couldn&apos;t load this chat.</p>
-            <Button
-              variant="outline"
-              className="min-h-11 self-start"
-              onClick={onRetry}
-            >
-              Retry
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <ReadProblem text="Couldn't load this chat." onRetry={onRetry} />
       )}
       {viewer.status === "ready" && (
         <Card>
@@ -483,18 +473,10 @@ export function AskSearchScreen({
           </p>
         </div>
         {!offline && list.status === "error" && (
-          <Alert variant="destructive">
-            <AlertDescription>
-              <p>Search is not answering. Check the Mac.</p>
-              <Button
-                variant="outline"
-                className="min-h-11 self-start"
-                onClick={onRetry}
-              >
-                Retry
-              </Button>
-            </AlertDescription>
-          </Alert>
+          <ReadProblem
+            text="Search is not answering. Check the Mac."
+            onRetry={onRetry}
+          />
         )}
         {!offline && shown.length > 0 && (
           <ResultList

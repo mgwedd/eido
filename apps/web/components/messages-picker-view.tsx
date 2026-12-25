@@ -22,6 +22,7 @@ import {
 } from "@eido/ui/components/table"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { cn } from "@eido/ui/lib/utils"
+import { ReadProblem } from "@/components/day-section"
 import {
   ChangeChip,
   ConversationName,
@@ -350,10 +351,9 @@ function MessagesPickerBody({
       )
     case "unreachable":
       return (
-        <ReaderAlert
-          title="The Messages reader on the Mac is not answering."
-          actionLabel="Retry"
-          onAction={onRetry}
+        <ReadProblem
+          text="The Messages reader on the Mac is not answering."
+          onRetry={onRetry}
         />
       )
     case "ready": {

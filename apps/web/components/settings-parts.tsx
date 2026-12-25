@@ -1,9 +1,9 @@
 "use client"
 
 import * as React from "react"
-import { ChevronRight, RefreshCw, TriangleAlert } from "lucide-react"
+import { ChevronRight, TriangleAlert } from "lucide-react"
 
-import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
+import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { useAdmin } from "@/components/admin-step-up"
@@ -15,27 +15,6 @@ import type { ThingKind } from "@/lib/things"
 
 export const UNREACHABLE =
   "No answer from your Mac. Check that Tailscale is connected."
-
-/** A read that failed, with Retry. The alert is the message alone, so Retry is not read as part of it. */
-export function LoadProblem({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <Alert role="none">
-      <AlertDescription role="alert">{message}</AlertDescription>
-      <AlertAction>
-        <Button variant="outline" onClick={onRetry} className="min-h-11">
-          <RefreshCw aria-hidden />
-          Retry
-        </Button>
-      </AlertAction>
-    </Alert>
-  )
-}
 
 /** What an action came to, said where it was started. */
 export type Notice = { role: "status" | "alert"; text: string }

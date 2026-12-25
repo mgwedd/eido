@@ -7,12 +7,8 @@ import {
   BillFailure,
   BillStatus,
 } from "@/components/bill-row"
-import {
-  Facts,
-  ListNote,
-  LoadFailed,
-  LoadingRows,
-} from "@/components/list-parts"
+import { ReadProblem } from "@/components/day-section"
+import { Facts, ListNote, LoadingRows } from "@/components/list-parts"
 import { LooksPaid } from "@/components/looks-paid"
 import { useThingTitle } from "@/components/things/context"
 import { useLooksPaid } from "@/hooks/use-looks-paid"
@@ -60,7 +56,7 @@ export function BillDetail({
   if (state.status === "loading")
     return <LoadingRows label="Loading…" rows={2} />
   if (state.status !== "ready")
-    return <LoadFailed message="Couldn't load this bill." onRetry={retry} />
+    return <ReadProblem text="Couldn't load this bill." onRetry={retry} />
   if (row === undefined) return <ListNote>This bill is gone.</ListNote>
 
   const amount = amountOf(row)

@@ -39,12 +39,12 @@ import {
 import {
   ArchivedNotice,
   StoredTranscript,
-  TranscriptError,
   TranscriptLoading,
   type TranscriptState,
 } from "@/components/ask-threads"
 import { QuestionBubble } from "@/components/ask-turn"
 import { ConnectionBanner } from "@/components/connection-banner"
+import { ReadProblem } from "@/components/day-section"
 import { useMailSignalCounts } from "@/components/mail-signals"
 import { useQueueCount, useRefreshQueueCount } from "@/components/queue-count"
 import { useReachability } from "@/components/reachability"
@@ -408,7 +408,10 @@ export function AskScreen({
           <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3 px-4 pt-2 md:px-5">
             {thread.archived && <ArchivedNotice />}
             {transcript.status === "error" && (
-              <TranscriptError onRetry={onRetryTranscript} />
+              <ReadProblem
+                text="Couldn't load this chat."
+                onRetry={onRetryTranscript}
+              />
             )}
             {transcript.status === "loading" && entries.length === 0 && (
               <TranscriptLoading />

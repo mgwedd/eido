@@ -8,12 +8,12 @@ import {
   BillMark,
   BillStatus,
 } from "@/components/bill-row"
+import { ReadProblem } from "@/components/day-section"
 import {
   BusinessFilter,
   FilterPills,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   LoadMore,
   RowLink,
@@ -170,8 +170,8 @@ export function LedgerView({
       {state.status === "loading" ? (
         <LoadingRows label="Loading bills and dates…" rows={6} />
       ) : state.status !== "ready" ? (
-        <LoadFailed
-          message="Couldn't load your bills and dates."
+        <ReadProblem
+          text="Couldn't load your bills and dates."
           onRetry={retry}
         />
       ) : state.page.rows.length === 0 ? (

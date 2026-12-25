@@ -6,8 +6,9 @@ import { accessOffers, type GateAccessView } from "@eido/schemas"
 import { SignInLink, type BarNotice } from "@/components/access/access-bar"
 import { AccessEditor, savedNotice } from "@/components/access/access-editor"
 import { AccessReview } from "@/components/access/access-review"
+import { ReadProblem } from "@/components/day-section"
 import { PasswordRemindersOff } from "@/components/password-notice"
-import { LoadProblem, UNREACHABLE } from "@/components/settings-parts"
+import { UNREACHABLE } from "@/components/settings-parts"
 import { AccessEditorSkeleton } from "@/components/skeletons"
 import { useOpenThing } from "@/components/things/context"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
@@ -183,8 +184,8 @@ export default function AccessCard({
     default:
       return (
         <div className="px-4 pt-1 pb-4">
-          <LoadProblem
-            message={
+          <ReadProblem
+            text={
               load.status === "unreachable"
                 ? UNREACHABLE
                 : "The rules could not be read."

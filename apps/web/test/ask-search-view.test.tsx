@@ -197,7 +197,7 @@ test("a failed search shows the error and Retry searches again", async () => {
   await mount()
   await openSearchAndType("roof")
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Search is not answering. Check the Mac.Retry"
+    "Search is not answering. Check the Mac."
   )
   failing = false
   await flush(() => button("Retry").click())

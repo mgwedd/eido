@@ -53,7 +53,7 @@ describeStates("Ask leanings designed states", [
     state: "load failed",
     render: () => render({ status: "error" }),
     role: "alert",
-    message: "Couldn't load leanings.Retry",
+    message: "Couldn't load leanings.",
   },
   {
     state: "reset failed",

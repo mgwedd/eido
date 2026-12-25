@@ -20,12 +20,12 @@ import {
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { FlatCard as Card } from "@/components/flat-card"
 import { InfoTip } from "@/components/info-tip"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import {
   LoadingRows,
-  LoadProblem,
   NoticeLine,
   UNREACHABLE,
   type Notice,
@@ -396,8 +396,8 @@ function PasswordManagerScreen({
     return <LoadingRows label="Loading the password manager…" count={3} />
   if (load.status !== "ready")
     return (
-      <LoadProblem
-        message={
+      <ReadProblem
+        text={
           load.status === "unreachable"
             ? UNREACHABLE
             : "The password manager could not be read."

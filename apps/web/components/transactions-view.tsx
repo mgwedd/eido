@@ -10,11 +10,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { ReadProblem } from "@/components/day-section"
 import {
   BusinessFilter,
   CardFoot,
   ListNote,
-  LoadFailed,
   LoadingRows,
   LoadMore,
   OpenButton,
@@ -153,10 +153,7 @@ export function TransactionsBody({
     return <LoadingRows label="Loading transactions…" rows={full ? 6 : 3} />
   if (state.status === "error")
     return (
-      <LoadFailed
-        message="Couldn't load your transactions."
-        onRetry={onRetry}
-      />
+      <ReadProblem text="Couldn't load your transactions." onRetry={onRetry} />
     )
   if (state.status === "offline")
     return (

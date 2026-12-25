@@ -213,7 +213,7 @@ describe("opening things", () => {
     )
     expect(card("bills").textContent).toContain("bills {}")
     expect(box().disabled).toBe(false)
-    await press("Try again")
+    await press("Retry")
     expect(card("day").textContent).toContain("day {}")
   })
 })

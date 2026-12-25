@@ -7,6 +7,7 @@ import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import { ReadProblem } from "@/components/day-section"
 import {
   areaLabel,
   loadLeanings,
@@ -270,15 +271,7 @@ export function LeaningsScreen({
       )}
       {state.status === "loading" && <LoadingSkeleton />}
       {state.status === "error" && (
-        <Alert variant="destructive">
-          <CircleAlert aria-hidden />
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>Couldn&apos;t load leanings.</span>
-            <Button variant="outline" className="min-h-11" onClick={onRetry}>
-              Retry
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <ReadProblem text="Couldn't load leanings." onRetry={onRetry} />
       )}
       {state.status === "ready" && (
         <Counts

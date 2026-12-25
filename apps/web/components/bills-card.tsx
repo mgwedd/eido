@@ -8,11 +8,11 @@ import {
   BillStatus,
 } from "@/components/bill-row"
 import { BillLine } from "@/components/bill-line"
+import { ReadProblem } from "@/components/day-section"
 import {
   CardFoot,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
   RowLink,
@@ -56,7 +56,7 @@ export function BillsCard({
   if (state.status === "loading")
     return <LoadingRows label="Loading bills…" rows={3} />
   if (state.status !== "ready")
-    return <LoadFailed message="Couldn't load your bills." onRetry={retry} />
+    return <ReadProblem text="Couldn't load your bills." onRetry={retry} />
 
   const { rows: open, extra: paidAhead } = state.page
   const rows = nextBills(open, now, ROWS)

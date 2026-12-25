@@ -32,6 +32,7 @@ import {
 } from "@eido/ui/components/native-select"
 import { Textarea } from "@eido/ui/components/textarea"
 import { SignInLink } from "@/components/access/access-bar"
+import { ReadProblem } from "@/components/day-section"
 import type { AccessTry } from "@/lib/access/api"
 import {
   areasFor,
@@ -243,21 +244,14 @@ function Result({
         className="min-h-20 rounded-xl bg-muted px-3.5 py-3 leading-relaxed wrap-anywhere"
       >
         {problem !== null ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="alert">{PROBLEMS[problem]}</p>
-            {problem === "expired" ? (
+          problem === "expired" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p role="alert">{PROBLEMS[problem]}</p>
               <SignInLink />
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-h-11"
-                onClick={retry}
-              >
-                Retry
-              </Button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <ReadProblem text={PROBLEMS[problem]} onRetry={retry} />
+          )
         ) : answer === null ? (
           <p>{asking ? "Testing on your Mac…" : "Type a text to test."}</p>
         ) : (

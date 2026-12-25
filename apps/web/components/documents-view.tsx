@@ -8,6 +8,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "@eido/ui/components/input-group"
+import { ReadProblem } from "@/components/day-section"
 import { DocumentRow, waitsForTrash } from "@/components/document-row"
 import { DocumentsUpload } from "@/components/documents-upload"
 import {
@@ -15,7 +16,6 @@ import {
   CardFoot,
   FilterPills,
   ListNote,
-  LoadFailed,
   LoadingRows,
   LoadMore,
   OpenButton,
@@ -166,7 +166,7 @@ export function DocumentsView({
       {state.status === "loading" ? (
         <LoadingRows label="Loading documents…" rows={full ? 6 : 3} />
       ) : state.status !== "ready" ? (
-        <LoadFailed message="Couldn't load your documents." onRetry={retry} />
+        <ReadProblem text="Couldn't load your documents." onRetry={retry} />
       ) : (
         <>
           {rows.length === 0 ? (

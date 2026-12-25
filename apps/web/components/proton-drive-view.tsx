@@ -19,12 +19,12 @@ import {
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { FlatCard as Card } from "@/components/flat-card"
 import { InfoTip } from "@/components/info-tip"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import {
   LoadingRows,
-  LoadProblem,
   NoticeLine,
   UNREACHABLE,
   type Notice,
@@ -375,8 +375,8 @@ function ProtonDriveScreen(state: ReturnType<typeof useProtonDrive>) {
     return <LoadingRows label="Loading Proton Drive…" count={2} />
   if (load.status !== "ready")
     return (
-      <LoadProblem
-        message={
+      <ReadProblem
+        text={
           load.status === "unreachable"
             ? UNREACHABLE
             : "Proton Drive could not be read."

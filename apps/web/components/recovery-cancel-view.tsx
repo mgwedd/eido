@@ -5,8 +5,8 @@ import { Loader2, TriangleAlert } from "lucide-react"
 import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Button } from "@eido/ui/components/button"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { RecoveryKeyPanel } from "@/components/recovery-key-card"
 import {
   DelayProgress,
@@ -70,13 +70,7 @@ function RecoveryCancelCard({
   const copy = authenticatorCopy(useAuthenticatorLabel())
   const pending = state.status === "pending" ? state : null
   const error =
-    state.status === "failed"
-      ? state.offline
-        ? NOTICES.offline
-        : "The recovery could not be checked."
-      : pending === null
-        ? null
-        : noticeMessage(pending.notice, copy.subject)
+    pending === null ? null : noticeMessage(pending.notice, copy.subject)
 
   return (
     <div className="flex max-w-md flex-col gap-4">
@@ -114,9 +108,14 @@ function RecoveryCancelCard({
       ) : null}
 
       {state.status === "failed" ? (
-        <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">
-          Try again
-        </Button>
+        <ReadProblem
+          text={
+            state.offline
+              ? NOTICES.offline
+              : "The recovery could not be checked."
+          }
+          onRetry={onRetry}
+        />
       ) : null}
 
       {pending !== null ? (
