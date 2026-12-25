@@ -112,6 +112,7 @@ async function openCard(kind: string, payload: string) {
                   kind,
                   tier: "approval",
                   state: "pending",
+                  party: "eido",
                   origin: "reactive",
                   createdAt: "2026-12-24T10:00:00.000Z",
                 },
@@ -121,6 +122,7 @@ async function openCard(kind: string, payload: string) {
             ? Response.json({
                 intentId: "intent-a",
                 kind,
+                party: "eido",
                 origin: "reactive",
                 state: "pending",
                 payload,

@@ -155,7 +155,7 @@ describe("a change the owner's own rule stopped", () => {
 
   test("the rule is the one of whoever asked, also for a kind another party may ask for", () => {
     expect(closed("email.send", "eido").link?.href).toBe(
-      "/settings/access?thing=area%3Aemail&party=eido"
+      "/?open=access&thing=area%3Aemail&party=eido"
     )
   })
 

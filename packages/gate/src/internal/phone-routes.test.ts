@@ -2062,7 +2062,7 @@ describe("phoneHandler: approvals", () => {
   })
 
   it("names the sentence of the gate's own note that warns, and none in a model's note", async () => {
-    const warning = "this same email was already sent once."
+    const warning = "this same email was already sent once, or may have been."
     const prepare = async (party: "claude" | "eido") => {
       const made = propose(s.db, s.policy, {
         intent: sample("things.complete_todo", { id: `todo-${party}` }),
