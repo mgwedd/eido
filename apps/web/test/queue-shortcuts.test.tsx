@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
 import { ThingCard } from "../components/thing-card"
-import { SECOND_PRESS_MS } from "../hooks/use-second-press"
+import { stood } from "./stood"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -119,10 +119,6 @@ async function press(
   })
   await settle()
 }
-
-/** Until what came up by itself has stood there for a moment. */
-const pause = () =>
-  act(() => new Promise((resolve) => setTimeout(resolve, SECOND_PRESS_MS)))
 
 /** As a click on the card leaves it: the keys that decide need the focus in it. */
 const takeInHand = () =>
@@ -259,12 +255,12 @@ describe("Queue shortcuts", () => {
     expect(openRow()).toBe("intent-b")
     expect(document.activeElement?.id).toBe("card-intent-b")
     expect(document.querySelectorAll("[data-queue-row]")).toHaveLength(3)
-    await pause()
+    await stood()
     await press("s")
     // The second half of a double press passes over nothing.
     await press("s")
     expect(openRow()).toBe("intent-c")
-    await pause()
+    await stood()
     await press("s")
     expect(openRow()).toBe("intent-a")
     expect(calls).not.toContain("POST /api/gate/approvals/intent-a/decision")
@@ -385,12 +381,12 @@ describe("Working through the queue", () => {
     await render()
     takeInHand()
     await press("s")
-    await pause()
+    await stood()
     await click("Turn down")
     await click("No reason")
     expect(openRow()).toBe("intent-c")
     expect(document.activeElement?.id).toBe("card-intent-c")
-    await pause()
+    await stood()
     // Nothing follows the last one, so the one passed over comes back.
     await click("Turn down")
     await click("No reason")
@@ -418,7 +414,7 @@ describe("Working through the queue", () => {
     expect(openRow()).toBe("intent-b")
     // Nor does a finger: the buttons of the next one stand about where those were.
     expect([off("a"), off("r"), off("e")]).toEqual([true, true, true])
-    await pause()
+    await stood()
     expect([off("a"), off("r"), off("e")]).toEqual([false, false, false])
     await press("a", document.body, { repeat: true })
     expect(signApproval).toHaveBeenCalledTimes(1)

@@ -119,13 +119,19 @@ function readers(
 }
 const sessionOf = (manager: PassManager) => join(fake.dir, manager, "session")
 
+/** A change made from the settings in force, as the phone sends it. */
+const asked = (settings: unknown) => ({
+  settings,
+  replaces: payloadHash(passSettings.approved(env.db)),
+})
+
 /** Prepares and signs `settings` as the phone does, sending `token` beside them. */
 async function sign(
   settings: GatePassSettings,
   token?: string
 ): Promise<Reply> {
   const prepared = validateGatePassPrepared(
-    (await preparePassRoute(request(settings), state)).body
+    (await preparePassRoute(request(asked(settings)), state)).body
   )
   if (!prepared.ok) throw new Error(prepared.errors.join("; "))
   const authorization = controlAuthorization(env.db, {
@@ -184,7 +190,7 @@ describe("before the owner signs anything", () => {
 
 describe("the settings ceremony", () => {
   it("prepares exactly the settings, then stores them and the token with the signature", async () => {
-    const reply = await preparePassRoute(request(SET), state)
+    const reply = await preparePassRoute(request(asked(SET)), state)
     expect(reply.body).toMatchObject({
       purpose: "policy.set",
       target: "proton-pass",
@@ -275,7 +281,15 @@ describe("the settings ceremony", () => {
     ["an unknown field", { token: "keep", keys: [], secret: "x" }],
     ["text that is not JSON", "{"],
   ])("refuses to prepare %s", async (_name, settings) => {
-    expect(status(await preparePassRoute(request(settings), state))).toBe(400)
+    const body = typeof settings === "string" ? settings : asked(settings)
+    expect(status(await preparePassRoute(request(body), state))).toBe(400)
+  })
+
+  it("refuses a change made from settings that are no longer the ones in force", async () => {
+    const stale = asked(SET)
+    await sign(SET, FAKE_TOKEN)
+    const reply = await preparePassRoute(request(stale), state)
+    expect(reply).toMatchObject({ status: 409, body: { code: "stale" } })
   })
 
   it("needs a vault and a passkey setup, and a body", async () => {
@@ -473,7 +487,7 @@ describe("another password manager", () => {
   it("needs its own token: a change that keeps one is refused before it is signed", async () => {
     await sign(SET, FAKE_TOKEN)
     const reply = await preparePassRoute(
-      request({ ...OP, token: "keep" }),
+      request(asked({ ...OP, token: "keep" })),
       state
     )
     expect(reply).toEqual({
@@ -524,7 +538,7 @@ describe("another password manager", () => {
     ],
   ])("refuses to prepare %s", async (_name, settings, field) => {
     const reply = await preparePassRoute(
-      request({ ...settings, keys: [{ ...KEY, field }] }),
+      request(asked({ ...settings, keys: [{ ...KEY, field }] })),
       state
     )
     expect(reply.status).toBe(400)
@@ -535,7 +549,7 @@ describe("another password manager", () => {
     [{ ...OP, manager: "bitwarden" as const }, "value"],
   ])("prepares %j with the field %s", async (settings, field) => {
     const reply = await preparePassRoute(
-      request({ ...settings, keys: [{ ...KEY, field }] }),
+      request(asked({ ...settings, keys: [{ ...KEY, field }] })),
       state
     )
     expect(reply.status).toBe(200)

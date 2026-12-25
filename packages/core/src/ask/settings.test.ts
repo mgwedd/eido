@@ -1,3 +1,4 @@
+import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
 import type {
   GateFileRoots,
@@ -295,6 +296,7 @@ const LIMIT_PROPOSAL = {
     payload: {
       tools: [{ name: "settings_read", enabled: false, approval: "none" }],
     },
+    replaces: payloadHash({ tools: [] }),
   },
 }
 
@@ -679,6 +681,7 @@ const ROUTE_PROPOSAL = {
         },
       ],
     },
+    replaces: payloadHash(ROUTES),
   },
 }
 

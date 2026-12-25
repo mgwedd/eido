@@ -22,6 +22,7 @@ import {
   passkeyApprover,
   sample,
   setup,
+  shownNow,
   signedAccess,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
@@ -114,10 +115,14 @@ describe("a step nobody was asked about", () => {
       throw new checkpoint.ControlStateError("keychain_locked")
     })
     expect(() => expireAllClosed(s.db)).toThrow("keychain_locked")
-    expect(() => tapApproval(s.db, id)).toThrow("keychain_locked")
+    expect(() => tapApproval(s.db, id, shownNow(s.db, id))).toThrow(
+      "keychain_locked"
+    )
     expect(intentStatus(s.db, id)?.state).toBe("pending")
     vi.restoreAllMocks()
-    expect(tapApproval(s.db, id)).toMatchObject({ ok: true })
+    expect(tapApproval(s.db, id, shownNow(s.db, id))).toMatchObject({
+      ok: true,
+    })
     vi.spyOn(layersModule, "accessState").mockReturnValue(OUT_OF_REACH)
     vi.spyOn(checkpoint, "requireControlState").mockImplementation(() => {
       throw new checkpoint.ControlStateError("keychain_locked")
@@ -135,7 +140,9 @@ describe("a step the owner said yes to", () => {
     const { s, add, problem } = made(1)
     const id = add()
     expect(problem(id)).toBe("missing_approval")
-    expect(tapApproval(s.db, id)).toMatchObject({ ok: true })
+    expect(tapApproval(s.db, id, shownNow(s.db, id))).toMatchObject({
+      ok: true,
+    })
     expect(problem(id)).toBeUndefined()
     s.db.prepare("UPDATE tap_approvals SET payload_hash = 'other'").run()
     expect(problem(id)).toBe("missing_approval")
@@ -192,7 +199,10 @@ describe("invariant: closing a line takes effect on something already waiting", 
         const id = add({ intent: change })
         signedAccess(s.db, closed)
         if (answer === "tap")
-          expect(tapApproval(s.db, id)).toEqual({ ok: false, code: "closed" })
+          expect(tapApproval(s.db, id, shownNow(s.db, id))).toEqual({
+            ok: false,
+            code: "closed",
+          })
         else expect(expireAllClosed(s.db)).toBe(1)
         expect(intentStatus(s.db, id)?.state).toBe("rejected")
         expect(() => {
@@ -209,7 +219,9 @@ describe("invariant: closing a line takes effect on something already waiting", 
     async (_, closed) => {
       const { s, add } = made(1)
       const id = add({ intent: change })
-      expect(tapApproval(s.db, id)).toMatchObject({ ok: true })
+      expect(tapApproval(s.db, id, shownNow(s.db, id))).toMatchObject({
+        ok: true,
+      })
       signedAccess(s.db, closed)
       const transport = vi.fn(() =>
         Promise.resolve({ upstreamRef: null, result: null })
@@ -232,7 +244,9 @@ describe("invariant: closing a line takes effect on something already waiting", 
     const statusOf = async (closed: boolean) => {
       const { s, add } = made(1, [things.value])
       const id = add({ intent: change })
-      expect(tapApproval(s.db, id)).toMatchObject({ ok: true })
+      expect(tapApproval(s.db, id, shownNow(s.db, id))).toMatchObject({
+        ok: true,
+      })
       if (closed) signedAccess(s.db, every(0))
       const transport = () => Promise.reject(new Error("Things is off"))
       await createExecutor(s.db, THINGS_WRITERS, transport).execute(id)
