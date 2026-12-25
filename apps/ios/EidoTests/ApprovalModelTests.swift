@@ -15,6 +15,8 @@ final class ApprovalScriptGate: @unchecked Sendable {
         var confirm: String?
         /// What the gate says beside the payload, as JSON.
         var about: String?
+        /// The sentence of the gate's that warns.
+        var warning: String?
     }
 
     static func mail(_ to: String) -> String {
@@ -87,6 +89,7 @@ final class ApprovalScriptGate: @unchecked Sendable {
         ]
         if item.injected { body["injection"] = ["reasons": ["hidden-characters"]] }
         if let confirm = item.confirm { body["confirm"] = confirm }
+        if let warning = item.warning { body["warning"] = warning }
         if let about = item.about { body["about"] = try JSONSerialization.jsonObject(with: Data(about.utf8)) }
         return (200, try JSONSerialization.data(withJSONObject: body))
     }
@@ -173,6 +176,17 @@ struct ApprovalModelTests {
         t.gate.put(Self.cancelling(about: ApprovalFactsTests.cancelled.replacingOccurrences(of: "kai@", with: "rosa@")))
         await t.model.approve()
         #expect(t.model.facts?.guests == ["ada@example.com", "rosa@example.org"])
+        #expect(t.model.notice?.text == "What eido has on this changed. Read it again before you approve.")
+    }
+
+    @Test("a flag that the gate has raised since has it read again as well")
+    func flaggedSince() async throws {
+        let t = try Self()
+        t.gate.answerDecision(403, #"{"code":"verification_failed","message":"No."}"#)
+        await t.model.open()
+        t.gate.put(ApprovalScriptGate.Prepared(injected: true))
+        await t.model.approve()
+        #expect(t.model.version == 2)
         #expect(t.model.notice?.text == "What eido has on this changed. Read it again before you approve.")
     }
 
