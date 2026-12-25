@@ -8,6 +8,7 @@ import { askedWith, withAskThreads } from "./ask-threads-stub"
 import { answered, settingsAnswered, toolsInForce } from "./fixtures/ask"
 import { listOf, rentalListed } from "./fixtures/ask-threads"
 import { ambiguousReply, proposedOne } from "./fixtures/proposals"
+import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -28,13 +29,13 @@ let mounted: boolean
 let asked: Asked[]
 /** How many next steps were sent. */
 let proposed: number
-/** Ends the change under way as refused. */
-let refuse: () => void
+/** Ends the change under way as refused; undefined until one was sent. */
+let refuse: (() => void) | undefined
 
 beforeEach(async () => {
   asked = []
   proposed = 0
-  refuse = () => undefined
+  refuse = undefined
   const fetcher: typeof fetch = (input, init) => {
     if (input === "/api/core/ask/stop")
       return Promise.resolve(new Response(null, { status: 204 }))
@@ -228,19 +229,26 @@ const goTo = (address: string) =>
     link.remove()
   })
 
-test("a signature that ends in another conversation lets no second question through", async () => {
-  await send("Turn settings_read off")
-  await answer("Turn settings_read off", settingsAnswered)
-  await press("Turn off")
-  await goTo("/?thread=conv-rental")
-  await send("What did the roofer charge?")
-  await settle(() => refuse())
-  await send("And the plumber?")
-  expect(asked.map(({ question }) => question)).toEqual([
-    "Turn settings_read off",
-    "What did the roofer charge?",
-  ])
-})
+test(
+  "a signature that ends in another conversation lets no second question through",
+  async () => {
+    await send("Turn settings_read off")
+    await answer("Turn settings_read off", settingsAnswered)
+    // The card offers it once it has read the setting in force.
+    await waitUntil(() => buttons("Turn off").length > 0, "nothing was offered")
+    await press("Turn off")
+    await waitUntil(() => refuse !== undefined, "the change was never sent")
+    await goTo("/?thread=conv-rental")
+    await send("What did the roofer charge?")
+    await settle(() => refuse?.())
+    await send("And the plumber?")
+    expect(asked.map(({ question }) => question)).toEqual([
+      "Turn settings_read off",
+      "What did the roofer charge?",
+    ])
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
 
 test("another conversation hears nothing of what was stopped before", async () => {
   await send("Buy paper")
