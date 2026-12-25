@@ -97,9 +97,9 @@ function AddMemory({
         <div className="flex items-center gap-1.5">
           <FieldLabel htmlFor={id}>Add something eido should know</FieldLabel>
           <InfoTip label="What memories do">
-            They shape eido’s answers, and stay on this Mac unless you let
-            someone read them. Drafts use only how you like to write and when
-            you like to meet. They never give permission for anything.
+            They shape eido’s answers and stay on this Mac unless you let
+            someone read them; drafts use only how you like to write and when to
+            meet. They never give permission for anything.
           </InfoTip>
         </div>
         {full ? (

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { followSignOut, performSignOut } from "@/lib/auth/sign-out"
 import { clearUserCaches } from "@/lib/clear-user-caches"
-import { saveTextDraft } from "@/lib/text-draft"
+import { readTextDraft, saveTextDraft } from "@/lib/text-draft"
 import { TRANSACTIONS_CACHE_KEY } from "@/lib/transactions"
 
 describe("performSignOut", () => {
@@ -134,7 +134,7 @@ describe("signing out in another tab", () => {
     at("/")
     elsewhere("eido-not-paid", "[]")
     elsewhere("eido-signed-out", null)
-    expect(window.sessionStorage.getItem(TYPED)).toBe("half a question")
+    expect(readTextDraft("ask").text).toBe("half a question")
     expect(location.href).toBe("")
   })
 })
