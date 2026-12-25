@@ -6,7 +6,14 @@ import type { Span } from "./mask-text"
 // bound: a gap is bounded, or no other gap stands beside it.
 
 const SECRET_WORD =
-  /\b(?:pass ?(?:word|code|phrase)|pwd|pin|cvv|cvc|otp|codes?|log(?:ging|ged)?[- ]?in|sign(?:ing|ed)?[- ]?in|one[- ]time|2fa|verif\w{1,12}|token|secret|api key|(?:recovery|seed) (?:key|phrase|words?)|combination|lock ?box|door code|gate code)\b/iu
+  /\b(?:pass ?(?:word|code|phrase)|pwd?|pin|cvv|cvc|otp|(?<!\b(?:zip|area|post|postal|country|dress|source|error) )codes?(?! (?:review|freeze|change|base)s?\b)|log(?:ging|ged)?[- ]?in|sign(?:ing|ed)?[- ]?in|one[- ]time|2fa|verif\w{1,12}|token|secret|api key|(?:recovery|seed) (?:key|phrase|words?)|combination|lock ?box|door code|gate code)\b/iu
+/** The ones a year beside them can be a code of: "gate code 2024", but not "sign in for 2024". */
+const CODE_WORD =
+  /\b(?:pass ?(?:word|code|phrase)|pwd?|pin|cvv|cvc|otp|codes?|one[- ]time|2fa|verif\w{1,12}|token|secret|combination|lock ?box)\b/iu
+const YEAR = /^20[1-4]\d\.?$/u
+/** The word before a year that is only that: "the 2025 transcript". */
+const BEFORE_YEAR =
+  /\b(?:in|for|of|the|since|from|by|until|during|before|after) $/iu
 /** A value a secret word points at: digits, spaced or not, or a word with a digit in it. */
 const SECRET_VALUE =
   /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,60}|\b\d(?:[ -]?\d){3,11}\b/gu
@@ -133,6 +140,9 @@ const PLAIN_FIGURES: readonly RegExp[] = [
   ),
   /\b(?:19|20)\d{2}-\d{2}-\d{2}\b/g,
   /\b\d{1,2}:\d{2}\s?[ap]\.?m\b/giu,
+  /(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])/g,
+  // What an answer says it is from.
+  /\[M\d{1,3}\]/g,
 ]
 
 const KEYS: readonly RegExp[] = [
@@ -143,6 +153,10 @@ const KEYS: readonly RegExp[] = [
   // The password of it by itself, to find it again elsewhere.
   /(?<=:\/\/[^\s/:@]{0,64}:)[^\s@]{1,200}(?:@[^\s/@]{1,200})?(?=@)/gu,
 ]
+
+/** What stands where something was hidden. */
+export const HIDDEN = "[hidden]"
+const HIDDEN_BEFORE = /^\[hidden\](?=[\s.,;:!?)]|$)/u
 
 type Said = Span & { said: string; value: string }
 
@@ -179,6 +193,8 @@ function secretsSaid(text: string): Said[] {
       const start = index + match.length
       const rest = text.slice(start, start + 300)
       const [word = ""] = /^\S+/u.exec(rest) ?? []
+      // Hidden before, so what follows is not a part of it.
+      if (HIDDEN_BEFORE.test(rest)) return []
       if (
         (ABOUT_SECRET.test(rest) && !SAID_WITH_SIGN.test(match)) ||
         ((pattern === SAID_BESIDE || pattern === SAID_LISTED) &&
@@ -193,14 +209,17 @@ function secretsSaid(text: string): Said[] {
     })
   )
   const whole = [...SECRET_REST, ...SAID_BEFORE].flatMap((pattern) =>
-    [...text.matchAll(pattern)].map(({ 0: match, 1: value = "", index }) => {
-      const start =
-        index +
-        (SAID_BEFORE.includes(pattern)
-          ? match.indexOf(value)
-          : match.lastIndexOf(value))
-      return { start, end: start + value.length, said: match, value }
-    })
+    [...text.matchAll(pattern)].flatMap(
+      ({ 0: match, 1: value = "", index }) => {
+        if (HIDDEN_BEFORE.test(value)) return []
+        const start =
+          index +
+          (SAID_BEFORE.includes(pattern)
+            ? match.indexOf(value)
+            : match.lastIndexOf(value))
+        return [{ start, end: start + value.length, said: match, value }]
+      }
+    )
   )
   return said.concat(whole)
 }
@@ -221,14 +240,45 @@ function keyBlocks(text: string): Span[] {
   return blocks
 }
 
+/** Links to a page of something, which is opened by an account and not by its long id. */
+const PAGE_LINK =
+  /^https?:\/\/(?:(?:docs|drive|calendar|maps)\.google\.com|www\.google\.com\/(?:maps|search|travel)|maps\.app\.goo\.gl|claude\.ai|(?:gist\.)?github\.com|(?:www\.)?notion\.(?:so|com)|[a-z0-9-]{1,63}\.slack\.com\/archives|linear\.app|(?:www\.)?figma\.com|[a-z0-9-]{1,63}\.atlassian\.net|(?:www\.)?youtube\.com(?!\/redirect)|youtu\.be)[/?]/iu
+/** What a link that signs someone in says of itself, also on one of those sites. */
+const SIGNS_IN =
+  /(?<![a-z])(?:sign[-_]?(?:in|on)(?!g)|log[-_]?(?:in|on)|reset|join\/)|verif|magic|passw|token(?!i)|invit|activat|confirm|oauth|\/private-|[?&#][\w-]{0,30}(?:code|key|sig|signature|secret|auth|pwd|ot[pc]|tok|tk|ticket|jwt|session(?:_?id)?)=/iu
+
+const LINK = /\bhttps?:\/\/[^\s<>"'|]+/giu
+const isPageLink = (link: string): boolean =>
+  PAGE_LINK.test(link) && !SIGNS_IN.test(link)
+
+/** "best-french-door-fridges-of-2026" is the title of a page, not a random part. */
+function isPageTitle(run: string): boolean {
+  const pieces = run.split("-")
+  const others = pieces.filter((one) => !/^\p{Lu}?\p{Ll}{2,20}$/u.test(one))
+  return (
+    pieces.length > 2 &&
+    others.length * 2 <= pieces.length &&
+    others.every((one) => /^(?:\d{0,6}|[\p{L}\d]{1,3})$/u.test(one))
+  )
+}
+
 /** Links with a long random part, which sign someone in or reset something. */
 const signInLinks = (text: string): Span[] =>
-  placesOf(text, /\bhttps?:\/\/[^\s<>"']+/giu).filter(({ start, end }) =>
-    text
-      .slice(start, end)
-      .split(/[/?&=]/u)
-      .some((part) => /[\w-]{16}/u.test(part) && /\d/u.test(part))
-  )
+  placesOf(text, LINK).filter(({ start, end }) => {
+    const link = text.slice(start, end)
+    return (
+      !isPageLink(link) &&
+      link
+        .split(/[/?&=]/u)
+        .some(
+          (part) =>
+            /\d/u.test(part) &&
+            (part.match(/[\w-]{16,}/gu) ?? []).some(
+              (run) => SIGNS_IN.test(link) || !isPageTitle(run)
+            )
+        )
+    )
+  })
 
 /** What stands under a title such as "Wifi password", or beside a word such as "code". */
 function secretsBeside(text: string, under: string): Span[] {
@@ -258,13 +308,26 @@ function secretsBeside(text: string, under: string): Span[] {
   for (const pattern of PLAIN_FIGURES)
     for (const { start, end } of placesOf(text, pattern))
       plain.fill(1, start, end)
+  for (const { start, end } of placesOf(text, LINK))
+    if (isPageLink(text.slice(start, end))) plain.fill(1, start, end)
   const titled = SECRET_WORD.test(under)
   // The value often stands on the line after the word.
   let before = false
+  let coded = CODE_WORD.test(under)
   for (const { at, text: part } of parts) {
-    const here = SECRET_WORD.test(part)
+    // A word in the address of a page says nothing of the numbers beside it.
+    const here = SECRET_WORD.test(
+      part.replace(LINK, (link) => (isPageLink(link) ? " " : link))
+    )
     if (titled || here || before)
       for (const { 0: match, index } of part.matchAll(SECRET_VALUE)) {
+        if (
+          YEAR.test(match) &&
+          BEFORE_YEAR.test(part.slice(0, index)) &&
+          !coded &&
+          !CODE_WORD.test(part)
+        )
+          continue
         const start = at + index
         // The dot after a code of digits ends the sentence.
         const value = /^\d+\.$/.test(match) ? match.slice(0, -1) : match
@@ -278,6 +341,7 @@ function secretsBeside(text: string, under: string): Span[] {
           found.push({ start, end: start + value.length })
       }
     before = here
+    coded = CODE_WORD.test(under) || CODE_WORD.test(part)
   }
   return found
 }
@@ -374,9 +438,17 @@ function repeats(
   given: readonly string[]
 ): Span[] {
   const values = new Set([...valuesOf(text, found), ...given])
-  // Some letters change length in lower case, and places would shift.
-  const lower = text.toLowerCase()
-  const searched = lower.length === text.length ? lower : text
+  // Some letters change length in lower case, and places would shift, so those stay as they are.
+  const lower = (value: string): string => {
+    const all = value.toLowerCase()
+    return all.length === value.length
+      ? all
+      : value.replace(/./gsu, (char) => {
+          const one = char.toLowerCase()
+          return one.length === char.length ? one : char
+        })
+  }
+  const searched = lower(text)
   const open = new Uint8Array(text.length).fill(1)
   for (const { start, end } of found) open.fill(0, start, end)
   // How many characters before each place are not found yet.
@@ -396,7 +468,7 @@ function repeats(
   }
   const again: Span[] = []
   for (const said of values) {
-    const value = lower.length === text.length ? said.toLowerCase() : said
+    const value = lower(said)
     const worded = /[\p{L}\p{N}]/u.test(value)
     let rarest: { at: number; places: readonly number[] } | undefined
     for (const { 0: run, index } of value.matchAll(RUNS)) {
@@ -463,6 +535,30 @@ const OTHER_CODES =
  */
 export const askedFor = (question: string): string =>
   question.replace(OTHER_CODES, " ")
+
+/** A name such as "Passwords" or "Wifi codes", and not one such as "Change passwords". */
+const NAMES_SECRETS =
+  /^(?!(?:change|check|clean|fix|forgot|lost|migrate|move|new|reset|rotate|set|sort|update|zip|area|postal) )(?:[\p{L}\p{N}-]{1,20} ){0,2}(?:pass ?(?:word|code|phrase)s?|pins?|codes|logins|credentials)(?: (?:and )?(?:pass ?(?:word|code|phrase)s?|pins?|codes|logins))?$/iu
+
+/**
+ * What the title of an item stands under, from the names it is filed under: in a list named
+ * "Passwords" the title may be one, but not in "Okta login team".
+ */
+export const filedAs = (
+  ...names: readonly (string | null | undefined)[]
+): string =>
+  names
+    .map((name) => foldText(name ?? "").trim())
+    .filter((name) =>
+      // "Dana's passwords (home)" is one as well.
+      NAMES_SECRETS.test(
+        name
+          .replace(/\([^()]{0,100}\)|['\u2019]s\b/gu, " ")
+          .replace(/[^\p{L}\p{N}-]+/gu, " ")
+          .trim()
+      )
+    )
+    .join("\n")
 
 const PASSWORD_SAID =
   /\b(?:pass(?: ?(?:word|code|phrase)|wd)|pwd?|recovery (?:key|phrase)|seed phrase)\b/iu

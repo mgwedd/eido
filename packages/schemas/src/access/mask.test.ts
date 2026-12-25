@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { ACCESS_HIDES } from "./model"
 import {
   askedFor,
+  filedAs,
   findPrivate,
   flaggedText,
   foldText,
@@ -25,6 +26,9 @@ const mask = (
 
 /** Put together here, so the check for committed passwords does not take it for one. */
 const SIGN_IN = ["dana", "lanternmoss"].join(":")
+/** The same for the random part of a link. */
+const RANDOM = "0a1b2c3d ".repeat(4).replaceAll(" ", "")
+const PAGE_ID = ["0a1b2c3d", "1111", "2222", "3333", "444455556666"].join("-")
 
 describe("invariant: passwords and codes are hidden whatever the owner set", () => {
   it.each([
@@ -225,7 +229,8 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
   })
 
   it.each([
-    ["When is the code review?", "At 14:30 in B12."],
+    ["When is the code review?", "At 14:30 in B12 [M1]."],
+    ["What are the login team's plans?", "Dana leads it in 2027 [M2]."],
     ["What is the zip code of the cabin?", "It is 12565."],
   ])("leaves the answer to %j alone", (question, answer) => {
     expect(
@@ -306,6 +311,84 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "Boarding pass: seat near the window.",
   ])("does not take part of this for a password: %s", (text) => {
     expect(mask(text)).toBe(text)
+  })
+
+  it.each([
+    `Read https://docs.google.com/document/d/${RANDOM}/edit?usp=sharing`,
+    `Page 1483: https://claude.ai/code/artifact/${PAGE_ID}`,
+    `https://github.com/a/b/commit/${RANDOM}`,
+    "https://team.slack.com/archives/C0123456789/p1700000000123456",
+    `https://github.com/a/b/blob/${RANDOM}/designing-presets-tokenizer.md`,
+    "https://shop.example/36-inch-wide-french-door-refrigerator-2026",
+    "Code review PR 1483 with Dana",
+    "Zip code 12565 for the form",
+    "Login team standup at 14:30",
+    "Sign in to the tax site and get the 2025 transcript",
+  ])("leaves an ordinary link, time or number: %s", (text) => {
+    expect(mask(text)).toBe(text)
+  })
+
+  it.each([
+    `https://claude.ai/magic-link/${RANDOM}`,
+    `https://github.com/password_reset/${RANDOM}`,
+    `https://docs.google.com/x?token=${RANDOM}`,
+    `https://mail.example/c/${PAGE_ID}`,
+    `https://calendar.google.com/calendar/ical/x/private-${RANDOM}/basic.ics`,
+    `https://calendar.google.com/calendar/event?tok=${RANDOM}`,
+    `https://www.google.com/url?q=https://bank.example/r/${RANDOM}`,
+    `https://www.youtube.com/redirect?q=https://bank.example/r/${RANDOM}`,
+    `https://linear.app/x/join/${RANDOM}`,
+    `https://github.com/x?sessionid=${RANDOM}`,
+    `https://mail.example/confirm-your-email-${RANDOM}`,
+    "https://mail.example/magic/velvet-otter-lantern-42",
+    "https://mail.example/c/k7mq-velv-otte-x2pz",
+    ["https://mail.example/c/Ab3xK", "dEf9_Gh2", "iJkLm4Nop"].join("-"),
+  ])("invariant: hides a link that signs someone in: %s", (text) => {
+    expect(mask(text)).toBe("[hidden]")
+  })
+
+  it.each([
+    ["Passwords", true],
+    ["Wifi passwords", true],
+    ["Passwords & codes", true],
+    ["Passwords/codes", true],
+    ["Passwords (home)", true],
+    ["Passwords \u{1F510}", true],
+    ["Dana's passwords", true],
+    ["Change passwords", false],
+    ["Okta login team", false],
+    ["2FA rollout", false],
+    ["Zip codes", false],
+  ])("says whether a name such as %j holds passwords", (name, holds) => {
+    expect(filedAs("Home", name, null)).toBe(holds ? name : "")
+  })
+
+  it.each([
+    ["Gate code 2024", ""],
+    ["The code for the gate is 2024.", ""],
+    ["lockbox 2019", ""],
+    ["It is 2024", "What is the gate code?"],
+    ["The password is [hidden]velvetharbor", ""],
+    ["https://docs.google.com/d/a|code 4829", ""],
+  ])("invariant: hides the secret in %j under %j", (text, under) => {
+    expect(maskedText(maskText(text, { hide: [], terms, under }))).not.toMatch(
+      /2024|2019|velvetharbor|4829/
+    )
+  })
+
+  it("does not hide more the second time", () => {
+    const once = mask(
+      "The wifi password is velvetharbor and checkout is at 11 am."
+    )
+    const kept = "The wifi password is [hidden] and checkout is at 11 am."
+    expect(mask(kept)).toBe(kept)
+    expect(mask(once)).toBe(once)
+  })
+
+  it("finds a password again beside a letter that grows in lower case", () => {
+    expect(
+      mask("The password is VelvetHarbor. \u0130 told Ada velvetharbor.")
+    ).not.toMatch(/velvetharbor/i)
   })
 
   it("leaves the dot that ends a sentence after a code", () => {
