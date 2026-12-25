@@ -150,15 +150,15 @@ struct LibraryDocumentTests {
 
     @Test("asking to move a file only puts it in line, and no answer is not called a failure")
     func trash() async throws {
-        #expect(try await ask(status: 200, body: #"{"id":"i1","tier":"approval"}"#).state == .waiting("i1"))
-        #expect(try await ask(status: 200, body: #"{"id":"i1","tier":"forbidden"}"#).state == .refused)
+        #expect(try await ask(status: 200, body: #"{"id":"i1","tier":"approval","state":"pending"}"#).state == .waiting("i1"))
+        #expect(try await ask(status: 200, body: #"{"id":"i1","tier":"forbidden","state":"rejected"}"#).state == .refused)
         #expect(try await ask(status: 422, body: "{}").state == .refused)
         #expect(try await ask(status: 0, body: "").state == .unknown)
     }
 
     @Test("a proposal that leaves the list was answered")
     func answered() async throws {
-        let request = try await ask(status: 200, body: #"{"id":"i1","tier":"approval"}"#)
+        let request = try await ask(status: 200, body: #"{"id":"i1","tier":"approval","state":"pending"}"#)
         request.waitingChanged(from: [], to: ["i1"])
         #expect(request.state == .waiting("i1"))
         request.waitingChanged(from: ["i1", "i2"], to: ["i2"])
