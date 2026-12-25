@@ -538,7 +538,7 @@ describe("googleCallback", () => {
 
 describe("a sign-in that was started before a removal", () => {
   const remove = (connector: string) =>
-    removeConnectorSecrets({ db: s.db, vault }, connector, () => new Date())
+    removeConnectorSecrets({ db: s.db, vault }, connector)
   const stateOf = (url: URL) => url.searchParams.get("state") ?? ""
   const REMOVED = `${WEB_ORIGIN}/?open=connections&google=gmail&error=removed`
 

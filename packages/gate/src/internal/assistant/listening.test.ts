@@ -287,19 +287,36 @@ describe("invariant: what ends a conversation once and for all", () => {
     expect(ids(await listed())).toEqual([id])
   })
 
+  const remove = (connector: string) =>
+    call("POST", `/admin/connectors/${connector}/remove`)
+
   it("removing the mail account they are in", async () => {
     const id = await m.heard()
     const going = await m.email({ subject: "Tools", replies: "summary" })
     m.approve(going.id)
-    await call("POST", "/admin/connectors/proton/remove")
+    expect(await remove("proton-mail")).toMatchObject({ status: 200 })
     expect(ids(await listed())).toEqual([id])
-    expect(await call("POST", "/admin/connectors/gmail/remove")).toMatchObject({
-      status: 200,
-    })
+    expect(await remove("gmail")).toMatchObject({ status: 200 })
     await m.execute(going.id)
     expect(ids(await listed())).toEqual([])
-    expect(await m.replies(id)).toMatchObject({ state: "ended" })
-    expect(await m.replies(going.id)).toMatchObject({ state: "ended" })
+    for (const ended of [id, going.id])
+      expect(await m.replies(ended)).toMatchObject({ state: "ended" })
+    // Only an email approved after it opens another.
+    const later = await m.heard({ subject: "Seeds" })
+    expect(ids(await listed())).toEqual([later])
+  })
+
+  it("removing it while the rules do not verify", async () => {
+    await m.heard()
+    const kept = m.db
+      .prepare("SELECT payload_json FROM approved_access_rules")
+      .get()?.["payload_json"]
+    m.db.exec("UPDATE approved_access_rules SET payload_json = '{}'")
+    expect(await remove("gmail")).toMatchObject({ status: 200 })
+    m.db
+      .prepare("UPDATE approved_access_rules SET payload_json = ?")
+      .run(String(kept))
+    expect(await listed()).toEqual({ verified: true, conversations: [] })
   })
 })
 

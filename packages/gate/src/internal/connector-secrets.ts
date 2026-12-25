@@ -8,12 +8,10 @@ import type {
   GateControlPrepared,
 } from "@eido/schemas"
 import { supervisorFailure } from "./admin-routes"
-import { stopListeningOn } from "./assistant/listening"
 import { append } from "./audit"
 import { BRIDGE_PASSWORD_KEY } from "./bridge/bridge"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./bridge/config"
 import { payloadHash } from "./canonical"
-import type { Clock } from "./sessions"
 import {
   connectStands,
   endStartedConnects,
@@ -478,12 +476,12 @@ export async function setSimpleFin(
  * Deletes every vault entry a connector has, of each kind and client. The connector's pinned
  * manifest, health row and indexed data stay; it fails its next read until it is connected again.
  * A change prepared before it that would connect the connector again ends too, and so does a connect
- * that has started and waits for an answer. Nobody hears the replies to emails it sent any more.
+ * that has started and waits for an answer. The row it leaves in the log also ends every conversation
+ * whose replies were heard through it (`lastRemoval`, assistant/listening.ts).
  */
 export async function removeConnectorSecrets(
   state: SecretState,
-  connector: string,
-  now: Clock
+  connector: string
 ): Promise<Reply> {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(connector))
     return apiError(400, "invalid_request", "not a connector name")
@@ -497,7 +495,6 @@ export async function removeConnectorSecrets(
   ])
     endPreparedChanges(state.db, "policy.set", target)
   endStartedConnects(state.db, connector)
-  stopListeningOn(state.db, connector, now().getTime())
   const keys: VaultKey[] = KINDS.flatMap((kind) =>
     CLIENTS.map((client) => ({ connector, kind, client }))
   )

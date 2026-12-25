@@ -84,6 +84,19 @@ function stops(db: DatabaseSync): Stops {
   return stored
 }
 
+/**
+ * Where the log has the last removal of a mail account. It ends every conversation approved before
+ * it, one whose email is on its way included, and connecting the account again brings none back.
+ */
+const lastRemoval = (db: DatabaseSync, connector: string): number =>
+  Number(
+    db
+      .prepare(
+        "SELECT MAX(seq) AS seq FROM audit_log WHERE target = ? AND action = 'connector.secrets.removed'"
+      )
+      .get(connector)?.["seq"] ?? 0
+  )
+
 /** Whether a row asks for more than nothing. One that is not JSON says nothing, and stops no other. */
 const HEARS = `CASE WHEN json_valid(i.payload_json) THEN json_extract(i.payload_json, '$.replies.see') > 0 ELSE 0 END`
 
@@ -107,6 +120,7 @@ function listeningOf(
   if (email?.kind !== "email.send") return undefined
   const { replies: choice, connector, args } = email
   if (choice === undefined || connector === undefined) return undefined
+  if (Number(row["allowed_at"]) <= lastRemoval(db, connector)) return undefined
   const since = String(row["sent_at"])
   const until = Date.parse(since) + choice.days * DAY_MS
   if (!(until > now)) return undefined
@@ -407,36 +421,6 @@ export function stopListening(
     })
   })
   return true
-}
-
-/** Ends every conversation of a mail account, one whose email is on its way included. */
-export function stopListeningOn(
-  db: DatabaseSync,
-  connector: string,
-  now: number
-): void {
-  controlTransaction(db, "narrowing", () => {
-    const ended = verifiedStops(db)
-    if (ended === undefined) return
-    const leaving = db
-      .prepare(
-        `SELECT i.id FROM intents i WHERE i.kind = 'email.send' AND i.state = 'approved' AND ${HEARS}
-           AND json_extract(i.payload_json, '$.connector') = ?`
-      )
-      .all(connector)
-      .map(({ id }) => String(id))
-    const ids = [
-      ...listenings(db, now).flatMap((one) =>
-        one.connector === connector ? one.id : []
-      ),
-      ...leaving,
-    ]
-    if (ids.length === 0) return
-    storeNarrowing(db, STOPS_TARGET, {
-      stopped: [...new Set([...ended.stopped, ...ids])].sort(),
-      upTo: ended.upTo,
-    })
-  })
 }
 
 /** Ends every conversation there is, one whose email is on its way included. */

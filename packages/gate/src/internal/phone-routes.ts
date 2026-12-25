@@ -523,7 +523,7 @@ function route(
     case "/admin/secrets/simplefin":
       return simpleFinRoute(state, request, now)
     case "/admin/connectors/:id/remove":
-      return removeConnectorSecrets(state, matched.id, now)
+      return removeConnectorSecrets(state, matched.id)
     case "/admin/connectors/:id/connect/prepare":
       return connectPrepareRoute(state, matched.id)
     case "/admin/connectors/:id/connect":
