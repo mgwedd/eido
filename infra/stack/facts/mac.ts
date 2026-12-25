@@ -21,7 +21,7 @@ import {
   PLANE_DAEMONS,
 } from "../plane-status.ts"
 import { describeListeners, listenersOn, type Exec } from "../ports.ts"
-import { canMend, SettingsError, stackSettingsPath } from "../settings.ts"
+import { SettingsError } from "../settings.ts"
 import { mountOptions, parseDf, volumeProblem } from "../volume.ts"
 import { processControl } from "../process-control.ts"
 import { healthProblem, parsePidRecord, recordRuns } from "../supervise.ts"
@@ -135,20 +135,15 @@ export function settingsFact(
   { unreadable, misfit }: { unreadable?: Error; misfit?: Error },
   config: StackConfig | undefined
 ): Found {
-  const settingsPath = stackSettingsPath(probe.env, probe.home, probe.platform)
   if (unreadable !== undefined) {
     const { kind, lost } =
       unreadable instanceof SettingsError
         ? unreadable
         : { kind: "damaged" as const, lost: [] }
-    const code =
-      kind === "damaged" && canMend(probe.files, settingsPath, probe.platform)
-        ? "mendable"
-        : kind
     return {
       fact: fact(
         "mac.settings",
-        code,
+        kind,
         lost.length === 0 ? undefined : shortList(lost)
       ),
       technical: unreadable.message,

@@ -15,8 +15,8 @@
 //           program, `--fix` runs the repairs eido can make by itself. `--here` checks with this
 //           checkout's code, also when another version runs.
 //   setup   the part of the first setup only a terminal can do (setup.ts); safe to run again. It also
-//           makes a stack.env that cannot be read usable again (`mendStackSettings`), from what eido
-//           last started with; bootstrap then stops once, so the owner sees what is as it was
+//           makes a stack.env that others can read the owner's alone, and says how to put a damaged
+//           one right (`mendStackSettings`)
 //   reload  starts gate, core and web again on the build they have, for a setting that changed
 //   gate    runs the gate's connect, enrol-code or passkeys script with the stack's gate environment
 // `pnpm stack:install`, `pnpm stack:uninstall` (#629, macOS)
@@ -123,7 +123,6 @@ import {
 import { parseTried, putBackTried } from "./setting-trying.ts"
 import {
   applyStackSettings,
-  canMend,
   keepStartedSettings,
   mendStackSettings,
   readStackSettings,
@@ -1654,9 +1653,7 @@ export const repairsOf = (deps: Deps, unreadable?: Error): Repairs => ({
       startRelayAgent(deps, deps.env["EIDO_ASSISTANT_RELAY_URL"]),
     "clean-old-versions": deps.cleanVersions,
     "mend-settings": () =>
-      Promise.resolve(
-        mendStackSettings(deps, settingsPathOf(deps)).changed !== "nothing"
-      ),
+      Promise.resolve(mendStackSettings(deps, settingsPathOf(deps)).changed),
   },
   file: setupFileDeps(deps),
 })
@@ -2046,10 +2043,9 @@ function updateRefusal(
 export function sayFailure(deps: Deps, error: unknown): void {
   deps.err(`FAIL: ${error instanceof Error ? error.message : String(error)}`)
   if (!(error instanceof SettingsError)) return
-  const mends =
-    error.kind === "open-to-others" ||
-    canMend(deps.files, settingsPathOf(deps), deps.platform)
-  deps.err(`Next: ${mends ? "pnpm stack:doctor --fix" : "pnpm stack:setup"}`)
+  deps.err(
+    `Next: ${error.kind === "open-to-others" ? "pnpm stack:doctor --fix" : "pnpm stack:setup"}`
+  )
 }
 
 /** `deps` with stack.env under the environment, as every command sees it. */
@@ -2087,18 +2083,10 @@ export async function main(
     // While the supervisor tries a setting it runs no `heal`, so one that is found there is left over.
     if (STARTS.has(parsed.command) || parsed.command === "heal")
       undoTriedSetting(deps)
-    let fileSettings: StackSettings
-    if (parsed.command === "setup" || parsed.command === "bootstrap") {
-      const { settings, changed } = mendStackSettings(deps, settingsPath)
-      if (changed === "settings" && parsed.command === "bootstrap") {
-        deps.err(
-          "Nothing was started, so you can look at these settings first. Run pnpm stack:bootstrap again to start with them."
-        )
-        return 1
-      }
-      fileSettings = settings
-    } else
-      fileSettings = readStackSettings(deps.files, settingsPath, deps.platform)
+    const fileSettings =
+      parsed.command === "setup" || parsed.command === "bootstrap"
+        ? mendStackSettings(deps, settingsPath).settings
+        : readStackSettings(deps.files, settingsPath, deps.platform)
     const withSettings: Deps = {
       ...deps,
       env: applyStackSettings(deps.env, fileSettings),

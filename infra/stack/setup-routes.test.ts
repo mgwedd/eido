@@ -303,8 +303,9 @@ describe("POST /setup/settings", () => {
     expect(Object.keys(t.pids()).sort()).toEqual(["core", "gate", "web"])
     expect(t.envOf("gate")).not.toHaveProperty(RELAY.key)
     expect(t.log.join("\n")).toContain("EIDO_WEB_PORT: line")
-    await t.post("repairs", { repair: "mend-settings" })
-    await t.supervisor.settled()
+    // The owner takes the damaged line out.
+    const text = t.w.files.get(SETTINGS) ?? ""
+    t.w.deps.files.replace(SETTINGS, text.replace("EIDO_WEB_PORT='3\n", ""))
     await t.supervisor.tend()
     expect(settingsOf(t)).toEqual({ EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN })
   })
@@ -502,28 +503,26 @@ describe("POST /setup/repairs", () => {
       expect(t.pids()).toEqual(before)
     })
 
-    it("the app says which, and puts it back as it was at the last start", async () => {
+    it("the app says which and what to do, and takes no guess at it", async () => {
       const t = await damaged()
       const said = async () => {
         await t.w.deps.clock.sleep(5_000)
         const { facts } = bodyOf(await t.ask("GET", "/setup"))
         return facts.find(({ check }) => check === "mac.settings")
       }
-      expect(await said()).toEqual({
+      const damage = {
         check: "mac.settings",
-        code: "mendable",
+        code: "damaged",
         detail: "EIDO_ASSISTANT_SURFACES",
-      })
+      }
+      expect(await said()).toEqual(damage)
       expect((await t.ask("GET", "/jobs")).status).toBe(200)
-      expect((await t.post("repairs", repairOf("mend-settings"))).status).toBe(
-        202
-      )
+      const before = t.w.files.get(SETTINGS)
+      await t.post("repairs", repairOf("mend-settings"))
       await t.supervisor.settled()
-      expect(settingsOf(t)).toEqual(LIMITS)
-      expect((await said())?.code).toBe("ok")
-      expect(bodyOf(await t.ask("GET", "/setup")).repaired).toMatchObject([
-        { repair: "mend-settings" },
-      ])
+      expect(t.w.files.get(SETTINGS)).toBe(before)
+      expect(await said()).toEqual(damage)
+      expect(bodyOf(await t.ask("GET", "/setup")).repaired).toEqual([])
     })
 
     it("core can be stopped, and not started again", async () => {

@@ -230,7 +230,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 - Settings live in `stack.env`, in the process environment, or, for a few, in the app. The environment wins over the file.
 - A setting saved in the app that eido does not start with is put back by itself, also when the Mac loses power while it is tried. Only that setting goes back: whatever else was changed meanwhile stays.
-- While `stack.env` is damaged, nothing starts with what is left of it. What runs keeps running and can be stopped. The doctor names the damaged settings, and from the app you can put them back as they were when eido last started.
+- While `stack.env` is damaged, nothing starts with what is left of it. What runs keeps running and can be stopped. The doctor names the damaged settings and what to do. Only you can put them right, on the Mac, since eido cannot know whether you changed one after it last started.
 - A change applies when the process that reads it restarts. Restart on "Is eido healthy" covers core and llama only; gate, web, edge and egress settings need `pnpm stack:stop` and `pnpm stack:prod --background`. The entry for each name says which applies.
 - Keys that grant trust (vault file, self-signed certificate allowance, plane, core role key, helper paths) are refused through the settings API and can be written only by the local setup command (`pnpm stack:setup`).
 - The stack and its planes are described in `infra/README.md`, `infra/plane-split.md` and `docs/adr/0003-plane-split.md`; the Mac-only host decision is `docs/adr/0013-host-is-mac-only.md`.

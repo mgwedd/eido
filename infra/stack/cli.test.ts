@@ -1943,34 +1943,39 @@ describe("a stack.env that cannot be used", () => {
   const envOf = (w: ReturnType<typeof world>, name: string) =>
     w.procs.filter((p) => p.spec.name === name).at(-1)?.spec.env ?? {}
 
-  it("bootstrap puts a lost limit back, and stops once so the owner sees it", async () => {
-    const w = await damaged(LIMITS, LIMITS.replace("=status", "='status"))
-    const started = w.procs.length
-    expect(await main(["bootstrap"], w.deps)).toBe(1)
-    expect(w.out).toContain(
-      "As they were when eido last started: EIDO_ASSISTANT_SURFACES."
-    )
-    expect(w.err.at(-1)).toContain("Run pnpm stack:bootstrap again")
-    expect(w.procs).toHaveLength(started)
-    await main(["stop"], w.deps)
-    await main(["bootstrap"], w.deps)
-    expect(w.procs.length).toBeGreaterThan(started)
-    expect(envOf(w, "gate")["EIDO_ASSISTANT_SURFACES"]).toBe("status")
-  })
+  it.each(["setup", "bootstrap"])(
+    "%s brings no limit back by a guess, also when eido started with one",
+    async (command) => {
+      // Every surface was open, and the owner meant to leave one.
+      const before = LIMITS.replace(/EIDO_ASSISTANT_SURFACES.*\n/, "")
+      const now = LIMITS.replace("=status", "='status")
+      const w = await damaged(before, now)
+      const started = w.procs.length
+      expect(await main([command], w.deps)).toBe(1)
+      expect(w.err.join("\n")).toContain(
+        "EIDO_ASSISTANT_SURFACES: line 3 cannot be read. Nothing was changed"
+      )
+      expect(w.err.join("\n")).toContain(`${SETTINGS}.last-start`)
+      expect(w.files.get(SETTINGS)).toBe(now)
+      expect(w.procs).toHaveLength(started)
+      // Once it is right, eido starts with it.
+      w.files.set(SETTINGS, LIMITS)
+      await main(["stop"], w.deps)
+      await main(["bootstrap"], w.deps)
+      expect(envOf(w, "gate")["EIDO_ASSISTANT_SURFACES"]).toBe("status")
+    }
+  )
 
-  it.each([
-    ["when eido can put it back", LIMITS, "pnpm stack:doctor --fix"],
-    ["when only the owner can", undefined, "pnpm stack:setup"],
-  ])("a start says what puts it right, %s", async (_, before, next) => {
-    const text = LIMITS.replace("=status", "='status")
-    const w =
-      before === undefined
-        ? (await run(text, undefined, "doctor")).w
-        : await damaged(before, text)
+  it("a start says what puts it right", async () => {
+    const w = await damaged(LIMITS, LIMITS.replace("=status", "='status"))
     const started = w.procs.length
     w.err.length = 0
     expect(await main(["prod", "--background"], w.deps)).toBe(1)
-    expect(w.err.at(-1)).toBe(`Next: ${next}`)
+    expect(w.err.at(-1)).toBe("Next: pnpm stack:setup")
+    w.files.set(SETTINGS, LIMITS)
+    w.deps.files.setMode(SETTINGS, 0o644)
+    expect(await main(["prod", "--background"], w.deps)).toBe(1)
+    expect(w.err.at(-1)).toBe("Next: pnpm stack:doctor --fix")
     expect(w.procs).toHaveLength(started)
   })
 
@@ -1992,20 +1997,16 @@ describe("a stack.env that cannot be used", () => {
     }
   )
 
-  it("doctor --fix puts the settings back before it starts anything", async () => {
-    const w = await damaged(LIMITS, LIMITS.replace("=status", "='status"))
-    const { launch } = w.deps
-    const limits: (string | undefined)[] = []
-    w.deps.launch = (spec, options) => {
-      limits.push(spec.env["EIDO_ASSISTANT_SURFACES"])
-      return launch(spec, options)
-    }
+  it("doctor --fix leaves them to the owner, and starts no part without them", async () => {
+    const text = LIMITS.replace("=status", "=status,remindres")
+    const w = await damaged(LIMITS, text)
+    const started = w.procs.length
     w.procs.find(({ spec }) => spec.name === "gate")?.exit(1)
-    await main(["doctor", "--fix"], w.deps)
-    expect(limits[0]).toBe("status")
-    expect(w.files.get(SETTINGS)).toContain("EIDO_ASSISTANT_SURFACES=status\n")
-    const report = w.out.findIndex((line) => /^\d+ problems?\./.test(line))
-    expect(w.out.slice(report).join("\n")).not.toContain("cannot read all")
+    expect(await main(["doctor", "--fix"], w.deps)).toBe(1)
+    expect(w.procs).toHaveLength(started)
+    expect(w.files.get(SETTINGS)).toBe(text)
+    expect(w.out.join("\n")).toContain("Damaged: EIDO_ASSISTANT_SURFACES.")
+    expect(w.out.at(-1)).toBe("Next: pnpm stack:setup")
   })
 
   it("doctor says that a part is down also while other accounts can read the settings", async () => {
@@ -2020,26 +2021,6 @@ describe("a stack.env that cannot be used", () => {
     expect(says).toMatch(/the app/)
     expect(says).not.toContain("could not be made")
     expect(says).toContain("Next: pnpm stack:doctor --fix")
-  })
-
-  it("setup keeps a copy, carries over what is whole, and names the rest", async () => {
-    const w = await damaged(`EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN}\n`, FILE)
-    expect(await main(["setup"], w.deps)).toBe(0)
-    const kept = () => w.files.get(SETTINGS) ?? ""
-    expect(kept()).toContain(`EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN}`)
-    expect(kept()).toContain("EIDO_UPDATE_CHECK=1")
-    expect(kept()).not.toMatch(/PROT|rubbish/)
-    const copy = [...w.files.keys()].find((path) =>
-      path.startsWith(`${SETTINGS}.damaged-`)
-    )
-    expect(w.files.get(copy ?? "")).toBe(FILE)
-    expect(w.stats.get(copy ?? "")?.mode).toBe(0o100600)
-    expect(w.out).toEqual(
-      expect.arrayContaining([
-        "Left out, as nothing is known of it: EIDO_WEB_PROT, line 4.",
-      ])
-    )
-    expect(await doctorSays(w)).not.toContain("settings")
   })
 
   it("setup finds the keychain again when the line that names it was cut off", async () => {
@@ -2065,7 +2046,6 @@ describe("a stack.env that cannot be used", () => {
     const { w, code } = await run(text, 0o100644)
     expect(code).toBe(0)
     expect(w.stats.get(SETTINGS)?.mode).toBe(0o100600)
-    expect(w.out.join("\n")).not.toContain("Left out")
     expect(await doctorSays(w)).not.toContain("Other accounts")
   })
 

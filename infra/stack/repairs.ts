@@ -3,8 +3,8 @@
 // `--no-serve`. The app, behind a passkey, and `pnpm stack:doctor --fix` run one when asked. The
 // supervisor's minute timer runs two without asking: a crashed process (`heal`, cli.ts) and old
 // versions. Serve routes that are gone wait for the button, since nothing tells a route Tailscale
-// lost from one the owner took away. While an update runs or was cut off only damaged settings are
-// mended, since it cannot be finished without them. After `pnpm stack:stop`, and while eido's settings
+// lost from one the owner took away. While an update runs or was cut off only the settings are
+// repaired, since it cannot be finished without them. After `pnpm stack:stop`, and while eido's settings
 // cannot be read, only the two that start nothing run: a part must not start without a limit the
 // owner set, and the copies an update left hold what the owner may have deleted since, so their week
 // ends whether eido runs or not.
