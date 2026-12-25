@@ -25,6 +25,7 @@ export const THING_CODE: Readonly<
   messages: () => import("@/components/things/messages"),
   "messages-review": () => import("@/components/things/messages-review"),
   pass: () => import("@/components/things/pass"),
+  passwords: () => import("@/components/things/passwords"),
   drive: () => import("@/components/things/drive"),
   you: () => import("@/components/things/you"),
   model: () => import("@/components/things/model"),
