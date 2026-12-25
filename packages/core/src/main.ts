@@ -51,6 +51,8 @@ import { ask } from "./ask/ask"
 import { computeLeanings } from "./ask/capabilities"
 import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
+import { warmAsk } from "./ask/warm"
+import { createEarlyWork } from "./ask/early"
 import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
@@ -766,8 +768,8 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
-  /** The same queue, with every job on the local model whatever the owner's routes say. */
-  getLocalInferenceQueue: () => Promise<InferenceQueue>
+  /** The same queue, whose jobs run on the local model whatever the routes say. */
+  getLocalQueue: () => Promise<InferenceQueue>
   /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
   tryAccess?: NonNullable<ApiDeps["tryAccess"]>
   /** The model-backed digest service; Ask reads thread digests through it. */
@@ -2124,7 +2126,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     mailOwner,
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
-    getLocalInferenceQueue: model.getLocalQueue,
+    getLocalQueue: model.getLocalQueue,
     ...(config.api.modelBaseUrl === undefined
       ? {}
       : {
@@ -2202,6 +2204,9 @@ export async function serveDataPlane(
   const conversation = plane.conversation
   const getQueue = plane.getInferenceQueue
   const getDigestService = plane.getDigestService
+  const early = createEarlyWork(async (signal) =>
+    warmAsk(abortable(await plane.getLocalQueue(), signal))
+  )
   const ask =
     modelBaseUrl === undefined
       ? undefined
@@ -2283,7 +2288,6 @@ export async function serveDataPlane(
           }
           const freshened = startFreshen(plane)
           const priorTurns = conversation.getTurns(conversationId)
-          const digest = conversation.getConversationDigest(conversationId)
           await conversation.appendTurn(conversationId, {
             id: randomUUID(),
             role: "user",
@@ -2303,6 +2307,8 @@ export async function serveDataPlane(
               ),
             }
           )
+          // Read now, so the question that wrote the summary is routed with it like the next one.
+          const digest = conversation.getConversationDigest(conversationId)
           // From here a stopped turn rejects: its question is stored, and no answer is.
           signal.throwIfAborted()
           const result = await askPipeline(question, plane.db, queue, {
@@ -2342,6 +2348,23 @@ export async function serveDataPlane(
             sources: result.citations.map((citation) => citation.tag),
             ...(result.route === undefined ? {} : { route: result.route }),
           })
+          // What the next question would summarize before anything else, from the same turns and
+          // options. Cut short, it stores nothing and that question does it itself.
+          early.start((signal) =>
+            compactConversation(
+              conversation.getTurns(conversationId),
+              compactOptions,
+              {
+                queue: abortable(queue, signal),
+                lane: "background",
+                stored: storedSummary(
+                  conversation,
+                  conversationId,
+                  () => new Date()
+                ),
+              }
+            )
+          )
           return result
         }
   // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).
@@ -2383,9 +2406,7 @@ export async function serveDataPlane(
   const cleanNames = (text: string) =>
     findCleanNames(text, {
       db: plane.db,
-      ...(modelBaseUrl === undefined
-        ? {}
-        : { queue: plane.getLocalInferenceQueue }),
+      ...(modelBaseUrl === undefined ? {} : { queue: plane.getLocalQueue }),
     })
   const draftReply =
     modelBaseUrl === undefined
@@ -2488,20 +2509,24 @@ export async function serveDataPlane(
     fileFolders: plane.files,
     connectorAccounts: plane.connectorAccounts,
     connectorSyncStatus: plane.connectorSyncStatus,
-    ...(ask === undefined ? {} : { ask }),
-    ...(voiceTurn === undefined ? {} : { voiceTurn }),
-    cleanNames,
-    ...(draftReply === undefined ? {} : { draftReply }),
+    ...(ask === undefined
+      ? {}
+      : { ask: early.first(ask), onOpened: early.opened }),
+    ...(voiceTurn === undefined ? {} : { voiceTurn: early.first(voiceTurn) }),
+    cleanNames: early.first(cleanNames),
+    ...(draftReply === undefined
+      ? {}
+      : { draftReply: early.first(draftReply) }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),
     ...(proposeFromText === undefined
       ? {}
       : {
           // The request box; Ask's own propose route waits for its turn's freshening.
-          proposeFromText: async (text, picks) => {
+          proposeFromText: early.first(async (text, picks) => {
             await plane.freshen()
             return proposeFromText(text, picks)
-          },
+          }),
         }),
     confirmCard: plane.confirmCard,
     propose: plane.gate.propose,
@@ -2523,6 +2548,7 @@ export async function serveDataPlane(
   const closeApi = api.close.bind(api)
   api.close = async () => {
     stopDigestTimer()
+    early.stop()
     await closeApi()
   }
   plane.log("listening", {

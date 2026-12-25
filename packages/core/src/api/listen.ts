@@ -122,6 +122,8 @@ export type CoreApiOptions = {
   documents?: DocumentsDeps
   /** The conversation store behind `/conversations/search`. */
   conversations?: ConversationStore
+  /** Told that the app reads its conversations, which it does when it opens. */
+  onOpened?: ApiDeps["onOpened"]
   /** File uploads (#1302). Absent: no parser is configured, so `/uploads` is not served. */
   uploads?: UploadsDeps
   /** The Mail page's data and gate calls, behind `/mail` (#1425). */
@@ -200,6 +202,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       obligations: options.obligations,
       documents: options.documents,
       conversations: options.conversations,
+      onOpened: options.onOpened,
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
       ...(options.mail === undefined ? {} : { mail: options.mail }),
       ...(options.tryAccess === undefined
