@@ -6,7 +6,7 @@ enum ThingKind: String, CaseIterable, Sendable {
     case day, waiting, bills, replies
     case documents, document, money, done, chats
     case access, clean, connections
-    case you, devices, look, setup, update, health, recovery
+    case you, devices, pocket, look, setup, update, health, recovery
 }
 
 enum ThingGroup: String, CaseIterable, Sendable {
@@ -78,6 +78,10 @@ struct Thing: Identifiable, Sendable {
         Thing(kind: .devices, title: "Passkeys and devices", group: .settings, symbol: "iphone",
               phrases: ["devices", "my devices", "passkeys", "my passkeys", "add my phone"],
               words: "enroll phone revoke code"),
+        // Only here: the web app is on the Mac itself, or needs it.
+        Thing(kind: .pocket, title: "Copy on this iPhone", group: .settings, symbol: "square.and.arrow.down.on.square",
+              phrases: ["copy on this iphone", "my copy", "offline", "when my mac is away", "what i wrote away from the mac"],
+              words: "offline away copy sealed search mac outbox drafts unsent"),
         // The web's card also lists keyboard shortcuts, which an iPhone has none of.
         Thing(kind: .look, title: "Look and alerts", group: .settings, symbol: "paintpalette",
               phrases: ["settings", "my settings", "notifications", "my notifications", "alerts", "my alerts",

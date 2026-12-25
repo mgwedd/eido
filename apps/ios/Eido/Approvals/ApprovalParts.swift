@@ -194,19 +194,23 @@ struct ApprovalOrigin: View {
     let approval: CheckedApproval
     /// "Waiting 22 h"
     let waited: String?
-    let session: Session
+    /// Nil away from the Mac, where the documents behind it can't be named.
+    let session: Session?
     @State private var isOpen: Bool
     @State private var sources: Loader<[ApprovalReads.Source]>
     @State private var opened: ThingRef?
 
-    init(approval: CheckedApproval, waited: String?, session: Session) {
+    init(approval: CheckedApproval, waited: String?, session: Session?) {
         self.approval = approval
         self.waited = waited
         self.session = session
         let ids = approval.prepared.documentIds
-        let core = session.core
         _isOpen = State(initialValue: approval.prepared.rationaleFrom == "gate")
-        _sources = State(initialValue: session.loader { try await ApprovalReads.sources(ids, core: core) })
+        let refused: @MainActor () async -> Bool = { await session?.refused() ?? false }
+        _sources = State(initialValue: Loader<[ApprovalReads.Source]>(onRefused: refused) {
+            guard let core = session?.core else { return [] }
+            return try await ApprovalReads.sources(ids, core: core)
+        })
     }
 
     private var ids: [String] { approval.prepared.documentIds }
@@ -233,7 +237,9 @@ struct ApprovalOrigin: View {
             Text("Where this came from").foregroundStyle(Palette.ink).frame(minHeight: 44)
         }
         .tint(Palette.muted)
-        .sheet(item: $opened) { ref in ThingScreen(ref: ref, session: session) }
+        .sheet(item: $opened) { ref in
+            if let session { ThingScreen(ref: ref, session: session) }
+        }
     }
 
     private func note(_ text: String) -> some View {
@@ -249,19 +255,21 @@ struct ApprovalOrigin: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(ids.count == 1 ? "Made from 1 document" : "Made from \(ids.count) documents")
                 .foregroundStyle(Palette.muted)
-            Loaded(loader: sources) { found in
-                ThingRows {
-                    ForEach(found) { source in
-                        ThingRow(
-                            title: ApprovalText.line(source.name ?? "Untitled"), opens: true,
-                            action: { opened = ThingRef(.document, ["id": source.sha256]) },
-                            leading: {
-                                Image(systemName: "doc.text").foregroundStyle(Palette.muted).accessibilityHidden(true)
-                            })
+            if session != nil {
+                Loaded(loader: sources) { found in
+                    ThingRows {
+                        ForEach(found) { source in
+                            ThingRow(
+                                title: ApprovalText.line(source.name ?? "Untitled"), opens: true,
+                                action: { opened = ThingRef(.document, ["id": source.sha256]) },
+                                leading: {
+                                    Image(systemName: "doc.text").foregroundStyle(Palette.muted).accessibilityHidden(true)
+                                })
+                        }
                     }
                 }
             }
         }
-        .task { if sources.value == nil { await sources.refresh() } }
+        .task { if session != nil, sources.value == nil { await sources.refresh() } }
     }
 }

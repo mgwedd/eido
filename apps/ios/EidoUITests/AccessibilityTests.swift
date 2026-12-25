@@ -57,6 +57,24 @@ final class AccessibilityTests: XCTestCase {
         }
     }
 
+    func testCopy() throws {
+        let demo = try DemoApp.launch(.light)
+        try demo.enter()
+        try demo.openCopyCard()
+        try audit("the card of the copy", demo)
+        try demo.openCopy()
+        try audit("the copy", demo)
+        try demo.openInCopy("Waits for you, Email", title: "Waiting when you left")
+        try audit("an approval in the copy", demo)
+        try demo.goBackInCopy()
+        try demo.openInCopy("Email, ", title: "Email")
+        try audit("the emails of the copy", demo)
+        try demo.tapCopy("Thursday workshop", isOnPage: true, to: "a conversation")
+        try audit("a conversation in the copy", demo)
+        try demo.tapCopy("Reply", to: "an answer")
+        try audit("an answer in the copy", demo)
+    }
+
     func testOutsideQuestion() throws {
         let demo = try DemoApp.launch(.light)
         try demo.enter()

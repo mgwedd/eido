@@ -130,6 +130,8 @@ final class AppModel {
     /// An earlier key of this iPhone may have reached the gate, and a recovery key that came back for it
     /// was lost.
     private var mayHaveLostRecoveryKey = false
+    /// What the demo has beside its session. Nil outside the demo.
+    private(set) var demo: DemoIPhone?
     /// The owner sets this iPhone up again while it still has the key that no login was taken for.
     private(set) var isReplacingKey = false
     private(set) var isBusy = false
@@ -150,6 +152,9 @@ final class AppModel {
     var signedOut: ((GateClient, [String: String]) async -> Void)?
     /// Runs when the app came back and the gate said that the session still runs.
     var sessionConfirmed: (() async -> Void)?
+
+    /// Runs after this iPhone was taken off eido, for the copy it may still hold.
+    var forgotten: ((EnrolmentLoss?) async -> Void)?
 
     private let dependencies: AppDependencies
     /// Goes up when the owner locks the app, signs in, sets it up again or takes this iPhone off, so an answer the gate
@@ -756,11 +761,15 @@ final class AppModel {
     /// in memory, and no network. The device key, the stored settings and the gate are not touched.
     func openDemo() {
         guard phase == .enrolment, !isBusy else { return }
-        session = Session(
-            origin: DemoServer.origin, transport: DemoServer(), signer: DemoSigner(), isDemo: true,
+        let demo = DemoIPhone()
+        let session = Session(
+            origin: DemoServer.origin, transport: demo.server, signer: demo.signer, isDemo: true,
             recognizer: dependencies.makeRecognizer(), synthesizer: dependencies.makeSynthesizer(),
             refused: { false })
+        self.demo = demo
+        self.session = session
         phase = .ready(until: .distantFuture)
+        Task { await demo.start(session) }
     }
 
     /// The owner locks the app: the gate ends the session, and the next open asks for Face ID. In
@@ -819,6 +828,8 @@ final class AppModel {
         voice?.stop()
         session?.close()
         session = nil
+        demo?.leave()
+        demo = nil
     }
 
     private func lock(_ notice: LockNotice?) {
@@ -856,6 +867,7 @@ final class AppModel {
         }
         dropSession()
         phase = .enrolment
+        await forgotten?(reason)
         if let gate { await signedOut?(gate, cookies) }
     }
 

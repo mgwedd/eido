@@ -41,7 +41,7 @@ xcodebuild test-without-building \
   -parallel-testing-enabled NO -collect-test-diagnostics never \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 2400 -maximum-test-execution-time-allowance 2400 \
   CODE_SIGN_IDENTITY=- \
-  > >(tee "build/$name.log" | grep --line-buffered -E "error:|failed|✘|AUDIT|\*\* |Executed|Test (Case|run)") 2>&1 &
+  > >(tee "build/$name.log" | grep --line-buffered -E "error:|failed|✘|AUDIT|STUCK|Restarting after|\*\* |Executed|Test (Case|run)") 2>&1 &
 run=$!
 set +m
 

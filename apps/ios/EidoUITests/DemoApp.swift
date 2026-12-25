@@ -202,6 +202,111 @@ struct DemoApp {
         try settle("the answer") { scene in scene.buttons.contains { $0.label == "Send" } }
     }
 
+    // MARK: - The copy
+
+    /// Opens the copy's card in the chat, which has it in use from the start.
+    func openCopyCard() throws {
+        try open("Copy on this iPhone")
+        try expect(app.buttons["Look through the copy"].firstMatch, "the copy, in use")
+        try settle("the card of the copy")
+    }
+
+    /// Opens the copy with the demo's Mac away. It stands over the chat, which stays there under it.
+    func openCopy() throws {
+        try reach(app.buttons["See it with your Mac away"].firstMatch, "the way into the copy", in: app.scrollViews.firstMatch)
+        try tapCopy("See it with your Mac away", to: "the copy")
+        try expect(age, "how old the copy is")
+        try expectMark("the copy")
+        try settle("the first page of the copy")
+    }
+
+    /// "As of 7:31 this morning", on every page of the copy.
+    var age: XCUIElement { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'As of '")).firstMatch }
+
+    /// What scrolls on top. The chat under the copy scrolls too, and can't be tapped.
+    var copyPage: XCUIElement {
+        app.scrollViews.allElementsBoundByIndex.first(where: \.isHittable) ?? app.scrollViews.firstMatch
+    }
+
+    /// Taps the button on top whose label starts like this. One on the page is first scrolled to where
+    /// nothing covers it: a row under a bar counts as one that can be tapped, and the bar gets the tap.
+    func tapCopy(_ label: String, isOnPage: Bool = false, to step: String) throws {
+        let named = NSPredicate(format: "label BEGINSWITH %@", label)
+        let found = app.buttons.matching(named)
+        for isBack in [false, true] {
+            for _ in 0..<14 {
+                let page = visiblePage
+                if let button = found.allElementsBoundByIndex.last(where: { button in
+                    button.isHittable && (!isOnPage || (page.minY..<page.maxY).contains(button.frame.midY))
+                }) {
+                    button.tap()
+                    try settle(step)
+                    return
+                }
+                scrollCopy(to: named, back: isBack)
+            }
+        }
+        throw Stuck("\(label), on the way to \(step), is not on the screen")
+    }
+
+    /// Scrolls the page on top, or the foot when that has the button: in large text it scrolls by itself.
+    private func scrollCopy(to named: NSPredicate, back: Bool) {
+        let foot = app.scrollViews.allElementsBoundByIndex.last { $0.isHittable && $0.buttons.matching(named).count > 0 }
+        let page = visiblePage
+        guard !page.isEmpty, foot.map({ page.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }) ?? true else {
+            scroll(foot ?? copyPage, back: back)
+            return
+        }
+        // Only where nothing covers it: a drag that starts on a bar moves nothing.
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let low = origin.withOffset(CGVector(dx: page.midX, dy: page.minY + page.height * 0.85))
+        let high = origin.withOffset(CGVector(dx: page.midX, dy: page.minY + page.height * 0.15))
+        let (from, to) = back ? (high, low) : (low, high)
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.1)
+    }
+
+    /// Opens a page of the copy, which has this title.
+    func openInCopy(_ label: String, isOnPage: Bool = true, title: String) throws {
+        try tapCopy(label, isOnPage: isOnPage, to: title)
+        try expect(app.navigationBars[title], "the page \(title)")
+        try settle(title)
+    }
+
+    /// Back by one page of the copy, to the one with this title.
+    func goBackInCopy(to title: String = "Copy on this iPhone") throws {
+        let bar = app.navigationBars.firstMatch
+        try expect(bar, "the bar of the copy")
+        bar.buttons.firstMatch.tap()
+        try expect(app.navigationBars[title], "the page \(title), on the way back")
+        try settle(title)
+    }
+
+    /// Waits for something that says these words.
+    func expectWords(_ words: String) throws {
+        try expect(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch, words)
+    }
+
+    /// Types into the box with this name. One that grows is a text view to the system.
+    func type(_ text: String, into box: String) throws {
+        let boxes = [app.textFields[box], app.textViews[box]]
+        guard let field = boxes.first(where: \.exists) else { throw Stuck("there is no \(box) to type in") }
+        field.tap()
+        field.typeText(text)
+        try settle("\(text), typed")
+    }
+
+    /// The Mac is there again, and the chat comes back by itself.
+    func bringMacBack() throws {
+        try tapCopy("Bring your Mac back", isOnPage: true, to: "the chat, with the Mac there")
+        let end = Date().addingTimeInterval(Self.patience)
+        while age.exists, age.isHittable {
+            guard Date() < end else { throw Stuck("the copy stayed though the Mac is back") }
+            Self.pause()
+        }
+        try expect(app.buttons["Everything"].firstMatch, "the chat")
+        try settle("the chat, after the copy")
+    }
+
     // MARK: - Waiting and scrolling
 
     /// Looks before it waits, because `waitForExistence` only looks after a second.
@@ -261,9 +366,9 @@ struct DemoApp {
     }
 
     /// Scrolls the page on. False when there was no more of it.
-    func scrollOn(_ step: String) throws -> Bool {
+    func scrollOn(_ step: String, in surface: XCUIElement? = nil) throws -> Bool {
         let top = Self.picture()
-        scroll(app.scrollViews.firstMatch)
+        scroll(surface ?? app.scrollViews.firstMatch)
         return try settle(step) != top
     }
 
@@ -277,6 +382,14 @@ struct DemoApp {
 
     /// The part of the scrolling page that nothing covers.
     var visiblePage: CGRect {
+        if age.exists {
+            // The copy has its age over the page, and a box or a button under it.
+            let page = copyPage.frame, low = page.maxY
+            let search = app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH 'Search '")).firstMatch
+            let foot = [app.scrollViews["Write something"], search, app.buttons["Reply"].firstMatch, app.buttons["Turn down"].firstMatch]
+                .filter { $0.exists && $0.isHittable }.map(\.frame.minY).min() ?? low
+            return CGRect(x: page.minX, y: age.frame.maxY, width: page.width, height: min(foot, low) - age.frame.maxY)
+        }
         let page = app.scrollViews.firstMatch.frame
         let bar = app.navigationBars.firstMatch
         guard !bar.exists else {
@@ -290,6 +403,14 @@ struct DemoApp {
     }
 
     private func scene() throws -> Scene { Scene(try app.snapshot()) }
+}
+
+extension DemoApp {
+    /// Everything that is named on the screen, a line each. The log is all there is to go by on CI.
+    func describe() -> String {
+        guard let parts = try? Scene(app.snapshot()).parts else { return "STUCK nothing can be read" }
+        return parts.suffix(120).map { "STUCK \($0.type.rawValue) \($0.label.prefix(80)) \($0.frame.integral)" }.joined(separator: "\n")
+    }
 }
 
 /// What is on the screen and where, taken in one go. Asking for each element by itself takes as long

@@ -49,6 +49,8 @@ enum DemoApprovals {
     struct State {
         var waiting: [Proposal]
         var decided: [Decided] = []
+        /// The nonces that went along with the copy on the iPhone, by proposal. Opening a card ends none.
+        fileprivate var carried: [String: String] = [:]
         fileprivate var count = 0
         /// The mailbox answers from the second time it is asked, so an approval that waits for it shows.
         fileprivate var isMailboxAsleep = true
@@ -334,6 +336,16 @@ enum DemoApprovals {
         return .object(prepared)
     }
 
+    /// The proposals as they go along with the copy on the iPhone, each with a nonce of its own.
+    static func carry(_ ids: [String], _ world: inout DemoWorld) -> [JSONValue] {
+        ids.compactMap { id in
+            guard let proposal = world.approvals.waiting.first(where: { $0.id == id }) else { return nil }
+            let prepared = prepare(proposal, &world)
+            world.approvals.carried[id] = prepared["nonce"]?.string
+            return prepared
+        }
+    }
+
     // MARK: - What the gate says beside the payload
 
     /// What the gate warns of in an email that Claude asked for. Sam wrote to the marina before.
@@ -475,7 +487,8 @@ enum DemoApprovals {
             settle(proposal, isApproved: true, reason: nil, &world)
             return .ok(["intentId": .string(proposal.id), "state": "approved", "nudge": false])
         }
-        guard let nonce = proposal.nonce, body["nonce"]?.string == nonce, body["assertion"]?.members != nil else {
+        let known = [proposal.nonce, world.approvals.carried[proposal.id]].compactMap { $0 }
+        guard let nonce = body["nonce"]?.string, known.contains(nonce), body["assertion"]?.members != nil else {
             return refuse(403, "verification_failed")
         }
         settle(proposal, isApproved: true, reason: nil, &world)

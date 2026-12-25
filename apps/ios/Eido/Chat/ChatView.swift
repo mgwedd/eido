@@ -178,6 +178,7 @@ struct ChatView: View {
 
     private var dock: some View {
         VStack(spacing: 4) {
+            PocketStrip(session: session)
             shortcuts
             VoiceStatus(voice: session.voice)
             Composer(session: session)

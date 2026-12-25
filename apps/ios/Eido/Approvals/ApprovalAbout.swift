@@ -114,6 +114,9 @@ struct ApprovalFacts: Equatable, Sendable {
     /// That a name could not be found, where that keeps nothing off.
     var missing: String?
 
+    /// As the web app says it.
+    static let mayHaveRun = "This may have been done already, before eido was restored from a backup."
+
     var isEmpty: Bool { parts.isEmpty && emails.isEmpty }
 
     init(_ prepared: PreparedApproval, clock: ApprovalClock = .device) {
@@ -125,7 +128,7 @@ struct ApprovalFacts: Equatable, Sendable {
             held = prepared.kind == "email.trash"
                 ? "eido can't say which email this is." : "eido can't say which event this is."
         }
-        warnings = Self.warnings(prepared).map(ApprovalText.line)
+        warnings = (prepared.mayHaveRun == true ? [Self.mayHaveRun] : []) + Self.warnings(prepared).map(ApprovalText.line)
         guard let about else { return }
         notes = about.notes.filter { !$0.warns }.map { ApprovalText.line($0.text) }
         if let event = about.event { take(event, clock) }

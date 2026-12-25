@@ -34,7 +34,8 @@ enum DemoDay {
 
     // MARK: The calendar
 
-    private static func events(_ asked: String?, _ world: DemoWorld) -> JSONValue {
+    /// What is on a day, by its name, or today. The demo's copy on the iPhone holds the same days.
+    static func events(_ asked: String?, _ world: DemoWorld) -> JSONValue {
         if let asked, asked != day(0, world) { return otherDay(asked, world) }
         // The day is built around the hour the demo opens, so there is always something ahead.
         let hour = min(max(Calendar.current.component(.hour, from: world.now), 7), 14)
