@@ -7,7 +7,7 @@ import {
   parseThing,
 } from "@eido/schemas"
 import type { Fact, Intent } from "@eido/schemas"
-import { accessState, partiesIn } from "../access/layers"
+import { accessState, offeredToNobody, partiesIn } from "../access/layers"
 import type { AccessState } from "../access/layers"
 import {
   decideItem,
@@ -59,7 +59,8 @@ const changesRun = (state: AccessState): boolean =>
 export function accessFacts(db: DatabaseSync, assistant: boolean): Fact[] {
   const state = accessState(db)
   if (!state.verified) return [fact("access.defaults", "unsigned")]
-  if (!assistant && !state.chosen) return [fact("access.defaults", "nobody")]
+  if (offeredToNobody(state, assistant))
+    return [fact("access.defaults", "nobody")]
   const rules = state.layers.at(-1)
   const waits =
     rules !== undefined &&
