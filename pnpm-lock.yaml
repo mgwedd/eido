@@ -427,6 +427,9 @@ importers:
       '@eido/eslint-config':
         specifier: workspace:*
         version: link:../packages/eslint-config
+      '@eido/schemas':
+        specifier: workspace:*
+        version: link:../packages/schemas
       '@eido/typescript-config':
         specifier: workspace:*
         version: link:../packages/typescript-config
