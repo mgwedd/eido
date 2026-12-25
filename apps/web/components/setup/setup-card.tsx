@@ -40,10 +40,13 @@ import {
 import { count } from "@/lib/setup/words"
 import { thingHref } from "@/lib/things"
 
-const FEATURE_MARK: Record<SetupFeature["state"], Mark> = {
-  on: "so",
-  part: "waits",
-  off: "past",
+/** Dashed only while a step waits for the person; what they left for later stays quiet. */
+function markOf({ state, needed, steps }: SetupFeature): Mark {
+  if (state === "on") return "so"
+  const waits =
+    (needed || state === "part") &&
+    steps.some((step) => step.state === "todo" && !step.optional)
+  return waits ? "waits" : "past"
 }
 
 type HeadingRef = React.Ref<HTMLHeadingElement>
@@ -243,7 +246,7 @@ function FeatureRow({
         : `${String(doneCount(feature))} of ${String(feature.steps.length)}`
   return (
     <li className="flex min-h-12 flex-wrap items-center gap-x-2.5 py-0.5">
-      <Bullet mark={FEATURE_MARK[feature.state]} />
+      <Bullet mark={markOf(feature)} />
       {/* With large text the state goes under the name, so no word is cut in two. */}
       <span className="flex min-w-0 flex-1 basis-32 items-center gap-1">
         <span className="min-w-0 text-sm break-words">{feature.title}</span>
