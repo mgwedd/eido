@@ -45,6 +45,7 @@ import type {
   GateAuditAction,
   GateIntentInjection,
   Intent,
+  ConnectorManifest,
 } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"
@@ -56,7 +57,12 @@ import {
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
 } from "./connector-health"
-import { checkDrift, getConnectorState, manifestHash } from "./connectors"
+import {
+  checkDrift,
+  disableOutdatedPin,
+  getConnectorState,
+  manifestHash,
+} from "./connectors"
 import { canonicalize, payloadHash } from "./canonical"
 import { prepareControlApproval } from "./control-approvals"
 import {
@@ -4413,8 +4419,15 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     return { cookie, row }
   }
 
+  /** Asks for the manifest that is placed now, as a page that has just listed it does. */
+  const ask = (cookie: string, shown: ConnectorManifest = reviewed()) =>
+    call("POST", REPIN, {
+      cookie,
+      body: { manifestHash: manifestHash(shown) },
+    })
+
   async function prepare(cookie: string) {
-    const reply = await call("POST", REPIN, { cookie, body: {} })
+    const reply = await ask(cookie)
     const checked = validateGateRepinPrepared(reply.body)
     if (!checked.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
     return checked.value
@@ -4582,7 +4595,7 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     const cookie = await signIn()
     const reply = await call("POST", "/connector-settings/mail/repin", {
       cookie,
-      body: {},
+      body: { manifestHash: "a".repeat(64) },
     })
     expect([reply.status, code(reply)]).toEqual([409, "unavailable"])
   })
@@ -4592,7 +4605,7 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     const cookie = await signIn()
     const reply = await call("POST", "/connector-settings/nope/repin", {
       cookie,
-      body: {},
+      body: { manifestHash: "a".repeat(64) },
     })
     expect(reply.status).toBe(404)
   })
@@ -4602,17 +4615,20 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     enrol(auth)
     const { cookie } = await files()
     state.reviewedManifest = () => undefined
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(409)
+    expect((await ask(cookie)).status).toBe(409)
   })
 
   it("refuses a reviewed manifest whose tools differ from what the server reports", async () => {
     drift()
     enrol(auth)
     const { cookie } = await files()
-    state.reviewedManifest = () => manifest("files", FILE_OPS, 2)
-    const reply = await call("POST", REPIN, { cookie, body: {} })
+    const other = manifest("files", FILE_OPS, 2)
+    state.reviewedManifest = () => other
+    const reply = await ask(cookie, other)
     expect(reply.status).toBe(409)
     expect(JSON.stringify(reply.body)).toContain("does not match")
+    // What cannot be signed is not offered for review.
+    expect((await files()).row).not.toHaveProperty("update")
   })
 
   it("refuses a reviewed manifest that does not raise the version", async () => {
@@ -4620,7 +4636,7 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     enrol(auth)
     const { cookie } = await files()
     state.reviewedManifest = () => reviewed(1)
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(422)
+    expect((await ask(cookie)).status).toBe(422)
   })
 
   it("refuses a reviewed manifest that is not valid JSON or is for another connector", async () => {
@@ -4628,9 +4644,9 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     enrol(auth)
     const { cookie } = await files()
     state.reviewedManifest = () => null
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(422)
+    expect((await ask(cookie)).status).toBe(422)
     state.reviewedManifest = () => ({ ...reviewed(), name: "mail" })
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(422)
+    expect((await ask(cookie)).status).toBe(422)
   })
 
   it("treats a throwing manifest reader as no manifest", async () => {
@@ -4640,18 +4656,127 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     state.reviewedManifest = () => {
       throw new Error("unreadable")
     }
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(409)
+    expect((await ask(cookie)).status).toBe(409)
   })
 
-  it("refuses a non-empty prepare body", async () => {
+  it.each([{}, { manifest: reviewed() }, { manifestHash: "x" }])(
+    "refuses a prepare that does not name what was shown, as %o",
+    async (body) => {
+      drift()
+      enrol(auth)
+      const { cookie } = await files()
+      expect((await call("POST", REPIN, { cookie, body })).status).toBe(400)
+    }
+  )
+
+  it("invariant: lists everything that changed on a connector that was turned off, not its tools only", async () => {
     drift()
     enrol(auth)
-    const { cookie } = await files()
-    const reply = await call("POST", REPIN, {
-      cookie,
-      body: { manifest: reviewed() },
+    const wider = {
+      ...reviewed(),
+      egress: {
+        hosts: [
+          {
+            host: "files.example.invalid",
+            methods: ["POST" as const],
+            pathPrefixes: ["/v1"],
+          },
+        ],
+      },
+    }
+    state.reviewedManifest = () => wider
+    const { cookie, row } = await files()
+    expect(row.drift).toEqual({ added: ["bulk_move"], removed: ["trash_file"] })
+    expect(row.update?.manifestHash).toBe(manifestHash(wider))
+    expect(row.update?.added).toEqual(
+      expect.arrayContaining([
+        "bulk_move",
+        "network: POST files.example.invalid/v1 and below",
+      ])
+    )
+    expect(row.update?.removed).toContain("trash_file")
+
+    // The same tools, and other hosts than were shown: the names alone would let it through.
+    const stale = await ask(cookie, reviewed())
+    expect([stale.status, code(stale)]).toEqual([409, "stale"])
+    expect((await ask(cookie, wider)).status).toBe(200)
+  })
+
+  describe("turned off because eido's own copy is newer", () => {
+    const moved = (version: number, host: string) => ({
+      ...manifest("files", FILE_OPS, version),
+      egress: {
+        hosts: [{ host, methods: ["GET" as const], pathPrefixes: ["/files"] }],
+      },
     })
-    expect(reply.status).toBe(400)
+
+    it("shows what moved though no tool did, and one signature turns it on again", async () => {
+      const newer = moved(2, "new.example.invalid")
+      expect(disableOutdatedPin(s.db, "files", newer)).toBe(true)
+      expect(getConnectorState(s.db, "files")?.drift).toEqual({
+        added: [],
+        removed: [],
+        manifestHash: manifestHash(newer),
+      })
+      state.reviewedManifest = () => newer
+      enrol(auth)
+      const { cookie, row } = await files()
+      expect(row.drift).toEqual({ added: [], removed: [] })
+      expect(row.update?.added).toContain(
+        "network: GET new.example.invalid/files and below"
+      )
+      const reply = await ask(cookie, newer)
+      const prepared = validateGateRepinPrepared(reply.body)
+      if (!prepared.ok) throw new Error("not prepared")
+      const done = await call("POST", DECIDE, {
+        cookie,
+        body: {
+          id: prepared.value.id,
+          nonce: prepared.value.nonce,
+          assertion: assertion(auth, prepared.value.challenge),
+        },
+      })
+      expect(done.status).toBe(200)
+      expect((await files()).row).toMatchObject({
+        enabled: true,
+        manifestHash: manifestHash(newer),
+      })
+    })
+
+    it.each<[string, () => void]>([
+      ["now", () => undefined],
+      [
+        "before the hash was kept",
+        () =>
+          s.db
+            .prepare(
+              `UPDATE connectors SET drift_json = '{"added":[],"removed":[]}' WHERE name = 'files'`
+            )
+            .run(),
+      ],
+    ])(
+      "one turned off %s follows the copy to a still newer one with other tools",
+      async (_, before) => {
+        disableOutdatedPin(s.db, "files", moved(2, "new.example.invalid"))
+        before()
+        const newest = {
+          ...reviewed(3),
+          egress: moved(3, "newest.example.invalid").egress,
+        }
+        state.reviewedManifest = () => newest
+        enrol(auth)
+        const { cookie, row } = await files()
+        expect(row.update?.added).toEqual(
+          expect.arrayContaining([
+            "bulk_move",
+            "network: GET newest.example.invalid/files and below",
+          ])
+        )
+        const old = await ask(cookie, moved(2, "new.example.invalid"))
+        expect(code(old)).toBe("stale")
+        expect((await ask(cookie, newest)).status).toBe(200)
+      }
+    )
   })
 })
 
@@ -4682,7 +4807,10 @@ describe("phoneHandler: a newer reviewed manifest for a connector that is on", (
   }
 
   async function prepare(cookie: string) {
-    const reply = await call("POST", REPIN, { cookie, body: {} })
+    const reply = await call("POST", REPIN, {
+      cookie,
+      body: { manifestHash: manifestHash(newer()) },
+    })
     const checked = validateGateRepinPrepared(reply.body)
     if (!checked.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
     return checked.value
@@ -4723,7 +4851,10 @@ describe("phoneHandler: a newer reviewed manifest for a connector that is on", (
     state.reviewedManifest = read
     const cookie = await signIn()
     expect(await files(cookie)).not.toHaveProperty("update")
-    const reply = await call("POST", REPIN, { cookie, body: {} })
+    const reply = await call("POST", REPIN, {
+      cookie,
+      body: { manifestHash: manifestHash(newer()) },
+    })
     expect([reply.status, code(reply)]).toEqual([409, "unavailable"])
   })
 

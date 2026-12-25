@@ -147,6 +147,7 @@ export {
   validateGateRecoveryKey,
   validateGateRecoveryKeyRequest,
   validateGateRecoveryWindow,
+  validateGateRepinPrepare,
   validateGateRepinPrepared,
   validateGateRepinRequest,
   validateGateRepinResult,

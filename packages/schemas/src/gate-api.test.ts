@@ -44,6 +44,7 @@ import {
   validateGateControlDenyReason,
   validateGateControlStatus,
   validateGateKeychainResult,
+  validateGateRepinPrepare,
   validateGateRepinPrepared,
   validateGateRepinRequest,
   validateGateRepinResult,
@@ -1653,6 +1654,13 @@ describe("connector re-pin", () => {
     expect(
       validateGateRepinPrepared({ ...prepared, purpose: "intent.approve" }).ok
     ).toBe(false)
+  })
+
+  test("a re-pin is asked for by the manifest that was shown", () => {
+    expect(validateGateRepinPrepare({ manifestHash: HASH }).ok).toBe(true)
+    expect(errorsOf(validateGateRepinPrepare({}))).toEqual([
+      "$.manifestHash: required",
+    ])
   })
 
   test("a prepared card refuses a malformed hash, nonce or challenge", () => {
