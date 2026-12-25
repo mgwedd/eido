@@ -399,7 +399,8 @@ describe("stopping an area", () => {
           expect(gets(stopped, area, ids)).toMatchObject({ see: 0, act: 0 })
       }
     }
-  })
+    // Three hundred sets of rules, each read for every area.
+  }, 30_000)
 })
 
 describe("what a party still gets when a rule is closed", () => {
