@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { Logger } from "@eido/schemas"
 import { leaveOutTurns } from "../conversation/left-out"
 import type { ConversationStore } from "../conversation/store"
 import { writeQueueFor } from "../db/write-queue"
@@ -16,10 +17,11 @@ export interface MemoryStoreDeps {
   conversations?: Pick<ConversationStore, "dropLeftOut">
   /**
    * Runs after a memory was saved, changed or deleted, before the caller hears of it: what was
-   * prepared with the old ones is put right here. It must not reject, since the change stands.
+   * prepared with the old ones is put right here.
    */
   onChange?: () => Promise<void>
   now?: () => Date
+  log?: Logger
 }
 
 const COLUMNS = "id, text, origin, saved_at, changed_at"
@@ -117,13 +119,35 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
   }
 
   /**
+   * Runs what follows a commit. A failure is logged and not thrown: the change stands, and a caller
+   * that heard of an error would say that it does not.
+   */
+  async function afterwards(
+    step: string,
+    work: () => void | Promise<void>
+  ): Promise<void> {
+    try {
+      await work()
+    } catch {
+      deps.log?.("memory_follow_up_failed", { step })
+    }
+  }
+
+  /**
    * After the commit: the search index is a file of its own, and in WAL mode the old page stays in
    * the log until a checkpoint cuts it. In the default journal mode the checkpoint does nothing.
+   * What fails here is made good later: the index when the conversation store next opens, the log
+   * at the next checkpoint.
    */
-  function forgotten(): void {
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
-    deps.conversations?.dropLeftOut()
+  async function forgotten(): Promise<void> {
+    await afterwards("checkpoint", () =>
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    )
+    await afterwards("search_index", () => deps.conversations?.dropLeftOut())
   }
+
+  const changed = (): Promise<void> =>
+    afterwards("on_change", () => deps.onChange?.())
 
   return {
     list,
@@ -153,7 +177,7 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
         link(memory.id, from.turn)
         return { ok: true, memory }
       })
-      if (saved.ok && saved.known !== true) await deps.onChange?.()
+      if (saved.ok && saved.known !== true) await changed()
       return saved
     },
 
@@ -186,8 +210,8 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
         }
       })
       if (saved?.ok === true && saved.known !== true) {
-        forgotten()
-        await deps.onChange?.()
+        await forgotten()
+        await changed()
       }
       return saved
     },
@@ -200,8 +224,8 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
         return true
       })
       if (removed) {
-        forgotten()
-        await deps.onChange?.()
+        await forgotten()
+        await changed()
       }
       return removed
     },
@@ -221,7 +245,7 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
         if (stale) leaveOutTurns(db, [turn])
         return stale
       })
-      if (late) forgotten()
+      if (late) await forgotten()
     },
 
     usedBy(turns) {

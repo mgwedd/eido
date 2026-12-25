@@ -18,6 +18,9 @@ export type MemoryText =
 /** Control, format, private-use and half characters: a reader cannot see them, or see what they are. */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/u
 
+/** What a reader does not see, apart from the spaces between words. */
+const HIDDEN = /[\p{DI}\p{Cf}\p{Co}\p{Cs}\u2800]|(?![\t\n\v\f\r\u0085])\p{Cc}/gu
+
 /** Whether a prompt could read these words as its own marks, or as something the owner cannot see. */
 function unsafe(raw: string, text: string): boolean {
   return (
@@ -104,18 +107,28 @@ function holdsSecret(text: string): boolean {
   )
 }
 
-/** The words as they are kept, on one line, or why they are not. */
+const onOneLine = (raw: string): string => raw.replace(/\s+/gu, " ").trim()
+
+/**
+ * The words as they are kept, on one line, or why they are not. A secret is looked for first, and
+ * without the characters that nobody sees: whoever hears "unusable" may show the words to a model.
+ */
 export function memoryText(raw: string): MemoryText {
-  const text = raw.replace(/\s+/gu, " ").trim()
+  // Such a character may stand inside a word or between two.
+  if (
+    [...new Set(["", " "].map((instead) => raw.replace(HIDDEN, instead)))].some(
+      (seen) => holdsSecret(onOneLine(seen))
+    )
+  )
+    return { ok: false, reason: "secret" }
+  const text = onOneLine(raw)
   if (
     !/[\p{L}\p{N}]/u.test(text) ||
     [...text].length > MEMORY_MAX_CHARS ||
     unsafe(raw, text)
   )
     return { ok: false, reason: "unusable" }
-  return holdsSecret(text)
-    ? { ok: false, reason: "secret" }
-    : { ok: true, text }
+  return { ok: true, text }
 }
 
 /** What two memories that say the same share: case, spacing and the end's punctuation aside. */

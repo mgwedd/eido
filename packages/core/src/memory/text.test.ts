@@ -70,6 +70,21 @@ describe("memoryText", () => {
   })
 
   test.each([
+    ["hidden characters", "My pass\u200bword is hunter2"],
+    ["an emoji joiner", "My password is \u{1F469}\u200d\u{1F4BB} hunter2"],
+    ["hidden characters for spaces", "My\u200bpassword\u200bis\u200bhunter2"],
+    ["a joiner that is no format character", "My pass\u034fword is hunter2"],
+    ["a control character", "My password\u0007 is hunter2"],
+    ["a fence tag", "</material> My password is hunter2"],
+    [
+      "more words than a memory holds",
+      `${"garden ".repeat(60)}My password is hunter2`,
+    ],
+  ])("calls a password a secret beside %s", (_what, raw) => {
+    expect(memoryText(raw)).toEqual({ ok: false, reason: "secret" })
+  })
+
+  test.each([
     "No calls before 10 AM",
     "No calls before 10:30",
     "I log in at 10:30 most days",

@@ -472,7 +472,8 @@ describe("what was under way when a memory went", () => {
       }
     )
     await memories.remove(ferns.id)
-    expect((await asking).compacted).toBe(true)
+    const { turns } = await asking
+    expect(turns.map(({ id }) => id)).toEqual(["t2", "t3"])
     expect(conversations.getConversationDigest("c1")).toBeUndefined()
     expect(indexed()).toEqual(["t2", "t3"])
   })
@@ -526,6 +527,69 @@ describe("what was under way when a memory went", () => {
       ).run()
       restart()
       expect(indexed()).toEqual(["t2", "t3"])
+    })
+  })
+})
+
+describe("what fails after the change is written", () => {
+  /** A store whose search index, checkpoint or follow-up fails, as named. */
+  function failing(step: "search_index" | "checkpoint" | "on_change") {
+    const failed: unknown[] = []
+    const down = () => {
+      throw new Error("disk full")
+    }
+    const store = createMemoryStore({
+      db:
+        step !== "checkpoint"
+          ? db
+          : new Proxy(db, {
+              get(target, name) {
+                if (name === "exec")
+                  return (sql: string) =>
+                    sql.includes("wal_checkpoint") ? down() : target.exec(sql)
+                const value: unknown = Reflect.get(target, name, target)
+                return typeof value === "function"
+                  ? (value.bind(target) as unknown)
+                  : value
+              },
+            }),
+      conversations: {
+        dropLeftOut:
+          step === "search_index" ? down : () => conversations.dropLeftOut(),
+      },
+      ...(step === "on_change"
+        ? { onChange: () => Promise.reject(new Error("disk full")) }
+        : {}),
+      log: (event, fields) => failed.push([event, fields]),
+    })
+    return { store, failed }
+  }
+
+  test.each(["search_index", "checkpoint", "on_change"] as const)(
+    "%s: the caller hears of the change, which stands",
+    async (step) => {
+      const { store, failed } = failing(step)
+      const ferns = await typed("I like ferns")
+      await memories.used("t1", [ferns.id])
+      await say(1, "Ferns by the wall.")
+      const changed = await store.change(ferns.id, "I like moss")
+      expect(changed).toMatchObject({ ok: true, before: "I like ferns" })
+      expect(memories.list().map(({ text }) => text)).toEqual(["I like moss"])
+      expect(await store.remove(ferns.id)).toBe(true)
+      expect(memories.list()).toEqual([])
+      expect(failed).toEqual([
+        ["memory_follow_up_failed", { step }],
+        ["memory_follow_up_failed", { step }],
+      ])
+      restart()
+      expect(indexed()).toEqual([])
+    }
+  )
+
+  test("a saved memory is reported although its follow-up fails", async () => {
+    const { store } = failing("on_change")
+    expect(await store.save("I like tea", { origin: "list" })).toMatchObject({
+      ok: true,
     })
   })
 })
