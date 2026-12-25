@@ -8,7 +8,6 @@ import { fakeModel } from "../access/access.test-support"
 import type { FakeModel } from "../access/access.test-support"
 import { sha } from "../context/context.test-support"
 import { openDataDb } from "../ledger/db"
-import { insertObligation } from "../ledger/index"
 import { createProfileStore } from "../profile/store"
 import { createRoutines } from "./routines"
 import type { Routines, RoutinesDeps } from "./routines"
@@ -21,6 +20,7 @@ import {
   contents,
   fakeRoutineGate,
   reached,
+  owe,
   receive,
   refusalOf,
   routine,
@@ -275,14 +275,7 @@ describe("what a try is about", () => {
       id: "water",
       date: "2027-02-09T08:00:00.000Z",
     })
-    const id = await insertObligation(db, {
-      entityId,
-      action: "Pay the water bill",
-      dueAt: "2027-02-20",
-      status: "open",
-      docId: sha("water"),
-      span: { start: 0, end: 6 },
-    })
+    const id = await owe(db, entityId, sha("water"), "2027-02-20")
     await routes.try(routine({ when, steps: [TODO] }), signal)
     expect(gate.checks.map(({ slot }) => slot)).toEqual([
       "bill:0:2027-02-10",

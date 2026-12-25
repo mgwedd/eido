@@ -16,6 +16,7 @@ import {
 import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
+import { vouchedAuthor } from "../mail/auth-results"
 import { computeMailSignals } from "../mail/phishing"
 import {
   PROTON_SENT_FOLDER,
@@ -111,6 +112,7 @@ async function toDocuments(
     folder === PROTON_SENT_FOLDER
       ? []
       : computeMailSignals(parsed, { knownDomains })
+  const vouched = vouchedAuthor(parsed)
   const contentHash = sha256(raw)
   // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
   const key = parsed.messageId ?? `proton:${folder}:${uidValidity}:${uid}`
@@ -159,6 +161,7 @@ async function toDocuments(
       ...(parsed.precedence === undefined
         ? {}
         : { precedence: parsed.precedence }),
+      ...(vouched === undefined ? {} : { vouchedAuthor: vouched }),
     },
     content: raw,
   }

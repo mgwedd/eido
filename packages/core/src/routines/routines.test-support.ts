@@ -2,6 +2,7 @@
 // clock the test moves, and invented mail (Rowan Hill, a landlord, at hill.example).
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import { parseAmountField } from "@eido/schemas"
 import type {
   CoreApiRoutineRun,
   GateRoutine,
@@ -19,6 +20,8 @@ import { sha } from "../context/context.test-support"
 import type { IndexedDocument } from "../index/ingest"
 import type { MailSignalKind } from "../index/mail-signals"
 import { ingestBatch } from "../index/ingest"
+import { insertExtraction, insertObligation } from "../ledger/index"
+import { parseAddress } from "../propose/draft-recipients"
 import { scheduleRoutines } from "./schedule"
 import type { RoutineSchedulerDeps } from "./schedule"
 import { history } from "./store"
@@ -228,7 +231,11 @@ export interface Letter {
   threadId?: string
   autoSubmitted?: string
   signals?: MailSignalKind[]
+  /** Whether the host that received it vouched for its one sender. It did unless a test says not. */
+  vouched?: boolean
+  messageId?: string
   mailbox?: string
+  source?: "gmail" | "proton"
 }
 
 /** Stores mail as a sync does at `at`, for the entity of the test. */
@@ -269,9 +276,11 @@ export function send(
 
 function letter(spec: Letter, entityId: string): IndexedDocument {
   const { id, from = ROWAN, name, to = [OWNER], date } = spec
+  const [sender = "", ...others] = [from].flat()
+  const author = others.length === 0 ? parseAddress(sender) : null
   return {
     sha256: sha(id),
-    source: "gmail",
+    source: spec.source ?? "gmail",
     sourceRef: id,
     mime: "message/rfc822",
     entityId,
@@ -279,7 +288,7 @@ function letter(spec: Letter, entityId: string): IndexedDocument {
     body: spec.body ?? `Letter ${id}`,
     occurredAt: date,
     headers: {
-      messageId: `<${id}@example.invalid>`,
+      messageId: spec.messageId ?? `<${id}@example.invalid>`,
       ...(spec.inReplyTo === undefined ? {} : { inReplyTo: spec.inReplyTo }),
       references: spec.references ?? [],
       ...(spec.threadId === undefined ? {} : { threadId: spec.threadId }),
@@ -294,10 +303,58 @@ function letter(spec: Letter, entityId: string): IndexedDocument {
       ...(spec.autoSubmitted === undefined
         ? {}
         : { autoSubmitted: spec.autoSubmitted }),
+      ...(author === null || spec.vouched === false
+        ? {}
+        : { vouchedAuthor: author }),
     },
     mailSignals: (spec.signals ?? []).map((kind) => ({ kind, detail: "fail" })),
     mailboxId: spec.mailbox ?? OWNER,
   }
+}
+
+/** Stores a bill as it is read from a stored document, and says its id. */
+export async function owe(
+  db: DatabaseSync,
+  entityId: string,
+  docId: string,
+  dueAt: string,
+  over: {
+    /** What the document says is due; null when it names no amount. */
+    amount?: string | null
+    direction?: "owed"
+    suspected?: boolean
+  } = {}
+): Promise<number> {
+  const { amount = "$42.00", direction, suspected = false } = over
+  const span = { start: 0, end: 6 }
+  const action = `Pay the water bill by ${dueAt}`
+  await insertExtraction(db, {
+    docId,
+    schema: "obligation",
+    status: "extracted",
+    fields: {
+      action: { raw: action, span },
+      ...(amount === null
+        ? {}
+        : {
+            amount: parseAmountField(amount, { start: 7, end: 13 }),
+          }),
+    },
+    confidence: { action: 1, ...(amount === null ? {} : { amount: 1 }) },
+    model: "local",
+    createdAt: new Date().toISOString(),
+  })
+  return insertObligation(db, {
+    entityId,
+    action,
+    dueAt,
+    status: "open",
+    docId,
+    span,
+    injectionSuspected: suspected,
+    injectionReasons: suspected ? ["template-marker"] : [],
+    ...(direction === undefined ? {} : { direction }),
+  })
 }
 
 /** Everything in a database, table by table, to see that nothing was written. */

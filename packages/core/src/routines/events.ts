@@ -7,15 +7,18 @@ import {
   routineSlot,
 } from "@eido/schemas"
 import type { GateRoutine, GateRoutinePeople } from "@eido/schemas"
-import { authorReader } from "../access/senders"
+import { authorReader, bareId, vouchedReader } from "../access/senders"
+import { MAIL_SOURCES } from "../connectors/mail/sent"
 import { sha256Hex } from "../digest/fingerprint"
+import { billAmounts } from "../ledger/looks-paid"
 import { hasRun, readWatch } from "./store"
 import type { Watch } from "./store"
 
 // What starts a routine that waits for mail or for a bill (ADR 0026). A mail counts only for who sent
-// it and what it answers, as facts eido can vouch for. What it says is never read here, so no text
-// can start a routine, and mail that is older than the routine, or than eido's first look at that
-// mailbox, starts none.
+// it, which the host that received it has to vouch for, and what it answers. What it says is never
+// read here, so no text can start a routine, and mail that is older than the routine, or than eido's
+// first look at that mailbox, starts none. A bill has an amount, and one that came by mail is held
+// to the same sender.
 
 type Row = Record<string, unknown>
 type BillWhen = Extract<GateRoutine["when"], { type: "bill" }>
@@ -29,7 +32,7 @@ const LOOK_AGAIN_MS = 86_400_000
 const string = (row: Row, key: string): string | undefined =>
   typeof row[key] === "string" ? row[key] : undefined
 
-const NEW_MAIL = `SELECT d.sha256, d.ingested_at, t.occurred_at, t.in_reply_to, t.references_json
+const NEW_MAIL = `SELECT d.rowid AS place, d.sha256, t.message_id, t.occurred_at, t.in_reply_to, t.references_json
   FROM documents d JOIN document_text t ON t.sha256 = d.sha256
   WHERE d.rowid > ? AND d.ingested_at >= ? AND d.source IN ('gmail', 'proton')
     AND d.mime = 'message/rfc822' AND t.attachment_of IS NULL
@@ -40,15 +43,21 @@ export interface MailReader {
   /** The mails stored after a document, since a time and dated after it, oldest first. */
   since: (scanned: number, since: Date) => Mail[]
   from: (mail: Mail, people: GateRoutinePeople) => boolean
+  /** The same message in every mailbox it was read from, itself among them. */
+  copies: (mail: Mail) => string[]
   /** Whether it answers a mail in the owner's sent folder. An away note answers nothing. */
   answersOwner: (mail: Mail) => boolean
 }
 
 export interface Mail {
   sha256: string
+  /** Where it stands in the order in which documents were stored. */
+  place: number
+  /** Its Message-ID, without the angle brackets. */
+  id?: string
   /** It was there before eido first read its mailbox. */
   old: boolean
-  /** Who wrote it, as an address eido can vouch for. */
+  /** Who wrote it, as an address the receiving host vouched for. */
   author: string
   answered: readonly string[]
 }
@@ -85,13 +94,16 @@ export function createMailReader(
     `SELECT 1 FROM mail_message_facts
      WHERE sha256 = ? AND lower(trim(coalesce(auto_submitted, 'no'))) <> 'no'`
   )
+  const named = db.prepare(
+    "SELECT sha256 FROM document_text WHERE message_id IN (?, ?)"
+  )
   const ownersMail = db.prepare(
     `SELECT 1 FROM document_text t JOIN mail_sent s ON s.sha256 = t.sha256
      WHERE t.message_id IN (SELECT value FROM json_each(?)) LIMIT 1`
   )
   return {
-    since: (scanned, since) =>
-      stored.all(scanned, since.toISOString()).flatMap((row) => {
+    since: (scanned, since) => {
+      const mails = stored.all(scanned, since.toISOString()).flatMap((row) => {
         const sha256 = String(row["sha256"])
         const dated = Date.parse(string(row, "occurred_at") ?? "")
         // Written the other way round, so that a mail with no date counts as old.
@@ -101,8 +113,12 @@ export function createMailReader(
         const references: unknown = JSON.parse(
           string(row, "references_json") ?? "[]"
         )
+        const id = bareId(string(row, "message_id") ?? "")
         return {
           sha256,
+          place: Number(row["place"]),
+          ...(id === "" ? {} : { id }),
+          dated,
           old: dated < firstRead(sha256),
           author,
           answered: [
@@ -110,79 +126,148 @@ export function createMailReader(
             ...(Array.isArray(references) ? (references as unknown[]) : []),
           ].filter((id): id is string => typeof id === "string"),
         }
-      }),
+      })
+      return mails.sort((a, b) => a.dated - b.dated || a.place - b.place)
+    },
+    // The author has to be the same too: anyone can put the Message-ID of another mail on theirs.
+    copies: ({ sha256, id, author }) => [
+      sha256,
+      ...(id === undefined ? [] : named.all(id, `<${id}>`))
+        .map((row) => String(row["sha256"]))
+        .filter((copy) => copy !== sha256 && authorOf(copy) === author),
+    ],
     from: (mail, people) => fromPeople(people, { addresses: [mail.author] }),
     answersOwner: ({ sha256, answered }) => {
       if (automatic.get(sha256) !== undefined) return false
-      // Not everyone keeps the angle brackets of a Message-ID.
-      const ids = answered.flatMap((id) => {
-        const bare = id.trim().replace(/^<(.*)>$/u, "$1")
-        return [bare, `<${bare}>`]
-      })
+      const ids = answered.flatMap((id) => [bareId(id), `<${bareId(id)}>`])
       return ownersMail.get(JSON.stringify(ids)) !== undefined
     },
   }
 }
 
-/** The mails that start a routine and have not yet, and where the next look begins. */
+export interface MailEvents {
+  /**
+   * The mails that start the routine and have no run yet, oldest first, each message once however
+   * many mailboxes it came to. One that gets no run now is here again on every later look, for as
+   * many days as it takes. A row in `routine_runs`, of any state, is what takes it out for good.
+   */
+  slots: string[]
+  /** Where the next look begins: never past a mail in `slots`, whether or not it gets its run now. */
+  watch: Watch
+}
+
+/**
+ * The mails that start a routine and have not yet, and where the next look begins. Mail starts it
+ * from `since` on, and ends it from `endsSince` on, which is another time when the owner changed
+ * only one of the two.
+ */
 export function mailEvents(
   db: DatabaseSync,
   reader: MailReader,
-  { routine, since }: { routine: GateRoutine; since: Date },
+  {
+    routine,
+    since,
+    endsSince = since,
+  }: { routine: GateRoutine; since: Date; endsSince?: Date },
   now: Date
-): { slots: string[]; watch: Watch } {
+): MailEvents {
   const before = readWatch(db, routine.id, since.toISOString())
   const { when, ends } = routine
-  const mails = reader.since(before.scanned, since).filter((mail) => !mail.old)
-  const last = ends?.type === "mail" ? ends.people : undefined
-  const ended =
-    last !== undefined && mails.some((mail) => reader.from(mail, last))
-  const slots =
+  const arrived = (from: Date): Mail[] =>
+    reader.since(before.scanned, from).filter((mail) => !mail.old)
+  const known =
+    before.endedAt !== undefined &&
+    Date.parse(before.endedAt) >= endsSince.getTime()
+      ? before.endedAt
+      : undefined
+  const endedAt =
+    known ??
+    (ends?.type === "mail" &&
+    arrived(endsSince).some((mail) => reader.from(mail, ends.people))
+      ? now.toISOString()
+      : undefined)
+  const taken = new Set<string>()
+  const waiting =
     when.type !== "mail"
       ? []
-      : mails
-          .filter(
-            (mail) =>
-              (when.people === undefined || reader.from(mail, when.people)) &&
-              (!when.answers || reader.answersOwner(mail))
+      : arrived(since).filter((mail) => {
+          if (
+            (when.people !== undefined && !reader.from(mail, when.people)) ||
+            (when.answers && !reader.answersOwner(mail))
           )
-          .map((mail) => routineSlot.mail(mail.sha256))
-          .filter((slot) => !hasRun(db, routine.id, slot))
+            return false
+          const copies = reader.copies(mail)
+          const again = copies.some(
+            (copy) =>
+              taken.has(copy) || hasRun(db, routine.id, routineSlot.mail(copy))
+          )
+          taken.add(mail.sha256)
+          return !again
+        })
   const settled = db
     .prepare(
       "SELECT max(rowid) AS last FROM documents WHERE rowid > ? AND ingested_at < ?"
     )
     .get(before.scanned, new Date(now.getTime() - LOOK_AGAIN_MS).toISOString())
   return {
-    slots,
+    slots: waiting.map(({ sha256 }) => routineSlot.mail(sha256)),
     watch: {
-      scanned: Number(settled?.["last"] ?? before.scanned),
-      ...(before.endedAt !== undefined
-        ? { endedAt: before.endedAt }
-        : ended
-          ? { endedAt: now.toISOString() }
-          : {}),
+      scanned: Math.min(
+        Number(settled?.["last"] ?? before.scanned),
+        ...waiting.map(({ place }) => place - 1)
+      ),
+      ...(endedAt === undefined ? {} : { endedAt }),
     },
   }
 }
 
 // A dated to-do of Things is an obligation too, but no bill, and one that a routine added itself
-// would start that routine again.
-const OPEN_BILLS = `SELECT o.id, o.due_at, o.updated_at FROM obligations o
-  JOIN documents d ON d.sha256 = o.doc_id
+// would start that routine again. Nor does anything count from a document with a part that reads
+// like instructions to a model.
+const OPEN_BILLS = `SELECT o.id, o.due_at, o.updated_at, d.sha256, d.source, t.attachment_of
+  FROM obligations o JOIN documents d ON d.sha256 = o.doc_id
+  LEFT JOIN document_text t ON t.sha256 = o.doc_id
   WHERE o.status = 'open' AND o.direction IS NULL AND o.due_at >= ? AND d.source <> 'things'
+    AND NOT EXISTS (
+      SELECT 1 FROM obligations s WHERE s.doc_id = o.doc_id AND s.injection_suspected = 1)
   ORDER BY o.due_at, o.id`
 
-/** Every open bill that is not overdue, with when a routine runs for it. */
+/**
+ * Whether a document may bring a bill. The owner put their files where eido reads them, but anyone
+ * can send mail, so a mail, and what is attached to one, needs a sender who is vouched for.
+ */
+function billSource(db: DatabaseSync): (document: Row) => boolean {
+  const vouched = vouchedReader(db)
+  const mails = db.prepare(
+    "SELECT sha256 FROM documents WHERE source = ? AND source_ref = ?"
+  )
+  return (document) => {
+    const source = String(document["source"])
+    if (!MAIL_SOURCES.some((mail) => mail === source)) return true
+    const parent = string(document, "attachment_of")
+    const from = parent === undefined ? [document] : mails.all(source, parent)
+    return (
+      from.length > 0 &&
+      from.every((mail) => vouched(String(mail["sha256"])) !== undefined)
+    )
+  }
+}
+
+/** Every open bill that is not overdue, earliest due first, with when a routine runs for it. */
 function openBills(
   db: DatabaseSync,
   when: BillWhen,
   timezone: string,
   now: Date
 ): { slot: string; at: Date; learnt: Date }[] {
-  return db
-    .prepare(OPEN_BILLS)
-    .all(localParts(now, timezone).date)
+  const dated = db.prepare(OPEN_BILLS).all(localParts(now, timezone).date)
+  const amounts = billAmounts(
+    db,
+    dated.map((row) => Number(row["id"]))
+  )
+  const mayBring = billSource(db)
+  return dated
+    .filter((row) => amounts.has(Number(row["id"])) && mayBring(row))
     .map((row) => {
       const due = String(row["due_at"])
       return {
@@ -194,8 +279,9 @@ function openBills(
 }
 
 /**
- * The bills whose time has come. One that eido learnt of, or whose date changed, after its time
- * comes at once, until the day it is due.
+ * The bills whose time has come and that have no run yet, earliest due first. One that eido learnt
+ * of, or whose date changed, after its time comes at once, until the day it is due. One that gets no
+ * run now is here again on every later look until that day.
  */
 export function billEvents(
   db: DatabaseSync,

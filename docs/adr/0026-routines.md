@@ -55,7 +55,20 @@ A run is named by what it is for: its date in the owner's time zone, the mail, o
 
 ### 6. Mail can start one, and nothing more
 
-The owner chooses the sender. Core starts a run only for mail whose sender it can vouch for, that arrived after the routine was turned on. The text of the mail is read by `ask` and `write` as anything else eido reads, and never fills a blank.
+The owner chooses the sender. Core starts or ends a routine only for mail whose sender the receiving host vouched for, that arrived after the routine was turned on. When a mail is stored, core reads the topmost `Authentication-Results` header, and only if it is of a host it trusts, and keeps the author beside the mail's other facts when that header says their domain is behind it:
+
+- DMARC passed for the author's domain, or for one above it;
+- or the header has nothing on DMARC, and a DKIM signature or the SPF check of the envelope sender passed for that same domain.
+
+No verdict is no proof. Nothing is kept for a header that is not well formed, or a mail that does not name exactly one author, and mail from before this was kept starts nothing. A pass for a domain below the author's says nothing either: that may be someone else's, and telling needs the public suffix list. This is stricter than the access rules (ADR 0023), which go by checks that did not fail.
+
+A message that was read from two mailboxes starts one run. It is the same when both its Message-ID and its author are, so nobody can hold a mail back by using its id. A mail that got no run on its day is found again until it has one.
+
+A bill is an open obligation with a date and an amount, from a document with nothing in it that reads like instructions to a model. If it came by mail, on its own or attached, the sender is held to the same. The owner's uploads, folders and Drive files need no sender.
+
+A name in the owner's sentence stands for an address only when the owner wrote to it under that name, in a mail they began. A name that a mail gave itself never does.
+
+The text of the mail is read by `ask` and `write` as anything else eido reads, and never fills a blank.
 
 No tool, mail, message or file can store, change or start a routine. A remote assistant can suggest one (`propose_routine`). A suggestion is kept apart from the list, shows on My day with no alert, and does nothing until the owner turns it on. The chat can write one from the owner's own sentence. It opens as a card, and nothing is saved until the owner taps.
 

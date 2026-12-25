@@ -17,7 +17,6 @@ import {
   ROWAN,
   reached,
   receive,
-  send,
 } from "./routines.test-support"
 
 const GMAIL = { connector: "gmail", label: "Gmail" }
@@ -399,14 +398,63 @@ describe("whose address a name is", () => {
     const fixture = await ledgerFixture()
     ;({ db } = fixture)
     entityId = fixture.property.id
-    send(db, entityId, "2027-01-02T08:00:00.000Z", {
-      id: "mine",
-      date: "2027-01-02T08:00:00.000Z",
-    })
   })
   afterEach(() => {
     vi.useRealTimers()
   })
+  type Named = [name: string, address: string]
+  /** A mail to these people, read from the owner's sent folder. */
+  function wrote(
+    id: string,
+    to: Named[],
+    { cc = [], headers = {} }: { cc?: Named[]; headers?: object } = {}
+  ): void {
+    const people = (["to", "cc"] as const).flatMap((role) =>
+      (role === "to" ? to : cc).map(([name, address]) => ({
+        role,
+        name,
+        address,
+      }))
+    )
+    ingestBatch(db, {
+      connector: "gmail",
+      stream: "SENT",
+      documents: [
+        {
+          sha256: sha(id),
+          source: "gmail",
+          sourceRef: id,
+          mime: "message/rfc822",
+          entityId,
+          body: "Hello",
+          headers: { references: [], ...headers },
+          names: [{ role: "from", name: "Ada Quill" }, ...people],
+          addresses: [{ role: "from", address: OWNER }, ...people],
+        },
+      ],
+      nextCursor: "c",
+    })
+    recordSentMail(db, [sha(id)])
+  }
+
+  test("is told by how the owner addressed them", () => {
+    wrote(
+      "to-bo",
+      [
+        ["Bo Marsh", "bo@lake.example"],
+        ["Cleo Varn", "cleo@lake.example"],
+      ],
+      { cc: [["Rowan Hill", ROWAN]] }
+    )
+    expect(find("Cleo Varn")).toEqual(["cleo@lake.example"])
+    expect(find("cleo")).toEqual(["cleo@lake.example"])
+    expect(find("Rowan Hill")).toEqual([ROWAN])
+    expect(find("Rowan Lake")).toEqual([])
+    expect(find("...")).toEqual([])
+    // The owner is nobody to write to.
+    expect(find("Ada Quill")).toEqual([])
+  })
+
   const from = (id: string, address: string, name: string, more = {}) =>
     receive(db, entityId, "2027-01-03T08:00:00.000Z", {
       id,
@@ -416,51 +464,36 @@ describe("whose address a name is", () => {
       ...more,
     })
 
-  test("is told by their mail once the owner has written to them", () => {
-    from("m1", ROWAN, "Rowan Hill")
-    expect(find("Rowan Hill")).toEqual([ROWAN])
-    expect(find("rowan")).toEqual([ROWAN])
-    expect(find("Rowan Lake")).toEqual([])
-    expect(find("...")).toEqual([])
-  })
-
   test("invariant: is not told by a stranger who takes the name, nor by a forged mail", () => {
+    wrote("mine", [[ROWAN, ROWAN]])
     from("m1", EVE, "Rowan Hill")
     from("m2", ROWAN, "Mallory", { signals: ["dmarc_fail"] })
     expect(find("Rowan Hill")).toEqual([])
     expect(find("Mallory")).toEqual([])
   })
 
-  test("is told by how the owner addressed them", () => {
-    ingestBatch(db, {
-      connector: "gmail",
-      stream: "SENT",
-      documents: [
-        {
-          sha256: sha("to-ada"),
-          source: "gmail",
-          sourceRef: "to-ada",
-          mime: "message/rfc822",
-          entityId,
-          body: "Hello",
-          names: [
-            { role: "from", name: "Ada Quill" },
-            { role: "to", name: "Bo Marsh" },
-            { role: "to", name: "Cleo Varn" },
-          ],
-          addresses: [
-            { role: "from", address: OWNER },
-            { role: "to", address: "bo@lake.example" },
-            { role: "to", address: "cleo@lake.example" },
-          ],
-        },
-      ],
-      nextCursor: "c",
+  test("invariant: a name that a mail gave itself says nothing", () => {
+    from("m1", EVE, "Rowan Hill")
+    expect(find("Rowan Hill")).toEqual([])
+    // The owner writes to that address, by another name or by none.
+    wrote("to-eve", [["Mallory", EVE]])
+    wrote("again", [[EVE, EVE]])
+    expect(find("Rowan Hill")).toEqual([])
+    expect(find("Eve")).toEqual([])
+    // An answer carries the name of the mail it answers.
+    wrote("answer", [["Rowan Hill", EVE]], {
+      headers: { inReplyTo: "<m1@example.invalid>" },
     })
-    expect(find("Cleo Varn")).toEqual([])
-    recordSentMail(db, [sha("to-ada")])
-    expect(find("Cleo Varn")).toEqual(["cleo@lake.example"])
-    // The owner is nobody to write to.
-    expect(find("Ada Quill")).toEqual([])
+    wrote("later", [["Rowan Hill", EVE]], {
+      headers: { references: ["<m1@example.invalid>"] },
+    })
+    expect(find("Rowan Hill")).toEqual([])
+    expect(find("Mallory")).toEqual([EVE])
+  })
+
+  test("is not told by a mail that only says it is the owner's", () => {
+    wrote("to-ada", [["Bo Marsh", "bo@lake.example"]])
+    db.prepare("DELETE FROM mail_sent WHERE sha256 = ?").run(sha("to-ada"))
+    expect(find("Bo Marsh")).toEqual([])
   })
 })

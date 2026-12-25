@@ -1,5 +1,6 @@
-import PostalMime from "postal-mime"
-import type { Address, PostalMimeOptions } from "postal-mime"
+import PostalMime, { addressParser } from "postal-mime"
+import type { Address, Header, PostalMimeOptions } from "postal-mime"
+import { parseAddress } from "../../propose/draft-recipients"
 import { htmlToText, stripInvisible } from "./html-text"
 
 // Raw bytes from the gate are untrusted mail. postal-mime does the MIME work (multipart, transfer
@@ -19,7 +20,10 @@ export type ParsedMessage = {
   references: string[]
   subject: string
   date?: string
+  /** Of the first From header alone, for what is shown. `author` is the one to rely on. */
   from: Mailbox[]
+  /** The address in the From header, in lower case, when there is one header with one address. */
+  author?: string
   replyTo: Mailbox[]
   to: Mailbox[]
   cc: Mailbox[]
@@ -52,12 +56,26 @@ function bytes(content: ArrayBuffer | Uint8Array | string): Uint8Array {
     : new Uint8Array(content)
 }
 
+/**
+ * Who a mail says it is from, or null when it does not name one address. Both readers have to
+ * agree: one takes the first address of several without a comma, the other the last one with a name.
+ */
+function authorOf(headers: readonly Header[]): string | null {
+  const [from, ...more] = headers.filter(({ key }) => key === "from")
+  return from === undefined ||
+    more.length > 0 ||
+    addressParser(from.value).length !== 1
+    ? null
+    : parseAddress(from.value)
+}
+
 /** `options` are postal-mime's own limits (nesting depth, part count); its defaults apply without them. */
 export async function parseMessage(
   raw: Uint8Array,
   options?: PostalMimeOptions
 ): Promise<ParsedMessage> {
   const email = await PostalMime.parse(raw, options)
+  const author = authorOf(email.headers)
   const text =
     email.text ?? (email.html === undefined ? "" : htmlToText(email.html))
   return {
@@ -67,6 +85,7 @@ export async function parseMessage(
     subject: stripInvisible(email.subject ?? ""),
     ...(email.date === undefined ? {} : { date: email.date }),
     from: mailboxes(email.from),
+    ...(author === null ? {} : { author }),
     replyTo: mailboxes(email.replyTo),
     to: mailboxes(email.to),
     cc: mailboxes(email.cc),

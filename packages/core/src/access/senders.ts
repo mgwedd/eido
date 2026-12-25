@@ -77,7 +77,8 @@ function answered(inReplyTo: unknown, references: unknown): string | undefined {
 }
 
 /** A Message-ID without its angle brackets, which not everyone keeps. */
-const bareId = (id: string): string => id.trim().replace(/^<(.*)>$/u, "$1")
+export const bareId = (id: string): string =>
+  id.trim().replace(/^<(.*)>$/u, "$1")
 
 /** The checks of a sender's address that a mail failed, so its From says nothing. */
 const FORGED = `SELECT 1 FROM mail_message_signals
@@ -85,27 +86,38 @@ const FORGED = `SELECT 1 FROM mail_message_signals
 const IN_SENT = "SELECT 1 FROM mail_sent WHERE sha256 = ?"
 
 /**
- * Whose mail each stored mail is, as an address in lower case. Undefined when nobody can vouch for
- * it: a From line with several addresses or none, one whose checks failed, and one that names the
- * owner. A mail from their own sent folder has no other author either.
+ * Who wrote each stored mail, in lower case, where the host that received it vouched for them and no
+ * check of the mail failed. Undefined for mail from before eido kept that.
+ */
+export function vouchedReader(
+  db: DatabaseSync
+): (sha256: string) => string | undefined {
+  const vouched = db.prepare(
+    "SELECT vouched_author FROM mail_message_facts WHERE sha256 = ?"
+  )
+  const forged = db.prepare(FORGED)
+  return (sha256) =>
+    forged.get(sha256) === undefined
+      ? (text(vouched.get(sha256)?.["vouched_author"]) ?? undefined)
+      : undefined
+}
+
+/**
+ * Whose mail each stored mail is, for what a mail may start by itself (ADR 0026). It asks for more
+ * than `authorOf` below, which goes by checks that did not fail: here one must have passed. A
+ * mail of the owner's has no author here: they start their routines themselves.
  */
 export function authorReader(
   db: DatabaseSync,
   own: () => ReadonlySet<string>
 ): (sha256: string) => string | undefined {
-  const from = db.prepare(
-    "SELECT address FROM mail_addresses WHERE sha256 = ? AND role = 'from'"
-  )
-  const forged = db.prepare(FORGED)
+  const vouched = vouchedReader(db)
   const sent = db.prepare(IN_SENT)
   return (sha256) => {
-    const [first, ...more] = from.all(sha256)
-    const author = parseAddress(String(first?.["address"] ?? ""))
-    return author === null ||
-      more.length > 0 ||
+    const author = vouched(sha256)
+    return author === undefined ||
       own().has(author) ||
-      sent.get(sha256) !== undefined ||
-      forged.get(sha256) !== undefined
+      sent.get(sha256) !== undefined
       ? undefined
       : author
   }

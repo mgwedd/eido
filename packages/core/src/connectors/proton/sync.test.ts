@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { GateUnavailableError } from "@eido/gate"
 import { beforeEach, describe, expect, test } from "vitest"
+import { vouchedReader } from "../../access/senders"
 import { getCursor, search } from "../../index/index"
 import { openDataDb } from "../../ledger/db"
 import { createProfileStore } from "../../profile/store"
@@ -618,7 +619,9 @@ describe("phishing signals", () => {
         raw: html(
           "good",
           "ada@example.com",
-          ["Authentication-Results: mail.protonmail.ch; dmarc=pass"],
+          [
+            "Authentication-Results: mail.protonmail.ch; dmarc=pass (p=none dis=none) header.from=example.com",
+          ],
           '<a href="https://example.com/">example.com</a>'
         ),
       },
@@ -630,6 +633,14 @@ describe("phishing signals", () => {
       "reply_to_domain",
     ])
     expect(signalsOf("<good@example.com>")).toEqual([])
+    // Proton vouches for the author of the second alone.
+    const vouched = vouchedReader(db)
+    expect(
+      db
+        .prepare("SELECT sha256 FROM document_text ORDER BY message_id")
+        .all()
+        .map((row) => vouched(String(row["sha256"])))
+    ).toEqual([undefined, "ada@example.com"])
   })
 
   test("a sender is a lookalike of a domain already in the mailbox, and a flagged sender does not make its own domain familiar", async () => {

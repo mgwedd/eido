@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, test } from "vitest"
+import { vouchedReader } from "../../access/senders"
 import { getCursor, search } from "../../index/index"
 import { openDataDb } from "../../ledger/db"
 import { createProfileStore } from "../../profile/store"
@@ -718,5 +719,41 @@ describe("the receiving host's verdict on the sender", () => {
     )
     await syncGmailLabel(db, client, "SENT", config, account)
     expect(kept()).toEqual([])
+  })
+
+  test("names the author only of a mail that Gmail vouches for, and keeps it for good", async () => {
+    const pass = "dmarc=pass header.from=hill.example"
+    arrives("real", "INBOX", `Authentication-Results: mx.google.com; ${pass}`)
+    arrives(
+      "other",
+      "INBOX",
+      "Authentication-Results: mx.google.com; dmarc=pass header.from=lake.example"
+    )
+    arrives(
+      "claimed",
+      "INBOX",
+      `Authentication-Results: mail.evil.example.org; ${pass}`
+    )
+    arrives("silent", "INBOX", "X-Note: none")
+    arrives(
+      "two",
+      "INBOX",
+      `Authentication-Results: mx.google.com; ${pass}\r\nFrom: eve@hill.example`
+    )
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    const vouched = () => {
+      const read = vouchedReader(db)
+      return db
+        .prepare("SELECT source_ref, sha256 FROM documents ORDER BY source_ref")
+        .all()
+        .flatMap((row) => {
+          const author = read(String(row["sha256"]))
+          return author === undefined ? [] : [[row["source_ref"], author]]
+        })
+    }
+    expect(vouched()).toEqual([["real", "rowan@hill.example"]])
+    db.exec("DELETE FROM cursors")
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    expect(vouched()).toEqual([["real", "rowan@hill.example"]])
   })
 })

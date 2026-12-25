@@ -1,20 +1,24 @@
 import type { DatabaseSync } from "node:sqlite"
-import { authorReader } from "../access/senders"
+import { containsAddress } from "@eido/gate"
 import { namedPeople } from "../index/counterparty"
 import { soundex, tokenize } from "../index/text"
 import { parseAddress } from "../propose/draft-recipients"
 
 // Whose address a name in the owner's sentence stands for (ADR 0026). Anyone can call themselves
-// anything in a mail, so only people the owner wrote to are known by name, and a name that fits two
+// anything in a mail, so a name counts only where the owner put it: in a mail they sent. An answer
+// is left out, because the name in it is copied from the mail it answers. A name that fits two
 // addresses fits none.
 
-/** Reads the addresses of the people the owner writes to that go by a name. */
+/** Reads the addresses that the owner wrote to under a name. */
 export function createAddressBook(
   db: DatabaseSync,
   own: () => ReadonlySet<string>
 ): (name: string) => string[] {
   const mails = db.prepare(
-    "SELECT DISTINCT sha256, name FROM name_keys WHERE phonetic_key = ?"
+    `SELECT DISTINCT n.sha256, n.name FROM name_keys n
+     JOIN mail_sent s ON s.sha256 = n.sha256 JOIN document_text t ON t.sha256 = n.sha256
+     WHERE n.phonetic_key = ? AND n.role IN ('to', 'cc')
+       AND t.in_reply_to IS NULL AND coalesce(t.references_json, '[]') = '[]'`
   )
   const names = db.prepare(
     "SELECT role, name FROM name_keys WHERE sha256 = ? ORDER BY rowid"
@@ -22,12 +26,6 @@ export function createAddressBook(
   const addresses = db.prepare(
     "SELECT role, address FROM mail_addresses WHERE sha256 = ? ORDER BY role, position"
   )
-  const sent = db.prepare("SELECT 1 FROM mail_sent WHERE sha256 = ?")
-  const wroteTo = db.prepare(
-    `SELECT 1 FROM mail_addresses a JOIN mail_sent s ON s.sha256 = a.sha256
-     WHERE lower(trim(a.address)) = ? AND a.role = 'to' LIMIT 1`
-  )
-  const authorOf = authorReader(db, own)
   return (name) => {
     const words = tokenize(name)
     const key = soundex(words[0] ?? "")
@@ -45,13 +43,13 @@ export function createAddressBook(
         names.all(sha256)
       )) {
         const address = parseAddress(person.address)
-        if (address === null || found.has(address) || !fits(person.name))
-          continue
-        const theirs =
-          person.role === "from"
-            ? authorOf(sha256) === address
-            : sent.get(sha256) !== undefined
-        if (theirs && !own().has(address) && wroteTo.get(address) !== undefined)
+        if (
+          address !== null &&
+          person.role !== "from" &&
+          !own().has(address) &&
+          !containsAddress(person.name) &&
+          fits(person.name)
+        )
           found.add(address)
       }
     }

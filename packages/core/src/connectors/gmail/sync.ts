@@ -7,7 +7,7 @@ import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount } from "../ingest-entity"
 import { isPdfMime, attachmentText, parseMessage } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
-import { GMAIL_AUTHSERV_IDS } from "../mail/auth-results"
+import { GMAIL_AUTHSERV_IDS, vouchedAuthor } from "../mail/auth-results"
 import { authSignals } from "../mail/phishing"
 import {
   GMAIL_SENT_LABEL,
@@ -80,6 +80,7 @@ async function toDocuments(
     label === GMAIL_SENT_LABEL
       ? []
       : authSignals(parsed.authenticationResults, GMAIL_AUTHSERV_IDS)
+  const vouched = vouchedAuthor(parsed, GMAIL_AUTHSERV_IDS)
   const contentHash = sha256(message.raw)
   const occurredAt =
     parsed.date ??
@@ -131,6 +132,7 @@ async function toDocuments(
       ...(parsed.precedence === undefined
         ? {}
         : { precedence: parsed.precedence }),
+      ...(vouched === undefined ? {} : { vouchedAuthor: vouched }),
     },
     content: message.raw,
   }

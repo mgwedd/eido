@@ -259,3 +259,43 @@ describe("stripInvisible", () => {
     ).toBe("notes")
   })
 })
+
+describe("the author of a message", () => {
+  const authorOf = async (...from: string[]) =>
+    (await parseMessage(raw([...from, "Subject: Rent", "", "Hello"]))).author
+
+  test.each([
+    ["Rowan Hill <Rowan@Hill.example>"],
+    ['"Hill, Rowan (office)" <rowan@hill.example>'],
+    ["Hill, Rowan <rowan@hill.example>"],
+    ["=?utf-8?Q?Rowan_H=2C?= <rowan@hill.example>"],
+    ["rowan@hill.example (Rowan)"],
+    ['"eve@evil.example.org" <rowan@hill.example>'],
+  ])("is the one address of its From header: %s", async (from) => {
+    expect(await authorOf(`From: ${from}`)).toBe("rowan@hill.example")
+  })
+
+  test.each([
+    ["rowan@hill.example, eve@evil.example.org"],
+    ["rowan@hill.example, Eve <eve@evil.example.org>"],
+    ["Rowan <rowan@hill.example>, Eve <eve@evil.example.org>"],
+    ["<rowan@hill.example> <eve@evil.example.org>"],
+    ["<rowan@hill.example eve@evil.example.org>"],
+    ["rowan@hill.example eve@evil.example.org"],
+    ["Hill: rowan@hill.example, eve@evil.example.org;"],
+    ["Rowan Hill"],
+    [""],
+  ])("is nobody when that is not one address: %s", async (from) => {
+    expect(await authorOf(`From: ${from}`)).toBeUndefined()
+  })
+
+  test("is nobody when there is no From header or more than one", async () => {
+    expect(await authorOf()).toBeUndefined()
+    const two = ["From: rowan@hill.example", "FROM: eve@hill.example"]
+    expect(await authorOf(...two)).toBeUndefined()
+    // What is shown is still the first.
+    expect((await parseMessage(raw([...two, "", "Hello"]))).from).toEqual([
+      { address: "rowan@hill.example" },
+    ])
+  })
+})
