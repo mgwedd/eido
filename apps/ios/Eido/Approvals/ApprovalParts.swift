@@ -14,9 +14,9 @@ struct ApprovalLongText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let start = ApprovalText.excerpt(reading.text) {
-                Text(verbatim: start).foregroundStyle(Palette.secondary)
-                Button("Read all \(ApprovalText.words(reading.text)) words") { read(reading) }
+            if let excerpt = ApprovalText.excerpt(reading.text) {
+                Text(verbatim: excerpt.start).foregroundStyle(Palette.secondary)
+                Button("Read the other \(excerpt.left) characters") { read(reading) }
                     .buttonStyle(.outline)
                     .accessibilityHint("Only the start is shown here")
             } else {
@@ -106,6 +106,10 @@ struct ApprovalFieldList: View {
             if let name = names.name(of: field) {
                 Text(verbatim: name).foregroundStyle(Palette.ink)
                 Text("Its name now, not part of what you approve").font(.footnote).foregroundStyle(Palette.muted)
+            }
+            if field.named == .messages, names.isMailUnnamed {
+                Text(field.lines.count == 1 ? "eido can't say which email this is" : "eido can't say which emails these are")
+                    .foregroundStyle(Palette.waiting)
             }
             if field.isLong {
                 ApprovalLongText(
@@ -210,10 +214,11 @@ struct ApprovalOrigin: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isOpen) {
             VStack(alignment: .leading, spacing: 16) {
-                if approval.prepared.rationaleFrom == "gate" {
-                    Text("Claude asked for this").foregroundStyle(Palette.secondary)
+                if approval.prepared.party != "eido" {
+                    Text(verbatim: "\(ActivityRunWords.party(approval.prepared.party)) asked for this")
+                        .foregroundStyle(Palette.secondary)
                 }
-                if let rationale = approval.prepared.rationale { note(rationale) }
+                if let rationale = ApprovalFacts.rationale(approval.prepared) { note(rationale) }
                 if !ids.isEmpty { madeFrom }
                 if approval.prepared.editedFrom != nil {
                     Text("Edited from an earlier version").foregroundStyle(Palette.secondary)

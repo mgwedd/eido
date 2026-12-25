@@ -81,6 +81,7 @@ function stubGate(statuses: Statuses = {}) {
             : Response.json({
                 intentId: "intent-a",
                 kind: "email.reply",
+                party: "eido",
                 origin: "reactive",
                 state: "pending",
                 payload: PAYLOAD,
@@ -168,6 +169,6 @@ describe("Queue with an ended session", () => {
   test("a 503 on the queue list stays on the page with the unreachable state", async () => {
     await render({ list: 503 })
     expect(replace).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain("Try again")
+    expect(document.body.textContent).toContain("Retry")
   })
 })

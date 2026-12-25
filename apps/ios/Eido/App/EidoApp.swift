@@ -13,10 +13,10 @@ struct EidoApp: App {
         let model = AppModel(dependencies: dependencies)
         let push = PushCoordinator(
             gate: { [weak model] in model?.gateClient() }, open: { [weak model] in model?.session?.chat.show($0) },
-            system: LivePushSystem(), sessionRefused: { [weak model] in await model?.refreshSession() })
+            system: LivePushSystem(), sessionRefused: { [weak model] in _ = await model?.refreshSession() },
+            isHeld: { [weak model] in model?.session?.awaitsGate == true })
         PushBridge.shared.coordinator = push
         PushBridge.shared.refreshWaiting = { [weak model] in await model?.session?.waiting.refresh() }
-        model.signingOut = { [weak push] in await push?.signOut() }
         let pocket = Pocket(
             store: .live(), key: SecureEnclavePocketKey.copy, draftKey: SecureEnclavePocketKey.draft,
             signer: dependencies.signer, transport: dependencies.transport,
@@ -24,6 +24,8 @@ struct EidoApp: App {
         PocketVisits.register(pocket)
         model.forgotten = { [weak pocket] in await pocket?.forget(because: $0) }
         _pocket = State(initialValue: pocket)
+        model.signedOut = { [weak push] gate, cookies in await push?.signOut(from: gate, carrying: cookies) }
+        model.sessionConfirmed = { [weak push] in await push?.sessionConfirmed() }
         _model = State(initialValue: model)
         _push = State(initialValue: push)
     }
@@ -33,6 +35,7 @@ struct EidoApp: App {
             RootView(model: model)
                 .environment(model)
                 .modifier(PocketLife(pocket: pocket, model: model))
+                .environment(push)
                 .preferredColorScheme(model.appearance.colorScheme)
                 .task { await model.start() }
                 .onChange(of: model.phase) { _, phase in
@@ -40,16 +43,16 @@ struct EidoApp: App {
                     guard !model.isDemo else { return }
                     Task { await push.phaseChanged(phase) }
                 }
+                .onChange(of: model.session?.isBackFromDeciding == true) { _, isBack in
+                    if isBack, !model.isDemo { Task { await push.offerAlerts() } }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         // Before the cover goes, so a session that ended meanwhile never shows.
                         model.lockIfEnded()
-                        Task {
-                            await model.refreshSession()
-                            model.session?.changed()
-                        }
+                        Task { await model.returned() }
                     }
-                    if phase == .background { model.pauseVoice() }
+                    if phase == .background { model.leftScreen() }
                 }
                 .alert(
                     push.notice?.title ?? "", isPresented: noticeShown, presenting: push.notice

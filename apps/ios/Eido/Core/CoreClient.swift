@@ -14,15 +14,18 @@ struct CoreClient: Sendable {
     /// `conversationId` the question continues that thread; without one it continues core's
     /// default thread. `spoken` is true for a question that was heard and not typed. `askId` is the
     /// name `stopAsk` stops it by, and by which core knows a question that is sent again. `onFound`
-    /// hears what a search found, before the first text.
+    /// hears what a search found, before the first text. `outside` names the AIs outside eido that may be
+    /// asked about it; with none it stays on the Mac.
     func ask(
         _ question: String, conversationId: String? = nil, spoken: Bool = false, askId: String? = nil,
+        outside: [String] = [],
         onText: @MainActor (String) -> Void, onFound: @MainActor ([AskFoundItem]) -> Void = { _ in }
     ) async throws -> AskAnswer {
         let (isEventStream, pieces) = try await api.postEventStream(
             "/api/core/ask",
             body: AskRequest(
-                question: question, conversationId: conversationId, spoken: spoken ? true : nil, askId: askId),
+                question: question, conversationId: conversationId, spoken: spoken ? true : nil, askId: askId,
+                outside: outside),
             timeout: 180)
         var reader = ServerSentEventReader()
         var whole = Data()

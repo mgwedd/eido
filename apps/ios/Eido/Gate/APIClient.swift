@@ -9,7 +9,7 @@ protocol HTTPTransport: Sendable {
 
 /// `URLSession` with the default cookie storage. The gate's session cookies
 /// (`eido_gate_session`, `eido_web_session`) are HttpOnly and live in `HTTPCookieStorage`; the app
-/// reads them only to end their session, and sends no bearer token (ADR 0016).
+/// reads them only to sign out with them, and sends no bearer token (ADR 0016).
 struct URLSessionTransport: HTTPTransport {
     private let session: URLSession
 

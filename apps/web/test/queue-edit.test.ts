@@ -355,7 +355,7 @@ describe("editRefusal", () => {
     expect(
       editRefusal({ code: "invalid_request", message: "to: not an address" })
     ).toEqual({
-      message: "Eido could not accept this edit.",
+      message: "eido could not accept this edit.",
       detail: "to: not an address",
       locked: false,
       retry: false,

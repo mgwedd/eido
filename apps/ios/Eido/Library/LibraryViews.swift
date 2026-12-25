@@ -29,7 +29,7 @@ struct LibrarySearchField: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
                 .accessibilityLabel("Clear the search")
             }
         }
@@ -61,12 +61,27 @@ struct WaitNote: View {
     }
 }
 
+extension PagedList {
+    /// How many rows a card in the chat shows. All of them are at full size.
+    static var cardRows: Int { 5 }
+
+    func rows(at size: ThingSize) -> [Item] { size == .full ? items : Array(items.prefix(Self.cardRows)) }
+}
+
 /// The foot of a list read a page at a time: the next page, the wait for it, or why it did not come.
+/// In the chat it is the way to the whole list instead.
 struct MoreRows<Item: Identifiable & Sendable>: View where Item.ID: Sendable {
     let list: PagedList<Item>
+    let size: ThingSize
+    /// Opens the whole list at full size.
+    let showAll: () -> Void
 
     var body: some View {
-        if list.isLoadingMore {
+        if size == .card {
+            if list.hasMore || list.items.count > PagedList<Item>.cardRows {
+                Button("Show all", action: showAll).buttonStyle(.outline)
+            }
+        } else if list.isLoadingMore {
             WaitNote()
         } else if let problem = list.moreProblem {
             ProblemNote(text: problem.message, action: ("Try again", { Task { await list.loadMore() } }))
@@ -79,11 +94,21 @@ struct MoreRows<Item: Identifiable & Sendable>: View where Item.ID: Sendable {
 /// A plain sentence where a list would be.
 struct EmptyNote: View {
     let text: String
+    /// Nothing is left to do, which is good news: a short line that ends in eido's filled mark. Not for
+    /// something that is missing, was not found or is not there yet.
+    var isDone = false
 
     var body: some View {
-        Text(verbatim: text)
-            .foregroundStyle(Palette.muted)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        HStack(spacing: 10) {
+            if isDone {
+                HStack(spacing: 0) {
+                    FlowLine(state: .done, axis: .horizontal).frame(width: 20)
+                    StateDot(state: .done)
+                }
+            }
+            Text(verbatim: text).foregroundStyle(isDone ? Palette.secondary : Palette.muted)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 }
 

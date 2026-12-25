@@ -8,6 +8,7 @@ struct EidoButtonStyle: ButtonStyle {
     /// Fills the width it is given, as the buttons at the foot of an approval do.
     var wide = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -25,6 +26,8 @@ struct EidoButtonStyle: ButtonStyle {
             }
             .contentShape(RoundedRectangle(cornerRadius: 12))
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 
     private var fill: Color {
@@ -36,6 +39,22 @@ struct EidoButtonStyle: ButtonStyle {
     }
 }
 
+/// A row, a chip or any other shape that is itself the button: it dims under the finger, so a tap
+/// is seen at once even when what it opens takes a moment.
+struct PressStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.4)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == PressStyle {
+    static var press: PressStyle { PressStyle() }
+}
+
 extension ButtonStyle where Self == EidoButtonStyle {
     static var primary: EidoButtonStyle { EidoButtonStyle(weight: .primary) }
     static var primaryWide: EidoButtonStyle { EidoButtonStyle(weight: .primary, wide: true) }
@@ -44,30 +63,55 @@ extension ButtonStyle where Self == EidoButtonStyle {
     static var quiet: EidoButtonStyle { EidoButtonStyle(weight: .quiet) }
 }
 
-/// A small rounded button in the strip above the composer, and under a message.
+/// A small rounded button in the strip above the composer. It is lower than the area that takes the
+/// tap, and has an outline only where the owner asked for more contrast.
 struct Chip: View {
     let title: String
-    var symbol: String?
-    /// A number that waits for the owner, shown in the waiting colour.
+    let symbol: String
+    /// How many wait for the owner.
     var count = 0
     let action: () -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if let symbol { Image(systemName: symbol).foregroundStyle(Palette.muted) }
-                Text(title).foregroundStyle(Palette.ink)
-                if count > 0 { Text("\(count)").fontWeight(.semibold).foregroundStyle(Palette.waiting) }
+                Image(systemName: symbol).foregroundStyle(Palette.muted)
+                Text(title).foregroundStyle(Palette.secondary)
+                if count > 0 { WaitingCount(count: count) }
             }
             .font(.subheadline)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: 34)
+            .background(Palette.well, in: Capsule())
+            .overlay { if contrast == .increased { Capsule().strokeBorder(Palette.controlBorder) } }
             .frame(minHeight: 44)
-            .background(Palette.control, in: Capsule())
-            .overlay { Capsule().strokeBorder(Palette.border) }
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
         .accessibilityLabel(count > 0 ? "\(title), \(count) waiting" : title)
+    }
+}
+
+/// A small mark at the end of a row, with what it means for VoiceOver.
+struct RowBadge: Equatable, Sendable {
+    let symbol: String
+    let spoken: String
+}
+
+/// How many wait for the owner, in the waiting colour. What holds it says so in words.
+struct WaitingCount: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.footnote.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(Palette.background)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1)
+            .background(Palette.waiting, in: Capsule())
     }
 }
 
@@ -80,6 +124,7 @@ struct ThingRow<Leading: View, Trailing: View>: View {
     var opens = false
     /// What VoiceOver says before the title, for a state shown only by the mark.
     var spokenState: String?
+    var badge: RowBadge?
     var action: (() -> Void)?
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
@@ -92,7 +137,7 @@ struct ThingRow<Leading: View, Trailing: View>: View {
         // With a control of its own on the right, only the words are the button.
         layout {
             if let action {
-                Button(action: action) { words }.buttonStyle(.plain)
+                Button(action: action) { words }.buttonStyle(.press)
             } else {
                 words
             }
@@ -112,6 +157,12 @@ struct ThingRow<Leading: View, Trailing: View>: View {
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
+            if let badge {
+                Image(systemName: badge.symbol)
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
             if opens {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
@@ -119,10 +170,13 @@ struct ThingRow<Leading: View, Trailing: View>: View {
                     .accessibilityHidden(true)
             }
         }
+        // Keeps large text off the line between two rows.
+        .padding(.vertical, 4)
         .frame(minHeight: 52)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([spokenState, title, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel(
+            [spokenState, title, detail, badge?.spoken].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(action == nil ? [] : .isButton)
     }
 }
@@ -130,11 +184,12 @@ struct ThingRow<Leading: View, Trailing: View>: View {
 extension ThingRow where Trailing == EmptyView {
     init(
         title: String, detail: String? = nil, detailColor: Color = Palette.muted, opens: Bool = false,
-        spokenState: String? = nil, action: (() -> Void)? = nil, @ViewBuilder leading: () -> Leading
+        spokenState: String? = nil, badge: RowBadge? = nil, action: (() -> Void)? = nil,
+        @ViewBuilder leading: () -> Leading
     ) {
         self.init(
             title: title, detail: detail, detailColor: detailColor, opens: opens, spokenState: spokenState,
-            action: action, leading: leading, trailing: { EmptyView() })
+            badge: badge, action: action, leading: leading, trailing: { EmptyView() })
     }
 }
 
@@ -154,19 +209,27 @@ struct ThingRows<Content: View>: View {
     }
 }
 
-/// A line that says something went wrong, with the one thing to do about it.
+/// A line that says something went wrong, with the one thing to do right under it. The broken ring
+/// carries the red and the words stay plain to read, but for a warning about safety.
 struct ProblemNote: View {
     let text: String
+    /// What to look at first, in a few words.
+    var detail: String?
+    /// Something may not be safe, so the words are red too.
+    var isWarning = false
     var action: (title: String, run: () -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                StateDot(state: .stopped)
-                Text(text).foregroundStyle(Palette.stopped)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            StateDot(state: .stopped)
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(text).foregroundStyle(isWarning ? Palette.stopped : Palette.ink)
+                    if let detail { Text(detail).font(.subheadline).foregroundStyle(Palette.muted) }
+                }
+                .accessibilityElement(children: .combine)
+                if let action { Button(action.title, action: action.run).buttonStyle(.outline) }
             }
-            .accessibilityElement(children: .combine)
-            if let action { Button(action.title, action: action.run).buttonStyle(.outline) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

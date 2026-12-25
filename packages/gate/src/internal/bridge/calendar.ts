@@ -3,6 +3,7 @@ import type {
   CalendarCreateIntent,
   CalendarDeleteIntent,
   CalendarEditIntent,
+  GateApprovalAboutEvent,
 } from "@eido/schemas"
 import type { UpstreamResult } from "../executor"
 import type { OutgoingMail, ProtonBridge } from "./bridge"
@@ -61,6 +62,77 @@ export function formatSummary(
 ): string {
   const prefix = category ? `[${entity} - ${category}]` : `[${entity}]`
   return `${prefix} ${title}`
+}
+
+type EventParts = {
+  entity: string
+  category?: string
+  title: string
+  start: string
+  end: string
+  allDay: boolean
+  location?: string
+  description?: string
+  guests: string[]
+}
+
+const textIn = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== "" ? value : undefined
+
+/** What a stored event says, with what stands in for a part it lacks. */
+function eventParts(event: Record<string, unknown>, now: string): EventParts {
+  const category = textIn(event["category"])
+  const location = textIn(event["location"])
+  const description = textIn(event["description"])
+  const guests: unknown = event["guests"]
+  return {
+    entity: textIn(event["entity"]) ?? "Personal",
+    title: textIn(event["title"]) ?? "Event",
+    start: textIn(event["start"]) ?? now,
+    end: textIn(event["end"]) ?? now,
+    allDay: Boolean(event["allDay"]),
+    ...(category === undefined ? {} : { category }),
+    ...(location === undefined ? {} : { location }),
+    ...(description === undefined ? {} : { description }),
+    guests: Array.isArray(guests)
+      ? guests.filter((guest): guest is string => typeof guest === "string")
+      : [],
+  }
+}
+
+/** The event as an edit leaves it. All of it goes to every guest, changed or not. */
+const edited = (
+  stored: Record<string, unknown>,
+  args: CalendarEditIntent["args"]
+): Record<string, unknown> => ({ ...stored, ...args })
+
+/** An event with the title its guests see. */
+function asSent(parts: EventParts): GateApprovalAboutEvent {
+  const { entity, category, title, ...rest } = parts
+  return { title: formatSummary(title, entity, category), ...rest }
+}
+
+/**
+ * The event before a calendar change and as every guest is sent it, worked out the way
+ * `executeCalendarIntent` does. Undefined when eido does not have the event, and then the change
+ * cannot run either.
+ */
+export function eventBehind(
+  intent: CalendarIntent,
+  tracker: CalendarTracker,
+  now: string
+): { now?: GateApprovalAboutEvent; sent?: GateApprovalAboutEvent } | undefined {
+  if (intent.kind === "calendar.create")
+    return { sent: asSent(eventParts(intent.args, now)) }
+  const stored = tracker.get(intent.args.eventUid)?.event
+  if (stored === undefined) return undefined
+  const before = asSent(eventParts(stored, now))
+  return intent.kind === "calendar.delete"
+    ? { now: before }
+    : {
+        now: before,
+        sent: asSent(eventParts(edited(stored, intent.args), now)),
+      }
 }
 
 function escapeText(text: string): string {
@@ -313,16 +385,10 @@ export async function executeCalendarIntent(
       }
 
       const sequence = prev.sequence + 1
-      const merged = { ...prev.event, ...args }
-      const entity = (merged["entity"] as string) ?? "Personal"
-      const category = merged["category"]
-      const title = (merged["title"] as string) ?? "Event"
-      const start = (merged["start"] as string) ?? new Date().toISOString()
-      const end = (merged["end"] as string) ?? new Date().toISOString()
-      const allDay = Boolean(merged["allDay"])
-      const location = merged["location"]
-      const description = merged["description"]
-      const guests = (merged["guests"] as string[]) ?? []
+      const merged = edited(prev.event, args)
+      const parts = eventParts(merged, now)
+      const { entity, category, title, start, end, allDay } = parts
+      const { location, description, guests } = parts
 
       const summary = formatSummary(title, entity, category)
       const attendees = [
@@ -391,13 +457,8 @@ export async function executeCalendarIntent(
       }
 
       const sequence = prev.sequence + 1
-      const entity = (prev.event["entity"] as string) ?? "Personal"
-      const category = prev.event["category"] as string | undefined
-      const title = (prev.event["title"] as string) ?? "Event"
-      const start = (prev.event["start"] as string) ?? new Date().toISOString()
-      const end = (prev.event["end"] as string) ?? new Date().toISOString()
-      const allDay = Boolean(prev.event["allDay"])
-      const guests = (prev.event["guests"] as string[]) ?? []
+      const { entity, category, title, start, end, allDay, guests } =
+        eventParts(prev.event, now)
 
       const summary = formatSummary(title, entity, category)
       const attendees = [

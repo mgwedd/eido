@@ -8,6 +8,7 @@ import type { WebSessionKeyPair } from "../sessions"
 import type { SupervisorClient } from "../supervisor-client"
 import type { WebAuthnConfig } from "../webauthn"
 import type { ProbeSend } from "../push-notify"
+import type { AboutSources } from "./about"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
 import type { AssistantSurface } from "@eido/schemas"
@@ -50,6 +51,8 @@ export type PhoneState = {
     /** The address Proton mail is sent from: the Bridge username. */
     address?: string
   }
+  /** Where an approval reads what an id in its payload names (GateApprovalAbout). */
+  about?: AboutSources
   /** Each connector's health probe, run after a new secret is sealed (#661). */
   probes?: ConnectorProbes
   /** How the gate claims a SimpleFIN access URL (#661); the global fetch by default. */

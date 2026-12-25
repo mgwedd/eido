@@ -4,7 +4,7 @@ import Foundation
 /// memory, inside the app. It opens no connection, and leaving the demo drops it.
 ///
 /// It exists so that someone without a Mac, an App Store reviewer included, can try every screen.
-/// It is reached only from "Try the demo" on the setup screen and says so on every screen.
+/// It is reached only from "Try the demo" on the first screen and says so on every screen.
 final class DemoServer: HTTPTransport, @unchecked Sendable {
     /// `.invalid` never resolves, so even a request that escaped the demo could reach nothing.
     static let origin = ServerOrigin(host: "demo.eido.invalid")
@@ -42,8 +42,8 @@ final class DemoServer: HTTPTransport, @unchecked Sendable {
     private func answer(_ request: DemoRequest) -> DemoReply {
         let parts: [(DemoRequest, inout DemoWorld) -> DemoReply?] = [
             DemoApprovals.answer, DemoDay.answer, DemoActivity.answer, DemoLibrary.answer,
-            DemoClean.answer, DemoConnections.answer, DemoSettings.answer, DemoSetup.answer, DemoUpdate.answer,
-            DemoEditing.answer, DemoChat.answer,
+            DemoAccess.answer, DemoClean.answer, DemoConnections.answer, DemoSettings.answer, DemoSetup.answer,
+            DemoUpdate.answer, DemoEditing.answer, DemoOutside.answer, DemoChat.answer,
         ]
         for part in parts {
             if let reply = part(request, &world) { return reply }
@@ -107,6 +107,7 @@ struct DemoWorld {
     var activity: DemoActivity.State
     var day: DemoDay.State
     var library: DemoLibrary.State
+    var access: DemoAccess.State
     var clean: DemoClean.State
     var connections: DemoConnections.State
     var settings: DemoSettings.State
@@ -120,6 +121,7 @@ struct DemoWorld {
         activity = .init(now: now)
         day = .init(now: now)
         library = .init(now: now)
+        access = .init(now: now)
         clean = .init(now: now)
         connections = .init(now: now)
         settings = .init(now: now)

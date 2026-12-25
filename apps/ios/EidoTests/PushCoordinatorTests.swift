@@ -6,15 +6,19 @@ import Testing
 /// A stand-in for the system: records what the coordinator asked of it.
 @MainActor
 final class FakePushSystem: PushSystem {
-    var allowAlerts = true
+    /// What the owner allows, and says when asked.
+    var allowed = AlertPermission.allowed
+    var saysYes = true
     private(set) var authorizationRequests = 0
     private(set) var registrations = 0
     private(set) var unregistrations = 0
     private(set) var clears = 0
 
+    func permission() async -> AlertPermission { allowed }
     func requestAuthorization() async -> Bool {
         authorizationRequests += 1
-        return allowAlerts
+        allowed = saysYes ? .allowed : .off
+        return saysYes
     }
     func registerForRemoteNotifications() { registrations += 1 }
     func unregisterForRemoteNotifications() { unregistrations += 1 }
@@ -80,7 +84,9 @@ final class FakePushGate: @unchecked Sendable {
                   let token = body?["token"], body?.count == 1,
                   token.count >= 64, token.count <= 200, token.allSatisfy({ $0.isHexDigit })
             else {
-                return (status == 200 || status == 201 ? 400 : status, Data())
+                let refusal = status == 200 || status == 201 ? 400 : status
+                let code = [400: "invalid_request", 503: "unavailable"][refusal] ?? "refused"
+                return (refusal, Data(#"{"code":"\#(code)"}"#.utf8))
             }
             lock.withLock { _tokens.append(token) }
             return (201, Data(#"{"id":"row-1"}"#.utf8))
@@ -109,7 +115,13 @@ struct PushCoordinatorTests {
     private let system = FakePushSystem()
     private let refused = Counter()
     private let opened = Opened()
+    private let held = Held()
+    private let client: GateClient
     private let coordinator: PushCoordinator
+
+    /// Whether the session waits for the gate's word.
+    @MainActor
+    private final class Held { var isHeld = false }
 
     private init() throws {
         let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid:8443"))
@@ -117,8 +129,11 @@ struct PushCoordinatorTests {
         let system = system
         let refused = refused
         let opened = opened
+        let held = held
+        self.client = client
         coordinator = PushCoordinator(
-            gate: { client }, open: { opened.things.append($0) }, system: system, sessionRefused: { refused.increment() })
+            gate: { client }, open: { opened.things.append($0) }, system: system, sessionRefused: { refused.increment() },
+            isHeld: { held.isHeld })
     }
 
     private static let ready = Phase.ready(until: Date(timeIntervalSince1970: 4_000_000_000))
@@ -135,12 +150,12 @@ struct PushCoordinatorTests {
 
     // MARK: Registration
 
-    @Test("an open session asks for permission, registers with APNs, and sends the token as hex")
+    @Test("where alerts are allowed an open session registers with APNs and sends the token as hex, and asks nothing")
     func registers() async throws {
         let t = try Self()
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tokenReceived(token(0xAB))
-        #expect(t.system.authorizationRequests == 1)
+        #expect(t.system.authorizationRequests == 0)
         #expect(t.system.registrations == 1)
         #expect(t.gate.tokens == [tokenHex(0xAB)])
     }
@@ -191,20 +206,101 @@ struct PushCoordinatorTests {
     @Test("when alerts are not allowed the device does not register")
     func alertsDenied() async throws {
         let t = try Self()
-        t.system.allowAlerts = false
+        t.system.allowed = .off
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tokenReceived(token(0x05))
         #expect(t.system.registrations == 0)
         #expect(t.gate.tokens.isEmpty)
     }
 
-    @Test("the permission prompt is shown once across sessions")
-    func promptsOnce() async throws {
+    @Test("alerts that the owner turned on in the iPhone's settings are followed when the app comes back")
+    func turnedOnElsewhere() async throws {
         let t = try Self()
+        t.system.allowed = .off
         await t.coordinator.phaseChanged(Self.ready)
-        await t.coordinator.phaseChanged(.locked)
+        #expect(t.system.registrations == 0)
+        t.system.allowed = .allowed
+        await t.coordinator.sessionConfirmed()
+        #expect(t.system.registrations == 1)
+        await t.coordinator.tokenReceived(token(0x05))
+        #expect(t.gate.tokens == [tokenHex(0x05)])
+    }
+
+    // MARK: Asking for permission
+
+    @Test("unlocking asks for nothing, and the owner is asked once, after a decision")
+    func asksAfterADecision() async throws {
+        let t = try Self()
+        t.system.allowed = .notAsked
         await t.coordinator.phaseChanged(Self.ready)
+        #expect(t.system.authorizationRequests == 0)
+        #expect(t.system.registrations == 0)
+        await t.coordinator.offerAlerts()
         #expect(t.system.authorizationRequests == 1)
+        #expect(t.system.registrations == 1)
+        await t.coordinator.tokenReceived(token(0x0D))
+        #expect(t.gate.tokens == [tokenHex(0x0D)])
+        await t.coordinator.offerAlerts()
+        #expect(t.system.authorizationRequests == 1)
+    }
+
+    @Test("a no is kept: nothing registers and nobody asks again")
+    func declined() async throws {
+        let t = try Self()
+        t.system.allowed = .notAsked
+        t.system.saysYes = false
+        await t.coordinator.phaseChanged(Self.ready)
+        await t.coordinator.offerAlerts()
+        await t.coordinator.offerAlerts()
+        #expect(t.system.authorizationRequests == 1)
+        #expect(t.system.registrations == 0)
+    }
+
+    @Test("a Mac that can't send alerts, or does not say that it can, has nobody asked")
+    func macCannotSend() async throws {
+        let t = try Self()
+        t.system.allowed = .notAsked
+        t.gate.configure(apnsStatus: 503)
+        await t.coordinator.phaseChanged(Self.ready)
+        await t.coordinator.offerAlerts()
+        t.gate.configure(reachable: false)
+        await t.coordinator.offerAlerts()
+        #expect(t.system.authorizationRequests == 0)
+        // It got a key meanwhile.
+        t.gate.configure(apnsStatus: 200, reachable: true)
+        await t.coordinator.offerAlerts()
+        #expect(t.system.authorizationRequests == 1)
+    }
+
+    @Test("nobody is asked over the lock screen or a session that waits for the gate's word")
+    func asksOnlyInTheOpen() async throws {
+        let t = try Self()
+        t.system.allowed = .notAsked
+        await t.coordinator.phaseChanged(.locked)
+        await t.coordinator.offerAlerts()
+        await t.coordinator.phaseChanged(Self.ready)
+        t.held.isHeld = true
+        await t.coordinator.offerAlerts()
+        #expect(t.system.authorizationRequests == 0)
+        #expect(t.gate.transport.requests.isEmpty)
+    }
+
+    // MARK: Answering the system
+
+    @Test("the system hears that an alert was dealt with on the main thread, once it was")
+    func answersOnMain() async {
+        let worked = Counter()
+        let (isMain, count) = await withCheckedContinuation { (continuation: CheckedContinuation<(Bool, Int), Never>) in
+            DispatchQueue.global().async {
+                PushAppDelegate.onMain {
+                    worked.increment()
+                } then: {
+                    continuation.resume(returning: (Thread.isMainThread, worked.value))
+                }
+            }
+        }
+        #expect(isMain)
+        #expect(count == 1)
     }
 
     // MARK: Revoked and signed out
@@ -242,17 +338,18 @@ struct PushCoordinatorTests {
         #expect(t.system.registrations == 2)
     }
 
-    @Test("signing out asks the gate to drop this device's token, then stops push here")
+    @Test("signing out stops push here and asks the gate to drop this device's token with the old session's cookies")
     func signOut() async throws {
         let t = try Self()
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tokenReceived(token(0x09))
-        await t.coordinator.signOut()
+        await t.coordinator.signOut(from: t.client, carrying: ["Cookie": "eido_gate_session=1"])
         #expect(t.gate.removals == 1)
         #expect(t.gate.tokens.isEmpty)
         let removal = try #require(t.gate.transport.requests.last)
         #expect(removal.url?.path == "/api/gate/push/apns/remove")
         #expect(removal.httpBody.map { String(decoding: $0, as: UTF8.self) } == "{}")
+        #expect(removal.value(forHTTPHeaderField: "Cookie") == "eido_gate_session=1")
         #expect(t.system.unregistrations == 1)
         #expect(t.system.clears == 1)
         await t.coordinator.tokenReceived(token(0x0A))
@@ -267,7 +364,7 @@ struct PushCoordinatorTests {
             await t.coordinator.phaseChanged(Self.ready)
             await t.coordinator.tokenReceived(token(0x0B))
             configure(t.gate)
-            await t.coordinator.signOut()
+            await t.coordinator.signOut(from: t.client, carrying: ["Cookie": "eido_gate_session=1"])
             #expect(t.gate.removals == 0)
             #expect(t.system.unregistrations == 1)
             #expect(t.system.clears == 1)
@@ -351,6 +448,22 @@ struct PushCoordinatorTests {
         #expect(t.gate.approvalReads == 0)
         await t.coordinator.phaseChanged(Self.ready)
         #expect(t.opened.things == [ThingRef(.waiting, ["intent": "intent-a"])])
+    }
+
+    @Test("a tap that brings the app back opens its card only after the gate said that the session runs")
+    func tapWhileHeld() async throws {
+        let t = try Self()
+        await t.coordinator.phaseChanged(Self.ready)
+        t.held.isHeld = true
+        await t.coordinator.tapped(try t.event(.connectorStopped))
+        await t.coordinator.sessionConfirmed()
+        #expect(t.opened.things.isEmpty)
+        t.held.isHeld = false
+        await t.coordinator.sessionConfirmed()
+        #expect(t.opened.things == [ThingRef(.connections)])
+        // Once.
+        await t.coordinator.sessionConfirmed()
+        #expect(t.opened.things.count == 1)
     }
 
     @Test("each other notification opens its own card: recovery, what eido did, and connections")

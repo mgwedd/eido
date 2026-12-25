@@ -4,6 +4,8 @@ import Observation
 /// What the app needs from the system for push, so tests can stand in for it.
 @MainActor
 protocol PushSystem: AnyObject {
+    /// Whether this iPhone lets the app show alerts. Never asks.
+    func permission() async -> AlertPermission
     /// Asks the owner for permission to show alerts, once. True when alerts are allowed.
     func requestAuthorization() async -> Bool
     func registerForRemoteNotifications()
@@ -29,7 +31,7 @@ enum PushNotice: Equatable {
         switch self {
         case .nothingWaiting: "That approval was already decided, or is no longer waiting."
         case .unreachable: "Can't reach your Mac. Check that Tailscale is connected and tap the notification again."
-        case .sessionEnded: "Your session ended. Unlock Eido and tap the notification again."
+        case .sessionEnded: "Your session ended. Unlock eido and tap the notification again."
         }
     }
 }
@@ -53,25 +55,28 @@ final class PushCoordinator {
     private let open: (ThingRef) -> Void
     private let system: any PushSystem
     private let sessionRefused: () async -> Void
+    /// Whether the open session still waits for the gate's word, after the app was in the background.
+    private let isHeld: () -> Bool
 
     private var standing = Standing.launching
-    private var authorization: Task<Bool, Never>?
+    private var isAsking = false
     /// Whether the owner allows alerts; a token is useless to the gate without that.
     private var alertsAllowed = false
     private var token: String?
     /// The token the gate last accepted, so an unchanged token is not sent again.
     private var registered: String?
-    /// A tap that arrived before the session was open; opened when it is.
+    /// A tap that arrived before the session was open and confirmed; opened when it is.
     private var queued: PushEvent?
 
     init(
         gate: @escaping () -> GateClient?, open: @escaping (ThingRef) -> Void,
-        system: any PushSystem, sessionRefused: @escaping () async -> Void
+        system: any PushSystem, sessionRefused: @escaping () async -> Void, isHeld: @escaping () -> Bool
     ) {
         self.gate = gate
         self.open = open
         self.system = system
         self.sessionRefused = sessionRefused
+        self.isHeld = isHeld
     }
 
     func dismissNotice() { notice = nil }
@@ -91,28 +96,54 @@ final class PushCoordinator {
 
     private func sessionOpened() async {
         standing = .open
-        let task = authorization ?? Task { await system.requestAuthorization() }
-        authorization = task
-        alertsAllowed = await task.value
+        await settleQueued()
+        await followPermission()
+    }
+
+    /// The app came back and the gate said that the session still runs. The owner may have been in the
+    /// iPhone's settings meanwhile.
+    func sessionConfirmed() async {
+        await settleQueued()
+        await followPermission()
+    }
+
+    /// Registers where the owner allows alerts. Never asks for that.
+    private func followPermission() async {
+        alertsAllowed = await system.permission() == .allowed
         guard alertsAllowed, standing == .open else { return }
         system.registerForRemoteNotifications()
         await sendToken()
-        if let event = queued {
-            queued = nil
-            await settle(event)
-        }
+    }
+
+    /// Asks the owner to allow alerts, when nobody has yet and the Mac says that it can send them. Called
+    /// after the owner decided something that waited, which is what an alert would have told them of, and
+    /// when they ask for alerts themselves.
+    func offerAlerts() async {
+        guard standing == .open, !isHeld(), !isAsking, let gate = gate() else { return }
+        isAsking = true
+        defer { isAsking = false }
+        guard await system.permission() == .notAsked, await AlertSender.read(gate.api) == .ready,
+              standing == .open, !isHeld() else { return }
+        if await system.requestAuthorization() { await followPermission() }
+    }
+
+    private func settleQueued() async {
+        guard standing == .open, !isHeld(), let event = queued else { return }
+        queued = nil
+        await settle(event)
     }
 
     private func lock() {
         if standing != .lost { standing = .locked }
     }
 
-    /// The app is signing out while its session cookie is still held: ask the gate to drop this
-    /// device's tokens, then forget them here. A refusal or no answer changes nothing: a revoked
-    /// device's tokens are dropped by the gate itself, and the local cleanup runs either way.
-    func signOut() async {
-        if let gate = gate() { try? await gate.removeApns() }
+    /// The app signed out: push stops here at once, then the gate is asked to drop this device's tokens,
+    /// with the `cookies` of the session that was open. A refusal or no answer changes nothing: a
+    /// revoked device's tokens are dropped by the gate itself.
+    func signOut(from gate: GateClient, carrying cookies: [String: String]) async {
         deviceLost()
+        guard !cookies.isEmpty else { return }
+        try? await gate.removeApns(carrying: cookies)
     }
 
     /// Revoked, key lost or never enrolled: stop push for this device and forget what it held.
@@ -160,7 +191,7 @@ final class PushCoordinator {
         switch standing {
         case .launching, .locked: queued = event
         case .lost: break
-        case .open: await settle(event)
+        case .open: if isHeld() { queued = event } else { await settle(event) }
         }
     }
 

@@ -261,6 +261,7 @@ describe("prepare approval", () => {
   const prepared = {
     intentId: "i-1",
     kind: "email.send",
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload: '{"body":"Hi","subject":"Hi","to":["a@example.com"]}',
@@ -272,6 +273,29 @@ describe("prepare approval", () => {
 
   test("accepts a valid response", () => {
     expect(validateGatePrepareApproval(prepared).ok).toBe(true)
+  })
+
+  test("takes what the gate says beside the payload, and nothing it has no place for", () => {
+    const event = {
+      title: "[personal] Walk",
+      start: "2030-03-04T09:00:00Z",
+      end: "2030-03-04T10:00:00Z",
+      allDay: false,
+      guests: ["ada@example.com"],
+    }
+    const about = {
+      version: 1,
+      event: { now: event, joins: ["b@example.com"] },
+    }
+    const withAbout = (value: unknown) =>
+      validateGatePrepareApproval({ ...prepared, about: value })
+    expect(withAbout(about).ok).toBe(true)
+    expect(errorsOf(withAbout({ event: about.event }))).toEqual([
+      "$.about.version: required",
+    ])
+    expect(
+      withAbout({ ...about, event: { now: { ...event, uid: "x" } } }).ok
+    ).toBe(false)
   })
 
   test("rejects a nonce that is not 43 characters long", () => {
@@ -572,10 +596,11 @@ describe("decision result and error", () => {
     )
   })
 
-  test("a not-run list item needs its outcome, code and time, and the connector is optional", () => {
+  test("a not-run list item needs its party, outcome, code and time, and the connector is optional", () => {
     const item = {
       id: "i-1",
       kind: "email.send",
+      party: "eido",
       outcome: "refused",
       code: "missing_approval",
       at: "2026-05-01T10:00:00.000Z",
@@ -589,6 +614,11 @@ describe("decision result and error", () => {
     expect(errorsOf(validateGateNotRunList({ items: [withoutCode] }))).toEqual([
       "$.items[0].code: required",
     ])
+    const withoutParty: Record<string, unknown> = { ...item }
+    delete withoutParty["party"]
+    expect(errorsOf(validateGateNotRunList({ items: [withoutParty] }))).toEqual(
+      ["$.items[0].party: required"]
+    )
   })
 
   test("a not-run list cannot carry an executed outcome", () => {
@@ -599,6 +629,7 @@ describe("decision result and error", () => {
             {
               id: "i-1",
               kind: "email.send",
+              party: "eido",
               outcome: "executed",
               code: "x",
               at: "2026-05-01T10:00:00.000Z",

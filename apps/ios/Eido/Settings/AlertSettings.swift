@@ -52,3 +52,16 @@ enum AlertSender: Equatable, Sendable {
         }
     }
 }
+
+/// What the settings say about alerts, from what this iPhone allows and what the Mac can do.
+struct AlertStanding: Equatable, Sendable {
+    let permission: AlertPermission
+    let sender: AlertSender
+
+    /// Nothing on this iPhone brings alerts from a Mac that sends none, so then nothing is offered.
+    var canArrive: Bool { sender != .notSetUp }
+    /// The owner was never asked, and a yes would bring alerts.
+    var canAsk: Bool { sender == .ready && permission == .notAsked }
+    /// The iPhone lists the app under notifications only once the owner was asked.
+    var opensSettings: Bool { canArrive && permission != .notAsked }
+}

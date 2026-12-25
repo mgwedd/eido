@@ -61,9 +61,11 @@ struct UnseenNote: View {
 
     var body: some View {
         if let lines = ApprovalText.unseenLines(text) {
+            let excerpt = ApprovalText.excerpt(lines)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Holds characters you can't see, marked here:").foregroundStyle(Palette.stopped)
-                Text(verbatim: lines).foregroundStyle(Palette.ink)
+                Text(verbatim: excerpt?.start ?? lines).foregroundStyle(Palette.ink)
+                if let excerpt { Text("\(excerpt.left) more characters").foregroundStyle(Palette.muted) }
             }
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)

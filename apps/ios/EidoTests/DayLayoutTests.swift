@@ -154,6 +154,31 @@ struct DayLayoutTests {
         // What begins this very minute is not over yet.
         #expect(plan.ahead.map(\.id) == ["cluster going", "cluster ahead"])
         #expect(plan.tracks == 2)
+        #expect(plan.pastCount == 1)
+        #expect(!plan.isOver)
+    }
+
+    @Test("every event that is over is counted, folded or side by side")
+    func pastCount() {
+        let plan = DayPlan(events: [
+            dayEvent("a", 8, 8.5), dayEvent("b", 8.5, 8.75), dayEvent("c", 8.75, 9), dayEvent("long", 10, 12),
+            dayEvent("beside", 11, 12),
+        ], day: dayWhole, now: dayInstant(13))
+        #expect(plan.past.count == 2)
+        #expect(plan.pastCount == 5)
+        #expect(plan.isOver)
+    }
+
+    @Test("a day with nothing ahead says so once, and is at rest only when it is clear")
+    func free() {
+        func plan(_ events: [DayEvent]) -> DayPlan { DayPlan(events: events, day: dayWhole, now: dayInstant(12)) }
+        let clear = "Nothing is due and Apple Calendar is clear."
+        #expect(DayWords.free(plan([]), isClear: true) == clear)
+        #expect(DayWords.free(plan([]), isClear: false) == "No events today in Apple Calendar.")
+        #expect(DayWords.free(plan([dayEvent("over", 9, 10)]), isClear: true) == clear)
+        #expect(DayWords.free(plan([dayEvent("over", 9, 10)]), isClear: false) == nil)
+        #expect(DayWords.free(plan([dayEvent("ahead", 13, 14)]), isClear: true) == nil)
+        #expect(DayWords.free(plan([dayEvent("fair", 0, 24, allDay: true)]), isClear: true) == nil)
     }
 
     @Test("a day with a clock change is 23 or 25 hours, and an event across it keeps its real length")

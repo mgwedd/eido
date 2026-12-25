@@ -2,6 +2,7 @@
 
 import { Waypoints } from "lucide-react"
 
+import { areaThing } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { AdminInferenceView } from "@/components/admin-inference-view"
 import { AdminModelView } from "@/components/admin-model-view"
@@ -28,7 +29,9 @@ export default function ModelCard({ size }: ThingProps) {
               <Button
                 variant="outline"
                 className="min-h-11"
-                onClick={() => open("access")}
+                onClick={() =>
+                  open("access", { thing: areaThing("email"), party: "claude" })
+                }
               >
                 <Waypoints aria-hidden />
                 See what each one gets

@@ -29,6 +29,8 @@ final class ActivityLog {
     private let gate: GateClient
     private let core: CoreClient
     private var entries: [ActivityEntry] = []
+    /// The runs those rows belong to, as last read, by id.
+    private var runs: [String: ActivityRun] = [:]
     private var loadedReads = false
     private var generation = 0
     private var filled = 0
@@ -57,6 +59,7 @@ final class ActivityLog {
             entries = page.entries
             cursor = Self.next(after: page)
         }
+        learn(page.runs)
         loadedReads = everything
         hasLoaded = true
         more = .idle
@@ -76,6 +79,7 @@ final class ActivityLog {
             guard cursor == before, loadedReads == everything else { return }
             let known = Set(entries.map(\.seq))
             entries += page.entries.filter { !known.contains($0.seq) }
+            learn(page.runs)
             cursor = Self.next(after: page)
             more = .idle
             arrange(now: now)
@@ -100,7 +104,7 @@ final class ActivityLog {
     var unnamed: [String] {
         var wanted: [String] = issues.filter { $0.title == nil }.compactMap(\.thingsTodoId)
         for day in days {
-            wanted += day.deeds.filter { $0.name == nil }.compactMap(\.entry.thingsTodoId)
+            wanted += day.deeds.filter { $0.name == nil && $0.run == nil }.compactMap(\.entry.thingsTodoId)
         }
         var seen: Set<String> = []
         let todoIds = wanted.filter { todos[$0] == nil && seen.insert($0).inserted }
@@ -130,8 +134,12 @@ final class ActivityLog {
         return title
     }
 
+    private func learn(_ read: [ActivityRun]?) {
+        for run in read ?? [] { runs[run.id] = run }
+    }
+
     private func arrange(now: Date) {
-        days = ActivityDays.days(entries, hidden: Set(issues.map(\.id)), now: now)
+        days = ActivityDays.days(entries, hidden: Set(issues.map(\.id)), runs: Array(runs.values), now: now)
     }
 
     nonisolated static func next(after page: ActivityPage) -> Int? {

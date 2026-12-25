@@ -27,7 +27,10 @@ private struct ApprovalPane: View {
     /// Where to go after this one, kept while this one was still in the list.
     @State private var upcoming: String?
     @State private var wasListed = false
+    /// The list held this one once, so a list without it is one that was read after the decision.
+    @State private var wasSeen = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(session: Session, intent: String, open: @escaping (String) -> Void) {
         self.session = session
@@ -47,6 +50,9 @@ private struct ApprovalPane: View {
         return WaitingQueue.ordered(items).first?.id
     }
 
+    /// How many still wait after this one, once it is decided and the list came back without it.
+    private var left: Int? { model.step.isOver && wasSeen ? session.waiting.left(after: [model.intentId]) : nil }
+
     /// The to-do is already settled in Things, so turning this down comes first. A finished to-do
     /// can still be changed, unless Things no longer has it.
     private var settled: String? {
@@ -62,14 +68,24 @@ private struct ApprovalPane: View {
         }
     }
 
+    /// What was approved and still runs has not arrived, so nothing is seen to arrive.
+    private var isStillRunning: Bool {
+        if case .decided(let outcome) = model.step { outcome.isRunning } else { false }
+    }
+
+    /// Only what comes after a decision moves into place. What can be approved is there at once.
+    private var settling: Animation? { model.step.isOver ? Motion.settle(reduceMotion) : nil }
+
     var body: some View {
         // Another payload, or the reader, starts from its top.
-        FootedPage(place: "\(model.version) \(reading?.id ?? "")") {
+        ReadingPage(place: "\(model.version) \(reading?.id ?? "")") {
             page
         } foot: {
             ApprovalBar(
-                model: model, session: session, next: next, turnDownFirst: settled != nil,
+                model: model, session: session, next: next, left: left, turnDownFirst: settled != nil,
                 turnDown: { isTurningDown = true }, edit: { isEditing = true }, open: open, close: { dismiss() })
+                .animation(settling, value: model.step.isOver)
+                .animation(settling, value: left)
         }
         .toolbar {
             if canSkip, let next {
@@ -91,11 +107,13 @@ private struct ApprovalPane: View {
         .onChange(of: model.version) { reading = nil }
         .onChange(of: model.notice) { _, notice in if let notice { say(notice.text) } }
         .onChange(of: model.step) { _, step in announce(step) }
+        .sensoryFeedback(trigger: model.step) { before, step in step.feedback(after: before) }
         .sheet(isPresented: $isTurningDown) {
             TurnDownSheet { reason in
                 isTurningDown = false
                 Task { await model.turnDown(reason) }
             }
+            .demoMark(session.isDemo)
         }
         .sheet(isPresented: $isEditing) { editor }
     }
@@ -144,8 +162,11 @@ private struct ApprovalPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ApprovalBody(
-                content: content, names: names, state: state, session: session, original: model.original
+                content: content, names: names.unless(model.facts), state: state, session: session,
+                original: model.original
             ) { reading = $0 }
+                .environment(\.flowIsDrawn, !isStillRunning)
+            if let facts = model.facts { ApprovalFactsView(facts: facts) { reading = $0 } }
             ApprovalOrigin(approval: approval, waited: waited, session: session)
         }
     }
@@ -179,6 +200,7 @@ private struct ApprovalPane: View {
             ApprovalEditor(session: session, approval: approval) { fresh in
                 isEditing = false
                 wasListed = false
+                wasSeen = false
                 model.edited(fresh)
             }
         }
@@ -189,6 +211,7 @@ private struct ApprovalPane: View {
     private func follow(_ items: [WaitingItem]) {
         if items.contains(where: { $0.id == model.intentId }) {
             wasListed = true
+            wasSeen = true
             upcoming = WaitingQueue.next(after: model.intentId, in: items)
         } else if wasListed, session.waiting.problem == nil, !isEditing, !model.isConfirm {
             wasListed = false
@@ -199,7 +222,9 @@ private struct ApprovalPane: View {
 
     private func announce(_ step: ApprovalModel.Step) {
         switch step {
-        case .decided(let outcome): say(outcome.text)
+        case .decided(let outcome):
+            session.decided()
+            say(outcome.text)
         case .gone(let problem), .blocked(let problem): say(problem.message)
         case .unconfirmed(let text): say(text)
         case .loading, .ready: break

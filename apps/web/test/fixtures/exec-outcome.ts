@@ -9,6 +9,7 @@ const UNKNOWN_ID = "c3a85d72-6e0f-4b19-a7d4-90b2e1f58c36"
 const refusedRow: NotRunRow = {
   id: REFUSED_ID,
   kind: "email.send",
+  party: "eido",
   connector: "gmail",
   outcome: "refused",
   code: "policy_denied",
@@ -17,6 +18,7 @@ const refusedRow: NotRunRow = {
 const failedRow: NotRunRow = {
   id: FAILED_ID,
   kind: "calendar.create",
+  party: "claude",
   connector: "apple-eventkit",
   outcome: "failed",
   code: "connector_error",
@@ -25,6 +27,7 @@ const failedRow: NotRunRow = {
 const unknownRow: NotRunRow = {
   id: UNKNOWN_ID,
   kind: "email.send",
+  party: "eido",
   outcome: "unknown",
   code: "outcome_unknown",
   at: "2026-10-18T09:06:12.000Z",

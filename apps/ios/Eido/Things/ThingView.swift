@@ -10,7 +10,7 @@ struct ThingView: View {
     let size: ThingSize
 
     /// The things that scroll by themselves at full size, some with buttons pinned under the text.
-    private static let scrolling: Set<ThingKind> = [.day, .waiting, .done, .clean, .connections]
+    private static let scrolling: Set<ThingKind> = [.day, .waiting, .done, .access, .clean, .connections]
 
     var body: some View {
         if size == .full, !Self.scrolling.contains(ref.kind) {
@@ -27,11 +27,14 @@ struct ThingView: View {
         case .waiting: WaitingCard(session: session, intent: ref.params["intent"], size: size)
         case .bills: BillsCard(session: session, obligation: ref.params["obligation"])
         case .replies: RepliesCard(session: session)
-        case .documents: DocumentsCard(session: session, entity: ref.params["entity"])
+        case .documents: DocumentsCard(
+            session: session, entity: ref.params["entity"], search: ref.params["q"], size: size)
         case .document: DocumentCard(session: session, id: ref.params["id"] ?? "")
-        case .money: MoneyCard(session: session)
-        case .done: DoneCard(session: session, intent: ref.params["intent"], size: size)
-        case .chats: ChatsCard(session: session, search: ref.params["search"], conversation: ref.params["conversation"])
+        case .money: MoneyCard(session: session, account: ref.params["account"], size: size)
+        case .done: DoneCard(session: session, intent: ref.params["intent"], run: ref.params["run"], size: size)
+        case .chats: ChatsCard(
+            session: session, search: ref.params["search"], conversation: ref.params["conversation"], size: size)
+        case .access: AccessCard(session: session, params: ref.params, size: size)
         case .clean: CleanCard(session: session, size: size)
         case .connections: ConnectionsCard(session: session, connector: ref.params["connector"], size: size)
         case .you: YouCard(session: session)
@@ -59,6 +62,9 @@ extension View {
 struct ThingCard: View {
     let card: ChatModel.Card
     let session: Session
+    /// Where the full screen grows from, and what opens it.
+    let zoom: Namespace.ID
+    let openFull: () -> Void
     @State private var title: String?
     @AccessibilityFocusState private var titleFocused: Bool
 
@@ -74,7 +80,7 @@ struct ThingCard: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline) {
@@ -84,13 +90,7 @@ struct ThingCard: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($titleFocused)
                     Spacer(minLength: 8)
-                    if thing?.opensFull == true {
-                        Button("Open full size", systemImage: "arrow.up.left.and.arrow.down.right") {
-                            session.chat.show(card.ref)
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.quiet)
-                    }
+                    if thing?.opensFull == true { fullSize }
                 }
                 ThingView(ref: card.ref, session: session, size: .card)
             }
@@ -98,9 +98,25 @@ struct ThingCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.card, in: RoundedRectangle(cornerRadius: 18))
             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.border) }
+            .matchedTransitionSource(id: card.ref, in: zoom)
             .onPreferenceChange(ThingTitleKey.self) { [$title] value in $title.wrappedValue = value }
             .onAppear { titleFocused = true }
         }
+    }
+
+    /// The mark sits in the card's corner, and what takes the tap reaches past it to the edge.
+    private var fullSize: some View {
+        Button(action: openFull) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Palette.muted)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel("Open full size")
+        .padding(.vertical, -10)
+        .padding(.trailing, -12)
     }
 }
 
@@ -116,6 +132,7 @@ struct ThingScreen: View {
             ThingView(ref: ref, session: session, size: .full)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Palette.background)
+                .demoMark(session.isDemo)
                 .onPreferenceChange(ThingTitleKey.self) { [$title] value in $title.wrappedValue = value }
                 .navigationTitle(title ?? Thing.of(ref.kind)?.title ?? "Document")
                 .navigationBarTitleDisplayMode(.inline)

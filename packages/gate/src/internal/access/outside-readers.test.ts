@@ -1,0 +1,163 @@
+import { validateGateOutsideReaders } from "@eido/schemas"
+import type {
+  GateAccessRules,
+  GateOutsideReaders,
+  InferenceBucket,
+} from "@eido/schemas"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import type { Reply } from "../http"
+import {
+  prepareInferenceRoutes,
+  setInferenceRoutes,
+} from "../inference/assignments"
+import { vendorKeyEntry } from "../inference/vendor-key"
+import { phoneHandler } from "../phone-routes"
+import type { PhoneState } from "../phone-routes"
+import { loadPolicy } from "../policy"
+import { SESSION_COOKIE, startSession } from "../sessions"
+import { WEBAUTHN } from "../test-fixtures"
+import { InMemoryVault, KeychainLockedError } from "../vault/vault"
+import { guardedGate } from "./guarded.test-support"
+import type { GuardedGate } from "./guarded.test-support"
+import { accessHash, accessState, accessTable } from "./layers"
+
+const HOST = "gate.example.invalid"
+const NOW = new Date("2026-12-20T09:00:00.000Z")
+
+let gate: GuardedGate
+let extra: Partial<PhoneState>
+let vault: InMemoryVault
+beforeEach(() => {
+  gate = guardedGate()
+  vault = new InMemoryVault()
+  extra = { vault }
+})
+afterEach(() => {
+  gate.cleanup()
+})
+
+async function call(withSession = true): Promise<Reply> {
+  const { token } = startSession(gate.db, gate.credentialId, NOW)
+  const { policy } = loadPolicy(gate.db, {
+    dataDir: "/nonexistent",
+    ownerAddresses: [],
+    allowedRoots: [],
+  })
+  return phoneHandler({
+    gate: () => ({ db: gate.db, policy, webAuthn: WEBAUTHN, ...extra }),
+    allowedHosts: [HOST],
+    basePath: "",
+    now: () => NOW,
+  })({
+    method: "GET",
+    path: "/access/outside",
+    query: new URLSearchParams(),
+    headers: {
+      host: HOST,
+      ...(withSession ? { cookie: `${SESSION_COOKIE}=${token}` } : {}),
+    },
+    body: () => Promise.resolve({ ok: true, text: "" }),
+  })
+}
+
+async function readers(): Promise<GateOutsideReaders["readers"]> {
+  const reply = await call()
+  expect(reply.status).toBe(200)
+  const checked = validateGateOutsideReaders(reply.body)
+  if (!checked.ok) throw new Error(checked.errors.join("; "))
+  return checked.value.readers
+}
+
+function signRoutes(buckets: InferenceBucket[]): void {
+  const prepared = prepareInferenceRoutes(gate.db, { buckets })
+  setInferenceRoutes(
+    gate.db,
+    { buckets },
+    { config: WEBAUTHN, request: gate.sign(prepared) }
+  )
+}
+
+function signRules(rules: GateAccessRules): void {
+  const value = { rules, replaces: accessHash(accessState(gate.db).layers) }
+  const prepared = accessTable.prepare(gate.db, value)
+  accessTable.set(gate.db, value, {
+    config: WEBAUTHN,
+    request: gate.sign(prepared),
+  })
+}
+
+const PLANS: InferenceBucket = {
+  name: "plans",
+  kinds: ["ask.plan"],
+  provider: { vendor: "anthropic", model: "model-a" },
+  escalateTo: [{ vendor: "openai", model: "model-b" }],
+}
+const PROTON_MAIL: InferenceBucket = {
+  name: "proton mail",
+  kinds: ["digest.summarize"],
+  sources: ["proton-mail"],
+  provider: { vendor: "lumo", model: "model-c" },
+}
+
+describe("GET /access/outside", () => {
+  it("needs a session", async () => {
+    expect((await call(false)).status).toBe(401)
+  })
+
+  it("names nobody while everything stays on the Mac", async () => {
+    await vault.set(vendorKeyEntry("anthropic"), "key")
+    expect(await readers()).toEqual([])
+  })
+
+  it("names the vendors of the signed list that have a key, and what each gets", async () => {
+    signRoutes([PLANS, PROTON_MAIL])
+    await vault.set(vendorKeyEntry("openai"), "key")
+    await vault.set(vendorKeyEntry("lumo"), "key")
+    expect(await readers()).toEqual([
+      { party: "openai", name: "OpenAI", asked: true, reads: [] },
+      {
+        party: "lumo",
+        name: "Proton Lumo",
+        asked: false,
+        reads: [{ area: "email", see: 100 }],
+      },
+    ])
+  })
+
+  it("names the assistant with the most each area gives it, once its link is set up", async () => {
+    signRules({
+      edition: 1,
+      dial: 0,
+      groups: [],
+      lines: [
+        { party: "claude", thing: "area:email", see: 45, hide: [], act: 0 },
+        { party: "claude", thing: "area:todos", see: 100, hide: [], act: 1 },
+      ],
+    })
+    expect(await readers()).toEqual([])
+    extra = { vault, assistantSurfaces: ["things"] }
+    expect(await readers()).toEqual([
+      {
+        party: "claude",
+        name: "Claude",
+        asked: false,
+        reads: [
+          { area: "email", see: 45 },
+          { area: "todos", see: 100 },
+        ],
+      },
+    ])
+  })
+
+  it("is 503, and not nobody, when the keys cannot be read", async () => {
+    signRoutes([PLANS])
+    extra = {
+      vault: {
+        get: () => Promise.reject(new KeychainLockedError()),
+        set: () => Promise.resolve(),
+        delete: () => Promise.resolve(),
+      },
+    }
+    expect((await call()).status).toBe(503)
+  })
+})

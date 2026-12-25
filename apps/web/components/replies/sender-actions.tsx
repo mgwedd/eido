@@ -50,6 +50,7 @@ export function SenderActions({
   owes,
   notImportant,
   signing,
+  onChanged,
   onSaid,
 }: {
   address: string
@@ -60,6 +61,8 @@ export function SenderActions({
   owes: boolean
   notImportant: boolean
   signing: Signing
+  /** What the gate holds may have changed. */
+  onChanged: () => void
   /** Something was done, so the list is read again. */
   onSaid: (said: Said) => void
 }) {
@@ -79,6 +82,7 @@ export function SenderActions({
     busy.current = true
     void action().finally(() => {
       busy.current = false
+      onChanged()
     })
   }
 
@@ -123,7 +127,7 @@ export function SenderActions({
           }
         : execution === "refused"
           ? {
-              text: `The gate refused to run this. ${NOTHING}`,
+              text: `eido did not do it. ${NOTHING}`,
               alert: true,
               intentId,
             }

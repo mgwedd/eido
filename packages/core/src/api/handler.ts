@@ -221,6 +221,11 @@ export interface ApiDeps {
       conversationId: string
       /** The question was said aloud, so a change proposed from it waits for the owner. */
       spoken: boolean
+      /**
+       * The AIs outside eido that may be asked about it, of those the owner's rules allow. Unset, the
+       * rules alone decide.
+       */
+      outside?: readonly string[]
       /** The caller's id for the question, which its stored turn takes. */
       askId?: string
     }
@@ -310,6 +315,7 @@ const STATUS: Record<ErrorCode, number> = {
   gate_refused: 422,
   connector_paused: 409,
   draft_exists: 409,
+  value_changed: 409,
   no_draft: 422,
   unauthenticated: 401,
   forbidden: 403,
@@ -734,7 +740,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           return failure("invalid_transition", "the collection is archived")
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
-      const { askId, spoken = false } = validation.value
+      const { askId, spoken = false, outside } = validation.value
       const asked = { role, conversationId, question }
       const earlier =
         askId === undefined ? undefined : once.earlier(askId, asked)
@@ -755,6 +761,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           conversationId,
           spoken,
           signal,
+          ...(outside === undefined ? {} : { outside }),
           ...(askId === undefined ? {} : { askId }),
           ...hears,
         }).finally(stopping.end)
@@ -1413,11 +1420,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: toFieldErrors(valid.errors),
         })
       }
+      const { field, value, shown } = valid.value
+      if (value === undefined && shown === undefined) {
+        const message = "say which value is confirmed"
+        return failure("invalid", message, {
+          fields: [{ field: "shown", message }],
+        })
+      }
       try {
         const result = await confirmExtractionField(deps.documents.db, {
           extractionId: Number(confirmMatch[1]),
-          field: valid.value.field,
-          value: valid.value.value,
+          field,
+          value,
+          shown,
           threshold: deps.documents.threshold,
         })
         return json(result)
@@ -1430,6 +1445,9 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
             return failure("invalid", error.message, {
               fields: [{ field: "value", message: error.message }],
             })
+          }
+          if (error.code === "value_changed") {
+            return failure("value_changed", error.message)
           }
           return failure("bad_request", error.message)
         }

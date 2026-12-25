@@ -7,7 +7,11 @@ import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { PROTON_CONNECTOR } from "./bridge/config"
 import { createExecutor } from "./executor"
 import type { WriteTransport } from "./executor"
-import { gmailProbe, gmailWriteTransport } from "./gmail-transport"
+import {
+  gmailProbe,
+  gmailSummaries,
+  gmailWriteTransport,
+} from "./gmail-transport"
 import { BRIDGE_WRITERS } from "./bridge/writers"
 import {
   GMAIL_BATCH_MODIFY_PATH,
@@ -1953,6 +1957,31 @@ describe("a draft's discarded status (#549)", () => {
     expect(await discarded(f)).toBe(false)
   })
 
+  it.each(["another trash", "no JSON"])(
+    "still answers, and as it was, when another trash was altered to %s",
+    async (what) => {
+      const f = await draftDiscardFixture()
+      const other = proposeIntent(f, {
+        kind: "email.trash",
+        connector: "gmail",
+        args: { messageIds: ["unrelated"] },
+      })
+      approve(f, other.intentId)
+      expect((await f.executor.execute(other.intentId)).ok).toBe(true)
+      f.db.prepare("UPDATE intents SET payload_json = ? WHERE id = ?").run(
+        what === "no JSON"
+          ? "not json"
+          : JSON.stringify({
+              kind: "email.trash",
+              connector: "gmail",
+              args: { messageIds: ["message-1"] },
+            }),
+        other.intentId
+      )
+      expect(await discarded(f)).toBe(false)
+    }
+  )
+
   it("ignores a trash of another message", async () => {
     const f = await draftDiscardFixture()
     const other = proposeIntent(f, {
@@ -2086,5 +2115,70 @@ describe("gmailProbe", () => {
       fetch: send,
     })
     expect(await probe()).toBe("unavailable")
+  })
+})
+
+describe("gmailSummaries", () => {
+  const letter = (subject: string) =>
+    Response.json({
+      payload: {
+        headers: [
+          { name: "SUBJECT", value: subject },
+          { name: "From", value: "Ada <ada@example.com>" },
+          { name: "Date", value: "Mon, 01 Oct 2029 09:00:00 +0200" },
+        ],
+      },
+    })
+
+  it("reads the headers of each message and leaves out one that is gone", async () => {
+    s = pinnedGmail(true)
+    const asked: URL[] = []
+    const found = await gmailSummaries(
+      {
+        db: s.db,
+        vault: await vaultWithToken(),
+        fetch: (input) => {
+          const url = new URL(input instanceof Request ? input.url : input)
+          asked.push(url)
+          return Promise.resolve(
+            url.pathname.endsWith("/gone")
+              ? new Response("{}", { status: 404 })
+              : letter("Slides")
+          )
+        },
+      },
+      ["m1", "gone"]
+    )
+    expect([...found]).toEqual([
+      [
+        "m1",
+        {
+          subject: "Slides",
+          from: "Ada <ada@example.com>",
+          date: "2029-10-01T07:00:00.000Z",
+        },
+      ],
+    ])
+    // Nothing of a message but these headers is asked for.
+    expect(asked[0]?.searchParams.get("format")).toBe("metadata")
+    expect(asked[0]?.searchParams.getAll("metadataHeaders")).toEqual([
+      "Subject",
+      "From",
+      "Date",
+    ])
+  })
+
+  it("fails rather than leave out a message Gmail could not answer for", async () => {
+    s = pinnedGmail(true)
+    await expect(
+      gmailSummaries(
+        {
+          db: s.db,
+          vault: await vaultWithToken(),
+          fetch: () => Promise.resolve(new Response("{}", { status: 500 })),
+        },
+        ["m1"]
+      )
+    ).rejects.toThrow("500")
   })
 })

@@ -59,7 +59,11 @@ describe("audit chain", () => {
 
   it("takes only an action Activity has words for", () => {
     const db = openControlDb(":memory:")
-    const entry = { actor: "system", target: "c", detailHash: EMPTY }
+    const entry = {
+      actor: "system" as const,
+      target: "c",
+      detailHash: EMPTY,
+    }
     // The typecheck fails here when `append` accepts an action with no label, and at the caller
     // when a new action is written without adding one to `gate-audit-actions.ts`.
     // @ts-expect-error: a new read has no label yet

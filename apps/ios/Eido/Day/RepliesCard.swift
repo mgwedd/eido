@@ -5,6 +5,10 @@ struct RepliesCard: View {
     let session: Session
     @State private var model: RepliesModel
     @State private var opened: Set<Int> = []
+    @State private var showsAll = false
+
+    /// Rows shown before "Show more".
+    private static let folded = 5
 
     init(session: Session) {
         self.session = session
@@ -20,10 +24,13 @@ struct RepliesCard: View {
             if let missing = model.missingMail {
                 ProblemNote(text: missing, action: ("See connections", { session.chat.show(ThingRef(.connections)) }))
             }
-            Loaded(loader: model.owed) { _ in owedRows }
-            // While the first list can't be read, one note says so for both.
-            if model.owed.value != nil { Loaded(loader: model.awaited) { _ in awaitedRows } }
+            Loaded(loader: model.owed, others: [model.awaited], rows: 3) { _ in
+                owedRows
+                awaitedRows
+            }
         }
+        .settles(on: opened)
+        .settles(on: model.awaited.value == nil)
         .frame(maxWidth: .infinity, alignment: .leading)
         .thingTitle(model.owed.value != nil && model.owedCount == 0 ? "You owe no replies" : nil)
         .reads(model.owed, in: session)
@@ -31,18 +38,27 @@ struct RepliesCard: View {
         .reads(model.connections, in: session)
     }
 
+    private var isMailRead: Bool {
+        model.connections.value != nil && model.connections.problem == nil && model.missingMail == nil
+    }
+
     @ViewBuilder
     private var owedRows: some View {
         let rows = model.owedRows
         if rows.isEmpty {
-            Text("Nobody is waiting to hear from you.").foregroundStyle(Palette.muted).frame(minHeight: 44)
+            // With a mail connection stopped, or not known to work, somebody may be.
+            EmptyNote(text: "Nobody is waiting to hear from you.", isDone: isMailRead)
         } else if let today {
             ThingRows {
-                ForEach(rows) { reply in
+                ForEach(showsAll ? rows : Array(rows.prefix(Self.folded))) { reply in
                     OwedRow(
                         reply: reply, today: today, model: model, session: session, isOpen: opened.contains(reply.id),
                         toggle: { toggle(reply) })
                 }
+            }
+            if rows.count > Self.folded {
+                Button(showsAll ? "Show less" : "Show \(rows.count - Self.folded) more") { showsAll.toggle() }
+                    .buttonStyle(.quiet)
             }
         }
     }
@@ -55,6 +71,7 @@ struct RepliesCard: View {
                 Text("You wait for them")
                     .font(.headline)
                     .foregroundStyle(Palette.ink)
+                    .padding(.top, 4)
                     .accessibilityAddTraits(.isHeader)
                 ThingRows {
                     ForEach(rows) { item in AwaitedRow(item: item, today: today, model: model, session: session) }
@@ -84,7 +101,10 @@ private struct OwedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ThingRow(
-                title: reply.who, detail: detail, opens: !isOpen, spokenState: isOpen ? "Open" : nil, action: toggle
+                title: reply.who, detail: detail, opens: !isOpen, spokenState: isOpen ? "Open" : nil,
+                badge: reply.isText
+                    ? RowBadge(symbol: "message", spoken: "by text") : RowBadge(symbol: "envelope", spoken: "by email"),
+                action: toggle
             ) {
                 StateDot(state: model.isSettled(reply.id) ? .done : .waiting)
             }
@@ -220,7 +240,7 @@ private struct PreparedReplyView: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
                 .accessibilityLabel(ApprovalText.line(option.outcome))
                 .accessibilityAddTraits(choice == index ? [.isButton, .isSelected] : .isButton)
             }
@@ -314,11 +334,7 @@ private struct RowActions<Actions: View>: View {
             case .settled(let canUndo, _)?: settled(canUndo)
             case .draftFailed?, .settleFailed?, nil: buttons
             }
-            if let problem {
-                Text(problem)
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.stopped)
-            }
+            if let problem { ProblemNote(text: problem) }
         }
     }
 

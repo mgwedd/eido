@@ -361,7 +361,7 @@ struct ApprovalBatchTests {
         ]
         #expect(BatchRules.summary(results) == "Approved 4. 2 did not go through. 1 still running.")
         #expect(results[1].text(kind: "things.add_todo") == "Approved and still running. If it does not finish, What eido did says so.")
-        #expect(results[3].text(kind: "things.add_todo") == "Eido can't tell whether this went through. Check where it was going. Eido won't do it again.")
+        #expect(results[3].text(kind: "things.add_todo") == "eido can't tell whether this went through. Check where it was going. eido won't do it again.")
     }
 
     @Test("why one is alone", arguments: [

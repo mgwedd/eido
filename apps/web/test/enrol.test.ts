@@ -238,7 +238,7 @@ describe("enrol", () => {
     })
     expect(await enrol("X", "h")).toMatchObject({
       reason: "rejected",
-      message: "The gate sent an answer Eido could not read.",
+      message: "eido's answer could not be read.",
     })
   })
 

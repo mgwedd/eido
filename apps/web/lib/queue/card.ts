@@ -1,7 +1,7 @@
 import {
   validateIntent,
   type ConfirmFieldIntent,
-  type GateIntentHistory,
+  type GateApprovalAboutEvent,
   type GateRejectReason,
 } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
@@ -169,13 +169,20 @@ function dayText(text: string): string {
 
 const pad = (value: number) => String(value).padStart(2, "0")
 
-/** Said beside a day to schedule for that is over on this device: approving still runs as signed. */
-function passedRemark(
+/**
+ * What a value does beyond what it says: tags and a draft take something away, and a day to schedule
+ * for may be over on this device, though approving still runs as signed.
+ */
+function remarkOn(
   kind: string,
   key: string,
   value: unknown,
   now: Date
 ): string | undefined {
+  if (kind === "things.update_todo" && key === "tags")
+    return "This replaces all the tags the to-do has now"
+  if (kind === "email.send" && key === "draftId")
+    return "Sending uses up this draft, so it leaves your drafts"
   if (!isThings(kind) || key !== "when") return undefined
   if (typeof value !== "string" || !DATE_ONLY.test(value)) return undefined
   const today = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
@@ -387,7 +394,7 @@ function titleFor(kind: string, args: Args): string {
     case "email.forward":
       return to ? `Forward to ${to}` : "Forward"
     case "messages.send":
-      return to ? `Message to ${to}` : "Message"
+      return to ? `Text to ${to}` : "Text"
     case "email.label":
       return `Label ${messages(args)}`
     case "email.archive":
@@ -527,7 +534,7 @@ function fieldsOf(
       return { label: "When", value: when }
     const value = args[key]
     const source = Object.hasOwn(SOURCES, key) ? SOURCES[key] : undefined
-    const remark = passedRemark(kind, key, value, now)
+    const remark = remarkOn(kind, key, value, now)
     const files = key === "attachments" ? filesOf(value) : undefined
     if (files !== undefined)
       return {
@@ -568,6 +575,19 @@ export function restOfFields(
   return parsed === undefined ? [] : fieldsOf(kind, parsed, new Date(), drawn)
 }
 
+/** An event the gate describes beside a payload, in the words and the order a new one is shown in. */
+export const eventFields = (event: GateApprovalAboutEvent): CardField[] =>
+  fieldsOf(
+    "calendar.create",
+    { args: { ...event }, beside: {} },
+    new Date()
+  ).map((field) =>
+    field.label === LABELS["guests"] ? { ...field, label: "Guests" } : field
+  )
+
+/** A moment in the device's zone, with the zone named. */
+export const momentText = (iso: string): string => timeText("", "at", iso, {})
+
 /** "Gmail": the account a payload is carried out by; null when it names none. */
 export const accountIn = (kind: string, payload: string): string | null =>
   accountField(kind, parsePayload(payload)?.beside ?? {})[0]?.value ?? null
@@ -595,53 +615,6 @@ export function buildCard(
     ...(todoId === undefined ? {} : { todoId }),
     fields: fieldsOf(kind, parsed, now),
   }
-}
-
-export type HistoryRow = {
-  key: string
-  time: string
-  iso: string
-  change: string
-  actor: string
-  reason?: string
-}
-
-const ACTORS: Readonly<Record<string, string>> = {
-  "data-plane": "Agent",
-  policy: "Policy",
-  approver: "You",
-  executor: "Eido",
-  system: "System",
-}
-
-/**
- * Oldest first, as the gate sends it. An undo is an executed to executed entry. The entry that
- * created an edited intent carries the reason `edited`; `editedFrom` (the original's id, from
- * the pending list) names which intent it replaced.
- */
-export function historyRows(
-  history: GateIntentHistory,
-  formatTime: (iso: string) => string,
-  editedFrom?: string
-): HistoryRow[] {
-  return history.entries.map((entry, index) => {
-    const undo = entry.from === "executed" && entry.to === "executed"
-    const creation = entry.from === null && entry.reason === "edited"
-    const reason =
-      creation && editedFrom ? `edited from ${editedFrom}` : entry.reason
-    return {
-      key: `${entry.at}-${index}`,
-      time: formatTime(entry.at),
-      iso: entry.at,
-      change: undo
-        ? "undone"
-        : entry.from === null
-          ? entry.to
-          : `${entry.from} to ${entry.to}`,
-      actor: ACTORS[entry.actor] ?? entry.actor,
-      ...(reason ? { reason } : {}),
-    }
-  })
 }
 
 export const REJECT_REASONS: readonly {

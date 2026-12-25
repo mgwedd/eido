@@ -475,7 +475,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     ).toEqual([])
   })
 
-  it("waits at 'asks every time' where the same step of eido's own runs", () => {
+  it("waits where a rule asks before every change and the same step of eido's own runs", () => {
     const s = fresh()
     rules(s, 1)
     expect(ok(proposeKind(s, sample("things.add_todo")))).toMatchObject({
@@ -487,7 +487,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     expect(partyOf(s.db, waits.intentId)).toBe("claude")
   })
 
-  it("runs at 'asks when it matters' only a kind a connector may ever run, and audits it", () => {
+  it("runs unasked, where a rule lets it, only a kind a connector may ever run, and audits it", () => {
     const s = fresh()
     rules(s, 2)
     const ran = ok(fromClaude(s, sample("things.add_todo")))
@@ -1410,8 +1410,15 @@ describe("a kind with no writer (#1409)", () => {
       )
     ).intentId
     const runnable = ok(proposeKind(s, sample("email.send"))).intentId
+    const altered = ok(proposeKind(s, sample("email.reply"))).intentId
+    s.db
+      .prepare("UPDATE intents SET payload_json = 'not json' WHERE id = ?")
+      .run(altered)
     rejectWithoutWriter(s.db, noCalendar(s))
-    expect(pendingIntents(s.db).map((row) => row.id)).toEqual([runnable])
+    expect(pendingIntents(s.db).map((row) => row.id)).toEqual([
+      runnable,
+      altered,
+    ])
     expect(intentHistory(s.db, stuck)?.at(-1)).toMatchObject({
       from: "pending",
       to: "rejected",

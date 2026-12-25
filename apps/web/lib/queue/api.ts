@@ -6,6 +6,7 @@ import {
   validateGateIntentHistory,
   validateGatePendingIntentList,
   validateGatePrepareApproval,
+  type CoreApiConfirmExtractionRequest,
   type GateDecisionRequest,
   type GateDecisionResult,
   type GateEditRequest,
@@ -14,6 +15,7 @@ import {
   type GateRejectReason,
 } from "@eido/schemas"
 import type { ApprovalResult } from "@/lib/approval/sign"
+import type { ConfirmFieldCardData } from "@/lib/queue/card"
 import type { PendingIntent } from "@/lib/today"
 
 const APPROVALS_URL = "/api/gate/approvals"
@@ -131,7 +133,7 @@ export async function rejectIntent(
         ok: false,
         error: {
           code: "invalid_response",
-          message: `Eido could not do this (${String(response.status)}).`,
+          message: `eido could not do this (${String(response.status)}).`,
         },
       }
     const parsed = validateGateDecisionResult(await response.json())
@@ -141,7 +143,7 @@ export async function rejectIntent(
           ok: false,
           error: {
             code: "invalid_response",
-            message: "Eido’s answer could not be read.",
+            message: "eido’s answer could not be read.",
           },
         }
   } catch {
@@ -216,38 +218,43 @@ export async function editIntent(
           ok: false,
           error: { code: refusal.value.code, message: refusal.value.message },
         }
-      return other(`Eido could not do this (${String(response.status)}).`)
+      return other(`eido could not do this (${String(response.status)}).`)
     }
     const parsed = validateGatePrepareApproval(json)
     return parsed.ok
       ? { ok: true, value: parsed.value }
-      : other("Eido’s answer could not be read.")
+      : other("eido’s answer could not be read.")
   } catch {
-    return other(`Eido could not do this (${String(response.status)}).`)
+    return other(`eido could not do this (${String(response.status)}).`)
   }
 }
 
+/**
+ * Confirms the value that was on screen, or saves the owner's correction of it, then closes the
+ * card. Core refuses when it holds another value by now.
+ */
 export async function confirmFieldIntent(
   intentId: string,
-  extractionId: string | number,
-  field: string,
-  value?: unknown
+  { extractionId, field, value }: ConfirmFieldCardData,
+  correction?: string
 ): Promise<{ ok: true; state: string } | { ok: false; message: string }> {
   try {
     const coreRes = await tracedFetch(
-      `/api/core/extractions/${encodeURIComponent(String(extractionId))}/confirm`,
+      `/api/core/extractions/${encodeURIComponent(extractionId)}/confirm`,
       {
         method: "POST",
         cache: "no-store",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           field,
-          ...(value !== undefined ? { value } : {}),
-        }),
+          ...(correction === undefined
+            ? { shown: value }
+            : { value: correction }),
+        } satisfies CoreApiConfirmExtractionRequest),
       }
     )
     if (!coreRes.ok) {
-      let msg = `Eido could not save this (${String(coreRes.status)}).`
+      let msg = `eido could not save this (${String(coreRes.status)}).`
       try {
         const errJson = (await coreRes.json()) as {
           error?: { message?: string }
@@ -277,7 +284,7 @@ export async function confirmFieldIntent(
     if (!gateRes.ok) {
       return {
         ok: false,
-        message: `Eido could not do this (${String(gateRes.status)}).`,
+        message: `eido could not do this (${String(gateRes.status)}).`,
       }
     }
     return { ok: true, state: "approved" }

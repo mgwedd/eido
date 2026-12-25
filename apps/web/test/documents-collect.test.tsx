@@ -106,7 +106,7 @@ describe("DocumentsCollect choice", () => {
     await mount()
     expect(text()).toContain("3 documents ready")
     for (const name of [
-      "Store for later",
+      "Keep in Documents",
       "Ask about them",
       "Add to a collection",
     ])
@@ -118,11 +118,11 @@ describe("DocumentsCollect choice", () => {
     expect(text()).toContain("1 document ready")
   })
 
-  test("Store for later confirms and Close dismisses the panel", async () => {
+  test("Keep in Documents confirms and Close dismisses the panel", async () => {
     const core = stubCollectionsCore()
     await mount()
-    await click(find(container, "Store for later"))
-    expect(region("status")).toBe("Stored 3 documents.")
+    await click(find(container, "Keep in Documents"))
+    expect(region("status")).toBe("Kept in Documents.")
     await click(button(container, "Close"))
     expect(container.innerHTML).toBe("")
     expect(core.calls).toEqual([])
@@ -222,7 +222,7 @@ describe("DocumentsCollect start a thread", () => {
         () => region("alert") !== null,
         "the error did not appear"
       )
-      expect(region("alert")).toBe("Couldn't add documents. Nothing changed.")
+      expect(region("alert")).toBe("Couldn't start the chat.")
       core.mode.members = "ok"
       await click(button(container, "Retry"))
       await waitUntil(
@@ -379,7 +379,7 @@ describe("DocumentsCollect add to a collection", () => {
     await click(options()[0]!)
     await click(button(container, "Add 3 documents"))
     await waitUntil(() => region("alert") !== null, "no error")
-    expect(region("alert")).toBe("Couldn't add documents. Nothing changed.")
+    expect(region("alert")).toBe("Couldn't add every document.")
     core.mode.members = "ok"
     await click(button(container, "Retry"))
     await waitUntil(() => region("status") !== null, "no outcome")
@@ -392,7 +392,7 @@ describe("DocumentsCollect add to a collection", () => {
     await click(find(container, "Add to a collection"))
     await waitUntil(() => region("status") !== null, "no empty state")
     expect(region("status")).toBe(
-      "No collections yet Ask about these documents to create one."
+      "No collections yet. Ask about these documents to make one."
     )
     expect(
       Array.from(container.querySelectorAll("button")).map((b) => b.textContent)
@@ -404,6 +404,7 @@ describe("DocumentsCollect add to a collection", () => {
     await mount()
     await click(find(container, "Add to a collection"))
     await waitUntil(() => region("alert") !== null, "no error")
+    expect(region("alert")).toBe("Couldn't load your collections.")
     core.mode.list = "ok"
     await click(button(container, "Retry"))
     await waitUntil(() => options().length === 2, "collections did not load")

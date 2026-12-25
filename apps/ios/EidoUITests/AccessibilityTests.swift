@@ -6,15 +6,44 @@ import XCTest
 final class AccessibilityTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = true }
 
+    func testFirstOpen() throws {
+        let demo = try DemoApp.launch(.light)
+        try audit("welcome", demo)
+        for (button, title) in [("Set up with your Mac", "Set up this iPhone"), ("Lost your devices? Recover", "Recover")] {
+            try demo.openPage(button, title: title)
+            try audit(title, demo)
+            try demo.goBack(from: title)
+        }
+    }
+
     func testChatAndCards() throws {
+        try auditCards(["Bills and dates", "What eido did", "Clean a text", "Connections"], alsoChat: true)
+    }
+
+    func testSettingsCards() throws {
+        try auditCards(["Waiting for you", "Who gets what", "Look and alerts", "Set up eido", "Update eido", "Is eido healthy"])
+    }
+
+    /// The audit looks at every card that is still in the chat, so a long chat would run out of its time.
+    private func auditCards(_ titles: [String], alsoChat: Bool = false) throws {
         let demo = try DemoApp.launch(.light)
         try demo.enter()
-        try audit("chat", demo)
-        for title in ["Waiting for you", "Bills and dates", "What eido did", "Clean a text", "Connections", "Look and alerts",
-                      "Set up eido", "Update eido", "Is eido healthy"] {
+        if alsoChat { try audit("chat", demo) }
+        for title in titles {
             try demo.open(title)
             try audit(title, demo)
         }
+        try demo.open("Who gets what")
+        try demo.openRule()
+        try audit("a rule of who gets what", demo)
+        try demo.stopRule()
+        try audit("what stopping it does", demo)
+        try demo.close()
+        try demo.close()
+        try demo.open("What eido did")
+        try demo.openRun()
+        try audit("a run of many changes", demo)
+        try demo.close()
     }
 
     func testApprovals() throws {
@@ -26,6 +55,15 @@ final class AccessibilityTests: XCTestCase {
             try audit(row, demo)
             try demo.close()
         }
+    }
+
+    func testOutsideQuestion() throws {
+        let demo = try DemoApp.launch(.light)
+        try demo.enter()
+        try demo.send("When is the workshop?")
+        try demo.expectOutsideQuestion()
+        try audit("the question about the outside AI", demo)
+        try demo.stayOnMac()
     }
 
     /// The largest text there is: an email, whose foot is the tallest, and an event, which is drawn otherwise.
@@ -49,8 +87,24 @@ final class AccessibilityTests: XCTestCase {
 
     private func audit(_ screen: String, _ demo: DemoApp) throws {
         try demo.settle(screen)
+        do {
+            try audit(screen, demo, for: .all)
+        } catch let error as NSError where error.code == Self.ranOutOfTime {
+            // On a slow Mac all checks at once can take longer than the audit gives itself.
+            print("AUDIT once more, check by check: \(screen)")
+            for kind in Self.slowKinds { try audit(screen, demo, for: kind) }
+            try audit(screen, demo, for: .all.subtracting(XCUIAccessibilityAuditType(Self.slowKinds)))
+        }
+    }
+
+    /// "Audit failed to complete in time".
+    private static let ranOutOfTime = -56
+    /// These draw the screen again at other text sizes, or measure its colours.
+    private static let slowKinds: [XCUIAccessibilityAuditType] = [.dynamicType, .textClipped, .contrast]
+
+    private func audit(_ screen: String, _ demo: DemoApp, for kinds: XCUIAccessibilityAuditType) throws {
         let visible = demo.visiblePage
-        try demo.app.performAccessibilityAudit { issue in
+        try demo.app.performAccessibilityAudit(for: kinds) { issue in
             let artefact = Self.artefact(issue, visible: visible)
             // Name the screen and the element, since the log is all there is to go by on CI.
             let verdict = artefact.map { "let by (\($0))" } ?? "failed"

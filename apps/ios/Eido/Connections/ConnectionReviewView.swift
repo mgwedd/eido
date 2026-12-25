@@ -38,7 +38,7 @@ struct ConnectionReviewView: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
             if review.new.isEmpty && review.gone.isEmpty {
-                Text("What it can do is the same. An address or a limit it uses changed.").foregroundStyle(Palette.secondary)
+                Text(review.unchanged).foregroundStyle(Palette.secondary)
             }
             list(rows)
             if !review.places.isEmpty {
@@ -100,9 +100,9 @@ struct ConnectionReviewView: View {
 
     private var allowButton: some View {
         Button(action: allow) {
-            if isAllowing { ProgressView() } else { Label("Allow the change", systemImage: "faceid") }
+            if isAllowing { ProgressView() } else { Label("Allow the change", systemImage: Biometry.here.symbol) }
         }
         .buttonStyle(.primaryWide)
-        .accessibilityLabel("Allow the change with Face ID")
+        .accessibilityLabel("Allow the change with \(Biometry.here.name)")
     }
 }

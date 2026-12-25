@@ -3,6 +3,7 @@ import SwiftUI
 /// Bank accounts and what went in and out of them.
 struct MoneyCard: View {
     let session: Session
+    let size: ThingSize
     @State private var model: MoneyModel
 
     private struct ReadKey: Equatable {
@@ -10,33 +11,46 @@ struct MoneyCard: View {
         let account: String?
     }
 
-    init(session: Session) {
+    init(session: Session, account: String?, size: ThingSize) {
         self.session = session
-        _model = State(initialValue: MoneyModel(core: session.core, onRefused: session.refused))
+        self.size = size
+        _model = State(initialValue: MoneyModel(core: session.core, account: account, onRefused: session.refused))
     }
 
     var body: some View {
+        let trouble = LoadTrouble([(list.problem, list.readAt), (model.bank.problem, model.bank.readAt)])
         VStack(alignment: .leading, spacing: 18) {
+            // Over the balances, so nobody reads one before they learn that it is old.
+            if let trouble {
+                TroubleNote(
+                    trouble: trouble, isReading: list.isLoading || model.bank.isLoading, again: { readAgain() })
+            }
             accounts
             VStack(alignment: .leading, spacing: 8) {
                 if !model.choices.isEmpty { choice }
-                Loaded(loader: model.list.loader) { _ in rows }
+                if list.value != nil {
+                    rows
+                } else if trouble == nil {
+                    LoadingRows(count: 5, isSlow: list.isSlow)
+                }
             }
         }
+        .settles(on: [model.bank.value == nil, list.value == nil, trouble == nil])
         .reads(model.bank, in: session)
         .task(id: ReadKey(revision: session.revision, account: model.account)) { await model.list.refresh() }
+    }
+
+    private var list: Loader<ListPage<BankTransaction>> { model.list.loader }
+
+    private func readAgain() {
+        Task { await model.bank.refresh() }
+        Task { await model.list.refresh() }
     }
 
     @ViewBuilder
     private var accounts: some View {
         if let bank = model.bank.value, !bank.accounts.isEmpty {
             ThingRows { ForEach(bank.accounts) { AccountRow(account: $0, connect: { connect() }) } }
-        }
-        // One note is enough when neither read reached the Mac.
-        if let problem = model.bank.problem, model.list.loader.problem == nil {
-            ProblemNote(
-                text: "Your accounts: \(problem.message)",
-                action: ("Try again", { Task { await model.bank.refresh() } }))
         }
     }
 
@@ -62,11 +76,13 @@ struct MoneyCard: View {
         } else {
             let namesEntity = MoneyText.namesEntity(in: transactions)
             ThingRows {
-                ForEach(transactions) { row in
+                ForEach(model.list.rows(at: size)) { row in
                     TransactionRow(row: row, namesEntity: namesEntity, session: session)
                 }
             }
-            MoreRows(list: model.list)
+            MoreRows(list: model.list, size: size) {
+                session.chat.show(ThingRef(.money, model.account.map { ["account": $0] } ?? [:]))
+            }
         }
     }
 
@@ -111,7 +127,7 @@ private struct AccountRow: View {
 
     var body: some View {
         if account.entityId == nil {
-            Button(action: connect) { line }.buttonStyle(.plain)
+            Button(action: connect) { line }.buttonStyle(.press)
         } else {
             line
         }
@@ -134,7 +150,7 @@ private struct TransactionRow: View {
     var body: some View {
         if let bill = row.linkedObligation {
             Button { session.chat.show(ThingRef(.bills, ["obligation": "\(bill.id)"])) } label: { line }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
                 .accessibilityHint("Opens the bill it paid")
         } else {
             line

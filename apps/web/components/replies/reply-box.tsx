@@ -7,12 +7,12 @@ import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { Folds, NotShown, PayloadFields } from "@/components/approval-parts"
+import { ReadProblem } from "@/components/day-section"
 import { Exact, UnseenNote } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import {
   FilterPills,
   LinkRow,
-  LoadFailed,
   LoadingRows,
   RowLink,
 } from "@/components/list-parts"
@@ -551,8 +551,8 @@ export function ReplyBox({
           ) : (
             <>
               {prepared.status === "failed" ? (
-                <LoadFailed
-                  message="Couldn't load the prepared reply."
+                <ReadProblem
+                  text="Couldn't load the prepared reply."
                   onRetry={retry}
                 />
               ) : null}

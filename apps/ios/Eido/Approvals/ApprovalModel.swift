@@ -36,6 +36,8 @@ final class ApprovalModel {
     private(set) var approval: CheckedApproval?
     /// Nil when the payload can't be shown in full, and then it can't be approved.
     private(set) var content: ApprovalContent?
+    /// What the gate says beside the payload.
+    private(set) var facts: ApprovalFacts?
     private(set) var notice: Notice?
     private(set) var work: Work?
     private(set) var isSlow = false
@@ -87,7 +89,7 @@ final class ApprovalModel {
         step == .ready && content != nil && !isConfirm && work == nil && !isSpent && hasKey
     }
 
-    var canApprove: Bool { canEdit && !waitsForOriginal && pause.isOver }
+    var canApprove: Bool { canEdit && !waitsForOriginal && facts?.held == nil && pause.isOver }
 
     /// What a forward passes on is not in the proposal, so it has to be on screen before it can go.
     var waitsForOriginal: Bool { content?.kind == "email.forward" && original?.value == nil }
@@ -151,15 +153,23 @@ final class ApprovalModel {
     }
 
     private func show(_ fresh: CheckedApproval, notice: Notice?) {
-        let isAnother = approval.map { $0.prepared.payload != fresh.prepared.payload } ?? false
-        if isAnother || approval == nil { version += 1 }
+        let isAnother = approval.map { $0.payloadHash != fresh.payloadHash } ?? false
+        // The same proposal, but the gate says something else of it, such as the event it changes.
+        let isToldAnew = approval.map {
+            !isAnother && ($0.prepared.about != fresh.prepared.about || $0.prepared.warning != fresh.prepared.warning)
+        } ?? false
+        let wasHeld = facts?.held != nil
+        if isAnother || isToldAnew || approval == nil { version += 1 }
         approval = fresh
+        facts = ApprovalFacts(fresh.prepared, clock: clock())
         content = fresh.kind == "confirm.field" ? nil : ApprovalContent(fresh, clock: clock())
         followOriginal()
         pause.start()
         isSpent = false
         self.notice = isAnother
-            ? Notice(text: "This changed while you were reading. Read it again before you approve.") : notice
+            ? Notice(text: "This changed while you were reading. Read it again before you approve.")
+            : isToldAnew && !wasHeld
+                ? Notice(text: "What eido has on this changed. Read it again before you approve.") : notice
         step = content == nil && fresh.kind != "confirm.field" ? .blocked(.unreadable) : .ready
     }
 
@@ -195,6 +205,7 @@ final class ApprovalModel {
         case .changed, .unreadable:
             approval = nil
             content = nil
+            facts = nil
             step = .blocked(problem)
         default:
             if problem == .refused, await refused() { return }
@@ -220,7 +231,7 @@ final class ApprovalModel {
     static func readingMessage(_ problem: ApprovalProblem) -> String {
         switch problem {
         case .offline: "Can't reach your Mac."
-        case .refused: "Eido turned this down."
+        case .refused: "eido turned this down."
         default: problem.message
         }
     }
@@ -292,7 +303,7 @@ final class ApprovalModel {
                 changed()
             default:
                 if await refused() { return }
-                notice = Notice(text: "Eido could not turn this down. It still waits for you.")
+                notice = Notice(text: "eido could not turn this down. It still waits for you.")
             }
         }
     }

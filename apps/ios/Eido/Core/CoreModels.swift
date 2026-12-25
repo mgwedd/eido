@@ -90,6 +90,9 @@ struct AskRequest: Encodable, Sendable {
     /// This question's own name, a random UUID in lower case, by which it can be stopped. The same
     /// question sent again has the same one, and core then carries out nothing twice.
     let askId: String?
+    /// The AIs outside eido that the owner agreed to on this iPhone. Always sent, also when there are none:
+    /// left out, the settings on the Mac alone would decide.
+    let outside: [String]
 }
 
 /// Body of core's `POST /api/core/intents` (`GateIntentProposal`): one proposed write. Core takes

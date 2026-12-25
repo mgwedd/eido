@@ -12,6 +12,7 @@ export type LedgerErrorCode =
   | "obligation_not_found"
   | "invalid_transition"
   | "invalid_value"
+  | "value_changed"
   | "invalid_status"
   | "invalid_fields"
   | "field_not_found"

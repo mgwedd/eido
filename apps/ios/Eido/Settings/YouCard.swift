@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The owner's name, sign-off, time zone and addresses, their businesses, and which account
-/// belongs to which.
+/// belongs to which. Under them, which AI outside the Mac gets anything of it.
 struct YouCard: View {
     let session: Session
     @State private var model: YouModel
@@ -35,6 +35,7 @@ struct YouCard: View {
                 you(page)
                 if let profile = page.profile { addresses(profile) }
                 businesses(page)
+                OutsideSection(session: session)
                 if editing == nil, let failure = model.failure { ProblemNote(text: failure) }
             }
         }

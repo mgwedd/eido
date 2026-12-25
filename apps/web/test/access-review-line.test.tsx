@@ -155,7 +155,7 @@ test("what an update stopped is said in the gate's order of things, or not at al
   const stopped = (...what: ("replies" | "questions")[]) =>
     stoppedWords({ ...due, stopped: what })
   expect(stopped("replies", "questions")).toBe(
-    "Claude can’t ask Eido questions or see who is owed a reply until you let it."
+    "Claude can’t ask eido questions or see who is owed a reply until you let it."
   )
   expect(stopped("replies")).toBe(
     "Claude can’t see who is owed a reply until you let it."
@@ -164,7 +164,7 @@ test("what an update stopped is said in the gate's order of things, or not at al
   expect(stoppedWords(due)).toBeUndefined()
 })
 
-test("what waits in the Queue is counted for one party in one area", () => {
+test("what waits is counted for one party in one area", () => {
   const waiting = [
     { party: "claude", area: "todos" as const, count: 2 },
     { party: "eido", area: "todos" as const, count: 5 },

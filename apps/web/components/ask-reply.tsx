@@ -8,7 +8,6 @@ import {
   CircleCheck,
   FileText,
   Mail,
-  Settings2,
   type LucideIcon,
 } from "lucide-react"
 import type {
@@ -17,7 +16,6 @@ import type {
   GateFileRootsRequest,
 } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import {
   Item,
@@ -42,6 +40,7 @@ import {
   ProposalReply,
   type OnProposed,
 } from "@/components/request-box"
+import { Dot } from "@/components/things/marks"
 import { RunningLine } from "@/components/trace-lines"
 import {
   actionableFollowUps,
@@ -142,21 +141,18 @@ function SettingsConfirmation({
     )
   return (
     <Item variant="outline" className="items-start">
-      <ItemMedia variant="icon">
-        <Settings2 aria-hidden />
+      <ItemMedia className="mt-1">
+        <Dot mark="waits" />
       </ItemMedia>
       <ItemContent className="min-w-0 basis-48 gap-2">
-        <ItemTitle className="line-clamp-none flex-wrap">
+        <ItemTitle className="line-clamp-none">
           <h3 className="min-w-0 break-words">{proposal.what}</h3>
-          <Badge variant="secondary">Proposed</Badge>
         </ItemTitle>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">From</dt>
           <dd className="break-words">{proposal.from}</dd>
           <dt className="text-muted-foreground">To</dt>
           <dd className="break-words">{proposal.to}</dd>
-          <dt className="text-muted-foreground">Ceremony</dt>
-          <dd className="font-mono">{ceremony.purpose}</dd>
         </dl>
       </ItemContent>
       <ItemActions>
@@ -165,7 +161,7 @@ function SettingsConfirmation({
             href={thingHref("connections", { connector: ceremony.target })}
             className={LINK}
           >
-            Re-pin in Connections
+            Review in {thingOf("connections").title}
           </Link>
         ) : ceremony.target === "file-roots" ? (
           <ReviewFoldersLink request={ceremony.payload} />
@@ -196,7 +192,7 @@ function SettingsConfirmation({
               </TraceTitle>
             </TraceLine>
           ) : (
-            <RunningLine label="Signing…" />
+            <RunningLine label={strength === "tap" ? "Saving…" : "Signing…"} />
           )}
         </ItemFooter>
       )}
@@ -256,8 +252,7 @@ function FollowUp({
               <CircleAlert />
             </TraceIcon>
             <TraceTitle className="whitespace-normal">
-              Could not confirm the proposal. Check What eido did before trying
-              again.
+              Not sure this went through. Check before you ask again.
             </TraceTitle>
           </TraceLine>
           <Link href={thingHref("done")} className={LINK}>
@@ -272,15 +267,15 @@ function FollowUp({
 const FAILURE_TEXT = {
   busy: MODEL_DOWN_TEXT,
   unconfirmed: UNCONFIRMED_TEXT,
-  other: "Eido couldn't answer this. Try again.",
+  other: "eido couldn't answer this.",
 } as const
 
 const DROPPED_MESSAGE: Record<Exclude<DroppedCheck, "checking">, string> = {
   unreachable:
     "Connection dropped. Can't reach the Mac to look for the answer.",
-  working: "Connection dropped. Eido is still working on this.",
-  missing: "Connection dropped. Eido didn't get this question.",
-  unanswered: "Connection dropped, and Eido hasn't answered this.",
+  working: "Connection dropped. eido is still working on it.",
+  missing: "Connection dropped. eido never got this question.",
+  unanswered: "Connection dropped. No answer came.",
 }
 
 /** A question whose connection dropped: what core has of it, and a way to ask again only when wanted. */
@@ -374,7 +369,7 @@ function Running({
         <div className="flex items-center justify-between gap-3">
           <RunningLine label="Thinking…" />
           <Button variant="ghost" className="min-h-11" onClick={onCancel}>
-            Cancel
+            Stop
           </Button>
         </div>
         {found !== undefined && <Found items={found} />}
@@ -382,7 +377,7 @@ function Running({
           // The text is provisional and is replaced by the checked answer, so it is not announced as it grows.
           <p
             className="text-base leading-relaxed whitespace-pre-wrap text-muted-foreground"
-            aria-label="Eido's answer so far"
+            aria-label="eido's answer so far"
             aria-live="off"
           >
             {text}
@@ -477,6 +472,20 @@ export function TurnReply({
   switch (turn.status) {
     case "running":
       return <Running text={turn.text} found={turn.found} onCancel={onCancel} />
+    case "stopped":
+      return (
+        <Message>
+          <MessageContent>
+            {turn.found !== undefined && <Found items={turn.found} />}
+            <p className="text-base leading-relaxed whitespace-pre-wrap text-muted-foreground">
+              {turn.text}
+            </p>
+            <p role="status" className="text-sm">
+              Stopped before it was finished.
+            </p>
+          </MessageContent>
+        </Message>
+      )
     case "error":
       return (
         <Message>

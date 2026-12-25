@@ -15,9 +15,10 @@ extension GateClient {
             "/api/gate/push/apns", body: ApnsRegistration(token: token))
     }
 
-    /// Asks the gate to stop sending to this device, as it signs out. Short: sign-out waits on it.
-    func removeApns() async throws {
+    /// Asks the gate to stop sending to this device, as it signs out. `cookies` are of the session that
+    /// has left this iPhone by then, so the request carries them itself.
+    func removeApns(carrying cookies: [String: String]) async throws {
         let _: ApnsRemoved = try await api.post(
-            "/api/gate/push/apns/remove", body: ApnsRemoval(), timeout: 5)
+            "/api/gate/push/apns/remove", body: ApnsRemoval(), carrying: cookies, timeout: 5)
     }
 }

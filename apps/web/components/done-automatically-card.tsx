@@ -7,6 +7,7 @@ import { DeedLines } from "@/components/deed-row"
 import { ThingRows } from "@/components/things/marks"
 import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import type { AuditEntry, AuditRun } from "@/lib/activity"
 import type { ActivityLine } from "@/lib/activity-runs"
 import { thingHref } from "@/lib/things"
@@ -82,11 +83,15 @@ export function DoneAutomaticallySection({
 /** The same, reading for itself. */
 export function DoneAutomatically() {
   const { state, retry, refresh } = useRead(loadDoneAutomatically)
+  const changed = useWorkChanged(refresh)
   return (
     <DoneAutomaticallySection
       state={state}
       onRetry={retry}
-      onUndoSettled={refresh}
+      onUndoSettled={() => {
+        refresh()
+        changed()
+      }}
     />
   )
 }

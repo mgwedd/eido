@@ -159,7 +159,7 @@ enum BatchRules {
 
     static func refusal(_ reason: String?, name: String?) -> String {
         [
-            reason == "duplicate" ? "One of them was in the list twice." : "Eido refused the approval.",
+            reason == "duplicate" ? "One of them was in the list twice." : "eido refused the approval.",
             name.map { "It was \u{201C}\($0)\u{201D}." }, "Nothing was approved.",
         ].compactMap { $0 }.joined(separator: " ")
     }
@@ -229,6 +229,8 @@ final class ApprovalBatchModel {
         let approval: CheckedApproval
         let content: ApprovalContent
         var id: String { approval.intentId }
+        /// What the gate says beside the payload.
+        var facts: ApprovalFacts { ApprovalFacts(approval.prepared) }
     }
 
     enum Phase: Equatable {
@@ -347,7 +349,11 @@ final class ApprovalBatchModel {
                 guard content.message?.original == nil else {
                     return again("\(name(item)) can only be approved on its own. Nothing was approved.")
                 }
-                reads.append(Read(approval: approval, content: content))
+                let read = Read(approval: approval, content: content)
+                guard read.facts.held == nil else {
+                    return again("\(name(item)) can only be approved on its own. Nothing was approved.")
+                }
+                reads.append(read)
             } catch {
                 let problem = ApprovalModel.problem(error)
                 if problem == .refused, await refused() { return }
@@ -485,7 +491,7 @@ final class ApprovalBatchModel {
         do {
             let approval = try await approver.prepare(now)
             if approval.prepared.injection == nil, let content = ApprovalContent(approval, clock: clock()),
-               content.message?.original == nil {
+               content.message?.original == nil, ApprovalFacts(approval.prepared).held == nil {
                 self.stop = nil
                 renewed = now
                 pause.start()

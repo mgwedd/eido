@@ -18,7 +18,7 @@ struct BatchScreen: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
-                FootedPage(place: "\(place) \(reading?.id ?? "")") {
+                ReadingPage(place: "\(place) \(reading?.id ?? "")") {
                     page
                 } foot: {
                     foot
@@ -29,6 +29,7 @@ struct BatchScreen: View {
                 if let text { AccessibilityNotification.Announcement(text).post() }
             }
             .background(Palette.background)
+            .demoMark(session.isDemo)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -37,10 +38,26 @@ struct BatchScreen: View {
                 }
             }
         }
+        .sensoryFeedback(trigger: model.phase) { _, phase in phase.feedback }
+        .onChange(of: model.phase) { _, phase in announce(phase) }
+        .onDisappear { if case .done = model.phase { session.decided() } }
         .task { names.todos = (try? await ApprovalReads.todos(items.compactMap(\.thingsTodoId), core: session.core)) ?? [:] }
     }
 
     private var isSigning: Bool { if case .signing = model.phase { true } else { false } }
+
+    /// Nothing is left to choose from, as far as the last answer goes.
+    private var isEmpty: Bool {
+        model.phase == .choosing && items.isEmpty && session.waiting.hasLoaded && session.waiting.problem == nil
+    }
+
+    private func announce(_ phase: ApprovalBatchModel.Phase) {
+        switch phase {
+        case .done(_, let results): AccessibilityNotification.Announcement(BatchRules.summary(results)).post()
+        case .stopped(let text): AccessibilityNotification.Announcement(text).post()
+        case .choosing, .preparing, .reading, .signing: break
+        }
+    }
 
     /// Changes when another page comes, so each starts from its top.
     private var place: String {
@@ -70,10 +87,10 @@ struct BatchScreen: View {
             ApprovalReader(reading: reading) { self.reading = nil }
         } else {
             switch model.phase {
-            case .choosing, .preparing: choosing
+            case .choosing, .preparing: if isEmpty { NothingWaits() } else { choosing }
             case .reading(let reads), .signing(let reads): list(reads)
             case .done(let reads, let results): done(reads, results)
-            case .stopped(let text): Text(verbatim: text).foregroundStyle(Palette.stopped)
+            case .stopped(let text): EndingNote(text: text, state: .stopped, isProblem: true)
             }
         }
     }
@@ -81,7 +98,6 @@ struct BatchScreen: View {
     private var choosing: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Choose \(BatchRules.least) to \(BatchRules.most)").foregroundStyle(Palette.muted)
-            if items.isEmpty { Text("Nothing waits for you.").foregroundStyle(Palette.secondary) }
             ThingRows {
                 ForEach(items) { item in choice(item) }
             }
@@ -129,10 +145,10 @@ struct BatchScreen: View {
                         Text("Changed. This is how it is now.").foregroundStyle(Palette.waiting)
                     }
                     if let settled = settled(item) { Text(verbatim: settled).foregroundStyle(Palette.ink) }
-                    ApprovalBody(content: item.content, names: names, state: .waiting, session: session) { long in
-                        // Two of them can each have a text of the same name.
-                        reading = ApprovalReading(id: "\(item.id) \(long.id)", title: long.title, text: long.text)
-                    }
+                    ApprovalBody(
+                        content: item.content, names: names, state: .waiting, session: session, read: open(item))
+                    ApprovalFactsView(facts: item.facts, read: open(item))
+                    ApprovalNotesView(facts: item.facts)
                     ApprovalOrigin(approval: item.approval, waited: nil, session: session)
                 }
                 .padding(16)
@@ -143,13 +159,24 @@ struct BatchScreen: View {
         }
     }
 
+    /// Two of them can each have a text of the same name.
+    private func open(_ item: ApprovalBatchModel.Read) -> (ApprovalReading) -> Void {
+        return { long in
+            reading = ApprovalReading(id: "\(item.id) \(long.id)", title: long.title, text: long.text)
+        }
+    }
+
     private func settled(_ item: ApprovalBatchModel.Read) -> String? {
         item.content.todoId.flatMap { names.todos[$0]?.settled }
     }
 
     private func done(_ reads: [ApprovalBatchModel.Read], _ results: [BatchResult]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(verbatim: BatchRules.summary(results)).foregroundStyle(Palette.ink)
+        let state = ApprovalBatchModel.Phase.state(results)
+        let isLast = state == .done && session.waiting.left(after: results.map(\.intentId)) == 0
+        return VStack(alignment: .leading, spacing: 18) {
+            EndingNote(
+                text: BatchRules.summary(results), state: state, isRunning: ApprovalBatchModel.Phase.isRunning(results),
+                isDrawn: true, isLast: isLast)
             if !model.left.isEmpty {
                 Text(verbatim: "Still waiting: \(model.left.map { name($0.content) }.joined(separator: ", ")).")
                     .foregroundStyle(Palette.ink)
@@ -161,10 +188,11 @@ struct BatchScreen: View {
                         title: name(content), detail: result.text(kind: content?.kind ?? ""),
                         detailColor: result.state == .stopped ? Palette.stopped : Palette.muted,
                         spokenState: result.isRunning ? "Still running" : result.state.spoken,
-                        leading: { StateDot(state: result.state) })
+                        leading: { StateDot(state: result.state, isOpen: result.isRunning) })
                 }
             }
         }
+        .settles(on: isLast)
     }
 
     /// Its own title, else what Things calls the to-do, else what it does.
@@ -186,18 +214,27 @@ struct BatchScreen: View {
                 Text(verbatim: notice).foregroundStyle(Palette.stopped)
             }
             switch model.phase {
-            case .choosing, .preparing: readButton
+            case .choosing, .preparing: if isEmpty { back(.primary) } else { readButton }
             case .reading, .signing:
                 ForEach(model.going.filter { $0.content.reach != nil }) { read in
                     ApprovalReach(text: read.content.reach)
                 }
                 approveButtons
             case .done(_, let results):
-                if results.contains(where: { $0.state == .stopped || $0.isRunning }) { activity }
-                Button("Back to the chat") { dismiss() }.buttonStyle(.primaryWide)
-            case .stopped:
-                activity
-                Button("Back to the list") { model.restart() }.buttonStyle(.primaryWide)
+                if results.contains(where: { $0.state == .stopped }) {
+                    activity(.primary)
+                    back(.outline)
+                } else {
+                    back(.primary)
+                    if results.contains(where: \.isRunning) { activity(.quiet) }
+                }
+            case .stopped(let text):
+                // With no answer, what happened has to be looked up before trying again.
+                let isUnclear = text == BatchRules.unconfirmed
+                if isUnclear { activity(.primary) }
+                Button("Back to the list") { model.restart() }
+                    .buttonStyle(EidoButtonStyle(weight: isUnclear ? .outline : .primary, wide: true))
+                if !isUnclear { activity(.quiet) }
             }
         }
         .padding(.horizontal, 20)
@@ -283,21 +320,25 @@ struct BatchScreen: View {
                 if isSigning {
                     ProgressView()
                 } else if model.needsFace {
-                    Image(systemName: "faceid").accessibilityHidden(true)
+                    Image(systemName: Biometry.here.symbol).accessibilityHidden(true)
                 }
                 Text(approveText)
             }
         }
         .buttonStyle(.primaryWide)
         .disabled(!model.canApprove)
-        .accessibilityHint(model.needsFace ? "Asks for Face ID once" : "")
+        .accessibilityHint(model.needsFace ? "Asks for \(Biometry.here.name) once" : "")
     }
 
-    private var activity: some View {
+    private func back(_ weight: EidoButtonStyle.Weight) -> some View {
+        Button("Back to the chat") { dismiss() }.buttonStyle(EidoButtonStyle(weight: weight, wide: true))
+    }
+
+    private func activity(_ weight: EidoButtonStyle.Weight) -> some View {
         Button("Open What eido did") {
             dismiss()
             session.chat.open(ThingRef(.done))
         }
-        .buttonStyle(.outlineWide)
+        .buttonStyle(EidoButtonStyle(weight: weight, wide: true))
     }
 }

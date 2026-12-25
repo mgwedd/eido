@@ -40,8 +40,11 @@ enum ApprovalReads {
             for target in targets?.reminderLists ?? [] { names.reminderLists[target.id] = target.title }
         }
         let messages = fields.filter { $0.named == .messages }.flatMap(\.lines)
-        if !messages.isEmpty, !documentIds.isEmpty {
-            names.mail = (try? await mail(Set(messages), among: documentIds, core: core)) ?? [:]
+        if !messages.isEmpty {
+            if !documentIds.isEmpty {
+                names.mail = (try? await mail(Set(messages), among: documentIds, core: core)) ?? [:]
+            }
+            names.isMailUnnamed = names.mail.isEmpty
         }
         return names
     }
@@ -195,6 +198,17 @@ struct ApprovalNames: Equatable, Sendable {
     var reminderLists: [String: String] = [:]
     /// By message id.
     var mail: [String: ApprovalReads.Mail] = [:]
+    /// The emails were looked for, and none of them could be named.
+    var isMailUnnamed = false
+
+    /// The same without the emails, where the gate already says what they are or that it can't.
+    func unless(_ facts: ApprovalFacts?) -> ApprovalNames {
+        guard let facts, !facts.emails.isEmpty || facts.held != nil || facts.missing != nil else { return self }
+        var names = self
+        names.mail = [:]
+        names.isMailUnnamed = false
+        return names
+    }
 
     func name(of field: ApprovalField) -> String? {
         let name: String? = switch field.named {

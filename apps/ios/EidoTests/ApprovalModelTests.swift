@@ -13,6 +13,8 @@ final class ApprovalScriptGate: @unchecked Sendable {
         var injected = false
         /// What the gate takes for this one. Nil: it does not say.
         var confirm: String?
+        /// What the gate says beside the payload, as JSON.
+        var about: String?
     }
 
     static func mail(_ to: String) -> String {
@@ -80,11 +82,12 @@ final class ApprovalScriptGate: @unchecked Sendable {
         guard let item = prepared[parts[3]] else { return (404, Data(#"{"code":"not_found","message":"No."}"#.utf8)) }
         _nonces += 1
         var body: [String: Any] = [
-            "intentId": item.id, "kind": item.kind, "origin": "task", "state": "pending", "payload": item.payload,
+            "intentId": item.id, "kind": item.kind, "party": "eido", "origin": "task", "state": "pending", "payload": item.payload,
             "payloadHash": ApprovalFixture.hash(item.payload), "nonce": "nonce-\(_nonces)", "documentIds": [String](),
         ]
         if item.injected { body["injection"] = ["reasons": ["hidden-characters"]] }
         if let confirm = item.confirm { body["confirm"] = confirm }
+        if let about = item.about { body["about"] = try JSONSerialization.jsonObject(with: Data(about.utf8)) }
         return (200, try JSONSerialization.data(withJSONObject: body))
     }
 }
@@ -138,6 +141,41 @@ struct ApprovalModelTests {
         #expect(t.signer.signCount == 1)
     }
 
+    private static func cancelling(about: String?) -> ApprovalScriptGate.Prepared {
+        ApprovalScriptGate.Prepared(
+            kind: "calendar.delete", payload: #"{"args":{"eventUid":"uid-1"},"kind":"calendar.delete"}"#, about: about)
+    }
+
+    @Test("Approve waits until the gate can say which event it is, and turning it down does not")
+    func held() async throws {
+        let t = try Self()
+        t.gate.put(Self.cancelling(about: #"{"version":1,"missing":{"text":"eido can't read this event right now.","waits":true}}"#))
+        await t.model.open()
+        #expect(t.model.facts?.held == "eido can't read this event right now.")
+        #expect(!t.model.canApprove)
+        #expect(t.model.canTurnDown)
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+
+        t.gate.put(Self.cancelling(about: ApprovalFactsTests.cancelled))
+        await t.model.reload()
+        #expect(t.model.canApprove)
+        #expect(t.model.notice == nil)
+        #expect(t.model.version == 2, "what is new on screen starts from the top")
+    }
+
+    @Test("when the gate says something else of the same proposal, it has to be read again")
+    func toldAnew() async throws {
+        let t = try Self()
+        t.gate.put(Self.cancelling(about: ApprovalFactsTests.cancelled))
+        t.gate.answerDecision(403, #"{"code":"verification_failed","message":"No."}"#)
+        await t.model.open()
+        t.gate.put(Self.cancelling(about: ApprovalFactsTests.cancelled.replacingOccurrences(of: "kai@", with: "rosa@")))
+        await t.model.approve()
+        #expect(t.model.facts?.guests == ["ada@example.com", "rosa@example.org"])
+        #expect(t.model.notice?.text == "What eido has on this changed. Read it again before you approve.")
+    }
+
     @Test("a Face ID that was cancelled sends nothing and keeps the same preparation")
     func cancelled() async throws {
         let t = try Self()
@@ -159,7 +197,7 @@ struct ApprovalModelTests {
         #expect(t.gate.count("nonce") == 2)
         #expect(t.model.step == .ready)
         #expect(t.model.canApprove)
-        #expect(t.model.notice?.text == "Eido refused this. Nothing was approved.")
+        #expect(t.model.notice?.text == "eido refused this. Nothing was approved.")
         #expect(t.model.approval?.prepared.nonce == "nonce-2")
         #expect(t.model.version == 1)
     }
@@ -184,7 +222,7 @@ struct ApprovalModelTests {
         t.gate.failPrepare(409, "already_decided")
         await t.model.approve()
         #expect(t.model.step == .gone(.alreadyDecided))
-        #expect(t.model.notice?.text == "Eido refused this. Nothing was approved.")
+        #expect(t.model.notice?.text == "eido refused this. Nothing was approved.")
     }
 
     @Test("a refusal that can't be followed by a fresh preparation can't be approved again")

@@ -10,7 +10,7 @@ struct ProposalReplyView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             switch request.step {
-            case .sending: LoadingNote(isSlow: false)
+            case .sending: WorkingNote()
             case .failed(let text): ProblemNote(text: text)
             case .unclear: UnclearNote(session: session)
             case .answered(let result): outcome(result)

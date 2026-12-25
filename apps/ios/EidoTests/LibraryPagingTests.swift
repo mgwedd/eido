@@ -46,6 +46,15 @@ struct LibraryPagingTests {
         #expect(pages.asked == [[0, 3], [3, 3], [6, 3]])
     }
 
+    @Test("a card in the chat shows five rows, and all of them are at full size")
+    func cardRows() async {
+        let list = list()
+        await list.refresh()
+        await list.loadMore()
+        #expect(list.rows(at: .card).map(\.id) == [1, 2, 3, 4, 5])
+        #expect(list.rows(at: .full).map(\.id) == [1, 2, 3, 4, 5, 6])
+    }
+
     @Test("a row that moved onto the next page is not shown twice")
     func noDoubles() async {
         let list = list()
@@ -93,12 +102,12 @@ struct LibraryPagingTests {
 @MainActor
 struct LibraryDocumentsTests {
     private func documents(
-        entity: String? = nil, _ handler: @escaping FakeTransport.Handler
+        entity: String? = nil, search: String = "", _ handler: @escaping FakeTransport.Handler
     ) throws -> (DocumentsModel, FakeTransport) {
         let transport = FakeTransport(handler)
         let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
         let core = CoreClient(api: APIClient(origin: origin, transport: transport))
-        return (DocumentsModel(core: core, entity: entity, onRefused: { false }), transport)
+        return (DocumentsModel(core: core, entity: entity, search: search, onRefused: { false }), transport)
     }
 
     /// One document, named after the words it was searched with.
@@ -144,6 +153,15 @@ struct LibraryDocumentsTests {
         #expect(await waitUntil { model.searching == nil })
         #expect(model.list.items.isEmpty)
         #expect(model.list.loader.problem == .offline)
+    }
+
+    @Test("the whole list opens on the search and the person of the card it came from")
+    func fullSize() async throws {
+        let (model, transport) = try documents(entity: "e1", search: "boat", Self.answer)
+        #expect(model.shown == ["entity": "e1", "q": "boat"])
+        #expect(model.searching == nil, "it was made with the words, so nothing is searched twice")
+        await model.list.refresh()
+        #expect(transport.requests.map { $0.url?.query } == ["limit=50&offset=0&q=boat&entity=e1"])
     }
 
     @Test("showing all documents drops the person or company, and keeps the words")

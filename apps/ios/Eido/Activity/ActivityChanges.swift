@@ -5,6 +5,13 @@ import Observation
 struct ActivityNote: Equatable, Sendable {
     let text: String
     var isProblem = false
+    /// What an undo left as it is, so that nothing is lost.
+    var left: [ActivityLeftOver] = []
+
+    /// All of it, for VoiceOver.
+    var spoken: String {
+        ([text] + left.map { over in [over.name, over.text].compactMap { $0 }.joined(separator: ": ") }).joined(separator: " ")
+    }
 }
 
 /// Everything the owner can do to a change after it was decided. Each is sent once and never again
@@ -17,14 +24,22 @@ final class ActivityChanges {
     private(set) var notes: [String: ActivityNote] = [:]
     /// Settled here, so nothing is asked about them any more, whatever an older read still says.
     private(set) var settled: Set<String> = []
+    /// Of an undo on its way, how many of its changes are back so far.
+    private(set) var undone: [String: Int] = [:]
+
+    /// How long to wait before asking about changes still being undone, and how often to ask.
+    private let askAgain: Duration
+    private static let mostAsks = 40
 
     private let gate: GateClient
     private let changed: @MainActor () -> Void
     private let refused: @MainActor () async -> Bool
 
     init(
-        gate: GateClient, changed: @escaping @MainActor () -> Void, refused: @escaping @MainActor () async -> Bool
+        gate: GateClient, askAgain: Duration = .milliseconds(1500), changed: @escaping @MainActor () -> Void,
+        refused: @escaping @MainActor () async -> Bool
     ) {
+        self.askAgain = askAgain
         self.gate = gate
         self.changed = changed
         self.refused = refused
@@ -33,17 +48,42 @@ final class ActivityChanges {
     /// Runs the stored way back for a change that has one.
     func undo(_ id: String) async {
         await run(id) {
-            try await self.gate.activityUndo(id)
-            return ActivityNote(text: "Undone.")
+            try await self.takeBack([id], as: id).first.map(ActivityRunWords.one)
         } problem: { error in
-            switch error {
-            case APIError.http(let status, _) where status == 404 || status == 409:
-                "This can't be undone any more."
-            default:
-                // The gate answers the same for an undo that failed and one that may have run.
-                "It is not known whether this was undone. Check the app it changed."
-            }
+            APIError.isUnclear(error)
+                ? "It is not known whether this was undone. Check the app it changed."
+                : "Your Mac could not undo this. Nothing changed."
         }
+    }
+
+    /// Where the note about a whole run is kept, apart from the one about its first change.
+    static func key(_ run: ActivityRun) -> String { "run \(run.id)" }
+
+    /// Takes back everything of a run that can be. `name` says what a change was about.
+    func undoAll(_ run: ActivityRun, name: @escaping @MainActor (String) -> String?) async {
+        let key = Self.key(run)
+        await self.run(key) {
+            let items = try await self.takeBack(run.undoIds, as: key)
+            var names: [String: String] = [:]
+            for item in items where item.notPutBack != nil { names[item.id] = name(item.id) }
+            return ActivityRunWords.many(items, names: names)
+        } problem: { error in
+            APIError.isUnclear(error) ? "No answer. Some may be undone." : "Your Mac could not undo these. Nothing changed."
+        }
+    }
+
+    /// Asks for all of them once, then only about those still under way, until each has an ending.
+    private func takeBack(_ ids: [String], as key: String) async throws -> [ActivityUndone] {
+        defer { undone[key] = nil }
+        var known: [String: ActivityUndone] = [:]
+        var asked = ids
+        for round in 0..<Self.mostAsks where !asked.isEmpty {
+            if round > 0 { try await Task.sleep(for: askAgain) }
+            for item in try await gate.activityUndo(asked) { known[item.id] = item }
+            undone[key] = known.values.filter { $0.result == .undone }.count
+            asked = asked.filter { known[$0]?.result == .running }
+        }
+        return ids.compactMap { known[$0] }
     }
 
     /// Runs an approved change that never ran. Its approval still stands, so nothing is signed again.
@@ -176,7 +216,7 @@ final class ActivityChanges {
             if case APIError.http(403, "forbidden") = error {
                 notes[id] = ActivityNote(text: "Your rules do not allow this now. Nothing was sent.", isProblem: true)
             } else if LoadProblem(error) == .refused {
-                notes[id] = ActivityNote(text: "Eido turned this down.", isProblem: true)
+                notes[id] = ActivityNote(text: "eido turned this down.", isProblem: true)
                 if await refused() { return }
             } else {
                 notes[id] = ActivityNote(text: problem(error), isProblem: true)

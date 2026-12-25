@@ -4,12 +4,12 @@ import * as React from "react"
 import { TriangleAlert } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
-import { Button } from "@eido/ui/components/button"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@eido/ui/components/tooltip"
+import { ReadProblem } from "@/components/day-section"
 import {
   MAIL_SIGNAL_LABELS,
   MAIL_SIGNALS_BANNER_TITLE,
@@ -90,16 +90,7 @@ export function MailSignalsBody({
     )
   }
   if (state.status === "failed") {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <p role="alert" className="text-sm text-muted-foreground">
-          {MAIL_SIGNALS_FAILED}
-        </p>
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          Retry
-        </Button>
-      </div>
-    )
+    return <ReadProblem text={MAIL_SIGNALS_FAILED} onRetry={onRetry} />
   }
   if (state.status === "gone" || state.signals.length === 0) {
     return <span role="status" className="sr-only" />
@@ -111,7 +102,7 @@ export function MailSignalsBody({
       <span role="status" className="inline-flex">
         <Badge
           variant="outline"
-          className={WARN}
+          className={`${WARN} relative overflow-visible after:absolute after:-inset-x-2 after:-inset-y-3`}
           render={
             <button
               type="button"

@@ -368,7 +368,7 @@ function AdminInferenceView() {
                     : `${STATUS_LABELS[row.status]}: ${row.detail}`,
                 ] as const
             ),
-            ["Buckets after", String(ready.draft.length)] as const,
+            ["Routes after", String(ready.draft.length)] as const,
           ]
           const result = await saveRoutes(
             confirms.current,

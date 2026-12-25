@@ -13,6 +13,9 @@ struct ConfirmField: Equatable, Sendable {
     let raw: String
     /// What eido made of them: text, a number, or an amount in minor units with its currency.
     let typed: JSONValue?
+    /// Both as the proposal has them. They go back to core, which confirms them only while it holds
+    /// the same.
+    let shown: JSONValue
     let documentId: String
     let documentTitle: String?
     let page: Int?
@@ -26,14 +29,15 @@ struct ConfirmField: Equatable, Sendable {
         guard approval.kind == "confirm.field" else { return nil }
         let args = approval.args
         guard let extractionId = args["extractionId"]?.string, let name = args["field"]?.string,
-              let raw = args["value"]?["raw"]?.string, let documentId = args["source"]?["docSha256"]?.string,
+              let shown = args["value"], let raw = shown["raw"]?.string, let documentId = args["source"]?["docSha256"]?.string,
               let confidence = args["confidence"]?.number, let threshold = args["threshold"]?.number
         else { return nil }
         intentId = approval.intentId
         self.extractionId = extractionId
         self.name = name
         self.raw = raw
-        let typed = args["value"]?["typed"]
+        self.shown = shown
+        let typed = shown["typed"]
         self.typed = typed == JSONValue.null ? nil : typed
         self.documentId = documentId
         documentTitle = args["documentTitle"]?.string
@@ -258,6 +262,10 @@ final class ConfirmFieldModel {
                 : "eido could not read that. Write it another way.")
         case APIError.http(_, "not_found"):
             ConfirmFieldProblem(message: "eido no longer has this reading, so there is nothing to confirm.", canClear: true)
+        case APIError.http(_, "value_changed"):
+            ConfirmFieldProblem(
+                message: "eido has another value here by now, so nothing was confirmed. Correct it, or clear this card.",
+                canClear: true)
         case _ where !APIError.isUnclear(error):
             ConfirmFieldProblem(message: "eido turned this down. Nothing was saved.")
         default:
@@ -272,15 +280,17 @@ final class ConfirmFieldModel {
 }
 
 extension CoreClient {
-    /// Records the owner's word on one field. Without a value, what was read is confirmed.
+    /// Records the owner's word on one field: their own value, or that what the card showed is right.
     func confirm(_ field: ConfirmField, value: String?) async throws {
         struct Body: Encodable {
             let field: String
             let value: String?
+            let shown: JSONValue?
         }
         struct Saved: Decodable { let ok: Bool }
         let saved: Saved = try await api.post(
-            "/api/core/extractions/\(Self.encode(field.extractionId))/confirm", body: Body(field: field.name, value: value))
+            "/api/core/extractions/\(Self.encode(field.extractionId))/confirm",
+            body: Body(field: field.name, value: value, shown: value == nil ? field.shown : nil))
         guard saved.ok else { throw APIError.invalidResponse }
     }
 }

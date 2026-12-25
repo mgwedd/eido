@@ -55,25 +55,24 @@ export type SignOutcome =
   | FileRootsFailure
 
 export const FILE_ROOTS_MESSAGES = {
-  unreachable: "Can't reach the gate on the host. Nothing was changed.",
-  unreadable: "The gate sent an unreadable answer. Nothing was changed.",
-  unidentified: "The host couldn't identify every folder. Nothing was changed.",
-  noHelper: "The file helper isn't running on the host. Nothing was changed.",
-  mismatch:
-    "The list the gate prepared does not match the folders asked for. Nothing was signed.",
-  refused: "The gate refused the signature. The allowed folders are unchanged.",
+  unreachable: "No answer from your Mac. Nothing changed.",
+  unreadable: "eido's answer could not be read. Nothing changed.",
+  unidentified: "The Mac couldn't find every folder. Nothing changed.",
+  noHelper: "The file helper isn't running on the Mac. Nothing changed.",
+  mismatch: "eido prepared another list, so nothing was signed.",
+  refused: "eido did not take the signature. Nothing changed.",
   cannotCheck:
-    "The gate can't check the signature or the folders right now. Nothing was changed.",
-  changed: "A folder changed on the host since you reviewed it. Review again.",
+    "eido can't check the signature or the folders right now. Nothing changed.",
+  changed: "A folder changed on the Mac since you reviewed it. Review again.",
 } as const
 
 /** The folder the host could not identify, named by the id it was asked for under. */
 const folderMissingMessage = (id: string) =>
-  `${id} doesn't exist on the host. Remove it or fix the path.`
+  `${id} isn't on the Mac. Remove it or fix the path.`
 
 /** The folder the host's approved folders list does not name, by the id it was asked for under. */
 const folderNotApprovedMessage = (id: string) =>
-  `${id} is not on the host's approved folders list. Add it on the Mac first.`
+  `${id} is not on the Mac's approved folders list. Add it on the Mac first.`
 
 const fail = (message: string, unreachable = false): FileRootsFailure => ({
   ok: false,
@@ -114,14 +113,6 @@ export function trashPath(root: GateFileRoot): string {
   return root.path.endsWith(separator)
     ? `${root.path}${root.trashDir}`
     : `${root.path}${separator}${root.trashDir}`
-}
-
-/** "b7e2 19c4 55af 0d31": the first eight challenge bytes in hex, grouped by four. */
-export function challengeCode(challenge: Uint8Array): string {
-  const hex = Array.from(challenge.slice(0, 8), (byte) =>
-    byte.toString(16).padStart(2, "0")
-  ).join("")
-  return hex.replace(/(.{4})(?=.)/g, "$1 ")
 }
 
 async function post(

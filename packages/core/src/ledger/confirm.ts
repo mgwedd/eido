@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
+import { isDeepStrictEqual } from "node:util"
 import { parseAmountField, parseDueDateField } from "@eido/schemas"
-import type { SourceSpan } from "@eido/schemas"
+import type { CoreApiConfirmExtractionRequest, SourceSpan } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { DEFAULT_CONFIDENCE_THRESHOLD } from "../extraction/pipeline"
 import { LedgerError } from "./errors"
@@ -21,7 +22,10 @@ export type StoredFieldsRecord = Record<string, StoredFieldEntry>
 export interface ConfirmExtractionFieldInput {
   extractionId: number
   field: ExtractionFieldName
+  /** The owner's own value. Without one, what the field holds is confirmed. */
   value?: unknown
+  /** What the owner was shown. A field that holds something else by now is not touched. */
+  shown?: CoreApiConfirmExtractionRequest["shown"]
   now?: string
   threshold?: number
 }
@@ -38,7 +42,7 @@ export function confirmExtractionField(
   input: ConfirmExtractionFieldInput
 ): Promise<ConfirmExtractionFieldResult> {
   return writeQueueFor(db).run(() => {
-    const { extractionId, field, value, now } = input
+    const { extractionId, field, value, shown, now } = input
     const threshold = input.threshold ?? DEFAULT_CONFIDENCE_THRESHOLD
     const row = db
       .prepare(
@@ -71,6 +75,17 @@ export function confirmExtractionField(
       throw new LedgerError(
         "field_not_found",
         `field ${String(field)} not found in extraction`
+      )
+    }
+
+    if (
+      shown !== undefined &&
+      (shown.raw !== currentField.raw ||
+        !isDeepStrictEqual(shown.typed ?? null, currentField.value ?? null))
+    ) {
+      throw new LedgerError(
+        "value_changed",
+        "This value changed after it was shown to you. Nothing was confirmed. Correct it here, or turn this down."
       )
     }
 

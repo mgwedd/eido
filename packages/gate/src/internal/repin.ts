@@ -7,6 +7,7 @@ import {
   validateConnectorManifest,
 } from "@eido/schemas"
 import type { ConnectorManifest } from "@eido/schemas"
+import { canonicalize } from "./canonical"
 import {
   controlApprovalChallenge,
   type ControlAuthorization,
@@ -49,34 +50,42 @@ export type PinUpdate = {
 }
 
 /**
- * What the reviewed manifest would change on a connector that is on, or undefined when it has none
- * with a higher version. Nothing changes until the owner signs the re-pin.
+ * What the reviewed manifest would change on a connector that is on, or that drift turned off, in
+ * full: what each tool may do and when eido asks, not only which tools there are. Undefined when
+ * there is none the owner could sign now. Nothing changes until they sign the re-pin.
  */
 export function pinUpdate(
   db: DatabaseSync,
   name: string,
   reviewed: unknown
 ): PinUpdate | undefined {
-  const current = getConnectorState(db, name)
-  if (current?.enabled !== true) return undefined
-  const checked = validateConnectorManifest(reviewed)
-  if (
-    !checked.ok ||
-    checked.value.name !== name ||
-    checked.value.version <= current.manifest.version
-  )
-    return undefined
-  const pinned = manifestFacts(current.manifest)
-  const proposed = manifestFacts(checked.value)
+  const checked = checkReviewed(db, name, reviewed)
+  return checked.ok ? changeOf(checked.pinned, checked.manifest) : undefined
+}
+
+/** The lines of a manifest as it is stored and signed, so its keys' order makes no difference. */
+function storedFacts(manifest: ConnectorManifest): string[] {
+  const stored = validateConnectorManifest(JSON.parse(canonicalize(manifest)))
+  if (!stored.ok) throw new Error("a valid manifest did not read back")
+  return manifestFacts(stored.value)
+}
+
+function changeOf(
+  current: ConnectorManifest,
+  manifest: ConnectorManifest
+): PinUpdate {
+  const pinned = storedFacts(current)
+  const proposed = storedFacts(manifest)
   return {
-    manifestHash: manifestHash(checked.value),
+    manifestHash: manifestHash(manifest),
     added: proposed.filter((fact) => !pinned.includes(fact)),
     removed: pinned.filter((fact) => !proposed.includes(fact)),
   }
 }
 
 type Checked =
-  { ok: true; manifest: ConnectorManifest } | { ok: false; code: RepinRefusal }
+  | { ok: true; pinned: ConnectorManifest; manifest: ConnectorManifest }
+  | { ok: false; code: RepinRefusal }
 
 /**
  * The reviewed manifest, when it can replace the pin of this connector. For one that is on, a newer
@@ -91,10 +100,13 @@ function checkReviewed(
 ): Checked {
   const current = getConnectorState(db, name)
   if (current === undefined) return { ok: false, code: "not_found" }
+  const pinned = current.manifest
   if (current.enabled) {
     const newer = validateConnectorManifest(reviewed)
-    return newer.ok && pinUpdate(db, name, reviewed) !== undefined
-      ? { ok: true, manifest: newer.value }
+    return newer.ok &&
+      newer.value.name === name &&
+      newer.value.version > pinned.version
+      ? { ok: true, pinned, manifest: newer.value }
       : { ok: false, code: "not_drifted" }
   }
   if (current.drift === null) return { ok: false, code: "not_drifted" }
@@ -102,10 +114,10 @@ function checkReviewed(
   const checked = validateConnectorManifest(reviewed)
   if (!checked.ok) return { ok: false, code: "invalid_manifest" }
   const manifest = checked.value
-  if (manifest.name !== name || manifest.version <= current.manifest.version)
+  if (manifest.name !== name || manifest.version <= pinned.version)
     return { ok: false, code: "invalid_manifest" }
   const observed = new Set(
-    current.manifest.operations
+    pinned.operations
       .map((op) => op.name)
       .filter((tool) => !current.drift?.removed.includes(tool))
   )
@@ -116,7 +128,7 @@ function checkReviewed(
     [...proposed].some((tool) => !observed.has(tool))
   )
     return { ok: false, code: "mismatch" }
-  return { ok: true, manifest }
+  return { ok: true, pinned, manifest }
 }
 
 /** Starts the ceremony. Changes no pin and no connector state; a new call supersedes an old card. */

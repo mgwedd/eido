@@ -18,6 +18,7 @@ import { OP_TOKEN, passCommands } from "./pass-commands"
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
 
+const READY = passCommands("ready")
 const TOKEN = "pst_synthetic::key-0123456789"
 const EMPTY: GatePassView = {
   commands: passCommands("not_set_up", { proton_pass: "ready" }),
@@ -104,7 +105,8 @@ async function open(
 const text = () => container.textContent ?? ""
 const button = (name: string) => {
   const found = [...container.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent === name
+    (candidate) =>
+      (candidate.getAttribute("aria-label") ?? candidate.textContent) === name
   )
   if (found === undefined) throw new Error(`no button named ${name}`)
   return found
@@ -134,6 +136,7 @@ function type(input: Element | null, value: string) {
     )
   })
 }
+const manager = () => container.querySelector("select")
 const tokenField = () =>
   container.querySelector<HTMLInputElement>("input[type=password]")
 const sent = (calls: GateCall[], path: string) =>
@@ -277,14 +280,11 @@ describe("the vendor keys", () => {
 })
 
 describe("choosing the manager", () => {
-  const READY = passCommands("ready")
-  const manager = () => container.querySelector("select")
-
   test("favors none, and asks for nothing until one is chosen", async () => {
     await open({ ...EMPTY, commands: READY })
     expect(manager()?.value).toBe("")
     expect(tokenField()).toBeNull()
-    expect(text()).toContain("They can still keep your eido recovery key.")
+    expect(button("Why yours may not be listed")).toBeDefined()
   })
 
   test("switches whole: says what goes, needs no expiry and drops the old items", async () => {
@@ -294,7 +294,6 @@ describe("choosing the manager", () => {
       settings: { ...WITH_TOKEN.settings, keys: [LUMO] },
     })
     type(manager(), "onepassword")
-    expect(text()).toContain("eido reads Proton Pass now.")
     expect(text()).toContain("deletes the Proton Pass token from eido")
     expect(text()).toContain("eido uses any model key you typed in before")
     expect(text()).not.toContain("Model API keys")
@@ -331,7 +330,7 @@ describe("choosing the manager", () => {
     type(tokenField(), OP_TOKEN)
     await press("Save token with passkey")
     expect(text()).toContain("the vault did not take the change")
-    expect(text()).not.toContain("eido reads Proton Pass now.")
+    expect(text()).not.toContain("deletes the Proton Pass token")
     expect(button("Choose from 1Password").disabled).toBe(true)
     expect(text()).not.toContain("Lumo API")
   })
@@ -381,7 +380,7 @@ describe("what stops it", () => {
         ...WITH_TOKEN,
         commands: { ...EMPTY.commands, proton_pass: "refused" as const },
       },
-      "The gate refused pass-cli",
+      "eido did not run pass-cli",
     ],
     [EMPTY, "None"],
   ])("offers no list to choose from: %#", async (view, line) => {
@@ -411,4 +410,32 @@ describe("what stops it", () => {
     await settle()
     expect(text()).toContain("Check that Tailscale is connected.")
   })
+})
+
+/** The owner comes back to the page after some minutes. */
+async function comeBack(minutes: number) {
+  const later = Date.now() + minutes * 60_000
+  vi.spyOn(Date, "now").mockReturnValue(later)
+  act(() => {
+    window.dispatchEvent(new Event("focus"))
+  })
+  await settle()
+  vi.mocked(Date.now).mockRestore()
+}
+
+test("coming back reads again, and a failed read leaves the form and the pasted token", async () => {
+  const answers = [
+    json(200, { ...EMPTY, commands: READY }),
+    json(500, {}),
+    json(200, { ...EMPTY, commands: READY, verified: false }),
+  ]
+  await open(EMPTY, { "/pass": () => answers.shift() ?? json(500, {}) })
+  type(manager(), "onepassword")
+  type(tokenField(), OP_TOKEN)
+  await comeBack(1)
+  expect(answers).toHaveLength(1)
+  expect(tokenField()?.value).toBe(OP_TOKEN)
+  await comeBack(2)
+  expect(text()).toContain("nothing is read from your password manager")
+  expect(tokenField()?.value).toBe(OP_TOKEN)
 })

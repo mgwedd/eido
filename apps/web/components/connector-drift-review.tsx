@@ -5,6 +5,7 @@ import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Exact } from "@/components/exact"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { repinConnector } from "@/lib/connector-repin"
@@ -22,14 +23,12 @@ type RepinState =
 function RepinAction({
   connector,
   drift,
-  action = "Re-pin",
   shown,
   onRepinned,
 }: {
   connector: string
-  action?: string
   /** The hash of the manifest that `drift` lists line by line (manifestFacts); only it is signed. */
-  shown?: string
+  shown?: string | undefined
   drift: { added: readonly string[]; removed: readonly string[] }
   onRepinned: () => void
 }) {
@@ -59,7 +58,7 @@ function RepinAction({
     <div className="flex flex-col gap-2">
       <ConfirmButton
         strength="passkey"
-        action={action}
+        action="Approve"
         variant="outline"
         busy={signing}
         onConfirm={start}
@@ -80,7 +79,51 @@ function RepinAction({
   )
 }
 
-/** The tools that changed on a connector the gate turned off for drift, and the signed re-pin. */
+const ONLY_WORDS =
+  "Nothing in what it may do. Only its version or description is new."
+
+/** Each line that an approval would add or take away, and the one approval of exactly those. */
+function SetupChanges({
+  title,
+  label,
+  none,
+  drift,
+  ...action
+}: {
+  title: string
+  label: string
+  /** Said where no line differs. */
+  none: string
+} & React.ComponentProps<typeof RepinAction>) {
+  return (
+    <section aria-label={label} className="flex flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{title}</span>
+      {drift.added.length + drift.removed.length === 0 ? (
+        <p className="text-sm">{none}</p>
+      ) : (
+        <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
+          {drift.added.map((line) => (
+            <li key={`added-${line}`}>
+              <span aria-label="Added">+</span> <Exact>{line}</Exact>
+            </li>
+          ))}
+          {drift.removed.map((line) => (
+            <li key={`removed-${line}`}>
+              <span aria-label="Removed">-</span> <Exact>{line}</Exact>
+            </li>
+          ))}
+        </ul>
+      )}
+      <RepinAction drift={drift} {...action} />
+    </section>
+  )
+}
+
+/**
+ * What changed on a connector the gate turned off for drift, and the signed re-pin. Where eido has
+ * the new setup, all of what differs is listed and only that setup is signed. Until then only the
+ * names of the tools are known, and the gate has nothing to sign.
+ */
 export function DriftReview({
   connector,
   onRepinned,
@@ -88,30 +131,19 @@ export function DriftReview({
   connector: DriftedConnector
   onRepinned: () => void
 }) {
+  const { drift, update } = connector
   return (
-    <section
-      aria-label={`What changed, ${displayName(connector.name)}`}
-      className="flex flex-col gap-1"
-    >
-      <span className="text-xs text-muted-foreground">What changed</span>
-      <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
-        {connector.drift.added.map((tool) => (
-          <li key={`added-${tool}`}>
-            <span aria-label="Added">+</span> {tool}
-          </li>
-        ))}
-        {connector.drift.removed.map((tool) => (
-          <li key={`removed-${tool}`}>
-            <span aria-label="Removed">-</span> {tool}
-          </li>
-        ))}
-      </ul>
-      <RepinAction
-        connector={connector.name}
-        drift={connector.drift}
-        onRepinned={onRepinned}
-      />
-    </section>
+    <SetupChanges
+      title="What changed"
+      label={`What changed, ${displayName(connector.name)}`}
+      connector={connector.name}
+      drift={update ?? drift}
+      none={
+        update === undefined ? "eido can’t say what changed yet." : ONLY_WORDS
+      }
+      shown={update?.manifestHash}
+      onRepinned={onRepinned}
+    />
   )
 }
 
@@ -126,32 +158,15 @@ export function UpdateReview({
   connector: UpdatableConnector
   onRepinned: () => void
 }) {
-  const { added, removed } = connector.update
   return (
-    <section
-      aria-label={`New setup, ${displayName(connector.name)}`}
-      className="flex flex-col gap-1"
-    >
-      <span className="text-xs text-muted-foreground">What would change</span>
-      <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
-        {added.map((tool) => (
-          <li key={`added-${tool}`}>
-            <span aria-label="Added">+</span> {tool}
-          </li>
-        ))}
-        {removed.map((tool) => (
-          <li key={`removed-${tool}`}>
-            <span aria-label="Removed">-</span> {tool}
-          </li>
-        ))}
-      </ul>
-      <RepinAction
-        connector={connector.name}
-        drift={connector.update}
-        action="Approve"
-        shown={connector.update.manifestHash}
-        onRepinned={onRepinned}
-      />
-    </section>
+    <SetupChanges
+      title="What would change"
+      label={`New setup, ${displayName(connector.name)}`}
+      connector={connector.name}
+      drift={connector.update}
+      none={ONLY_WORDS}
+      shown={connector.update.manifestHash}
+      onRepinned={onRepinned}
+    />
   )
 }

@@ -52,12 +52,12 @@ async function refusal<T>(response: Response): Promise<ApprovalResult<T>> {
   }
   return failure(
     "invalid_response",
-    `Eido could not do this (${String(response.status)}).`
+    `eido could not do this (${String(response.status)}).`
   )
 }
 
 const PAYLOAD_CHANGED =
-  "This does not match what Eido stored. Nothing was approved."
+  "This does not match what eido stored. Nothing was approved."
 
 /**
  * Recomputes the payload hash on this device (RFC 8785 canonical JSON, SHA-256) and returns the
@@ -100,13 +100,13 @@ export async function prepareApproval(
   try {
     const parsed = validateGatePrepareApproval(await response.json())
     if (!parsed.ok)
-      return failure("invalid_response", "Eido’s answer could not be read.")
+      return failure("invalid_response", "eido’s answer could not be read.")
     const verified = await verifyPayload(parsed.value)
     return verified === undefined
       ? failure("payload_changed", PAYLOAD_CHANGED)
       : { ok: true, value: verified }
   } catch {
-    return failure("invalid_response", "Eido’s answer could not be read.")
+    return failure("invalid_response", "eido’s answer could not be read.")
   }
 }
 
@@ -205,9 +205,9 @@ async function sendDecision(
     const parsed = validateGateDecisionResult(await response.json())
     return parsed.ok
       ? { ok: true, value: parsed.value }
-      : failure("invalid_response", "Eido’s answer could not be read.")
+      : failure("invalid_response", "eido’s answer could not be read.")
   } catch {
-    return failure("invalid_response", "Eido’s answer could not be read.")
+    return failure("invalid_response", "eido’s answer could not be read.")
   }
 }
 

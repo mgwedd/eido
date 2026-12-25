@@ -1,12 +1,12 @@
 import { validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
+import { AGAIN_REASON, CLOSED_REASON } from "./intents"
 import {
-  AGAIN_REASON,
-  CLOSED_REASON,
   RESOLVED_HAPPENED,
   RESOLVED_NOT_HAPPENED,
-} from "./intents"
-import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
+  SETTLED_REASONS,
+  isSettledReason,
+} from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
   gmail: "Gmail",

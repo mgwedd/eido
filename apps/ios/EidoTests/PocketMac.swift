@@ -199,7 +199,7 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
 
     private static func card(_ proposal: Proposal) -> [String: Any] {
         var fields: [String: Any] = [
-            "intentId": proposal.id, "kind": proposal.kind, "origin": "task", "state": "pending",
+            "intentId": proposal.id, "kind": proposal.kind, "party": "eido", "origin": "task", "state": "pending",
             "payload": proposal.payload, "payloadHash": independentSHA256(Data(proposal.payload.utf8)),
             "nonce": proposal.nonce, "documentIds": [String](), "confirm": "passkey",
         ]

@@ -37,6 +37,7 @@ final class ConnectionsModel {
     private(set) var businesses: [Business]?
 
     private let session: Session
+    var isDemo: Bool { session.isDemo }
     private var control: ControlApproval { ControlApproval(session) }
 
     init(session: Session, connector: String?) {
@@ -149,14 +150,14 @@ final class ConnectionsModel {
             } catch ControlProblem.refused(let code) {
                 throw Said(text: code == "unavailable" ? ConnectionStep.googleNotSetUp : ControlProblem.refused(code).message)
             }
-            model.notice = model.session.isDemo
+            model.notice = model.isDemo
                 ? Notice(text: "Signed in. The demo skips Google's page.", isProblem: false)
                 : Notice(
                     text: "Finish on Google's page in your browser, then come back here.", isProblem: false,
                     waitsFor: target.connector)
             return started
         }
-        return session.isDemo ? nil : page
+        return isDemo ? nil : page
     }
 
     private func startGoogle(_ target: GoogleSignIn) async throws -> URL {

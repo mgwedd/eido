@@ -1,14 +1,24 @@
 import type { AccessHide } from "../generated/types"
+import { AMOUNT_RULES, DATE_RULES } from "./mask-figures"
 import { foldText } from "./mask-text"
 import type { Span } from "./mask-text"
 
 // What eido can tell for what it is, with where it ends: links, addresses, phone and account
-// numbers, codes and the names it knows (ADR 0012, ADR 0023). The finder in mask.ts runs these
-// beside its broader guesses. Only what is found here gets a label, since a stand-in such as
-// PHONE_QKXWZT has to stand for one whole thing to be swapped back.
+// numbers, codes, amounts, dates and the names it knows (ADR 0012, ADR 0023). The finder in mask.ts
+// runs these beside its broader guesses. Only what is found here gets a label, since a stand-in such
+// as PHONE_QKXWZT has to stand for one whole thing to be swapped back.
 
 export type PrivateLabel =
-  "link" | "email" | "phone" | "address" | "number" | "code" | "name" | "other"
+  | "link"
+  | "email"
+  | "phone"
+  | "address"
+  | "number"
+  | "code"
+  | "name"
+  | "amount"
+  | "date"
+  | "other"
 
 /** What the owner hides when they hide each of these. */
 export const LABEL_KIND: Readonly<Record<PrivateLabel, AccessHide>> = {
@@ -19,6 +29,8 @@ export const LABEL_KIND: Readonly<Record<PrivateLabel, AccessHide>> = {
   number: "numbers",
   code: "numbers",
   name: "people",
+  amount: "amounts",
+  date: "when",
   other: "sensitive",
 }
 
@@ -246,7 +258,7 @@ const joins = (text: string, index: number) =>
  * Widens a match that stops inside a word or a run of digits to the whole of it, so no part of
  * the number stays readable next to its label.
  */
-export function wholeRun(text: string, start: number, end: number): Span {
+function wholeRun(text: string, start: number, end: number): Span {
   for (;;) {
     if (at(text, start - 1, WORD_CHARACTER)) start -= 1
     else if (start > 1 && joins(text, start - 1)) start -= 2
@@ -389,6 +401,8 @@ function ownRules(patterns: Readonly<Record<string, string>>): Rule[] {
 }
 
 const RULES: readonly Rule[] = [
+  ...DATE_RULES,
+  ...AMOUNT_RULES,
   ...ACCOUNT_NUMBERS,
   { label: "phone", pattern: INTERNATIONAL_PHONE },
   AREA_PHONE,

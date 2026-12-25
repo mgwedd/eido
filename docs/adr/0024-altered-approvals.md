@@ -16,7 +16,7 @@ The gate stores one payload and its signed hash for each intent. When the stored
 5. **Once.** `altered_resends` links the altered intent to the new one, keyed by the altered one and written in the same transaction. Asking again while it waits returns the same intent with a fresh nonce; once it is decided, asking again is refused. The link is not `edited_from`: that says the owner reworded a proposal, and the email rules read the original's text through it, which here is the altered text.
 6. **Never where a call may have gone out.** See "No second send" below.
 7. **Or it is discarded.** That records `altered.discarded`, deletes the copy, rejects a new intent that still waits, and takes the change off the list. Nothing is sent. When the new intent was turned down already there is nothing left to reject, and discarding still works; when it was approved or reworded it is refused, since something may come of it.
-8. **Only the owner's session reaches it.** The three routes are on the phone listener. The data plane, the control socket and the remote assistant have none of them and no route that returns the copy. A remote assistant that asks about its proposal is told the state of the new intent, so it does not suggest the same thing twice.
+8. **Only the owner's session reaches it.** The three routes are on the phone listener. The data plane, the control socket and the remote assistant have none of them and no route that returns the copy. A remote assistant that asks about its proposal is told the state of the new intent, so it does not suggest the same thing twice. It is not told that the owner discarded an altered change, or that a new intent ended because the same change was asked for again, which another party may have done.
 
 ## No second send
 

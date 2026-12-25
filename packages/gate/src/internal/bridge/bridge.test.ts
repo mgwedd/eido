@@ -608,6 +608,19 @@ describe("reads against the fake Bridge", () => {
     })
   })
 
+  it("names messages by their envelopes and leaves out one that is not there", async () => {
+    const { bridge } = await start({ mailboxes: mailboxes() })
+    const found = await bridge.summaries([
+      "<second@example.invalid>",
+      "<nobody@example.invalid>",
+    ])
+    expect([...found.keys()]).toEqual(["<second@example.invalid>"])
+    expect(found.get("<second@example.invalid>")).toMatchObject({
+      subject: "Two",
+      from: "Sender <sender@example.invalid>",
+    })
+  })
+
   it("matches the exact Message-ID, not a substring of another one", async () => {
     const { bridge } = await start({ mailboxes: mailboxes() })
     expect(await bridge.locate("second@example")).toBeUndefined()

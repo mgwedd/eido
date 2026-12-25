@@ -95,6 +95,28 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
   })
 }
 
+/**
+ * The same sentence for a card: a blank that means any goes, with the words before it, and three
+ * or more hidden kinds are counted. Full size has every blank.
+ */
+export const shortSentence = (
+  parts: readonly RulePart[],
+  hidden: number
+): RulePart[] => {
+  const any = (part: RulePart | undefined) =>
+    part !== undefined &&
+    "blank" in part &&
+    part.empty === true &&
+    (part.blank === "topic" || part.blank === "who")
+  return parts
+    .filter((part, index) => !any(part) && !any(parts[index + 1]))
+    .map((part) =>
+      "blank" in part && part.blank === "hide" && hidden > 2
+        ? { ...part, text: `${String(hidden)} kinds of detail` }
+        : part
+    )
+}
+
 /** The stops the amount can be set to in the sentence. The slider sets anything between. */
 export const seeStops = (
   area: AccessArea

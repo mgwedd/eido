@@ -24,10 +24,10 @@ struct AppModelTests {
         }
     }
 
-    private func appModel() -> AppModel {
+    private func appModel(transport: FakeTransport? = nil) -> AppModel {
         let forgotten = forgotten
         return AppModel(dependencies: AppDependencies(
-            transport: server.transport, signer: signer, store: store, now: { [server] in server.now },
+            transport: transport ?? server.transport, signer: signer, store: store, now: { [server] in server.now },
             forgetSession: { _ in
                 forgotten.increment()
                 return ["Cookie": "eido_gate_session=\(forgotten.value)"]
@@ -37,11 +37,12 @@ struct AppModelTests {
 
     // MARK: Enrolment
 
-    @Test("a fresh install starts at enrolment")
+    @Test("a fresh install starts at the first screen")
     func freshInstall() async throws {
         let t = try Self(); let model = t.appModel()
         await model.start()
         #expect(model.phase == .enrolment)
+        #expect(EnrolmentView.opening(model).isEmpty)
     }
 
     @Test("enrolment signs a create ceremony the gate accepts, then shows the recovery key once")
@@ -185,6 +186,7 @@ struct AppModelTests {
         #expect(relaunched.phase == .enrolment)
         #expect(relaunched.unsettled == .enrolment)
         #expect(relaunched.enrolmentFailure == .unconfirmed)
+        #expect(EnrolmentView.opening(relaunched) == [.setup])
         t.server.configure(reachable: true)
         await relaunched.checkSetup()
         #expect(relaunched.phase == .recoveryKey(nil))
@@ -513,7 +515,7 @@ struct AppModelTests {
         let voice = try #require(model.voice)
         await voice.start()
         #expect(t.recognizer.isRunning)
-        model.pauseVoice()
+        model.leftScreen()
         #expect(voice.state == .idle)
         #expect(!t.recognizer.isRunning)
         await voice.start()
@@ -552,7 +554,8 @@ struct AppModelTests {
         await model.unlock()
         #expect(model.phase == .enrolment)
         #expect(model.loss == .revoked)
-        #expect(EnrolmentView.lossMessage(model.loss) == "This device was revoked. Re-enrol it from the Mac.")
+        #expect(EnrolmentView.lossMessage(model.loss) == "This iPhone was removed from eido. Set it up again with a new code from your Mac.")
+        #expect(EnrolmentView.opening(model) == [.setup])
         #expect(!t.signer.hasKey())
         #expect(!t.store.isEnrolled)
         #expect(t.store.loss == .revoked)
@@ -577,6 +580,7 @@ struct AppModelTests {
         model.setUpAgain()
         #expect(model.phase == .enrolment)
         #expect(model.isReplacingKey)
+        #expect(EnrolmentView.opening(model) == [.setup])
         #expect(t.signer.hasKey())
         #expect(t.store.isEnrolled)
         model.keepKey()
@@ -644,29 +648,112 @@ struct AppModelTests {
         #expect(relaunched.loss == .keyLost)
     }
 
-    @Test("signing out removes this device's push token through the gate before the session cookie is dropped")
-    func signOutRemovesPushTokenFirst() async throws {
-        let t = try Self(enrolled: true, hasKey: false)
-        let transport = t.server.transport
-        let removalPath = "/api/gate/push/apns/remove"
-        let forgotAfterRemoval = Counter()
-        let model = AppModel(dependencies: AppDependencies(
-            transport: transport, signer: t.signer, store: t.store, now: { Date() },
-            forgetSession: { _ in
-                if transport.requests.contains(where: { $0.url?.path == removalPath }) { forgotAfterRemoval.increment() }
-                return [:]
-            },
-            makeRecognizer: { [recognizer = t.recognizer] in recognizer },
-            makeSynthesizer: { [synthesizer = t.synthesizer] in synthesizer }))
+    @Test("a removed iPhone forgets everything before the gate answers, and its push token goes with the old cookies")
+    func forgetsBeforeTheGateAnswers() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let system = FakePushSystem()
         let push = PushCoordinator(
-            gate: { [weak model] in model?.gateClient() }, open: { _ in },
-            system: FakePushSystem(), sessionRefused: {})
-        model.signingOut = { await push.signOut() }
+            gate: { [weak model] in model?.gateClient() }, open: { _ in }, system: system, sessionRefused: {},
+            isHeld: { false })
+        model.signedOut = { gate, cookies in await push.signOut(from: gate, carrying: cookies) }
         await model.start()
-        #expect(model.loss == .keyLost)
-        let removals = transport.requests.filter { $0.url?.path == removalPath }
-        #expect(removals.map { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } } == ["{}"])
-        #expect(forgotAfterRemoval.value == 1)
+        let removal = "/api/gate/push/apns/remove"
+        let gate = AsyncGate()
+        t.server.hold(removal, until: gate)
+        let forgetting = Task { await model.forgetDevice() }
+        #expect(await waitUntil { t.server.isHolding(removal) })
+        #expect(model.phase == .enrolment)
+        #expect(model.session == nil)
+        #expect(!t.signer.hasKey())
+        #expect(!t.store.isEnrolled)
+        #expect(t.store.origin == nil)
+        #expect(t.forgotten.value == 1)
+        #expect(system.unregistrations == 1)
+        gate.open()
+        await forgetting.value
+        let request = try #require(t.server.transport.requests.last)
+        #expect(request.url?.path == removal)
+        #expect(request.httpBody.map { String(decoding: $0, as: UTF8.self) } == "{}")
+        #expect(request.value(forHTTPHeaderField: "Cookie") == "eido_gate_session=1")
+        #expect(!request.httpShouldHandleCookies)
+    }
+
+    // MARK: Coming back
+
+    @Test("back from the background, a session is held and reads nothing until the gate says that it runs")
+    func heldUntilConfirmed() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let confirmed = Counter()
+        model.sessionConfirmed = { confirmed.increment() }
+        await model.start()
+        let session = try #require(model.session)
+        model.leftScreen()
+        #expect(session.awaitsGate)
+        t.server.configure(reachable: false)
+        let returning = Task { await model.returned(askingEvery: .milliseconds(5)) }
+        // It asks again by itself.
+        #expect(await waitUntil { t.server.count("/api/gate/passkey/status") >= 3 })
+        session.changed()
+        #expect(session.awaitsGate)
+        #expect(session.revision == 0)
+        #expect(confirmed.value == 0)
+        t.server.configure(reachable: true)
+        await returning.value
+        #expect(model.session === session)
+        #expect(!session.awaitsGate)
+        #expect(session.revision == 1)
+        #expect(confirmed.value == 1)
+    }
+
+    @Test("back from the background after the session ended or this iPhone was removed, nothing shows again")
+    func heldSessionEnded() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let confirmed = Counter()
+        model.sessionConfirmed = { confirmed.increment() }
+        await model.start()
+        let session = try #require(model.session)
+        model.leftScreen()
+        t.server.configure(sessionEndsAt: .some(nil))
+        await model.returned()
+        #expect(model.phase == .locked)
+        #expect(model.lockNotice == .sessionEnded)
+        #expect(model.session == nil)
+        #expect(session.revision == 0)
+        #expect(confirmed.value == 0)
+    }
+
+    @Test("an answer from before the app left the screen does not show a held session")
+    func answerFromBefore() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        await model.start()
+        let gate = AsyncGate()
+        t.server.hold("/api/gate/passkey/status", until: gate)
+        let asking = Task { await model.refreshSession() }
+        #expect(await waitUntil { t.server.isHolding("/api/gate/passkey/status") })
+        model.leftScreen()
+        gate.open()
+        #expect(await asking.value == false)
+        #expect(model.session?.awaitsGate == true)
+    }
+
+    @Test("a recovery key that is put away after the app was in the background opens no session that ended meanwhile")
+    func savedAfterReturn() async throws {
+        let t = try Self(); let model = t.appModel()
+        await model.start()
+        await model.enrol(server: Self.address, code: Self.code)
+        #expect(model.phase == .recoveryKey("RK-TEST-0001"))
+        model.leftScreen()
+        await model.returned()
+        #expect(model.phase == .recoveryKey("RK-TEST-0001"))
+        t.server.configure(sessionEndsAt: .some(nil))
+        model.recoveryKeySaved()
+        #expect(model.session == nil)
+        #expect(await waitUntil { model.phase == .locked })
+        #expect(model.session == nil)
     }
 
     @Test("locking ends the gate's session, drops everything read, and forgets the cookies")
@@ -727,7 +814,7 @@ struct AppModelTests {
         #expect(await waitUntil { t.server.isHolding("/api/gate/passkey/status") })
         await model.lockNow()
         gate.open()
-        await asking.value
+        _ = await asking.value
         #expect(model.phase == .locked)
         #expect(model.session == nil)
     }
@@ -742,7 +829,7 @@ struct AppModelTests {
         #expect(await waitUntil { t.server.isHolding("/api/gate/passkey/status") })
         await model.unlock()
         gate.open()
-        await asking.value
+        _ = await asking.value
         #expect(model.session != nil)
     }
 
@@ -798,13 +885,18 @@ struct AppModelTests {
     func forgetsDevice() async throws {
         let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
         t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        t.store.outside = ["anthropic": true]
         await model.start()
+        #expect(model.session?.outside.agreed == ["anthropic"])
+        model.session?.outside.say(false, about: "openai")
+        #expect(t.store.outside == ["anthropic": true, "openai": false])
         await model.forgetDevice()
         #expect(model.phase == .enrolment)
         #expect(model.loss == nil)
         #expect(!t.signer.hasKey())
         #expect(!t.store.isEnrolled)
         #expect(t.store.origin == nil)
+        #expect(t.store.outside.isEmpty)
         #expect(model.session == nil)
     }
 
@@ -875,6 +967,90 @@ struct AppModelTests {
         #expect(model.phase == .locked)
         #expect(model.lockNotice == .offline)
         #expect(t.store.isEnrolled)
+    }
+
+    // MARK: A start with a slow Mac
+
+    private static let statusPath = "/api/gate/passkey/status"
+
+    /// Starts `model` and returns while the Mac's first answer is held, with the lock screen there.
+    private func startLate(_ model: AppModel, until gate: AsyncGate) async -> Task<Void, Never> {
+        server.hold(Self.statusPath, until: gate)
+        model.patience = .milliseconds(5)
+        let starting = Task { await model.start() }
+        #expect(await waitUntil { model.phase == .locked })
+        #expect(model.lockNotice == .waiting)
+        #expect(model.session == nil)
+        return starting
+    }
+
+    @Test("a Mac that takes its time leaves the lock screen, and its answer still opens a session that runs")
+    func slowStart() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let gate = AsyncGate()
+        let starting = await t.startLate(model, until: gate)
+        gate.open()
+        await starting.value
+        #expect(model.session != nil)
+        #expect(model.lockNotice == nil)
+        #expect(t.signer.signCount == 0)
+    }
+
+    @Test("a late answer without a session is the ordinary lock screen, and no session that ended")
+    func slowStartWithoutSession() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        let gate = AsyncGate()
+        let starting = await t.startLate(model, until: gate)
+        gate.open()
+        await starting.value
+        #expect(model.phase == .locked)
+        #expect(model.lockNotice == nil)
+    }
+
+    @Test("when no answer comes at all, the lock screen says so")
+    func slowStartOffline() async throws {
+        let t = try Self(enrolled: true, hasKey: true)
+        let gate = AsyncGate()
+        let model = t.appModel(transport: FakeTransport { _ in
+            gate.wait()
+            throw URLError(.timedOut)
+        })
+        model.patience = .milliseconds(5)
+        let starting = Task { await model.start() }
+        #expect(await waitUntil { model.lockNotice == .waiting })
+        gate.open()
+        await starting.value
+        #expect(model.phase == .locked)
+        #expect(model.lockNotice == .offline)
+    }
+
+    @Test("the owner can unlock meanwhile, and the start's own answer then changes nothing")
+    func unlocksDuringSlowStart() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        let gate = AsyncGate()
+        let starting = await t.startLate(model, until: gate)
+        await model.unlock()
+        let session = try #require(model.session)
+        gate.open()
+        await starting.value
+        #expect(model.session === session)
+        #expect(t.signer.signCount == 1)
+    }
+
+    @Test("an answer to the start from before the app left the screen opens nothing until the gate says it again")
+    func slowStartThenAway() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let gate = AsyncGate()
+        let starting = await t.startLate(model, until: gate)
+        model.leftScreen()
+        gate.open()
+        await starting.value
+        #expect(model.phase == .locked)
+        #expect(model.session == nil)
+        await model.returned()
+        #expect(model.session != nil)
     }
 
     // MARK: Ask end to end

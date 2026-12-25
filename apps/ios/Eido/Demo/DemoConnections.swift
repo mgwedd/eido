@@ -42,7 +42,9 @@ enum DemoConnections {
         drive["credentialStored"] = true
         if !state.driveIsAllowed {
             drive["enabled"] = false
-            drive["drift"] = ["added": ["file_move"], "removed": []]
+            // The tools are the same, and one of them may do more: only the lines say so.
+            drive["drift"] = ["added": [], "removed": []]
+            drive["update"] = driveDifference
         }
         var bank = connector("simplefin", in: world, minutesAgo: 0)
         bank["lastSuccessAt"] = demoStamp(state.bankReadAt)
@@ -83,17 +85,34 @@ enum DemoConnections {
 
     private static let driveHost: JSONValue = "www.googleapis.com"
 
-    private static let driveRules: JSONValue = [
-        "name": "drive", "version": 2, "description": "Files in Google Drive",
-        "auth": ["type": "oauth2", "scopes": ["https://www.googleapis.com/auth/drive"]],
-        "egress": ["hosts": [["host": driveHost, "methods": ["GET", "PATCH"], "pathPrefixes": ["/drive/v3"]]]],
-        "operations": [
-            tool("drive_list_files", "read", "auto", "GET", "/drive/v3/files"),
-            tool("drive_search_files", "read", "auto", "GET", "/drive/v3/files"),
-            tool("drive_get_file_text", "read", "auto", "GET", "/drive/v3/files/{id}"),
-            tool("file_move", "write", "approval", "PATCH", "/drive/v3/files/{id}"),
-        ],
-    ]
+    /// What it may do once the change is allowed, and what it was approved with.
+    private static let driveRules = rules(version: 2, moving: "approval")
+    private static let driveRulesBefore = rules(version: 1, moving: "forbidden")
+
+    /// All that differs between the two, a line each, as the gate lists it.
+    private static var driveDifference: JSONValue {
+        let new = ManifestFacts.of(driveRules) ?? []
+        let old = ManifestFacts.of(driveRulesBefore) ?? []
+        return [
+            "manifestHash": .string(ApprovalChallenge.hash(of: CanonicalJSON.text(driveRules))),
+            "added": .array(new.subtracting(old).sorted().map(JSONValue.string)),
+            "removed": .array(old.subtracting(new).sorted().map(JSONValue.string)),
+        ]
+    }
+
+    private static func rules(version: Double, moving: String) -> JSONValue {
+        [
+            "name": "drive", "version": .number(version), "description": "Files in Google Drive",
+            "auth": ["type": "oauth2", "scopes": ["https://www.googleapis.com/auth/drive"]],
+            "egress": ["hosts": [["host": driveHost, "methods": ["GET", "PATCH"], "pathPrefixes": ["/drive/v3"]]]],
+            "operations": [
+                tool("drive_list_files", "read", "auto", "GET", "/drive/v3/files"),
+                tool("drive_search_files", "read", "auto", "GET", "/drive/v3/files"),
+                tool("drive_get_file_text", "read", "auto", "GET", "/drive/v3/files/{id}"),
+                tool("file_move", "write", moving, "PATCH", "/drive/v3/files/{id}"),
+            ],
+        ]
+    }
 
     private static func tool(
         _ name: String, _ effect: String, _ tier: String, _ method: String, _ path: String
