@@ -104,7 +104,7 @@ const OTHER_LABEL =
 const SECRET_LABEL = /(?<!\bzip )\b(?:code|pin|password|passcode)\b/iu
 /** The body starts with the word for a password alone, so that one stands below it, not above. */
 const LABEL_FIRST =
-  /^\W*(?:the )?pass(?:word|code|phrase)\W*\n\s*\S{6,64}[ \t]*(?:\n|$)/iu
+  /^\W*(?:the )?pass(?:word|code|phrase)[^\w\n]*\n\s*\S{6,64}[ \t]*(?:\n|$)/iu
 const FILE =
   /\.(?:png|jpe?g|gif|heic|pdf|docx?|xlsx?|pptx?|csv|txt|zip|ics|html?|mov|mp4)$/iu
 /** Letters and digits in one word: "Maple7Lantern". */
@@ -236,10 +236,34 @@ export function titleSecrets(
       .map(({ from, to }) => raw.slice(...trimmed(raw, from, to)))
       .filter((value) => value.length >= 6)
   )
+  const codes = new Set(
+    [...values]
+      .filter((value) => /^[\d\s-]+$/u.test(value))
+      .map((value) => value.replace(/\D/gu, ""))
+      .filter((digits) => digits.length >= 6)
+  )
   for (const word of raw.matchAll(/\S+/gu)) {
     const [from, to] = trimmed(raw, word.index, word.index + word[0].length)
     if (values.has(raw.slice(from, to)) && !isElse(from, to))
       kept.push({ kind: "secret", from, to })
   }
+  // "482 913" above can be "482913" or "482-913" below. Each start is read for as long as a code is.
+  if (codes.size > 0)
+    for (const start of raw.matchAll(/(?<![\p{L}\p{N}])\d/gu)) {
+      const run = /^\d(?:(?:[^\S\n]|-)?\d){5,9}/u.exec(
+        raw.slice(start.index, start.index + 20)
+      )?.[0]
+      for (let end = run?.length ?? 0; end >= 6; end--) {
+        const to = start.index + end
+        if (
+          !/[\p{L}\p{N}]/u.test(raw.charAt(to)) &&
+          codes.has(raw.slice(start.index, to).replace(/\D/gu, "")) &&
+          !isElse(start.index, to)
+        ) {
+          kept.push({ kind: "secret", from: start.index, to })
+          break
+        }
+      }
+    }
   return kept
 }
