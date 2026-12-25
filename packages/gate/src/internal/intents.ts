@@ -820,26 +820,31 @@ const showsWhen = (db: DatabaseSync, party: string, intent: Intent): boolean =>
 /**
  * Notes on each proposal whose party was not told yet that it lapsed what now ends those that still
  * wait. Without it, the ones that go on as if nothing happened would be the ones that had lapsed.
- * `reasonFor` says why one ends, or nothing.
+ * What is over by now lapses first, so that this ends none of those either. `reasonFor` says why one
+ * ends, or nothing.
  */
 export function endUntold(
   db: DatabaseSync,
   now: number,
   reasonFor: (id: string, intent: Intent, party: string) => string | undefined
 ): void {
+  expireAllLapsed(db, now)
   const rows = db
     .prepare(
       `SELECT id, state, payload_hash FROM intents
-       WHERE state IN ('rejected', 'failed') AND party IS NOT NULL AND ${LAST_LAPSED}`
+       WHERE state IN ('rejected', 'failed') AND ${LAST_LAPSED}`
     )
     .all()
   for (const row of rows) {
     const id = String(row["id"])
-    const untold = lapseUntold(db, id)
     const intent = storedPayload(db, id)
     const party = partyOf(db, id)
-    if (untold === undefined || now >= untold.until || intent === undefined)
-      continue
+    if (intent === undefined) continue
+    // One of eido's own is counted for others, who may not be shown its time.
+    const knows = party !== EIDO
+    if (knows && showsWhen(db, party, intent)) continue
+    const untold = lapseUntold(db, id, knows && gaveTime(db, id, intent.kind))
+    if (untold === undefined || now >= untold.until) continue
     const reason = reasonFor(id, intent, party)
     if (reason === undefined) continue
     const state = toState(row["state"])
@@ -996,6 +1001,10 @@ function chainOf(
   }
 }
 
+/** Whether the party gave the event its time itself: it made the event, and the owner changed nothing. */
+const gaveTime = (db: DatabaseSync, intentId: string, kind: string): boolean =>
+  createsEvent(kind) && !chainOf(db, intentId).edited
+
 /**
  * Whether what the party first proposed, before any edit of the owner's, is this same proposal. An
  * edit holds the owner's words, and nobody is told them, not even that a guess at them was right.
@@ -1005,8 +1014,12 @@ function firstAlike(
   intentId: string,
   same: (row: Record<string, unknown>) => boolean
 ): boolean {
+  // One that was altered is told by the copy that was approved, which stays while it waits again.
   const first = db
-    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .prepare(
+      `SELECT COALESCE(s.payload_json, i.payload_json) AS payload_json
+       FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id WHERE i.id = ?`
+    )
     .get(chainOf(db, intentId).first)
   return first !== undefined && same(first)
 }
@@ -1040,8 +1053,9 @@ function pendingDuplicate(
       // the party when something happened.
       expireLapsed(db, candidate, now)
       if (stored(db, candidate)?.state === "pending") return true
-      const own = createsEvent(intent.kind) && !chainOf(db, candidate).edited
-      const untold = dated ? undefined : lapseUntold(db, candidate, own)
+      const untold = dated
+        ? undefined
+        : lapseUntold(db, candidate, gaveTime(db, candidate, intent.kind))
       return untold !== undefined && now < untold.until
     })
   if (id === undefined) return undefined
@@ -2334,10 +2348,7 @@ export function pendingByKind(
     const { count, when } = told(intent, proposer)
     if (!count) continue
     if (row["state"] !== "pending") {
-      const own =
-        proposer === party &&
-        createsEvent(intent.kind) &&
-        !chainOf(db, id).edited
+      const own = proposer === party && gaveTime(db, id, intent.kind)
       const untold = when ? undefined : lapseUntold(db, id, own)
       if (untold === undefined || now >= untold.until) continue
     }
