@@ -449,12 +449,13 @@ private struct DueRow: View {
     let title: String
     let words: String
     var color: Color = Palette.muted
+    var isLate = false
     let gutter: CGFloat
     let open: () -> Void
 
     var body: some View {
         DayRow(gutter: gutter) {
-            MarkRail { DueDiamond() }
+            MarkRail { DueDiamond(color: isLate ? Palette.stopped : Palette.ink) }
         } content: {
             Button(action: open) {
                 TitleAndTime(title: title, time: words, timeColor: color)
@@ -479,11 +480,11 @@ private struct LateRow: View {
         if let today, let first = items.first {
             if items.count == 1 {
                 DueRow(
-                    title: first.action, words: DayWords.due(first.day, today: today), color: Palette.waiting,
-                    gutter: gutter
+                    title: first.action, words: DayWords.due(first.day, today: today), color: Palette.stopped,
+                    isLate: true, gutter: gutter
                 ) { session.chat.show(ThingRef(.bills, ["obligation": String(first.id)])) }
             } else {
-                DueRow(title: "\(items.count) are late", words: "Bills and dates", gutter: gutter) {
+                DueRow(title: "\(items.count) are late", words: "Bills and dates", isLate: true, gutter: gutter) {
                     session.chat.show(ThingRef(.bills))
                 }
             }

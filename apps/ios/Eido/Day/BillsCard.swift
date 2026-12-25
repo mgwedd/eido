@@ -107,7 +107,7 @@ private struct DueLine: View {
                         .frame(width: Self.mark)
                         .offset(x: width * CGFloat(line.today))
                     ForEach(line.marks, id: \.day) { mark in
-                        DueDiamond(isSettled: mark.isSettled, color: Palette.waiting)
+                        DueDiamond(isSettled: mark.isSettled, color: mark.day < today ? Palette.stopped : Palette.waiting)
                             .offset(x: width * CGFloat(mark.position))
                     }
                 }
@@ -185,10 +185,10 @@ private struct BillRow: View {
 
     private var summary: some View {
         ThingRow(
-            title: item.action, detail: detail, detailColor: isLate ? Palette.waiting : Palette.muted,
+            title: item.action, detail: detail, detailColor: isLate ? Palette.stopped : Palette.muted,
             opens: !isOpen, spokenState: isOpen ? "Open" : nil, action: toggle
         ) {
-            StateDot(state: isSettled ? .done : .waiting)
+            StateDot(state: isSettled ? .done : isLate ? .stopped : .waiting)
         }
     }
 
