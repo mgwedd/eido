@@ -6,20 +6,12 @@ import type {
   InferenceTaskKind,
   InferenceVendor,
 } from "@eido/schemas"
-import { append } from "../audit"
-import { canonicalize, payloadHash } from "../canonical"
-import { ControlStateError, withControlView } from "../control-checkpoint"
-import {
-  approvedControlValue,
-  controlApprovalChallenge,
-  prepareControlApproval,
-  withControlApproval,
-} from "../control-approvals"
+import { canonicalize } from "../canonical"
 import type { ControlAuthorization } from "../control-approvals"
+import { ownerTable } from "../owner-table"
 
 /** Every bucket list change is one signed policy.set ceremony on this target (ADR 0012). */
 export const INFERENCE_ROUTES_TARGET = "inference-routes"
-const ACTION = "inference.routes.changed"
 
 /**
  * The task kinds that may go to any remote vendor (ADR 0012, decision 2). Adding a kind is a code
@@ -59,24 +51,8 @@ export const MAX_BUCKETS = 16
 /** The most escalation steps in one bucket (the schema's `maxItems`; a test holds them together). */
 export const MAX_ESCALATION_STEPS = 2
 
-/** A bucket list the gate refuses to prepare or store. The message is safe to show the owner. */
-export class InferenceRoutesInvalid extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = "InferenceRoutesInvalid"
-  }
-}
-
-/** A stored bucket list that no longer matches its signed approval, so it is not served. */
-export class InferenceRoutesUnverified extends Error {
-  constructor() {
-    super("the stored inference routes do not match their signed approval")
-    this.name = "InferenceRoutesUnverified"
-  }
-}
-
 /**
- * Parses a bucket list: the schema, then the rules the schema cannot say. Bucket names are
+ * The rules the schema cannot say. Bucket names are
  * unique, a bucket names each kind once, and a vendor provider takes only remote-eligible kinds,
  * whether it is the bucket's provider or one of its `escalateTo` steps (the first refused kind
  * is named). The local providers take any kind. The one exception is the Proton mail summary
@@ -84,60 +60,115 @@ export class InferenceRoutesUnverified extends Error {
  * alone, so a list cannot say it narrows something it does not. Headroom has no Lumo route, so a
  * Lumo provider never takes `headroomProxy`.
  */
-export function checkedInferenceRoutes(value: unknown): GateInferenceRoutes {
-  const parsed = validateGateInferenceRoutes(value)
-  if (!parsed.ok)
-    throw new InferenceRoutesInvalid(
-      `invalid inference routes: ${parsed.errors.slice(0, 3).join("; ")}`
-    )
+function problem({ buckets }: GateInferenceRoutes): string | undefined {
   const names = new Set<string>()
-  for (const bucket of parsed.value.buckets) {
+  for (const bucket of buckets) {
     if (names.has(bucket.name))
-      throw new InferenceRoutesInvalid(
-        `invalid inference routes: bucket name "${bucket.name}" is used twice`
-      )
+      return `bucket name "${bucket.name}" is used twice`
     names.add(bucket.name)
     if (new Set(bucket.kinds).size !== bucket.kinds.length)
-      throw new InferenceRoutesInvalid(
-        `invalid inference routes: bucket "${bucket.name}" names a kind twice`
-      )
+      return `bucket "${bucket.name}" names a kind twice`
     const mail = isProtonMailBucket(bucket)
-    const vendors = [bucket.provider, ...(bucket.escalateTo ?? [])].filter(
+    const vendors = chain(bucket).filter(
       (provider) => typeof provider !== "string"
     )
     if (bucket.sources !== undefined && (!mail || vendors.length === 0))
-      throw new InferenceRoutesInvalid(
-        `invalid inference routes: bucket "${bucket.name}" names a source, which only a vendor's ${PROTON_MAIL_KIND} bucket takes`
-      )
+      return `bucket "${bucket.name}" names a source, which only a vendor's ${PROTON_MAIL_KIND} bucket takes`
     for (const provider of vendors) {
       if (provider.vendor === "lumo" && provider.headroomProxy === true)
-        throw new InferenceRoutesInvalid(
-          `invalid inference routes: bucket "${bucket.name}" sends lumo through Headroom, which has no route for it`
-        )
+        return `bucket "${bucket.name}" sends lumo through Headroom, which has no route for it`
       if (mail && PROTON_MAIL_VENDORS.includes(provider.vendor)) continue
       const refused = bucket.kinds.find(
         (k) => !REMOTE_ELIGIBLE_KINDS.includes(k)
       )
       if (refused !== undefined)
-        throw new InferenceRoutesInvalid(
-          `invalid inference routes: bucket "${bucket.name}" assigns ${provider.vendor} to ${refused}, which may not leave the Mac`
-        )
+        return `bucket "${bucket.name}" assigns ${provider.vendor} to ${refused}, which may not leave the Mac`
     }
   }
-  return parsed.value
+  return undefined
 }
 
-/** Prepares the signed ceremony over exactly this list; the list is the whole replacement. */
-export function prepareInferenceRoutes(db: DatabaseSync, value: unknown) {
-  const routes = checkedInferenceRoutes(value)
-  const prepared = prepareControlApproval(
-    db,
-    "policy.set",
-    INFERENCE_ROUTES_TARGET,
-    routes
-  )
-  return { ...prepared, challenge: controlApprovalChallenge(prepared), routes }
+/** Everyone a bucket's requests may go to, in the order they are tried. */
+function chain(
+  bucket: InferenceBucket
+): readonly InferenceBucket["provider"][] {
+  return [bucket.provider, ...(bucket.escalateTo ?? [])]
 }
+
+/**
+ * Whether a list sends no request to a vendor that did not get it before, or sooner than before.
+ * Each bucket left has to be one of the old ones, in the old order, with at most its last steps
+ * gone. That alone is not enough: the first bucket that fits wins, so taking away a local bucket
+ * can hand its requests to a vendor's bucket below it. So every kind of request the lists tell
+ * apart is also tried on both.
+ */
+function narrower(before: GateInferenceRoutes, after: GateInferenceRoutes) {
+  const same = (a: unknown, b: unknown) => canonicalize(a) === canonicalize(b)
+  let next = 0
+  for (const bucket of after.buckets) {
+    const at = before.buckets.findIndex(
+      (old, index) => index >= next && old.name === bucket.name
+    )
+    const old = before.buckets[at]
+    if (old === undefined) return false
+    next = at + 1
+    const { escalateTo: steps = [], ...rest } = bucket
+    const { escalateTo: oldSteps = [], ...oldRest } = old
+    if (!same(rest, oldRest) || !same(steps, oldSteps.slice(0, steps.length)))
+      return false
+  }
+  const limits = before.buckets.flatMap(({ maxInputTokens }) =>
+    maxInputTokens === undefined ? [] : [maxInputTokens]
+  )
+  const kinds = new Set(before.buckets.flatMap((bucket) => bucket.kinds))
+  const tries = [...kinds].flatMap((kind) =>
+    [false, true].flatMap((mail) =>
+      [false, true].flatMap((gate) =>
+        [...limits, Infinity].map((tokens) => ({ kind, mail, gate, tokens }))
+      )
+    )
+  )
+  return tries.every((request) => {
+    const goes = ({ buckets }: GateInferenceRoutes) => {
+      const bucket = buckets.find(
+        (candidate) =>
+          candidate.kinds.includes(request.kind) &&
+          // The gate keeps Proton mail and its bucket to each other (proxy.ts); core only keeps
+          // other mail out of it.
+          (request.gate
+            ? isProtonMailBucket(candidate) === request.mail
+            : candidate.sources === undefined || request.mail) &&
+          request.tokens <= (candidate.maxInputTokens ?? Infinity)
+      )
+      return bucket === undefined ? [] : chain(bucket)
+    }
+    const now = goes(after)
+    return (
+      now.every((provider) => typeof provider === "string") ||
+      same(now, goes(before).slice(0, now.length))
+    )
+  })
+}
+
+/**
+ * The signed bucket list. No stored list is an empty one, and everything runs local. A list that
+ * does not verify throws: the gate refuses to serve it rather than fall back, so a core with no
+ * list stays local and a core with a forged one never sees it.
+ */
+export const inferenceRoutes = ownerTable<GateInferenceRoutes>({
+  target: INFERENCE_ROUTES_TARGET,
+  table: "approved_inference_routes",
+  action: "inference.routes.changed",
+  name: "inference routes",
+  hashName: "routesHash",
+  validate: validateGateInferenceRoutes,
+  problem,
+  narrower,
+  empty: { buckets: [] },
+})
+
+/** Prepares the signed ceremony over exactly this list; the list is the whole replacement. */
+export const prepareInferenceRoutes = inferenceRoutes.prepare
 
 /** Replaces the stored list only inside a verified, single-use owner approval of this exact list. */
 export function setInferenceRoutes(
@@ -145,78 +176,8 @@ export function setInferenceRoutes(
   value: unknown,
   authorization?: ControlAuthorization
 ): void {
-  const routes = checkedInferenceRoutes(value)
-  const hash = payloadHash(routes)
-  withControlApproval(
-    db,
-    "policy.set",
-    INFERENCE_ROUTES_TARGET,
-    hash,
-    authorization,
-    (approvalRefHash, approvalId) => {
-      db.prepare(
-        "INSERT INTO approved_inference_routes (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id"
-      ).run(canonicalize(routes), hash, approvalId)
-      const audit = append(db, {
-        actor: "approver",
-        action: ACTION,
-        target: INFERENCE_ROUTES_TARGET,
-        detailHash: payloadHash({ routesHash: hash, approvalRefHash }),
-      })
-      return { result: undefined, auditSeq: audit.seq }
-    }
-  )
+  inferenceRoutes.set(db, value, authorization)
 }
 
-/**
- * The approved bucket list, re-verified against its signed approval, its audit row and the chain
- * on every call. No stored list is an empty one (everything runs local). A stored list that is
- * tampered, unanchored, replaced out of ceremony or stale throws `InferenceRoutesUnverified`,
- * and an unverified control state throws `ControlStateError`: the gate then refuses to serve
- * the list rather than fall back, so a core with no list stays local and a core with a forged
- * one never sees it.
- */
-export function approvedInferenceRoutes(db: DatabaseSync): GateInferenceRoutes {
-  return withControlView(db, (view) => {
-    const row = db
-      .prepare(
-        "SELECT payload_json, payload_hash, approval_id FROM approved_inference_routes WHERE singleton = 1"
-      )
-      .get()
-    if (row === undefined) return { buckets: [] }
-    const approvalId = String(row["approval_id"])
-    try {
-      if (view !== undefined && !view.approvalAnchored(approvalId))
-        throw new InferenceRoutesUnverified()
-      const routes = checkedInferenceRoutes(
-        JSON.parse(String(row["payload_json"]))
-      )
-      const hash = payloadHash(routes)
-      const latest = db
-        .prepare(
-          "SELECT id FROM control_approvals WHERE purpose = 'policy.set' AND target = ? AND used_at IS NOT NULL ORDER BY audit_seq DESC LIMIT 1"
-        )
-        .get(INFERENCE_ROUTES_TARGET)
-      if (
-        canonicalize(routes) !== row["payload_json"] ||
-        hash !== row["payload_hash"] ||
-        latest?.["id"] !== approvalId ||
-        !approvedControlValue(
-          db,
-          approvalId,
-          "policy.set",
-          INFERENCE_ROUTES_TARGET,
-          hash,
-          ACTION,
-          (approvalRefHash) =>
-            payloadHash({ routesHash: hash, approvalRefHash })
-        )
-      )
-        throw new InferenceRoutesUnverified()
-      return routes
-    } catch (error) {
-      if (error instanceof ControlStateError) throw error
-      throw new InferenceRoutesUnverified()
-    }
-  })
-}
+/** The list in force, verified on every call. */
+export const approvedInferenceRoutes = inferenceRoutes.approved

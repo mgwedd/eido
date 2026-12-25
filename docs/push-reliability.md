@@ -26,6 +26,7 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 - An alert may wait 12 hours at the push service (`ttl: 43200`) for a phone with no signal. A probe waits 60 seconds, because that is what it measures.
 - An alert carries a `Topic`, so while the phone is away a newer alert replaces an undelivered one of its type. The push service reads that header: it is an HMAC of the type under the subscription's own secret, so it names nothing. A probe has none.
 - On the phone each type has one notification tag, so a new alert takes the place of the last. The pending count also goes on the app's icon. When the app next counts the queue it corrects the icon, and once nothing waits it clears it and closes the queue's old alerts.
+- Every Web Push message has the same length (its text is padded to 1,024 bytes before it is encrypted), so the push service cannot tell one kind of alert from another by its size.
 - An alert that no push service took, because the Mac was offline or the service answered 429 or 5xx, is sent again after 1, 2 and 5 minutes and then every 15 minutes, with the same payload. Every try is audited. It does not hold back a newer alert. One alert of each type waits like this: the one that needs the owner most, or else the newest.
   - Waiting approvals are counted again for each try, and the retry stops when nothing waits. It is stored, so it survives a restart of the gate.
   - The others are kept in memory and dropped after 12 hours, as the push service would.

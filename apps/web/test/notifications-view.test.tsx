@@ -85,13 +85,15 @@ async function render(browser: FakeBrowser) {
   await until(() => expect(status()).not.toBe(""))
 }
 
-const toggle = () => container.querySelector<HTMLElement>('[role="switch"]')!
+/** The one button that turns push on or off; absent while neither can be done. */
+const toggle = () =>
+  container.querySelector<HTMLButtonElement>("button[data-strength]")
 const status = () => container.querySelector('[role="status"]')?.textContent
 const alert = () => container.querySelector('[role="alert"]')?.textContent
 
 async function click() {
   act(() => {
-    toggle().click()
+    toggle()?.click()
   })
   await tick()
 }
@@ -99,7 +101,7 @@ async function click() {
 const list = (ids: string[]) =>
   json({ subscriptions: ids.map((id) => ({ id })) })
 
-test("turning the switch on registers this device and shows it subscribed", async () => {
+test("turning push on registers this device and shows it subscribed", async () => {
   const fn = gate({
     "GET /api/gate/push/subscriptions": list([]),
     "GET /api/gate/push/key": json({ publicKey: serverKey }),
@@ -109,11 +111,11 @@ test("turning the switch on registers this device and shows it subscribed", asyn
   const browser = fakeBrowser({ permission: "default", answer: "granted" })
   await render(browser)
   expect(status()).toBe("Not subscribed")
-  expect(toggle().getAttribute("aria-checked")).toBe("false")
+  expect(toggle()?.textContent).toBe("Turn on push with passkey")
 
   await click()
   await until(() => expect(status()).toBe("Subscribed"))
-  expect(toggle().getAttribute("aria-checked")).toBe("true")
+  expect(toggle()?.textContent).toBe("Turn off push")
   expect(alert()).toBeUndefined()
   expect(fn.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual([
     "GET",
@@ -123,7 +125,7 @@ test("turning the switch on registers this device and shows it subscribed", asyn
   ])
 })
 
-test("turning the switch off removes the registration at the gate", async () => {
+test("turning push off is a tap that removes the registration at the gate", async () => {
   storeRegistration("sub-1")
   const fn = gate({
     "GET /api/gate/push/subscriptions": list(["sub-1"]),
@@ -141,7 +143,7 @@ test("turning the switch off removes the registration at the gate", async () => 
   expect(browser.current()).toBeNull()
 })
 
-test("a failed subscribe leaves the switch off and says why", async () => {
+test("a failed subscribe leaves push off and says why", async () => {
   gate({
     "GET /api/gate/push/subscriptions": list([]),
     "GET /api/gate/push/key": json(
@@ -153,10 +155,10 @@ test("a failed subscribe leaves the switch off and says why", async () => {
   await click()
   await until(() => expect(alert()).toBe("Push is not set up on the gate."))
   expect(status()).toBe("Not subscribed")
-  expect(toggle().getAttribute("aria-checked")).toBe("false")
+  expect(toggle()?.textContent).toBe("Turn on push with passkey")
 })
 
-test("the switch is disabled while a change is in flight", async () => {
+test("the button is disabled while a change is in flight", async () => {
   gate({
     "GET /api/gate/push/subscriptions": list([]),
     "GET /api/gate/push/key": json({ publicKey: serverKey }),
@@ -168,7 +170,7 @@ test("the switch is disabled while a change is in flight", async () => {
   await render(browser)
   await click()
   await until(() => expect(browser.credentialOptions).toHaveLength(1))
-  expect(toggle().hasAttribute("data-disabled")).toBe(true)
+  expect(toggle()?.disabled).toBe(true)
   await click()
   await tick()
   expect(browser.credentialOptions).toHaveLength(1)
@@ -178,11 +180,11 @@ test.each([
   ["denied", { permission: "denied" as const }],
   ["unsupported", { supported: false }],
   ["offline", {}],
-])("the switch is disabled when push is %s", async (_, options) => {
+])("nothing can be turned on when push is %s", async (_, options) => {
   const fn = gate({})
   const browser = fakeBrowser(options)
   await render(browser)
-  expect(toggle().hasAttribute("data-disabled")).toBe(true)
+  expect(toggle()).toBeNull()
   const before = fn.mock.calls.length
   await click()
   await tick()
@@ -207,7 +209,7 @@ const retryButton = () =>
     (b) => b.textContent === "Retry"
   )
 
-test("a failed read offers a retry that brings the switch back", async () => {
+test("a failed read offers a retry that brings the button back", async () => {
   let reads = 0
   gate({
     "GET /api/gate/push/subscriptions": () =>
@@ -215,7 +217,7 @@ test("a failed read offers a retry that brings the switch back", async () => {
   })
   await render(fakeBrowser())
   expect(alert()).toBe("Could not read push status from the gate.")
-  expect(toggle().hasAttribute("data-disabled")).toBe(true)
+  expect(toggle()).toBeNull()
 
   act(() => {
     retryButton()?.click()
@@ -223,7 +225,7 @@ test("a failed read offers a retry that brings the switch back", async () => {
   await until(() => expect(status()).toBe("Not subscribed"))
   expect(alert()).toBeUndefined()
   expect(retryButton()).toBeUndefined()
-  expect(toggle().hasAttribute("data-disabled")).toBe(false)
+  expect(toggle()?.disabled).toBe(false)
 })
 
 function stubLocation() {

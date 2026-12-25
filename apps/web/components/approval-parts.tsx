@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Brain } from "lucide-react"
+import { Brain, Fingerprint } from "lucide-react"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import {
   Trace,
@@ -10,6 +10,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@eido/ui/components/trace"
+import { shortHash } from "@/lib/approval/challenge"
 import type { CardView } from "@/lib/queue/card"
 import type { ChoiceSource } from "@/lib/queue/edit"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
@@ -108,7 +109,7 @@ export function ModelNote({
       <Trace>
         <TraceCollapsible defaultOpen>
           <h3>
-            <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
+            <TraceCollapsibleTrigger className="min-h-11 md:pointer-fine:min-h-0">
               <TraceLine>
                 <TraceIcon>
                   <Brain />
@@ -126,5 +127,26 @@ export function ModelNote({
         </TraceCollapsible>
       </Trace>
     </section>
+  )
+}
+
+/** The hash of exactly what is approved, for who wants to compare it. */
+export function PayloadHash({ hash }: { hash: string }) {
+  return (
+    <TraceCollapsible className="w-auto">
+      <TraceCollapsibleTrigger className="min-h-11 text-xs">
+        <TraceLine>
+          <TraceIcon>
+            <Fingerprint />
+          </TraceIcon>
+          <TraceTitle>Hash</TraceTitle>
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        <code className="text-xs" title={hash}>
+          {shortHash(hash)}
+        </code>
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
   )
 }

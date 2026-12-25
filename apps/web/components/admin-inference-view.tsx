@@ -17,7 +17,7 @@ import {
   STATUS_LABELS,
   VENDOR_LABELS,
   bucketProblems,
-  changeKey,
+  removeKey,
   changedRows,
   fromRoutes,
   hasProblems,
@@ -27,6 +27,7 @@ import {
   newBucket,
   notSaved,
   saveRoutes,
+  setKey,
   summarize,
   type DraftBucket,
   type KeyReader,
@@ -92,12 +93,12 @@ function AdminInferenceView() {
   const mounted = React.useRef(true)
   const mobileRef = React.useRef(mobile)
   const sessionEnded = React.useRef(admin.sessionEnded)
-  const signed = React.useRef(admin.signed)
+  const confirms = React.useRef(admin)
   const latest = React.useRef(state)
   React.useEffect(() => {
     mobileRef.current = mobile
     sessionEnded.current = admin.sessionEnded
-    signed.current = admin.signed
+    confirms.current = admin
     latest.current = state
   })
 
@@ -218,20 +219,27 @@ function AdminInferenceView() {
 
     const runKey = async (
       vendor: InferenceVendor,
-      action: "set" | "remove",
-      read: KeyReader
+      /** The new key; absent to remove the one there is. */
+      read?: KeyReader
     ) => {
       update((ready) => ({
         ...ready,
         keys: { ...ready.keys, busy: true, notice: null },
       }))
-      const result = await changeKey(signed.current, vendor, action, read)
+      const { signed, tapped } = confirms.current
+      const result = await (read === undefined
+        ? removeKey(tapped, vendor)
+        : setKey(signed, vendor, read))
       if (!mounted.current) return
       if (result.kind === "expired") sessionEnded.current()
       const refreshed =
         result.kind === "saved" ? await reloadCapabilities() : true
       if (!mounted.current) return
-      const notice = keyNotice(vendor, action, result)
+      const notice = keyNotice(
+        vendor,
+        read === undefined ? "remove" : "set",
+        result
+      )
       update((ready) => ({
         ...ready,
         keys: {
@@ -366,7 +374,12 @@ function AdminInferenceView() {
             ),
             ["Buckets after", String(ready.draft.length)] as const,
           ]
-          const result = await saveRoutes(signed.current, ready.draft, fields)
+          const result = await saveRoutes(
+            confirms.current,
+            ready.saved,
+            ready.draft,
+            fields
+          )
           if (!mounted.current) return
           if (result.kind === "expired") sessionEnded.current()
           update((item) => ({
@@ -387,8 +400,8 @@ function AdminInferenceView() {
           keys: { vendor, busy: false, notice: null },
         })),
       onCancelKey: () => update((ready) => ({ ...ready, keys: IDLE_KEYS })),
-      onSignKey: (vendor, read) => runKey(vendor, "set", read),
-      onRemoveKey: (vendor) => void runKey(vendor, "remove", () => ""),
+      onSignKey: (vendor, read) => runKey(vendor, read),
+      onRemoveKey: (vendor) => void runKey(vendor),
       onStay: () => update((ready) => ({ ...ready, leaving: null })),
       onLeave: () =>
         setState((current) => {

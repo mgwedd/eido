@@ -206,9 +206,12 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
           action: `Revoke ${kind}`,
           fields: [
             ["Key", `${kind} ${shortFingerprint(fingerprint)}`],
-            ...(passkey.current
-              ? ([["Effect", "Signs you out on this device"]] as const)
-              : []),
+            [
+              "Effect",
+              passkey.current
+                ? "Signs you out on this device"
+                : "It can no longer sign in or approve",
+            ],
           ],
           payloadHash: prepared.value.payloadHash,
         },

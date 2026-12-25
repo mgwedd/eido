@@ -278,7 +278,11 @@ function party(
   )
 }
 
-function automated(message: MailHeaders, sender: string): boolean {
+/** Whether a machine sent it, going by its delivery headers and its address. */
+export function automated(
+  message: Omit<MailHeaders, "addresses">,
+  sender: string
+): boolean {
   return (
     message.listUnsubscribe === true ||
     (message.autoSubmitted !== null && lower(message.autoSubmitted) !== "no") ||

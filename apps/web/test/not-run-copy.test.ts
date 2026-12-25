@@ -3,9 +3,21 @@ import { describe, expect, test } from "vitest"
 import { notRunCopy } from "../lib/not-run-copy"
 
 const refused = (code: string, connector = "gmail") =>
-  notRunCopy({ kind: "email.send", connector, outcome: "refused", code })
+  notRunCopy({
+    kind: "email.send",
+    party: "eido",
+    connector,
+    outcome: "refused",
+    code,
+  })
 const failed = (code: string, connector = "gmail") =>
-  notRunCopy({ kind: "email.send", connector, outcome: "failed", code })
+  notRunCopy({
+    kind: "email.send",
+    party: "eido",
+    connector,
+    outcome: "failed",
+    code,
+  })
 
 describe("notRunCopy", () => {
   test("a write that was never started was not refused", () => {
@@ -43,6 +55,7 @@ describe("notRunCopy", () => {
     expect(
       notRunCopy({
         kind: "file.move",
+        party: "eido",
         connector: "files",
         outcome: "failed",
         code: "file_io",
@@ -55,7 +68,12 @@ describe("notRunCopy", () => {
 
   test("an unknown outcome asks the owner, except where the gate takes no answer", () => {
     const unknown = (code: string) =>
-      notRunCopy({ kind: "calendar.create", outcome: "unknown", code })
+      notRunCopy({
+        kind: "calendar.create",
+        party: "eido",
+        outcome: "unknown",
+        code,
+      })
     for (const code of ["outcome_unknown", "outcome_unresolved"])
       expect(unknown(code)).toEqual({
         label: "Unknown",
@@ -71,6 +89,7 @@ describe("notRunCopy", () => {
       expect(
         notRunCopy({
           kind,
+          party: "eido",
           connector: "gmail",
           outcome: "unknown",
           code: "outcome_unknown",
@@ -87,12 +106,19 @@ describe("notRunCopy", () => {
     expect(
       notRunCopy({
         kind: "email.send",
+        party: "eido",
         connector: "gmail",
         outcome: "unknown",
         code: "changed_during_execution",
       }).text
     ).toBe(
       "This may have gone through, but Eido could not record it. Check Sent in Gmail. Eido won't send it again."
+    )
+  })
+
+  test("an email that would read otherwise than approved says nothing was sent", () => {
+    expect(failed("not_as_written").text).toBe(
+      "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words."
     )
   })
 
@@ -103,9 +129,42 @@ describe("notRunCopy", () => {
   })
 })
 
+describe("a change the owner's own rule stopped", () => {
+  const closed = (kind: string, party: string, code = "closed") =>
+    notRunCopy({ kind, party, connector: "gmail", outcome: "failed", code })
+
+  test("says who stopped it and links to that rule", () => {
+    expect(closed("things.update_todo", "claude")).toMatchObject({
+      text: "Not done. You closed this while it waited.",
+      link: {
+        href: "/settings/access?thing=area%3Atodos&party=claude",
+        label: "See the rule",
+      },
+    })
+    expect(closed("email.send", "claude", "asks_now").link?.href).toBe(
+      "/settings/access?thing=area%3Aemail&party=claude"
+    )
+  })
+
+  test("the rule is the one of whoever asked, also for a kind another party may ask for", () => {
+    expect(closed("email.send", "eido").link?.href).toBe(
+      "/settings/access?thing=area%3Aemail&party=eido"
+    )
+  })
+
+  test("a kind this version does not know leads to all the rules", () => {
+    expect(closed("lights.dim", "claude").link).toEqual({
+      href: "/settings/access",
+      label: "Who gets what",
+    })
+  })
+})
+
 describe("the gate's codes", () => {
   // What `executor.ts`, its writers and `messages/refusal.ts` leave on an approved write.
   test.each([
+    "closed",
+    "asks_now",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",
@@ -116,6 +175,7 @@ describe("the gate's codes", () => {
     "invalid_restore_source",
     "hash_mismatch",
     "item_changed",
+    "old_text_not_kept",
     "event_changed",
     "automation_denied",
     "unknown_script",

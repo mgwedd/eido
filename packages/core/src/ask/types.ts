@@ -4,10 +4,12 @@ import type {
   AskCoverage as SchemaAskCoverage,
   CoreApiAskResponse,
 } from "@eido/schemas"
+import type { SearchHit } from "../index/search"
 import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
 import type { SettingsToolkit, TurnPosture } from "../mcp"
+import type { EntryView } from "../context/assemble"
 import type { ModelClient } from "../inference/types"
 import type { ProposalOutcome } from "../api/proposal-route"
 
@@ -85,6 +87,28 @@ export interface AskRoutingDeps {
   history?: RouteHistory
 }
 
+/** One open document as the model may read it for a reader outside the Mac (ADR 0023). */
+export type SourceView = EntryView
+
+/** What a question from outside the Mac may draw on (ADR 0023). */
+export interface AskAccess {
+  /** The document sources open to this reader at all. */
+  sources: readonly string[]
+  /**
+   * The best `enough` documents for a plan, going by what this reader is given of each, its date
+   * too, and by nothing else. Says nothing of what was left out.
+   */
+  search: (plan: SearchPlan, enough: number) => Promise<OpenHits>
+}
+
+export interface OpenHits {
+  hits: readonly Pick<SearchHit, "sha256" | "score">[]
+  /** How each may be read. */
+  views: ReadonlyMap<string, SourceView>
+  /** The plan's words as they may be spelled in them. */
+  spelled: ReadonlySet<string>
+}
+
 export interface AskDeps {
   /** The index (`openIndex`). */
   db: DatabaseSync
@@ -148,16 +172,20 @@ export interface AskDeps {
    */
   fenceQuestion?: boolean
   /**
-   * Called with the text of the material the answer step reads (the messages and summaries),
-   * before the model answers. The remote assistant's ask uses it to withhold an answer that
-   * repeats that material word for word.
+   * Called with the text of the material the answer step reads (the messages and summaries) and
+   * the documents it came from, before the model answers. The remote assistant's ask uses it to
+   * withhold an answer that repeats that material word for word, and to tell the gate its sources.
    */
-  onMaterial?: (text: string) => void
+  onMaterial?: (text: string, documents: readonly string[]) => void
+  /**
+   * Set for a question from outside the Mac: only documents this opens are searched, read, counted
+   * or cited. The pack is then always focused, since the broad one pulls in documents around a
+   * hit, and no digest is read, since a digest mixes a whole thread.
+   */
+  access?: AskAccess
   /**
    * The collection this conversation is bound to (#1303). Set, the search, its counts and the
    * citations cover only the collection's live members, and the direct notes lookup is skipped.
    */
   collectionId?: string
-  /** Set, only documents of these sources are searched, read, counted or cited. */
-  sources?: readonly string[]
 }

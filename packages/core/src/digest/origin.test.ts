@@ -4,7 +4,11 @@ import { describe, expect, test } from "vitest"
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import type { InferenceRequest, ModelClient } from "../inference/index"
-import { createInferenceQueue } from "../inference/index"
+import {
+  createInferenceQueue,
+  ESTIMATE_BOUNDARY,
+  plainContent,
+} from "../inference/index"
 import { openDataDb } from "../ledger/db"
 import { MERGE_SYSTEM, SECTION_SYSTEM } from "./build"
 import { fakeModel } from "./digest.test-support"
@@ -88,6 +92,49 @@ describe("protonMailOrigin", () => {
     )
     expect(origin?.names.some((name) => name.includes("@"))).toBe(false)
   })
+
+  test.each([
+    ["Roof", "The wifi password is velvetharbor."],
+    ["Wifi password cabin", "velvetharbor"],
+    ["Roof", "The gate code is Maple7Lantern."],
+  ])(
+    "invariant: keeps a thread with a password or a code in it on the Mac: %j over %j",
+    (title, body) => {
+      expect(
+        originOf([
+          message("m1", DANA, [ME], { title, body }),
+          message("m2", ME, [DANA], { body: "velvetharbor did not work." }),
+        ])
+      ).toBeUndefined()
+    }
+  )
+
+  test.each([
+    ["What's the wifi password at the cabin?", "velvetharbor"],
+    ["Can you send me the alarm code?", "It's 4829. See you there"],
+    ["Do you still have the PIN?", "velvetharbor, I think"],
+    ["How do I log in to the forum?", "dana, velvetharbor"],
+    ["Wie lautet das WLAN-Passwort?", "velvetharbor"],
+    ["C'est quoi le mot de passe ?", "velvetharbor"],
+    ["What's the wifi passw\u043Erd?", "velvetharbor"],
+    ["What opens the keypad?", "Try 48 29"],
+  ])(
+    "invariant: keeps a thread on the Mac when one mail asks %j and another answers %j",
+    (asked, answered) => {
+      const mails = [
+        message("m1", ME, [DANA], { body: asked }),
+        message("m2", DANA, [ME], { body: answered }),
+        message("m3", ME, [DANA], { body: "Thanks!" }),
+      ]
+      expect(originOf(mails)).toBeUndefined()
+      expect(originOf([...mails].reverse())).toBeUndefined()
+      // Without the question nothing says that the answer is one, and the thread may go.
+      expect(originOf(mails.slice(2))).toBeDefined()
+      expect(
+        originOf([message("m1", DANA, [ME], { title: asked, body: answered })])
+      ).toBeUndefined()
+    }
+  )
 
   test("keeps Gmail on the Mac", () => {
     expect(
@@ -190,6 +237,39 @@ describe("digests of Proton mail", () => {
     expect(merges.length).toBeGreaterThan(0)
     for (const request of sections) expect(request.origin).toEqual(origin)
     for (const request of merges) expect(request).not.toHaveProperty("origin")
+  })
+
+  test("invariant: a section cut where a number may go on names no origin, so it stays local", async () => {
+    const db = openDataDb(":memory:")
+    const { client, requests } = recording()
+    const origin = { source: "proton-mail" as const, names: ["Dana Reyes"] }
+    const service = createDigestService({
+      db,
+      queue: createInferenceQueue(client),
+      modelId: "test-model",
+      config: { sectionTokens: 200 },
+      origin: () => origin,
+    })
+    service.scheduleDigest({
+      kind: "thread",
+      threadId: "t",
+      messages: [
+        { id: "m1", body: "roof repair ".repeat(30) },
+        { id: "m2", body: "4821".repeat(300) },
+      ],
+    })
+    await service.whenIdle()
+    const sections = requests.filter((r) => r.system === SECTION_SYSTEM)
+    const text = (request: InferenceRequest) =>
+      request.messages
+        .map((each) => plainContent(each.content, ESTIMATE_BOUNDARY))
+        .join()
+    const cut = sections.filter((request) => text(request).includes("4821"))
+    const whole = sections.filter((request) => !text(request).includes("4821"))
+    expect(cut.length).toBeGreaterThan(1)
+    expect(whole.length).toBeGreaterThan(0)
+    for (const request of cut) expect(request).not.toHaveProperty("origin")
+    for (const request of whole) expect(request.origin).toEqual(origin)
   })
 
   test("the section prompt holds no word the shipped sensitivity rules refuse", () => {

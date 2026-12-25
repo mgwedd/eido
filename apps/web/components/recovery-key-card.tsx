@@ -152,8 +152,9 @@ function RecoveryKeyCard({
           <Alert role="note">
             <TriangleAlert aria-hidden />
             <AlertDescription>
-              Shown once. Eido keeps no copy it can show again. If your passkey
-              is in the same password manager, keep a printed copy too: losing
+              Shown once. Eido keeps no copy it can show again. A password
+              manager is the best place for it, and for all your passwords. If
+              your passkey is in the same one, keep a printed copy too: losing
               the manager would lose both.
             </AlertDescription>
           </Alert>

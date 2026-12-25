@@ -3,6 +3,7 @@ import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { intentBindings } from "../connectors"
+import { partyOf } from "../intents"
 import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
@@ -29,16 +30,18 @@ const ATTEMPT =
   "a.actor = 'executor' AND (a.action = 'execute' OR a.action LIKE 'execute.%' OR a.action = 'alert.hash_mismatch')"
 
 /**
- * Signed approvals no executor audit row exists for: the gate stopped between the approval and
+ * Approvals, by passkey or by tap, no executor audit row exists for: the gate stopped between the approval and
  * the write, which a batch waiting its turn can meet. `claimed` says the write had been claimed,
  * so it may have been sent; without a claim nothing was.
  */
 const NEVER_RECORDED = `SELECT i.id, i.kind, i.payload_json, p.decided_at AS ts,
    EXISTS (SELECT 1 FROM execution_attempts e
            WHERE e.intent_id = i.id AND e.direction = 'execute') AS claimed
- FROM intents i JOIN approvals p ON p.intent_id = i.id
- WHERE i.tier = 'approval' AND i.state = 'approved'
-   AND p.decision = 'approved' AND p.signature IS NOT NULL
+ FROM intents i JOIN (
+   SELECT intent_id, decided_at FROM approvals WHERE decision = 'approved' AND signature IS NOT NULL
+   UNION ALL SELECT intent_id, decided_at FROM tap_approvals
+ ) p ON p.intent_id = i.id
+ WHERE i.tier = 'approval' AND i.state = 'approved' AND i.kind <> 'confirm.field'
    AND NOT EXISTS (
      SELECT 1 FROM audit_log a WHERE a.target = i.id AND ${ATTEMPT})
  ORDER BY p.decided_at DESC LIMIT ?`
@@ -111,9 +114,11 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     const kind = String(row["kind"])
     const payloadJson = String(row["payload_json"])
     const connector = connectorOf(state.db, kind, payloadJson)
+    const id = String(row["id"])
     items.push({
-      id: String(row["id"]),
+      id,
       kind,
+      party: partyOf(state.db, id),
       ...(connector === undefined ? {} : { connector }),
       ...displayOf(kind, payloadJson),
       outcome: notRunOutcome(code, storedState),

@@ -1,0 +1,369 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createServer } from "node:http"
+import type { Server, ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { validateGateAssistantLookFacts } from "@eido/schemas"
+import type { GateAssistantWorkPoll } from "@eido/schemas"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { layer, line, topicGroup } from "./access/access.test-support"
+import type { UnaskedMail } from "./access/senders"
+import {
+  markSentComplete,
+  recordSentMail,
+  recordSentSenders,
+} from "./connectors/mail/sent"
+import { mail, sha } from "./context/context.test-support"
+import { ingestBatch } from "./index/ingest"
+import { startStubModelServer } from "./inference/stub-server"
+import type { StubModelServer, StubReply } from "./inference/stub-server"
+import { dataPlaneConfig, runDataPlane, serveDataPlane } from "./main"
+import type { DataPlane } from "./main"
+
+// The access rules through the whole data plane (ADR 0023): a poll on a real socket carries the
+// rules, core prepares by them, and the gate's jobs and the owner's routes read what it made.
+
+type Poll = Omit<GateAssistantWorkPoll, "jobs"> & {
+  jobs?: GateAssistantWorkPoll["jobs"]
+}
+
+let dir: string
+let plane: DataPlane | undefined
+let model: StubModelServer | undefined
+let gate: Awaited<ReturnType<typeof startGate>> | undefined
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "eido-core-access-"))
+})
+afterEach(async () => {
+  await plane?.close()
+  await gate?.close()
+  await model?.close()
+  plane = undefined
+  gate = undefined
+  model = undefined
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/** A gate that answers a work poll when the test gives it one, and keeps core's answers. */
+async function startGate() {
+  const answers = new Map<string, unknown>()
+  const seen: string[] = []
+  let waiting: ServerResponse | undefined
+  const server: Server = createServer((request, response) => {
+    let body = ""
+    request.setEncoding("utf8")
+    request.on("data", (chunk: string) => (body += chunk))
+    request.on("end", () => {
+      const path = (request.url ?? "").split("?")[0] ?? ""
+      seen.push(`${request.method ?? ""} ${path}`)
+      response.setHeader("content-type", "application/json")
+      if (path === "/assistant/work") {
+        waiting = response
+        return
+      }
+      if (path.startsWith("/assistant/work/")) {
+        answers.set(path.slice("/assistant/work/".length), JSON.parse(body))
+        response.end("{}")
+        return
+      }
+      if (path === "/inference/routes") {
+        // A signed assignment for every kind the access work names, which it must not use.
+        response.end(
+          JSON.stringify({
+            buckets: [
+              {
+                name: "all",
+                kinds: ["digest.summarize", "extraction.document_type"],
+                provider: { vendor: "anthropic", model: "model-a" },
+              },
+            ],
+          })
+        )
+        return
+      }
+      response.writeHead(404)
+      response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
+    })
+  })
+  const socketPath = join(dir, "gate.sock")
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve))
+  return {
+    socketPath,
+    seen,
+    async poll({ jobs = [], ...rest }: Poll): Promise<void> {
+      await vi.waitFor(() => expect(waiting).toBeDefined(), 10_000)
+      const response = waiting
+      waiting = undefined
+      response?.end(JSON.stringify({ jobs, ...rest }))
+    },
+    answer: (id: string) =>
+      vi.waitFor(() => {
+        expect(answers.has(id)).toBe(true)
+        return answers.get(id)
+      }, 10_000),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
+  }
+}
+
+const jobId = (n: number): string =>
+  `00000000-0000-4000-8000-00000000000${String(n)}`
+
+/** What llama-server sends for a judgement: each token with its probability. */
+function judged(words: Record<string, ["yes" | "no", number]>): StubReply {
+  const probabilities = Object.entries(words).flatMap(([key, [word, p]], i) => [
+    { token: `${i === 0 ? "{" : ","}"${key}":"`, probability: 1 },
+    { token: word, probability: p },
+    { token: '"', probability: 1 },
+  ])
+  probabilities.push({ token: "}", probability: 1 })
+  return {
+    deltas: [probabilities.map(({ token }) => token).join("")],
+    probabilities,
+  }
+}
+const summary = (text: string): StubReply => ({
+  deltas: [JSON.stringify({ summary: text })],
+})
+
+async function start(replies: StubReply[]) {
+  gate = await startGate()
+  model = await startStubModelServer({ contextTokens: 8192, replies })
+  const env = {
+    EIDO_DATA_DIR: join(dir, "data"),
+    EIDO_CORE_PORT: "0",
+    EIDO_GATE_SOCKET: gate.socketPath,
+    EIDO_LLAMA_HOST: "127.0.0.1",
+    EIDO_LLAMA_PORT: new URL(model.url).port,
+  }
+  const config = dataPlaneConfig(env)
+  plane = runDataPlane(config, env)
+  plane.db
+    .prepare(
+      "INSERT INTO entities (id, kind, name, tag, created_at) VALUES ('e', 'personal', 'Test', 'ME', '2030-01-01T00:00:00.000Z')"
+    )
+    .run()
+  return { gate, model, plane, config }
+}
+
+const letter = (id: string, body: string) => ({
+  ...mail({ id, date: new Date().toISOString(), subject: "Plot", body }),
+  entityId: "e",
+})
+const store = (
+  db: DataPlane["db"],
+  ...documents: ReturnType<typeof letter>[]
+) =>
+  ingestBatch(db, {
+    connector: "gmail",
+    stream: "INBOX",
+    documents,
+    nextCursor: "c",
+  })
+
+const access = {
+  layers: [
+    layer(
+      [
+        line("area:email", 45, ["sensitive"]),
+        line("group:garden", 60, ["sensitive"]),
+      ],
+      [topicGroup("garden", "Garden", ["email"])]
+    ),
+  ],
+  terms: [{ subject: "health", words: ["biopsy"] }],
+}
+const BODY = "The inspection of the plot is booked for Tuesday."
+
+it("prepares by the rules a poll carries, then answers look and look_texts from that", async () => {
+  const run = await start([
+    // Sensitive subjects first, then the owner's topic.
+    judged({
+      a: ["no", 1],
+      t1: ["no", 0.98],
+      t2: ["yes", 0.92],
+      z: ["yes", 1],
+    }),
+    summary("A plot inspection is booked."),
+  ])
+  store(run.plane.db, letter("a", BODY))
+  await run.gate.poll({ access })
+  await vi.waitFor(
+    () =>
+      expect(
+        run.plane.db.prepare("SELECT text FROM access_summaries").all()
+      ).toEqual([{ text: "A plot inspection is booked." }]),
+    10_000
+  )
+  await run.gate.poll({
+    jobs: [
+      {
+        id: jobId(1),
+        job: {
+          kind: "look",
+          area: "email",
+          days: 7,
+          limit: 5,
+          party: "claude",
+          layers: access.layers,
+        },
+      },
+    ],
+  })
+  expect(await run.gate.answer(jobId(1))).toMatchObject({
+    items: [
+      {
+        id: sha("a"),
+        matches: { topics: [{ group: "garden", sure: 92 }], unjudged: [] },
+        sensitive: false,
+      },
+    ],
+  })
+  await run.gate.poll({
+    jobs: [
+      {
+        id: jobId(2),
+        job: {
+          kind: "look_texts",
+          items: [
+            { id: sha("a"), part: "summary", cap: 80, hide: ["sensitive"] },
+          ],
+        },
+      },
+    ],
+  })
+  expect(await run.gate.answer(jobId(2))).toMatchObject({
+    items: [{ about: "Plot", summary: "A plot inspection is booked." }],
+  })
+  expect(run.model.completions()).toHaveLength(2)
+  // A signed assignment names these kinds, and still nothing went to it.
+  expect(run.gate.seen).not.toContain("POST /inference/remote")
+}, 30_000)
+
+it("counts a mail in the sent folder as the owner's only once the gate says it is", async () => {
+  const run = await start([])
+  const eve = letter("in", "Hello again.")
+  const sentMail = {
+    ...letter("out", "Hello."),
+    addresses: [
+      { role: "from" as const, address: "owner@example.invalid" },
+      { role: "to" as const, address: "ada.quill@example.invalid" },
+    ],
+    mailFacts: { listUnsubscribe: false },
+  }
+  store(run.plane.db, { ...eve, mailFacts: { listUnsubscribe: false } })
+  store(run.plane.db, sentMail)
+  recordSentMail(run.plane.db, [sha("out")])
+  recordSentSenders(run.plane.db, "gmail", [sentMail])
+  markSentComplete(run.plane.db, "gmail")
+  let id = 4
+  const kinds = async (unasked?: UnaskedMail) => {
+    id += 1
+    const rules = { layers: [layer([line("area:email", 15)])], terms: [] }
+    await run.gate.poll({
+      jobs: [
+        {
+          id: jobId(id),
+          job: {
+            kind: "look",
+            area: "email",
+            days: 7,
+            limit: 5,
+            party: "claude",
+            layers: access.layers,
+          },
+        },
+      ],
+      access: { ...rules, ...(unasked === undefined ? {} : { unasked }) },
+    })
+    const answer = await run.gate.answer(jobId(id))
+    const checked = validateGateAssistantLookFacts(answer)
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    const item = checked.value.items.find((one) => one.id === sha("in"))
+    expect(item).toBeDefined()
+    return item?.senderKinds
+  }
+  const asOf = "9999-12-31T00:00:00.000Z"
+  expect(await kinds()).toBeUndefined()
+  expect(await kinds({ asOf, mails: [] })).toContain("written")
+  const at = new Date().toISOString()
+  expect(await kinds({ asOf, mails: [{ at, ref: "out" }] })).toEqual(["new"])
+}, 30_000)
+
+it("answers an ask only from what the job's rules open", async () => {
+  const run = await start([
+    { deltas: [JSON.stringify({ terms: ["inspection"], wants: "find" })] },
+    { deltas: ["It is booked."] },
+  ])
+  store(run.plane.db, letter("a", BODY))
+  const ask = (id: string, party: string) => ({
+    id,
+    job: {
+      kind: "ask" as const,
+      question: "Is the inspection booked?",
+      party,
+      layers: [layer([line("area:email", 100)])],
+    },
+  })
+  await run.gate.poll({ jobs: [ask(jobId(3), "someone")] })
+  expect(await run.gate.answer(jobId(3))).toEqual({
+    status: "no_match",
+    answer: "",
+    used: [],
+  })
+  expect(run.model.completions()).toHaveLength(0)
+  await run.gate.poll({ jobs: [ask(jobId(4), "claude")] })
+  expect(await run.gate.answer(jobId(4))).toMatchObject({
+    status: "answered",
+    answer: "It is booked.",
+    used: [{ area: "email", id: sha("a") }],
+  })
+}, 30_000)
+
+it("serves the test bench and the password notice, and logs neither text", async () => {
+  const run = await start([
+    judged({ a: ["no", 1], t1: ["no", 0.98], z: ["yes", 1] }),
+    summary("A plot inspection is booked."),
+  ])
+  store(run.plane.db, letter("p", "The wifi password is Maple7Lantern."))
+  run.plane.scheduleReplyObligations()
+  const api = await serveDataPlane(run.plane, run.config.api)
+  const url = `http://127.0.0.1:${String(api.port)}`
+  try {
+    await vi.waitFor(async () => {
+      const notice: unknown = await (
+        await fetch(`${url}/password-notice`)
+      ).json()
+      expect(notice).toMatchObject({
+        count: 1,
+        items: [{ documentId: sha("p") }],
+      })
+    }, 10_000)
+    const tried = await fetch(`${url}/access/try`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        area: "email",
+        text: BODY,
+        party: "claude",
+        rules: layer([line("area:email", 45)]),
+      }),
+    })
+    expect(tried.status).toBe(200)
+    expect(await tried.json()).toMatchObject({
+      see: 45,
+      gets: "view",
+      text: [{ text: "A plot inspection is booked." }],
+      summarized: true,
+    })
+  } finally {
+    await api.close()
+  }
+  const log = readFileSync(run.config.logPath, "utf8")
+  expect(log).toContain("/access/try")
+  expect(log).not.toMatch(/Maple7Lantern|inspection/)
+}, 30_000)

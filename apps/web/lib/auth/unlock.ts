@@ -8,6 +8,7 @@ import {
 } from "@eido/schemas"
 import { allowedCredentials, fromBase64url } from "@/lib/approval/challenge"
 import { toAssertion } from "@/lib/approval/sign"
+import { getPasskey } from "@/lib/auth/passkey"
 
 const GATE_URL = "/api/gate"
 const SAFE_NEXT_ORIGIN = "http://eido.invalid"
@@ -136,7 +137,7 @@ export async function unlock(): Promise<UnlockResult> {
 
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.get({
+    credential = await getPasskey({
       publicKey: {
         challenge: fromBase64url(options.challenge).buffer as ArrayBuffer,
         rpId: options.rpId,

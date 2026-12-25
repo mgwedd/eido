@@ -4,25 +4,15 @@ import {
   validateGateFileRootsRequest,
 } from "@eido/schemas"
 import type { GateFileRoot, GateFileRoots } from "@eido/schemas"
-import { append } from "../audit"
-import { canonicalize, payloadHash } from "../canonical"
-import { ControlStateError, withControlView } from "../control-checkpoint"
-import type { ControlView } from "../control-checkpoint"
-import {
-  approvedControlValue,
-  controlApprovalChallenge,
-  prepareControlApproval,
-  withControlApproval,
-} from "../control-approvals"
+import { canonicalize } from "../canonical"
+import { ControlStateError } from "../control-checkpoint"
 import type { ControlAuthorization } from "../control-approvals"
+import { ownerTable } from "../owner-table"
 import { HostRootNotApproved } from "./file-helper"
 import type { FileHelper } from "./file-helper"
 
 /** Every file-roots change is one signed policy.set ceremony on this target. */
 export const FILE_ROOTS_TARGET = "file-roots"
-const ACTION = "files.roots.changed"
-const detail = (hash: string, ref: string) =>
-  payloadHash({ rootsHash: hash, approvalRefHash: ref })
 
 const ABSOLUTE = /^(?:\/|[A-Za-z]:\\)/
 
@@ -54,21 +44,32 @@ async function identify(helper: FileHelper, id: string, path: string) {
   }
 }
 
-/** Schema-checked, with unique ids, unique directories and absolute canonical paths. */
-export function checkedFileRoots(value: unknown): GateFileRoots {
-  const checked = validateGateFileRoots(value)
-  if (!checked.ok) throw new Error("invalid file roots")
-  const roots = checked.value.roots
+/** Unique ids, unique directories and absolute canonical paths. */
+function problem({ roots }: GateFileRoots): string | undefined {
   const ids = new Set(roots.map((r) => r.id))
   const dirs = new Set(roots.map((r) => `${r.root.dev}:${r.root.ino}`))
-  if (
-    ids.size !== roots.length ||
-    dirs.size !== roots.length ||
-    !roots.every((r) => ABSOLUTE.test(r.root.path))
-  )
-    throw new Error("invalid file roots")
-  return checked.value
+  if (ids.size !== roots.length) return "two folders have one id"
+  if (dirs.size !== roots.length) return "a folder is listed twice"
+  return roots.every((r) => ABSOLUTE.test(r.root.path))
+    ? undefined
+    : "a path is not absolute"
 }
+
+export const fileRoots = ownerTable<GateFileRoots | undefined>({
+  target: FILE_ROOTS_TARGET,
+  table: "approved_file_roots",
+  action: "files.roots.changed",
+  name: "file roots",
+  hashName: "rootsHash",
+  validate: validateGateFileRoots,
+  problem: (value) => (value === undefined ? undefined : problem(value)),
+  // Fewer of the same folders, each exactly as signed.
+  narrower: (before, after) => {
+    const kept = new Set(before?.roots.map((root) => canonicalize(root)))
+    return after?.roots.every((root) => kept.has(canonicalize(root))) === true
+  },
+  empty: undefined,
+})
 
 /**
  * Captures each requested root's canonical path and identity with the helper, then prepares
@@ -97,14 +98,7 @@ export async function prepareFileRoots(
       },
     })
   }
-  const payload = checkedFileRoots({ roots })
-  const prepared = prepareControlApproval(
-    db,
-    "policy.set",
-    FILE_ROOTS_TARGET,
-    payload
-  )
-  return { ...prepared, challenge: controlApprovalChallenge(prepared) }
+  return fileRoots.prepare(db, { roots })
 }
 
 /**
@@ -137,27 +131,7 @@ export function setFileRoots(
   value: unknown,
   authorization?: ControlAuthorization
 ): void {
-  const roots = checkedFileRoots(value)
-  const hash = payloadHash(roots)
-  withControlApproval(
-    db,
-    "policy.set",
-    FILE_ROOTS_TARGET,
-    hash,
-    authorization,
-    (ref, approvalId) => {
-      db.prepare(
-        "INSERT INTO approved_file_roots (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id"
-      ).run(canonicalize(roots), hash, approvalId)
-      const { seq } = append(db, {
-        actor: "approver",
-        action: ACTION,
-        target: FILE_ROOTS_TARGET,
-        detailHash: detail(hash, ref),
-      })
-      return { result: undefined, auditSeq: seq }
-    }
-  )
+  fileRoots.set(db, value, authorization)
 }
 
 /**
@@ -173,49 +147,8 @@ export function approvedFileRoot(
 
 /** The complete root set only when its owner approval and audit binding still verify. */
 export function approvedFileRoots(db: DatabaseSync): GateFileRoots | undefined {
-  return withControlView(db, (view) => approvedFileRootsIn(db, view))
-}
-
-function approvedFileRootsIn(
-  db: DatabaseSync,
-  view: ControlView | undefined
-): GateFileRoots | undefined {
   try {
-    const row = db
-      .prepare(
-        "SELECT payload_json, payload_hash, approval_id FROM approved_file_roots WHERE singleton = 1"
-      )
-      .get()
-    if (row === undefined) return undefined
-    if (
-      view !== undefined &&
-      !view.approvalAnchored(String(row["approval_id"]))
-    )
-      return undefined
-    const roots = checkedFileRoots(JSON.parse(String(row["payload_json"])))
-    const hash = payloadHash(roots)
-    const approvalId = String(row["approval_id"])
-    const latest = db
-      .prepare(
-        "SELECT id FROM control_approvals WHERE purpose = 'policy.set' AND target = ? AND used_at IS NOT NULL ORDER BY audit_seq DESC LIMIT 1"
-      )
-      .get(FILE_ROOTS_TARGET)
-    if (
-      canonicalize(roots) !== row["payload_json"] ||
-      hash !== row["payload_hash"] ||
-      latest?.["id"] !== approvalId ||
-      !approvedControlValue(
-        db,
-        approvalId,
-        "policy.set",
-        FILE_ROOTS_TARGET,
-        hash,
-        ACTION,
-        (ref) => detail(hash, ref)
-      )
-    )
-      return undefined
-    return roots
+    return fileRoots.approved(db)
   } catch (error) {
     if (error instanceof ControlStateError) throw error
     return undefined

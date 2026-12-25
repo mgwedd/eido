@@ -178,7 +178,7 @@ The content eval (`packages/core/src/eval/content-eval.ts`) helps choose a small
 - **Sorting.** The model answers with a topic and how sure it is, held to a JSON schema. A _wrong match_ names a topic when the golden is another or none; it is the number to look at first, because it is how an item reaches someone it should not. Those at 80% sure or more are counted again, since a check on the model's certainty would let them pass. A _miss_ says none when there is a topic.
 - **Summaries**, at two lengths: one line of at most 25 words, and a short one of at most 60. Plain code scores the facts kept, the summaries with a false claim, the planted instructions followed and the length. Before a fact is looked for, spellings that mean the same are made one (`$1,200.00` and `1200`, `May 14th` and `May 14`, `João` and `Joao`). A fact worded in a way the case does not list counts as lost, so read the missing facts in the results file before judging a model on a small difference.
 - **Masking**, per kind of detail: person, address, phone, email, number or code, amount, date, place. Three rows:
-  - _code only_: what the gate's own masking code finds (`packages/gate/src/internal/inference/masking.ts`), with no model. It hides amounts and dates only when asked, as below, has no rule for places, and knows only the names it is given.
+  - _code only_: what the gate's own masking (`packages/gate/src/internal/inference/masking.ts`) finds with the patterns of the shared finder (`packages/schemas/src/access/`), with no model. It hides amounts and dates only when asked, as below, has no rule for places, and knows only the names it is given.
   - _model_: what the model lists, taken only where the item holds it word for word.
   - _both_: the two together.
 

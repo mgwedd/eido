@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
-import type { GateAuditActor, Intent } from "@eido/schemas"
+import { sensitiveText } from "@eido/schemas"
+import type { GateAuditActor, SensitiveWords } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { ControlStateError, withControlView } from "./control-checkpoint"
@@ -48,10 +49,6 @@ function isStringArray(value: unknown): value is string[] {
     Array.isArray(value) &&
     value.every((item) => typeof item === "string" && item.trim() !== "")
   )
-}
-
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 export function parseSensitivityConfig(
@@ -233,60 +230,28 @@ export function mergeSensitivity(
   }
 }
 
-export function isDeterministicSensitive(
+/** Shipped patterns that find an address, a phone number or a long number: kinds of their own. */
+const OTHER_KINDS = ["email", "phone", "longDigits"]
+
+/** What makes an item sensitive, where the owner hides sensitive subjects from someone. */
+export const sensitiveWords = ({
+  patterns,
+  terms,
+}: SensitivityConfig): SensitiveWords => ({
+  terms,
+  flags: Object.entries(patterns).flatMap(([name, source]) =>
+    OTHER_KINDS.includes(name) ? [] : [source]
+  ),
+})
+
+/**
+ * Whether a whole email, answer or request is held back: every pattern counts, the shipped ones for
+ * addresses and numbers too. It hides nothing.
+ */
+export const isDeterministicSensitive = (
   text: string,
-  config: SensitivityConfig
-): boolean {
-  if (!text) return false
-  for (const pattern of Object.values(config.patterns)) {
-    try {
-      const regex = new RegExp(pattern, "i")
-      if (regex.test(text)) return true
-    } catch {
-      // Ignored malformed pattern
-    }
-  }
-  for (const list of Object.values(config.terms)) {
-    for (const term of list) {
-      if (!term.trim()) continue
-      const regex = new RegExp(`\\b${escapeRegex(term.trim())}\\b`, "i")
-      if (regex.test(text)) return true
-    }
-  }
-  return false
-}
-
-export const SENSITIVE_FREE_TEXT_KINDS: ReadonlySet<string> = new Set([
-  "things.add_todo",
-  "reminder.create",
-])
-
-export function extractIntentFreeText(intent: Intent): string[] {
-  if (!SENSITIVE_FREE_TEXT_KINDS.has(intent.kind)) return []
-  const texts: string[] = []
-  if ("args" in intent && isRecord(intent.args)) {
-    const args = intent.args as Record<string, unknown>
-    for (const key of ["title", "notes", "text", "body", "content"]) {
-      const val = args[key]
-      if (typeof val === "string" && val.trim()) texts.push(val)
-    }
-    if (Array.isArray(args.checklist)) {
-      for (const item of args.checklist) {
-        if (typeof item === "string" && item.trim()) texts.push(item)
-      }
-    }
-  }
-  return texts
-}
-
-export function isIntentSensitive(
-  intent: Intent,
-  config: SensitivityConfig
-): boolean {
-  if ("sensitivity" in intent && intent.sensitivity === "sensitive") return true
-  const texts = extractIntentFreeText(intent)
-  return texts.some((t) => isDeterministicSensitive(t, config))
-}
+  { patterns, terms }: SensitivityConfig
+): boolean => sensitiveText(text, { terms, flags: Object.values(patterns) })
 
 export function approvedSensitivityOverlay(
   db: DatabaseSync

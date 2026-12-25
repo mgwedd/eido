@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAccessWaiting",
+  "description": "Steps that wait for the owner's yes, counted by who asked and which area each is in (ADR 0023). One item for each pair that has any.",
+  "type": "array",
+  "maxItems": 60,
+  "items": {
+    "title": "GateAccessWaitingCount",
+    "type": "object",
+    "properties": {
+      "party": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "area": {
+        "$ref": "access-area.schema.json"
+      },
+      "count": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": ["party", "area", "count"],
+    "additionalProperties": false
+  }
+}

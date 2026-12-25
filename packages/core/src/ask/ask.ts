@@ -125,13 +125,12 @@ function figures(
 
 /**
  * Indexed documents inside the plan's date filters, whatever their text. With `collectionId`, only
- * the live members of that collection; with `sources`, only documents of those sources.
+ * the live members of that collection.
  */
 export function countSearched(
   db: DatabaseSync,
   plan: SearchPlan,
-  collectionId?: string,
-  sources?: readonly string[]
+  collectionId?: string
 ): number {
   const conditions: string[] = []
   const params: SQLInputValue[] = []
@@ -146,10 +145,6 @@ export function countSearched(
   if (collectionId !== undefined) {
     conditions.push(COLLECTION_MEMBER_CONDITION)
     params.push(collectionId)
-  }
-  if (sources !== undefined) {
-    conditions.push("d.source IN (SELECT value FROM json_each(?))")
-    params.push(JSON.stringify(sources))
   }
   const where =
     conditions.length === 0 ? "" : ` AND ${conditions.join(" AND ")}`
@@ -326,16 +321,18 @@ async function run(
   const { plan, truncated: truncatedPlan } = planned
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const cap = deps.budgetTokens
-  const { collectionId, sources } = deps
+  const { collectionId, access } = deps
   const query: SearchQuery = {
     text: plan.terms.join(" "),
     ...(plan.after === undefined ? {} : { after: plan.after }),
     ...(plan.before === undefined ? {} : { before: plan.before }),
     ...(collectionId === undefined ? {} : { collectionId }),
-    ...(sources === undefined ? {} : { sources }),
   }
-  const searched = countSearched(db, plan, collectionId, sources)
-  const matchCount = countMatches(db, query)
+  const limit = deps.searchLimit ?? DEFAULT_SEARCH_LIMIT
+  const opened = await access?.search(plan, limit)
+  // A count over everything would tell a reader about what it is not given.
+  const searched = opened?.hits.length ?? countSearched(db, plan, collectionId)
+  const matchCount = opened?.hits.length ?? countMatches(db, query)
 
   if (matchCount === 0) {
     return {
@@ -362,18 +359,14 @@ async function run(
     }
   }
 
-  const hits = search(db, {
-    ...query,
-    limit: deps.searchLimit ?? DEFAULT_SEARCH_LIMIT,
-  })
+  const hits = opened?.hits ?? search(db, { ...query, limit })
   const historyParts = conversationParts(deps.conversation)
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
-  // So does a turn limited to some sources.
   const focused =
     askScope(plan) === "focused" ||
     collectionId !== undefined ||
-    sources !== undefined
+    access !== undefined
   const zoomable = !focused && deps.digest !== undefined
   const contextHeaderParts: PromptPart[] = [
     `${factsText(
@@ -408,7 +401,7 @@ async function run(
       truncatedPlan
     )
   }
-  const terms = matchTerms(db, query)
+  const terms = opened?.spelled ?? matchTerms(db, query)
   const zoomed =
     zoomable && deps.digest !== undefined && hits[0] !== undefined
       ? await buildZoomedAsk(db, {
@@ -439,6 +432,7 @@ async function run(
                 focus: {
                   terms,
                   searchScores: new Map(hits.map((h) => [h.sha256, h.score])),
+                  ...(opened === undefined ? {} : { views: opened.views }),
                 },
               }
             : {}),
@@ -471,7 +465,8 @@ async function run(
   )
 
   deps.onMaterial?.(
-    plainContent([...summaryParts, ...packParts(pack)], ESTIMATE_BOUNDARY)
+    plainContent([...summaryParts, ...packParts(pack)], ESTIMATE_BOUNDARY),
+    pack.members.map((member) => member.sha256)
   )
 
   // Step 2: the model answers from the pack.

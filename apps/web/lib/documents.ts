@@ -19,6 +19,7 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   "proton-mail": "Proton Mail",
   "google-drive": "Drive",
   "local-folder": "Files",
+  files: "Files",
   proton: "Proton Mail",
   "apple-eventkit": "Apple Calendar",
   things: "Things",

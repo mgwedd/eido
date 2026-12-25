@@ -361,7 +361,7 @@ describe("routed inference through the real gate", () => {
     expect(world.events[0]?.fields["reason"]).toBe("remote_refused")
   }, 30_000)
 
-  it("stops using a vendor once its key is removed with a signed change", async () => {
+  it("stops using a vendor once its key is removed, which needs no signature", async () => {
     const world = await setup(
       vendorAnswers({ [ANTHROPIC_PATH]: anthropicOk("the vendor's plan") })
     )
@@ -481,7 +481,7 @@ describe("routed inference through the real gate", () => {
     ])
   }, 30_000)
 
-  it("audits each signed change: the key set, the list change, a replacement list and the key removal", async () => {
+  it("audits each change: the key set, the list change, a replacement list and the key removal", async () => {
     const world = await setup(
       vendorAnswers({ [ANTHROPIC_PATH]: anthropicOk("the vendor's plan") })
     )

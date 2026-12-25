@@ -14,6 +14,12 @@
       "minLength": 1,
       "maxLength": 64
     },
+    "party": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Who asked for it: eido, or a party of the access rules."
+    },
     "origin": {
       "$ref": "gate-intent-origin.schema.json"
     },
@@ -72,11 +78,18 @@
     },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
+    },
+    "confirm": {
+      "type": "string",
+      "enum": ["tap", "passkey"],
+      "maxLength": 10,
+      "description": "How the owner approves it now, as in the pending list. After an edit it may need the passkey where a tap was enough. The gate always sends it."
     }
   },
   "required": [
     "intentId",
     "kind",
+    "party",
     "origin",
     "state",
     "payload",

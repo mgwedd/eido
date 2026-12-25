@@ -12,8 +12,9 @@ import { Input } from "@eido/ui/components/input"
 import { Label } from "@eido/ui/components/label"
 import { enrol, loadPasskeyCreatedAt } from "@/lib/enrol"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
-import { AuthenticatorIcon } from "@/components/authenticator-icon"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
+import { passkeysSupported } from "@/lib/auth/passkey"
 import { checkEnvironment, loadCredentialStatus } from "@/lib/auth/unlock"
 import type { Environment } from "@/lib/auth/unlock"
 
@@ -231,15 +232,16 @@ function EnrollCard({
                 </p>
               </div>
 
-              <Button
+              <ConfirmButton
                 type="submit"
+                strength="passkey"
+                action="Create"
+                label="Create passkey"
                 size="lg"
-                disabled={enrolling || code.trim() === ""}
+                busy={enrolling}
+                disabled={code.trim() === ""}
                 className="h-12 rounded-xl"
-              >
-                <AuthenticatorIcon />
-                Create passkey
-              </Button>
+              />
             </form>
           ) : null}
 
@@ -263,11 +265,7 @@ function EnrollCard({
 
 const subscribeNever = () => () => undefined
 const readEnvironment = (): Environment =>
-  checkEnvironment(
-    window.location.hostname,
-    typeof PublicKeyCredential !== "undefined" &&
-      typeof navigator.credentials?.create === "function"
-  )
+  checkEnvironment(window.location.hostname, passkeysSupported("create"))
 const readHost = () => window.location.hostname
 
 function EnrollView({ next }: { next: string }) {

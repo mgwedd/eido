@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import {
+  findPrivate,
+  foldText,
+  mentionsSecret,
   validateGateInferenceRemoteReply,
   validateGateInferenceRemoteRequest,
 } from "@eido/schemas"
@@ -274,11 +277,42 @@ function prepareOutgoing(
   }
 }
 
+/** What `maskTexts` puts in place of a thing it hid. */
+const STAND_IN = /[A-Z]+_[A-Z]{6}/g
+
+/**
+ * Whether a text holds a password or a sign-in code, by the finder everything that leaves the Mac
+ * goes through (ADR 0023). No signed list lets one out. The messages are read together too, since
+ * the words that give a code away may stand in the one before it.
+ */
+function holdsSecret(request: GateInferenceRemoteRequest, masked: boolean) {
+  const messages = request.messages.map((message) => message.content)
+  return [...outgoingTexts(request), messages.join("\n")].some((text) =>
+    findPrivate(text, { hide: [], terms: {} }).stretches.some(
+      ({ kind, value }) =>
+        kind === "secret" &&
+        /[\p{L}\p{N}]/u.test(masked ? value.replace(STAND_IN, "") : value)
+    )
+  )
+}
+
+/**
+ * Whether the owner's own words speak of a password, a PIN, a code, a sign-in or a key at all. A
+ * question can hold one in a way no finder tells from other words ("is velvetorchard still our wifi
+ * password?"), so it is answered on the Mac. The system text is eido's own and says such words
+ * itself.
+ */
+const speaksOfSecret = ({ messages }: GateInferenceRemoteRequest): boolean =>
+  messages.some(
+    ({ content }) =>
+      mentionsSecret(content) || /\bkeys?\b/iu.test(foldText(content))
+  )
+
 /**
  * The refusals that need no I/O, in order: the kind, the signed list, the assignment, the
- * bucket's token filter, the named step, the size, then the sensitivity rules. The first bucket that lists the kind
- * and whose filter the request fits is the match; a filter only narrows. The sensitivity rules
- * run on the text as it would be sent: for Proton mail that is after masking, so what they still
+ * bucket's token filter, the named step, the size, then passwords and the sensitivity rules. The
+ * first bucket that lists the kind and whose filter the request fits is the match; a filter only
+ * narrows. The last two run on the text as it would be sent: for Proton mail that is after masking, so what they still
  * match is a pattern masking missed or a health, legal or money term, and that mail stays local.
  */
 function plan(
@@ -332,6 +366,8 @@ function plan(
     return { ok: false, reason: "too_large", bucket: bucket.name }
   const { outgoing, restore } = prepareOutgoing(request, sensitivity)
   if (
+    holdsSecret(outgoing, request.origin !== undefined) ||
+    (request.origin === undefined && speaksOfSecret(request)) ||
     outgoingTexts(outgoing).some((text) =>
       isDeterministicSensitive(text, sensitivity)
     )

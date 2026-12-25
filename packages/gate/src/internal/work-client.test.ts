@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, test } from "vitest"
+import { CLOSED_RULES } from "@eido/schemas"
 import { createAssistantWork } from "./assistant/work"
 import type { AssistantWork } from "./assistant/work"
 import { GateRequestError, GateUnavailableError } from "./client"
@@ -9,6 +10,7 @@ import { close, createGateServer, listen } from "./http"
 import { dataPlaneHandler } from "./routes"
 import { setup, socketAddress } from "./test-fixtures"
 import { createAssistantWorkClient } from "./work-client"
+import type { AssistantWorkJob } from "./work-client"
 
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
@@ -52,8 +54,22 @@ const TRACKING = {
       counterparty: "Avery Quinn",
       subject: "Venue options",
       days: 3,
+      sensitive: false,
+      see: 100,
+      hide: [],
+      mail: {
+        id: "m1",
+        addresses: [],
+        matches: { topics: [], unjudged: [] },
+      },
     },
   ],
+}
+
+const REPLIES: AssistantWorkJob["job"] = {
+  kind: "reply_tracking",
+  party: "claude",
+  layers: [CLOSED_RULES],
 }
 
 const unix = process.platform === "win32" ? describe.skip : describe
@@ -62,9 +78,9 @@ unix("createAssistantWorkClient", () => {
   test("takes a job and answers it, resolving the gate's ask", async () => {
     const work = createAssistantWork({ pollWaitMs: 50 })
     const client = createAssistantWorkClient({ socketPath: await gate(work) })
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const jobs = await client.next()
-    expect(jobs.map((job) => job.job)).toEqual([{ kind: "reply_tracking" }])
+    expect(jobs.map((job) => job.job)).toEqual([REPLIES])
     await client.answer(jobs[0]?.id ?? "", TRACKING)
     await expect(asked).resolves.toEqual(TRACKING)
   }, 30_000)
@@ -73,7 +89,7 @@ unix("createAssistantWorkClient", () => {
     const work = createAssistantWork({ pollWaitMs: 50 })
     const socketPath = await gate(work)
     const crashed = createAssistantWorkClient({ socketPath })
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const taken = await crashed.next()
     expect(taken).toHaveLength(1)
     const restarted = createAssistantWorkClient({ socketPath })
@@ -87,6 +103,53 @@ unix("createAssistantWorkClient", () => {
     const work = createAssistantWork({ pollWaitMs: 20 })
     const client = createAssistantWorkClient({ socketPath: await gate(work) })
     expect(await client.next()).toEqual([])
+  }, 30_000)
+
+  test("carries a long answer of item texts through the socket", async () => {
+    const work = createAssistantWork({ pollWaitMs: 50 })
+    const client = createAssistantWorkClient({ socketPath: await gate(work) })
+    const asked = work.ask({
+      kind: "look_texts",
+      items: [{ id: "m1", part: "every", cap: 0, hide: [] }],
+    })
+    const [job] = await client.next()
+    const texts = {
+      items: Array.from({ length: 20 }, (_, at) => ({
+        id: `m${String(at)}`,
+        text: "é".repeat(40_000),
+      })),
+    }
+    await client.answer(job?.id ?? "", texts)
+    await expect(asked).resolves.toEqual(texts)
+  }, 30_000)
+
+  test("hands on the access rules a poll carries, and only those", async () => {
+    const access = {
+      layers: [{ edition: 1, dial: 3, groups: [], lines: [] }],
+      terms: [{ subject: "health", words: ["surgery"] }],
+    }
+    const polls: object[] = [{ jobs: [], access }, { jobs: [] }]
+    const dir = mkdtempSync(join(tmpdir(), "work-client-"))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const socketPath = socketAddress(dir, "gate.sock")
+    const server = createGateServer(
+      "test",
+      () => ({ status: 200, body: polls.shift() }),
+      () => undefined
+    )
+    await listen(server, socketPath, 0o600)
+    cleanups.push(async () => {
+      server.closeAllConnections()
+      await close(server)
+    })
+    const heard: unknown[] = []
+    const client = createAssistantWorkClient({
+      socketPath,
+      onAccess: (given) => heard.push(given),
+    })
+    await client.next()
+    await client.next()
+    expect(heard).toEqual([access])
   }, 30_000)
 
   test("rejects with 404 when the gate runs without the assistant, or the job is gone", async () => {

@@ -1,5 +1,5 @@
-import PostalMime from "postal-mime"
-import type { Address, PostalMimeOptions } from "postal-mime"
+import PostalMime, { addressParser } from "postal-mime"
+import type { Address, Header, PostalMimeOptions } from "postal-mime"
 import { htmlToText, stripInvisible } from "./html-text"
 
 // Raw bytes from the gate are untrusted mail. postal-mime does the MIME work (multipart, transfer
@@ -19,7 +19,10 @@ export type ParsedMessage = {
   references: string[]
   subject: string
   date?: string
+  /** Everyone in every From header: a mail can carry several, and each can hold a list. */
   from: Mailbox[]
+  /** The same for Sender, which names who sent a mail for someone else. */
+  sender: Mailbox[]
   replyTo: Mailbox[]
   to: Mailbox[]
   cc: Mailbox[]
@@ -28,8 +31,12 @@ export type ParsedMessage = {
   listUnsubscribe: boolean
   autoSubmitted?: string
   precedence?: string
-  /** Every Authentication-Results header, in message order, top first. */
+  /** The topmost Authentication-Results header and those right under it, top first. */
   authenticationResults: string[]
+  /** Every Received header, top first: the last server to take the mail in wrote the first one. */
+  received: string[]
+  /** Every X-Pm-Origin header. Proton says there whether a mail came from another Proton account. */
+  protonOrigin: string[]
   /** The HTML part as sent, for link checks only; never indexed. */
   html?: string
   /** The text part when there is one, otherwise the HTML part reduced to text. */
@@ -46,6 +53,15 @@ function mailboxes(addresses: Address[] | Address | undefined): Mailbox[] {
   )
 }
 
+/** The topmost of the headers with this name and those that follow it without another between. */
+function topmostBlock(headers: readonly Header[], key: string): string[] {
+  const start = headers.findIndex((header) => header.key === key)
+  if (start === -1) return []
+  const after = headers.slice(start)
+  const end = after.findIndex((header) => header.key !== key)
+  return after.slice(0, end === -1 ? undefined : end).map(({ value }) => value)
+}
+
 function bytes(content: ArrayBuffer | Uint8Array | string): Uint8Array {
   return typeof content === "string"
     ? new TextEncoder().encode(content)
@@ -58,6 +74,13 @@ export async function parseMessage(
   options?: PostalMimeOptions
 ): Promise<ParsedMessage> {
   const email = await PostalMime.parse(raw, options)
+  const valuesOf = (key: string): string[] =>
+    email.headers
+      .filter((header) => header.key === key)
+      .map(({ value }) => value)
+  // postal-mime's own `from` and `sender` are the first mailbox of the first header only.
+  const everyone = (key: string): Mailbox[] =>
+    valuesOf(key).flatMap((value) => mailboxes(addressParser(value)))
   const text =
     email.text ?? (email.html === undefined ? "" : htmlToText(email.html))
   return {
@@ -66,7 +89,8 @@ export async function parseMessage(
     references: (email.references ?? "").split(/\s+/).filter((r) => r !== ""),
     subject: stripInvisible(email.subject ?? ""),
     ...(email.date === undefined ? {} : { date: email.date }),
-    from: mailboxes(email.from),
+    from: everyone("from"),
+    sender: everyone("sender"),
     replyTo: mailboxes(email.replyTo),
     to: mailboxes(email.to),
     cc: mailboxes(email.cc),
@@ -86,9 +110,12 @@ export async function parseMessage(
       )?.value
       return value === undefined ? {} : { precedence: value }
     })(),
-    authenticationResults: email.headers
-      .filter((header) => header.key === "authentication-results")
-      .map((header) => header.value),
+    authenticationResults: topmostBlock(
+      email.headers,
+      "authentication-results"
+    ),
+    received: valuesOf("received"),
+    protonOrigin: valuesOf("x-pm-origin"),
     ...(email.html === undefined ? {} : { html: email.html }),
     text: stripInvisible(text).trim(),
     attachments: email.attachments.map((a, index) => ({

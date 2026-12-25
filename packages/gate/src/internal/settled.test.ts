@@ -29,6 +29,7 @@ import {
   manifest,
   sample,
   setup,
+  signedAccess,
 } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
 
@@ -101,7 +102,7 @@ function waiting(
   const result = propose(s.db, s.policy, {
     intent: sample(kind, args),
     origin: "reactive",
-    ...(remote ? { remote } : {}),
+    ...(remote ? { party: "claude" } : {}),
   })
   if (!result.ok || result.state !== "pending")
     throw new Error(`${kind} is not waiting`)
@@ -212,7 +213,8 @@ describe("a to-do that Things says is settled", () => {
     titles.set("todo-1", title)
     wait(OPENED_HOLD_MS + MINUTE)
     const item = await coreReads("/things/items/todo-1")
-    expect(item?.body).toMatchObject({ status: "completed" })
+    // Its row is not whole, so nothing in it is taken for what it stands for.
+    expect(item?.status).toBe(404)
     expect(stateOf(id)).toBe("pending")
   })
 
@@ -235,11 +237,14 @@ describe("a to-do that Things says is settled", () => {
   })
 
   it("gives the remote assistant no reason", async () => {
+    signedAccess(s.db, { dial: 1 })
     const id = waiting("things.complete_todo", {}, true)
     todos.set("todo-1", "completed")
     wait(OPENED_HOLD_MS + MINUTE)
     await coreReads("/things/items/todo-1")
-    expect(remoteIntentStatus(s.db, id)).toStrictEqual({ state: "rejected" })
+    expect(remoteIntentStatus(s.db, id, "claude")).toStrictEqual({
+      state: "rejected",
+    })
   })
 })
 

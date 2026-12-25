@@ -130,7 +130,10 @@ test("revoke prepares, signs and posts exactly the chosen key, then shows the ga
   )
   expect(admin.signed.mock.calls[0]?.[0]).toEqual({
     action: "Revoke passkey",
-    fields: [["Key", "passkey aaaaaaaa"]],
+    fields: [
+      ["Key", "passkey aaaaaaaa"],
+      ["Effect", "It can no longer sign in or approve"],
+    ],
     payloadHash: "e".repeat(64),
   })
   // signed ran its send, so submitControl was called once.

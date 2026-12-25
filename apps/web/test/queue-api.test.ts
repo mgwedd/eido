@@ -36,6 +36,14 @@ describe("queue api", () => {
     expect(result.ok && result.value.map((i) => i.id)).toEqual(["old", "new"])
   })
 
+  test("says how many wait in all only when that is more than are listed", async () => {
+    const intents = [intent("a", "2026-10-18T00:00:00.000Z")]
+    stub(Response.json({ intents, total: 640 }))
+    expect(await loadQueue()).toMatchObject({ ok: true, total: 640 })
+    stub(Response.json({ intents, total: 1 }))
+    expect(await loadQueue()).not.toHaveProperty("total")
+  })
+
   test("an unreadable list is a failure, not an empty queue", async () => {
     stub(Response.json({ nope: true }))
     expect(await loadQueue()).toEqual({ ok: false, status: 502 })

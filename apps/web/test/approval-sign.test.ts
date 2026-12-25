@@ -13,6 +13,7 @@ import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 const prepared: GatePrepareApproval = {
   intentId: "intent-1",
   kind: "email.send",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload: '{"a":1}',
@@ -117,7 +118,10 @@ describe("prepareApproval", () => {
     vi.stubGlobal("fetch", async () => new Response("<html>", { status: 502 }))
     expect(await prepareApproval("intent-1")).toEqual({
       ok: false,
-      error: { code: "invalid_response", message: "The gate answered 502." },
+      error: {
+        code: "invalid_response",
+        message: "Eido could not do this (502).",
+      },
     })
   })
 })
@@ -131,7 +135,7 @@ describe("device-side payload check", () => {
       ok: false,
       error: {
         code: "payload_changed",
-        message: "The payload changed. Nothing was signed.",
+        message: "This does not match what Eido stored. Nothing was approved.",
       },
     })
   })
