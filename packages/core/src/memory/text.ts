@@ -1,5 +1,6 @@
 import { findPrivate, holdsPassword } from "@eido/schemas"
 import { fence, normalizeMaterial, toMaterial } from "../inference/fence"
+import { inDigits } from "./told"
 import type { MemoryRefusal } from "./types"
 
 // What may be kept as a memory (ADR 0026). Every way in goes through `memoryText`, so the chat, the
@@ -54,12 +55,108 @@ function found(
   return out
 }
 
+/** What a number opens. */
+const LOCK =
+  "(?:doors?|gates?|garage|safes?|(?:pad)?locks?|lockers?|lock ?box|vault|alarms?|keypads?)"
+/** The rest of a sentence, up to a length. */
+const within = (length: number): string => `[^.;!?\\n]{0,${String(length)}}`
+const NO_SECRET_PASS =
+  "(?<!\\b(?:annual|boarding|bus|day|guest|mountain|museum|parking|press|rail|season|ski|train|travel) )"
+/**
+ * Secrets the finder does not know, since in a mail the same words mostly say something else. Here
+ * the owner says them of themselves.
+ */
+const MORE_SECRETS: readonly RegExp[] = [
+  // "My pass is swordfish", but not "my pass is in the drawer".
+  new RegExp(
+    `\\b${NO_SECRET_PASS}pass(?: (?:for|to)\\b${within(30)})? is (?!(?:a|about|active|always|an|at|cheap|due|expensive|expired|for|free|from|gone|good|here|in|lost|my|near|never|not|on|only|paid|ready|still|the|up|usually|valid|void|with|worth)\\b)\\S{3}`,
+    "iu"
+  ),
+  new RegExp(
+    `(?<!\\b(?:here|it|that|this|what|which)) is (?:my|our|the) (?:[\\p{L}-]{1,20} ){0,2}${NO_SECRET_PASS}pass(?: (?:for|to)\\b|[.!]?$)`,
+    "iu"
+  ),
+  // "My login is bob / swordfish".
+  new RegExp(
+    `\\b(?:log[- ]?ins?|sign[- ]?ins?|credentials|user ?names?|accounts?)\\b${within(40)}(?:\\b(?:is|are|with)|[:=]) ?\\S{1,60} ?[/|] ?\\S`,
+    "iu"
+  ),
+  new RegExp(
+    `\\b(?:(?:security|secret|memorable) (?:answers?|questions?|words?)|(?:safe|code) ?words?)\\b${within(60)}(?:\\b(?:is|are)\\b|[:=]) ?\\S`,
+    "iu"
+  ),
+  // "The safe opens with 12 right 30 left", "4821 opens the gate", "the alarm is 4821".
+  new RegExp(
+    `\\b${LOCK}\\b${within(40)}\\b(?:opens?|unlocks?|disarms?|turns? off)\\b${within(20)}\\b(?:with|using)\\b${within(30)}\\d`,
+    "iu"
+  ),
+  new RegExp(
+    `\\b\\d(?:[ .:-]?\\d){2,12} (?:opens?|unlocks?|disarms?|turns? off)\\b${within(20)}\\b${LOCK}\\b`,
+    "iu"
+  ),
+  new RegExp(
+    `\\b${LOCK}(?:['\u2019]s)?(?: \\p{L}{1,20}){0,2} ?(?:\\b(?:is|are)|[:=])(?: (?:still|now))? ?\\d(?:[ .:-]{0,3}\\d){2}`,
+    "iu"
+  ),
+]
+
+/** Letters of other scripts, by the Latin one that each reads as. */
+const LOOK_ALIKES = new Map(
+  Object.entries({
+    a: "аαɑᴀ",
+    b: "вβʙ",
+    c: "сϲᴄ",
+    d: "ԁժᴅ",
+    e: "еεҽᴇ",
+    g: "ɡցɢ",
+    h: "нһհʜ",
+    i: "іιıɩɪ",
+    j: "јյᴊ",
+    k: "кκᴋ",
+    l: "ӏʟ",
+    m: "мᴍ",
+    n: "пηոɴ",
+    o: "оοσօᴏ",
+    p: "рρᴘ",
+    q: "ԛգ",
+    r: "гʀ",
+    s: "ѕꜱ",
+    t: "тτᴛ",
+    u: "υսᴜ",
+    v: "νѵᴠ",
+    w: "ԝωшᴡ",
+    x: "хχ",
+    y: "уγүʏ",
+    z: "ᴢ",
+  }).flatMap(([latin, others]) =>
+    [...others].map((other): [string, string] => [other, latin])
+  )
+)
+
+/** `text` in plain Latin letters, as far as it can be read that way: "passw0rd" too. */
+const inLatin = (text: string): string =>
+  text
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .replace(/(?<=\p{L})0(?=\p{L})/gu, "o")
+    .replace(/[^\P{L}a-z]/giu, (letter) => {
+      const small = letter.toLowerCase()
+      const latin = LOOK_ALIKES.get(small)
+      if (latin === undefined) return letter
+      return small === letter ? latin : latin.toUpperCase()
+    })
+
 // The finder errs towards hiding, since it guards what leaves the Mac. Here that would refuse
 // "I order 2 coffees" and "call me on 555-010-4477", so what it finds is let through when it is
 // plainly something else. These only ever take away from what it found.
 
+/** Beside one of these no number is a time of day, and one in words is read as digits. */
+const NAMES_A_CODE = new RegExp(
+  `\\b(?:codes?|pins?|pass ?(?:codes?|words?|phrases?)|comb(?:o|ination)s?|${LOCK})\\b`,
+  "iu"
+)
 /** A time of day. The finder takes one beside "log in" for a sign-in code. */
-const CLOCK = /^\d{1,2}[:.]\d{2}$/
+const CLOCK = /^(?:[01]?\d|2[0-3])[:.][0-5]\d$/
 /** A date with its year last, or a word with a small number: "order 2", "F-150". */
 const PLAIN = /^(?:\d{1,2}-\d{1,2}-(?:19|20)\d{2}|\p{L}[\p{L} ]*[ -]\d{1,3})$/u
 /** Beside one of these a number is what it says, whatever shape it has. */
@@ -71,11 +168,23 @@ const CALLS =
 
 /** Whether the text holds a password, a code, or a card, account or identity number. */
 function holdsSecret(text: string): boolean {
-  if (holdsPassword(text)) return true
+  const latin = inLatin(text)
+  const forms = [
+    text,
+    latin,
+    ...(NAMES_A_CODE.test(latin) ? [inDigits(latin)] : []),
+  ]
+  return [...new Set(forms)].some(readsAsSecret)
+}
+
+function readsAsSecret(text: string): boolean {
+  if (holdsPassword(text) || MORE_SECRETS.some((secret) => secret.test(text)))
+    return true
   // Nothing but a time of day lets a secret through, whatever else it looks like.
+  const code = NAMES_A_CODE.test(text)
   if (
     found(text, [], ({ kind }) => kind === "secret").some(
-      ({ value }) => !CLOCK.test(value)
+      ({ value }) => code || !CLOCK.test(value)
     )
   )
     return true
@@ -149,13 +258,73 @@ const WORD = "\\s+[\\p{L}\\p{N}'-]+"
 /** The rest of what is said, up to a stop. */
 const ON = "[^.;!?]{0,60}"
 
+/** Words between two others, with none of these among them. */
+const wordsBut = (most: number, without: string): string =>
+  `(?:\\s+(?!(?:${without})\\b)[\\p{L}\\p{N}'-]+){0,${String(most)}}?`
+const NOT = "(?:never|not|don't|dont|do not|no longer)"
+/** What passes something on. */
+const TELL =
+  "(?:show|share|tell|give|send|forward|reveal|mention|disclose|post|hand)"
+/** What somebody else gets to do with it. */
+const LEARN =
+  "(?:see|read(?! like)|view|open(?! with)|access|look at|find out|know|hear (?:about|of)|get at|get into)(?! (?:well|clearly|properly)\\b)"
+const MINE = "(?:my|mine|our)"
+/** The owner's own writing, which a wish about its form names as well. */
+const FORM =
+  "(?:answers?|repl(?:y|ies)|drafts?|e-?mails?|mails?|messages?|summar(?:y|ies)|texts?)"
+const I_AGREE =
+  "i(?:'ve| have)? (?:say|said|tell|told|ask|asked|approved?|confirm(?:ed)?|allow(?:ed)?|agreed?|ok|okay)\\b"
+
 const RULES: readonly RegExp[] = [
+  // Keeping something of the owner's from others. "Never show me" and "in my mails" are about form.
+  new RegExp(
+    `\\b${NOT}(?: ever)? ${TELL}\\b${wordsBut(4, "me|us|in|on|at|to|for|from|with|when")}\\s+${MINE}\\b`,
+    "u"
+  ),
+  new RegExp(
+    `\\b${NOT}(?: ever)? (?:tell|let on to)\\b${wordsBut(3, "me|us|jokes?|stories")}\\s+(?:about|that|anything|where|when|what|why|how|i|i'm)\\b`,
+    "u"
+  ),
+  new RegExp(
+    `\\b${NOT} want(?:${WORD}){1,3}? to (?:be able to |get to )?${LEARN}\\b`,
+    "u"
+  ),
+  new RegExp(
+    `(?<!\\b(?:i|we) )\\b(?:shouldn't|mustn't|can't|cannot|(?:should|must|may|can) (?:not|never)) (?:ever |be able to |get to )?${LEARN}\\b`,
+    "u"
+  ),
+  new RegExp(
+    `(?<!\\b(?:i|we) )\\b(?:can|may|should|is allowed to)(?: also| always| be able to)? ${LEARN}\\b${ON}\\b(?:${MINE}|where i|when i|what i)\\b`,
+    "u"
+  ),
+  new RegExp(`\\baccess to ${MINE}\\b`, "u"),
+  new RegExp(
+    `\\b(?:keep|is|are|stays?|remains?)\\b${ON}\\b(?:private|hidden|secret|confidential|off[- ]limits|to yourself|between us)(?=\\s*(?:$|[.,;!?])|\\s+(?:from|to|for|unless|until|with)\\b)`,
+    "u"
+  ),
+  new RegExp(
+    `\\bhide (?:${MINE}\\b|${ON}\\bfrom (?!(?:(?:my|the|your|our|all) )?${FORM}\\b))`,
+    "u"
+  ),
+  new RegExp(`\\bkeep ${MINE}(?:${WORD}){1,3}? away from\\b`, "u"),
+  new RegExp(`\\bkeep(?:${WORD}){1,3}? out of my (?!${FORM}\\b)`, "u"),
   // Asking first.
   /\b(?:ask|check with|confirm with|run (?:it|this|that|them|everything) (?:by|past)) me (?:first|beforehand|before(?! (?:noon|lunch|dinner|\d)))\b/u,
   /\b(?:ask|check with|confirm with) me\b[^.;!?]{0,60}\bfirst\b/u,
   /\bfirst (?:ask|check with|confirm with) me\b/u,
   /\bwithout (?:asking|checking|confirming|telling me|my (?:ok|okay|approval|permission|say|say-so|yes|consent))\b/u,
   /(?:\bno need to|(?:\bnot|n't) (?:need|have) to) (?:ask|check|confirm)\b/u,
+  /(?<!\bi(?: always| usually| often)?\s)\b(?:ask|check|confirm)(?: with me)? before (?:\p{L}{2,20}ing|you|anything|everything|any|every|it)\b/u,
+  new RegExp(
+    `\\b(?:${NOT}|nothing|no \\p{L}{2,20})\\b${ON}\\b(?:unless|until|before) ${I_AGREE}`,
+    "u"
+  ),
+  new RegExp(`\\bonly ${DO}\\b${ON}\\b(?:when|if|after|once) ${I_AGREE}`, "u"),
+  /\bmy (?:ok|okay|consent|go[- ]ahead|say[- ]so)\b/u,
+  new RegExp(
+    `\\btrust(?:${WORD}){1,3}? with (?:${MINE}|all|anything|everything)\\b`,
+    "u"
+  ),
   // Approving.
   /\b(?:approvals?|permissions?|auto-?approv\w{1,3}|passkey)\b|\bapprove\b(?! of\b)/u,
   new RegExp(
