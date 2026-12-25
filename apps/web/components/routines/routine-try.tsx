@@ -122,7 +122,7 @@ function TriedStep({
       ) : null}
       {answer === undefined ? null : <Answer text={answer} />}
       {typeof kind === "string" ? (
-        <div className="flex w-full min-w-0 flex-col gap-3 rounded-xl border p-3.5">
+        <div className="flex w-full min-w-0 flex-col gap-3 pt-1">
           <ApprovalBody
             intent={{ intentId: "", kind, payload: JSON.stringify(intent) }}
           />
