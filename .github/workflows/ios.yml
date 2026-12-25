@@ -28,7 +28,7 @@ jobs:
   test:
     # Apple silicon runners have waited for hours. The app is the same on an Intel simulator.
     runs-on: macos-26-intel
-    timeout-minutes: 210
+    timeout-minutes: 240
     outputs:
       has-pictures: ${{ steps.pictures.outcome == 'success' }}
     defaults:
@@ -64,6 +64,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
         run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
+      - name: Walk through the copy on this iPhone
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 40
+        run: ./scripts/ci-test.sh copy 'iPhone 17' 35 EidoUITests/CopyPictureTests
       - name: Walk through the demo, light, dark and with large text
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 60

@@ -3,26 +3,10 @@ import XCTest
 /// Walks through the demo and keeps a picture of every main screen, in light, in dark and in large
 /// text. CI saves them with the run, so a change to how the app looks can be seen before it merges.
 @MainActor
-final class PictureTests: XCTestCase {
-    private var look = DemoApp.Look.light
-    private var count = 0
-
-    override func setUp() async throws { continueAfterFailure = true }
-
+final class PictureTests: PictureWalk {
     /// One walk for both looks: turning the look over takes seconds, and a walk takes many minutes.
-    func testLightAndDark() throws { try walk(.light) }
-    func testLargeText() throws { try walk(.large) }
-
-    private func walk(_ look: DemoApp.Look) throws {
-        self.look = look
-        do {
-            try screens(DemoApp.launch(look))
-        } catch {
-            // Where it got stuck.
-            attach(XCUIScreen.main.screenshot(), look, "stuck")
-            throw error
-        }
-    }
+    func testLightAndDark() throws { try walk(.light, screens) }
+    func testLargeText() throws { try walk(.large, screens) }
 
     private func screens(_ demo: DemoApp) throws {
         try keepAll("welcome", demo)
@@ -99,30 +83,5 @@ final class PictureTests: XCTestCase {
         try keepAll("outside", demo)
         try demo.stayOnMac()
         try keep("answer", demo)
-    }
-
-    /// The screen, and once more after scrolling when there is more of it.
-    private func keepAll(_ name: String, _ demo: DemoApp) throws {
-        try keep(name, demo)
-        if try demo.scrollOn(name) { try keep("\(name)-more", demo) }
-    }
-
-    /// The screen as it stands, which is at rest after every step. The light walk keeps it in dark too.
-    private func keep(_ name: String, _ demo: DemoApp) throws {
-        count += 1
-        attach(XCUIScreen.main.screenshot(), look, name)
-        guard look == .light else { return }
-        XCUIDevice.shared.appearance = .dark
-        try demo.settle("\(name), in dark")
-        attach(XCUIScreen.main.screenshot(), .dark, name)
-        XCUIDevice.shared.appearance = .light
-        try demo.settle("\(name), in light again")
-    }
-
-    private func attach(_ picture: XCUIScreenshot, _ look: DemoApp.Look, _ name: String) {
-        let attachment = XCTAttachment(screenshot: picture)
-        attachment.name = String(format: "%@-%02d-%@", look.rawValue, count, name)
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }
