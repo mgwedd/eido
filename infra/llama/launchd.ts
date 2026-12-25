@@ -6,6 +6,11 @@
 
 export const LABEL = "com.eido.llama-server"
 
+/** The agent of the second, smaller model: the same launcher, for the small slot. */
+export const SMALL_LABEL = "com.eido.llama-server-small"
+
+export type Label = typeof LABEL | typeof SMALL_LABEL
+
 /** Seconds launchd waits before a restart, so a failing pin does not spin. */
 export const THROTTLE_SECONDS = 10
 
@@ -17,13 +22,14 @@ export type Layout = {
 }
 
 /** launchd needs absolute paths: `~` is not expanded. */
-export function layout(home: string): Layout {
+export function layout(home: string, label: Label = LABEL): Layout {
+  const name = label.replace("com.eido.", "")
   const logDir = `${home}/Library/Logs/eido`
   return {
-    plistPath: `${home}/Library/LaunchAgents/${LABEL}.plist`,
+    plistPath: `${home}/Library/LaunchAgents/${label}.plist`,
     logDir,
-    outLog: `${logDir}/llama-server.out.log`,
-    errLog: `${logDir}/llama-server.err.log`,
+    outLog: `${logDir}/${name}.out.log`,
+    errLog: `${logDir}/${name}.err.log`,
   }
 }
 
@@ -46,15 +52,19 @@ export type PlistInput = {
   launcher: string
   /** Non-secret settings the launcher reads: model dir, binary, port, lock path. */
   env: Record<string, string>
+  /** Which agent; the main one unless given. The small one runs `launch --small`. */
+  label?: Label
 }
 
 export function buildPlist(input: PlistInput): string {
-  const paths = layout(input.home)
+  const { label = LABEL } = input
+  const paths = layout(input.home, label)
   const args = [
     input.node,
     "--disable-warning=ExperimentalWarning",
     input.launcher,
     "launch",
+    ...(label === SMALL_LABEL ? ["--small"] : []),
   ]
     .map((arg) => `    ${str(arg)}`)
     .join("\n")
@@ -69,7 +79,7 @@ export function buildPlist(input: PlistInput): string {
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  ${str(LABEL)}
+  ${str(label)}
   <key>ProgramArguments</key>
   <array>
 ${args}
@@ -96,19 +106,26 @@ ${env}
 }
 
 export const domain = (uid: number): string => `gui/${uid}`
-export const target = (uid: number): string => `${domain(uid)}/${LABEL}`
+export const target = (uid: number, label: Label = LABEL): string =>
+  `${domain(uid)}/${label}`
 export const bootstrapArgs = (uid: number, plistPath: string): string[] => [
   "bootstrap",
   domain(uid),
   plistPath,
 ]
-export const bootoutArgs = (uid: number): string[] => ["bootout", target(uid)]
-export const printArgs = (uid: number): string[] => ["print", target(uid)]
+export const bootoutArgs = (uid: number, label: Label = LABEL): string[] => [
+  "bootout",
+  target(uid, label),
+]
+export const printArgs = (uid: number, label: Label = LABEL): string[] => [
+  "print",
+  target(uid, label),
+]
 /** Kills the running job and starts it again, so the launcher re-reads the active profile. */
-export const kickstartArgs = (uid: number): string[] => [
+export const kickstartArgs = (uid: number, label: Label = LABEL): string[] => [
   "kickstart",
   "-k",
-  target(uid),
+  target(uid, label),
 ]
 
 export type JobStatus = {

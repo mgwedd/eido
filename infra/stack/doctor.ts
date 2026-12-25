@@ -30,10 +30,12 @@ import {
   parseLock,
   parseUserProfiles,
   selectProfile,
+  unchosenProfile,
   withUserProfiles,
   type ModelLock,
   type ModelProfile,
 } from "../llama/lock.ts"
+import { pairProblem } from "../llama/memory.ts"
 import { verifyBuild, verifyModel } from "../llama/verify.ts"
 import type { Fetch } from "../tailscale/measure.ts"
 import { parseDnsName } from "../tailscale/serve-routes.ts"
@@ -45,6 +47,7 @@ import {
   pidFilePath,
   planeOf,
   runFilePath,
+  smallLlamaPortOf,
   stackDirOf,
   type Env,
   type Platform,
@@ -157,6 +160,8 @@ export type DoctorDeps = {
   readerDoctor: (socketPath: string) => Promise<ReaderReply>
   /** The bytes this user can still write on the volume holding `path`; undefined when it cannot be read. */
   freeBytes: (path: string) => number | undefined
+  /** This machine's memory in bytes. */
+  totalMemory: number
   /** GitHub's `main`, asked only with EIDO_UPDATE_CHECK=1 (update-check.ts). */
   remoteMain: () => Promise<string | undefined>
 }
@@ -600,27 +605,127 @@ function llamaPaths(
   }
 }
 
-/** model.lock plus the profiles `llama add` wrote, and the active profile: EIDO_LLAMA_MODEL or the default. */
-function activeProfile(
-  deps: DoctorDeps,
-  text: string
-): { lock: ModelLock; profile: ModelProfile } {
+/** model.lock plus the profiles `llama add` wrote. */
+function lockOf(deps: DoctorDeps, text: string): ModelLock {
   const base = parseLock(text)
   const profilesPath = pathsFor(deps.platform).join(
     stackDirOf(deps.platform, deps.env, deps.home),
     USER_PROFILES_FILE
   )
   const user = deps.files.read(profilesPath)
-  const lock =
-    user === undefined
-      ? base
-      : withUserProfiles(
-          base,
-          parseUserProfiles(user, profilesPath),
-          profilesPath
+  return user === undefined
+    ? base
+    : withUserProfiles(
+        base,
+        parseUserProfiles(user, profilesPath),
+        profilesPath
+      )
+}
+
+/** Why the file is not the profile's, or undefined when it is: the size alone, or the hash too. */
+async function modelProblem(
+  deps: DoctorDeps,
+  path: string,
+  profile: ModelProfile,
+  quick: boolean
+): Promise<string | undefined> {
+  const stat = deps.files.stat(path)
+  if (stat === undefined || !stat.isFile) return `no model file at ${path}`
+  if (quick)
+    return stat.size === profile.size
+      ? undefined
+      : `${path}: size mismatch: expected ${profile.size} bytes, actual ${stat.size}`
+  const model = await verifyModel(path, profile, {
+    size: (file) => Promise.resolve(deps.files.stat(file)?.size),
+    sha256: deps.sha256,
+    now: deps.now,
+  })
+  return model.ok ? undefined : model.message
+}
+
+/** What /health on this port answers, or undefined when nothing does. */
+async function healthOf(
+  deps: DoctorDeps,
+  port: number
+): Promise<{ url: string; status: number | undefined }> {
+  const url = `http://127.0.0.1:${port}/health`
+  try {
+    return { url, status: (await deps.fetch(url)).status }
+  } catch {
+    return { url, status: undefined }
+  }
+}
+
+/**
+ * The second, smaller model, when `EIDO_LLAMA_SMALL_MODEL` names one: its file, whether it can run
+ * beside the main one, and whether it answers. Never worse than a warning, since eido uses the main model when the small one is out.
+ */
+async function checkSmallLlama(
+  deps: DoctorDeps,
+  lock: ModelLock,
+  mainProfile: ModelProfile,
+  defaultLock: string,
+  quick: boolean
+): Promise<Check[]> {
+  const id = set(deps.env, "EIDO_LLAMA_SMALL_MODEL")
+  if (id === undefined) return []
+  const llama = "pnpm --filter @eido/infra llama"
+  const main = "eido uses the main model instead"
+  let profile: ModelProfile
+  let port: number
+  try {
+    profile = selectProfile(lock, id)
+    port = smallLlamaPortOf(deps.env)
+  } catch (error) {
+    return [
+      warn(
+        "llama-pin",
+        `small model: ${(error as Error).message}; ${main}`,
+        fix("fix-settings", `${llama} use --small --off`)
+      ),
+    ]
+  }
+  const { modelPath } = llamaPaths(deps, lock, profile, defaultLock)
+  const problem = await modelProblem(deps, modelPath, profile, quick)
+  const checks = [
+    problem === undefined
+      ? ok(
+          "llama-pin",
+          `small model: profile ${id} matches the pin${quick ? " (size only)" : ""}`
         )
-  const id = set(deps.env, "EIDO_LLAMA_MODEL") ?? lock.defaultProfile
-  return { lock, profile: selectProfile(lock, id) }
+      : warn(
+          "llama-pin",
+          `small model: ${problem}; ${main}`,
+          fix("download-model", `${llama} fetch --model ${id}`)
+        ),
+  ]
+  // The main launcher stops a small model that does not fit beside it, so starting it is no fix.
+  const pair = pairProblem(mainProfile, profile, deps.totalMemory)
+  if (pair !== undefined)
+    return [
+      ...checks,
+      warn(
+        "llama-health",
+        `small model: ${main}: ${pair}`,
+        fix("fix-settings", `${llama} use --small --off`)
+      ),
+    ]
+  const { url, status } = await healthOf(deps, port)
+  checks.push(
+    status === 200
+      ? ok("llama-health", `small model: ${url} answers 200`)
+      : warn(
+          "llama-health",
+          `small model: ${url} ${status === undefined ? "does not answer" : `answers ${status}`}; ${main}`,
+          fix(
+            "start-llama",
+            deps.platform === "darwin"
+              ? `${llama} use ${id} --small`
+              : `${llama} start --small`
+          )
+        )
+  )
+  return checks
 }
 
 async function checkLlama(deps: DoctorDeps, quick: boolean): Promise<Check[]> {
@@ -630,10 +735,21 @@ async function checkLlama(deps: DoctorDeps, quick: boolean): Promise<Check[]> {
   let profile: ModelProfile
   let paths: LlamaPaths
   try {
-    ;({ lock, profile } = activeProfile(
+    lock = lockOf(
       deps,
       deps.files.read(lockPathFrom(deps.env, defaultLock)) ?? ""
-    ))
+    )
+    profile = selectProfile(
+      lock,
+      set(deps.env, "EIDO_LLAMA_MODEL") ??
+        unchosenProfile(
+          lock,
+          (p) =>
+            deps.files.stat(llamaPaths(deps, lock, p, defaultLock).modelPath)
+              ?.isFile === true,
+          set(deps.env, "EIDO_LLAMA_SMALL_MODEL")
+        )
+    )
     paths = llamaPaths(deps, lock, profile, defaultLock)
   } catch (error) {
     return [
@@ -675,34 +791,17 @@ async function checkLlama(deps: DoctorDeps, quick: boolean): Promise<Check[]> {
       startsWithoutIt: true,
     })
   else {
-    const model = quick
-      ? modelStat.size === profile.size
-        ? { ok: true as const }
-        : {
-            ok: false as const,
-            message: `${paths.modelPath}: size mismatch: expected ${profile.size} bytes, actual ${modelStat.size}`,
-          }
-      : await verifyModel(paths.modelPath, profile, {
-          size: (path) => Promise.resolve(deps.files.stat(path)?.size),
-          sha256: deps.sha256,
-          now: deps.now,
-        })
+    const problem = await modelProblem(deps, paths.modelPath, profile, quick)
     checks.push(
-      model.ok
+      problem === undefined
         ? ok(
             "llama-pin",
             `${lock.llamaCppBuild} and profile ${profile.id} match the pin${quick ? " (size only)" : ""}`
           )
-        : fail("llama-pin", model.message, download)
+        : fail("llama-pin", problem, download)
     )
   }
-  const health = `http://127.0.0.1:${paths.port}/health`
-  let status: number | undefined
-  try {
-    status = (await deps.fetch(health)).status
-  } catch {
-    status = undefined
-  }
+  const { url: health, status } = await healthOf(deps, paths.port)
   // The launchd job is macOS only; elsewhere llama start runs the server in the foreground.
   const start =
     deps.platform === "darwin"
@@ -719,6 +818,9 @@ async function checkLlama(deps: DoctorDeps, quick: boolean): Promise<Check[]> {
           ),
           startsWithoutIt: true,
         }
+  )
+  checks.push(
+    ...(await checkSmallLlama(deps, lock, profile, defaultLock, quick))
   )
   return checks
 }
