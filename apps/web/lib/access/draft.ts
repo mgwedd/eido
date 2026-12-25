@@ -536,15 +536,32 @@ export const changesOf = (
   )
 }
 
+/** Someone or something the rules in force know already now stands for something else. */
+const changesGroup = (
+  saved: GateAccessRules,
+  draft: GateAccessRules
+): boolean =>
+  saved.groups !== draft.groups &&
+  saved.groups.some((was) => {
+    const now = draft.groups.find((group) => group.id === was.id)
+    return now !== undefined && !sameList([was], [now])
+  })
+
 /**
- * How saving is confirmed: the passkey exactly when something opens. Rules eido could not verify
- * are nobody's yet, so putting any in their place is signed too.
+ * How saving is confirmed: the passkey when something opens, and when a group in force changes,
+ * since every rule about it goes by who or what it stands for. Rules eido could not verify are
+ * nobody's yet, so putting any in their place is signed too.
  */
 export const saveStrength = (
-  view: Pick<GateAccessView, "verified">,
-  changes: readonly AccessChange[]
+  view: Pick<GateAccessView, "verified" | "rules">,
+  draft: GateAccessRules,
+  changes: readonly AccessChange[] = changesOf(view.rules, draft)
 ): AccessConfirm =>
-  !view.verified || changes.some((change) => change.wider) ? "passkey" : "tap"
+  !view.verified ||
+  changes.some((change) => change.wider) ||
+  changesGroup(view.rules, draft)
+    ? "passkey"
+    : "tap"
 
 /** The rules that hold back what the main dial would give, and those that go further than it. */
 export function besideDial(rules: GateAccessRules): {
