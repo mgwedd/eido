@@ -35,7 +35,6 @@ import { stillKnown } from "../memory/known"
 import { memoryText } from "../memory/text"
 import { wantsText, wishesOf } from "../memory/wishes"
 import type { Captured } from "../memory/types"
-import type { Turn } from "../conversation/types"
 import { indexedFollowUps } from "./follow-ups"
 import { foundItems } from "./found"
 import {
