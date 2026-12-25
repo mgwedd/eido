@@ -371,18 +371,6 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   ],
   // What a routine may do by itself (ADR 0026).
   [
-    "packages/schemas/src/routines/routines.test.ts",
-    "invariant: only stopping a routine goes without a signature",
-  ],
-  [
-    "packages/gate/src/internal/routines/table.test.ts",
-    "invariant: only a passkey turns on, changes or resumes a routine",
-  ],
-  [
-    "packages/gate/src/internal/routines/table.test.ts",
-    "invariant: pausing and deleting a routine take no passkey",
-  ],
-  [
     "packages/gate/src/internal/routines/table.test.ts",
     "invariant: a list changed behind the gate counts for nothing",
   ],

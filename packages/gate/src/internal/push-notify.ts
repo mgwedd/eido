@@ -18,7 +18,6 @@ import {
   removePushSubscription,
 } from "./push-subscriptions"
 import { recordProbe } from "./push-reliability"
-import { suggestedCount } from "./routines/suggestions"
 import { atomically } from "./transaction"
 
 /** One probe's send: its id, the subscription it went to and how it ended. */
@@ -210,12 +209,11 @@ export function deliveryAction(delivery: Delivery): GatePushOutcome {
   return `${delivery.outcome}.${delivery.status ?? "error"}`
 }
 
-/** What waits for the owner: changes to approve, and routines an assistant suggested. */
 function pendingCount(db: DatabaseSync): number {
   const row = db
     .prepare("SELECT count(*) AS count FROM intents WHERE state = 'pending'")
     .get()
-  return Number(row?.["count"] ?? 0) + suggestedCount(db)
+  return Number(row?.["count"] ?? 0)
 }
 
 /**

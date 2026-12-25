@@ -51,7 +51,6 @@ import {
 import { briefWith } from "./fixtures/today"
 import { kai, mailList, owes, preparedFor, thread } from "./fixtures/replies"
 import { eventsReply } from "./fixtures/today-events"
-import { coreRoutines, gateRoutines } from "./fixtures/routines"
 import { groceries, page, rent } from "./fixtures/transactions"
 import { serveAnswers, settled, type Answers } from "./thing-gate"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
@@ -99,8 +98,6 @@ const ANSWERS: Answers = {
   },
   "/api/core/password-notice": passwordNotice(),
   "/api/gate/executions/not-run": { items: [] },
-  "/api/gate/routines": gateRoutines(),
-  "/api/core/routines": coreRoutines(),
   "/api/core/today/events": eventsReply,
   "/api/core/brief/latest": briefWith([]),
   "/api/core/today/due-soon": {

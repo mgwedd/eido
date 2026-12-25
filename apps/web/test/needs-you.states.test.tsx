@@ -2,7 +2,7 @@
 import { NeedsYouSection } from "../components/needs-you"
 import { routineNeeds } from "../lib/today-routines"
 import { failedRow, unknownRow } from "./fixtures/exec-outcome"
-import { coreRoutines, gateRoutines, run } from "./fixtures/routines"
+import { coreRoutines, gateRoutines, run } from "./fixtures/from-routines"
 import { NOW, pendingIntents } from "./fixtures/today"
 import { describeStates } from "./render-states"
 

@@ -57,7 +57,7 @@ A run is named by what it is for: its date in the owner's time zone, the mail, o
 
 The owner chooses the sender. Core starts a run only for mail whose sender it can vouch for, that arrived after the routine was turned on. The text of the mail is read by `ask` and `write` as anything else eido reads, and never fills a blank.
 
-No tool, mail, message or file can store, change or start a routine. A remote assistant can suggest one (`propose_routine`). A suggestion is kept apart from the list and does nothing until the owner turns it on. The chat can write one from the owner's own sentence. It opens as a card, and nothing is saved until the owner taps.
+No tool, mail, message or file can store, change or start a routine. A remote assistant can suggest one (`propose_routine`). A suggestion is kept apart from the list, shows on My day with no alert, and does nothing until the owner turns it on. The chat can write one from the owner's own sentence. It opens as a card, and nothing is saved until the owner taps.
 
 ### 7. One schedule
 

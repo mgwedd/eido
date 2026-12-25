@@ -286,7 +286,6 @@ export async function proposeRoutine(
           ? `${String(MOST_SUGGESTED)} suggested routines already wait for the owner; ask them to look at those in eido first`
           : "the owner turned this same routine down; ask them before you suggest it again",
     }
-  if (!kept.again) context.notifyPending?.()
   return {
     outcome: "ok",
     value: {

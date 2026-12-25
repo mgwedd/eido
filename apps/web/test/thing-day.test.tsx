@@ -12,7 +12,12 @@ import DayCard from "../components/things/day"
 import { useSettingsChanged } from "../hooks/use-settings-changed"
 import { gmail, protonMailOpen } from "./fixtures/connectors"
 import { failedRow, unknownRow } from "./fixtures/exec-outcome"
-import { coreRoutines, gateRoutines, routine, run } from "./fixtures/routines"
+import {
+  coreRoutines,
+  gateRoutines,
+  routine,
+  run,
+} from "./fixtures/from-routines"
 import { briefWith, pendingIntents } from "./fixtures/today"
 import { emptyEventsReply, eventsReply } from "./fixtures/today-events"
 import { buttonOf, linksOf, sectionOf } from "./sections"

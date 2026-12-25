@@ -119,16 +119,6 @@ export function suggestedRoutines(db: DatabaseSync): GateRoutineSuggestion[] {
     })
 }
 
-/** How many suggestions wait for the owner. */
-export const suggestedCount = (db: DatabaseSync): number =>
-  Number(
-    db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM routine_suggestions WHERE answer IS NULL"
-      )
-      .get()?.["n"]
-  )
-
 /** Takes a suggestion away at the owner's word. False when none waits under this id. */
 export function declineSuggested(db: DatabaseSync, id: string): boolean {
   return atomically(db, () => {

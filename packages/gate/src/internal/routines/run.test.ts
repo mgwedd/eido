@@ -1,7 +1,6 @@
 import { ACCESS_AREAS, validateGateRoutineCheck } from "@eido/schemas"
 import type {
   GateAccessRules,
-  GateRoutine,
   GateRoutineCheckRequest,
   GateRoutineStep,
 } from "@eido/schemas"

@@ -8,7 +8,7 @@ import { AskView } from "../components/ask-view"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { mainListed, listOf } from "./fixtures/ask-threads"
 import { chatReply } from "./fixtures/ask"
-import { routine } from "./fixtures/routines"
+import { routine } from "./fixtures/from-routines"
 import { serveAnswers, settled, type Answers } from "./thing-gate"
 import { waitUntil } from "./wait-until"
 

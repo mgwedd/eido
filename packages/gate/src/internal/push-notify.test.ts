@@ -35,11 +35,7 @@ import {
   removePushSubscription,
   retireUnsupportedPushSubscriptions,
 } from "./push-subscriptions"
-import {
-  declineSuggested,
-  suggest,
-  suggestedRoutines,
-} from "./routines/suggestions"
+import { suggest } from "./routines/suggestions"
 import type { RoutineContent } from "./routines/suggestions"
 import { auditRows, controlAuthorization, sample, setup } from "./test-fixtures"
 
@@ -1214,7 +1210,7 @@ describe("alerts that wait for a phone out of reach", () => {
     }
   })
 
-  it("counts a suggested routine among what waits, until the owner answers it", async () => {
+  it("sends nothing for a suggested routine, which can wait on My day", async () => {
     const r = recorded(["one"])
     try {
       const content = {
@@ -1227,12 +1223,7 @@ describe("alerts that wait for a phone out of reach", () => {
       r.notifier.notifyPending()
       r.clock.time += 60_000
       await r.notifier.flushDue()
-      expect(r.sends.map((send) => send.text)).toEqual(['{"v":1,"pending":1}'])
-      declineSuggested(r.s.db, suggestedRoutines(r.s.db)[0]?.id ?? "")
-      r.notifier.notifyPending()
-      r.clock.time += 60_000
-      await r.notifier.flushDue()
-      expect(r.sends).toHaveLength(1)
+      expect(r.sends).toEqual([])
     } finally {
       r.notifier.close()
       r.s.cleanup()

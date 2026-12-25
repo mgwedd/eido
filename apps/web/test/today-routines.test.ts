@@ -1,7 +1,12 @@
 import { expect, test } from "vitest"
 import type { CoreApiRoutineRun, GateRoutine } from "@eido/schemas"
 import { routineNeeds } from "../lib/today-routines"
-import { coreRoutines, gateRoutines, routine, run } from "./fixtures/routines"
+import {
+  coreRoutines,
+  gateRoutines,
+  routine,
+  run,
+} from "./fixtures/from-routines"
 
 const NOW = new Date("2026-12-19T12:00:00.000Z")
 
