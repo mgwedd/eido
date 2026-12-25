@@ -359,6 +359,8 @@ export function QueueView({
   const [selectedId, setSelectedId] = React.useState<string | null | undefined>(
     initialId
   )
+  /** What is open now took the place of another by itself. */
+  const [cameUp, setCameUp] = React.useState(false)
   const [decided, setDecided] = React.useState<readonly Decided[]>([])
   /** What an edit whose signature did not complete says; the proposal still waits. */
   const [notice, setNotice] = React.useState<string | null>(null)
@@ -434,6 +436,7 @@ export function QueueView({
         root.current
           ?.querySelector("article")
           ?.contains(document.activeElement) === true
+      setCameUp(false)
       setSelectedId(intents[next]?.id)
     } else if (
       event.key === "Escape" &&
@@ -489,12 +492,14 @@ export function QueueView({
     ])
     remove(intent.id)
     changed()
+    setCameUp(true)
     setSelectedId(nextAfter(intent.id))
   }
 
   const replaced = (id: string, text: string) => {
     pendingRefocusId.current = id
     setNotice(text)
+    setCameUp(true)
     setSelectedId(id)
     reload()
     changed()
@@ -502,6 +507,7 @@ export function QueueView({
 
   const skip = (id: string) => {
     refocus.current = true
+    setCameUp(true)
     setSelectedId(nextAfter(id))
   }
 
@@ -634,6 +640,7 @@ export function QueueView({
                     open={open}
                     staysOpen={full}
                     onToggle={() => {
+                      setCameUp(false)
                       if (!open) setSelectedId(intent.id)
                       else if (!full) setSelectedId(null)
                     }}
@@ -647,6 +654,7 @@ export function QueueView({
                       asked={words.asked}
                       todos={todos}
                       size={size}
+                      cameUp={cameUp || gone}
                       passkeyEnrolled={passkeyEnrolled !== false}
                       isKey={isKey}
                       onTitle={(title) =>

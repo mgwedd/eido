@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
 import { ThingCard } from "../components/thing-card"
+import { SECOND_PRESS_MS } from "../hooks/use-second-press"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -118,6 +119,10 @@ async function press(
   })
   await settle()
 }
+
+/** Until what came up by itself has stood there for a moment. */
+const pause = () =>
+  act(() => new Promise((resolve) => setTimeout(resolve, SECOND_PRESS_MS)))
 
 /** As a click on the card leaves it: the keys that decide need the focus in it. */
 const takeInHand = () =>
@@ -254,7 +259,12 @@ describe("Queue shortcuts", () => {
     expect(openRow()).toBe("intent-b")
     expect(document.activeElement?.id).toBe("card-intent-b")
     expect(document.querySelectorAll("[data-queue-row]")).toHaveLength(3)
+    await pause()
     await press("s")
+    // The second half of a double press passes over nothing.
+    await press("s")
+    expect(openRow()).toBe("intent-c")
+    await pause()
     await press("s")
     expect(openRow()).toBe("intent-a")
     expect(calls).not.toContain("POST /api/gate/approvals/intent-a/decision")
@@ -375,16 +385,59 @@ describe("Working through the queue", () => {
     await render()
     takeInHand()
     await press("s")
+    await pause()
     await click("Turn down")
     await click("No reason")
     expect(openRow()).toBe("intent-c")
     expect(document.activeElement?.id).toBe("card-intent-c")
+    await pause()
     // Nothing follows the last one, so the one passed over comes back.
     await click("Turn down")
     await click("No reason")
     expect(openRow()).toBe("intent-a")
     await press("s")
     expect(openRow()).toBe("intent-a")
+  })
+
+  test("a second press decides nothing about the one that came up, until it has stood there", async () => {
+    await render()
+    takeInHand()
+    signApproval.mockResolvedValue({
+      ok: true,
+      value: { intentId: "intent-a", state: "approved" },
+    })
+    const off = (key: string) =>
+      document.querySelector<HTMLButtonElement>(
+        `article button[aria-keyshortcuts="${key}"]`
+      )?.disabled
+    await press("a")
+    expect(openRow()).toBe("intent-b")
+    for (const key of ["a", "r", "e", "s"]) await press(key)
+    expect(signApproval).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(openRow()).toBe("intent-b")
+    // Nor does a finger: the buttons of the next one stand about where those were.
+    expect([off("a"), off("r"), off("e")]).toEqual([true, true, true])
+    await pause()
+    expect([off("a"), off("r"), off("e")]).toEqual([false, false, false])
+    await press("a", document.body, { repeat: true })
+    expect(signApproval).toHaveBeenCalledTimes(1)
+    await press("a")
+    expect(signApproval).toHaveBeenCalledTimes(2)
+  })
+
+  test("one the owner went to can be decided at once", async () => {
+    await render()
+    takeInHand()
+    signApproval.mockResolvedValue({
+      ok: false,
+      error: { code: "cancelled", message: "x" },
+    })
+    await press("s")
+    await press("j")
+    expect(openRow()).toBe("intent-c")
+    await press("a")
+    expect(signApproval).toHaveBeenCalledTimes(1)
   })
 
   test("with one intent waiting, s does nothing", async () => {
@@ -410,7 +463,14 @@ describe("Working through the queue", () => {
       act(() =>
         root.render(
           <ThingCard
-            card={{ id: "card-1", kind: "waiting", params: {} }}
+            card={{
+              id: "card-1",
+              type: "card",
+              thread: "main",
+              kind: "waiting",
+              params: {},
+              folded: false,
+            }}
             full={full}
             active
             asked={{}}
