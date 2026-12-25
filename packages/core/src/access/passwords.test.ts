@@ -149,6 +149,15 @@ describe("the password notice", () => {
     expect((await call()).count).toBe(1)
   })
 
+  it("forgets a note that lost its password while reminders were off", async () => {
+    storeNote(`password: ${SECRET}`)
+    await findPasswords(db, never)
+    db.prepare("UPDATE password_notice SET off_at = ? WHERE id = 1").run("x")
+    storeNote("moved to the password manager")
+    await findPasswords(db, never)
+    expect((await call("on")).count).toBe(0)
+  })
+
   it("follows a note through its edits: not raised twice, and gone with the password", async () => {
     storeNote(`password: ${SECRET}`)
     await findPasswords(db, never)
