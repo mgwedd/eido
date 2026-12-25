@@ -308,7 +308,6 @@ test("the step for Claude's to-do changes names what the rule's own sentence say
   const how = features
     .find(({ id }) => id === "things")
     ?.steps.find(({ id }) => id === "claude")?.how
-  const [unasked] = actInWords("claude", "todos", 2).split(";")
   expect(how).toContain(`"${actInWords("claude", "todos", 1)}"`)
-  expect(how).toContain(`"${String(unasked)}"`)
+  expect(how).toContain(`"${actInWords("claude", "todos", 2)}"`)
 })

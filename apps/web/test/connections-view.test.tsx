@@ -581,7 +581,9 @@ describe("re-pin", () => {
   }
 
   test("lists everything that changed, not tools only, signs it and reads again", async () => {
-    const { answers } = serve([driveDrifted])
+    const { answers } = serve([driveDrifted], {
+      [SETUP]: said(fact("google-drive.connection", "changed")),
+    })
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     expect(panel().textContent).toContain(
