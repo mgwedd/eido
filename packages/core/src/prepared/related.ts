@@ -3,7 +3,7 @@ import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { messageSender } from "../context/assemble"
 import { compactMessage } from "../context/compact"
 import type { ThreadKey } from "../digest/thread"
-import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
+import { LIVE_DOCUMENT_PREDICATE, OCCURRED_AT } from "../index/heads"
 import { countMatches, search } from "../index/search"
 import { normalize, tokenize } from "../index/text"
 import type { ThreadMail } from "./thread"
@@ -95,7 +95,7 @@ function reader(
   entityId: string | null
 ): (sha256: string) => Candidate | undefined {
   const query = db.prepare(
-    `SELECT d.source, d.source_ref, d.mime, t.title, t.body, t.occurred_at,
+    `SELECT d.source, d.source_ref, d.mime, t.title, t.body, ${OCCURRED_AT} AS occurred_at,
        t.thread_id, t.message_id, t.attachment_of
      FROM documents d JOIN document_text t ON t.sha256 = d.sha256
      WHERE d.sha256 = ? AND d.entity_id IS ? AND ${LIVE_DOCUMENT_PREDICATE}`

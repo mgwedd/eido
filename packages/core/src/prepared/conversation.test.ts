@@ -15,7 +15,7 @@ import {
   text,
 } from "../connectors/messages/messages.test-support"
 import { sweepDeletedMessages } from "../connectors/messages/sync"
-import { mail, sha } from "../context/context.test-support"
+import { indexEvents, mail, sha } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { syncTextObligations } from "../obligations/texts"
 import { CONVERSATION_WINDOW } from "./conversation"
@@ -310,6 +310,28 @@ describe("related items", () => {
     const { prompts } = await prepare()
     expect(related()).toEqual([[documentOf("w"), "search_match"]])
     expect(prompts[0]).toContain("arrive at noon")
+  })
+
+  test("shows an all-day event by its day, whatever zone the Mac wrote it in", async () => {
+    indexEvents(
+      db,
+      [
+        {
+          uid: "fair",
+          title: "Scaffold and ladder fair",
+          start: "2030-03-04T00:00:00-05:00",
+          allDay: true,
+        },
+      ],
+      entityId
+    )
+    await store([
+      text("q", ASKED, "Is the scaffold and ladder there by Friday?"),
+    ])
+    const { prompts } = await prepare(undefined, {
+      timezone: "Pacific/Honolulu",
+    })
+    expect(prompts[0]).toContain("fair | Mon, Mar 4, 2030 |")
   })
 
   test("a related text says who wrote it: to the owner with their number, to the model by name alone", async () => {
