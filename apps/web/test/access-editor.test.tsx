@@ -705,7 +705,12 @@ describe("invariant: what is signed is what the words beside the button say", ()
 
   test("rules that could not be checked say that nobody knows what was off", () => {
     render(accessView({ verified: false, chosen: false }))
-    expect(changes()).toEqual(["Switches on anything you had off."])
+    expect(changes()).toEqual([
+      "Rowan Hale: newStands for: rowan@example.com",
+      "Example Nursery: newStands for: example.org",
+      "Garden: newIs about: plots, plants and bedsCounts in: Email, Documents",
+      "Switches on anything you had off.",
+    ])
     expect(confirm()).toHaveProperty("disabled", false)
     expect(onSwitchedOn).not.toHaveBeenCalled()
   })
@@ -860,7 +865,7 @@ describe("the sentence", () => {
     })
     expect(strength()).toBe("passkey")
     expect(changes()[0]).toBe(
-      "Garden in email for Claude: nothing to most; sends without asking to businesses you’ve emailed before, and asks for the rest"
+      "Garden in email for Claude: nothing to most; sends without asking to businesses you’ve emailed before, and asks for the restplots, plants and beds"
     )
     expect(changes()).not.toContain("Nothing changes for anyone.")
   })

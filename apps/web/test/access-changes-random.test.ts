@@ -2,6 +2,7 @@ import { expect, test } from "vitest"
 import {
   ACCESS_AREAS,
   ACCESS_HIDES,
+  groupChanges,
   opensAccess,
   type AccessAct,
   type GateAccessGroup,
@@ -10,6 +11,7 @@ import {
 } from "@eido/schemas"
 import { changeRows } from "../lib/access/changes"
 import { changesOf } from "../lib/access/draft"
+import { signedGroupChanges } from "../lib/access/holdings"
 import {
   accessRules,
   GARDEN,
@@ -127,8 +129,18 @@ test("invariant: whatever takes the passkey is in a line, for any two sets of ru
         .filter((row) => row.wider)
         .map(({ pair }) => `${pair.party} ${pair.thing}`)
     )
+    // Who or what a name stands for takes the passkey too, and is told in a list of its own.
+    const named = groupChanges([saved], draft).map(({ group }) => group.id)
+    const told = signedGroupChanges(
+      { verified: true, rules: saved },
+      draft
+    ).map(({ id }) => id)
     // The bar says that nothing changes when there is no line at all.
-    if (opening.size > 0 !== opensAccess([saved], [draft], PARTIES))
+    if (
+      (opening.size > 0 || named.length > 0) !==
+        opensAccess([saved], [draft], PARTIES) ||
+      named.some((id) => !told.includes(id))
+    )
       unseen.push({ saved, draft })
     for (const { party, thing, area, wider, opens } of changes)
       if (

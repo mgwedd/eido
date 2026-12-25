@@ -12,6 +12,7 @@ import { Textarea } from "@eido/ui/components/textarea"
 import { CleanDial } from "@/components/clean/clean-dial"
 import { CleanText } from "@/components/clean/clean-text"
 import { InfoTip } from "@/components/info-tip"
+import { ProblemLine } from "@/components/trace-lines"
 import type { Cleaner, KeepDays } from "@/hooks/use-cleaner"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { placesIn, playFrom, type Places } from "@/lib/clean/motion"
@@ -119,9 +120,9 @@ export function CleanShare({
     return (
       <>
         <Paste cleaner={cleaner} />
-        <p role="status" className="text-sm text-destructive empty:hidden">
-          {cleaner.error}
-        </p>
+        {cleaner.error === undefined ? null : (
+          <ProblemLine>{cleaner.error}</ProblemLine>
+        )}
       </>
     )
 

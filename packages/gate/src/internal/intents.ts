@@ -495,8 +495,6 @@ function check(value: unknown): Checked {
     todoWords(result.value.args).title === ""
   )
     return { ok: false, errors: ["$.args.title: a to-do needs a title"] }
-  const recipients = recipientErrors(result.value)
-  if (recipients.length > 0) return { ok: false, errors: recipients }
   const encoded = encodedHeader(result.value)
   if (encoded !== undefined)
     return {
@@ -505,6 +503,8 @@ function check(value: unknown): Checked {
         `$.args.${encoded}: holds an encoded word, which a mail app shows as something else`,
       ],
     }
+  const recipients = recipientErrors(result.value)
+  if (recipients.length > 0) return { ok: false, errors: recipients }
   let canonical: string
   try {
     canonical = canonicalize(result.value)

@@ -229,27 +229,38 @@ describe("Edit before approving", () => {
     expect(fieldValue("Message")).toBe("Hello there")
   })
 
-  test("an edited email is read again before it is signed when the gate says something new of it", async () => {
-    const note = "examp1e.com looks like example.com, which you know."
-    await render({
-      status: 200,
-      body: {
-        ...editedPrepared,
-        about: { version: 1, notes: [{ text: note, warns: true }] },
-      },
-    })
-    act(() => {
-      editButton()?.click()
-    })
-    await settle()
-    await type("Subject", "Quote 2")
-    await submit()
-    expect(signApproval).not.toHaveBeenCalled()
-    expect(dialog()).toBeNull()
-    expect(document.body.textContent).toContain(
-      "Edit saved. Read it again before you approve."
-    )
-  })
+  test.each([
+    [
+      "Each guest gets the whole event by email.",
+      false,
+      "Edit saved. Read it again before you approve.",
+    ],
+    [
+      "examp1e.com looks like example.com, which you know.",
+      true,
+      "Edit saved. It has a warning now, so it still waits.",
+    ],
+  ])(
+    "an edit the gate says %j of is read again before it is signed",
+    async (note, warns, said) => {
+      await render({
+        status: 200,
+        body: {
+          ...editedPrepared,
+          about: { version: 1, notes: [{ text: note, warns }] },
+        },
+      })
+      act(() => {
+        editButton()?.click()
+      })
+      await settle()
+      await type("Subject", "Quote 2")
+      await submit()
+      expect(signApproval).not.toHaveBeenCalled()
+      expect(dialog()).toBeNull()
+      expect(document.body.textContent).toContain(said)
+    }
+  )
 
   test("a kind with no designed form has no Edit button", async () => {
     const trash = JSON.stringify({

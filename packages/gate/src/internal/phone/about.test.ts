@@ -11,7 +11,6 @@ import {
 } from "../bridge/calendar"
 import type { CalendarIntent, CalendarTracker } from "../bridge/calendar"
 import type { OutgoingMail, ProtonBridge } from "../bridge/bridge"
-import { hashCanonicalString } from "../canonical"
 import { propose, transition } from "../intents"
 import type { ProposeInput } from "../intents"
 import { mailSummary } from "../mail-summary"
@@ -456,7 +455,11 @@ describe("what the gate says of who a change reaches", () => {
     expect(right.about).toBeUndefined()
     expect(right.warnings).toBeUndefined()
 
-    // Who an event's guests are is said nowhere else, whoever asks.
+    // That an event's guest looks like someone else is said nowhere but here, whoever asks.
+    signedAccess(g.db, {
+      ...mailRules(1),
+      lines: [{ party: "claude", thing: "area:calendar", act: 1 }],
+    })
     const event = g.waiting(edit({ guests: [ADA, "billing@examp1e.com"] }), {
       party: "claude",
     })
