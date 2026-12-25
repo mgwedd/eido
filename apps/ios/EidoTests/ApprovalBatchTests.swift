@@ -333,6 +333,28 @@ struct ApprovalBatchTests {
         #expect(t.model.notice == "Nothing was approved.")
     }
 
+    @Test("after a cancelled Face ID, one that the gate now says something else of is read again first", arguments: [
+        ApprovalScriptGate.Prepared(
+            id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"),
+            about: #"{"version":1,"notes":[{"text":"It is in another list now.","warns":false}]}"#),
+        ApprovalScriptGate.Prepared(
+            id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"), warning: "This one repeats another."),
+        ApprovalScriptGate.Prepared(
+            id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"), injected: true),
+    ])
+    func toldAnewAfterCancelling(now: ApprovalScriptGate.Prepared) async throws {
+        let t = try Self()
+        t.model.choose(["t-1", "t-2"])
+        await t.model.read(t.items)
+        t.signer.failNextSign(with: .cancelled)
+        await t.model.approve()
+        t.gate.put(now)
+        await t.model.approve()
+        #expect(t.model.stop == BatchStop(id: "t-2", why: .changed, look: "t-2"))
+        #expect(t.signer.signCount == 0)
+        #expect(t.gate.count("decision") == 0)
+    }
+
     @Test("a second quick tap on Read approves nothing, and approving opens by itself")
     func pause() async throws {
         let t = try Self(pause: .milliseconds(200))

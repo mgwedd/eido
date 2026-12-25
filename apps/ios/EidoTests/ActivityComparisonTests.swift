@@ -145,10 +145,40 @@ struct ActivityComparisonTests {
         #expect(copy.name == "Email to a[U+202E]b@example.com")
         #expect(copy.outcome.hasPrefix("To a[U+202E]b@example.com. "))
         #expect(copy.altered.became.shown == "paid[U+202E]in full")
-        #expect(copy.altered.became.shownStart == nil)
-        let long = ActivityAltered.Payload(payload: String(repeating: "\u{200B}", count: 200), cut: false)
-        #expect(long.shownStart?.count == 1_502)
-        #expect(long.shown == String(repeating: "[U+200B]", count: 200))
+    }
+
+    @Test("a long field shows its start as an approval does, and is read whole in pieces with its marks")
+    func longField() throws {
+        let line = String(repeating: "word ", count: 20) + "\n"
+        let approved = Self.approved.replacingOccurrences(of: "The price", with: "START")
+        let current = Self.approved.replacingOccurrences(
+            of: "The price", with: String(repeating: line, count: 150).replacingOccurrences(of: "\n", with: "\\n"))
+        let field = try #require(altered(approved, became: current).fields.first { $0.label == "Message" })
+        let runs = WordComparison.written(field.text.now)
+        let start = try #require(WordComparison.excerpt(runs))
+        #expect(start.map(\.text).joined().unicodeScalars.count <= 421)
+        #expect(start.last?.text == "\u{2026}")
+        #expect(start.contains { $0.isChanged })
+        let pieces = WordComparison.pieces(runs)
+        #expect(pieces.count > 5)
+        #expect(pieces.allSatisfy { $0.reduce(0) { $0 + $1.text.unicodeScalars.count } <= 1_500 })
+        #expect(pieces.map { $0.map(\.text).joined() }.joined(separator: "\n") == runs.map(\.text).joined())
+        #expect(pieces.first?.contains { $0.isChanged } == true)
+        let spoken = try #require(field.spokenChange)
+        #expect(spoken.count < 1_000)
+        // A short one is there whole, and has nothing more to read.
+        #expect(WordComparison.excerpt([ComparedRun(text: "Hi", isChanged: true)]) == nil)
+    }
+
+    @Test("a change deep in a long text is in what shows first")
+    func deepChange() throws {
+        let long = String(repeating: "same ", count: 2_000)
+        let start = try #require(WordComparison.excerpt([
+            ComparedRun(text: long, isChanged: false), ComparedRun(text: "new", isChanged: true),
+            ComparedRun(text: " end", isChanged: false),
+        ]))
+        #expect(start.contains(ComparedRun(text: "new", isChanged: true)))
+        #expect(start.map(\.text).joined().unicodeScalars.count < 200)
     }
 
     @Test("a value that only changed its type is still a change")

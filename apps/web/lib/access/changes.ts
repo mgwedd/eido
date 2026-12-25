@@ -25,6 +25,7 @@ import {
   placeOf,
   type AccessPair,
 } from "@/lib/access/draft"
+import { holdingsOf, type Holding } from "@/lib/access/holdings"
 import { isNamed } from "@/lib/access/sentence"
 
 // What a change of the rules does, one line for each rule, in the words of its sentence. The bar
@@ -37,6 +38,8 @@ export type ChangeRow = {
   text: string
   /** It lets more through, or lets the party do more. */
   wider: boolean
+  /** What stands behind the names in it. */
+  holdings: readonly Holding[]
 }
 
 /** Between what is so now and what a change makes it. */
@@ -196,6 +199,7 @@ export function changeRows(
             ? `${actInWords(party, area, after.act)}, for more than before`
             : `${seeInWords(after.see, area)} of more than before`,
       wider,
+      holdings: holdingsOf(known, thing),
     }
   })
 }

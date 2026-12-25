@@ -2,12 +2,11 @@ import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
 import type { IntentClient } from "@eido/gate"
 import type { CoreApiConfirmCardResponse, CoreApiError } from "@eido/schemas"
-import { writeQueueFor } from "../db/write-queue"
 import { notedGate } from "../propose/noted"
-import type { Note } from "../propose/noted"
 import { confirmFieldProposal } from "../triage/cards"
 import type { TriageConfig } from "../triage/config"
 import {
+  confirmCardNote,
   pendingConfirmCard,
   withConfirmFieldGuard,
 } from "../triage/confirm-guard"
@@ -20,15 +19,6 @@ import {
 // same builder triage uses. Core never executes anything: the owner approves in the queue.
 
 export const CONFIRM_CARD_PATH = "/extractions/confirm-card"
-
-const CREATE_TABLE = `
-CREATE TABLE IF NOT EXISTS deferred_confirm_cards (
-  extraction_id INTEGER NOT NULL,
-  field TEXT NOT NULL,
-  intent_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (extraction_id, field)
-)`
 
 export interface ConfirmCardDeps {
   /** eido-data.db: extractions, the triage events and `deferred_confirm_cards`. */
@@ -105,34 +95,6 @@ async function resolve(
   )
 }
 
-/** `deferred_confirm_cards` holds the one intent a field's card is. */
-const noteFor = (
-  deps: ConfirmCardDeps,
-  extractionId: number,
-  field: Field
-): Note => ({
-  store: (intentId) =>
-    writeQueueFor(deps.db).run(() => {
-      deps.db.exec(CREATE_TABLE)
-      deps.db
-        .prepare(
-          "INSERT INTO deferred_confirm_cards (extraction_id, field, intent_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (extraction_id, field) DO UPDATE SET intent_id = excluded.intent_id, created_at = excluded.created_at"
-        )
-        .run(
-          extractionId,
-          field,
-          intentId,
-          (deps.now?.() ?? new Date()).toISOString()
-        )
-    }),
-  forget: (intentId) =>
-    writeQueueFor(deps.db).run(() => {
-      deps.db
-        .prepare("DELETE FROM deferred_confirm_cards WHERE intent_id = ?")
-        .run(intentId)
-    }),
-})
-
 async function cardFor(
   deps: ConfirmCardDeps,
   extractionId: number,
@@ -163,7 +125,7 @@ async function cardFor(
   try {
     stored = await notedGate(
       deps.gate,
-      noteFor(deps, extractionId, field)
+      confirmCardNote(deps.db, extractionId, field, deps.now?.() ?? new Date())
     ).propose({ ...proposal, origin: "proactive" })
   } catch (error) {
     if (error instanceof GateRequestError)

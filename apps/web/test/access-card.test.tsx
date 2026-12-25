@@ -17,6 +17,7 @@ import {
   ACCESS_HASH,
   accessRules,
   accessView,
+  ROWAN,
   suggestion,
 } from "./fixtures/access"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
@@ -182,6 +183,18 @@ test("the one list says only what each default would change, in under 90 words",
   ).toEqual(Array.from({ length: 6 }, () => "true"))
   // What it opens is never behind a tooltip.
   expect(container.querySelector("[aria-label^=About]")).toBeNull()
+})
+
+test("people who are not as they were last signed are listed beside the defaults", async () => {
+  const signed = accessRules({ ...earlier, groups: [ROWAN] })
+  const groups = [{ ...ROWAN, match: ["rowan@example.net"] }]
+  openGate(accessView({ ...due, rules: { ...earlier, groups }, signed }))
+  await show()
+  expect(
+    container.querySelector("[aria-label='People and topics']")?.textContent
+  ).toBe(
+    "Rowan Hale: changedAdded: rowan@example.netTaken out: rowan@example.com"
+  )
 })
 
 test("invariant: one passkey opens what is ticked, and nothing that is not", async () => {

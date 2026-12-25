@@ -17,16 +17,22 @@ struct ComparedField: Identifiable, Equatable, Sendable {
     /// The change in words, for VoiceOver: "To changed from ada@example.com to eve@example.com".
     var spokenChange: String? {
         guard isChanged else { return nil }
-        if was == nil { return "\(label) was added: \(ApprovalText.visible(now ?? ""))" }
-        if now == nil { return "\(label) was taken out. It was: \(ApprovalText.visible(was ?? ""))" }
+        if was == nil { return "\(label) was added: \(Self.said(now ?? ""))" }
+        if now == nil { return "\(label) was taken out. It was: \(Self.said(was ?? ""))" }
         let said = text.changes.prefix(8).map(Self.spoken)
         let more = text.changes.count - said.count
         return "\(label) \(said.joined(separator: "; "))" + (more > 0 ? "; and \(more) more changes" : "")
     }
 
+    /// A text as it is on screen: of a long one only the start, as the rest is behind a button.
+    private static func said(_ text: String) -> String {
+        let shown = ApprovalText.visible(text)
+        return ApprovalText.excerpt(shown)?.start ?? shown
+    }
+
     private static func spoken(_ change: ComparedChange) -> String {
-        let was = ApprovalText.visible(change.was).trimmingCharacters(in: .whitespacesAndNewlines)
-        let now = ApprovalText.visible(change.now).trimmingCharacters(in: .whitespacesAndNewlines)
+        let was = said(change.was).trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = said(change.now).trimmingCharacters(in: .whitespacesAndNewlines)
         switch (was.isEmpty, now.isEmpty) {
         case (true, true): return "changed in its spacing"
         case (true, false): return "has added: \(now)"
@@ -108,7 +114,8 @@ struct AlteredCopy: Equatable, Sendable {
     var outcome: String {
         var parts: [String] = []
         if !recipients.isEmpty {
-            parts.append("To \(recipients.map(ApprovalText.line).joined(separator: ", ")).")
+            let everyone = recipients.map(ApprovalText.line).joined(separator: ", ")
+            parts.append("To \(ApprovalText.excerpt(everyone)?.start ?? everyone).")
         }
         if altered.resend != "may_have_run" { parts.append(ActivityIssue.nothingHappened(kind)) }
         if let note { parts.append(note) }

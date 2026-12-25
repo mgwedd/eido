@@ -44,8 +44,8 @@ struct ActivityStory: Equatable, Sendable {
 
     /// What it is called: its own title, what was approved, the to-do's name, or what it does.
     var name: String {
-        if let title = item?.title ?? entry?.title ?? copy?.name { return title }
-        if let title = todo?.title, !title.isEmpty { return title }
+        if let title = ActivityWords.name(item?.title) ?? ActivityWords.name(entry?.title) ?? copy?.name { return title }
+        if let title = ActivityWords.name(todo?.title) { return title }
         if let entry { return ActivityWords.title(entry) }
         return item.map { ActivityWords.kind($0.kind) } ?? "A change"
     }

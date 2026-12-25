@@ -122,7 +122,7 @@ private struct OwedRow: View {
 
     private var detail: String {
         [
-            reply.row.subject, ReplyWords.waiting(since: reply.row.date, now: Date()),
+            reply.about, ReplyWords.waiting(since: reply.row.date, now: Date()),
             ReplyWords.deadline(reply.deadline, today: today),
         ]
         .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
@@ -292,7 +292,7 @@ private struct AwaitedRow: View {
     let model: RepliesModel
     let session: Session
 
-    private var who: String { item.party ?? "Unknown" }
+    private var who: String { item.who ?? "Unknown" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

@@ -132,11 +132,11 @@ enum DayWords {
     /// "Looks paid: $186.00 to RIVERSIDE ELEC on Oct 28". The payee is written as the bank wrote it.
     static func looksPaid(_ hint: PaidHint, today: DueDay, locale: Locale = .current) -> String {
         let amount = DueMoney.text(cents: hint.amountCents, currency: hint.currency, locale: locale)
-        return "Looks paid: \(amount) to \(hint.payee) on \(paidDay(hint, today: today, locale: locale))"
+        return "Looks paid: \(amount) to \(ApprovalText.line(hint.payee)) on \(paidDay(hint, today: today, locale: locale))"
     }
 
     static func paidDay(_ hint: PaidHint, today: DueDay, locale: Locale = .current) -> String {
-        DueDay(String(hint.paidOn.prefix(10)))?.text(today: today, locale: locale) ?? hint.paidOn
+        DueDay(String(hint.paidOn.prefix(10)))?.text(today: today, locale: locale) ?? ApprovalText.line(hint.paidOn)
     }
 
     // MARK: Problems
@@ -193,8 +193,9 @@ extension MorningBrief {
 
     /// The line, and that its bill looks paid.
     static func text(_ line: BriefLine, today: DueDay, locale: Locale = .current) -> String {
-        guard let hint = line.looksPaid else { return line.text }
-        return "\(line.text), looks paid \(DayWords.paidDay(hint, today: today, locale: locale))"
+        let text = ApprovalText.line(line.text)
+        guard let hint = line.looksPaid else { return text }
+        return "\(text), looks paid \(DayWords.paidDay(hint, today: today, locale: locale))"
     }
 
     /// When it was made: "7:02 AM", with the day when that was not today.

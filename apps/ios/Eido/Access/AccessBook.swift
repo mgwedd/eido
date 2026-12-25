@@ -205,7 +205,7 @@ struct AccessParty: Equatable, Identifiable, Sendable {
     static func all(in books: AccessBook...) -> [AccessParty] {
         var found = known
         for line in books.flatMap(\.lines) where !found.contains(where: { $0.id == line.party }) {
-            found.append(AccessParty(id: line.party, name: line.party, isOnMac: false, reads: true))
+            found.append(AccessParty(id: line.party, name: ApprovalText.line(line.party), isOnMac: false, reads: true))
         }
         return found
     }

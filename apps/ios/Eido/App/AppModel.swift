@@ -161,6 +161,9 @@ final class AppModel {
     /// Goes up when the app leaves the screen or comes back, so an answer from before that says nothing
     /// about the session now.
     private var visit = 0
+    /// The app is off the screen. No answer that comes meanwhile shows a session: once it is back, the
+    /// gate is asked again.
+    private var isAway = false
     /// How many logins in a row the gate refused.
     private var refusals = 0
     /// The gate refused this iPhone more than once in a row. That is no proof that the key is unknown:
@@ -221,7 +224,7 @@ final class AppModel {
 
     /// Asks the gate whether the session cookie is still valid. Called on launch, when the app
     /// returns to the foreground, and when core turns a request away. True when the gate said that the
-    /// session runs.
+    /// session runs and the app is there to show it.
     @discardableResult
     func refreshSession(whenUnreachable notice: LockNotice? = nil) async -> Bool {
         // The demo has no session on a gate.
@@ -243,6 +246,7 @@ final class AppModel {
                 await lose(.revoked)
             } else if !isHeld, let ends = status.sessionEnds(after: dependencies.now()) {
                 open(until: ends)
+                guard !isAway else { return false }
                 session?.confirmed()
                 return true
             } else if isHeld {
@@ -266,6 +270,7 @@ final class AppModel {
     /// the gate's word before it shows again.
     func leftScreen() {
         visit += 1
+        isAway = true
         voice?.stop()
         session?.hold()
     }
@@ -273,6 +278,7 @@ final class AppModel {
     /// The app is in front again. Its cards read again only after the gate said that the session still
     /// runs. A session that was held stays covered until then, so the gate is asked until it answers.
     func returned(askingEvery pause: Duration = .seconds(2)) async {
+        isAway = false
         guard !isDemo else {
             session?.changed()
             return
@@ -802,6 +808,7 @@ final class AppModel {
                 recognizer: dependencies.makeRecognizer(), synthesizer: dependencies.makeSynthesizer(),
                 outsideSaid: dependencies.store.outside, keepOutside: { [store = dependencies.store] in store.outside = $0 },
                 refused: { [weak self] in await self?.coreRefusedRequest() ?? true })
+            if isAway { session?.hold() }
         }
         phase = .ready(until: ends)
     }

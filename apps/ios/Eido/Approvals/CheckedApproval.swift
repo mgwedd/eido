@@ -30,6 +30,11 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     var confirm: String?
     /// What the gate knows of it beside the payload. Never part of what is hashed or signed.
     var about: ApprovalAbout?
+
+    /// Whether the gate says the same beside the payload: what it is about, and what warns of it.
+    func isTold(as other: PreparedApproval) -> Bool {
+        about == other.about && warning == other.warning && injection == other.injection
+    }
 }
 
 /// A proposal whose payload this iPhone checked: the text hashes to what the gate said, it has one

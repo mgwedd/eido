@@ -43,7 +43,7 @@ struct ConnectionDetail: View {
             } else {
                 Text(verbatim: lastSync.map { "Last sync \($0)" } ?? "Not synced yet").modifier(Aside())
             }
-            if let account = connector?.accountEmail { Text(verbatim: account).modifier(Aside()) }
+            if let account = connector?.accountEmail { Text(verbatim: ApprovalText.line(account)).modifier(Aside()) }
             if node.connectors.contains(where: { $0.name == "proton-calendar" && $0.enabled && !$0.isHealthy }) {
                 Text("Invitations wait, and go out when it works again.").modifier(Aside())
             }

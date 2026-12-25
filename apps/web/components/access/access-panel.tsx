@@ -30,6 +30,7 @@ import {
   type EditRules,
 } from "@/components/access/access-controls"
 import type { AccessSelection } from "@/components/access/access-graph"
+import { Holdings } from "@/components/access/access-holdings"
 import { AccessSentence } from "@/components/access/access-sentence"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
@@ -47,6 +48,7 @@ import {
   type Still,
   type AccessPair,
 } from "@/lib/access/draft"
+import { holdingsOf } from "@/lib/access/holdings"
 import { kindChoice, type Filled, type RulePick } from "@/lib/access/sentence"
 
 type RuleProps = {
@@ -135,6 +137,9 @@ function Sentence({
             </InfoTip>
           ))}
         </span>
+      </div>
+      <div className="text-sm empty:hidden">
+        <Holdings holdings={holdingsOf(draft, selection.thing)} />
       </div>
       {guess === undefined ? null : <p className="text-sm">{guess}</p>}
       <p role="status" className="text-sm text-muted-foreground empty:hidden">

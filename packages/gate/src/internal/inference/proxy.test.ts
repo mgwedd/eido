@@ -109,6 +109,7 @@ const REQUEST = {
   kind: "ask.plan",
   system: SYSTEM,
   messages: [{ role: "user", content: PROMPT }],
+  vendor: "anthropic",
 }
 
 function rig(options: RigOptions = {}): Rig {
@@ -259,7 +260,7 @@ describe("one reply per vendor", () => {
     "$vendor: sends the request to the vendor's host and path with the key in its header",
     async ({ vendor, url, header, value }) => {
       const rigged = await withKey(rig({ routes: routesFor(vendor) }), vendor)
-      const reply = await rigged.call(REQUEST)
+      const reply = await rigged.call({ ...REQUEST, vendor })
       expect(reply).toEqual({
         status: 200,
         body: {
@@ -296,7 +297,7 @@ describe("one reply per vendor", () => {
         seen.push(init)
         return Promise.resolve(Response.json(VENDOR_REPLY.openai("x")))
       },
-    })(REQUEST)
+    })({ ...REQUEST, vendor: "openai" })
     expect(reply.status).toBe(200)
     expect(seen[0]?.redirect).toBe("error")
   })
@@ -320,6 +321,7 @@ describe("one reply per vendor", () => {
     const rigged = await withKey(rig({ routes: routesFor("gemini") }), "gemini")
     await rigged.call({
       ...REQUEST,
+      vendor: "gemini",
       messages: [
         { role: "user", content: PROMPT },
         { role: "assistant", content: "lorem-earlier-answer-4" },
@@ -340,8 +342,8 @@ describe("one reply per vendor", () => {
 
   it("puts the system text first for OpenAI and omits an empty one", async () => {
     const rigged = await withKey(rig({ routes: routesFor("openai") }), "openai")
-    await rigged.call(REQUEST)
-    await rigged.call({ ...REQUEST, system: "" })
+    await rigged.call({ ...REQUEST, vendor: "openai" })
+    await rigged.call({ ...REQUEST, vendor: "openai", system: "" })
     const [first, second] = rigged.sent.map((entry): unknown =>
       JSON.parse(entry.body)
     )
@@ -552,6 +554,7 @@ describe("refusals send nothing to the vendor", () => {
     await rigged.vault.set(vendorKeyEntry("gemini"), KEY)
     const reply = await rigged.call({
       ...REQUEST,
+      vendor: "gemini",
       messages: [{ role: "user", content: "a".repeat(200) }],
     })
     expect(reply.status).toBe(200)
@@ -700,7 +703,7 @@ describe("a password or a sign-in code in what the owner typed", () => {
             }),
             vendor
           )
-          const reply = await rigged.call({ ...REQUEST, messages })
+          const reply = await rigged.call({ ...REQUEST, vendor, messages })
           expect(errorOf(reply)).toEqual({
             code: "remote_refused",
             reason: "sensitive",
@@ -708,7 +711,7 @@ describe("a password or a sign-in code in what the owner typed", () => {
           expect([rigged.sent, server.seen]).toEqual([[], []])
           expect(stored(rigged.db) + rigged.logged.join()).not.toContain(secret)
           // The same request without the secret does go.
-          expect((await rigged.call(REQUEST)).status).toBe(200)
+          expect((await rigged.call({ ...REQUEST, vendor })).status).toBe(200)
         }
     }
   )
@@ -959,7 +962,9 @@ describe("a vendor that fails", () => {
         }),
         vendor
       )
-      expect(errorOf(await rigged.call(REQUEST)).reason).toBe("invalid_reply")
+      expect(errorOf(await rigged.call({ ...REQUEST, vendor })).reason).toBe(
+        "invalid_reply"
+      )
     }
   })
 
@@ -995,7 +1000,9 @@ describe("a vendor that fails", () => {
       }),
       "gemini"
     )
-    expect((await rigged.call(REQUEST)).body).toMatchObject({
+    expect(
+      (await rigged.call({ ...REQUEST, vendor: "gemini" })).body
+    ).toMatchObject({
       text: "",
       inputTokens: 5,
       outputTokens: 0,
@@ -1227,7 +1234,7 @@ describe("escalation steps", () => {
         "openai",
         "gemini"
       )
-      const reply = await rigged.call({ ...REQUEST, step })
+      const reply = await rigged.call({ ...REQUEST, step, vendor })
       expect(reply).toMatchObject({
         status: 200,
         body: { bucket: "planner", vendor, model },
@@ -1266,12 +1273,20 @@ describe("escalation steps", () => {
       }),
       "openai"
     )
-    const first = await rigged.call({ ...REQUEST, step: 0 })
+    const first = await rigged.call({
+      ...REQUEST,
+      vendor: "openai",
+      step: 0,
+    })
     expect(errorOf(first)).toEqual({
       code: "remote_refused",
       reason: "no_assignment",
     })
-    const second = await rigged.call({ ...REQUEST, step: 1 })
+    const second = await rigged.call({
+      ...REQUEST,
+      vendor: "openai",
+      step: 1,
+    })
     expect(second).toMatchObject({ status: 200, body: { vendor: "openai" } })
     expect(rigged.sent).toHaveLength(1)
   })
@@ -1329,7 +1344,7 @@ describe("escalation steps", () => {
       const rigged = await keyed(rig(), "anthropic")
       await refused(
         rigged,
-        { ...REQUEST, step: 1 },
+        { ...REQUEST, vendor: "openai", step: 1 },
         { status: 403, reason: "no_assignment" }
       )
     })
@@ -1352,7 +1367,7 @@ describe("escalation steps", () => {
       )
       await refused(
         rigged,
-        { ...REQUEST, step: 1 },
+        { ...REQUEST, vendor: "openai", step: 1 },
         { status: 403, reason: "no_assignment" }
       )
       expect(errorOf(await rigged.call({ ...REQUEST, step: 2 })).reason).toBe(
@@ -1388,7 +1403,7 @@ describe("escalation steps", () => {
       )
       await refused(
         rigged,
-        { ...REQUEST, step: 1 },
+        { ...REQUEST, vendor: "openai", step: 1 },
         { status: 403, reason: "no_assignment" }
       )
     })
@@ -1397,7 +1412,7 @@ describe("escalation steps", () => {
       const rigged = await keyed(rig({ routes: CHAIN }), "anthropic")
       await refused(
         rigged,
-        { ...REQUEST, step: 1 },
+        { ...REQUEST, vendor: "openai", step: 1 },
         { status: 403, reason: "no_key" }
       )
       expect(callRows(rigged.db)[0]).toMatchObject({
@@ -1413,6 +1428,7 @@ describe("escalation steps", () => {
         {
           ...REQUEST,
           messages: [{ role: "user", content: "x".repeat(5000) }],
+          vendor: "openai",
           step: 1,
         },
         { status: 413, reason: "too_large" }
@@ -1426,9 +1442,47 @@ describe("escalation steps", () => {
         {
           ...REQUEST,
           messages: [{ role: "user", content: "a diagnosis-lorem note" }],
+          vendor: "openai",
           step: 1,
         },
         { status: 403, reason: "sensitive" }
+      )
+    })
+
+    it("a step that belongs to another vendor than the one asked for", async () => {
+      const rigged = await keyed(rig({ routes: CHAIN }), "anthropic", "openai")
+      await refused(
+        rigged,
+        { ...REQUEST, vendor: "gemini", step: 1 },
+        { status: 403, reason: "no_assignment" }
+      )
+    })
+
+    it("a request whose size takes it to a bucket of another vendor", async () => {
+      const rigged = await keyed(
+        rig({
+          routes: {
+            buckets: [
+              {
+                name: "small",
+                kinds: ["ask.plan"],
+                maxInputTokens: 10,
+                provider: { vendor: "anthropic", model: "example-small" },
+              },
+              { name: "large", kinds: ["ask.plan"], provider: OPENAI },
+            ],
+          },
+        }),
+        "anthropic",
+        "openai"
+      )
+      await refused(
+        rigged,
+        {
+          ...REQUEST,
+          messages: [{ role: "user", content: "a".repeat(200) }],
+        },
+        { status: 403, reason: "no_assignment" }
       )
     })
 
@@ -1447,9 +1501,14 @@ describe("escalation steps", () => {
       "openai",
       "gemini"
     )
+    const vendors = ["anthropic", "openai", "gemini"]
     for (let call = 0; call < 60; call += 1)
-      await rigged.call({ ...REQUEST, step: call % 3 })
-    const over = await rigged.call({ ...REQUEST, step: 1 })
+      await rigged.call({
+        ...REQUEST,
+        vendor: vendors[call % 3],
+        step: call % 3,
+      })
+    const over = await rigged.call({ ...REQUEST, vendor: "openai", step: 1 })
     expect(over.status).toBe(429)
     expect(rigged.sent).toHaveLength(60)
   })

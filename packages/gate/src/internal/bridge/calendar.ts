@@ -5,7 +5,9 @@ import type {
   CalendarEditIntent,
   GateApprovalAboutEvent,
 } from "@eido/schemas"
+import { WriteRefusedError } from "../executor"
 import type { UpstreamResult } from "../executor"
+import { isOneAddress } from "../recipients"
 import type { OutgoingMail, ProtonBridge } from "./bridge"
 import { BridgeError } from "./errors"
 
@@ -114,25 +116,48 @@ function asSent(parts: EventParts): GateApprovalAboutEvent {
 
 /**
  * The event before a calendar change and as every guest is sent it, worked out the way
- * `executeCalendarIntent` does. Undefined when eido does not have the event, and then the change
+ * `executeCalendarIntent` does. `cancelled` when the last thing its guests got was a cancellation:
+ * an edit then invites them again. Undefined when eido does not have the event, and then the change
  * cannot run either.
  */
 export function eventBehind(
   intent: CalendarIntent,
   tracker: CalendarTracker,
   now: string
-): { now?: GateApprovalAboutEvent; sent?: GateApprovalAboutEvent } | undefined {
+):
+  | {
+      now?: GateApprovalAboutEvent
+      sent?: GateApprovalAboutEvent
+      cancelled: boolean
+    }
+  | undefined {
   if (intent.kind === "calendar.create")
-    return { sent: asSent(eventParts(intent.args, now)) }
-  const stored = tracker.get(intent.args.eventUid)?.event
-  if (stored === undefined) return undefined
+    return { sent: asSent(eventParts(intent.args, now)), cancelled: false }
+  const tracked = tracker.get(intent.args.eventUid)
+  if (tracked === undefined) return undefined
+  const { event: stored, lastMethod } = tracked
+  const cancelled = lastMethod === "CANCEL"
   const before = asSent(eventParts(stored, now))
   return intent.kind === "calendar.delete"
-    ? { now: before }
+    ? { now: before, cancelled }
     : {
         now: before,
         sent: asSent(eventParts(edited(stored, intent.args), now)),
+        cancelled,
       }
+}
+
+/**
+ * Who a calendar mail goes to: the owner, then the guests. The guests of an edit or a cancellation
+ * can come from what eido stored, which the payload does not say, so each is checked here to be
+ * exactly one bare address, as those of a payload are.
+ */
+function addressed(
+  ownerAddress: string,
+  guests: readonly string[]
+): { address: string }[] {
+  if (!guests.every(isOneAddress)) throw new WriteRefusedError("bad_recipient")
+  return [ownerAddress, ...guests].map((address) => ({ address }))
 }
 
 function escapeText(text: string): string {
@@ -316,10 +341,7 @@ export async function executeCalendarIntent(
       const sequence = 0
       const summary = formatSummary(args.title, args.entity, args.category)
 
-      const attendees = [
-        { address: ownerAddress },
-        ...(args.guests ?? []).map((address) => ({ address })),
-      ]
+      const attendees = addressed(ownerAddress, args.guests ?? [])
 
       const ics = buildIcs({
         method: "REQUEST",
@@ -391,10 +413,7 @@ export async function executeCalendarIntent(
       const { location, description, guests } = parts
 
       const summary = formatSummary(title, entity, category)
-      const attendees = [
-        { address: ownerAddress },
-        ...guests.map((address) => ({ address })),
-      ]
+      const attendees = addressed(ownerAddress, guests)
 
       const ics = buildIcs({
         method: "REQUEST",
@@ -461,10 +480,7 @@ export async function executeCalendarIntent(
         eventParts(prev.event, now)
 
       const summary = formatSummary(title, entity, category)
-      const attendees = [
-        { address: ownerAddress },
-        ...guests.map((address) => ({ address })),
-      ]
+      const attendees = addressed(ownerAddress, guests)
 
       const ics = buildIcs({
         method: "CANCEL",

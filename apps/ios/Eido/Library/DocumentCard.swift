@@ -58,7 +58,7 @@ private struct DocumentPageView: View {
             if page.message == nil, let date = LibraryDate.day(summary.occurredAt ?? summary.ingestedAt) {
                 FactLine(label: "Date", value: date)
             }
-            FactLine(label: "For", value: summary.entity.name)
+            FactLine(label: "For", value: ApprovalText.line(summary.entity.name))
             let read = DocumentText.facts(of: page.document.extractions)
             ForEach(read.indices, id: \.self) { index in
                 FactLine(label: read[index].label, value: read[index].value, isConfirmed: read[index].isConfirmed)
@@ -101,7 +101,7 @@ private struct MailCheck: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: DocumentText.warning(warnings[index].kind)).foregroundStyle(Palette.ink)
                             if let detail = warnings[index].detail {
-                                Text(verbatim: detail).font(.footnote.monospaced()).foregroundStyle(Palette.muted)
+                                Text(verbatim: ApprovalText.line(detail)).font(.footnote.monospaced()).foregroundStyle(Palette.muted)
                             }
                         }
                         .accessibilityElement(children: .combine)
@@ -145,7 +145,7 @@ private struct MessageHead: View {
                 ForEach(message.attachments.indices, id: \.self) { index in
                     let file = message.attachments[index]
                     ThingRow(
-                        title: file.name.isEmpty ? "Unnamed file" : file.name,
+                        title: DocumentText.title(of: file),
                         detail: file.documentId == nil ? "Only its name is kept" : nil,
                         opens: file.documentId != nil, action: opener(of: file)
                     ) {
@@ -201,7 +201,7 @@ private struct LinkedThings: View {
                 ThingRows {
                     ForEach(linked.obligations) { obligation in
                         ThingRow(
-                            title: obligation.action, detail: detail(of: obligation), opens: true,
+                            title: ApprovalText.line(obligation.action), detail: DocumentText.detail(of: obligation), opens: true,
                             action: { session.chat.show(ThingRef(.bills, ["obligation": "\(obligation.id)"])) }
                         ) {
                             Image(systemName: "dollarsign.circle").foregroundStyle(Palette.muted)
@@ -218,11 +218,6 @@ private struct LinkedThings: View {
                 }
             }
         }
-    }
-
-    private func detail(of obligation: StoredDocument.Linked.Obligation) -> String {
-        [obligation.party, LibraryDate.day(obligation.dueAt).map { "due \($0)" }]
-            .compactMap { $0 }.joined(separator: ", ")
     }
 }
 

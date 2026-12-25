@@ -129,9 +129,8 @@ final class ActivityLog {
 
     /// What a change that needs the owner is called.
     func name(_ item: ActivityNotRun) -> String? {
-        if let title = item.title ?? approvedNames[item.id] { return title }
-        guard let title = item.thingsTodoId.flatMap({ todos[$0]?.title }), !title.isEmpty else { return nil }
-        return title
+        ActivityWords.name(item.title) ?? approvedNames[item.id]
+            ?? ActivityWords.name(item.thingsTodoId.flatMap { todos[$0]?.title })
     }
 
     private func learn(_ read: [ActivityRun]?) {

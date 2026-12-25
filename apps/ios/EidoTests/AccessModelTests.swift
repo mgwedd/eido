@@ -232,6 +232,83 @@ struct AccessModelTests {
         #expect(!AccessComparison(from: book, to: next).opens)
     }
 
+    private nonisolated static func withAda(_ match: String, name: String = "Ada", see: Int = 0) -> String {
+        #"""
+        {"edition":1,"dial":3,"groups":[{"id":"ada","kind":"person","name":"\#(name)","match":[\#(match)],"about":"","areas":[]}],
+        "lines":[{"party":"claude","thing":"group:ada","see":\#(see),"hide":[],"act":0}]}
+        """#
+    }
+
+    @Test("who a rule is about is shown by address, and what is signed names every group that is not as it was signed")
+    func groups() async throws {
+        let t = try Self()
+        let signed = Self.withAda(#""ada@example.com","old@example.com""#)
+        t.gate.answers("GET /api/gate/access", Self.view(
+            Self.withAda(#""ada@example.com","eve\u202e@example.org""#, name: "Ada M"), more: #","signed":\#(signed)"#))
+        await t.model.loader.refresh()
+        #expect(t.model.book?.holdings("group:ada").map(\.entries) == [["ada@example.com", "eve[U+202E]@example.org"]])
+        #expect(t.model.book?.holdings("area:email") == [])
+        try t.turn(4)
+        // The change on screen is only the dial, and the signature is over the groups as well.
+        let plan = try #require(t.model.plan)
+        #expect(plan.groups == [AccessGroupChange(id: "ada", name: "Ada M", what: "Changed", parts: [
+            .init(label: "Was called", entries: ["Ada"]), .init(label: "Added", entries: ["eve[U+202E]@example.org"]),
+            .init(label: "Taken out", entries: ["old@example.com"]),
+        ])])
+        // Putting back what was signed changes who is in force, so it says that instead.
+        let sheet = try #require(t.model.sheet)
+        t.model.edit(sheet.book.puttingBack(try #require(sheet.signed)))
+        #expect(t.model.plan?.needsFace == true)
+        #expect(t.model.plan?.groups.first?.parts.contains(.init(label: "Added", entries: ["old@example.com"])) == true)
+        var without = sheet.book
+        without.groups = []
+        without.lines = []
+        t.model.edit(without)
+        #expect(t.model.plan?.groups == [AccessGroupChange(id: "ada", name: "Ada", what: "Taken out", parts: [])])
+    }
+
+    @Test("a row of what is signed holds the addresses of the one it is about")
+    func rowsHoldAddresses() async throws {
+        let t = try Self()
+        t.gate.answers("GET /api/gate/access", Self.view(Self.withAda(#""ada@example.com""#)))
+        await t.model.loader.refresh()
+        let book = try #require(t.model.book)
+        t.model.edit(book.reading(100, hiding: [], for: AccessPair(thing: "group:ada", party: "claude"), in: .email))
+        let plan = try #require(t.model.plan)
+        #expect(!plan.opens.isEmpty)
+        #expect(plan.opens.allSatisfy { $0.holdings.map(\.entries) == [["ada@example.com"]] })
+        #expect(plan.groups == [], "nothing about the group itself is different")
+    }
+
+    @Test("with rules that failed their check, every group is new to what is signed")
+    func groupsUnverified() async throws {
+        let t = try Self()
+        t.gate.answers("GET /api/gate/access", Self.view(Self.withAda(#""ada@example.com""#))
+            .replacingOccurrences(of: #""verified":true"#, with: #""verified":false"#))
+        await t.model.loader.refresh()
+        try t.turn(2)
+        #expect(t.model.plan?.groups.map(\.what) == ["New"])
+        #expect(t.model.plan?.groups.first?.parts == [.init(label: "Stands for", entries: ["ada@example.com"])])
+    }
+
+    @Test("rules signed before that this version can't read are not passed over")
+    func signedUnknown() async throws {
+        let t = try Self()
+        t.gate.answers("GET /api/gate/access", Self.view(more: #","signed":{"edition":9,"dial":1,"groups":[],"lines":[]}"#))
+        await t.model.loader.refresh()
+        #expect(t.model.loader.value == .appTooOld)
+    }
+
+    @Test("a long list of addresses is short until it is tapped, and a kind of sender says what it is")
+    func entries() {
+        #expect(AccessEntries.words(["a", "b", "c", "d", "e"], isWhole: false) == "a, b, c and 2 more")
+        #expect(AccessEntries.words(["a", "b", "c", "d"], isWhole: true) == "a\nb\nc\nd")
+        let kind = AccessGroup(id: "k", kind: .sender, name: "Friends", match: ["bulk"], about: "", areas: [])
+        #expect(AccessHolding.entries(kind) == ["Newsletters and automatic mail"])
+        let topic = AccessGroup(id: "t", kind: .topic, name: "Trip", match: [], about: "flights and rooms", areas: [.email])
+        #expect(AccessHolding.entries(topic) == ["flights and rooms"])
+    }
+
     @Test("the demo closes at once, opens with a signature, and offers the way back")
     func demo() async throws {
         let session = try settingsTestSession(DemoServer(), signer: SoftwareSigner(hasKey: true), isDemo: true)

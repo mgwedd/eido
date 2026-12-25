@@ -189,7 +189,7 @@ private struct BillRow: View {
 
     private var summary: some View {
         ThingRow(
-            title: item.action, detail: detail, detailColor: isLate ? Palette.stopped : Palette.muted,
+            title: item.what, detail: detail, detailColor: isLate ? Palette.stopped : Palette.muted,
             opens: !isOpen, spokenState: isOpen ? "Open" : nil, action: toggle
         ) {
             StateDot(state: isSettled ? .done : isLate ? .stopped : .waiting)
@@ -204,7 +204,7 @@ private struct BillRow: View {
     }
 
     private var detail: String {
-        let who = item.party ?? item.entity.name
+        let who = item.who ?? item.whose
         let when: String
         switch mark {
         case .done?, .undoing?: when = item.isPayment ? "marked as paid" : "marked done in eido"
@@ -220,7 +220,7 @@ private struct BillRow: View {
         case .done?:
             Button("Undo") { Task { await model.undo(item) } }
                 .buttonStyle(.quiet)
-                .accessibilityLabel("Undo: \(item.action)")
+                .accessibilityLabel("Undo: \(item.what)")
         case .dismissed?:
             EmptyView()
         case .notPaid?:
@@ -230,7 +230,7 @@ private struct BillRow: View {
                     settleOpen
                     Button("Undo") { model.undoNotPaid(item) }
                         .buttonStyle(.quiet)
-                        .accessibilityLabel("Undo not paid: \(item.action)")
+                        .accessibilityLabel("Undo not paid: \(item.what)")
                 }
             }
         case .saving?, .undoing?:
@@ -243,7 +243,7 @@ private struct BillRow: View {
                         settle("Mark as paid", "Mark as paid")
                         Button("Not paid") { model.sayNotPaid(item) }
                             .buttonStyle(.quiet)
-                            .accessibilityLabel("Not paid: \(item.action)")
+                            .accessibilityLabel("Not paid: \(item.what)")
                     }
                 }
             } else {
@@ -260,7 +260,7 @@ private struct BillRow: View {
     private func settle(_ title: String, _ spoken: String) -> some View {
         Button(title) { Task { await model.settle(item) } }
             .buttonStyle(.outline)
-            .accessibilityLabel("\(spoken): \(item.action)")
+            .accessibilityLabel("\(spoken): \(item.what)")
     }
 
     private var problem: String? {
@@ -274,22 +274,17 @@ private struct BillRow: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let day = item.day { fact("Due", day.title()) }
-            if item.party != nil { fact("For", item.entity.name) }
+            if item.party != nil { fact("For", item.whose) }
             Button {
                 session.chat.show(ThingRef(.document, ["id": item.source.documentId]))
             } label: {
-                Label(sourceTitle, systemImage: "doc.text").multilineTextAlignment(.leading)
+                Label(item.from ?? "Where this is from", systemImage: "doc.text").multilineTextAlignment(.leading)
             }
             .buttonStyle(.outline)
             .accessibilityHint("Opens where this is from")
         }
         .padding(.leading, 25)
         .padding(.bottom, 14)
-    }
-
-    private var sourceTitle: String {
-        guard let title = item.source.title, !title.isEmpty else { return "Where this is from" }
-        return title
     }
 
     private func fact(_ name: String, _ value: String) -> some View {

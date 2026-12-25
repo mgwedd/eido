@@ -740,6 +740,37 @@ struct AppModelTests {
         #expect(model.session?.awaitsGate == true)
     }
 
+    @Test("an answer that comes while the app is off the screen does not show a held session")
+    func answerWhileAway() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        await model.start()
+        model.leftScreen()
+        // Asked in the background, as an alert or a request that was turned away does.
+        #expect(await model.refreshSession() == false)
+        #expect(model.session?.awaitsGate == true)
+        await model.returned()
+        #expect(model.session?.awaitsGate == false)
+    }
+
+    @Test("a session that a login opens while the app is off the screen is held until the gate says that it runs")
+    func loginWhileAway() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        await model.start()
+        let gate = AsyncGate()
+        t.server.hold("/api/gate/auth/login", until: gate)
+        let unlocking = Task { await model.unlock() }
+        #expect(await waitUntil { t.server.isHolding("/api/gate/auth/login") })
+        model.leftScreen()
+        gate.open()
+        await unlocking.value
+        let session = try #require(model.session)
+        #expect(session.awaitsGate)
+        await model.returned()
+        #expect(model.session === session)
+        #expect(!session.awaitsGate)
+    }
+
     @Test("a recovery key that is put away after the app was in the background opens no session that ended meanwhile")
     func savedAfterReturn() async throws {
         let t = try Self(); let model = t.appModel()

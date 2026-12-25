@@ -24,7 +24,7 @@ struct ProposalReplyView: View {
         if let question = ProposalQuestion(result) {
             Text(question.text).foregroundStyle(Palette.ink)
             ForEach(question.options, id: \.value) { option in
-                Button(option.label) { Task { await session.ask.choose(id, option.value) } }.buttonStyle(.outline)
+                Button(ApprovalText.line(option.label)) { Task { await session.ask.choose(id, option.value) } }.buttonStyle(.outline)
             }
         } else if let why = ProposalWords.nothing(result) {
             Text(why).foregroundStyle(Palette.ink)

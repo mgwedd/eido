@@ -23,7 +23,13 @@ export const LINK = `https://drive.proton.me/urls/${TOKEN}#${URL_PASSWORD}`
 
 export type FakeItem =
   | { name: string; folder: FakeItem[] }
-  | { name: string; content: string | Uint8Array; mediaType?: string }
+  | {
+      name: string
+      content: string | Uint8Array
+      mediaType?: string
+      /** When its uploader says it last changed. */
+      modified?: string
+    }
 
 export type Request = {
   method: string
@@ -221,7 +227,8 @@ export async function fakeDrive(options: {
                     JSON.stringify({
                       Common: {
                         Size: content.length,
-                        ModificationTime: "2026-12-01T10:00:00Z",
+                        ModificationTime:
+                          item.modified ?? "2026-12-01T10:00:00Z",
                       },
                     })
                   ),

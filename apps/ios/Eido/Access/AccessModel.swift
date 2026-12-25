@@ -51,7 +51,9 @@ enum AccessRead: Equatable, Sendable {
         guard let rules = json["rules"], let hash = json["hash"]?.string, let isVerified = json["verified"]?.bool,
               let isChosen = json["chosen"]?.bool, let review = json["review"]?.bool
         else { throw APIError.invalidResponse }
-        guard let book = AccessBook(rules) else {
+        let signed = json["signed"].flatMap { AccessBook($0) }
+        // What was signed before has to be known too: a change is shown against it.
+        guard let book = AccessBook(rules), signed != nil || json["signed"] == nil else {
             self = .appTooOld
             return
         }
@@ -59,7 +61,7 @@ enum AccessRead: Equatable, Sendable {
             book: book, hash: hash, isVerified: isVerified, isChosen: isChosen, needsReview: review,
             suggestions: (json["suggestions"]?.items ?? []).compactMap(Self.suggestion),
             carried: (json["carried"]?.items ?? []).compactMap(Self.carried),
-            signed: json["signed"].flatMap { AccessBook($0) },
+            signed: signed,
             isAnythingWaiting: json["waiting"]?.items?.isEmpty == false,
             stopped: json["stopped"]?.strings ?? [], off: json["off"]?.strings ?? []))
     }
@@ -84,6 +86,8 @@ struct AccessPlan: Equatable, Sendable {
     let dial: String?
     let opens: [AccessRow]
     let closes: [AccessRow]
+    /// The people, companies, kinds of sender and topics that are not as they were last signed.
+    let groups: [AccessGroupChange]
     /// Rules that it takes out, by name.
     let gone: [String]
     /// The parties outside the Mac that it lets have more, by name.
@@ -104,7 +108,9 @@ struct AccessPlan: Equatable, Sendable {
         opens = rows.filter(\.isWider)
         closes = rows.filter { !$0.isWider }
         gone = sheet.book.gone(in: book)
-        needsFace = comparison.opens || !sheet.isVerified
+        groups = AccessGroupChange.all(in: book, over: sheet)
+        // Who a group stands for is signed too, whatever it does.
+        needsFace = comparison.opens || !sheet.isVerified || book.groups != sheet.book.groups
         isUnclear = comparison.opens && rows.filter(\.isWider).isEmpty
         let from = sheet.book.dialStop?.name, to = book.dialStop?.name
         dial = sheet.isVerified && from != to ? "\(from ?? "") to \(to ?? "")" : nil

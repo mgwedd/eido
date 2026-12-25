@@ -191,6 +191,8 @@ private struct CleanDetailRow: View {
     let standing: CleanText.Standing
     let toggle: () -> Void
 
+    private var value: String { ApprovalText.line(detail.value) }
+
     private var state: String {
         switch standing {
         case .standIn: CleanText.standIn(detail, letters: letters)
@@ -210,7 +212,7 @@ private struct CleanDetailRow: View {
         } else {
             Toggle(isOn: Binding(get: { isHidden }, set: { _ in toggle() })) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: detail.value).foregroundStyle(Palette.ink)
+                    Text(verbatim: value).foregroundStyle(Palette.ink)
                     Text(verbatim: state)
                         .font(.subheadline)
                         .foregroundStyle(Palette.muted)
@@ -219,7 +221,7 @@ private struct CleanDetailRow: View {
             .tint(Palette.line)
             .padding(.vertical, 6)
             .frame(minHeight: 52)
-            .accessibilityLabel(Text(verbatim: "Hide \(detail.value)"))
+            .accessibilityLabel(Text(verbatim: "Hide \(value)"))
             .accessibilityValue(Text(verbatim: "\(isHidden ? "On" : "Off"), \(state)"))
         }
     }

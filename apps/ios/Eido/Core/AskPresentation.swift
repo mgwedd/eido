@@ -105,33 +105,35 @@ enum AskPresentation {
 
     /// A citation's one-line label: its title, else where it came from.
     static func label(for citation: AskAnswer.Citation) -> String {
-        if let title = citation.title, !title.isEmpty { return title }
+        if let title = citation.title, !title.isEmpty { return ApprovalText.line(title) }
         return DocumentText.place(citation.source)
     }
 
     // MARK: Search snippets
 
     /// Core marks matched text in a snippet between U+E000 and U+E001 (private-use characters).
-    static let matchStart: Character = "\u{E000}"
-    static let matchEnd: Character = "\u{E001}"
+    static let matchStart: Unicode.Scalar = "\u{E000}"
+    static let matchEnd: Unicode.Scalar = "\u{E001}"
 
-    /// The snippet as styled text, with each matched run in bold. Markers never show.
+    /// The snippet as one line of styled text, with each matched run in bold. Markers never show.
     static func highlighted(snippet: String) -> AttributedString {
         var result = AttributedString()
         var bold = false
-        var run = ""
+        var run = String.UnicodeScalarView()
         func flush() {
             guard !run.isEmpty else { return }
-            var piece = AttributedString(run)
+            var piece = AttributedString(ApprovalText.line(String(run)))
             if bold { piece.inlinePresentationIntent = .stronglyEmphasized }
             result.append(piece)
-            run = ""
+            run = String.UnicodeScalarView()
         }
-        for character in snippet {
-            switch character {
+        for scalar in snippet.unicodeScalars {
+            switch scalar {
             case matchStart: flush(); bold = true
             case matchEnd: flush(); bold = false
-            default: run.append(character)
+            // It is cut out of a longer text, whose lines run on here.
+            case "\n", "\r": run.append(" ")
+            default: run.append(scalar)
             }
         }
         flush()

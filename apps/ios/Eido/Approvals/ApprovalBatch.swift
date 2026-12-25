@@ -424,13 +424,16 @@ final class ApprovalBatchModel {
         }
     }
 
-    /// The same ones prepared once more. Each has to be word for word what was read.
+    /// The same ones prepared once more. Each has to be word for word what was read, and so has what the
+    /// gate says beside it.
     private func prepared(again seen: [Read]) async throws -> [Read] {
         var fresh: [Read] = []
         for read in seen {
             do {
                 let approval = try await approver.prepare(read.id)
-                guard approval.payloadHash == read.approval.payloadHash else { throw ApprovalProblem.changed }
+                guard approval.payloadHash == read.approval.payloadHash,
+                      approval.prepared.isTold(as: read.approval.prepared)
+                else { throw ApprovalProblem.changed }
                 fresh.append(Read(approval: approval, content: read.content))
             } catch {
                 switch ApprovalModel.problem(error) {

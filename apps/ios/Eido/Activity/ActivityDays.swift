@@ -34,7 +34,7 @@ struct ActivityDeed: Identifiable, Equatable, Sendable {
 
     /// The title of its row. `todo` is what Things calls the to-do it names by id.
     func title(_ todo: ActivityTodo?) -> String {
-        name ?? todo.flatMap { $0.title.isEmpty ? nil : $0.title } ?? what
+        name ?? ActivityWords.name(todo?.title) ?? what
     }
 
     /// The line under the title: what happened when the title is a name, the time, and the note.
@@ -143,7 +143,7 @@ enum ActivityDays {
 
     /// The one line for a change, from its rows, newest first. Nil while it still waits.
     private static func change(_ rows: [ActivityEntry]) -> ActivityDeed? {
-        let name = rows.lazy.compactMap(\.title).first
+        let name = rows.lazy.compactMap { ActivityWords.name($0.title) }.first
         // Once a change is done it stays done, whatever a later undo or check wrote about it.
         if let done = rows.first(where: { $0.action == "execute" }) {
             let approved = done.actor == .you

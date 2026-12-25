@@ -697,7 +697,10 @@ describe("the sentence", () => {
       "Garden from any business I’ve written to"
     )
     // The rule in force stays where it is, so the new one beside it changes nothing yet.
-    expect(changes()).toEqual(["Nothing changes for anyone."])
+    expect(changes()).toEqual([
+      "Nothing changes for anyone.",
+      "Any business I’ve written to: new",
+    ])
     expect(confirm().textContent).toBe("Save")
     await click(confirm())
     expect(draft()).toMatchObject({
@@ -943,6 +946,24 @@ describe("groups", () => {
     expect(title()).toBe("Seedlings for Claude")
   })
 
+  test("who one is changes with the passkey, and the bar says who it is now", async () => {
+    render(undefined, {
+      start: { thing: "group:rowan-hale", party: "claude" },
+    })
+    await click(button("Change Rowan Hale"))
+    type(field("Name"), "R. Hale")
+    const [match] = all<HTMLTextAreaElement>("form textarea")
+    type(match ?? field("Name"), "rowan@example.com\nother@example.net")
+    await click(button("Done"))
+    expect(changes()).toEqual([
+      "R. Hale: changedWas called: Rowan HaleAdded: other@example.net",
+    ])
+    expect(confirm().textContent).toBe("Sign with passkey")
+    await click(confirm())
+    expect(onSave.mock.lastCall?.[1]).toBe("passkey")
+    expect(draft().lines).toEqual(accessRules().lines)
+  })
+
   test("one can be changed or removed, with its lines", async () => {
     render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await click(button("Change Garden"))
@@ -956,6 +977,40 @@ describe("groups", () => {
       "rowan-hale",
       "example-nursery",
     ])
+  })
+
+  test("a rule says whose mail counts, a few at first and all after a press", async () => {
+    const match = ["a", "b", "c", "d", "e"].map((one) => `${one}@example.com`)
+    render(
+      accessView({
+        rules: accessRules({
+          groups: [{ ...ROWAN, match }],
+          lines: [{ party: "claude", thing: "group:rowan-hale", see: 0 }],
+        }),
+      }),
+      { start: { thing: "group:rowan-hale", party: "claude" } }
+    )
+    const rule = () =>
+      document.querySelector('[aria-label="Rule"]')?.textContent
+    expect(rule()).toContain("a@example.com, b@example.com, c@example.com")
+    expect(rule()).not.toContain("d@example.com")
+    await click(button("and 2 more"))
+    expect(rule()).toContain(match.join(", "))
+  })
+
+  test("a new address for someone in force is shown and takes the passkey, though no rule moves", async () => {
+    render(undefined, {
+      start: { thing: "group:rowan-hale", party: "claude" },
+    })
+    await click(button("Change Rowan Hale"))
+    type(
+      field("Email addresses, domains or phone numbers"),
+      "rowan@example.com, rowan@example.net"
+    )
+    await click(button("Done"))
+    expect(changes()).toContain("Rowan Hale: changedAdded: rowan@example.net")
+    expect(changes()).not.toContain("Nothing changes for anyone.")
+    expect(strength()).toBe("passkey")
   })
 
   test("300 of them are a list with a search, not 300 nodes", async () => {
@@ -1992,11 +2047,15 @@ describe("stopping", () => {
     await click(button("Stop Kai Mercer for Claude"))
     expect(onSave).not.toHaveBeenCalled()
     expect(changes()).toEqual([
-      "Kai Mercer in email for Claude: a short summary to nothing; may change nothing",
-      "Kai Mercer in texts for Claude: who, when and a line Eido writes about what was said to nothing",
+      "Kai Mercer in email for Claude: a short summary to nothing; may change nothingkai@example.com",
+      "Kai Mercer in texts for Claude: who, when and a line Eido writes about what was said to nothingkai@example.com",
+      "Kai Mercer: newStands for: kai@example.com",
     ])
     await click(button("Cancel rule"))
-    expect(changes()).toEqual(["Nothing changes for anyone."])
+    expect(changes()).toEqual([
+      "Nothing changes for anyone.",
+      "Kai Mercer: newStands for: kai@example.com",
+    ])
   })
 
   test("Eido reads what the owner connected, so its changes are what stops", async () => {
