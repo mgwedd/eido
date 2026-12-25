@@ -113,6 +113,7 @@ function model(replies: unknown[]): Model {
 
 function deps(queue: InferenceQueue, gate?: Gate): VoiceTurnDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue,
     budgetTokens: 3000,

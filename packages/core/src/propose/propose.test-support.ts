@@ -134,6 +134,7 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
     server,
     gate,
     deps: {
+      timezone: "Etc/UTC",
       db,
       queue: createInferenceQueue(client),
       gate,

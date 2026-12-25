@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiTodayEvents, GateConnectorHealth } from "@eido/schemas"
 import { APPLE_CALENDAR_CONNECTOR } from "../connectors/apple-calendar/sync"
+import { writtenDate } from "../context/owners-time"
 import { localDay } from "../triage/day"
 
 /** GET /today/events (#833): the day's Apple Calendar events. */
@@ -84,7 +85,8 @@ export function appleCalendarCause(
  * The current Apple Calendar events that overlap the local day containing `now` in `timezone`,
  * earliest start first (all-day events share the day's first instant, so ties go by uid). An
  * event overlaps when it starts before the day ends and ends after the day starts; an event with
- * no length counts when it starts within the day. Titles are cut at 200 characters and at most
+ * no length counts when it starts within the day. An all-day event is on the dates it is written
+ * with, whatever zone the Mac wrote them in. Titles are cut at 200 characters and at most
  * 200 events are listed. A non-null `unavailable` makes the reply `appleCalendarAvailable: false`
  * with that cause; the events core already indexed are still listed.
  */
@@ -103,6 +105,15 @@ export function todayEventsRoute(
     .flatMap((row): Row[] => {
       const event = readRow(row)
       if (event === null) return []
+      if (event.allDay) {
+        const first = writtenDate(event.start)
+        const on =
+          first <= day.date &&
+          (writtenDate(event.end) > day.date || first === day.date)
+        return on
+          ? [{ ...event, startMs: Math.min(event.startMs, dayStart) }]
+          : []
+      }
       const overlaps =
         event.startMs < dayEnd &&
         (event.endMs > dayStart || event.startMs >= dayStart)

@@ -15,6 +15,7 @@ import type {
   GateRoutine,
   GateRoutinePeople,
 } from "@eido/schemas"
+import { todayLine } from "../context/owners-time"
 import { tokenize } from "../index/text"
 import type { EmailConnectorChoice } from "../propose/email-connectors"
 import type { RoutineModel } from "./types"
@@ -464,9 +465,6 @@ function parseForm(
   return checked.ok ? checked.value : undefined
 }
 
-const WEEKDAYS =
-  "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split(" ")
-
 /**
  * The routine a sentence of the owner comes to, or none. The sentence is all the model reads: no
  * mail, file or earlier turn is in the prompt, so nobody else has a say in the form.
@@ -482,8 +480,7 @@ export async function draftRoutine(
     // The gate knows them. While it is down, the card asks for the account.
     deps.accounts().catch((): EmailConnectorChoice[] => []),
   ])
-  const today = localParts(now(), timezone).date
-  const weekday = WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()] ?? ""
+  const today = todayLine(now(), timezone)
   let problem: string | undefined
   // Once more with what was wrong. A second form that cannot be used is no routine.
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -498,7 +495,7 @@ export async function draftRoutine(
               {
                 role: "user",
                 content: [
-                  `Today is ${weekday}, ${today}.`,
+                  today,
                   ...(ownerName === ""
                     ? []
                     : [`The owner's name is ${ownerName}.`]),

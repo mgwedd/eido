@@ -56,6 +56,7 @@ function turn(
     db: openIndex(":memory:"),
     queue: model.queue,
     budgetTokens: 3_000,
+    timezone: "America/New_York",
     settings: {
       role,
       toolkit: () => {

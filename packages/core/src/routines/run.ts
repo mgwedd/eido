@@ -48,7 +48,6 @@ const STEP_TRIES = 10
 export interface RunDeps extends Omit<ModelStepDeps, "store"> {
   gate: RoutineGate
   inForce: () => Promise<RoutinesInForce>
-  timezone: string
   /** Whether the model is free for this run. Without it the run goes as far as the first step that needs it. */
   usesModel: boolean
   /** Aborted when core stops. What was not finished goes on after the start. */

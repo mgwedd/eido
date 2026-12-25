@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { localParts } from "@eido/schemas"
 import { ownerAddresses, sentPassPending } from "../connectors/mail/sent"
 import { insertObligation } from "../ledger/store"
 import type { ObligationDirection } from "../ledger/types"
@@ -492,9 +493,10 @@ export function detectReplies(now: Date, cfg: RepliesConfig): ReplyCandidate[] {
   return candidates(now, cfg, threads, sendersOf(cfg, threads), new Set())
 }
 
+/** A due date is a day of the owner's: `timezone` is the IANA zone they are in. */
 export async function syncReplyObligations(
   now: Date,
-  cfg: RepliesConfig
+  cfg: RepliesConfig & { timezone: string }
 ): Promise<{ created: number; resolved: number; dismissed: number }> {
   if (cfg.db.isTransaction) {
     throw new Error(
@@ -620,7 +622,7 @@ export async function syncReplyObligations(
       party: partyName,
       action,
       // The ledger persists UTC calendar dates; candidates preserve the full ISO timestamp.
-      dueAt: candidate.dueAt.slice(0, 10),
+      dueAt: localParts(new Date(candidate.dueAt), cfg.timezone).date,
       status: "open",
       docId: candidate.source.docSha256,
       span: {

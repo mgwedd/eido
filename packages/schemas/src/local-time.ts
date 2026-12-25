@@ -94,8 +94,9 @@ export function datesOnEarth(now: Date): { earliest: string; latest: string } {
 
 /**
  * The first instant at which a clock in an IANA timezone shows `time` (`HH:MM`) on `date`. When the
- * clocks go forward over that time it is the first instant after the gap, and when they go back and
- * show it twice it is the first of the two.
+ * clocks go forward over that time it is the first instant after the gap, whole days included, and
+ * when they go back and show it twice it is the first of the two. It is for what happens at a time;
+ * `momentAt` is for a time somebody wrote.
  */
 export function localInstant(
   date: string,
@@ -124,4 +125,51 @@ export function localInstant(
     else after = middle
   }
   return new Date((shown(before) < wanted ? after : before) * 60_000)
+}
+
+const MINUTE_MS = 60_000
+const DAY_MINUTES = 1440
+
+/** How many minutes the clock in `timezone` is ahead of UTC at `at`. */
+function offsetMinutes(at: Date, timezone: string): number {
+  const { date, minutes } = localParts(at, timezone)
+  return (
+    dayNumber(date) * DAY_MINUTES +
+    minutes -
+    Math.floor(at.getTime() / MINUTE_MS)
+  )
+}
+
+/**
+ * The moment at which the clock in `timezone` shows `date` and `minutes` after midnight. A time that
+ * comes twice, when the clock goes back, is the first of the two; one the clock skips, when it goes
+ * forward, is as long after midnight as it says.
+ */
+export function momentAt(
+  date: string,
+  minutes: number,
+  timezone: string
+): Date {
+  const asUtc = dayNumber(date) * DAY_MS + minutes * MINUTE_MS
+  // The clock changes at most once around a day, so one of these two offsets is the right one.
+  const [before = asUtc, after = asUtc] = [-DAY_MS, DAY_MS].map(
+    (away) =>
+      asUtc - offsetMinutes(new Date(asUtc + away), timezone) * MINUTE_MS
+  )
+  const shows = (at: number): boolean => {
+    const local = localParts(new Date(at), timezone)
+    return local.date === date && local.minutes === minutes
+  }
+  return new Date(shows(before) || !shows(after) ? before : after)
+}
+
+/** `at` as an RFC 3339 time on the clock of `timezone`, with that moment's own offset. */
+export function localDateTime(at: Date, timezone: string): string {
+  const offset = offsetMinutes(at, timezone)
+  const shown = new Date(at.getTime() + offset * MINUTE_MS)
+    .toISOString()
+    .slice(0, 19)
+  const size = Math.abs(offset)
+  const two = (value: number): string => String(value).padStart(2, "0")
+  return `${shown}${offset < 0 ? "-" : "+"}${two(Math.floor(size / 60))}:${two(size % 60)}`
 }

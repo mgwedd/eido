@@ -528,6 +528,7 @@ export {
   sentenceText,
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
+export { unreadApps } from "./unread-apps"
 export {
   APPROVAL_LASTS_MS,
   KIND_LIFETIME,
@@ -546,8 +547,10 @@ export {
   FIRST_ZONE,
   isCalendarDate,
   LAST_ZONE,
+  localDateTime,
   localInstant,
   localParts,
+  momentAt,
   parseTime,
 } from "./local-time"
 export type { LocalParts } from "./local-time"

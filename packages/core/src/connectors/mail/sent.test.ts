@@ -46,6 +46,7 @@ describe("answered from the sent folder", () => {
   }
   const run = () =>
     syncReplyObligations(threeDaysLater, {
+      timezone: "Etc/UTC",
       db: fixture.db,
       me: [OWNER],
       repliesOwed: { afterDays: 2 },

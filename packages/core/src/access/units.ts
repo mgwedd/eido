@@ -11,7 +11,7 @@ import { UNREAD_MIME } from "../connectors/mail/parse"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { sha256Hex } from "../digest/fingerprint"
 import { counterpartyReader } from "../index/counterparty"
-import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
+import { LIVE_DOCUMENT_PREDICATE, OCCURRED_AT } from "../index/heads"
 import { expansions } from "../index/search"
 import type { MaterialSource } from "../inference/fence"
 import { looksLikeRoleSender } from "../obligations/senders"
@@ -126,6 +126,7 @@ export interface UnitQuery {
 export interface Candidate {
   sha256: string
   score: number
+  /** A moment, or a day where there is no time. */
   occurredAt?: string
 }
 
@@ -876,7 +877,8 @@ export function createUnitReader(
       )
       const found = db
         .prepare(
-          `SELECT t.sha256, t.occurred_at FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+          `SELECT t.sha256, ${OCCURRED_AT} AS happened FROM documents d
+           JOIN document_text t ON t.sha256 = d.sha256
            WHERE d.source IN (${placeholders(sources)}) AND ${LIVE_DOCUMENT_PREDICATE}
              ${words.map(() => `AND t.sha256 IN ${HELD}`).join(" ")}
            ORDER BY t.occurred_at DESC, t.sha256`
@@ -884,7 +886,7 @@ export function createUnitReader(
         .all(...sources, ...words.flatMap((word) => heldBy([word])))
         .map((row): Candidate => {
           const sha256 = String(row["sha256"])
-          const occurredAt = string(row["occurred_at"])
+          const occurredAt = string(row["happened"])
           return {
             sha256,
             score: scores.get(sha256) ?? 0,

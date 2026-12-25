@@ -30,7 +30,6 @@ export class RoutineInvalid extends Error {
 
 interface TryDeps extends Omit<ModelStepDeps, "store"> {
   gate: Pick<RoutineGate, "check">
-  timezone: string
   own: () => ReadonlySet<string>
 }
 

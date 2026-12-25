@@ -9,6 +9,7 @@ import type { IndexedDocument } from "../index/ingest"
 import { assembleContext } from "./assemble"
 import type { ContextRefusal } from "./assemble"
 import { COMPACTION_LEGEND, compactMessage } from "./compact"
+import { shownTime } from "./owners-time"
 import {
   attachment,
   generateThread,
@@ -35,7 +36,11 @@ async function pack(
   seed: string,
   budgetTokens = BUDGETS.ask
 ): Promise<ContextPack> {
-  const result = await assembleContext(db, { seed, task: "ask", budgetTokens })
+  const result = await assembleContext(
+    db,
+    { seed, task: "ask", budgetTokens },
+    { timezone: "Etc/UTC" }
+  )
   if (!isPack(result)) throw new Error("expected a pack")
   return result
 }
@@ -119,7 +124,7 @@ describe("assembleContext on a 200-message thread", () => {
       const expected = compactMessage({
         from: addr(d, "from").join(", "),
         to: addr(d, "to"),
-        date: d.occurredAt ?? "",
+        date: shownTime(d.occurredAt ?? "", "Etc/UTC"),
         subject: d.title ?? "",
         body: d.body,
       }).text
@@ -185,11 +190,15 @@ describe("assembleContext phishing signals", () => {
       ],
     })
     ingest(db, [seed, reply])
-    const result = await assembleContext(db, {
-      seed: seed.sha256,
-      task: "ask",
-      budgetTokens: BUDGETS.ask,
-    })
+    const result = await assembleContext(
+      db,
+      {
+        seed: seed.sha256,
+        task: "ask",
+        budgetTokens: BUDGETS.ask,
+      },
+      { timezone: "Etc/UTC" }
+    )
     if (!isPack(result)) throw new Error("refused")
     const text = packText(result)
     expect(text).toContain(
@@ -213,11 +222,15 @@ describe("assembleContext phishing signals", () => {
     ingest(db, [flagged, clean])
     const [a, b] = await Promise.all(
       [flagged, clean].map((d) =>
-        assembleContext(db, {
-          seed: d.sha256,
-          task: "ask",
-          budgetTokens: BUDGETS.ask,
-        })
+        assembleContext(
+          db,
+          {
+            seed: d.sha256,
+            task: "ask",
+            budgetTokens: BUDGETS.ask,
+          },
+          { timezone: "Etc/UTC" }
+        )
       )
     )
     if (a === undefined || b === undefined || !isPack(a) || !isPack(b))
@@ -235,11 +248,15 @@ describe("assembleContext edges and refusal", () => {
       body: "x".repeat(9000),
     })
     ingest(db, [big])
-    const result = await assembleContext(db, {
-      seed: big.sha256,
-      task: "ask",
-      budgetTokens: 1000,
-    })
+    const result = await assembleContext(
+      db,
+      {
+        seed: big.sha256,
+        task: "ask",
+        budgetTokens: 1000,
+      },
+      { timezone: "Etc/UTC" }
+    )
     expect(result).toEqual({
       refused: true,
       reason: "seed_too_large",
@@ -441,11 +458,15 @@ describe("assembleContext edges and refusal", () => {
 
   test("an unknown seed is rejected", async () => {
     await expect(
-      assembleContext(db, {
-        seed: sha("missing"),
-        task: "ask",
-        budgetTokens: 100,
-      })
+      assembleContext(
+        db,
+        {
+          seed: sha("missing"),
+          task: "ask",
+          budgetTokens: 100,
+        },
+        { timezone: "Etc/UTC" }
+      )
     ).rejects.toThrow("context seed is not in the index")
   })
 })
@@ -483,7 +504,7 @@ describe("assembleContext for Messages", () => {
       .get()?.["sha256"]
     if (typeof seed !== "string") throw new Error("the message was not indexed")
     expect(packText(await pack(seed))).toContain(
-      '[M1] messages\n<material id="pack" source="message" date="2031-04-01T12:00:00Z">\nBooked the cabin for June.\n</material id="pack">'
+      '[M1] messages\n<material id="pack" source="message" date="Tue, Apr 1, 2031, 12:00 PM">\nBooked the cabin for June.\n</material id="pack">'
     )
   })
 })

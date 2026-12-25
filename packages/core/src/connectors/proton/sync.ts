@@ -58,6 +58,9 @@ export type FolderSyncResult = {
 const sha256 = (data: string | Uint8Array): string =>
   createHash("sha256").update(data).digest("hex")
 
+/** Stands in for a message too large for Bridge to hand over: its text was never read. */
+export const PROTON_SKIPPED_MIME = "application/x-eido-proton-skipped"
+
 function skippedDocument(
   folder: string,
   uidValidity: string,
@@ -69,7 +72,7 @@ function skippedDocument(
     sha256: sha256(sourceRef),
     source: CONNECTOR,
     sourceRef,
-    mime: "application/x-eido-proton-skipped",
+    mime: PROTON_SKIPPED_MIME,
     entityId,
     title: "Oversized Proton message",
     body: "This message exceeds the Proton Bridge 25 MiB size limit and was not indexed.",

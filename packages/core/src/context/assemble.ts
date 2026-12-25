@@ -2,10 +2,11 @@ import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import type { TitledText } from "../access/text"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
-import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
+import { LIVE_DOCUMENT_PREDICATE, OCCURRED_AT } from "../index/heads"
 import { fence, plainContent, toMaterial } from "../inference/fence"
 import { COMPACTION_LEGEND, compactMessage } from "./compact"
 import { mailSignalNotes } from "./mail-signals"
+import { shownTime } from "./owners-time"
 import {
   type ContextPack,
   ESTIMATE_BOUNDARY,
@@ -36,6 +37,8 @@ export interface AssembleArgs {
 }
 
 export interface AssembleOptions {
+  /** The owner's IANA time zone: the pack's dates are shown on its clock. */
+  timezone: string
   /** Characters per estimated token, as configured for the model client. */
   charsPerToken?: number
   /** False keeps no record of the pack: nothing is written. */
@@ -58,7 +61,10 @@ interface Doc {
   sourceRef: string
   title: string
   body: string
+  /** What documents are ordered by: as stored, or the date of one with no time. */
   occurredAt: string
+  /** On the owner's clock, as the model and the owner read it; empty when it is unknown or hidden. */
+  when: string
   messageId: string | undefined
   inReplyTo: string | undefined
   references: string[]
@@ -78,7 +84,7 @@ interface Neighbour {
   edge: NeighbourEdge
 }
 
-const SELECT_DOC = `SELECT d.sha256, d.source, d.source_ref, t.title, t.body, t.occurred_at, t.message_id,
+const SELECT_DOC = `SELECT d.sha256, d.source, d.source_ref, t.title, t.body, ${OCCURRED_AT} AS occurred_at, t.message_id,
   t.in_reply_to, t.references_json, t.thread_id, t.attachment_of
   FROM documents d JOIN document_text t ON t.sha256 = d.sha256`
 
@@ -93,14 +99,16 @@ function parseReferences(value: unknown): string[] {
     : []
 }
 
-function toDoc(row: Record<string, unknown>): Doc {
+function toDoc(row: Record<string, unknown>, timezone: string): Doc {
+  const occurredAt = optional(row["occurred_at"]) ?? ""
   return {
     sha256: String(row["sha256"]),
     source: String(row["source"]),
     sourceRef: String(row["source_ref"]),
     title: optional(row["title"]) ?? "",
     body: String(row["body"]),
-    occurredAt: optional(row["occurred_at"]) ?? "",
+    occurredAt,
+    when: shownTime(occurredAt, timezone),
     messageId: optional(row["message_id"]),
     inReplyTo: optional(row["in_reply_to"]),
     references: parseReferences(row["references_json"]),
@@ -123,7 +131,8 @@ const present = (values: (string | undefined)[]): string =>
 function neighbours(
   db: DatabaseSync,
   frontier: Doc[],
-  visited: Set<string>
+  visited: Set<string>,
+  timezone: string
 ): Doc[] {
   const list = "(SELECT value FROM json_each(?))"
   const msgIds = present(frontier.map((d) => d.messageId))
@@ -162,7 +171,7 @@ function neighbours(
       present(frontier.map((d) => d.sourceRef)),
       present(frontier.map((d) => d.attachmentOf))
     )
-    .map(toDoc)
+    .map((row) => toDoc(row, timezone))
 }
 
 /** The strongest edge between a document and any frontier document. */
@@ -183,12 +192,12 @@ function edgeTo(doc: Doc, frontier: Doc[]): NeighbourEdge {
 }
 
 /** Walk header edges (reply chain, thread, attachments) from the seed, to depth 2. */
-function walk(db: DatabaseSync, seed: Doc): Neighbour[] {
+function walk(db: DatabaseSync, seed: Doc, timezone: string): Neighbour[] {
   const visited = new Set([seed.sha256])
   const found: Neighbour[] = []
   let frontier = [seed]
   for (let depth = 1; depth <= MAX_DEPTH && frontier.length > 0; depth++) {
-    const next = neighbours(db, frontier, visited)
+    const next = neighbours(db, frontier, visited, timezone)
     for (const doc of next) {
       visited.add(doc.sha256)
       found.push({ doc, edge: edgeTo(doc, frontier) })
@@ -229,11 +238,11 @@ export const peopleFor = (
 /** The member's text as the model and the owner read it: compacted, then normalized. */
 function memberBody(db: DatabaseSync, doc: Doc, view?: EntryView): string {
   if (doc.attachmentOf !== undefined)
-    return `${doc.title} | ${doc.occurredAt}\n${doc.body}`
+    return `${doc.title} | ${doc.when}\n${doc.body}`
   return compactMessage({
     from: peopleFor(view, addresses(db, doc.sha256, "from")).join(", "),
     to: peopleFor(view, addresses(db, doc.sha256, "to")),
-    date: doc.occurredAt,
+    date: doc.when,
     subject: doc.title,
     body: doc.body,
   }).text
@@ -265,7 +274,7 @@ function messageEntry(
     block: fence(
       toMaterial(doc.body, {
         source: "message",
-        date: doc.occurredAt,
+        date: doc.when,
         ...(from === undefined ? {} : { from }),
       })
     ),
@@ -321,6 +330,7 @@ export function packEntry(
   sha256: string,
   tag: string,
   charsPerToken: number,
+  timezone: string,
   /** For a reader outside the Mac, what it may have of the document (ADR 0023). */
   view?: EntryView
 ): { entry: PackBlock; member: PackMember } {
@@ -328,7 +338,7 @@ export function packEntry(
     .prepare(`${SELECT_DOC} WHERE ${LIVE_DOCUMENT_PREDICATE} AND d.sha256 = ?`)
     .get(sha256)
   if (row === undefined) throw new Error("a pack entry is not in the index")
-  const doc = toDoc(row)
+  const doc = toDoc(row, timezone)
   const shown = view?.item({ title: doc.title, text: doc.body })
   const entry = entryFor(
     db,
@@ -338,7 +348,7 @@ export function packEntry(
           ...doc,
           title: shown.title,
           body: shown.text,
-          occurredAt: view.when ? doc.occurredAt : "",
+          when: view.when ? doc.when : "",
         },
     tag,
     view
@@ -371,7 +381,7 @@ function byRank(a: Neighbour, b: Neighbour): number {
 export function assembleContext(
   db: DatabaseSync,
   args: AssembleArgs,
-  options: AssembleOptions = {}
+  options: AssembleOptions
 ): Promise<ContextPack | ContextRefusal> {
   const charsPerToken = options.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const row = db
@@ -379,9 +389,9 @@ export function assembleContext(
     .get(args.seed)
   if (row === undefined)
     return Promise.reject(new Error("context seed is not in the index"))
-  const seed = toDoc(row)
+  const seed = toDoc(row, options.timezone)
 
-  const neighbours = walk(db, seed).sort(byRank)
+  const neighbours = walk(db, seed, options.timezone).sort(byRank)
 
   // Each block is estimated with the widest tag any member could get, so the real text never
   // estimates above the sum. The sum of rounded-up parts is never below the whole's estimate.

@@ -19,7 +19,7 @@ describe("compactConversation: under the threshold", () => {
     const result = await compactConversation(
       turns,
       { thresholdTokens: 20 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     expect(result.compacted).toBe(false)
     expect(result.turns).toBe(turns)
@@ -33,7 +33,7 @@ describe("compactConversation: under the threshold", () => {
     const result = await compactConversation(
       turns,
       { thresholdTokens: 20, keepRecentTokens: 11 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     expect(result.compacted).toBe(true)
   })
@@ -46,7 +46,7 @@ describe("compactConversation: keeping recent turns", () => {
     const result = await compactConversation(
       turns,
       { thresholdTokens: 50, keepRecentTokens: 25 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     expect(result.compacted).toBe(true)
     // 25 tokens hold two whole 10-token turns, not two and a half.
@@ -67,7 +67,7 @@ describe("compactConversation: keeping recent turns", () => {
     await compactConversation(
       turns,
       { thresholdTokens: 20, keepRecentTokens: 12 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     const sent = contentOf(model.requests[0])
     expect(sent).toContain("old ")
@@ -83,7 +83,7 @@ describe("compactConversation: keeping recent turns", () => {
     const result = await compactConversation(
       turns,
       { thresholdTokens: 15, keepRecentTokens: 5 },
-      { queue: summarizingModel("S").queue }
+      { timezone: "Etc/UTC", queue: summarizingModel("S").queue }
     )
     expect(result.turns.map((t) => t.role)).toEqual(["summary"])
     expect(result.replacedTurns).toBe(2)
@@ -95,7 +95,7 @@ describe("compactConversation: keeping recent turns", () => {
     const result = await compactConversation(
       turns,
       { thresholdTokens: 15, keepRecentTokens: 100 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     expect(result.compacted).toBe(false)
     expect(result.error?.kind).toBe("does_not_fit")
@@ -110,6 +110,7 @@ describe("compactConversation: injection provenance", () => {
   it("flags a summary when a replaced assistant turn contains a ChatML marker", async () => {
     const turns = [turn(1, ten), turn(2, `<|im_start|> ${ten}`), turn(3, ten)]
     const first = await compactConversation(turns, opts, {
+      timezone: "Etc/UTC",
       queue: summarizingModel("First pass.").queue,
     })
 
@@ -123,7 +124,7 @@ describe("compactConversation: injection provenance", () => {
     const second = await compactConversation(
       [...first.turns, turn(4, ten), turn(5, ten)],
       opts,
-      { queue: summarizingModel("Second pass.").queue }
+      { timezone: "Etc/UTC", queue: summarizingModel("Second pass.").queue }
     )
     expect(second.compacted).toBe(true)
     expect(second.turns[0]).toMatchObject({
@@ -136,7 +137,7 @@ describe("compactConversation: injection provenance", () => {
     const result = await compactConversation(
       [turn(1, ten), turn(2, ten), turn(3, ten)],
       opts,
-      { queue: summarizingModel("Clean summary.").queue }
+      { timezone: "Etc/UTC", queue: summarizingModel("Clean summary.").queue }
     )
 
     expect(result.compacted).toBe(true)
@@ -165,6 +166,7 @@ describe("compactConversation: dates and source tags survive", () => {
   it("appends every date and tag a stubbed model left out, on a final line", async () => {
     const model = summarizingModel("They discussed the lease.")
     const result = await compactConversation([...replaced, recent], opts, {
+      timezone: "Etc/UTC",
       queue: model.queue,
     })
     const summary = result.turns[0]
@@ -182,6 +184,7 @@ describe("compactConversation: dates and source tags survive", () => {
       "Lease on Oct 31 [M3]; review 2025-11-02 [M4]; asked about 3 November."
     )
     const result = await compactConversation([...replaced, recent], opts, {
+      timezone: "Etc/UTC",
       queue: model.queue,
     })
     expect(result.turns[0]?.text).not.toContain("Preserved references")
@@ -189,6 +192,7 @@ describe("compactConversation: dates and source tags survive", () => {
 
   it("stamps the summary with the latest replaced timestamp and the union of tags", async () => {
     const result = await compactConversation([...replaced, recent], opts, {
+      timezone: "Etc/UTC",
       queue: summarizingModel().queue,
     })
     // The second turn is the latest in time even though it is not the last replaced turn.
@@ -198,13 +202,14 @@ describe("compactConversation: dates and source tags survive", () => {
 
   it("keeps earlier preserved references when a summary is compacted again", async () => {
     const first = await compactConversation([...replaced, recent], opts, {
+      timezone: "Etc/UTC",
       queue: summarizingModel("First pass.").queue,
     })
     const more = [...first.turns, turn(5, words(20)), turn(6, words(20))]
     const second = await compactConversation(
       more,
       { thresholdTokens: 60, keepRecentTokens: 25 },
-      { queue: summarizingModel("Second pass.").queue }
+      { timezone: "Etc/UTC", queue: summarizingModel("Second pass.").queue }
     )
     expect(second.compacted).toBe(true)
     const text = second.turns[0]?.text ?? ""
@@ -216,16 +221,17 @@ describe("compactConversation: dates and source tags survive", () => {
 
   it("feeds the earlier summary to the model as older text", async () => {
     const first = await compactConversation([...replaced, recent], opts, {
+      timezone: "Etc/UTC",
       queue: summarizingModel("First pass.").queue,
     })
     const model = summarizingModel("Second pass.")
     await compactConversation(
       [...first.turns, turn(5, words(20)), turn(6, words(20))],
       { thresholdTokens: 60, keepRecentTokens: 25 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     expect(contentOf(model.requests[0])).toContain(
-      '[summary 2025-10-13T09:00:00Z]\n<material id="B" source="summary">\nFirst pass.'
+      '[summary Mon, Oct 13, 2025, 9:00 AM]\n<material id="B" source="summary">\nFirst pass.'
     )
   })
 })
@@ -237,7 +243,7 @@ describe("compactConversation: refuses rather than truncates", () => {
     const result = await compactConversation(
       turns,
       { thresholdTokens: 30, keepRecentTokens: 10 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     expect(result.compacted).toBe(false)
     expect(result.error?.kind).toBe("does_not_fit")
@@ -266,6 +272,7 @@ describe("compactConversation: model failures", () => {
     "reports %s as a model failure and returns the turns unchanged",
     async (_name, model) => {
       const result = await compactConversation(turns, opts, {
+        timezone: "Etc/UTC",
         queue: model.queue,
       })
       expect(result.compacted).toBe(false)
@@ -282,6 +289,7 @@ describe("compactConversation: model failures", () => {
       throw new PromptTooLargeError(5000, 6000, 4096)
     })
     const result = await compactConversation(turns, opts, {
+      timezone: "Etc/UTC",
       queue: model.queue,
     })
     expect(result.error?.kind).toBe("model_failed")
@@ -295,6 +303,7 @@ describe("compactConversation: model failures", () => {
       throw JSON.parse('"boom"')
     })
     const result = await compactConversation(turns, opts, {
+      timezone: "Etc/UTC",
       queue: model.queue,
     })
     expect(result.error?.message).toBe("the summary call failed: unknown error")
@@ -311,11 +320,15 @@ describe("summarizeTurns: chunking", () => {
     const model = stubModel((_req, call) =>
       JSON.stringify({ summary: `summary ${String(call)}` })
     )
-    const result = await summarizeTurns(turns, { queue: model.queue }, 12)
+    const result = await summarizeTurns(
+      turns,
+      { timezone: "Etc/UTC", queue: model.queue },
+      12
+    )
     expect(model.requests).toHaveLength(3)
     const [first, second, third] = model.requests.map((r) => contentOf(r))
     expect(first).toBe(
-      `[user 2025-10-11T09:00:00Z] a ${ten}\n\nSummarize the turns above.`
+      `[user Sat, Oct 11, 2025, 9:00 AM] a ${ten}\n\nSummarize the turns above.`
     )
     expect(second).toContain(
       'Summary so far:\n<material id="B" source="summary">\nsummary 1\n</material id="B">'
@@ -332,7 +345,7 @@ describe("summarizeTurns: chunking", () => {
     const model = summarizingModel("S")
     await summarizeTurns(
       [turn(1, words(30)), turn(2, ten)],
-      { queue: model.queue },
+      { timezone: "Etc/UTC", queue: model.queue },
       12
     )
     expect(model.requests).toHaveLength(2)

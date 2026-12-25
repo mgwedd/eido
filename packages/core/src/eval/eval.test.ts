@@ -352,7 +352,7 @@ describe("eval case validation and scoring", () => {
       }),
     })
     expect(seen[0]).toContain(
-      "uid=proton-offsite@example.invalid | Team offsite | 2025-07-01T09:00:00.000Z to 2025-07-01T17:00:00.000Z | source=proton-calendar"
+      "uid=proton-offsite@example.invalid | Team offsite | 2025-07-01T09:00:00+00:00 to 2025-07-01T17:00:00+00:00 | Tue, Jul 1, 2025, 9:00 AM to 5:00 PM | source=proton-calendar"
     )
     expect(seen[0]).toContain("calendar.edit")
     expect(seen[1]).toContain("uid=apple-dentist")

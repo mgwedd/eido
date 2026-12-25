@@ -59,6 +59,7 @@ function model(script: Reply[]): ModelClient {
 }
 
 const deps = (script: Reply[], over: Partial<AskDeps> = {}): AskDeps => ({
+  timezone: "Etc/UTC",
   db,
   queue: createInferenceQueue(model(script)),
   budgetTokens: 3000,
@@ -350,6 +351,7 @@ describe("stopping a question", () => {
         ])
       )
       const propose = createProposer({
+        timezone: () => Promise.resolve("Etc/UTC"),
         db,
         gate,
         queue: () => Promise.resolve(queue),

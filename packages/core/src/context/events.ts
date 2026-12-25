@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { localParts } from "@eido/schemas"
 import {
   APPLE_CALENDAR_CONNECTOR,
   appleEventFlagsOf,
@@ -7,6 +8,7 @@ import type { AppleEventFlags } from "../connectors/apple-calendar/sync"
 import { fence, normalizeMaterial, toMaterial } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import { matchWords, stopWords } from "./match-words"
+import { copiedSpan, shownSpan, writtenDate } from "./owners-time"
 
 // The Events block of a proposal pack: the indexed calendar events that share a word with the
 // owner's request, with their uids, so the model can name an existing event (#746). Titles come
@@ -105,17 +107,19 @@ interface Scored {
 /**
  * The current calendar events of the document index whose title shares a word with the request
  * (lowercase, stop words removed), at most ten, titles cut at 80 characters. Upcoming events (not
- * yet ended at `now`) are listed, soonest first on ties; past events instead, most recent first,
- * only when the request is about the past or no upcoming event matches. Best match first: most
- * shared words, then the largest share of the title covered. A request that shares no word gets
+ * yet ended at `now`; an all-day event ends with its last day in `timezone`, the owner's) are listed,
+ * soonest first on ties; past events instead, most recent first, only when the request is about the
+ * past or no upcoming event matches. Best match first: most shared words, then the largest share of the title covered. A request that shares no word gets
  * none, and an event whose uid would not reach the model unchanged is never listed.
  */
 export function listMatchingEvents(
   db: DatabaseSync,
   request: string,
-  now: Date
+  now: Date,
+  timezone: string
 ): MatchingEvents {
   const wanted = words(request)
+  const today = localParts(now, timezone).date
   const scored = db
     .prepare(LIVE_EVENTS)
     .all()
@@ -128,6 +132,7 @@ export function listMatchingEvents(
       if (shared === 0) return []
       const start = String(row["start_at"])
       const end = String(row["end_at"])
+      const allDay = row["all_day"] === 1
       const source = String(row["source"])
       const shown = title
         .replace(/\s+/g, " ")
@@ -144,13 +149,15 @@ export function listMatchingEvents(
           score: shared,
           coverage: shared / titleWords.size,
           start: Date.parse(start),
-          upcoming: Date.parse(end) >= now.getTime(),
+          upcoming: allDay
+            ? writtenDate(end) > today
+            : Date.parse(end) >= now.getTime(),
           line: {
             uid,
             title: shown,
             start,
             end,
-            allDay: row["all_day"] === 1,
+            allDay,
             source,
             ...(isApple
               ? {
@@ -202,15 +209,16 @@ export function listMatchingEvents(
 }
 
 /**
- * The Events block as prompt parts: a header, then one line per event, inside the pack's data
- * fence. An Apple Calendar event is marked read-only: `calendar.edit` and `calendar.delete` are
- * Proton invitation operations and refuse its uid. With `appleUpdate` set (the caller offers
+ * The Events block as prompt parts: a header, then one line per event, with its times on the owner's
+ * clock as an intent carries them and in words, inside the pack's data fence. An Apple Calendar event
+ * is marked read-only: `calendar.edit` and `calendar.delete` are Proton invitation operations and
+ * refuse its uid. With `appleUpdate` set (the caller offers
  * `apple.event_update`), an Apple event that `appleUpdate` allows instead shows the calendar id the
  * intent names. No events render nothing.
  */
 export function renderEventsBlock(
   list: Pick<MatchingEvents, "events" | "matched">,
-  options: { appleUpdate?: boolean } = {}
+  options: { timezone: string; appleUpdate?: boolean }
 ): PromptPart[] {
   if (list.events.length === 0) return []
   const apple = (e: EventLine): string => {
@@ -223,7 +231,7 @@ export function renderEventsBlock(
   }
   const lines = list.events.map(
     (e) =>
-      `- uid=${e.uid} | ${e.title} | ${e.start} to ${e.end}${e.allDay ? " | all-day" : ""} | source=${e.source}${apple(e)}`
+      `- uid=${e.uid} | ${e.title} | ${copiedSpan(e, options.timezone)}${e.allDay ? " | all-day" : ""} | ${shownSpan(e, options.timezone)} | source=${e.source}${apple(e)}`
   )
   const header = `## Events (${String(list.events.length)} of ${String(list.matched)} match)`
   return [

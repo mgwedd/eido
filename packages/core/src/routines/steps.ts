@@ -81,6 +81,8 @@ export interface ModelStepDeps {
   /** The passwords that a document gives away, with the rest of the thread it is in. */
   passwordsOf: (sha256: string) => readonly string[]
   now: () => Date
+  /** The owner's, for what a date or a time in a question or a request means. */
+  timezone: string
   /** False for a try: nothing is written. */
   store: boolean
 }
@@ -209,6 +211,7 @@ export function runAsk(
       queue,
       budgetTokens,
       now: deps.now,
+      timezone: deps.timezone,
       signal,
       access,
       store: deps.store,
@@ -322,6 +325,7 @@ export function runWrite(
           },
           store: deps.store,
           now: deps.now,
+          timezone: deps.timezone,
           ...(apple === undefined ? {} : { apple }),
           ...(emailConnectors === undefined ? {} : { emailConnectors }),
           ...(things === undefined ? {} : { things }),
