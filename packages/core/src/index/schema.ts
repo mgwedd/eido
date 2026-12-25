@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import {
   DEFAULT_ENTITY_MIGRATION_SQL,
@@ -748,6 +749,22 @@ FROM cursors WHERE connector = 'simplefin' AND stream = 'transactions';
 `,
 ]
 
+/**
+ * The `application_id` the backup gives its copy of this file (infra/backup/copy-database.ts); the
+ * live file has none. "eido" in ASCII.
+ */
+export const COPY_MARK = 0x6569646f
+
+/**
+ * Gives the list of changes another name. For an older copy of the database: its numbers will be
+ * used again for other changes, so a place in the list as it was says nothing about this one.
+ */
+export function renewFeed(db: DatabaseSync): string {
+  const id = randomUUID()
+  db.prepare("UPDATE change_feed SET feed_id = ?").run(id)
+  return id
+}
+
 /** Open (or create) the index database and bring its schema to the current version. Idempotent. */
 export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
   const db = new DatabaseSync(path)
@@ -772,6 +789,12 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
       db.exec("ROLLBACK")
       throw error
     }
+  }
+  if (
+    db.prepare("PRAGMA application_id").get()?.["application_id"] === COPY_MARK
+  ) {
+    renewFeed(db)
+    db.exec("PRAGMA application_id = 0")
   }
   return db
 }

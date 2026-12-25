@@ -538,8 +538,29 @@ describe("look_texts", () => {
     expect((await read(job, never)).items).toEqual([
       { id: items[0]?.id, later: true },
     ])
+    // The other look asks as well, and then nobody is left who saw the first version.
+    expect((await read(job, never)).items).toHaveLength(1)
     await look(ask({ area: "texts" }), never)
     expect((await read(job, never)).items[0]?.text).toContain("biopsy")
+  })
+
+  it("forgets the older version after a while, though somebody looks all the time", async () => {
+    let now = NOW
+    const { look, texts: read } = setUp(fakeModel(), { now: () => now })
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-09T09:00:00.000Z", "Lunch?"),
+    ])
+    await look(ask({ area: "texts" }), never)
+    await syncTexts(db, entityId, [
+      text("t2", "2030-01-09T09:01:00.000Z", "At noon"),
+    ])
+    for (let i = 0; i < 4; i += 1) {
+      now += 60_000
+      await look(ask({ area: "texts" }), never)
+    }
+    const { items } = await look(ask({ area: "texts" }), never)
+    const job = texts({ id: items[0]?.id ?? "", part: "every" })
+    expect((await read(job, never)).items[0]?.text).toContain("At noon")
   })
 
   it("says what a conversation is about in one line, since it has no subject", async () => {

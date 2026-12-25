@@ -22,7 +22,7 @@ import {
 import { attachment, mail, sha } from "../context/context.test-support"
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
-import { MIGRATIONS, openIndex } from "../index/schema"
+import { COPY_MARK, MIGRATIONS, openIndex, renewFeed } from "../index/schema"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { ingestUpload, removeUpload } from "../uploads/uploads"
 import type { UploadDeps } from "../uploads/uploads"
@@ -35,7 +35,6 @@ import {
   forgetGoneDays,
   lastChange,
   placeOf,
-  renewFeed,
   settleItem,
 } from "./feed"
 
@@ -520,6 +519,31 @@ describe("the list of changes", () => {
     const renewed = renewFeed(db)
     expect(renewed).not.toBe(name)
     expect(feedId(db)).toBe(renewed)
+  })
+
+  it("has another name in a copy out of a backup, once", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eido-feed-"))
+    const path = join(dir, "eido-data.db")
+    try {
+      const live = openIndex(path)
+      const name = feedId(live)
+      live.close()
+      const nameNow = (): string => {
+        const opened = openIndex(path)
+        const found = feedId(opened)
+        opened.close()
+        return found
+      }
+      expect(nameNow()).toBe(name)
+      const copy = new Database(path)
+      copy.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
+      copy.close()
+      const restored = nameNow()
+      expect(restored).not.toBe(name)
+      expect(nameNow()).toBe(restored)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("starts with what is stored, oldest first, one row for each item", () => {

@@ -66,6 +66,8 @@ type Row = {
   from: string
   text: Text
   sensitive: boolean
+  /** The id in its facts, when that is another one than it goes by. */
+  factId?: string
 }
 
 const event = (id: string, start: number, extra = {}) => ({
@@ -226,7 +228,7 @@ function mac(rules: Partial<GateAccessRules>) {
               seq: at,
               id,
               fact: {
-                id,
+                id: row.factId ?? id,
                 addresses: [row.from],
                 matches: { topics: [], unjudged: [] },
                 sensitive: row.sensitive,
@@ -241,7 +243,7 @@ function mac(rules: Partial<GateAccessRules>) {
           upTo,
           more,
           items,
-          ...(window !== undefined && upTo < window.upTo ? { window } : {}),
+          ...(window === undefined ? {} : { window }),
         }
       }),
     }
@@ -249,7 +251,9 @@ function mac(rules: Partial<GateAccessRules>) {
 
   const textsOf = (job: TextsJob): GateAssistantLookTexts => ({
     items: job.items.flatMap(({ id }) => {
-      const row = [...rows.values()].find((one) => one.id === id)
+      const row = [...rows.values()].find(
+        (one) => (one.factId ?? one.id) === id
+      )
       return row === undefined || row.from === "" ? [] : [{ id, ...row.text }]
     }),
   })
@@ -644,10 +648,9 @@ describe("what the owner closed", () => {
     m.remove("email", "m2")
     m.events = []
     const third = value(await run(second.bookmark))
-    const refOf = (id: number) => first.items[id]?.["ref"]
+    // e2 was still there under the new rules. What m2 would be under them nobody can say any more.
     expect(third.items).toEqual([
-      { area: "calendar", ref: refOf(1), gone: true },
-      { area: "email", ref: refOf(3), gone: true },
+      { area: "calendar", ref: first.items[1]?.["ref"], gone: true },
     ])
   })
 
@@ -661,6 +664,42 @@ describe("what the owner closed", () => {
     const second = value(await run(first.bookmark))
     m.remove("email", "m1")
     expect(value(await run(second.bookmark)).items).toEqual([])
+  })
+
+  it("invariant: does not say that a mail is gone whose sender was closed since", async () => {
+    const { m, run } = mac(EVERY)
+    m.change("email", "m1", { from: "bea@example.org" })
+    const first = value(await run())
+    signedAccess(m.s.db, PRIVATE)
+    m.remove("email", "m1")
+    expect(value(await run(first.bookmark)).items).toEqual([])
+  })
+
+  it("invariant: does not say to an older bookmark that an event is gone which was closed since", async () => {
+    const { m, run } = mac(only("calendar"))
+    m.events = [event("e1", NOW + DAY)]
+    const first = value(await run())
+    expect(first.items).toHaveLength(1)
+    signedAccess(m.s.db, {
+      lines: [line("area:calendar", 100), line("item:calendar:e1", 0)],
+    })
+    const second = value(await run(first.bookmark))
+    m.events = []
+    for (const { bookmark } of [first, second])
+      expect(value(await run(bookmark)).items).toEqual([])
+  })
+
+  it("goes by the id in the facts, and names the item by the one that lasts", async () => {
+    const { m, run } = mac({
+      lines: [...(only("texts").lines ?? []), line("item:texts:first-text", 0)],
+    })
+    m.change("texts", "day", { factId: "first-text" })
+    m.change("texts", "other", { factId: "another-text" })
+    const first = value(await run())
+    expect(said(first)).toEqual(["About other"])
+    m.change("texts", "other", { factId: "a-later-text" })
+    const second = value(await run(first.bookmark))
+    expect(second.items[0]?.["ref"]).toBe(first.items[0]?.["ref"])
   })
 
   it("keeps the place of an area while it is closed, and starts one afresh that is opened", async () => {
@@ -808,15 +847,22 @@ describe("how much of an item", () => {
     m.change("email", "m1")
     m.change("email", "m2")
     m.events = [event("e1", NOW + DAY)]
-    const first = value(await run())
-    expect(first).toMatchObject({ items: [], onlyCounted: 3 })
+    // How many there were would tell when each one drops out of the last days.
+    const start = value(await run())
+    expect(start).toMatchObject({ items: [], onlyCounted: 1 })
+    m.change("email", "m1")
+    m.change("email", "m2")
+    const first = value(await run(start.bookmark))
+    expect(first).toMatchObject({ items: [], onlyCounted: 2 })
     m.events = [event("e1", NOW + 2 * DAY)]
     m.change("email", "m1")
     expect(value(await run(first.bookmark))).toMatchObject({
       items: [],
       onlyCounted: 1,
     })
-    expect(m.jobs.map(({ kind }) => kind)).toEqual(["changes", "changes"])
+    expect(new Set(m.jobs.map(({ kind }) => kind))).toEqual(
+      new Set(["changes"])
+    )
   })
 
   it("comes again when its summary is ready", async () => {
@@ -829,6 +875,62 @@ describe("how much of an item", () => {
     })
     expect(value(await run(first.bookmark)).items).toMatchObject([
       { text: "It went well.", summarized: true },
+    ])
+  })
+})
+
+describe("a date that is hidden", () => {
+  const HIDES: Partial<GateAccessRules> = {
+    groups: [person("bea", "bea@example.org")],
+    lines: [...(EVERY.lines ?? []), line("group:bea", 100, ["when"])],
+  }
+
+  it("invariant: does not come out by asking for the last days until the item is not in them", async () => {
+    const { m, run } = mac(HIDES)
+    const from = "bea@example.org"
+    m.change("email", "b1", { from, at: NOW - (FIRST_DAYS - 1) * DAY })
+    m.change("email", "m1")
+    const answers: string[] = []
+    for (const days of [0, 2]) {
+      m.now = NOW + days * DAY
+      answers.push(apart(value(await run())))
+    }
+    expect(answers[0]).toBe(answers[1])
+    expect(answers[0]).toContain("About m1")
+    expect(answers[0]).not.toContain("About b1")
+  })
+
+  it("keeps nothing back of what changes after that, and does not call it gone unseen", async () => {
+    const { m, run } = mac(HIDES)
+    const from = "bea@example.org"
+    m.change("email", "b1", { from })
+    m.change("email", "b2", { from })
+    const first = value(await run())
+    expect(first.items).toEqual([])
+    m.change("email", "b1", { from })
+    m.remove("email", "b2")
+    const second = value(await run(first.bookmark))
+    expect(said(second)).toEqual(["About b1"])
+    m.remove("email", "b1")
+    expect(said(value(await run(second.bookmark)))).toEqual(["gone"])
+  })
+
+  it("does not come out of what a mailbox held that was only now connected", async () => {
+    const { m, run, context } = mac(HIDES)
+    const { bookmark } = value(await run())
+    m.change("email", "b1", { from: "bea@example.org" })
+    m.change("email", "m1")
+    const { work } = context()
+    // Core says up to where the first read of the mailbox went, and goes on behind it.
+    const ask = workOf(async (job, options) => {
+      const answer = await work?.ask(job, options)
+      if (job.kind !== "changes") return answer
+      const read = answer as GateAssistantChanges
+      const window = { upTo: 2, since: iso(NOW - FIRST_DAYS * DAY) }
+      return { ...read, areas: read.areas.map((one) => ({ ...one, window })) }
+    })
+    expect(said(value(await run(bookmark, { work: ask })))).toEqual([
+      "About m1",
     ])
   })
 })
@@ -957,7 +1059,8 @@ describe("pages", () => {
     })
     const first = value(await run(undefined, { work: slow }))
     expect(said(first)).toEqual(["About m1"])
-    expect(first.more).toBe(true)
+    // A Mac without the closed ones would have had the time.
+    expect(first).not.toHaveProperty("more")
     // Facts, facts again, and texts, each within what is left of the call's 50 seconds.
     expect(waits).toEqual([12_000, 12_000, 14_000])
     expect(said(value(await run(first.bookmark)))).toEqual(["About m2"])
@@ -1033,7 +1136,9 @@ describe("events and reminders", () => {
     const second = value(await run(first.bookmark))
     m.events = [event("e1", NOW + DAY)]
     const third = value(await run(second.bookmark))
-    expect([second, third].map(apart)).toEqual([
+    const older = value(await run(first.bookmark))
+    expect([second, third, older].map(apart)).toEqual([
+      '{"items":[],"bookmark":""}',
       '{"items":[],"bookmark":""}',
       '{"items":[],"bookmark":""}',
     ])
@@ -1172,7 +1277,7 @@ describe("when core does not answer", () => {
       })
       const first = value(await run(undefined, { work: broken }))
       expect(said(first)).toEqual(["About m1"])
-      expect(first.more).toBe(true)
+      expect(first).not.toHaveProperty("more")
     }
   })
 

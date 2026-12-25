@@ -10,6 +10,7 @@ import type {
 import { syncRuns } from "../connectors/sync-runs"
 import { writeQueueFor } from "../db/write-queue"
 import { sha256Hex } from "../digest/fingerprint"
+import { renewFeed } from "../index/schema"
 import {
   DAY_MS,
   LOOK_DEADLINE_MS,
@@ -19,14 +20,7 @@ import {
   within,
 } from "./facts"
 import type { Facts, FactsDeps } from "./facts"
-import {
-  changesAfter,
-  feedId,
-  lastChange,
-  placeOf,
-  renewFeed,
-  todoNow,
-} from "./feed"
+import { changesAfter, feedId, lastChange, placeOf, todoNow } from "./feed"
 import type { ChangeArea, ChangeRow } from "./feed"
 import type { AccessModel } from "./model"
 
@@ -125,8 +119,8 @@ function createRoom(whole: number): Room {
 }
 
 /**
- * What an item goes by. A day of texts has no id that lasts, since it would go by its first text,
- * which can be deleted; and what is gone has to go by the id it had.
+ * What an item goes by from one answer to the next, also when it is gone. The rules name it by the
+ * id in its facts, which for a day of texts is that of its first one and does not last.
  */
 const idOf = (area: ChangeArea, key: string): string =>
   area === "texts" || area === "money"
@@ -233,14 +227,13 @@ export function createChanges(deps: ChangesDeps): Changes {
       (since !== undefined && !isFrom(unit.when ?? null, since))
     )
       return undefined
-    const as = { id, followed: true }
     return {
       change: {
         seq,
         id,
-        fact: await facts.factOf(unit, job.topics, await model(), signal, as),
+        fact: await facts.factOf(unit, job.topics, await model(), signal, true),
       },
-      report: () => facts.report(unit, as),
+      report: () => facts.report(unit, true),
     }
   }
 
@@ -266,7 +259,7 @@ export function createChanges(deps: ChangesDeps): Changes {
       area,
       upTo,
       more,
-      ...(window !== undefined && upTo < window.upTo ? { window } : {}),
+      ...(window === undefined ? {} : { window }),
       items,
     })
     // The gate asks only about what is open. A mistake there must not get the owner's items, and

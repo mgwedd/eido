@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateAssistantChanges } from "@eido/schemas"
 import type { AccessUnit, UnitRef } from "./units"
@@ -26,16 +25,6 @@ export function keyOf(unit: Pick<AccessUnit, "id" | "ref">): string {
 /** The name of this list. Another list, such as that of a database made anew, has another. */
 export const feedId = (db: DatabaseSync): string =>
   String(db.prepare("SELECT feed_id FROM change_feed").get()?.["feed_id"])
-
-/**
- * Gives the list another name. For when a caller has seen more of it than there is: the database is
- * an older copy, and its numbers will be used again for other changes.
- */
-export function renewFeed(db: DatabaseSync): string {
-  const id = randomUUID()
-  db.prepare("UPDATE change_feed SET feed_id = ?").run(id)
-  return id
-}
 
 /** The last change there was, or 0. Its row may be gone, and its number is not used again. */
 export const lastChange = (db: DatabaseSync): number =>

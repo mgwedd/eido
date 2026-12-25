@@ -115,34 +115,55 @@ export function keepBookmark(
   return token
 }
 
-/** Whether the party was given this item, so it may be told that it is gone. */
+/**
+ * Whether the party was given this item under these rules, so it may be told that it is gone. Under
+ * others it may be closed by now, and what is gone has nothing left to decide that by.
+ */
 export function wasShown(
   db: DatabaseSync,
   party: string,
-  ref: string
+  ref: string,
+  rules: string
 ): boolean {
   return (
     db
-      .prepare("SELECT 1 FROM assistant_shown WHERE party = ? AND ref = ?")
-      .get(party, ref) !== undefined
+      .prepare(
+        "SELECT 1 FROM assistant_shown WHERE party = ? AND ref = ? AND rules_hash = ?"
+      )
+      .get(party, ref, rules) !== undefined
   )
 }
 
-/** Records what the party was given, and what the rules have closed to it since. */
+/** Records what the party was given under which rules, and what they have closed to it since. */
 export function keepShown(
   db: DatabaseSync,
   party: string,
-  { shown, closed }: { shown: Iterable<string>; closed: Iterable<string> },
+  {
+    rules,
+    shown,
+    same,
+    closed,
+  }: {
+    rules: string
+    shown: Iterable<string>
+    /** What it reads as it did, if it was given it. */
+    same: Iterable<string>
+    closed: Iterable<string>
+  },
   now: number
 ): void {
   const forget = db.prepare(
     "DELETE FROM assistant_shown WHERE party = ? AND ref = ?"
   )
   for (const ref of closed) forget.run(party, ref)
-  const keep = db.prepare(
-    "INSERT OR REPLACE INTO assistant_shown (party, ref, shown_at) VALUES (?, ?, ?)"
+  const still = db.prepare(
+    "UPDATE assistant_shown SET rules_hash = ?, shown_at = ? WHERE party = ? AND ref = ?"
   )
-  for (const ref of shown) keep.run(party, ref, timeOf(now))
+  for (const ref of same) still.run(rules, timeOf(now), party, ref)
+  const keep = db.prepare(
+    "INSERT OR REPLACE INTO assistant_shown (party, ref, rules_hash, shown_at) VALUES (?, ?, ?, ?)"
+  )
+  for (const ref of shown) keep.run(party, ref, rules, timeOf(now))
   db.prepare("DELETE FROM assistant_shown WHERE shown_at < ?").run(
     timeOf(now - SHOWN_DAYS * DAY_MS)
   )

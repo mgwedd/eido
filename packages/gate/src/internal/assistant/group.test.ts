@@ -322,13 +322,15 @@ describe("what a group opens", { timeout: 30_000 }, () => {
         arguments: { proposals: [todo("Buy stamps", "key-inner")] },
         request_key: "key-outer",
       },
+      todo("Book flights", "key-flights"),
     ])
     expect(results.map((r) => [r.ok, r.message])).toEqual([
       [false, "a group takes only the tools that propose a change"],
       [false, "a group takes only the tools that propose a change"],
+      [true, undefined],
     ])
     expect(read).not.toHaveBeenCalled()
-    expect(waiting(m)).toBe(0)
+    expect(waiting(m)).toBe(1)
   })
 
   it("holds what the owner closes while it runs for the calls after that", async () => {
@@ -444,6 +446,26 @@ describe("the limits of a group", { timeout: 30_000 }, () => {
     expect(await refusal(m, {}, "approvals_waiting")).toContain(
       "Too many calls"
     )
+  })
+
+  it("counts a group with nothing in it that proposes as a call, and writes its row", async () => {
+    const m = made()
+    await use(m, CALL_LIMIT - 1)
+    const rows = () =>
+      auditRows(m.s.db).filter(({ target }) => target === "propose_group")
+    const nothing = {
+      proposals: [
+        { ...todo("x", "key-nothing"), tool: "propose_nothing" },
+        { tool: "things_list", arguments: {}, request_key: "key-list" },
+      ],
+    }
+    expect(await refusal(m, nothing)).toContain(
+      "none of these is a tool offered to you that proposes a change"
+    )
+    expect(rows().map(({ action }) => action)).toEqual([
+      "assistant.tool_call.invalid_arguments",
+    ])
+    expect(await refusal(m, nothing)).toContain("Too many calls")
   })
 
   it("does not give back into a window that began after the call was counted", async () => {

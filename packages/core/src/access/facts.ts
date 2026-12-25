@@ -7,7 +7,7 @@ import type {
 import { writeQueueFor } from "../db/write-queue"
 import { queuedModelClient } from "../extraction/ingest"
 import type { WantedUnit } from "./ahead"
-import { awaitItem, keyOf } from "./feed"
+import { awaitItem, keyOf, settleItem } from "./feed"
 import { judgeUnit, judgedUnit } from "./model"
 import type { AccessModel } from "./model"
 import type { AccessRules } from "./rules"
@@ -52,8 +52,7 @@ export interface FactsDeps {
 export interface Reported {
   ref: UnitRef
   version: string
-  at: number
-  /** Another job saw another version meanwhile, so nobody can say which one was decided on. */
+  /** Another job was told of another version just before, so nobody can say which was decided on. */
   changed: boolean
   /** It was reported as changed, so it is reported again once what it lacks is ready. */
   followed: boolean
@@ -68,13 +67,15 @@ export interface Facts {
     topics: readonly AccessTopic[],
     model: AccessModel | undefined,
     signal: AbortSignal,
-    as?: { id?: string; followed?: boolean }
+    followed?: boolean
   ) => Promise<GateAssistantLookFact>
-  report: (unit: AccessUnit, as?: { id?: string; followed?: boolean }) => void
+  report: (unit: AccessUnit, followed?: boolean) => void
   /** What was reported under this id. */
   known: (id: string) => Reported | undefined
-  /** The same, given out once. */
+  /** The same, given out as often as it was reported: two jobs can be about one item at a time. */
   take: (id: string) => Reported | undefined
+  /** Has an item that could not be given count as changed once more. */
+  again: (unit: AccessUnit) => Promise<void>
   /** Asks for what an item lacks; `followed` as in `Reported`. */
   want: (
     unit: AccessUnit,
@@ -150,7 +151,16 @@ export function createFacts(
 ): Facts {
   const { db } = deps
   const now = deps.now ?? Date.now
-  const reported = new Map<string, Reported>()
+  const reported = new Map<
+    string,
+    Omit<Reported, "changed"> & {
+      at: number
+      /** When another version was last reported. */
+      otherAt: number | undefined
+      /** How many jobs were told of it and have not asked for its texts. */
+      jobs: number
+    }
+  >()
 
   const want: Facts["want"] = async (unit, topics, followed, summary) => {
     const { area } = unit
@@ -189,19 +199,33 @@ export function createFacts(
     return matchesOf(topics, judged)
   }
 
+  const known: Facts["known"] = (id) => {
+    const found = reported.get(id)
+    if (found === undefined) return undefined
+    const { ref, version, followed, otherAt } = found
+    return {
+      ref,
+      version,
+      followed,
+      changed: otherAt !== undefined && now() - otherAt <= REPORTED_MS,
+    }
+  }
+
   return {
     want,
+    async again(unit) {
+      const { area } = unit
+      if (area === "calendar") return
+      await writeQueueFor(db).run(() => {
+        awaitItem(db, area, keyOf(unit))
+        settleItem(db, area, keyOf(unit), true)
+      })
+    },
     forget() {
       for (const [id, { at }] of reported)
         if (now() - at > REPORTED_MS) reported.delete(id)
     },
-    async factOf(
-      unit,
-      topics,
-      model,
-      signal,
-      { id = unit.id, followed = false } = {}
-    ) {
+    async factOf(unit, topics, model, signal, followed = false) {
       const { matches, sensitive } = await judge(
         unit,
         topics,
@@ -211,29 +235,31 @@ export function createFacts(
       )
       return {
         ...factsOf(unit),
-        id,
         matches,
         sensitive,
         length: unit.length,
       }
     },
-    report(unit, { id = unit.id, followed = false } = {}) {
-      const before = reported.get(id)
-      reported.set(id, {
+    report(unit, followed = false) {
+      const before = reported.get(unit.id)
+      reported.set(unit.id, {
         ref: unit.ref,
         version: unit.version,
         at: now(),
-        changed:
-          before !== undefined &&
-          (before.changed || before.version !== unit.version),
+        otherAt:
+          before === undefined || before.version === unit.version
+            ? before?.otherAt
+            : before.at,
         followed: followed || before?.followed === true,
+        jobs: (before?.jobs ?? 0) + 1,
       })
     },
-    known: (id) => reported.get(id),
+    known,
     take(id) {
-      const known = reported.get(id)
-      reported.delete(id)
-      return known
+      const taken = known(id)
+      const found = reported.get(id)
+      if (found !== undefined && --found.jobs === 0) reported.delete(id)
+      return taken
     },
   }
 }

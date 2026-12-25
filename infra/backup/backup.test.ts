@@ -15,7 +15,7 @@ import {
   runCheck,
   type Deps,
 } from "./backup.ts"
-import { CONTROL_DB_FILE, type BackupConfig } from "./config.ts"
+import type { BackupConfig } from "./config.ts"
 import { COPY_MARK } from "./copy-database.ts"
 import type { ResticRun } from "./restic.ts"
 import { openWal, tempDir, testConfig, writeBlob } from "./test-support.ts"
@@ -94,10 +94,7 @@ describe.skipIf(process.platform === "win32")("backup", () => {
     await runBackup(config, deps)
 
     expect(seen).toEqual(["in-wal-only", "in-wal-only"])
-    // Only the gate's: a proposal that waited in it may have run since.
-    expect(marks).toEqual(
-      config.databases.map(({ name }) => name === CONTROL_DB_FILE)
-    )
+    expect(marks).toEqual([true, true])
     expect(calls.map((c) => c.args[0])).toEqual(["backup", "forget"])
     expect(calls[0]?.args).toContain(config.stagingDir)
     expect(calls[0]?.args).toContain(config.blobDir)

@@ -364,6 +364,11 @@ export function createAssistantServer(
       const tool = offered(call.tool)
       return tool?.proposes === undefined ? [] : [{ call, tool }]
     })
+    // It would run nothing and count nothing, so it is one refused call, as any with a mistake.
+    if (proposing.length === 0)
+      throw new ArgumentError(
+        "none of these is a tool offered to you that proposes a change"
+      )
     const each = take(
       proposing.map(({ call, tool }) => ({
         tool,

@@ -317,8 +317,10 @@ export function createLook(
           if (known === undefined || unit === undefined) continue
           // Closed since it was reported.
           if (!deps.opensArea(unit.area)) continue
-          // Something else than what the gate decided on. The next look judges it as it is now.
+          // Something else than what the gate decided on. The next look judges it as it is now, and
+          // for one that asked what changed it changes once more, since it asks for an item once.
           if (known.changed || unit.version !== known.version) {
+            if (known.followed) await facts.again(unit)
             items.push({ id: asked.id, later: true })
             continue
           }

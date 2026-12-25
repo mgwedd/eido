@@ -1,19 +1,14 @@
-import {
-  itemThing,
-  seeZone,
-  validateGateAssistantChanges,
-  widest,
-} from "@eido/schemas"
+import { seeZone, validateGateAssistantChanges, widest } from "@eido/schemas"
 import type {
   AccessArea,
   GateAssistantChanges,
   GateAssistantChangesWindow,
   GateThingsTodoItem,
 } from "@eido/schemas"
+import { accessHash } from "../access/layers"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
-import { decideItem, NOBODY } from "../decisions/places"
 import { atomically } from "../transaction"
 import { onlyKeys, optionalText } from "./args"
 import type { Args } from "./args"
@@ -157,10 +152,12 @@ type ListRead = { items: readonly LiveItem[]; gone: readonly string[] }
 /** What one entry gives the party, before its text is read. */
 type Sight =
   | "nothing"
+  /** From before the call and without a date the party may see. */
+  | "passed"
   | "count"
   | { given: Record<string, unknown>; dated: boolean }
   | Decided
-type Sights = (area: FeedArea, entry: Entry) => Sight
+type Sights = (read: AreaRead, entry: Entry) => Sight
 
 const placeOf = (
   after: number,
@@ -255,7 +252,16 @@ export async function changesSince(
   ] as const
 
   const sights = (at: AssistantContext): Sights => {
-    return (area, entry) => sightOf(at, live, refs, area, entry)
+    const rules = accessHash(at.access().layers)
+    return (read, entry) => {
+      const seen = sightOf(at, live, refs, rules, read.area, entry)
+      const dated =
+        typeof seen === "object" &&
+        ("given" in seen ? seen.dated : datesShown(seen.level))
+      const old = read.window !== undefined && entry.seq <= read.window.upTo
+      // How far back a read goes would tell a date: one that is hidden drops out of it on its day.
+      return old && !dated && seen !== "nothing" ? "passed" : seen
+    }
   }
   await readFurther(context, core, left, sights)
 
@@ -276,6 +282,7 @@ export async function changesSince(
   const sight = sights(now)
   const items: { item: Record<string, unknown>; dated: boolean }[] = []
   const shown = new Set<string>()
+  const same = new Set<string>()
   const closed = new Set<string>()
   let length = 0
   let onlyCounted = 0
@@ -316,7 +323,10 @@ export async function changesSince(
   for (const { list, area, read, before } of lists) {
     // One the owner closed meanwhile keeps its place, like one that was closed before.
     if (read === undefined || !isOpen(area)) continue
-    const { digests, changes } = compare(now, refs, area, read, before)
+    const found = compare(now, refs, area, read, before)
+    const { digests, changes } = found
+    for (const ref of found.same) same.add(ref)
+    for (const ref of found.closed) closed.add(ref)
     for (const { ref, view, digest, was, dated } of changes) {
       if (view === "count") onlyCounted += 1
       else if (!give(area, ref, view, dated)) {
@@ -333,11 +343,12 @@ export async function changesSince(
     let { after } = read.next
     for (const entry of inOrder(read)) {
       const ref = refs.ref(read.area, entry.id)
-      const seen = sight(read.area, entry)
+      const seen = sight(read, entry)
       if (seen === "nothing") {
         if (entry.gone !== true) closed.add(ref)
         continue
       }
+      if (seen === "passed") continue
       if (seen === "count") {
         onlyCounted += 1
         continue
@@ -365,7 +376,8 @@ export async function changesSince(
         break
       }
     }
-    more ||= read.more
+    // Without `more` when time ran out in the middle: on a Mac without what is closed it might not
+    // have. The next call goes on from there.
     next.places[read.area] = placeOf(Math.max(0, after), read.window)
   }
 
@@ -381,7 +393,8 @@ export async function changesSince(
   )
 
   const bookmark = atomically(db, () => {
-    keepShown(db, party, { shown, closed }, began)
+    const rules = accessHash(now.access().layers)
+    keepShown(db, party, { rules, shown, same, closed }, began)
     append(db, {
       actor: "gate",
       action: "assistant.looked.changes",
@@ -445,22 +458,15 @@ function sightOf(
   context: AssistantContext,
   live: LiveTools,
   refs: ItemRefs,
+  rules: string,
   area: FeedArea,
   entry: Entry
 ): Sight {
-  if (entry.gone === true) {
-    // There is nothing left to decide by but its id, and that it was the party's to know.
-    const { see, readFrom } = decideItem(
-      context.access().layers,
-      context.party,
-      { area, id: entry.id, facts: NOBODY }
-    )
-    const shut = see === 0 && readFrom === itemThing(area, entry.id)
-    return !shut &&
-      wasShown(context.db, context.party, refs.ref(area, entry.id))
+  // There is nothing left to decide it by but that it was the party's to know.
+  if (entry.gone === true)
+    return wasShown(context.db, context.party, refs.ref(area, entry.id), rules)
       ? { given: { gone: true }, dated: true }
       : "nothing"
-  }
   if (area === "todos") {
     if (entry.todo === undefined) return "nothing"
     const view = live.todo(context, entry.todo)
@@ -522,8 +528,9 @@ async function readPage(
     read.more = found?.more ?? false
     if (found === undefined) continue
     // A page can be cut before the end of what core scanned, so the span is kept here as well.
-    read.window ??=
+    read.window =
       found.window ??
+      read.window ??
       (read.next === undefined ? { upTo: found.upTo, since } : undefined)
     for (const entry of found.items) read.entries.set(entry.id, entry)
     read.next = placeOf(found.upTo, read.window)
@@ -570,7 +577,7 @@ async function readFurther(
   const enough = (): boolean => {
     const sight = sights(asNow(context))
     const seen = core.areas.flatMap((read) =>
-      [...read.entries.values()].map((entry) => sight(read.area, entry))
+      [...read.entries.values()].map((entry) => sight(read, entry))
     )
     return seen.filter((one) => typeof one === "object").length > CHANGES_MOST
   }
@@ -598,7 +605,7 @@ async function readTexts(
   { asked: Map<string, Decided>; found: Map<string, Text> } | undefined
 > {
   const wanted = core.areas
-    .flatMap((read) => inOrder(read).map((entry) => sight(read.area, entry)))
+    .flatMap((read) => inOrder(read).map((entry) => sight(read, entry)))
     .filter((seen) => typeof seen === "object")
     .slice(0, Math.max(0, room))
     .filter((seen) => "fact" in seen)
@@ -617,13 +624,23 @@ async function readTexts(
 
 /** The refs of a bookmark that a read did not find and the party knows of. */
 const missing = (
-  { db, party }: AssistantContext,
+  context: AssistantContext,
   before: Seen | undefined,
   found: ReadonlySet<string>
 ): string[] =>
-  Object.keys(before?.digests ?? {}).filter(
-    (ref) => !found.has(ref) && wasShown(db, party, ref)
+  knownTo(
+    context,
+    Object.keys(before?.digests ?? {}).filter((ref) => !found.has(ref))
   )
+
+/** Those of them that the party was given under the rules as they are. */
+function knownTo(
+  { db, party, access }: AssistantContext,
+  refs: readonly string[]
+): string[] {
+  const rules = accessHash(access().layers)
+  return refs.filter((ref) => wasShown(db, party, ref, rules))
+}
 
 async function readEvents(
   context: AssistantContext,
@@ -687,9 +704,17 @@ function compare(
   area: AccessArea,
   { items, gone }: ListRead,
   before: Seen | undefined
-): { digests: Record<string, string>; changes: Change[] } {
+): {
+  digests: Record<string, string>
+  changes: Change[]
+  /** The refs of those the party has as they are, and of those it gets nothing of. */
+  same: string[]
+  closed: string[]
+} {
   const digests: Record<string, string> = {}
   const changes: Change[] = []
+  const same: string[] = []
+  const closed: string[] = []
   const met = new Set<string>()
   for (const item of items) {
     const ref = refs.ref(area, item.id)
@@ -697,7 +722,10 @@ function compare(
     met.add(ref)
     const view = item.view(context)
     // Forgotten with it: nobody is told that one is gone which they no longer get.
-    if (view === "nothing") continue
+    if (view === "nothing") {
+      closed.push(ref)
+      continue
+    }
     const digest = refs.digest(ref, view)
     const was = before?.digests[ref]
     // The days moved on and it came into view. Nobody changed it.
@@ -708,9 +736,14 @@ function compare(
       item.start >= before.until &&
       !((item.modifiedAt ?? NaN) > before.at)
     // One that is only counted is counted once.
-    if (was === digest || onlyNearer || (view === "count" && was !== undefined))
+    if (
+      was === digest ||
+      onlyNearer ||
+      (view === "count" && was !== undefined)
+    ) {
       digests[ref] = digest
-    else
+      if (was === digest && view !== "count") same.push(ref)
+    } else
       changes.push({
         ref,
         view,
@@ -719,10 +752,15 @@ function compare(
         ...(was === undefined ? {} : { was }),
       })
   }
-  for (const ref of gone) {
+  for (const ref of knownTo(context, gone)) {
     const was = before?.digests[ref]
     if (was !== undefined)
       changes.push({ ref, view: { gone: true }, dated: true, was })
   }
-  return { digests, changes: datedFirst(changes, ({ dated }) => dated) }
+  return {
+    digests,
+    changes: datedFirst(changes, ({ dated }) => dated),
+    same,
+    closed,
+  }
 }

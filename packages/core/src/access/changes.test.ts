@@ -295,7 +295,7 @@ describe("changes", () => {
     const [a] = letters({ id: "a" })
     const { run, texts } = setUp()
     const answer = await run({ areas: [{ area: "texts" }, { area: "email" }] })
-    const [day] = ids(answer, 0)
+    const day = page(answer).items[0]?.fact?.id
     const { items } = await texts(
       {
         kind: "look_texts",
@@ -314,6 +314,91 @@ describe("changes", () => {
     ])
   })
 
+  it("invariant: gives the facts a look gives, so the rules decide alike in both", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-09T09:00:00Z", "Are you there?"),
+    ])
+    letters({ id: "a" })
+    drive("f1", "v1")
+    pay("t1", 1200)
+    const { run, look } = setUp()
+    for (const area of ["email", "texts", "money", "docs"] as const) {
+      const looked = await look(
+        { kind: "look", area, days: 30, limit: 10, topics: [boats] },
+        never
+      )
+      expect(looked.items).toHaveLength(1)
+      const answer = await run({ areas: [{ area }] })
+      expect(page(answer).items.map(({ fact }) => fact)).toEqual(looked.items)
+    }
+  })
+
+  it("keeps the name of a day of texts and of a payment when the item is gone", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-09T09:00:00Z", "Are you there?"),
+      text("g2", "2030-01-09T09:05:00Z", "Hello?"),
+    ])
+    pay("t1", 1200)
+    const { run } = setUp()
+    const areas = [{ area: "texts" as const }, { area: "money" as const }]
+    const first = await run({ areas })
+    const last = next(first)
+    db.exec(`DELETE FROM transactions;
+      DELETE FROM message_facts WHERE sha256 = (
+        SELECT sha256 FROM document_text ORDER BY occurred_at LIMIT 1)`)
+    const second = await run({ areas: last })
+    expect(ids(second, 0)).toEqual(ids(first, 0))
+    // The first text is what the rules go by, and it is another one now.
+    expect(page(second).items[0]?.fact?.id).not.toBe(
+      page(first).items[0]?.fact?.id
+    )
+    expect(page(second, 1).items).toMatchObject([
+      { id: ids(first, 1)[0], gone: true },
+    ])
+  })
+
+  it("gives the texts to a look and to a call for changes that are about one item at a time", async () => {
+    const [a = ""] = letters({ id: "a" })
+    const { run, look, texts } = setUp()
+    const job = {
+      kind: "look_texts" as const,
+      items: [{ id: a, part: "every" as const, cap: 0, hide: [] }],
+    }
+    await look(
+      { kind: "look", area: "email", days: 30, limit: 10, topics: [boats] },
+      never
+    )
+    await run({})
+    for (const expected of [1, 1, 0])
+      expect((await texts(job, never)).items).toHaveLength(expected)
+  })
+
+  it("gives an item again that changed between a look and the call for changes", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-09T09:00:00Z", "Are you there?"),
+    ])
+    const { run, look, texts } = setUp()
+    const looked = await look(
+      { kind: "look", area: "texts", days: 30, limit: 10, topics: [boats] },
+      never
+    )
+    await syncTexts(db, entityId, [
+      text("g2", "2030-01-09T09:05:00Z", "Hello?"),
+    ])
+    const id = looked.items[0]?.id ?? ""
+    const job = {
+      kind: "look_texts" as const,
+      items: [{ id, part: "every" as const, cap: 0, hide: [] }],
+    }
+    const first = await run({ areas: [{ area: "texts" }] })
+    expect((await texts(job, never)).items).toEqual([{ id, later: true }])
+    expect((await texts(job, never)).items).toEqual([{ id, later: true }])
+    const second = await run({ areas: next(first) })
+    expect(ids(second)).toEqual(ids(first))
+    expect((await texts(job, never)).items[0]?.text).toContain("Hello?")
+    expect(ids(await run({ areas: next(second) }))).toEqual([])
+  })
+
   it("starts over with the last days when the list is another one, whatever places were named", async () => {
     letters(
       { id: "old", date: "2029-11-20T08:00:00.000Z" },
@@ -328,7 +413,7 @@ describe("changes", () => {
       })
       expect(answer.feed).toBe(feedId(db))
       expect(ids(answer)).toEqual([sha("new")])
-      expect(page(answer).window).toBeUndefined()
+      expect(page(answer)).toMatchObject({ upTo: 2, window: { upTo: 2 } })
     }
   })
 
@@ -366,8 +451,12 @@ describe("changes", () => {
     letters({ id: "late", date: "2029-11-01T08:00:00.000Z" })
     const second = await run({ areas: next(first), limit: 2 })
     expect(ids(second)).toEqual([sha("n3"), sha("late")])
-    expect(page(second)).toMatchObject({ more: false, upTo: 5 })
-    expect(page(second)).not.toHaveProperty("window")
+    // The gate is told how far that went, though it is behind this page.
+    expect(page(second)).toMatchObject({
+      more: false,
+      upTo: 5,
+      window: { upTo: 4 },
+    })
   })
 
   it("dates a to-do by its day, down to the time for the rest", async () => {
@@ -715,7 +804,7 @@ describe("a source that is read for the first time", () => {
     letters({ id: "moved", date: "2029-10-01T08:00:00.000Z" })
     const after = await run({ areas: next(during) })
     expect(ids(after)).toEqual([sha("newer"), sha("moved")])
-    expect(page(after)).not.toHaveProperty("window")
+    expect(page(after)).toMatchObject({ upTo: 5, window: { upTo: 4 } })
     // A later read that starts over is after an outage: all it brings is news.
     await syncBehind(db, "gmail")
     letters({ id: "missed", date: "2029-11-21T08:00:00.000Z" })

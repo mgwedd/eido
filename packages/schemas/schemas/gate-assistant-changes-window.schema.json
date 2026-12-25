@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAssistantChangesWindow",
-  "description": "A read that starts afresh: items up to `upTo` count only when they are from `since` on.",
+  "description": "A read that starts afresh: items up to `upTo` count only when they are from `since` on. In an answer it covers the items there, also when the read got past it.",
   "type": "object",
   "properties": {
     "upTo": {

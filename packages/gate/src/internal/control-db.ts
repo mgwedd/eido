@@ -472,8 +472,8 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE INDEX intents_edited_from ON intents (edited_from) WHERE edited_from IS NOT NULL;`,
   // What the catch-up call keeps between two calls (#1477). A bookmark is where one party's last read
   // stopped: places in core's list of changes and keyed hashes of what it saw, under the hash of the
-  // token that party holds. `assistant_shown` says, by keyed hash, which items it was given, so it is
-  // told that one is gone only when it knew of it. `outages` holds each time the gate was away, and
+  // token that party holds. `assistant_shown` says, by keyed hash, which items it was given and under
+  // the hash of which rules, so it is told that one is gone only when it knew of it. `outages` holds each time the gate was away, and
   // `gate_awake` when it was last awake and whether it stopped on purpose. None holds any content.
   `CREATE TABLE assistant_bookmarks (
      token_hash TEXT PRIMARY KEY,
@@ -483,9 +483,10 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    ) STRICT;
    CREATE INDEX assistant_bookmarks_party ON assistant_bookmarks (party, created_at);
    CREATE TABLE assistant_shown (
-     party    TEXT NOT NULL,
-     ref      TEXT NOT NULL,
-     shown_at TEXT NOT NULL,
+     party      TEXT NOT NULL,
+     ref        TEXT NOT NULL,
+     rules_hash TEXT NOT NULL,
+     shown_at   TEXT NOT NULL,
      PRIMARY KEY (party, ref)
    ) STRICT;
    CREATE TABLE assistant_change_key (
