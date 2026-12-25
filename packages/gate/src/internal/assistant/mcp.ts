@@ -30,6 +30,13 @@ export const INVALID_PARAMS = -32602
 export const INTERNAL_ERROR = -32603
 
 /**
+ * What a client reads when a call broke off. The error can come after the change was made or
+ * stored, for example when its audit row could not be written, so it never says that nothing was.
+ */
+export const UNFINISHED_CALL =
+  "eido could not finish that call. If it asked for a change, the change may have been made or may wait in eido, so check before you ask again: proposal_status when you have a proposalId, approvals_waiting for what waits, or ask the owner."
+
+/**
  * Calls per window across all tools; a remote client cannot drive the Mac's connectors hard. The
  * limits are in memory and global to the gate: a restart starts them afresh.
  */
@@ -260,7 +267,7 @@ export function createAssistantServer(
         try {
           return await call(id, params)
         } catch {
-          return failure(id, INTERNAL_ERROR, "eido could not answer that call")
+          return failure(id, INTERNAL_ERROR, UNFINISHED_CALL)
         }
       default:
         return failure(

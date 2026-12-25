@@ -53,7 +53,8 @@ function briefWith(extra: CoreApiBrief["lines"]): CoreApiBrief {
       windowEnd: "2026-10-18T07:00:00.000Z",
       skipped: 0,
     },
-    coverageLine: "Read 4 new messages since yesterday, all of them.",
+    coverageLine:
+      "Looked through 4 new messages and 1 document since yesterday",
   }
 }
 

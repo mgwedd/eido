@@ -68,6 +68,7 @@ import { LedgerError } from "../ledger/errors"
 import { ProfileError } from "../profile/errors"
 import type { ProfileErrorCode } from "../profile/errors"
 import type { ProfileStore } from "../profile/store"
+import { ownersTimezone } from "../profile/timezone"
 import type { ConversationStore } from "../conversation/store"
 import {
   CONVERSATION_SEARCH_PATH,
@@ -1196,7 +1197,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
     if (path === TODAY_EVENTS_PATH && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const timezone = await ownersTimezone(profile)
       // Health is context, not the answer: when the gate cannot report it the events still show.
       let connectors: GateConnectorHealth["connectors"] = []
       try {
@@ -1228,7 +1229,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
     if (path === MAIL_PATH && deps.mail !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const timezone = await ownersTimezone(profile)
       const result = await mailListRoute(
         deps.mail,
         url.searchParams,

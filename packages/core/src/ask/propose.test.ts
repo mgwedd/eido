@@ -54,6 +54,39 @@ describe("proposeAnswer", () => {
     })
   })
 
+  test("what was proposed is said with the app that could not be reached", () => {
+    expect(
+      proposeAnswer(
+        body("proposed", {
+          intents: [stored("i1", "things.create_todo")],
+          reason: "calendar_unread",
+        })
+      ).answer
+    ).toBe(
+      "Proposed 1 change for your approval: things.create_todo. eido couldn't reach Calendar, so that part was not proposed."
+    )
+  })
+
+  test.each([
+    "rejected",
+    "needs_connector",
+    "needs_choice",
+    "refused",
+  ] as const)(
+    "what was proposed before the rest came to nothing is said: %s",
+    (status) => {
+      expect(
+        proposeAnswer(
+          body(status, { intents: [stored("i1", "things.create_todo")] })
+        )
+      ).toEqual({
+        status: "answered",
+        answer:
+          "Proposed 1 change for your approval: things.create_todo. The rest was not proposed.",
+      })
+    }
+  )
+
   test.each([
     ["empty", "Nothing to propose from that."],
     ["rejected", "Nothing was proposed: the proposal did not pass its checks."],

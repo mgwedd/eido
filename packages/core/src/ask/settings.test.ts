@@ -922,6 +922,7 @@ describe("ask routing", () => {
     const settings = deps(fakeGate())
     const queue = createInferenceQueue(m.client)
     const answered = await ask("What does the settings_read tool do?", {
+      timezone: "Etc/UTC",
       db,
       queue,
       budgetTokens: 4000,
@@ -929,6 +930,7 @@ describe("ask routing", () => {
     })
     expect(answered.answer).toBe("It lists your connectors.")
     await ask("When did Sam send the invoice?", {
+      timezone: "Etc/UTC",
       db,
       queue,
       budgetTokens: 4000,
@@ -948,6 +950,7 @@ describe("ask routing", () => {
     }
     const heard: string[] = []
     const answered = await ask("What does the settings_read tool do?", {
+      timezone: "Etc/UTC",
       db: openIndex(":memory:"),
       queue: createInferenceQueue(client),
       budgetTokens: 4000,

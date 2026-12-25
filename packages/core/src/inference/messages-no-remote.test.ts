@@ -57,17 +57,21 @@ describe("message material and remote inference", () => {
     })
     const [hit] = search(db, { text: "flowerpot" })
     if (hit === undefined) throw new Error("the message was not indexed")
-    const pack = await assembleContext(db, {
-      seed: hit.sha256,
-      task: "ask",
-      budgetTokens: 4000,
-    })
+    const pack = await assembleContext(
+      db,
+      {
+        seed: hit.sha256,
+        task: "ask",
+        budgetTokens: 4000,
+      },
+      { timezone: "Etc/UTC" }
+    )
     if ("refused" in pack) throw new Error("the pack was refused")
     const parts = packParts(pack)
 
     // The message is material: fenced as a message, and absent from every trusted text part.
     expect(plainContent(parts, "pack")).toContain(
-      `<material id="pack" source="message" from="jordan@example.invalid" date="2026-11-04T18:30:00Z">\nReminder: ${SECRET}\n</material id="pack">`
+      `<material id="pack" source="message" from="jordan@example.invalid" date="Wed, Nov 4, 2026, 6:30 PM">\nReminder: ${SECRET}\n</material id="pack">`
     )
     expect(parts.map(textOf).join("")).not.toContain("flowerpot")
 

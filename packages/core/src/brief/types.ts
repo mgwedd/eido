@@ -58,6 +58,7 @@ export type BriefDeferredLine = {
 
 export type BriefLine = BriefItemLine | BriefMoreLine | BriefDeferredLine
 
+/** What came in for extraction in the window, and how much of it was looked through. */
 export type BriefCoverage = {
   messagesRead: number
   messagesTotal: number
@@ -78,7 +79,7 @@ export type Brief = {
   windowEnd: string
   lines: BriefLine[]
   coverage: BriefCoverage
-  /** "Read N new messages and M documents since yesterday", built from `coverage`. */
+  /** "Looked through N new messages and M documents since yesterday", built from `coverage`. */
   coverageLine: string
 }
 

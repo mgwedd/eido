@@ -3,6 +3,7 @@ import type { AskFigure } from "@eido/schemas"
 import { THINGS_CONNECTOR, THINGS_MIME } from "../connectors/things/sync"
 import { listMatchingEvents } from "../context/events"
 import { listOpenTodos } from "../context/todos"
+import { shownSpan, shownTime } from "../context/owners-time"
 import type { ToolArea } from "../context/tools"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import { PromptTooLargeError } from "../inference/errors"
@@ -63,32 +64,35 @@ function count(db: DatabaseSync, sql: string, ...params: string[]): number {
 /**
  * The matching items of `area` for `question`. Things reads the open to-dos, calendar the current
  * events; email and files are documents the search already reads with citations, so they get
- * `null` and the turn runs the search.
+ * `null` and the turn runs the search. Dates and times are shown on the clock of
+ * `timezone`, the owner's.
  */
 export function readArea(
   db: DatabaseSync,
   area: ToolArea,
   question: string,
-  now: Date
+  now: Date,
+  timezone: string
 ): AreaRead | null {
   if (area === "things") {
     const list = listOpenTodos(db, question)
     return {
       area,
       lines: list.todos.map(
-        (t) => `- ${t.title}${t.due === undefined ? "" : ` | due ${t.due}`}`
+        (t) =>
+          `- ${t.title}${t.due === undefined ? "" : ` | due ${shownTime(t.due, timezone)}`}`
       ),
       matched: list.matched,
       searched: count(db, COUNT_OPEN_TODOS, THINGS_CONNECTOR, THINGS_MIME),
     }
   }
   if (area === "calendar") {
-    const list = listMatchingEvents(db, question, now)
+    const list = listMatchingEvents(db, question, now, timezone)
     return {
       area,
       lines: list.events.map(
         (e) =>
-          `- ${e.title} | ${e.start} to ${e.end}${e.allDay ? " | all-day" : ""}`
+          `- ${e.title} | ${shownSpan(e, timezone)}${e.allDay ? " | all-day" : ""}`
       ),
       matched: list.matched,
       searched: count(db, COUNT_EVENTS),
@@ -160,6 +164,8 @@ export async function readTurn(
   read: AreaRead,
   options: {
     budgetTokens: number
+    /** The owner's date, time and zone (`nowLine`). */
+    now: string
     charsPerToken?: number
     onText?: (delta: string) => void
   },
@@ -175,7 +181,7 @@ export async function readTurn(
   const content: PromptPart[] = [
     `## ${noun} (${formatCount(read.lines.length)} of ${formatCount(read.matched)} match)\n`,
     fence(toMaterial(read.lines.join("\n"), { source: "tool" })),
-    `\n\nQuestion: ${question}\n\n${READ_REMINDER}`,
+    `\n\n${options.now}\nQuestion: ${question}\n\n${READ_REMINDER}`,
   ]
   const charsPerToken = options.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const tokens =
