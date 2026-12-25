@@ -88,8 +88,8 @@ test("a reply that waits, goes out or is discarded is the same in Replies, Waiti
     () => count() === "0" && waitingRows() === 0,
     "a discarded reply still waits"
   )
-  // One read for the header and one for the card.
-  expect(to("GET /api/gate/approvals").length - reads).toBe(2)
+  // One read for the header and the card.
+  expect(to("GET /api/gate/approvals").length - reads).toBe(1)
 
   signs()
   await send()

@@ -2,7 +2,6 @@ import { LAPSE_REASONS, isLapseReason } from "@eido/schemas"
 import type { Mark } from "@/components/things/marks"
 import type { HistoryEntry } from "@/lib/activity"
 import { REJECT_REASONS } from "@/lib/queue/card"
-import { lapseStepText } from "@/lib/queue/lapsed"
 
 // One change's steps in words, for its approval and for what eido did.
 
@@ -24,6 +23,9 @@ const STEPS: Readonly<
   executed: { text: "Done", mark: "so" },
   failed: { text: "Did not go through", mark: "stopped" },
 }
+
+/** Who asked for a change, as the line over its history says it. */
+export type Asker = "Claude" | "you" | "eido" | "your routine"
 
 const BY: Readonly<Record<HistoryEntry["actor"], string>> = {
   "data-plane": "eido",
@@ -54,7 +56,6 @@ const REASONS: Readonly<Record<string, string>> = {
   asks_now: "Your rule now asks you first",
   needs_passkey: "It needs your passkey",
   already_again: "It was asked for again meanwhile",
-  restored: "eido was put back from a backup",
   todo_completed: "Already done in Things",
   todo_canceled: "Already cancelled in Things",
   reminder_completed: "Already done in Apple Reminders",
@@ -109,14 +110,17 @@ const REASONS: Readonly<Record<string, string>> = {
 
 /** Any other code is read out as words; what is words already stays as it is. */
 const reasonText = (reason: string): string =>
-  lapseStepText(reason) ??
   (Object.hasOwn(REASONS, reason) ? REASONS[reason] : undefined) ??
   `Reason: ${/^[a-z]+(?:_[a-z]+)+$/.test(reason) ? reason.replaceAll("_", " ") : reason}`
 
-/** One step of a change. `last` is the newest: a change that waits there still waits. */
+/**
+ * One step of a change. `last` is the newest: a change that waits there still waits. The history
+ * itself does not say who asked, so the first step names nobody without `asker`.
+ */
 export function stepOf(
   { from, to, actor, reason }: HistoryEntry,
-  last: boolean
+  last: boolean,
+  asker: Asker | undefined
 ): Step {
   // The gate records an undo as a move from done to done, and one that failed with its reason.
   const undo = from === "executed" && to === "executed"
@@ -133,6 +137,7 @@ export function stepOf(
     return { text: "Replaced by your edit", mark: "past" }
   if (reason === "edited" && from === null)
     return { text: "Made by your edit", mark: "so" }
+  const by = to === "proposed" ? asker : BY[actor]
   return {
     ...(undo
       ? { text: "Could not be undone", mark: "stopped" }
@@ -143,7 +148,7 @@ export function stepOf(
           : to === "rejected" && actor === "system"
             ? { text: "Let go", mark: "past" }
             : STEPS[to]),
-    by: BY[actor],
+    ...(by === undefined ? {} : { by }),
     ...(reason === undefined || reason === "" || reason === "edited"
       ? {}
       : { why: reasonText(reason) }),

@@ -71,7 +71,7 @@ type Routes = {
   kind?: string
   party?: string
   rationaleFrom?: "gate"
-  warning?: string
+  warnings?: string[]
   history?: "ok" | "fail" | "empty" | "edited"
   /** The id the pending intent was edited from. */
   editedFrom?: string
@@ -117,7 +117,7 @@ function routed(routes: Routes = {}) {
           ...(routes.rationaleFrom
             ? { rationaleFrom: routes.rationaleFrom }
             : {}),
-          ...(routes.warning ? { warning: routes.warning } : {}),
+          ...(routes.warnings ? { warnings: routes.warnings } : {}),
         })
       )
     if (url.endsWith("/history"))
@@ -351,27 +351,34 @@ describe("Queue card", () => {
     )
   })
 
-  test("a folded text can be opened full size, on the same approval", async () => {
+  test("an email to several counts them on the line and lists every one under it", async () => {
     const payload = JSON.stringify({
       args: {
-        body: "A sentence that goes on. ".repeat(60),
+        bcc: ["c@example.invalid"],
+        body: "Hello",
+        cc: ["b@example.invalid"],
         subject: "Hi",
-        to: ["x@example.invalid"],
+        to: ["a@example.invalid"],
       },
       kind: "email.reply",
+      recipientDomains: [{ domain: "example.invalid", kind: "business" }],
     })
-    const open = vi.fn()
     routed({
       payload,
       hash: createHash("sha256").update(payload).digest("hex"),
     })
-    await render(open)
-    await click("Full size")
-    expect(open).toHaveBeenCalledWith(
-      "waiting",
-      { intent: "intent-a" },
-      { full: true }
+    const view = await render()
+    expect(view.querySelector("article [data-mark=waits]")?.textContent).toBe(
+      "You3 people"
     )
+    expect(
+      [...view.querySelectorAll("article dd li")].map((li) => li.textContent)
+    ).toEqual([
+      "a@example.invalid · Business",
+      "b@example.invalid · Business",
+      "c@example.invalid · Business",
+    ])
+    expect(view.textContent).not.toContain("Domain")
   })
 
   test("a payload that did not match can be read again", async () => {
@@ -426,7 +433,7 @@ describe("Queue card", () => {
     )
     routed({ history: "ok" })
     await click("Retry")
-    expect(fact(view, "History")?.textContent).toContain("Asked for by eido")
+    expect(fact(view, "History")?.textContent).toContain("Asked for by you")
   })
 
   test("the history is read only once the fold opens", async () => {
@@ -487,7 +494,7 @@ describe("Queue card", () => {
     routed({
       rationaleFrom: "gate",
       rationale: `Proposed by Claude. ${warning}`,
-      warning,
+      warnings: [warning],
     })
     const view = await render()
     expect(why(view)?.textContent).toBe(
@@ -503,6 +510,24 @@ describe("Queue card", () => {
     ).toBeTruthy()
     await unfold()
     expect(fact(view, "Model's note")).toBeUndefined()
+  })
+
+  test("each sentence of the gate's note that warns is marked on its own line", async () => {
+    const warnings = ["The text may hold a password.", "You turned it down."]
+    routed({
+      rationaleFrom: "gate",
+      rationale: `It has a link in it. ${warnings.join(" ")}`,
+      warnings,
+    })
+    const view = await render()
+    expect(why(view)?.textContent).toBe(
+      "It has a link in it.Warning: The text may hold a password.Warning: You turned it down."
+    )
+    expect(
+      [...(why(view)?.querySelectorAll("[data-slot=warning]") ?? [])].map(
+        (line) => line.textContent
+      )
+    ).toEqual(warnings.map((warning) => `Warning: ${warning}`))
   })
 
   test("a note of the gate that warns of nothing marks nothing", async () => {
@@ -752,12 +777,19 @@ describe("Queue card", () => {
       })
     )
     expect(rows).toEqual([
-      { iso: "2026-10-17T10:00:00.000Z", text: "Asked for by eido, " },
+      { iso: "2026-10-17T10:00:00.000Z", text: "Asked for by you, " },
       {
         iso: "2026-10-17T10:01:00.000Z",
         text: "Waits for you by your rules, ",
       },
     ])
+  })
+
+  test("the first step names whoever the line above says asked", async () => {
+    routed({ rationaleFrom: "gate" })
+    const view = await render()
+    await unfold()
+    expect(fact(view, "History")?.textContent).toContain("Asked for by Claude")
   })
 
   test("the history shows no payload text", async () => {

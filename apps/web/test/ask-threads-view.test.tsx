@@ -21,9 +21,9 @@ import {
 import { askedWith, withAskThreads } from "./ask-threads-stub"
 
 vi.mock("../components/things", async () => ({
-  THING_COMPONENTS: {
-    ...(await import("./fake-things")).THING_COMPONENTS,
-    chats: (await import("../components/things/chats")).default,
+  THING_CODE: {
+    ...(await import("./fake-things")).THING_CODE,
+    chats: () => import("../components/things/chats"),
   },
 }))
 

@@ -120,9 +120,14 @@ describe("the documents card", () => {
       nextOffset: null,
     }))
     await page.show(<DocumentsView size="card" />)
+    const says = () => page.text().includes("SearchEnter")
+    expect(says()).toBe(false)
     await page.type("Search documents", " keel ")
     expect(reads(asked)).toHaveLength(1)
+    // Typing alone finds nothing, so the box says what does, until it has.
+    expect(says()).toBe(true)
     await page.submit()
+    expect(says()).toBe(false)
     expect(reads(asked).at(-1)).toEqual({ q: "keel", limit: "50" })
     expect(page.text()).toContain("No documents about “keel”.")
     await page.press("All documents")

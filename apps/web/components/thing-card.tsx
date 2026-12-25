@@ -8,13 +8,14 @@ import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
 import { ReadProblem } from "@/components/day-section"
-import { THING_COMPONENTS } from "@/components/things"
+import { useThingCode } from "@/components/things/code"
 import {
   ThingActiveProvider,
   ThingContentProvider,
   ThingTitleProvider,
   UnsavedWorkProvider,
   type TellUnsaved,
+  type ThingSize,
 } from "@/components/things/context"
 import { useKeptFocus } from "@/hooks/use-kept-focus"
 import type { CardEntry } from "@/lib/chat-log"
@@ -46,17 +47,11 @@ class CardBoundary extends React.Component<
   }
 
   override render() {
-    const { error } = this.state
-    if (error === null) return this.props.children
+    if (this.state.error === null) return this.props.children
     return (
       <ReadProblem
         text="This card stopped working."
-        onRetry={() => {
-          // Code that never arrived is not asked for again without a reload, which brings the
-          // open cards back.
-          if (error.name === "ChunkLoadError") window.location.reload()
-          else this.setState({ error: null })
-        }}
+        onRetry={() => this.setState({ error: null })}
       />
     )
   }
@@ -73,6 +68,15 @@ export function CardBody({ children }: { children: React.ReactNode }) {
 
 /** The box of a card in the conversation. */
 export const CARD_BOX = "rounded-2xl border bg-card p-4 text-card-foreground"
+
+/** The thing itself, once its code is here. */
+function CardContent({ card, size }: { card: CardEntry; size: ThingSize }) {
+  const { state, retry } = useThingCode(card.kind)
+  if (state.status === "loading") return <CardSkeleton />
+  if (state.status === "failed")
+    return <ReadProblem text="Couldn't load this card." onRetry={retry} />
+  return <state.Thing params={card.params} size={size} />
+}
 
 /** An earlier card of a thing that is open further down: one line that opens it again. */
 export function FoldedCard({
@@ -133,7 +137,6 @@ export function ThingCard({
   onUnsaved: (unsaved: boolean) => void
 }) {
   const thing = thingOf(card.kind)
-  const Thing = THING_COMPONENTS[card.kind]
   const titleId = React.useId()
   const [title, setTitle] = React.useState<string | null>(null)
   const node = useCardNode()
@@ -241,12 +244,9 @@ export function ThingCard({
               <ThingActiveProvider value={active}>
                 <ThingContentProvider value={content}>
                   <UnsavedWorkProvider value={tellUnsaved}>
-                    <CardBody>
-                      <Thing
-                        params={card.params}
-                        size={full ? "full" : "card"}
-                      />
-                    </CardBody>
+                    <CardBoundary>
+                      <CardContent card={card} size={full ? "full" : "card"} />
+                    </CardBoundary>
                   </UnsavedWorkProvider>
                 </ThingContentProvider>
               </ThingActiveProvider>

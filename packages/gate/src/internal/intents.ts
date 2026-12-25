@@ -27,13 +27,18 @@ import {
   decidedBefore,
   domainsProblem,
   emailNote,
+  emailWarnings,
   recipientDomains,
   judgeEmail,
   saidBefore,
-  warningIn,
+  warningsIn,
   EMAILS_UNASKED_PER_DAY,
 } from "./assistant/email-rules"
-import type { EmailRule, EmailVerdict } from "./assistant/email-rules"
+import type {
+  EmailHold,
+  EmailRule,
+  EmailVerdict,
+} from "./assistant/email-rules"
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { RESTORED_ACTION } from "./control-db"
@@ -203,8 +208,8 @@ export type ApprovalCard = {
   documentIds: string[]
   editedFrom: string | null
   rationale: string | null
-  /** The sentence of the gate's own rationale that warns. */
-  warning: string | null
+  /** The sentences of the gate's own rationale that warn. */
+  warnings: string[]
   injection: GateIntentInjection | null
   confirm: AccessConfirm
 }
@@ -839,36 +844,50 @@ function pendingDuplicate(
 // Written once for each step a connector proposed that ran without asking, so Activity says so.
 const AUTO_MARK = "intent.remote_auto"
 
+/** What eido says of an email: whether it goes, or what holds it, and all that warns about it. */
+type EmailSays = {
+  verdict?: EmailVerdict | undefined
+  warnings: readonly EmailHold[]
+}
+
 /**
- * Whether the owner's rules and the email checks let this email go, then the daily limit. Runs
- * inside the transaction that stores the email. `edited` is the card it replaces.
+ * What the owner's rules and the email checks say of an email another party proposed, then the daily
+ * limit. Runs inside the transaction that stores the email. `edited` is the card it replaces.
  */
-function emailVerdict(
+function emailSays(
   db: DatabaseSync,
   policy: Policy,
   input: Pick<ProposeInput, "party" | "origin" | "injection" | "waits">,
   intent: Intent,
   edited?: string
-): EmailVerdict | undefined {
+): EmailSays {
   const party = input.party ?? EIDO
-  if (
-    intent.kind !== "email.send" ||
-    input.waits === true ||
-    input.origin !== "reactive" ||
-    unaskedKind(intent.kind, party) !== "rules"
-  )
-    return undefined
-  if (intent.sensitivity !== undefined || input.injection !== undefined)
-    return { go: false, hold: "sensitive_text" }
+  if (intent.kind !== "email.send" || party === EIDO) return { warnings: [] }
   const access = { ...stepRules(db), party }
-  const verdict = judgeEmail(db, access, intent, policy.sensitivity)
-  // What the owner turned down, or what already went, needs them again, however long ago it was.
-  const decided = verdict.go ? decidedBefore(db, intent, edited) : undefined
-  if (decided !== undefined) return { go: false, hold: decided }
-  const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
-  return verdict.go && emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
-    ? { go: false, hold: "daily_limit" }
-    : verdict
+  const decided = decidedBefore(db, intent, edited)
+  const verdict = (): EmailVerdict | undefined => {
+    if (
+      input.waits === true ||
+      input.origin !== "reactive" ||
+      unaskedKind(intent.kind, party) !== "rules"
+    )
+      return undefined
+    if (intent.sensitivity !== undefined || input.injection !== undefined)
+      return { go: false, hold: "sensitive_text" }
+    const judged = judgeEmail(db, access, intent, policy.sensitivity)
+    if (!judged.go) return judged
+    // What the owner turned down, or what already went, needs them again.
+    const [hold] = decided
+    if (hold !== undefined) return { go: false, hold }
+    const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
+    return emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
+      ? { go: false, hold: "daily_limit" }
+      : judged
+  }
+  return {
+    verdict: verdict(),
+    warnings: emailWarnings(db, access, intent, decided),
+  }
 }
 
 /**
@@ -1048,10 +1067,10 @@ export function propose(
     if (outside && base.tier === "forbidden" && base.reason === "closed")
       return undefined
     // Only a proposal that would wait can be let go, never one that is forbidden.
-    const verdict =
+    const { verdict, warnings }: EmailSays =
       escalated.tier === "approval"
-        ? emailVerdict(db, policy, input, checked.intent)
-        : undefined
+        ? emailSays(db, policy, input, checked.intent)
+        : { warnings: [] }
     const decision: TierDecision =
       verdict?.go === true ? { tier: "auto" } : escalated
     // The same change already waits for the owner: answer with it instead of queuing and
@@ -1090,7 +1109,13 @@ export function propose(
       // told: it would learn what to leave out.
       rationale:
         checked.intent.kind === "email.send" && verdict?.go !== true
-          ? emailNote(db, input.rationale, checked.intent, verdict?.hold)
+          ? emailNote(
+              db,
+              input.rationale,
+              checked.intent,
+              verdict?.hold,
+              warnings
+            )
           : input.rationale || null,
       injectionJson:
         input.injection === undefined ? null : JSON.stringify(input.injection),
@@ -1496,7 +1521,7 @@ function editedNote(
 ): string | null {
   if (edited.kind !== "email.send" || party === EIDO) return original.rationale
   const injection = injectionOf(original.injectionJson)
-  const verdict = emailVerdict(
+  const { verdict, warnings } = emailSays(
     db,
     policy,
     {
@@ -1511,7 +1536,8 @@ function editedNote(
     db,
     saidBefore(original.rationale),
     edited,
-    verdict?.go === false ? verdict.hold : undefined
+    verdict?.go === false ? verdict.hold : undefined,
+    warnings
   )
 }
 
@@ -2212,7 +2238,7 @@ export function approvalCard(
     documentIds: documentIds(optionalText(row["document_ids_json"])),
     editedFrom: optionalText(row["edited_from"]),
     rationale,
-    warning: (party !== EIDO && rationale && warningIn(rationale)) || null,
+    warnings: party === EIDO || rationale === null ? [] : warningsIn(rationale),
     injection: injectionOf(optionalText(row["injection_reasons_json"])),
     confirm: confirmOf(db, intentId, row),
   }

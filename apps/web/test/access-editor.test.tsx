@@ -205,7 +205,7 @@ describe("the graph answers both questions", () => {
       "Claude, Every word · some unasked"
     )
     expect(node("eido").getAttribute("aria-label")).toBe(
-      "Eido, Adds to-dos without asking, and asks for the rest"
+      "eido, Adds to-dos without asking, and asks for the rest"
     )
     expect(title()).toBe("To-dos for Claude")
   })
@@ -297,7 +297,7 @@ describe("saving", () => {
     expect(changes()).toEqual([
       "Balanced to Relay",
       "Email for Claude: a short summary to every word; sensitive subjects, contact details and amounts no longer hidden; sends without asking to businesses you’ve emailed before, and asks for the rest",
-      "Texts for Claude: who, when and a line Eido writes about what was said to every word; sensitive subjects, contact details and amounts no longer hidden",
+      "Texts for Claude: who, when and a line eido writes about what was said to every word; sensitive subjects, contact details and amounts no longer hidden",
       "Money for Claude: who, when and the subject to every word; sensitive subjects, contact details and amounts no longer hidden",
       "Documents for Claude: a short summary to every word; sensitive subjects, contact details and amounts no longer hidden",
       "Calendar for Claude: most to every word; sensitive subjects no longer hidden",
@@ -325,15 +325,15 @@ describe("saving", () => {
     render(undefined, { start: { thing: "area:texts", party: "claude" } })
     key(slider("Gets"), "End")
     expect(changes()).toEqual([
-      "Texts for Claude: who, when and a line Eido writes about what was said to every word",
+      "Texts for Claude: who, when and a line eido writes about what was said to every word",
       "What Claude reads leaves your Mac and can’t be taken back. Hiding works well, not perfectly.",
     ])
     expect(confirm().textContent).toBe("Allow with passkey")
-    // Eido itself is on the Mac, so nothing leaves it.
+    // eido itself is on the Mac, so nothing leaves it.
     await click(button("Undo"))
     await click(node("eido"))
     key(slider("May act"), "Home")
-    expect(changes()).toEqual(["Texts for Eido: may change nothing"])
+    expect(changes()).toEqual(["Texts for eido: may change nothing"])
   })
 
   test("back from the list leaves the draft, with the focus on the way on", async () => {
@@ -540,7 +540,7 @@ describe("saving", () => {
     expect(read()).toBe("")
     await wait(1)
     expect(read()).toBe(
-      "Opens: Texts for Claude, who, when and a line Eido writes about what was said to every word. Needs your passkey."
+      "Opens: Texts for Claude, who, when and a line eido writes about what was said to every word. Needs your passkey."
     )
   })
 
@@ -594,7 +594,7 @@ describe("one line", () => {
     await settle()
     expect(onTry).not.toHaveBeenCalled()
     key(slider("May act"), "Home")
-    expect(changes()).toEqual(["Email for Eido: may change nothing"])
+    expect(changes()).toEqual(["Email for eido: may change nothing"])
   })
 
   test("a recommendation shows once, when the line is drawn, and blocks nothing", async () => {
@@ -821,8 +821,8 @@ describe("the sentence", () => {
       kept,
       { ...kept, thing: "group:email/garden" },
     ])
-    await pickIn("party", "Eido")
-    expect(sentence()).toMatch(/^Eido works on email/)
+    await pickIn("party", "eido")
+    expect(sentence()).toMatch(/^eido works on email/)
   })
 
   test("anything has the topic looked for in every area, which opens those too", async () => {
@@ -884,7 +884,7 @@ describe("the sentence", () => {
     expect(draft().groups.at(-1)?.areas).toHaveLength(6)
   })
 
-  test("where Eido knows nobody, no person or kind of sender is offered", async () => {
+  test("where eido knows nobody, no person or kind of sender is offered", async () => {
     render(undefined, { start: { thing: "area:todos", party: "claude" } })
     await openBlank("who")
     expect(options().map((one) => one.textContent)).toEqual(["anyone"])
@@ -1155,7 +1155,7 @@ describe("joining by tapping", () => {
     expect(bar()).toBeNull()
     tap(port(0))
     await click(node("eido"))
-    expect(said()).toBe("Eido is joined to Email already.")
+    expect(said()).toBe("eido is joined to Email already.")
   })
 
   test("a kind that only takes away cannot be joined where there is nothing", async () => {
@@ -1184,7 +1184,7 @@ describe("the graph's question and its room", () => {
     render()
     expect(caption()).toBe("What does Claude get?")
     await click(node("eido"))
-    expect(caption()).toBe("What may Eido do?")
+    expect(caption()).toBe("What may eido do?")
     await click(node("area:money"))
     expect(caption()).toBe("Who gets Money?")
   })
@@ -1227,7 +1227,7 @@ describe("the graph's question and its room", () => {
         )
       ).toEqual([
         ["Email", "A short summary · asks"],
-        ["Texts", "Who, when and a line Eido writes about what was said"],
+        ["Texts", "Who, when and a line eido writes about what was said"],
         ["Money", "Who, when and the subject"],
         ["Documents", "A short summary"],
         ["Calendar", "Most · asks"],
@@ -1239,7 +1239,7 @@ describe("the graph's question and its room", () => {
       key(slider("Gets"), "End")
       expect(node("area:texts").textContent).toBe("TextsEvery word, changed")
       await click(node("eido"))
-      expect(title()).toBe("Texts for Eido")
+      expect(title()).toBe("Texts for eido")
     }
   )
 
@@ -1255,7 +1255,7 @@ describe("the graph's question and its room", () => {
     expect(all('[aria-label="People"] li')).toHaveLength(300)
   })
 
-  describe("on a phone the parties stand over one column of things", () => {
+  describe("on the narrowest phones the parties stand over one column of things", () => {
     const stage = () => document.querySelector('[aria-label="Access graph"]')
     const lines = () =>
       all("[data-line]").map((one) => one.getAttribute("data-line"))
@@ -1275,7 +1275,7 @@ describe("the graph's question and its room", () => {
       expect(at("area:todos")[0]).toBe(left)
       expect(left + width).toBeLessThanOrEqual(320)
       expect(Math.min(height, partyHeight)).toBeGreaterThanOrEqual(44)
-      expect(node("area:email").textContent).toBe("EmailOnly a count")
+      expect(node("area:email").textContent).toBe("EmailCount")
       expect(node("area:money").textContent).toBe("MoneyNothing")
       expect(lines().slice(0, 3)).toEqual(["open", "closed", "closed"])
     })
@@ -1306,7 +1306,7 @@ describe("the graph's question and its room", () => {
       await click(node("area:docs"))
       expect(caption()).toBe("Who gets Documents?")
       expect(lines()).toHaveLength(ACCESS_PARTIES.length)
-      expect(node("claude").textContent).toBe("ClaudeA short summary")
+      expect(node("claude").textContent).toBe("ClaudeShort summary")
     })
 
     test("what the draft changes waits, dashed", () => {
@@ -1321,6 +1321,30 @@ describe("the graph's question and its room", () => {
       expect(dashes()).toBe(1)
       expect(node("claude").getAttribute("aria-label")).toMatch(/changed$/)
     })
+  })
+
+  test("on a phone the card keeps the two sides, with short words that its label says in full", async () => {
+    narrow(356)
+    render(undefined, { size: "card" })
+    const { left, width } = node("claude").style
+    const email = node("area:email")
+    const end = parseFloat(email.style.left) + parseFloat(email.style.width)
+    expect(parseFloat(left) - end).toBeGreaterThanOrEqual(88)
+    expect(parseFloat(left) + parseFloat(width)).toBeLessThanOrEqual(356)
+    expect(email.textContent).toBe("EmailShort summary")
+    expect(email.getAttribute("aria-label")).toBe(
+      "Email, A short summary · asks"
+    )
+    expect(email.title).toBe("Email, A short summary · asks")
+    // What runs without asking is never what the narrow node cuts off.
+    expect(node("area:todos").textContent).toBe(
+      "To-dosSome unasked · every word"
+    )
+    await click(node("area:todos"))
+    expect(node("eido").textContent).toBe("eidoSome unasked")
+    expect(node("eido").title).toBe(
+      "eido, Adds to-dos without asking, and asks for the rest"
+    )
   })
 
   test("on a narrow screen the rule and its way out come before the graph", () => {
@@ -1668,7 +1692,7 @@ describe("the guide", () => {
     await next()
     await click(choice("Money"))
     await next()
-    // Eido knows nobody in Money.
+    // eido knows nobody in Money.
     expect(has("Add someone")).toBe(false)
     expect(has("Anyone I’ve written to")).toBe(false)
     await click(button("Add a topic"))
@@ -1685,8 +1709,8 @@ describe("the guide", () => {
     await click(button("Back"))
     await click(button("Back"))
     await click(button("Back"))
-    // Eido can do nothing in Money, so it is not asked about there.
-    await click(choice("Eido"))
+    // eido can do nothing in Money, so it is not asked about there.
+    await click(choice("eido"))
     await next()
     expect(() => choice("Money")).toThrow()
     await click(button("Back"))
@@ -1993,23 +2017,23 @@ describe("stopping", () => {
     expect(onSave).not.toHaveBeenCalled()
     expect(changes()).toEqual([
       "Kai Mercer in email for Claude: a short summary to nothing; may change nothing",
-      "Kai Mercer in texts for Claude: who, when and a line Eido writes about what was said to nothing",
+      "Kai Mercer in texts for Claude: who, when and a line eido writes about what was said to nothing",
     ])
     await click(button("Cancel rule"))
     expect(changes()).toEqual(["Nothing changes for anyone."])
   })
 
-  test("Eido reads what the owner connected, so its changes are what stops", async () => {
+  test("eido reads what the owner connected, so its changes are what stops", async () => {
     takes()
     render(undefined, { start: { thing: "area:email", party: "eido" } })
-    await click(button("Stop email changes by Eido"))
+    await click(button("Stop email changes by eido"))
     expect(draft().lines.at(-1)).toEqual({
       party: "eido",
       thing: "area:email",
       act: 0,
     })
     expect(document.activeElement?.textContent).toBe(
-      "Eido changes nothing in Email now."
+      "eido changes nothing in Email now."
     )
   })
 })
