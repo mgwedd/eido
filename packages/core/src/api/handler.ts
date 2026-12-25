@@ -36,11 +36,14 @@ import {
   validateGateIntentProposal,
   validateIntent,
   validatePasswordNoticeAnswer,
+  validatePasswordTidyRequest,
 } from "@eido/schemas"
 import type { IntentClient, IntentProposal } from "@eido/gate"
 import {
   PASSWORD_NOTICE_PATH,
+  PASSWORD_TIDY_PATH,
   answerPasswordNotice,
+  passwordItem,
   passwordNotice,
 } from "../access/passwords"
 import { ACCESS_TRY_PATH, AccessTryInvalid } from "../access/try"
@@ -96,6 +99,7 @@ import {
 } from "./mail-route"
 import type { MailDeps } from "./mail-route"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
+import { passwordTidyRoute } from "./password-tidy-route"
 import { THINGS_TODOS_PATH, thingsTodosRoute } from "./things-todos-route"
 import { dueSoonRoute } from "./due-soon"
 import {
@@ -817,7 +821,16 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     }
 
     if (path === PASSWORD_NOTICE_PATH && deps.documents !== undefined) {
-      if (method === "GET") return json(passwordNotice(deps.documents.db))
+      if (method === "GET") {
+        const id = url.searchParams.get("id")
+        const notice =
+          id === null
+            ? passwordNotice(deps.documents.db)
+            : passwordItem(deps.documents.db, id)
+        return notice === undefined
+          ? failure("not_found", "no password was found in this item")
+          : json(notice)
+      }
       if (method !== "POST") return notAllowed("GET", "POST")
       const validation = validatePasswordNoticeAnswer(await readJson(request))
       if (!validation.ok) {
@@ -825,6 +838,13 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: toFieldErrors(validation.errors),
         })
       }
+      if (
+        validation.value.documentId !== undefined &&
+        validation.value.answer !== "seen"
+      )
+        return failure("invalid", "invalid input", {
+          fields: [{ field: "documentId", message: "only goes with seen" }],
+        })
       return json(
         await answerPasswordNotice(
           deps.documents.db,
@@ -832,6 +852,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           deps.now?.() ?? new Date()
         )
       )
+    }
+
+    if (path === PASSWORD_TIDY_PATH && deps.mail !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validatePasswordTidyRequest(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const result = await passwordTidyRoute(deps.mail, validation.value)
+      if (result.ok) return json(result.body, 201)
+      return failure(result.code, result.message)
     }
 
     if (path === REPLY_DRAFT_PATH && deps.draftReply !== undefined) {
