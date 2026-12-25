@@ -72,6 +72,21 @@ struct ApprovalDemoTests {
         #expect(left.contains { $0.id == "demo-email" })
     }
 
+    @Test("the value the card shows is confirmed, and another one is not")
+    func confirmsShown() async throws {
+        let t = Self()
+        let approval = try await t.approver.prepare("demo-confirm")
+        let field = try #require(ConfirmField(approval))
+        try await t.core.confirm(field, value: nil)
+        try await t.core.confirm(field, value: "$500.00")
+
+        let other = #"{"args":{"confidence":0.7,"extractionId":"demo-extraction","field":"amount","source":{"docSha256":"d"},"threshold":0.8,"value":{"raw":"$4.12"}},"kind":"confirm.field"}"#
+        let changed = try #require(ConfirmField(try ApprovalFixture.checked("confirm.field", other)))
+        await #expect(throws: APIError.http(status: 409, code: "value_changed")) {
+            try await t.core.confirm(changed, value: nil)
+        }
+    }
+
     @Test("an edit replaces the proposal with a new one that waits")
     func edits() async throws {
         let t = Self()

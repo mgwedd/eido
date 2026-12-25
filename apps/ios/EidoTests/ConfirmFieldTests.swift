@@ -79,14 +79,14 @@ struct ConfirmFieldTests {
 
     // MARK: Confirming
 
-    @Test("confirming saves the value first, then closes the card, and signs nothing")
+    @Test("confirming sends back what was shown first, then closes the card, and signs nothing")
     func confirms() async throws {
         let server = EditServer()
         let signer = SoftwareSigner(hasKey: true)
         let model = try openModel("amount", amountRead, server: server, signer: signer)
         #expect(await model.confirm())
         #expect(server.writes.map(\.path) == [Self.confirmPath, Self.decisionPath])
-        #expect(try server.writes.first?.body == editJSON(#"{"field":"amount"}"#))
+        #expect(try server.writes.first?.body == editJSON(#"{"field":"amount","shown":\#(amountRead)}"#))
         #expect(try server.writes.last?.body == editJSON(#"{"intentId":"edit-1","decision":"approved"}"#))
         #expect(signer.signCount == 0)
     }
@@ -145,7 +145,7 @@ struct ConfirmFieldTests {
         let model = try openModel("amount", amountRead, server: server)
         model.isCorrecting = true
         #expect(await model.confirm())
-        #expect(try server.writes.first?.body == editJSON(#"{"field":"amount"}"#))
+        #expect(try server.writes.first?.body == editJSON(#"{"field":"amount","shown":\#(amountRead)}"#))
     }
 
     @Test("a date eido could not read starts with the correction open")
@@ -166,6 +166,19 @@ struct ConfirmFieldTests {
         #expect(await model.confirm() == false)
         #expect(model.problem?.message == "eido could not read that amount. Write US dollars, such as $1,250.00.")
         #expect(server.writes.map(\.path) == [Self.confirmPath])
+    }
+
+    @Test("a value that changed on the Mac is not confirmed, and can be corrected or the card cleared")
+    func changedMeanwhile() async throws {
+        let server = EditServer()
+        server.refuse("confirm", status: 409, code: "value_changed")
+        let model = try openModel("amount", amountRead, server: server)
+        #expect(await model.confirm() == false)
+        #expect(!model.isSaved)
+        #expect(server.writes.map(\.path) == [Self.confirmPath])
+        #expect(model.problem == ConfirmFieldProblem(
+            message: "eido has another value here by now, so nothing was confirmed. Correct it, or clear this card.",
+            canClear: true))
     }
 
     @Test("when the card did not close, trying again only closes it")
@@ -193,7 +206,7 @@ struct ConfirmFieldTests {
         server.silence("confirm", false)
         model.isCorrecting = false
         #expect(await model.confirm())
-        // Without a value core would confirm the correction it may have kept.
+        // Core may have kept the correction, and then it would refuse what the card showed.
         #expect(try server.writes[1].body == editJSON(#"{"field":"amount","value":"$1,200.00"}"#))
     }
 

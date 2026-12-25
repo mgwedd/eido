@@ -1,6 +1,6 @@
 import Foundation
 
-/// The demo's answers behind the edit form's pickers, and to a value the owner confirms.
+/// The demo's answers behind the edit form's pickers.
 enum DemoEditing {
     static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
         if request.matches("GET", "/api/core/apple/targets") {
@@ -11,9 +11,6 @@ enum DemoEditing {
         }
         if request.matches("GET", "/api/core/files/folders") {
             return .ok(["folders": ["Boat", "Boat/Insurance", "Workshop"], "truncated": false])
-        }
-        if request.matches("POST", "/api/core/extractions/*/confirm") {
-            return .ok(["ok": true, "confirmedAt": demoStamp(world.now), "extractionConfirmed": true])
         }
         return nil
     }

@@ -948,7 +948,13 @@ describe("POST /extractions/:id/confirm", () => {
       createdAt: "2026-11-01T00:00:00.000Z",
     })
 
-    const res = await postConfirm(extId, { field: "amount" })
+    const res = await postConfirm(extId, {
+      field: "amount",
+      shown: {
+        raw: "CHF 120.00",
+        typed: { currency: "CHF", amount_minor: 12000 },
+      },
+    })
     expect(res.status).toBe(200)
     const json = (await res.json()) as {
       ok: boolean
@@ -958,6 +964,58 @@ describe("POST /extractions/:id/confirm", () => {
     expect(json.ok).toBe(true)
     expect(json.extractionConfirmed).toBe(true)
     expect(json.obligationId).toBeTypeOf("number")
+  })
+
+  test("confirms only the value the owner was shown", async () => {
+    const extId = await insertExtraction(db, {
+      docId: invoice,
+      schema: "extracted-fields",
+      status: "extracted",
+      fields: {
+        action: { raw: "Pay bill", span: { start: 0, end: 8 } },
+        amount: {
+          raw: "$125.00",
+          span: { start: 16, end: 23 },
+          status: "parsed",
+          value: { amount_minor: 12500, currency: "USD" },
+        },
+      },
+      confidence: { action: 0.95, amount: 0.5 },
+      model: "model-a",
+      createdAt: "2026-11-01T00:00:00.000Z",
+    })
+    const shown = {
+      raw: "$125.00",
+      typed: { amount_minor: 12500, currency: "USD" },
+    }
+    expect(
+      (await postConfirm(extId, { field: "amount", value: "$1,250.00" })).status
+    ).toBe(200)
+
+    const stale = await postConfirm(extId, { field: "amount", shown })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({
+      error: { code: "value_changed" },
+    })
+    expect(
+      JSON.parse(
+        String(
+          db
+            .prepare("SELECT fields_json FROM extractions WHERE id = ?")
+            .get(extId)?.["fields_json"]
+        )
+      )
+    ).toMatchObject({
+      amount: { confirmed_value: { amount_minor: 125000, currency: "USD" } },
+    })
+  })
+
+  test("refuses a word on a field that does not say which value", async () => {
+    const res = await postConfirm(1, { field: "amount" })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({
+      error: { code: "invalid", fields: [{ field: "shown" }] },
+    })
   })
 
   test("edits amount with valid string", async () => {
@@ -1015,7 +1073,10 @@ describe("POST /extractions/:id/confirm", () => {
   })
 
   test("returns 404 for unknown extraction", async () => {
-    const res = await postConfirm(99999, { field: "amount" })
+    const res = await postConfirm(99999, {
+      field: "amount",
+      shown: { raw: "CHF 120.00" },
+    })
     expect(res.status).toBe(404)
   })
 })
