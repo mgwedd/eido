@@ -12,8 +12,8 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { logFrom, openLog, watchWorker, work } from "./runner.ts"
-import { createWorld } from "./test-support.ts"
+import { logFrom, openLog, WAITING, watchWorker, work } from "./runner.ts"
+import { createWorld, NEW } from "./test-support.ts"
 
 let dir: string
 beforeEach(() => {
@@ -22,9 +22,11 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 describe("the parent of the runner", () => {
-  const watch = async (codes: (number | null)[]) => {
+  /** `takes`: at which hand-over launchd takes the login agent; never without one. */
+  const watch = async (codes: (number | null)[], takes = 1) => {
     const starts: boolean[] = []
     const said: string[] = []
+    const waits: number[] = []
     let handedOver = 0
     const code = await watchWorker({
       fresh: true,
@@ -34,12 +36,17 @@ describe("the parent of the runner", () => {
       },
       handOver: () => {
         handedOver++
+        if (handedOver === 1 && takes > 1)
+          return Promise.reject(new Error("launchd said no"))
+        return Promise.resolve(handedOver >= takes)
+      },
+      sleep: (ms) => {
+        waits.push(ms)
         return Promise.resolve()
       },
-      sleep: () => Promise.resolve(),
       out: (line) => said.push(line),
     })
-    return { code, starts, said, handedOver }
+    return { code, starts, said, handedOver, waits }
   }
 
   it("lets a worker that ended be", async () => {
@@ -48,6 +55,7 @@ describe("the parent of the runner", () => {
       starts: [true],
       said: [],
       handedOver: 0,
+      waits: [],
     })
   })
 
@@ -66,6 +74,32 @@ describe("the parent of the runner", () => {
     expect(code).toBe(1)
     expect(handedOver).toBe(1)
     expect(starts).toHaveLength(5)
+  })
+
+  it("goes on itself, ever more slowly, for as long as there is no login agent to go on", async () => {
+    const dies = Array.from({ length: 30 }, () => 1)
+    const { code, starts, waits, said, handedOver } = await watch(
+      [...dies, 0],
+      Infinity
+    )
+    expect(code).toBe(0)
+    expect(starts.filter((fresh) => fresh)).toHaveLength(1)
+    expect(handedOver).toBe(26)
+    expect(said.join("\n")).toContain("launchd said no")
+    expect(waits.slice(0, 4)).toEqual([1_000, 1_000, 1_000, 1_000])
+    expect(waits[4]).toBeGreaterThan(1_000)
+    expect(Math.max(...waits)).toBe(5 * 60_000)
+    expect(waits.at(-1)).toBe(5 * 60_000)
+    // The login agent takes it back later: then this one is done.
+    expect(await watch(dies, 3)).toMatchObject({ code: 1, handedOver: 3 })
+  })
+
+  it("does not leave a way back that has to wait to nobody", async () => {
+    const { code, starts, said } = await watch([WAITING, WAITING, 0], Infinity)
+    expect(code).toBe(0)
+    expect(starts).toHaveLength(3)
+    expect(said.join("\n")).not.toContain("stopped")
+    expect((await watch([WAITING])).starts).toHaveLength(1)
   })
 })
 
@@ -102,6 +136,24 @@ describe("the worker", () => {
     expect(code).toBe(0)
     expect(world.said.join("\n")).toContain("too far along")
     expect(world.history().last?.result).toBe("installed")
+  })
+
+  it("tells its parent when it has to be started again later", async () => {
+    const world = createWorld({
+      versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      restoreFails: 1,
+    })
+    world.write(world.journal())
+    const again = (fresh: boolean) =>
+      work(
+        world.mac,
+        fresh,
+        () => undefined,
+        () => undefined
+      )
+    expect(await again(true)).toBe(WAITING)
+    expect(await again(false)).toBe(0)
+    expect(world.history().last?.result).toBe("went_back")
   })
 
   it("has nothing to do without a journal", async () => {

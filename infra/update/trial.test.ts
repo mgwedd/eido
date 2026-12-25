@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import type { Deps } from "../stack/cli.ts"
 import { RUN, world } from "../stack/test-support.ts"
 import type { Journal } from "./journal.ts"
 import { ID, NEW, OLD } from "./test-support.ts"
-import { databasesIn, trial, TRIAL_LINE } from "./trial.ts"
+import { databasesIn, MIGRATE_MS, trial, TRIAL_LINE } from "./trial.ts"
 
 const ROOT = `/s/app/versions/${NEW}`
 const states = {
@@ -48,8 +48,19 @@ function setUp(
     )
   }
   const run = (check = false, journal: Journal | undefined = trying) =>
-    trial({ ...w.deps, fetch, repoRoot: ROOT, journal: () => journal }, check)
-  return { w, run }
+    trial(
+      {
+        ...w.deps,
+        fetch,
+        repoRoot: ROOT,
+        journal: () => journal,
+        orphaned: () => orphaned.now,
+      },
+      check
+    )
+  /** The runner that started it is gone. */
+  const orphaned = { now: false }
+  return { w, run, orphaned }
 }
 
 describe("a trial", () => {
@@ -111,6 +122,56 @@ describe("a trial", () => {
     expect(w.procs.some(({ alive }) => alive)).toBe(false)
   })
 
+  it("gives the gate and core the time a large database takes to migrate, and no part more", async () => {
+    const slow = setUp()
+    const fetch = slow.w.deps.fetch
+    let since: number | undefined
+    slow.w.deps.fetch = (url) => {
+      since ??= slow.w.deps.clock.now()
+      return url.includes(":8789") &&
+        slow.w.deps.clock.now() - since < 9 * 60_000
+        ? Promise.reject(new Error("refused"))
+        : fetch(url)
+    }
+    expect(await slow.run()).toBe(0)
+    const limits = Object.fromEntries(
+      slow.w.procs.map(({ spec }) => [spec.name, spec.readyTimeoutMs])
+    )
+    expect(limits).toMatchObject({ gate: MIGRATE_MS, core: MIGRATE_MS })
+    expect(limits["web"]).toBeLessThan(MIGRATE_MS)
+  })
+
+  it("stops and starts nothing more once the runner that asked for it is gone", async () => {
+    vi.useFakeTimers()
+    try {
+      const { w, run, orphaned } = setUp()
+      const { launch } = w.deps
+      w.deps.launch = (spec, options) => {
+        const launched = launch(spec, options)
+        orphaned.now = spec.name === "core"
+        return launched
+      }
+      const answers = w.deps.fetch
+      // Core migrates, and would for a long time yet.
+      w.deps.fetch = (url) =>
+        url.includes(":8789")
+          ? Promise.reject(new Error("refused"))
+          : answers(url)
+      const { sleep } = w.deps.clock
+      w.deps.clock.sleep = async (ms) => {
+        await sleep(ms)
+        await vi.advanceTimersByTimeAsync(ms)
+      }
+      const before = w.deps.clock.now()
+      expect(await run()).toBe(1)
+      expect(w.deps.clock.now() - before).toBeLessThan(60_000)
+      expect(w.procs.map(({ spec }) => spec.name)).toEqual(["gate", "core"])
+      expect(w.procs.some(({ alive }) => alive)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("fails when a part exits, or never answers", async () => {
     const exits = setUp({ failToStart: "core" })
     expect(await exits.run()).toBe(1)
@@ -133,6 +194,12 @@ describe("a trial", () => {
       core: expect.stringMatching(/[\\/]core[\\/]eido-data\.db$/) as string,
     })
     expect(databasesIn("checked: all good")).toEqual({})
+    expect(databasesIn('databases: {"gate":"/a/../b//g.db"}')).toEqual({
+      gate: "/b/g.db",
+    })
+    expect(() => databasesIn('databases: {"gate":"g.db"}')).toThrow(
+      "needs a whole path"
+    )
     for (const line of ['{"../x":"/x.db"}', '{"gate":7}'])
       expect(() => databasesIn(`a line\ndatabases: ${line}\n`)).toThrow(
         "where its databases are"
@@ -153,7 +220,12 @@ describe("a trial", () => {
       const { w } = setUp()
       expect(
         await trial(
-          { ...w.deps, repoRoot: ROOT, journal: () => journal },
+          {
+            ...w.deps,
+            repoRoot: ROOT,
+            journal: () => journal,
+            orphaned: () => false,
+          },
           check
         )
       ).toBe(2)
@@ -161,6 +233,11 @@ describe("a trial", () => {
     }
     const { w } = setUp()
     // From a checkout, which is no version.
-    expect(await trial({ ...w.deps, journal: () => trying }, false)).toBe(2)
+    expect(
+      await trial(
+        { ...w.deps, journal: () => trying, orphaned: () => false },
+        false
+      )
+    ).toBe(2)
   })
 })

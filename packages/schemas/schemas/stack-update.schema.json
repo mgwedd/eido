@@ -53,7 +53,7 @@
       ]
     },
     "wentBackFrom": {
-      "description": "The newest version that passed its tests, when it is the one eido went back from: it is offered only after POST /update/again.",
+      "description": "The newest version that passed its tests, when it is the one eido went back from: it is offered only after POST /update/again, and an offer of it still says so.",
       "type": "string",
       "minLength": 40,
       "maxLength": 40,
@@ -252,6 +252,10 @@
             "required": ["title", "text", "kind"],
             "additionalProperties": false
           }
+        },
+        "lost": {
+          "description": "Going back dropped something the owner did that only core had written down, while the new version was live.",
+          "type": "boolean"
         },
         "seen": {
           "type": "boolean"

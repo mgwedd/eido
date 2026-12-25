@@ -1,6 +1,6 @@
 // Entry point of the update's process (runner.ts): hands process.argv, signals and the real Mac to
 // it. Start it only through `startRunner`.
-import { spawn } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 
 import { withStackSettings } from "../stack/cli.ts"
 import { logDirOf, stackDirOf } from "../stack/config.ts"
@@ -19,6 +19,10 @@ const onStop = (stop: () => void) => {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.on(signal, stop)
 }
+
+// A log that cannot be written, as on a full disk, must not end what the log is about.
+process.stdout.on("error", () => undefined)
+process.stderr.on("error", () => undefined)
 
 const abort = new AbortController()
 const theMac = () => {
@@ -39,12 +43,14 @@ if (process.argv.includes(WORKER)) {
   process.exit(await work(theMac(), fresh, onStop, () => abort.abort()))
 }
 
+let worker: ChildProcess | undefined
+onStop(() => void worker?.kill("SIGTERM"))
 process.exit(
   await watchWorker({
     fresh,
     start: (first) =>
       new Promise((resolve) => {
-        const child = spawn(
+        worker = spawn(
           process.execPath,
           [
             ...process.execArgv,
@@ -54,9 +60,8 @@ process.exit(
           ],
           { stdio: "inherit" }
         )
-        onStop(() => child.kill("SIGTERM"))
-        child.once("error", () => resolve(1))
-        child.once("exit", (code) => resolve(code))
+        worker.once("error", () => resolve(1))
+        worker.once("exit", (code) => resolve(code))
       }),
     handOver: () => theMac().loadAgent(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

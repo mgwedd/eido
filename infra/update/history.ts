@@ -34,6 +34,8 @@ export type History = {
   installed?: { commit: string; at: number }
   /** A version eido went back from. It is not offered again until the owner asks for it. */
   wentBack?: string
+  /** The owner asked for `wentBack` again; the offer of it still says that it did not work. */
+  again?: true
   kept: Kept[]
   /** Offers that were used, newest last: written before anything starts, so none is used twice. */
   spent: string[]
@@ -89,7 +91,7 @@ export function parseHistory(text: string | undefined): History {
     return EMPTY_HISTORY
   }
   if (!isRecord(value) || value["format"] !== 1) return EMPTY_HISTORY
-  const { lookedAt, ended, installed, wentBack } = value
+  const { lookedAt, ended, installed, wentBack, again } = value
   const problem = LOOK_PROBLEMS.find((known) => known === value["lookProblem"])
   const found = parseFound(value["found"])
   const last = parseLast(value["last"])
@@ -109,6 +111,7 @@ export function parseHistory(text: string | undefined): History {
     ...(typeof ended === "string" ? { ended } : {}),
     ...(since === undefined ? {} : { installed: since }),
     ...(typeof wentBack === "string" && isCommit(wentBack) ? { wentBack } : {}),
+    ...(again === true ? { again } : {}),
     kept: list(value["kept"]).flatMap((entry) =>
       isRecord(entry) &&
       typeof entry["commit"] === "string" &&

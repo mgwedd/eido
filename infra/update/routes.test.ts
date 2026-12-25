@@ -340,7 +340,8 @@ describe("a version eido went back from", () => {
       status: 200,
       body: { offer: { commit: NEW } },
     })
-    expect(await s.view()).not.toHaveProperty("wentBackFrom")
+    // What is signed still says that it did not work here.
+    expect((await s.view()).wentBackFrom).toBe(NEW)
     expect((await s.call("POST", "/update/start", await s.sign())).status).toBe(
       202
     )

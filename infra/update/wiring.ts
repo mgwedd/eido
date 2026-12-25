@@ -255,9 +255,14 @@ export async function updateMain(
     const { uid } = stack
     const layout = layoutOf(stack)
     const state = () => readUpdateState(layout, uid, stack.clock.now())
+    const parent = process.ppid
     if (command === "trial")
       return await trial(
-        { ...settled, journal: () => state().journal },
+        {
+          ...settled,
+          journal: () => state().journal,
+          orphaned: () => process.ppid !== parent,
+        },
         args[0] === "--check"
       )
     const source = realSource(layout, stack.env)

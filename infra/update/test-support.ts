@@ -37,13 +37,15 @@ export type Version = {
   migrates?: "fails" | "hangs"
   /**
    * Its trial passes, and the live one does this. `records`: the owner approves something at once.
-   * `hides`: the owner takes something out of sight, which only core knows.
+   * `hides`: the owner takes something out of sight, which only core knows. `asks`: they ask
+   * something, which is written down there too.
    */
   live?:
     | "records"
     | "silent"
     | "records then silent"
     | "hides then silent"
+    | "asks then silent"
     | "unverified"
     | "crashes"
   /** It has a database that the version before does not know. */
@@ -61,6 +63,8 @@ type Database = {
   log: string[]
   /** How many things the owner took out of sight in core. */
   hidden: number
+  /** How many things they did there besides. */
+  did: number
   /** Only half written: nothing may run on it. */
   torn: boolean
 }
@@ -87,8 +91,12 @@ export function createWorld(
     third?: true
     /** The web settings changed since the version that runs was built. */
     settingsChanged?: true
-    /** Somebody changed a file of the version that runs, so it is not exactly its commit. */
+    /** The version that runs lost files it needs to start again. */
     spoiled?: true
+    /** For this many looks somebody else has the databases open. */
+    openFor?: number
+    /** launchd does not take the login agent back this many times. */
+    refusesAgent?: number
     /** Eido was stopped by its owner before the update, or while it was built. */
     stopped?: "before" | "meanwhile"
     /** While this many versions take up the disk, the step has no room. */
@@ -108,6 +116,7 @@ export function createWorld(
     rows,
     log: [...rows],
     hidden: 0,
+    did: 0,
     torn: false,
   })
   const disk = {
@@ -116,6 +125,8 @@ export function createWorld(
     current: layout === "installed" ? OLD : (undefined as string | undefined),
     built: new Set<string>(layout === "installed" ? [OLD] : []),
     partial: new Set<string>(),
+    /** Built to its end, and something a start needs is gone since. */
+    spoiled: new Set<string>(options.spoiled === true ? [OLD] : []),
     /** Built to its end, but with other web settings than now. */
     stale: new Set<string>(options.settingsChanged === true ? [OLD] : []),
     databases: (options.databases === false
@@ -151,6 +162,8 @@ export function createWorld(
   let bootedAt = 0
   let cut: Cut | undefined
   let dead = false
+  let opens = options.openFor ?? 0
+  let refusals = options.refusesAgent ?? 0
   let restoresToFail = options.restoreFails ?? 0
   const aborter = new AbortController()
 
@@ -193,6 +206,7 @@ export function createWorld(
   function run(commit: string, trial: boolean): Why | undefined {
     const version = versions[commit]
     if (version === undefined) throw new Error(`no version ${commit}`)
+    if (disk.spoiled.has(commit)) return "did_not_start"
     for (const name of opened(version)) {
       const database = disk.databases[name]
       if (database?.torn === true)
@@ -207,6 +221,7 @@ export function createWorld(
         rows: database?.rows ?? [],
         log: database?.log ?? [],
         hidden: database?.hidden ?? 0,
+        did: database?.did ?? 0,
         torn: version.migrates !== undefined,
       }
       if (version.migrates === "fails") return "database_failed"
@@ -228,6 +243,8 @@ export function createWorld(
       disk.databases["core"]
     )
       disk.databases["core"].hidden++
+    if (!trial && version.live === "asks then silent" && disk.databases["core"])
+      disk.databases["core"].did++
     return undefined
   }
 
@@ -305,10 +322,8 @@ export function createWorld(
     updatable: () => Promise.resolve(options.updatable ?? true),
     built: (commit) =>
       Promise.resolve(disk.built.has(commit) && !disk.stale.has(commit)),
-    whole: (commit) =>
-      Promise.resolve(
-        disk.built.has(commit) && !(options.spoiled === true && commit === OLD)
-      ),
+    whole: (commit) => disk.built.has(commit) && !disk.spoiled.has(commit),
+    startable: (commit) => !disk.spoiled.has(commit),
     add: (commit) => {
       if (commit === disk.current)
         problems.push("the version current names was made again")
@@ -330,6 +345,7 @@ export function createWorld(
           throw Object.assign(new Error("full"), { code: "ENOSPC" })
         disk.partial.delete(commit)
         disk.stale.delete(commit)
+        disk.spoiled.delete(commit)
         disk.built.add(commit)
         if (options.stopped === "meanwhile") {
           memory.stoppedByOwner = true
@@ -346,6 +362,7 @@ export function createWorld(
         () => {
           disk.built.delete(commit)
           disk.partial.delete(commit)
+          disk.spoiled.delete(commit)
         },
         () => {
           disk.built.delete(commit)
@@ -391,6 +408,8 @@ export function createWorld(
           ? []
           : ["port 3000"]
       ),
+    openElsewhere: () =>
+      Promise.resolve(opens-- > 0 ? ["the databases, by pid 7"] : []),
     databases: () =>
       Object.fromEntries(opened(undefined).map((name) => [name, pathOf(name)])),
     databaseState: (path): DatabaseState => {
@@ -404,7 +423,9 @@ export function createWorld(
         there: true,
         schema: String(database.schema),
         ...(name === "gate" ? { head: String(database.log.length) } : {}),
-        ...(name === "core" ? { hidden: String(database.hidden) } : {}),
+        ...(name === "core"
+          ? { hidden: String(database.hidden), did: String(database.did) }
+          : {}),
       }
     },
     nothingDecided: (path, head) =>
@@ -470,7 +491,7 @@ export function createWorld(
       step(
         "start",
         () => {
-          memory.agentLoaded = agentInstalled
+          memory.agentLoaded = agentInstalled && refusals-- <= 0
           if (agentInstalled) disk.agent = "installed"
           if (disk.current !== commit)
             problems.push("started a version that is not current")
@@ -485,10 +506,10 @@ export function createWorld(
     },
     loadAgent: () => {
       step("load agent", () => {
-        memory.agentLoaded = agentInstalled
-        boot()
+        memory.agentLoaded ||= agentInstalled && refusals-- <= 0
+        if (memory.agentLoaded) boot()
       })
-      return Promise.resolve()
+      return Promise.resolve(memory.agentLoaded)
     },
     answers: (commit, verified) => {
       const how = versions[commit]?.live

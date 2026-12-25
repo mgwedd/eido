@@ -119,22 +119,57 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     log(7, "things.read.lists")
     log(8, "mail.read.state")
     expect(nothingDecided(path, "4:c:d")).toBe(true)
-    // A read that failed can turn a connector off, and a new name can be anything.
+    // One that failed too: the version before finds the same service as it is.
     log(9, "egress_allowed.failed.401")
-    expect(nothingDecided(path, "4:c:d")).toBe(false)
-    expect(nothingDecided(path, "9:c:d")).toBe(true)
+    expect(nothingDecided(path, "4:c:d")).toBe(true)
+    // A new name can be anything.
     log(10, "mail.read.state.changed")
     expect(nothingDecided(path, "9:c:d")).toBe(false)
     // An alert eido sent by itself follows changes that were made.
     log(11, "changes.many", "gate")
     expect(nothingDecided(path, "10:c:d")).toBe(false)
-    // A waiting proposal that eido let go changed nothing; anybody else's step on one counts.
+    // A proposal that waits, or that eido let go, changed nothing; anybody else's step on one counts.
     log(12, "intent.transition")
+    log(13, "intent.transition", "policy")
     expect(nothingDecided(path, "11:c:d")).toBe(true)
-    for (const [index, actor] of ["approver", "executor", "policy"].entries()) {
-      log(13 + index, "intent.transition", actor)
-      expect(nothingDecided(path, `${String(12 + index)}:c:d`)).toBe(false)
+    for (const [index, actor] of ["approver", "executor"].entries()) {
+      log(14 + index, "intent.transition", actor)
+      expect(nothingDecided(path, `${String(13 + index)}:c:d`)).toBe(false)
     }
+  })
+
+  it.each<[string, string, boolean]>([
+    ["mail.read.folders.failed.connector_unavailable", "gate", true],
+    ["files.read.refused", "gate", true],
+    ["things.read.items.not_found", "gate", true],
+    ["mail.read.folders.kept", "gate", false],
+    // A newer version often brings a newer list of what a connector may do.
+    ["connector.disabled_outdated", "gate", true],
+    ["connector.disabled_auth_failed", "system", true],
+    ["grant_revoked", "system", true],
+    // This one moves the control checkpoint, which an older database does not match.
+    ["connector.disabled_unanchored", "system", false],
+    ["connector.enable", "approver", false],
+    ["push.sent.201", "gate", true],
+    ["push.apns_connector_failed.error", "gate", true],
+    ["push.registered", "approver", false],
+    ["push.removed", "approver", false],
+    ["intent.proposed", "data-plane", true],
+    ["intent.tier_escalated", "policy", true],
+    // The owner's own edit, and a wish from outside this Mac.
+    ["intent.proposed", "approver", false],
+    ["intent.remote_proposed", "data-plane", false],
+    ["execute.started", "executor", false],
+    ["audit.ledger.obligation.done", "data-plane", false],
+    ["session.logged_out", "approver", false],
+  ])("takes %s by %s for its own doing: %s", (action, actor, own) => {
+    change(GATE)
+    change("ALTER TABLE audit_log ADD COLUMN action TEXT")
+    change("ALTER TABLE audit_log ADD COLUMN actor TEXT")
+    change(
+      `INSERT INTO audit_log (seq, actor, action, detail_hash, prev_hash) VALUES (2, '${actor}', '${action}', 'c', 'd')`
+    )
+    expect(nothingDecided(path, "1:a:b")).toBe(own)
   })
 
   it("tells when the owner took something out of sight in core, with core's own tables", () => {
@@ -179,6 +214,65 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     // A version that keeps it in another way.
     then("ALTER TABLE collections RENAME COLUMN archived_at TO closed_at")
     expect(databaseState(path)).toMatchObject({ there: true, schema: "4" })
+  })
+
+  it("tells when the owner did something that only core wrote down, with core's own tables", () => {
+    const core = (file: string) =>
+      readFileSync(
+        join(import.meta.dirname, "..", "..", "packages", "core", "src", file),
+        "utf8"
+      )
+    const table = (file: string, name: string) =>
+      new RegExp(
+        `CREATE TABLE (?:IF NOT EXISTS )?${name} \\([^;]*?\\n\\);`
+      ).exec(core(file))?.[0] ?? `core has no ${name}`
+    change(GATE)
+    expect(databaseState(path)).not.toHaveProperty("did")
+    change(
+      [
+        "PRAGMA foreign_keys = OFF;",
+        table("conversation/schema.ts", "conversation_turns"),
+        table("conversation/schema.ts", "ask_leanings_reset"),
+        ...[
+          "uploads",
+          "collections",
+          "collection_members",
+          "mail_sender_marks",
+          "password_finds",
+          "password_notice",
+        ].map((name) => table("index/schema.ts", name)),
+        table("ledger/migration.ts", "extractions"),
+        table("profile/migration.ts", "profile_history"),
+      ].join("\n")
+    )
+    const seen = [databaseState(path).did]
+    const then = (sql: string) => {
+      change(`PRAGMA foreign_keys = OFF; ${sql}`)
+      seen.push(databaseState(path).did)
+    }
+    // What a sync, the model or an answer brings is there again without anybody.
+    then(`INSERT INTO conversation_turns VALUES ('1', 'c', 1, 'assistant', 'Hello', 't1', '[]');
+      INSERT INTO extractions VALUES (1, 'd', 'bill', 'extracted', '{"a":{"value":1},"b":{"value":2}}', 'm', 't1', NULL);
+      INSERT INTO password_finds VALUES ('d', 't1', NULL);
+      INSERT INTO password_notice VALUES (1, 7, NULL)`)
+    expect(new Set(seen).size).toBe(1)
+    const doings = [
+      "INSERT INTO conversation_turns VALUES ('2', 'c', 2, 'user', 'What is due?', 't2', '[]')",
+      `INSERT INTO uploads VALUES ('u', '${"a".repeat(64)}', 'a.pdf', 'application/pdf', 1, 'failed', 'x', 'e', 't2')`,
+      "INSERT INTO collections VALUES ('c', 'Papers', 't2', NULL)",
+      "UPDATE collections SET name = 'Bills'",
+      "INSERT INTO collection_members VALUES ('c', 'd', 't2', NULL)",
+      `UPDATE extractions SET fields_json = '{"a":{"value":1,"confirmed_at":"t2"},"b":{"value":2}}'`,
+      `UPDATE extractions SET fields_json = '{"a":{"value":1,"confirmed_at":"t2"},"b":{"value":2,"confirmed_at":"t2"}}'`,
+      "INSERT INTO profile_history (at, field) VALUES ('t2', 'signature')",
+      "INSERT INTO mail_sender_marks VALUES ('news@example.com', 't2')",
+      "UPDATE password_finds SET seen_at = 't2'",
+      "UPDATE password_notice SET off_at = 't2'",
+      "INSERT INTO ask_leanings_reset VALUES (1, 't2')",
+    ]
+    for (const doing of doings) then(doing)
+    expect(new Set(seen).size).toBe(1 + doings.length)
+    expect(seen.join()).not.toContain("Bills")
   })
 
   it("comes back as it was, whatever the new version did and left behind", () => {
@@ -262,10 +356,18 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
 
   it("leaves nothing half done behind when it cannot be put back", () => {
     change(GATE)
+    const open = new DatabaseSync(path)
+    open.exec("INSERT INTO notes VALUES ('only in the log')")
     const before = databaseState(path)
-    expect(() => restoreDatabase(path, join(dir, "gone.db"), before)).toThrow()
-    expect(readdirSync(dir)).toEqual(["live.db"])
-    expect(rows(path)).toEqual(["one"])
+    const files = readdirSync(dir)
+    expect(files).toContain("live.db-wal")
+    expect(() => restoreDatabase(path, join(dir, "gone.db"), before)).toThrow(
+      "is gone"
+    )
+    // Without a copy, what is there is all there is, with its log of changes.
+    expect(readdirSync(dir)).toEqual(files)
+    open.close()
+    expect(rows(path)).toEqual(["one", "only in the log"])
   })
 
   it("can be one more, which one line says, and need not be there", () => {
@@ -298,6 +400,16 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     expect(() =>
       databasePaths(config, [{ ...third, dir: "EIDO_NOWHERE" }])
     ).toThrow("no third data directory")
+    // Written one way, whatever the setting looks like: the journal takes no other.
+    const at2 = (path: string) =>
+      databasePaths({
+        processes: [
+          { name: "gate", env: { EIDO_GATE_DATA_DIR: path } },
+          { name: "core", env: { EIDO_DATA_DIR: join(dir, "core") } },
+        ],
+      })["gate"]
+    expect(at2(`${dir}/x/..//gate/`)).toBe(join(dir, "gate", "eido-control.db"))
+    expect(() => at2("gate")).toThrow("needs a whole path")
   })
 
   it("is removed when there was none before", () => {

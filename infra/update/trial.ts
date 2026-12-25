@@ -17,13 +17,22 @@ import {
 } from "../stack/cli.ts"
 import { withKeychainUnlock } from "../stack/keychain-unlock.ts"
 import { versionOf } from "./layout.ts"
-import { databasePaths } from "./databases.ts"
+import { databasePath, databasePaths } from "./databases.ts"
 import { DATABASE_NAME, type Journal, type Why } from "./journal.ts"
 
 export type TrialDeps = Deps & {
   /** The update that runs now. */
   journal: () => Journal | undefined
+  /** Whether the runner that started this is gone, so that nobody waits for the answer. */
+  orphaned: () => boolean
 }
+
+/**
+ * How long the gate and core may each take to answer in a trial, awake: they migrate their whole
+ * database first. A live start opens one that is migrated and has the usual time.
+ */
+export const MIGRATE_MS = 10 * 60_000
+const ORPHAN_POLL_MS = 250
 
 /** The last line of a trial that failed, which the runner reads. */
 export const TRIAL_LINE =
@@ -44,7 +53,7 @@ export function databasesIn(output: string): Record<string, string> {
     Object.entries(value ?? {}).map(([name, path]: [string, unknown]) => {
       if (!DATABASE_NAME.test(name) || typeof path !== "string")
         throw new Error("the new version did not say where its databases are")
-      return [name, path]
+      return [name, databasePath(name, path)]
     })
   )
 }
@@ -65,7 +74,10 @@ async function ask(fetch: Fetch, url: string): Promise<StackTrial | undefined> {
   }
 }
 
-async function tryIt(deps: Deps, commit: string): Promise<Why | undefined> {
+async function tryIt(
+  deps: TrialDeps,
+  commit: string
+): Promise<Why | undefined> {
   const config = configFor(deps, "prod", await resolveHost(deps, true))
   for (const dir of config.privateDirs) deps.files.ensurePrivateDir(dir)
   const specs = config.processes.map((spec) =>
@@ -74,12 +86,32 @@ async function tryIt(deps: Deps, commit: string): Promise<Why | undefined> {
         ...spec,
         env: { ...spec.env, EIDO_TRIAL: "1" },
         healthUrl: trialUrl(spec),
+        ...(spec.name === "web" ? {} : { readyTimeoutMs: MIGRATE_MS }),
       },
       deps
     )
   )
+  const stop = () =>
+    stopAll(
+      deps,
+      config,
+      specs.map((spec) => spec.name)
+    )
+  // The next runner puts the databases back, so a trial it does not know of must not go on.
+  const watch = setInterval(() => {
+    if (!deps.orphaned()) return
+    clearInterval(watch)
+    void stop()
+  }, ORPHAN_POLL_MS)
   try {
-    const { failure } = await launchInOrder(deps, config, specs, "prod", true)
+    const { failure } = await launchInOrder(
+      deps,
+      config,
+      specs,
+      "prod",
+      true,
+      () => !deps.orphaned()
+    )
     if (failure !== undefined)
       return failure.includes("did not answer")
         ? "did_not_answer"
@@ -99,11 +131,8 @@ async function tryIt(deps: Deps, commit: string): Promise<Why | undefined> {
     }
     return undefined
   } finally {
-    await stopAll(
-      deps,
-      config,
-      specs.map((spec) => spec.name)
-    )
+    clearInterval(watch)
+    await stop()
   }
 }
 

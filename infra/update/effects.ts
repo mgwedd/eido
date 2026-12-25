@@ -22,6 +22,7 @@ import {
   readAgentState,
   readRecord,
   stopAll,
+  stopDepsOf,
   unloadAgent,
   writeAgentPlist,
   type Deps,
@@ -64,11 +65,13 @@ import { MODEL_FILES } from "./notes.ts"
 import { stillGood } from "./offer.ts"
 import { UpdateFailure, type Mac } from "./run.ts"
 import { createSource, ENGINE_FILE, type Source } from "./source.ts"
-import { databasesIn, TRIAL_LINE } from "./trial.ts"
+import { openElsewhere, stopStrays } from "./strays.ts"
+import { databasesIn, MIGRATE_MS, TRIAL_LINE } from "./trial.ts"
 import {
   adoptWebEnv,
   isBuilt,
   isFinished,
+  hasParts,
   linkWebEnv,
   markBuilt,
   webSettings,
@@ -78,11 +81,13 @@ import {
 export const VERSION_BYTES = 6 * 1024 ** 3
 const INSTALL_MS = 20 * 60_000
 const BUILD_MS = 30 * 60_000
-/** A migration of a large database, then three starts. */
-const TRIAL_MS = 10 * 60_000
+/** The gate and core each migrate, and the web app starts; their own limits come first. */
+const TRIAL_MS = 2 * MIGRATE_MS + 5 * 60_000
 const START_MS = 5 * 60_000
 /** A git lock file older than any command of ours runs. */
 const STALE_LOCK_MS = 15 * 60_000
+/** A full disk, in what a command printed. */
+const NO_ROOM = /ENOSPC|No space left|database or disk is full/i
 const NODE_FLAGS = ["--disable-warning=ExperimentalWarning"]
 const LOCK_FILE = "infra/model.lock"
 
@@ -325,7 +330,7 @@ export function realMac(options: MacOptions): Mac {
     })
     if (run.code === 0) return
     throw new UpdateFailure(
-      /ENOSPC|No space left/.test(run.stderr + run.stdout) ? "disk_full" : why,
+      NO_ROOM.test(run.stderr + run.stdout) ? "disk_full" : why,
       `${name} ${args.join(" ")} failed (exit ${String(run.code)})`
     )
   }
@@ -430,10 +435,12 @@ export function realMac(options: MacOptions): Mac {
     updatable: (commit) => source.updatable(commit),
     built: async (commit) =>
       isBuilt(versionDir(layout, commit), layout.webEnv) &&
+      hasParts(versionDir(layout, commit)) &&
       (await source.problemWith(commit)) === undefined,
-    whole: async (commit) =>
+    whole: (commit) =>
       isFinished(versionDir(layout, commit)) &&
-      (await source.problemWith(commit)) === undefined,
+      hasParts(versionDir(layout, commit)),
+    startable: (commit) => hasParts(versionDir(layout, commit)),
     add: async (commit) => {
       if (commit === installedVersion(layout, uid))
         throw new Error("the version that runs is never made again")
@@ -522,8 +529,9 @@ export function realMac(options: MacOptions): Mac {
       if (hasAgent()) writeAgentPlist({ ...stack, repoRoot: heldRoot() })
     },
     loadAgent: async () => {
-      if (launchdUid === undefined || !hasAgent()) return
-      if ((await readAgentState(stack)).kind === "loaded") return
+      const loaded = async () => (await readAgentState(stack)).kind === "loaded"
+      if (launchdUid === undefined || !hasAgent()) return false
+      if (await loaded()) return true
       try {
         await installAgent({ ...stack, repoRoot: heldRoot() })
       } catch (error) {
@@ -531,12 +539,15 @@ export function realMac(options: MacOptions): Mac {
         stack.out(`update: ${String(error)}`)
         await launchctl(...agentBootstrapArgs(launchdUid, stackPlist))
       }
+      return await loaded()
     },
-    stopStack: async () => {
+    stopStack: async (databases) => {
       const base = config()
       await stopAll(stack, base, ["gate", "core", "web"])
       stack.files.remove(runFilePath(base, "heal.json"))
+      await stopStrays({ ...stack, ...stopDepsOf(stack) }, base, databases)
     },
+    openElsewhere: (databases) => openElsewhere(stack.exec, databases),
     portsInUse: () => busyPorts(stack.exec, portsOf(config()), stack.platform),
     databases: () => databasePaths(config()),
     databaseState,
@@ -558,7 +569,9 @@ export function realMac(options: MacOptions): Mac {
         case "did_not_answer":
           return "did_not_answer"
         default:
-          return "did_not_start"
+          return NO_ROOM.test(run.stderr + run.stdout)
+            ? "disk_full"
+            : "did_not_start"
       }
     },
     startStack: async (commit) => {

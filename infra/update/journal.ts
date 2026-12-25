@@ -29,6 +29,8 @@ export type DatabaseState = {
   head?: string
   /** What the owner took out of sight, as only core writes it down (`databaseState`). */
   hidden?: string
+  /** What else the owner did that only core wrote down (`databaseState`). */
+  did?: string
 }
 /** Every database of the update, by name. The gate's is always one: its audit log decides. */
 export type DatabaseStates = { gate: DatabaseState } & Record<
@@ -41,6 +43,8 @@ export type WayBack = {
   why: Why
   /** Put the databases back from the copy. */
   restore: boolean
+  /** The copy does not hold something the owner did in core since, which has to be said. */
+  lost?: true
   /** They are back. Nothing restores them again: the version before may have written since. */
   restored?: true
   /** `current` names the version before again, so it may be started. */
@@ -104,19 +108,21 @@ const oneOf = <T extends string>(
 
 function parseState(value: unknown): DatabaseState | undefined {
   if (!isRecord(value)) return undefined
-  const { path, there, schema, head, hidden } = value
+  const { path, there, schema, head, hidden, did } = value
   // Going back writes to this path, or removes what is there.
   if (typeof path !== "string" || !isAbsolute(path) || normalize(path) !== path)
     return undefined
   if (typeof there !== "boolean" || typeof schema !== "string") return undefined
   if (head !== undefined && typeof head !== "string") return undefined
   if (hidden !== undefined && typeof hidden !== "string") return undefined
+  if (did !== undefined && typeof did !== "string") return undefined
   return {
     path,
     there,
     schema,
     ...(head === undefined ? {} : { head }),
     ...(hidden === undefined ? {} : { hidden }),
+    ...(did === undefined ? {} : { did }),
   }
 }
 
@@ -138,11 +144,12 @@ function parseStates(value: unknown): DatabaseStates | undefined {
 function parseBack(value: unknown): WayBack | undefined {
   if (!isRecord(value)) return undefined
   const why = oneOf(WHYS, value["why"])
-  const { restore, restored, ready, retryAt, tries } = value
+  const { restore, lost, restored, ready, retryAt, tries } = value
   if (why === undefined || typeof restore !== "boolean") return undefined
   return {
     why,
     restore,
+    ...(lost === true ? { lost } : {}),
     ...(restored === true ? { restored } : {}),
     ...(ready === true ? { ready } : {}),
     ...(typeof retryAt === "number" ? { retryAt } : {}),
@@ -222,8 +229,12 @@ export function parseJournal(text: string): Journal {
   }
 }
 
-export const formatJournal = (journal: Journal): string =>
-  `${JSON.stringify(journal)}\n`
+/** The journal as it is written. One that could not be read back throws here, while it can be helped. */
+export function formatJournal(journal: Journal): string {
+  const text = `${JSON.stringify(journal)}\n`
+  parseJournal(text)
+  return text
+}
 
 /** The part of the journal people see. */
 export const runView = (journal: Journal): UpdateRun => ({

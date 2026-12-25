@@ -23,6 +23,7 @@ const states = {
     there: true,
     schema: "2.1",
     hidden: "1:x",
+    did: "2:x",
   },
   third: { path: resolve("/g/third.db"), there: false, schema: "0" },
 }
@@ -50,6 +51,7 @@ const back = journal({
   back: {
     why: "did_not_start",
     restore: true,
+    lost: true,
     restored: true,
     ready: true,
     retryAt: 5,

@@ -1,6 +1,7 @@
 // The databases during an update: which there are, what is in them, a consistent copy, and putting
 // the copy back. Everything here runs while nothing of eido does, and every step can be cut off by
 // a power cut and done again.
+import { createHash } from "node:crypto"
 import {
   chmodSync,
   constants,
@@ -11,7 +12,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, isAbsolute, join, normalize } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
 import { GATE_AUDIT_READ_ACTIONS, type GateAuditAction } from "@eido/schemas"
@@ -44,6 +45,16 @@ export const DATABASES: readonly Database[] = [
   { name: "core", of: "core", dir: "EIDO_DATA_DIR", file: DATA_DB_FILE, migrations: ["packages/core/src/index/schema.ts", "packages/core/src/ledger/migration.ts"] },
 ]
 
+/**
+ * `path` written the one way the journal takes one. Going back writes there, so it has to mean the
+ * same place wherever it is read.
+ */
+export function databasePath(name: string, path: string): string {
+  if (!isAbsolute(path))
+    throw new Error(`the ${name} database needs a whole path, not ${path}`)
+  return normalize(path)
+}
+
 /** Where each database is, by name. */
 export const databasePaths = (
   config: { processes: readonly Pick<ProcessSpec, "name" | "env">[] },
@@ -53,7 +64,7 @@ export const databasePaths = (
     list.map(({ name, of, dir, file }) => {
       const at = config.processes.find((spec) => spec.name === of)?.env[dir]
       if (at === undefined) throw new Error(`no ${name} data directory`)
-      return [name, join(at, file)]
+      return [name, databasePath(name, join(at, file))]
     })
   )
 
@@ -76,12 +87,14 @@ const hasTable = (db: DatabaseSync, name: string): boolean =>
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
     .get(name) !== undefined
 
+type Mark = { table: string; sql: string }
+
 /**
  * How core keeps what the owner took out of sight there: an uploaded file, a document in a
  * collection, a collection. The gate's audit log holds none of it. A conversation is not here,
  * because core cannot delete one.
  */
-const HIDDEN: readonly { table: string; sql: string }[] = [
+const HIDDEN: readonly Mark[] = [
   {
     table: "document_heads",
     sql: "SELECT count(*) AS n, max(updated_at) AS at FROM document_heads WHERE source = 'upload' AND sha256 IS NULL",
@@ -96,24 +109,76 @@ const HIDDEN: readonly { table: string; sql: string }[] = [
   },
 ]
 
-/** One text that differs once the owner hid something more; undefined in a database that has none of it. */
-function hiddenIn(db: DatabaseSync): string | undefined {
-  const marks = HIDDEN.flatMap(({ table, sql }) => {
+/**
+ * What else the owner did that only core wrote down: asked, uploaded, sorted, confirmed, edited or
+ * marked as seen. What a sync or the model writes is in none of these, because it comes back alone.
+ */
+const DID: readonly Mark[] = [
+  {
+    table: "conversation_turns",
+    sql: "SELECT count(*) AS n, max(at) AS at FROM conversation_turns WHERE role = 'user'",
+  },
+  {
+    table: "uploads",
+    sql: "SELECT count(*) AS n, max(created_at) AS at FROM uploads",
+  },
+  {
+    table: "collections",
+    sql: "SELECT count(*) AS n, group_concat(name, char(31)) AS at FROM (SELECT name FROM collections ORDER BY id)",
+  },
+  {
+    table: "collection_members",
+    sql: "SELECT count(*) AS n, max(added_at) AS at FROM collection_members",
+  },
+  {
+    table: "extractions",
+    sql: `SELECT total(length(replace(fields_json, '"confirmed_at"', '"confirmed_at" ')) - length(fields_json)) AS n, max(confirmed_at) AS at FROM extractions`,
+  },
+  {
+    table: "profile_history",
+    sql: "SELECT count(*) AS n, max(at) AS at FROM profile_history",
+  },
+  {
+    table: "mail_sender_marks",
+    sql: "SELECT count(*) AS n, max(marked_at) AS at FROM mail_sender_marks",
+  },
+  {
+    table: "password_finds",
+    sql: "SELECT count(seen_at) AS n, max(seen_at) AS at FROM password_finds",
+  },
+  {
+    table: "password_notice",
+    sql: "SELECT count(off_at) AS n, max(off_at) AS at FROM password_notice",
+  },
+  {
+    table: "ask_leanings_reset",
+    sql: "SELECT count(*) AS n, max(reset_at) AS at FROM ask_leanings_reset",
+  },
+]
+
+/**
+ * One short text that differs once the owner did one more of these things; undefined in a database
+ * that has none of the tables. A hash, because the journal is no place for the owner's words.
+ */
+function marksIn(db: DatabaseSync, marks: readonly Mark[]): string | undefined {
+  const found = marks.flatMap(({ table, sql }) => {
     if (!hasTable(db, table)) return []
     try {
       const { n, at } = db.prepare(sql).get() ?? {}
-      return [`${String(n)}:${String(at ?? "")}`]
+      return [`${table}:${String(n)}:${String(at ?? "")}`]
     } catch {
       // A newer version keeps it in another way, and an update never fails over that.
       return []
     }
   })
-  return marks.length === 0 ? undefined : marks.join(" ")
+  return found.length === 0
+    ? undefined
+    : createHash("sha256").update(found.join("\n")).digest("hex").slice(0, 32)
 }
 
 /**
  * The schema version of the database at `path`, the newest row of its audit log if it has one, and
- * what the owner took out of sight if it holds that.
+ * what the owner took out of sight or did besides if it holds that.
  */
 export function databaseState(path: string): DatabaseState {
   if (!existsSync(path)) return { path, there: false, schema: "0" }
@@ -133,7 +198,8 @@ export function databaseState(path: string): DatabaseState {
           )
           .get()
       : undefined
-    const hidden = hiddenIn(db)
+    const hidden = marksIn(db, HIDDEN)
+    const did = marksIn(db, DID)
     return {
       path,
       there: true,
@@ -144,14 +210,20 @@ export function databaseState(path: string): DatabaseState {
             head: [row["seq"], row["detail_hash"], row["prev_hash"]].join(":"),
           }),
       ...(hidden === undefined ? {} : { hidden }),
+      ...(did === undefined ? {} : { did }),
     }
   } finally {
     db.close()
   }
 }
 
-/** What a start writes in the audit log by itself: that it read its rules, and how the keychain was. */
-const STARTING: readonly GateAuditAction[] = [
+/**
+ * What an eido that nobody touched writes besides its reads: that it read its rules, how the
+ * keychain was, and that a connector's sign-in, tools or setup do not fit any more. The version
+ * before meets the same and decides it again. A connector whose turning off moves the control
+ * checkpoint is not here.
+ */
+const BY_ITSELF: ReadonlySet<string> = new Set<GateAuditAction>([
   "policy.loaded",
   "policy.rejected",
   "policy.sensitivity.rejected",
@@ -159,30 +231,42 @@ const STARTING: readonly GateAuditAction[] = [
   "owner_config.rejected",
   "control.keychain_locked",
   "control.keychain_lock_cleared",
-]
-
-/**
- * What an eido that nobody touched writes: a start's own rows, and the background reads that went
- * well. Those are exact names, never prefixes: they changed nothing outside this Mac and nothing the
- * owner decided, and the version before reads the same things again. A read that was refused or
- * failed has another name and counts, because it can turn a connector off.
- */
-const BY_ITSELF: ReadonlySet<string> = new Set([
-  ...STARTING,
-  ...GATE_AUDIT_READ_ACTIONS,
+  "connector.rechecked",
+  "connector.disabled_auth_failed",
+  "connector.disabled_outdated",
+  "connector.disabled_drift",
+  "connector.drift_changed",
+  "grant_revoked",
+  "egress_refused",
 ])
 
-/** Moves a proposal from one state to the next, whoever does it. */
-const STEP: GateAuditAction = "intent.transition"
+/** Background reads. They changed nothing outside this Mac, and the version before makes them again. */
+const READS: ReadonlySet<string> = new Set(GATE_AUDIT_READ_ACTIONS)
+/** How a read ended that brought nothing back. */
+const NO_READ = /\.(?:not_found|(?:failed|refused)(?:\..+)?)$/
+
+/** A notification that was sent or not, whatever about. */
+const NOTICE = /^push\.[a-z_]*(?:sent|failed|gone|refused_egress|unavailable)\b/
 
 /**
- * Whether eido writes such a row by itself. That includes a waiting proposal it lets go: the way to
- * do it is gone, the to-do is like that already, or the owner's rules had closed it. As `system` the
- * gate can do nothing else to a proposal (`EDGES` in its intents.ts), so nothing ran and nobody
- * decided; to the version before it waits again, and that one lets it go or asks.
+ * The gate taking in what core suggests, by who wrote the row. A suggestion that still waits, or
+ * was let go, never ran, and nobody decided it: core's database goes back too, so the version
+ * before suggests it again. One that ran has rows of the executor, and one from outside this Mac
+ * has a row that says so; neither is here.
  */
+const SUGGESTING: Readonly<Record<string, readonly string[]>> = {
+  "intent.proposed": ["data-plane"],
+  "intent.transition": ["policy", "system"],
+  "intent.tier_escalated": ["policy"],
+  "intent.duplicate_proposal": ["policy"],
+} satisfies Partial<Record<GateAuditAction, readonly string[]>>
+
+/** Whether eido writes such a row by itself, so that going back forgets no decision with it. */
 const byItself = (action: string, actor: string): boolean =>
-  BY_ITSELF.has(action) || (action === STEP && actor === "system")
+  BY_ITSELF.has(action) ||
+  READS.has(action.replace(NO_READ, "")) ||
+  NOTICE.test(action) ||
+  SUGGESTING[action]?.includes(actor) === true
 
 /**
  * Whether the audit log at `path` still holds `head`, with nothing after it but what eido writes by
@@ -244,6 +328,9 @@ export function restoreDatabase(
   copy: string,
   was: Pick<DatabaseState, "there">
 ): void {
+  // Asked first: without its copy, what is there now is all there is.
+  if (was.there && !existsSync(copy))
+    throw new Error(`the copy of ${path} is gone`)
   for (const suffix of BESIDE) rmSync(`${path}${suffix}`, { force: true })
   if (!was.there) {
     rmSync(path, { force: true })

@@ -1,9 +1,16 @@
 // The mark a finished version directory carries: which web settings its build was made with. A
 // directory without it was cut off and is made again, never run.
 import { createHash } from "node:crypto"
-import { lstatSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs"
 import { join } from "node:path"
 
+import { WEB_LIVE_DIR } from "../stack/web-build.ts"
 import { readText, writeWhole } from "./files.ts"
 import { versionOf } from "./layout.ts"
 
@@ -28,6 +35,35 @@ export const markUnfinished = (dir: string): void =>
 /** Whether `dir` was built to its end, whatever the web settings were then: it can run. */
 export const isFinished = (dir: string): boolean =>
   /^[0-9a-f]{64}$/.test(readText(markOf(dir))?.trim() ?? "")
+
+/** The packages a start runs, whose own packages it needs. */
+const PARTS = ["infra", "packages/gate", "packages/core", "apps/web"] as const
+
+/** The names under `dependencies` in the package.json at `path`; none when it cannot be read. */
+function dependencies(path: string): string[] {
+  try {
+    const value: unknown = JSON.parse(readText(path) ?? "")
+    if (typeof value !== "object" || value === null) return []
+    const found: unknown = Reflect.get(value, "dependencies")
+    return typeof found === "object" && found !== null ? Object.keys(found) : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Whether what a start of `dir` needs beside its commit's own files is there: every package its
+ * parts name, and the web app's build once there was one. Somebody who frees room on the disk, or a
+ * program that cleans up, can take these away while eido runs, and it notices at the next start.
+ */
+export const hasParts = (dir: string): boolean =>
+  existsSync(join(dir, "infra", "stack", "bin.ts")) &&
+  PARTS.every((part) =>
+    dependencies(join(dir, part, "package.json")).every((name) =>
+      existsSync(join(dir, part, "node_modules", name))
+    )
+  ) &&
+  (!isFinished(dir) || existsSync(join(dir, "apps", "web", WEB_LIVE_DIR)))
 
 /** Whether `dir` was built to its end, with the web settings as they are now. */
 export const isBuilt = (dir: string, webEnv: string): boolean =>

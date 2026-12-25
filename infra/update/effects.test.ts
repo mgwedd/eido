@@ -8,6 +8,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -245,7 +246,8 @@ posix("this Mac", () => {
     git("init", "--quiet", "--initial-branch=main")
     put("infra/update/run.ts", "")
     put(".gitignore", "node_modules\n.env*\n.next*\n")
-    put("apps/web/page", "")
+    put("infra/stack/bin.ts", "")
+    put("apps/web/package.json", '{"dependencies":{"next":"1.0.0"}}')
     put("infra/model.lock", LOCK("b1"))
     first = commit()
     put("infra/model.lock", LOCK("b2"))
@@ -260,7 +262,7 @@ posix("this Mac", () => {
     script(
       "pnpm",
       `echo "pnpm $* in $PWD, $CI $EIDO_X" >> '${dir}/calls'
-if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next; fi
+if [ "$1" = install ]; then mkdir -p node_modules apps/web/node_modules/next; else mkdir -p apps/web/.next; fi
 [ ! -e '${dir}/full' ] || { echo ENOSPC >&2; exit 1; }
 `
     )
@@ -349,7 +351,16 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     // Other web settings since: a new one is built with them, but this one can still be gone back to.
     writeFileSync(layout.webEnv, "A=2")
     expect(await m.built(second)).toBe(false)
-    expect(await m.whole(second)).toBe(true)
+    expect(m.whole(second)).toBe(true)
+    // What a program that frees room on the disk may take away: it cannot start again without.
+    for (const part of ["node_modules", ".next-live"]) {
+      const at = join(version, "apps/web", part)
+      renameSync(at, `${at}-away`)
+      expect(m.whole(second)).toBe(false)
+      expect(m.startable(second)).toBe(false)
+      renameSync(`${at}-away`, at)
+      expect(m.startable(second)).toBe(true)
+    }
     writeFileSync(layout.webEnv, "A=1")
     // The version that runs is never made again: that would begin with removing it.
     pointCurrent(layout, second)
@@ -359,8 +370,8 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     // Somebody changed a file in it: it is not the approved commit any more.
     writeFileSync(join(version, "infra/update/run.ts"), "evil")
     expect(await m.built(second)).toBe(false)
-    expect(await m.whole(second)).toBe(false)
     await m.removeVersion(second)
+    expect(m.whole(second)).toBe(false)
     expect(existsSync(version)).toBe(false)
   })
 
@@ -661,7 +672,7 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     expect(m.current()).toBe(OLD)
     await m.clean(EMPTY_HISTORY)
     expect(m.current()).toBe(OLD)
-    await m.stopStack()
+    await m.stopStack([])
     expect(await m.portsInUse()).toEqual([])
     const { gate = "", core = "" } = m.databases()
     // The databases come on top of a version: a copy, and what a migration writes.

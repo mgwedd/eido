@@ -104,8 +104,8 @@ export function createUpdateRoutes(deps: UpdateRouteDeps) {
     const { history, journal } = deps.state()
     const running = deps.running()
     const newer = history.found?.from === running ? history.found : undefined
-    const held = newer !== undefined && newer.commit === history.wentBack
-    const found = held ? undefined : newer
+    const known = newer !== undefined && newer.commit === history.wentBack
+    const found = known && history.again !== true ? undefined : newer
     const block = await blocked(found?.node)
     const installed = history.installed
     return {
@@ -131,7 +131,7 @@ export function createUpdateRoutes(deps: UpdateRouteDeps) {
       ...(found === undefined || block !== undefined || journal !== undefined
         ? {}
         : { offer: offers.for(found) }),
-      ...(held && journal === undefined ? { wentBackFrom: newer.commit } : {}),
+      ...(known && journal === undefined ? { wentBackFrom: newer.commit } : {}),
       ...(journal === undefined ? {} : { run: runView(journal) }),
       ...(history.last === undefined ? {} : { last: history.last }),
     }
@@ -311,8 +311,8 @@ export function createUpdateRoutes(deps: UpdateRouteDeps) {
           const { history, journal } = deps.state()
           if (journal !== undefined || starting)
             return refuse(409, "busy", "an update is running")
-          const { wentBack, ...rest } = history
-          if (wentBack !== undefined) deps.writeHistory(rest)
+          if (history.wentBack !== undefined && history.again !== true)
+            deps.writeHistory({ ...history, again: true })
           return { status: 200, body: await view() }
         }
         case "POST /update/start":

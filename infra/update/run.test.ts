@@ -90,6 +90,7 @@ describe("an update", () => {
       "forget copies",
       "repoint",
       "clean",
+      "load agent",
       "journal removed",
     ])
   })
@@ -195,6 +196,12 @@ describe("an update", () => {
     world.write(world.journal())
     expect(await world.go(true)).toBe("went_back")
     expect(world.history()).toMatchObject({ wentBack: NEW, found })
+    // Asked for again, it is held back again when it fails again.
+    world.disk.history = formatHistory({ ...world.history(), again: true })
+    world.write(world.journal({ id: "2".repeat(32) }))
+    expect(await world.go(true)).toBe("went_back")
+    expect(world.history()).toMatchObject({ wentBack: NEW })
+    expect(world.history().again).toBeUndefined()
     world.versions[NEW] = { schema: 2 }
     world.write(world.journal({ id: "1".repeat(32) }))
     expect(await world.go(true)).toBe("installed")
@@ -221,8 +228,6 @@ describe("an update", () => {
     // The first one is back by then, and is put back once more.
     ["restore core", {}],
     ["current a", {}],
-    // The version before, which was never made ready: there was no room for it either.
-    ["build a", { layout: "checkout" }],
   ])(
     "goes back at once when the new version fills the disk at the step %j, by giving up that version first",
     async (at, options) => {
@@ -242,6 +247,120 @@ describe("an update", () => {
       expectWhole(world)
     }
   )
+
+  it.each<[string, Options]>([
+    ["its web packages are gone", {}],
+    [
+      "its schema did not change either",
+      { versions: { [NEW]: { schema: 1, live: "silent" } } },
+    ],
+    [
+      "the new one was live already",
+      { versions: { [NEW]: { schema: 2, live: "silent" } } },
+    ],
+  ])(
+    "makes the version before again when it lost files while it ran and %s",
+    async (_, options) => {
+      const { world, outcome } = await update({
+        versions: { [NEW]: { schema: 2, migrates: "fails" } },
+        ...options,
+        spoiled: true,
+      })
+      // Only once it is needed: until then the new one may well work.
+      expect(world.names.indexOf("build a")).toBeGreaterThan(
+        world.names.indexOf("journal going-back")
+      )
+      expect(outcome).toBe("went_back")
+      expectWhole(world)
+    }
+  )
+
+  it("keeps the new version, and gives up the one that cannot start, when there is no room to begin going back", async () => {
+    const world = createWorld({
+      versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      spoiled: true,
+    })
+    const { write } = world.mac.journal
+    let full = 1
+    world.mac.journal.write = (journal) => {
+      if (journal.phase === "going-back" && full-- > 0)
+        throw Object.assign(new Error("full"), { code: "ENOSPC" })
+      write(journal)
+    }
+    world.write(world.journal())
+    expect(await world.go(true)).toBe("went_back")
+    const back = world.names.slice(world.names.indexOf("trial"))
+    expect(back.indexOf("current b")).toBeLessThan(
+      back.indexOf("remove version")
+    )
+    expectWhole(world)
+  })
+
+  it("puts nothing back while somebody still has a database open, and does once they are done", async () => {
+    const world = createWorld({
+      versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      openFor: 60,
+    })
+    world.write(world.journal())
+    expect(await world.go(true)).toBe("waiting")
+    expect(world.said.join("\n")).toContain("the databases, by pid 7")
+    expect(world.names).not.toContain("restore gate")
+    expect(world.memory.stack).toBeUndefined()
+    await world.settle()
+    expect(world.history().last?.result).toBe("went_back")
+    expectWhole(world)
+  })
+
+  it("looks again for parts of eido that were only just starting before it puts anything back", async () => {
+    const { world, outcome } = await update({
+      versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      openFor: 1,
+    })
+    expect(outcome).toBe("went_back")
+    const back = world.names.slice(world.names.indexOf("journal going-back"))
+    expect(back.filter((name) => name === "stop")).toHaveLength(2)
+    expectWhole(world)
+  })
+
+  it("loads the login agent after all when launchd refused it at first", async () => {
+    const { world, outcome } = await update({ refusesAgent: 1 })
+    expect(outcome).toBe("installed")
+    expect(world.memory.agentLoaded).toBe(true)
+  })
+
+  it("says so when going back drops what the owner did in core alone, and not otherwise", async () => {
+    const { last } = await update({
+      versions: { [NEW]: { schema: 2, live: "asks then silent" } },
+    })
+    expect(last).toMatchObject({ result: "went_back", lost: true })
+    for (const version of [
+      { schema: 2, live: "silent" },
+      // The version before reads the same databases on, with all that is in them.
+      { schema: 1, live: "asks then silent" },
+    ] as const) {
+      const { last: other } = await update({ versions: { [NEW]: version } })
+      expect(other?.result).toBe("went_back")
+      expect(other).not.toHaveProperty("lost")
+    }
+  })
+
+  it("does not call a version bad that never came to its trial", async () => {
+    const { world, outcome } = await update({ copyFails: "disk_full" })
+    expect(outcome).toBe("went_back")
+    expect(world.history().wentBack).toBeUndefined()
+  })
+
+  it("holds a version back that left this Mac without one that answers, too", async () => {
+    const { world, outcome } = await update({
+      versions: {
+        [OLD]: { schema: 1, live: "silent" },
+        [NEW]: { schema: 2, migrates: "fails" },
+      },
+    })
+    expect(outcome).toBe("stuck")
+    expect(world.disk.current).toBe(OLD)
+    expect(world.history().wentBack).toBe(NEW)
+  })
 
   it("waits and starts nothing when the disk stays full without the new version too", async () => {
     const { world, outcome } = await update({
@@ -391,9 +510,20 @@ describe("the first update, from a checkout", () => {
     expectWhole(world)
   })
 
-  it("waits, starts nothing and tries again when the version before cannot be made", async () => {
-    const world = createWorld({
+  it("stops nothing when the version before cannot be made ready", async () => {
+    const { world, outcome } = await update({
       layout: "checkout",
+      versions: { [OLD]: { schema: 1, builds: "fails" } },
+    })
+    expect(outcome).toBe("nothing_changed")
+    expect(world.names).not.toContain("stop")
+    expect(world.memory.stack).toBe(OLD)
+    expectWhole(world)
+  })
+
+  it("waits, starts nothing and tries again when the version before cannot be made again", async () => {
+    const world = createWorld({
+      spoiled: true,
       versions: {
         [OLD]: { schema: 1, builds: "fails" },
         [NEW]: { schema: 2, migrates: "fails" },
@@ -544,7 +674,7 @@ describe("a cut at any step", () => {
       ["went_back", "nothing_changed"],
     ],
     [
-      "a way back to a version somebody changed a file in",
+      "a way back to a version that lost files while it ran",
       {
         spoiled: true,
         versions: { [NEW]: { schema: 2, migrates: "fails" } },
@@ -588,12 +718,21 @@ describe("a cut at any step", () => {
     return world.names.length
   }
 
+  /**
+   * The first step to cut at. A version that lost files cannot start again after a power cut, with
+   * or without an update; from the moment it is stopped for one, the update has to see to that.
+   */
+  async function begins(options: Options): Promise<number> {
+    if (options?.spoiled !== true) return 0
+    return (await update(options)).world.names.indexOf("journal stopping") + 1
+  }
+
   it.each(SCENES)(
     "%s ends whole, wherever it is cut off",
     async (_, options, results) => {
       const total = await steps(options)
       expect(total).toBeGreaterThan(5)
-      for (let at = 0; at < total; at++)
+      for (let at = await begins(options); at < total; at++)
         for (const when of WHEN)
           for (const how of HOW) {
             const context = `cut ${when} step ${String(at)} by ${how}`
@@ -623,7 +762,7 @@ describe("a cut at any step", () => {
     "%s ends whole when the way back or forward is cut off again",
     async (_, options) => {
       const total = await steps(options)
-      for (let first = 0; first < total; first++)
+      for (let first = await begins(options); first < total; first++)
         for (let second = 0; second < 14; second++)
           for (const when of WHEN) {
             const how = HOW[(first + second) % 2] ?? "power"
