@@ -1,5 +1,5 @@
 import { getEnrolledPasskey } from "@/lib/auth/passkey"
-import { tracedFetch } from "@/lib/traced-fetch"
+import { READ_LIMIT_MS, tracedFetch } from "@/lib/traced-fetch"
 import {
   confirmFor,
   validateGateApiError,
@@ -91,7 +91,8 @@ export async function prepareApproval(
         cache: "no-store",
         body: "{}",
         signal,
-      }
+      },
+      READ_LIMIT_MS
     )
   } catch {
     return failure("network", "No connection to your Mac.")
