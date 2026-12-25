@@ -4,8 +4,8 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
-import { lastWent } from "../lib/queue/routine"
-import { fromRoutines, preparedOf } from "./fixtures/from-routines"
+import { sinceLast } from "../lib/queue/routine"
+import { fromRoutines, landlord, preparedOf } from "./fixtures/from-routines"
 import { press, ready, tick } from "./batch-gate-stub"
 import { linksOf } from "./sections"
 import { serveAnswers, settled, type Answers } from "./thing-gate"
@@ -86,6 +86,20 @@ test("a routine whose first change this is has no last one", async () => {
   expect(card("plants-2")?.textContent).not.toContain("The last one")
 })
 
+test("a change that is no longer what the last one was says so in place of when that went", async () => {
+  const { id, name } = landlord
+  answers["/api/gate/approvals/note-1/nonce"] = {
+    ...preparedOf(fromRoutines[0], sha256),
+    routine: { id, name, changed: true },
+  }
+  await show()
+  const said = card("note-1")?.textContent
+  expect(said).toContain(
+    "From your routine Note to the landlord. You changed it since the last one went."
+  )
+  expect(said).not.toContain("The last one went")
+})
+
 test("a waiting row names its routine too", async () => {
   await show()
   expect(row("plants-2")).toMatch(
@@ -128,10 +142,11 @@ test("two changes that read the same each keep the name of their routine when ap
 
 test("the year of the last one is said only when it is not this one", () => {
   const now = new Date("2026-12-24T12:00:00.000Z")
-  expect(lastWent("2026-12-01T14:12:00.000Z", now)).toBe(
+  const last = (at: string) => sinceLast({ id: "a", name: "A", last: at }, now)
+  expect(last("2026-12-01T14:12:00.000Z")).toBe(
     "The last one went on December 1."
   )
-  expect(lastWent("2025-12-01T14:12:00.000Z", now)).toBe(
+  expect(last("2025-12-01T14:12:00.000Z")).toBe(
     "The last one went on December 1, 2025."
   )
 })

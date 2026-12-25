@@ -162,6 +162,10 @@ function MailFields({
     <>
       <Pills
         label="Whose mail"
+        tip={{
+          label: "What mail can do here",
+          text: "Only mail whose sender’s address checks out starts this. Nothing a mail says can change the routine.",
+        }}
         value={
           people === undefined ? "any" : when.answers ? "answers" : "people"
         }
@@ -234,8 +238,8 @@ export function WhenPicker({
           <NumberField
             label="Days before"
             tip={{
-              label: "The day it is due",
-              text: "0 is the day the bill is due.",
+              label: "What counts as a bill",
+              text: "A bill is anything with an amount and a due date. 0 days before is the day it is due.",
             }}
             value={when.daysBefore}
             min={0}

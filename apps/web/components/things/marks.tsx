@@ -27,6 +27,15 @@ export function Dot({ mark }: { mark: Mark }) {
   )
 }
 
+/** A mark in a column of its own, so what stands beside any of them lines up. */
+export function MarkColumn({ mark }: { mark: Mark }) {
+  return (
+    <span className="flex h-6 w-3.5 shrink-0 items-center justify-center">
+      <Dot mark={mark} />
+    </span>
+  )
+}
+
 /**
  * Where something goes: from, a line, to. Dashed until the owner approves it. Both ends stand whole,
  * however long: an address cut short could be anybody's.

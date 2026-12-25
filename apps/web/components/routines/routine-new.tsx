@@ -21,11 +21,7 @@ import {
 import { comingRuns } from "@/lib/routines/runs"
 
 /** The day of the first run of a routine that is not saved yet, or today for one an event starts. */
-export function firstDate(
-  routine: GateRoutine,
-  timezone: string,
-  now: Date
-): string {
+function firstDate(routine: GateRoutine, timezone: string, now: Date): string {
   const [first = now] = comingRuns(routine, { timezone, now, count: 1 })
   return localParts(first, timezone).date
 }

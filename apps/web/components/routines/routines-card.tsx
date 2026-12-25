@@ -276,7 +276,12 @@ function Ready({
       return (
         <>
           {back}
-          <RoutineSentenceForm onStart={(write) => setDraft(NEW, write)} />
+          <RoutineSentenceForm
+            onStart={(write) => {
+              setDraft(NEW, write)
+              go({ at: "new" })
+            }}
+          />
         </>
       )
     return (

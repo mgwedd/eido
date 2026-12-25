@@ -1,5 +1,7 @@
 "use client"
 
+import * as React from "react"
+
 import { dateInWords, type BlankFacts } from "@eido/schemas"
 import { Exact } from "@/components/exact"
 import type { Step } from "@/lib/routines/edit"
@@ -20,6 +22,16 @@ function Filled({ text, facts }: { text: string; facts: BlankFacts }) {
       </mark>
     )
   )
+}
+
+/** Every address, however many. */
+function Addresses({ list }: { list: readonly string[] }) {
+  return list.map((address, at) => (
+    <React.Fragment key={at}>
+      {at === 0 ? "" : ", "}
+      <Exact>{address}</Exact>
+    </React.Fragment>
+  ))
 }
 
 function Line({
@@ -54,11 +66,11 @@ export function RoutinePaper({
       <div className="rounded-xl border">
         <dl className="divide-y">
           <Line label="To">
-            <Exact>{step.to.join(", ")}</Exact>
+            <Addresses list={step.to} />
           </Line>
           {step.cc === undefined ? null : (
             <Line label="Copy to">
-              <Exact>{step.cc.join(", ")}</Exact>
+              <Addresses list={step.cc} />
             </Line>
           )}
           <Line label="Subject">

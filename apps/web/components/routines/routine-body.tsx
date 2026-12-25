@@ -6,6 +6,7 @@ import { addDays, localParts, type GateRoutine } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { SaveNotice } from "@/components/access/access-bar"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Exact } from "@/components/exact"
 import { InfoTip } from "@/components/info-tip"
 import { RoutinePanel } from "@/components/routines/routine-panel"
 import { RoutinePaper } from "@/components/routines/routine-paper"
@@ -14,8 +15,8 @@ import {
   RoutineSentence,
 } from "@/components/routines/routine-sentence"
 import { TrialResult, useTrial } from "@/components/routines/routine-try"
-import { MarkColumn } from "@/components/routines/step-result"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
+import { MarkColumn } from "@/components/things/marks"
 import type { Routines } from "@/hooks/use-routines"
 import {
   samePlace,
@@ -89,7 +90,7 @@ function Gaps({
               className="h-auto min-h-11 max-w-full px-0 text-left whitespace-normal text-wait"
               onClick={() => onOpen(place)}
             >
-              {text}
+              <Exact>{text}</Exact>
             </Button>
           </li>
         ))}
@@ -219,8 +220,8 @@ export function RoutineBody({
       <Notes routine={routine} />
       {routine.steps.map((step, at) =>
         step.do !== "email" ||
-        // A try shows them as the gate would hold them.
-        trial?.status === "done" ||
+        // A try shows it as the gate would hold it.
+        (trial?.status === "done" && trial.steps[at]?.intent !== undefined) ||
         samePlace(place, { blank: "do", step: at }) ? null : (
           <RoutinePaper key={at} step={step} facts={facts} />
         )

@@ -127,12 +127,14 @@ export function AddressesField({
   label,
   tip,
   placeholder,
+  autoFocus = false,
   value,
   onChange,
 }: {
   label: string
   tip?: Tip
   placeholder: string
+  autoFocus?: boolean
   value: readonly string[]
   onChange: (value: string[]) => void
 }) {
@@ -144,6 +146,7 @@ export function AddressesField({
         id={id}
         value={typed}
         placeholder={placeholder}
+        autoFocus={autoFocus}
         inputMode="email"
         autoComplete="off"
         autoCapitalize="off"

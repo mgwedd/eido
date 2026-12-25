@@ -8,9 +8,10 @@ import {
   type RoutineBlank,
 } from "@eido/schemas"
 import { cn } from "@eido/ui/lib/utils"
+import { Exact } from "@/components/exact"
 import { samePlace, type Place } from "@/lib/routines/edit"
 import type { Gap } from "@/lib/routines/gaps"
-import { shownRoutine } from "@/lib/routines/shown"
+import { listened, shownRoutine } from "@/lib/routines/shown"
 
 export const PLACE_NAMES: Readonly<Record<RoutineBlank | "name", string>> = {
   name: "Name",
@@ -28,7 +29,7 @@ export const placeKey = ({ blank, step }: Place): string =>
 const STOP = /^[,.]/
 
 /** One blank: a button that opens what it can be. Dashed while it still has to be filled in. */
-export function Blank({
+function Blank({
   place,
   text,
   after = "",
@@ -65,11 +66,36 @@ export function Blank({
             : "decoration-muted-foreground"
         )}
       >
-        {text}
+        <Exact>{text}</Exact>
       </span>
       {after}
     </button>
   )
+}
+
+const either = new Intl.ListFormat("en-US", { type: "disjunction" })
+
+/** The sentence has only the names of the people whose mail counts. This says who they are. */
+function Listened({ routine }: { routine: GateRoutine }) {
+  return listened(routine).map(({ name, counts }, at) => (
+    <p
+      key={at}
+      data-listened
+      className="text-sm [overflow-wrap:anywhere] text-muted-foreground"
+    >
+      <Exact>{name}</Exact> is{" "}
+      {either
+        .formatToParts(counts)
+        .map(({ type, value }, part) =>
+          type === "element" ? (
+            <Exact key={part}>{value}</Exact>
+          ) : (
+            <React.Fragment key={part}>{value}</React.Fragment>
+          )
+        )}
+      .
+    </p>
+  ))
 }
 
 /** A routine as one sentence, with its name over it where nothing else says it. */
@@ -134,6 +160,7 @@ export function RoutineSentence({
           )
         })}
       </p>
+      <Listened routine={routine} />
     </div>
   )
 }

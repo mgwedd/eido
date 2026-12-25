@@ -146,7 +146,7 @@ export const sameRoutines: (
 ) => boolean = same
 
 /** Eight characters that make an id nobody else has. */
-export const uniquePart = (): string => crypto.randomUUID().slice(0, 8)
+const uniquePart = (): string => crypto.randomUUID().slice(0, 8)
 
 /** "note-to-the-landlord-1f2e3d4c": the gate's pattern, and never over its 40 characters. */
 export function routineId(name: string, unique: string): string {

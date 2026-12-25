@@ -40,9 +40,11 @@ export function FilterPills({
         <ToggleGroupItem
           key={option.value}
           value={option.value}
-          className="min-h-11 max-w-full rounded-full px-4 aria-pressed:bg-foreground aria-pressed:text-background"
+          className="h-auto min-h-11 max-w-full rounded-[1.375rem] px-4 py-1.5 whitespace-normal aria-pressed:bg-foreground aria-pressed:text-background"
         >
-          <span className="truncate">{option.label}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {option.label}
+          </span>
         </ToggleGroupItem>
       ))}
     </ToggleGroup>

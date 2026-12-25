@@ -15,7 +15,7 @@ import { failedRow, unknownRow } from "./fixtures/exec-outcome"
 import {
   coreRoutines,
   gateRoutines,
-  routine,
+  inForce,
   run,
 } from "./fixtures/from-routines"
 import { briefWith, pendingIntents } from "./fixtures/today"
@@ -190,19 +190,42 @@ test("a routine that could not do a step and one that Claude suggests each lead 
   )
 })
 
+test("a suggestion shows though core does not say how the routines ran", async () => {
+  const answers: Answers = {
+    ...full(),
+    [ROUTINES]: gateRoutines(),
+    [RUNS]: 503,
+  }
+  serveAnswers(answers)
+  await show()
+  const suggested = "/?open=routines&suggested=suggestion-1"
+  expect(chips()).toContainEqual([
+    "Claude suggests a routine: Reply to the surveyor",
+    suggested,
+  ])
+  expect(container.querySelector("[role=alert]")?.textContent).toBe(
+    "Couldn't load your routines."
+  )
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  await show({}, "full")
+  const needs = sectionOf(container, "Needs you")
+  expect(linksOf(needs).at(-1)?.[1]).toBe(suggested)
+  expect(needs?.querySelector("[role=alert]")?.textContent).toBe(
+    "Couldn't check your routines."
+  )
+})
+
 test("several routines that ask are one chip each way, which opens them all", async () => {
   const other = { id: "second", name: "Second" }
   const [suggested] = gateRoutines().suggested
   if (suggested === undefined) throw new Error("no suggestion")
-  const since = "2026-10-01T00:00:00.000Z"
   const history = [run({ at: "2026-10-17T20:00:00.000Z" })]
   serveAnswers({
     ...full(),
     [ROUTINES]: gateRoutines({
-      routines: [
-        { routine: routine(), since },
-        { routine: routine(other), since },
-      ],
+      routines: [inForce(), inForce(other)],
       suggested: [suggested, { ...suggested, id: "suggestion-2" }],
     }),
     [RUNS]: {
