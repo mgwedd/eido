@@ -92,6 +92,7 @@ describe("settings mode and remote inference", () => {
                 Promise.reject(new Error("not read")),
               models: () => Promise.reject(new Error("not read")),
               webSessionKey: () => Promise.reject(new Error("not read")),
+              webSessionLive: () => Promise.reject(new Error("not read")),
               recordToolCall: () => Promise.resolve({ seq: 1 }),
             },
           }),

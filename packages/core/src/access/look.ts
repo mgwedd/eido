@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import type {
   AccessArea,
   AccessDecision,
@@ -7,7 +6,6 @@ import type {
   GateAssistantLookTexts,
   GateAssistantTextTarget,
   GateAssistantWorkPoll,
-  SensitiveWords,
 } from "@eido/schemas"
 import {
   searchWords,
@@ -16,13 +14,23 @@ import {
   viewHolds,
   viewItem,
 } from "@eido/schemas"
-import { queuedModelClient } from "../extraction/ingest"
 import { conversationKey, textTarget } from "../prepared/conversation"
-import type { WantedUnit } from "./ahead"
 import { readSummary } from "./cache"
-import { factsOf } from "./facts"
-import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
+import {
+  DAY_MS,
+  LOOK_DEADLINE_MS,
+  MAX_ANSWER_BYTES,
+  asking,
+  bytes,
+  createFacts,
+  isOpen,
+  orNothing,
+  within,
+} from "./facts"
+import type { Facts, FactsDeps } from "./facts"
+import { summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
+import { owedPlaces } from "./owed"
 import { onStep } from "./pace"
 import {
   SHOWN_FROM,
@@ -30,14 +38,13 @@ import {
   judgementsFor,
   namesSensitive,
   topicsIn,
-  unitNamesSensitive,
 } from "./rules"
 import { TOPIC_LINE, cutFor, summaryLength } from "./summary"
 import type { SummaryWanted } from "./summary"
 import { MAX_ABOUT, breathe, withoutSecrets } from "./text"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
-import type { AccessTopic, Sure } from "./topics"
-import type { AccessUnit, PlacedUnit, UnitReader, UnitRef } from "./units"
+import type { AccessTopic } from "./topics"
+import type { AccessUnit, PlacedUnit } from "./units"
 
 // Core's answers to the gate's `look` and `look_texts` jobs (ADR 0023). The first says which items
 // a remote agent may be given something of, as facts and never content; the gate decides on each,
@@ -60,14 +67,7 @@ type TextTargetJob = Extract<Job, { kind: "text_target" }>
 type Fact = GateAssistantLookFacts["items"][number]
 type Text = GateAssistantLookTexts["items"][number]
 
-/** How long either job may take, just inside the gate's own wait for a quick job (10 s). */
-const LOOK_DEADLINE_MS = 8_000
-/** How long the gate has to ask for the texts of what a look reported. */
-const REPORTED_MS = 2 * 60_000
-/** The gate refuses an answer over 64 KiB; this leaves room for its envelope. */
-export const MAX_ANSWER_BYTES = 60 * 1024
 const MAX_TEXT_CHARS = 40_000
-const DAY_MS = 86_400_000
 /** Summaries one search has written later, for items it could match by nothing else. */
 const MOST_WANTED = 10
 /** How long a list goes on past items its reader can never be given. */
@@ -75,25 +75,7 @@ const LIST_MS = 5_000
 /** How long a search, or the list of threads, waits to hear which model there is. */
 const MODEL_WAIT_MS = 2_000
 
-export interface LookDeps {
-  db: DatabaseSync
-  reader: UnitReader
-  /** The model on the Mac; rejects when there is none or it is away. */
-  model: () => Promise<AccessModel>
-  /** Whether the owner's rules, as last heard, give anyone anything in an area. */
-  opensArea: (area: AccessArea) => boolean
-  /** Whether the texts that are stored are those of the conversations the owner has open now. */
-  textsCurrent: () => boolean
-  /** Items somebody just asked for whose judgement or summary was not ready. */
-  wanted: (
-    unit: WantedUnit,
-    topics: readonly AccessTopic[],
-    summary?: SummaryWanted
-  ) => void
-  /** What makes a text sensitive to the owner. */
-  words: () => SensitiveWords
-  now?: () => number
-  deadlineMs?: number
+export interface LookDeps extends FactsDeps {
   /** Stands in for the length of a search's step. */
   stepMs?: number
 }
@@ -114,6 +96,12 @@ export interface Look {
     signal: AbortSignal
   ) => Promise<(mail: string) => ThreadMail[]>
   look: (job: LookJob, signal: AbortSignal) => Promise<GateAssistantLookFacts>
+  /** The same facts about these items, for a caller that found them another way. */
+  facts: (
+    units: readonly AccessUnit[],
+    topics: readonly AccessTopic[],
+    signal: AbortSignal
+  ) => Promise<GateAssistantLookFacts>
   texts: (
     job: LookTextsJob,
     signal: AbortSignal
@@ -124,119 +112,23 @@ export interface Look {
   ) => Promise<GateAssistantTextTarget>
 }
 
-/** Where a version of an item that a look reported is, and when it last was. */
-interface Reported {
-  ref: UnitRef
-  at: number
-}
-
-const bytes = (value: unknown): number =>
-  Buffer.byteLength(JSON.stringify(value))
-
-/** Runs `work` with a signal that aborts at the deadline, or when `signal` does. */
-async function within<T>(
-  ms: number,
-  signal: AbortSignal,
-  work: (signal: AbortSignal) => Promise<T>
-): Promise<T> {
-  const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), ms)
-  try {
-    return await work(AbortSignal.any([signal, timeout.signal]))
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/** `work`, or undefined once `signal` aborts or when it fails: the answer then goes without it. */
-function orNothing<T>(
-  work: Promise<T>,
-  signal: AbortSignal
-): Promise<T | undefined> {
-  return new Promise((resolve) => {
-    const stop = (): void => resolve(undefined)
-    if (signal.aborted) stop()
-    signal.addEventListener("abort", stop, { once: true })
-    work.then(resolve, stop)
-  })
-}
-
-export function createLook(deps: LookDeps): Look {
+export function createLook(
+  deps: LookDeps,
+  /** Shared with the job that reports changes, whose texts are asked for here too. */
+  facts: Facts = createFacts(deps)
+): Look {
   const { db, reader } = deps
   const now = deps.now ?? Date.now
   const deadlineMs = deps.deadlineMs ?? LOOK_DEADLINE_MS
-  /**
-   * By item and version, so its texts are those of the version the gate decided on. Looks overlap,
-   * and one can ask for the same texts again, so only time takes anything out of it.
-   */
-  const reported = new Map<string, Reported>()
-  const versionKey = ({ id, version }: Pick<AccessUnit, "id" | "version">) =>
-    `${id}\0${version}`
-
-  function forget(): void {
-    for (const [key, { at }] of reported)
-      if (now() - at > REPORTED_MS) reported.delete(key)
-  }
-
-  /** Behind the owner's own questions, and ahead of the work nobody waits for. */
-  const asking = (model: AccessModel, signal: AbortSignal) => ({
-    db,
-    client: queuedModelClient(model.queue, "assistant"),
-    model,
-    signal,
-  })
-
-  const isOpen = (area: AccessArea): boolean =>
-    (area !== "texts" || deps.textsCurrent()) && deps.opensArea(area)
-
   const modelSoon = (signal: AbortSignal): Promise<AccessModel | undefined> =>
     within(MODEL_WAIT_MS, signal, (deadline) =>
       orNothing(deps.model(), deadline)
     )
 
-  /** What was judged of an item before. */
-  const known = (
-    unit: PlacedUnit | AccessUnit,
-    needed: readonly AccessTopic[],
-    model: AccessModel | undefined
-  ): ReadonlyMap<string, Sure> =>
-    model === undefined
-      ? new Map()
-      : judgedUnit(db, unit, needed, model.modelId)
-
-  /** What the model says of a unit: from the cache, or asked now while there is time. */
-  async function judge(
-    unit: AccessUnit,
-    needed: readonly AccessTopic[],
-    model: AccessModel | undefined,
-    signal: AbortSignal
-  ): Promise<ReadonlyMap<string, Sure>> {
-    if (model !== undefined) {
-      const judged = await orNothing(
-        judgeUnit(asking(model, signal), unit, needed),
-        signal
-      )
-      if (judged?.size === needed.length) return judged
-    }
-    // Judged for the next time somebody asks, then.
-    deps.wanted(unit, needed)
-    return known(unit, needed, model)
-  }
-
-  const factOf = (
-    unit: AccessUnit,
-    { matches, sensitive }: { matches: AccessTopicMatches; sensitive: boolean }
-  ): Fact => ({
-    ...factsOf(unit),
-    version: unit.version,
-    matches,
-    sensitive: sensitive || unitNamesSensitive(unit, deps.words()),
-    length: unit.length,
-  })
-
   async function summary(
     unit: AccessUnit,
     wanted: SummaryWanted,
+    followed: boolean,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<string | undefined> {
@@ -253,10 +145,10 @@ export function createLook(deps: LookDeps): Look {
       model === undefined
         ? undefined
         : await orNothing(
-            summarizeUnit(asking(model, signal), unit, length, hidden),
+            summarizeUnit(asking(db, model, signal), unit, length, hidden),
             signal
           )
-    if (made === undefined) deps.wanted(unit, [], wanted)
+    if (made === undefined) await facts.want(unit, [], followed, wanted)
     // A shorter one is within what the reader may have, and better than none.
     return made ?? stored?.text
   }
@@ -264,6 +156,7 @@ export function createLook(deps: LookDeps): Look {
   async function textOf(
     asked: LookTextsJob["items"][number],
     unit: AccessUnit,
+    followed: boolean,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<Text> {
@@ -283,6 +176,7 @@ export function createLook(deps: LookDeps): Look {
       const line = await summary(
         unit,
         { length: TOPIC_LINE, hide },
+        followed,
         model,
         signal
       )
@@ -295,7 +189,7 @@ export function createLook(deps: LookDeps): Look {
       return { ...text, text: cutFor("text", unit, hidden, MAX_TEXT_CHARS) }
     const length = summaryLength(cap)
     if (length === 0 || unit.text === "") return text
-    const made = await summary(unit, { length, hide }, model, signal)
+    const made = await summary(unit, { length, hide }, followed, model, signal)
     return made === undefined
       ? { ...text, later: true }
       : { ...text, summary: made }
@@ -420,10 +314,16 @@ export function createLook(deps: LookDeps): Look {
   type Opened = { sensitive: boolean; level: AccessDecision }
   type Found = { items: { unit: AccessUnit; fact: Fact }[]; more: boolean }
 
-  const placesOf = ({ area, days }: LookJob) => ({
-    area,
-    since: new Date(now() - days * DAY_MS),
-  })
+  const placesOf = ({ area, days, owed }: LookJob) => {
+    const since = new Date(now() - days * DAY_MS)
+    return {
+      area,
+      since,
+      ...(owed === true
+        ? { among: owedPlaces(db, area, since, new Date(now())) }
+        : {}),
+    }
+  }
 
   /** As many as fit in an answer the gate reads. */
   function fitting(items: Found["items"], more: boolean): Found {
@@ -437,10 +337,16 @@ export function createLook(deps: LookDeps): Look {
       : { items: items.slice(0, fit), more: true }
   }
 
+  /** What goes to the gate of them, after which it may ask for their texts. */
+  function reportOf({ items, more }: Found): GateAssistantLookFacts {
+    for (const { unit } of items) facts.report(unit)
+    return { items: items.map(({ fact }) => fact), more }
+  }
+
   /** The newest items the party may be given something of, each judged while there is time. */
   const list = (job: LookJob, signal: AbortSignal): Promise<Found> =>
     within(deadlineMs, signal, async (deadline) => {
-      const { area, limit, party, layers, skip = 0 } = job
+      const { limit, party, layers, skip = 0 } = job
       const units: AccessUnit[] = []
       for await (const unit of reader.items(
         placesOf(job),
@@ -456,12 +362,8 @@ export function createLook(deps: LookDeps): Look {
       const items: Found["items"] = []
       for (const unit of page) {
         await breathe()
-        const needed = judgementsFor(layers, unit, party, 1) ?? []
-        const judged = await judge(unit, needed, model, deadline)
-        items.push({
-          unit,
-          fact: factOf(unit, matchesOf(topicsIn(layers, area), judged)),
-        })
+        const fact = await facts.judge(unit, job, false, model, deadline)
+        items.push({ unit, fact })
       }
       return fitting(items, units.length > skip + limit)
     })
@@ -486,7 +388,7 @@ export function createLook(deps: LookDeps): Look {
           (placed) => {
             const needed = judgementsFor(layers, placed, party, SHOWN_FROM)
             if (needed === undefined) return false
-            const judged = known(placed, needed, model)
+            const judged = facts.judged(placed, needed, model)
             if (judged.size < needed.length) wanted.push([placed, needed])
             const { matches, sensitive } = matchesOf(
               topicsIn(layers, area),
@@ -518,7 +420,7 @@ export function createLook(deps: LookDeps): Look {
           if (held > 0)
             holding.push({
               unit,
-              fact: { ...factOf(unit, as), words: held },
+              fact: { ...facts.factOf(unit, as), words: held },
               dated: !as.level.hide.includes("when"),
             })
           else if (summary !== undefined && unwritten++ < MOST_WANTED)
@@ -551,7 +453,7 @@ export function createLook(deps: LookDeps): Look {
         const mails = units.flatMap(({ ref }): ThreadMail[] => {
           const placed = reader.placed(ref)
           if (placed === undefined) return []
-          const judged = known(placed, asked, model)
+          const judged = facts.judged(placed, asked, model)
           if (judged.size < asked.length) deps.wanted(placed, asked)
           const { matches, sensitive } = matchesOf(topics, judged)
           const secret = sensitive || namesSensitive(placed.named, deps.words())
@@ -561,24 +463,45 @@ export function createLook(deps: LookDeps): Look {
       }
     },
     look: async (job, signal) => {
-      forget()
+      facts.forget()
       // The gate asks only about what is open. A mistake there must not get the owner's texts.
       const nothing = { items: [], more: false }
-      if (!isOpen(job.area)) return nothing
+      if (!isOpen(deps, job.area)) return nothing
       const found =
         searchWords(job.about).length > 0
           ? await search(job, signal)
           : await list(job, signal)
       signal.throwIfAborted()
       // What was closed while the model read it is not given.
-      if (!isOpen(job.area)) return nothing
-      for (const { unit } of found.items)
-        reported.set(versionKey(unit), { ref: unit.ref, at: now() })
-      return { items: found.items.map(({ fact }) => fact), more: found.more }
+      return isOpen(deps, job.area) ? reportOf(found) : nothing
+    },
+    facts: async (units, topics, signal) => {
+      facts.forget()
+      const found = await within(deadlineMs, signal, async (deadline) => {
+        const model =
+          units.length === 0
+            ? undefined
+            : await orNothing(deps.model(), deadline)
+        const items: Found["items"] = []
+        for (const unit of units) {
+          await breathe()
+          const fact = await facts.judgeBy(
+            unit,
+            { needed: [SENSITIVE_TOPIC, ...topics], topics },
+            false,
+            model,
+            deadline
+          )
+          items.push({ unit, fact })
+        }
+        return fitting(items, false)
+      })
+      signal.throwIfAborted()
+      return reportOf(found)
     },
     texts: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {
-        forget()
+        facts.forget()
         const model = job.items.some(
           ({ part }) => part === "summary" || part === "about"
         )
@@ -589,20 +512,33 @@ export function createLook(deps: LookDeps): Look {
         const passwords = new Set<string>()
         for (const asked of job.items) {
           await breathe()
-          const known = reported.get(versionKey(asked))
-          const unit = known === undefined ? undefined : reader.read(known.ref)
-          // Not reported, or gone since: there is nothing to say about it.
-          if (known === undefined || unit === undefined) continue
+          const known = facts.known(asked)
+          if (known === undefined) {
+            items.push({ id: asked.id, unknown: true })
+            continue
+          }
+          const unit = reader.read(known.ref)
+          // Gone since: there is nothing to say about it.
+          if (unit === undefined) continue
           // Closed since it was reported.
-          if (!isOpen(unit.area)) continue
+          if (!isOpen(deps, unit.area)) continue
           areas.set(unit.id, unit.area)
-          // Something else than what the gate decided on. The next look judges it as it is now.
+          // Something else than what the gate decided on. The next look judges it as it is now, and
+          // for one that asked what changed it is listed once more, since it asks for an item once.
           if (unit.version !== asked.version) {
+            if (known.followed) await facts.again(unit)
             items.push({ id: asked.id, later: true })
             continue
           }
           for (const word of reader.passwordsOf(unit)) passwords.add(word)
-          items.push(await textOf(asked, unit, model, deadline))
+          items.push(await textOf(asked, unit, known.followed, model, deadline))
+        }
+        for (const other of job.beside ?? []) {
+          await breathe()
+          const known = facts.known(other)
+          const unit = known && reader.read(known.ref)
+          if (unit === undefined || !isOpen(deps, unit.area)) continue
+          for (const word of reader.passwordsOf(unit)) passwords.add(word)
         }
         const fit = await fitted(
           withoutPasswords(items, [...passwords]),
@@ -613,13 +549,13 @@ export function createLook(deps: LookDeps): Look {
         return {
           items: fit.filter(({ id }) => {
             const area = areas.get(id)
-            return area !== undefined && isOpen(area)
+            return area === undefined || isOpen(deps, area)
           }),
         }
       }),
     target: ({ item, party, layers }, signal) =>
       within(deadlineMs, signal, async (deadline) => {
-        const unit = isOpen("texts") ? reader.ofTexts(item) : undefined
+        const unit = isOpen(deps, "texts") ? reader.ofTexts(item) : undefined
         if (unit === undefined) return {}
         const { conversation, to, service } = textTarget(db, {
           key: conversationKey({ entityId: "", chat: unit.ref.chat }),
@@ -628,13 +564,15 @@ export function createLook(deps: LookDeps): Look {
         const needed = judgementsFor(layers, unit, party, 1)
         if (to === null || service === null || needed === undefined) return {}
         const model = await orNothing(deps.model(), deadline)
-        const judged = await judge(unit, needed, model, deadline)
-        signal.throwIfAborted()
-        const fact = factOf(
+        const fact = await facts.judgeBy(
           unit,
-          matchesOf(topicsIn(layers, unit.area), judged)
+          { needed, topics: topicsIn(layers, unit.area) },
+          false,
+          model,
+          deadline
         )
-        return isOpen("texts")
+        signal.throwIfAborted()
+        return isOpen(deps, "texts")
           ? { target: { item: fact, conversation, to, service } }
           : {}
       }),

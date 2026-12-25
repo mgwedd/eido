@@ -6,6 +6,7 @@ import type { MessagesSendCheck } from "../messages/proposal"
 import { ArgumentError, onlyKeys, requiredText } from "./args"
 import type { Args } from "./args"
 import {
+  keepRequestKey,
   MOST_WAITING,
   NEVER_AGAIN,
   tooManyWaiting,
@@ -140,13 +141,14 @@ export async function proposeText(
   // between here and storing it.
   if (messages.refusal !== undefined || !allowed(context, target))
     return NOT_FOR_YOU
-  const { db, party } = context
+  const { db, party, requestKey } = context
   const dayAgo = new Date(context.now() - TWIN_MS).toISOString()
   // All of this goes by the item it was asked for. That the same words went, wait or were turned
   // down for another item would tell that both are with one person.
   const about = [item]
   const twin = recentRemoteTwin(db, intent, party, dayAgo, about)
-  if (twin !== undefined)
+  if (twin !== undefined) {
+    if (requestKey !== undefined) keepRequestKey(context, requestKey, twin.id)
     return {
       outcome: "ok",
       value: {
@@ -156,6 +158,7 @@ export async function proposeText(
         next: `This same text was already sent or is on its way, so nothing new was made. ${NEVER_AGAIN}`,
       },
     }
+  }
   if (textTurnedDown(db, { item, text, party }, dayAgo)) return TURNED_DOWN
   const result = propose(db, context.policy, {
     intent,
@@ -165,6 +168,7 @@ export async function proposeText(
     rationale,
     documentIds: about,
     mostWaiting: MOST_WAITING,
+    ...(requestKey === undefined ? {} : { requestKey }),
   })
   if (!result.ok)
     return result.code === "too_many_waiting"

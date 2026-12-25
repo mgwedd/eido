@@ -11,6 +11,7 @@ import {
   syncTexts,
   text,
 } from "./connectors/messages/messages.test-support"
+import { ownerFetch, serveSignedIn } from "./api/session.test-support"
 import { markSentComplete } from "./connectors/mail/sent"
 import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
@@ -27,7 +28,6 @@ import {
   dataPlaneEnv,
   onDeviceSocketPath,
   runDataPlane,
-  serveDataPlane,
 } from "./main"
 import type { DataPlane } from "./main"
 
@@ -183,12 +183,15 @@ async function askPlane(env: Record<string, string>) {
     nextCursor: "{}",
   })
   markLookedThrough(plane.db, "a".repeat(64))
-  const api = await serveDataPlane(plane, config.api)
-  const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: "When was the invoice paid?" }),
-  })
+  const api = await serveSignedIn(plane, config.api)
+  const response = await ownerFetch(
+    `http://127.0.0.1:${String(api.port)}/ask`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ question: "When was the invoice paid?" }),
+    }
+  )
   const answer: unknown = await response.json()
   await api.close()
   return { status: response.status, answer }
@@ -371,12 +374,12 @@ describe("prepared replies", () => {
       nextCursor: "{}",
     })
     markSentComplete(db, "gmail")
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       plane.scheduleReplyObligations()
       await vi.waitFor(
         async () => {
-          const response = await fetch(
+          const response = await ownerFetch(
             `http://127.0.0.1:${String(api.port)}/replies/prepared`
           )
           expect(await response.json()).toMatchObject({
@@ -440,12 +443,12 @@ describe("prepared replies", () => {
         "Can you bring the ladder?"
       ),
     ])
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       plane.scheduleReplyObligations()
       await vi.waitFor(
         async () => {
-          const response = await fetch(
+          const response = await ownerFetch(
             `http://127.0.0.1:${String(api.port)}/replies/prepared`
           )
           expect(await response.json()).toMatchObject({
@@ -463,7 +466,7 @@ describe("prepared replies", () => {
         },
         { timeout: 20_000, interval: 50 }
       )
-      const waiting = await fetch(
+      const waiting = await ownerFetch(
         `http://127.0.0.1:${String(api.port)}/texts/waiting`
       )
       expect(await waiting.json()).toMatchObject({

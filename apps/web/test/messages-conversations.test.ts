@@ -383,6 +383,15 @@ describe("signAllowlist", () => {
     })
   })
 
+  test("a list that waited too long has to be reviewed again", async () => {
+    gate({ [COMPLETE]: apiError("stale", 409) })
+    expect(await signAllowlist(list, device("approve").device)).toEqual({
+      ok: false,
+      message:
+        "This list waited too long, or the setting changed since. Nothing changed. Review it again.",
+    })
+  })
+
   test("a gate that cannot check the signature says so", async () => {
     gate({ [COMPLETE]: apiError("unavailable", 503) })
     expect(await signAllowlist(list, device("approve").device)).toMatchObject({

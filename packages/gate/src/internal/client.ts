@@ -50,6 +50,7 @@ import {
   validateGateThingsTodoItem,
   validateGateThingsTodoList,
   validateGateWebSessionKey,
+  validateGateWebSessionLive,
 } from "@eido/schemas"
 import type {
   GateAppleCalendarList,
@@ -83,6 +84,7 @@ import type {
   GateSettingsView,
   GateToolCallAuditRequest,
   GateWebSessionKey,
+  GateWebSessionLive,
   GateThingsAreaItem,
   GateThingsProjectItem,
   GateThingsTodoItem,
@@ -134,7 +136,10 @@ export type IntentProposal = Omit<GateIntentProposal, "intent"> & {
 }
 
 export type IntentClient = {
-  /** Resolves for a stored intent, including one policy refused (state rejected). */
+  /**
+   * Resolves for a stored intent, including one policy refused (state rejected). With a
+   * `requestKey`, proposing the same thing again after a lost answer resolves with that intent.
+   */
   propose: (proposal: IntentProposal) => Promise<GateProposeResult>
   /** Creates a fresh approval-tier restore proposal from an executed Gmail trash receipt. */
   restoreTrash: (trashIntentId: string) => Promise<GateProposeResult>
@@ -281,7 +286,7 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
       }
       return expect(
         answer,
-        [201, 403],
+        [200, 201, 403],
         validateGateProposeResult,
         "GateProposeResult"
       )
@@ -596,7 +601,8 @@ export function createMessagesClient(
  * local model profiles by id, size and disk check, on the same terms. `inferenceCapabilities` is what
  * the owner may route off the Mac: the remote-eligible kinds, the vendors, whether each vendor has a
  * key (never the key) and the list limits. `webSessionKey` is the public key that verifies the owner's
- * `eido_web_session` cookie (#1330). `recordToolCall` appends one hash-only audit row per tool
+ * `eido_web_session` cookie (#1330), and `webSessionLive` says whether the session behind one still
+ * runs. `recordToolCall` appends one hash-only audit row per tool
  * call and rejects when the gate does not write it, so the caller can fail the call closed. Every call
  * rejects with GateRequestError on a refusal (503 when the stored limits do not verify) and with
  * GateUnavailableError when the gate cannot be reached.
@@ -608,6 +614,7 @@ export type SettingsClient = {
   inferenceCapabilities: () => Promise<GateInferenceCapabilities>
   models: () => Promise<GateSettingsModels>
   webSessionKey: () => Promise<GateWebSessionKey>
+  webSessionLive: (token: string) => Promise<GateWebSessionLive>
   recordToolCall: (
     entry: GateToolCallAuditRequest
   ) => Promise<GateAuditRecordResult>
@@ -662,6 +669,13 @@ export function createSettingsClient(
         [200],
         validateGateWebSessionKey,
         "GateWebSessionKey"
+      ),
+    webSessionLive: async (token) =>
+      expect(
+        await call(resolved, "POST", "/web-session/live", { token }),
+        [200],
+        validateGateWebSessionLive,
+        "GateWebSessionLive"
       ),
     recordToolCall: async (entry) =>
       expect(

@@ -14,6 +14,7 @@ import type { DocumentHeadChange, IndexedDocument } from "../../index/index"
 import { writeQueueFor } from "../../db/write-queue"
 import { stripInvisible } from "../mail/html-text"
 import type { IngestEntities } from "../ingest-entity"
+import { syncBehind } from "../sync-runs"
 import { holdsOneTimeCode } from "./one-time-code"
 
 // The Messages connector (ADR 0017, decision 6). The gate reads approved conversations through
@@ -385,6 +386,7 @@ export async function syncMessages({
   onPage,
 }: MessagesSyncOptions): Promise<MessagesSyncResult> {
   const entityId = await entities.getDefaultEntityId()
+  if (storedCursor(db) === null) await syncBehind(db, MESSAGES_CONNECTOR)
   const result: MessagesSyncResult = {
     pages: 0,
     messages: 0,

@@ -178,6 +178,35 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: drops what the model wrote when the owner hid more while it was writing",
   ],
+  // The catch-up call: what is closed leaves no trace, and what is kept tells nothing.
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: an area that is closed leaves no trace in an answer",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: one person who is closed leaves no trace, however many pages of theirs there are",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: an event or a to-do that is closed leaves no trace, gone or not",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: decides again after the texts, and keeps the place of an area closed meanwhile",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: drops what the model wrote when the owner hid more while it was writing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: says nothing when a whole calendar is hidden, nor when one of its events goes",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: holds no bookmark, id or word of an item in the database or the log",
+  ],
   // Then what the gate makes of it.
   [
     "packages/gate/src/internal/assistant/email.test.ts",
@@ -490,6 +519,123 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: gives no text when the owner changed that while core answered",
+  ],
+  // Hearing the replies to one email the owner approved (ADR 0026).
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: opens nothing outside it, nor for anyone else",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: does not outweigh a line that closes %s",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: is no part of any rules the owner can save",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: hides a code that only the mail it answers asks for, and never shows that mail",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a mail that only looks like an answer is said to be there and nothing of it",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a code that only the question gives away reaches neither the model nor the gate",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: waits for the passkey where the email alone would go without asking",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: the replies are heard only as the owner approved",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: once the owner stops it, nothing more is given",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: a closer line of the owner's still closes a conversation",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: a reply is data, whatever it says",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: goes to nobody the first email did not go to",
+  ],
+  [
+    "packages/gate/src/internal/assistant/listening.test.ts",
+    "invariant: a stop that cannot be verified opens nothing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/listening.test.ts",
+    "invariant: an email nobody signed opens nothing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/hidden.test.ts",
+    "invariant: what is hidden of a reply changes no answer about it",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: says nothing of mail from someone who is closed, and gives its place to the others",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a code that a question earlier in the thread gives away is hidden too",
+  ],
+  [
+    "packages/gate/src/internal/control-approvals.test.ts",
+    "invariant: a signed change is taken for five minutes after it was prepared ($name)",
+  ],
+  [
+    "packages/gate/src/internal/control-approvals.test.ts",
+    "invariant: closing a setting ends a change prepared before it ($name)",
+  ],
+  [
+    "packages/gate/src/internal/connector-secrets.test.ts",
+    "invariant: every way to connect %s has to be asked for again",
+  ],
+  [
+    "packages/gate/src/internal/inference/vendor-key.test.ts",
+    "invariant: removing a key ends a set that was signed before it",
+  ],
+  [
+    "packages/gate/src/internal/sessions.test.ts",
+    "invariant: a web session runs as long as the key that opened it is enrolled",
+  ],
+  [
+    "packages/core/src/api/caller-role.test.ts",
+    "invariant: refuses every request of a session that has ended, reads included",
+  ],
+  [
+    "packages/core/src/api/caller-role.test.ts",
+    "invariant: lets nobody in on a session while the gate cannot be asked about %s",
+  ],
+  [
+    "packages/core/src/api/caller-role.test.ts",
+    "invariant: without a role key the gate's session is the only way in",
+  ],
+  [
+    "packages/core/src/api/caller-role.test.ts",
+    "invariant: asks the gate again within seconds, so a removed device is noticed",
+  ],
+  [
+    "packages/core/src/planes/planes.test.ts",
+    "invariant: a device the owner removes loses core within seconds, and the others keep it",
+  ],
+  [
+    "packages/core/src/api/ask-route.test.ts",
+    "invariant: nothing more of an answer is sent once the session has ended",
+  ],
+  [
+    "apps/web/test/proxy.test.ts",
+    "invariant: sends a device whose session has ended to /unlock",
   ],
 ]
 

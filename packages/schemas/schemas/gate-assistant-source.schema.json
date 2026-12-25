@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantSource",
+  "description": "How far core has read one source. No content.",
+  "type": "object",
+  "properties": {
+    "connector": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50,
+      "description": "The gate's connector name, such as gmail."
+    },
+    "areas": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "string",
+        "enum": ["email", "texts", "money", "docs", "todos", "calendar"]
+      }
+    },
+    "syncing": {
+      "type": "boolean",
+      "description": "Core has not read all of it yet, or has not read it since it started."
+    },
+    "lastSyncedAt": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    }
+  },
+  "required": ["connector", "areas", "syncing"],
+  "additionalProperties": false
+}

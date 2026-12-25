@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto"
 import { validateGateAssistantWorkPoll } from "@eido/schemas"
 import type {
   GateAssistantAskAnswer,
+  GateAssistantChanges,
   GateAssistantLookFacts,
+  GateAssistantLookReplies,
   GateAssistantLookTexts,
   GateAssistantReplyTracking,
   GateAssistantTextTarget,
+  GateAssistantSources,
   GateAssistantWorkFailure,
   GateAssistantWorkPoll,
 } from "@eido/schemas"
@@ -26,7 +29,10 @@ export type AssistantWorkAnswer =
   | GateAssistantReplyTracking
   | GateAssistantAskAnswer
   | GateAssistantLookFacts
+  | GateAssistantLookReplies
   | GateAssistantLookTexts
+  | GateAssistantChanges
+  | GateAssistantSources
   | GateAssistantTextTarget
   | GateAssistantWorkFailure
 /** The owner's rules in force and words for sensitive subjects, as a poll carries them (ADR 0023). */

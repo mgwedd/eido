@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import type { Intent } from "@eido/schemas"
 import { CONFIRM_NOT_SHOWN } from "../components/queue-bodies"
 import { QueueView } from "../components/queue-view"
-import { NOT_SHOWN } from "../lib/queue/card"
+import { ANSWER_NOT_SHOWN, NOT_SHOWN } from "../lib/queue/card"
 import { FULL_INTENTS } from "./fixtures/approvals"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
@@ -27,6 +27,10 @@ const READS_AS: Readonly<Record<string, string>> = {
   "email.send connector": "owner@example.invalid (Gmail)",
   "email.send recipientDomains[0].kind": "dana@yard.example.invalid · Business",
   "email.send recipientDomains[1].kind": "copy@mail.example.invalid · Personal",
+  "email.send replies.see": "Claude gets a short summary of the replies",
+  "email.send replies.hide[0]": "with account numbers and amounts hidden",
+  "email.send replies.hide[1]": "with account numbers and amounts hidden",
+  "email.send replies.days": "for 21 days after it is sent",
   "email.reply connector": "FromProton Mail",
   "email.reply args.replyAll": "Reply to allYes",
   "email.forward connector": "FromGmail",
@@ -123,7 +127,8 @@ async function openCard(kind: string, payload: string) {
             ? Response.json({
                 intentId: "intent-a",
                 kind,
-                party: "eido",
+                // Only a connector's email can ask to hear its replies.
+                party: kind === "email.send" ? "claude" : "eido",
                 origin: "reactive",
                 state: "pending",
                 payload,
@@ -177,6 +182,11 @@ describe(
       const missing = leaves(intent).filter(([path, value]) => {
         const name = path.replace(/^args\./, "")
         if (Object.hasOwn(NOT_SHOWN, name)) return false
+        const answers = /^answers\.(\w+)/.exec(path)?.[1]
+        if (answers !== undefined && Object.hasOwn(ANSWER_NOT_SHOWN, answers))
+          return !seen.includes(
+            "ConversationAn answer in one whose replies Claude hears"
+          )
         if (kind === "confirm.field" && Object.hasOwn(CONFIRM_NOT_SHOWN, name))
           return false
         return !seen.includes(

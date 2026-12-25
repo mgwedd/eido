@@ -20,6 +20,7 @@ import {
   expireAllClosed,
   pendingIntents,
   propose as proposeIntent,
+  renewIntent,
   transition,
 } from "../intents"
 import {
@@ -189,7 +190,13 @@ function made(
     },
     () => state.now
   )
-  const call = async (name: string, args: Record<string, unknown>) => {
+  let keys = 0
+  const call = async (name: string, given: Record<string, unknown>) => {
+    // Each its own request, unless a test sends one again.
+    const args =
+      name === "propose_text"
+        ? { request_key: `a-test-key-${String(++keys)}`, ...given }
+        : given
     const reply = await server.handle({
       jsonrpc: "2.0",
       id: 1,
@@ -292,7 +299,13 @@ describe("propose_text", () => {
       (await call("proposal_status", { proposalIds: [value?.["proposalId"]] }))
         .result?.structuredContent
     ).toEqual({
-      proposals: [{ proposalId: value?.["proposalId"], state: "pending" }],
+      proposals: [
+        {
+          proposalId: value?.["proposalId"],
+          state: "pending",
+          lapsesAt: expect.any(String) as unknown,
+        },
+      ],
     })
   })
 
@@ -566,6 +579,29 @@ describe("propose_text", () => {
     expect(stored()).toHaveLength(2)
   })
 
+  it("invariant: one request key makes one proposal, also when the call comes twice at once", async () => {
+    const { call, propose, stored, state } = made(BEA_ONLY)
+    const args = { item: ITEM_B, text: TEXT, request_key: "one-text-0001" }
+    const send = async (over = {}) =>
+      (await call("propose_text", { ...args, ...over })).result
+    const [first, second] = await Promise.all([send(), send()])
+    const id = first?.structuredContent?.["proposalId"]
+    // One text is prepared at a time, so the other call is told to come again.
+    expect(second?.isError).toBe(true)
+    expect((await send())?.structuredContent).toMatchObject({
+      proposalId: id,
+      repeated: true,
+    })
+    expect((await send({ text: "Another" }))?.isError).toBe(true)
+    expect(stored()).toHaveLength(1)
+    expect(state.notified).toBe(1)
+    // The same words under a new key are the same text, which that key then names too.
+    expect((await propose(ITEM_B)).result?.structuredContent).toMatchObject({
+      proposalId: id,
+      duplicate: true,
+    })
+  })
+
   it("tells the owner alone that a text may hold a password or a code", async () => {
     const { propose, stored, db, s } = made(BEA_ONLY)
     const reply = await propose(ITEM_B, "The verification code is 482913")
@@ -734,6 +770,13 @@ describe("propose_text", () => {
       (await propose(ITEM_B, "At noon?")).result?.structuredContent
     ).not.toHaveProperty("duplicate")
     expect(pendingIntents(db)).toHaveLength(1)
+    // Nor does it matter that the time of one was up and the owner put it up again.
+    await propose(ITEM_B, "Second")
+    const old = stored().at(-1)?.id ?? ""
+    transition(db, old, "rejected", "system", "lapsed_waited")
+    expect(renewIntent(db, s.policy, old, Date.now()).ok).toBe(true)
+    decidePending(db, stored().at(-1)?.id ?? "", "rejected", "approver", {})
+    expect(said(await propose(ITEM_B, "Second"))).toContain("turned down")
     // What eido let go of by itself is not the owner's no.
     await propose(ITEM_B, "Third")
     transition(db, stored().at(-1)?.id ?? "", "rejected", "system", "closed")
@@ -782,6 +825,47 @@ describe("propose_text", () => {
       expect(await status(id)).toEqual({ proposalId: id, state: "failed" })
     }
   })
+
+  it.each<[string, GateAccessLine["hide"], string]>([
+    ["is not shown dates", ["when"], "pending"],
+    ["is not shown what is sensitive", ["sensitive"], "pending"],
+    ["is shown both", [], "lapsed"],
+  ])(
+    "invariant: tells by no answer that somebody wrote there, to a party that %s",
+    async (_what, hide, told) => {
+      const { propose, stored, call, db } = made({
+        groups: GROUPS,
+        lines: [line("area:texts", { see: 100, hide, act: 1 })],
+      })
+      const status = async (id: string) =>
+        (
+          (await call("proposal_status", { proposalIds: [id] })).result
+            ?.structuredContent?.["proposals"] as Record<string, unknown>[]
+        )[0]
+      await propose(ITEM_B)
+      const waiting = stored().at(-1)?.id ?? ""
+      decidePending(db, waiting, "rejected", "system", {
+        reason: "lapsed_moved_on",
+      })
+      expect(await status(waiting)).toMatchObject({ state: told })
+      await propose(ITEM_B, "Shall we?")
+      const approved = stored().at(-1)?.id ?? ""
+      passkeyApprover(db)(approved)
+      transition(db, approved, "failed", "system", "lapsed_moved_on")
+      const again = (await propose(ITEM_B, "Shall we?")).result
+        ?.structuredContent
+      if (told === "lapsed") {
+        expect(again).not.toHaveProperty("duplicate")
+        return
+      }
+      expect(await status(approved)).toMatchObject({ state: "approved" })
+      expect(again).toMatchObject({
+        proposalId: approved,
+        state: "approved",
+        duplicate: true,
+      })
+    }
+  )
 
   it.each<[string, GateAccessLine]>([
     ["only another person", line("group:texts/bea", { ...read, act: 1 })],

@@ -587,11 +587,11 @@ describe("ingestBatch and cursors", () => {
     migrated.close()
   })
 
-  test("migrating a v30 database keeps the drafts of mail and of open conversations only", () => {
+  test("migrating a v32 database keeps the drafts of mail and of open conversations only", () => {
     const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "drafts.db")
     const legacy = new DatabaseSync(path)
     legacy.exec("PRAGMA foreign_keys = ON")
-    MIGRATIONS.slice(0, 30).forEach((m, i) => {
+    MIGRATIONS.slice(0, 32).forEach((m, i) => {
       legacy.exec(m)
       legacy.exec(`PRAGMA user_version = ${i + 1}`)
     })

@@ -352,12 +352,12 @@ The file the gate reads for the time of the last successful backup, shown in "Is
 
 ### `EIDO_CORE_ROLE_PUBLIC_KEY`
 
-The key core trusts to verify that a write came from the web app (ADR 0010).
+The key core trusts to verify a role assertion from the web app (ADR 0010).
 
-- Default: unset, so core does not enforce roles.
+- Default: unset, so the gate's passkey session is the only way in to core.
 - Values: base64 of an Ed25519 SPKI public key; set it together with `EIDO_WEB_ROLE_PRIVATE_KEY`.
 - Change: the local setup command only (the settings API refuses it).
-- Risk: high. Trusting or clearing it changes who may write to core.
+- Risk: high. Trusting or clearing it changes who may use core.
 
 ## Connectors: Google, Proton, SimpleFIN, Apple
 
@@ -1027,7 +1027,7 @@ The addresses that may sign in as an assistant.
 
 The key the web app signs core role assertions with (ADR 0010).
 
-- Default: unset, so core does not enforce roles.
+- Default: unset, so core goes by the gate's passkey session alone.
 - Values: base64 of an Ed25519 PKCS#8 DER private key. Set it together with core's `EIDO_CORE_ROLE_PUBLIC_KEY`. A set but invalid key makes startup throw. The assertion lasts 10 minutes and travels in the `eido_core_role` cookie.
 - Change: `apps/web/.env.local`; restart.
 - Risk: high. It is read by the web process only.
@@ -1202,7 +1202,7 @@ The enrolled passkeys, by short fingerprint, with a way to add a device and to r
 
 Three cards about who may read or do what.
 
-- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. Below the rules are the emails whose replies Claude hears, each with a Stop (ADR 0026). The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
 - **Password manager** (`/?open=pass`): model keys eido reads from 1Password, Bitwarden or Proton Pass ([password-managers.md](../password-managers.md)).
 - **Proton Drive**: shared folders eido may read and search ([proton-drive.md](../proton-drive.md)).
 

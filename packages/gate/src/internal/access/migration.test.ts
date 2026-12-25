@@ -13,7 +13,7 @@ import type { Intent } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CONTROL_DB_FILE, gateConfig, runGate } from "../../main"
 import { createAssistantServer } from "../assistant/mcp"
-import { contextOf, workOf } from "../assistant/rules.test-support"
+import { contextOf, keyed, workOf } from "../assistant/rules.test-support"
 import { offeredTools } from "../assistant/tools"
 import { verifyChain } from "../audit"
 import {
@@ -147,7 +147,7 @@ async function claude(tool: string, args: Fields): Promise<unknown> {
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: tool, arguments: args },
+    params: { name: tool, arguments: keyed(tool, args) },
   })
   const row = newest()
   if (row !== undefined && row["rowid"] !== last)
@@ -180,10 +180,10 @@ const leaves = (value: unknown, at = ""): string[] =>
       : [`${at}=${JSON.stringify(value)}`]
 
 /**
- * What the update narrows, because the rules have no place that means the same (ADR 0023,
+ * What the update changes. It narrows, because the rules have no place that means the same (ADR 0023,
  * section 7). Everything else is what it was.
  */
-const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
+const CHANGED: Readonly<Record<string, (before: unknown) => unknown>> = {
   // eido's own step about a mail is in a part that is closed.
   approvals_waiting: (before) => {
     const byKind = { ...fields(fields(before)["byKind"]) }
@@ -205,6 +205,9 @@ const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
   // One tool that changes to-dos was off, and reminders have no setting of their own any more.
   propose_reminder: () => "not offered",
   propose_reminder_complete: () => "not offered",
+  // It says since whether core answers (ADR 0018), and what waits, as approvals_waiting did.
+  connector_health: (before) =>
+    isFields(before) ? { ...before, core: "away", waiting: 2 } : before,
   // Contact details are hidden, and a street address is one.
   calendar_events: (before): unknown =>
     JSON.parse(
@@ -240,11 +243,10 @@ describe("invariant: the update opens nothing for anyone", () => {
           FREEDOM.indexOf(before)
         )
       } else if (after !== "not offered")
-        expect([
-          ...leaves(before),
-          ...leaves(NARROWER[tool]?.(before)),
-        ]).toEqual(expect.arrayContaining(leaves(after)))
-      expect(after).toEqual(NARROWER[tool]?.(before) ?? before)
+        expect([...leaves(before), ...leaves(CHANGED[tool]?.(before))]).toEqual(
+          expect.arrayContaining(leaves(after))
+        )
+      expect(after).toEqual(CHANGED[tool]?.(before) ?? before)
     }
   )
 
@@ -265,7 +267,13 @@ describe("invariant: the update opens nothing for anyone", () => {
       .offers()
       .map(({ tool }) => tool.name)
     expect(names).toContain("propose_things_todo")
-    expect(names.filter((name) => !were.has(name))).toEqual(["proposal_status"])
+    // These give nothing but what became of the party's own proposals, or pass on to the tools that
+    // were on.
+    expect(names.filter((name) => !were.has(name)).sort()).toEqual([
+      "email_replies",
+      "proposal_status",
+      "propose_group",
+    ])
     expect(
       assistant("somebody")
         .offers()

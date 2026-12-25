@@ -146,6 +146,26 @@ export function createStoredAttendeesReader(
   }
 }
 
+/** When a stored event begins, or undefined when the calendar connector's record cannot say. */
+export type StoredStart = (eventUid: string) => string | undefined
+
+/**
+ * The start of each event the calendar connector keeps a record of, as it stands now. A record
+ * that cannot be read gives none, and the change then lapses by its age.
+ */
+export function createStoredStartReader(
+  source: StoredAttendeeSource
+): StoredStart {
+  return (eventUid) => {
+    try {
+      const start = source.get(eventUid)?.event?.["start"]
+      return typeof start === "string" ? start : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
 export type HasWriter = (kind: string, connector: string) => boolean
 
 export type PolicyOptions = {
@@ -159,6 +179,8 @@ export type PolicyOptions = {
   ownerConfigPath?: string
   /** The calendar's stored attendees; without it every calendar edit and delete needs approval. */
   storedAttendees?: StoredAttendees
+  /** When an event a change names begins, for a change that does not say it. */
+  storedStart?: StoredStart
   /**
    * Whether the gate registered a writer for a connector's kind. A kind without one is forbidden,
    * so the owner is never asked to sign what cannot run (#1409). Absent: every kind has one.
@@ -173,6 +195,7 @@ export type Policy = {
   allowedRoots: readonly string[]
   ownerConfigHash?: string
   storedAttendees: StoredAttendees | undefined
+  storedStart?: StoredStart | undefined
   hasWriter?: HasWriter
   sensitivity: SensitivityConfig
 }
@@ -624,6 +647,7 @@ export function loadPolicy(
     allowedRoots: [...allowedRoots],
     ...(ownerConfigHash === undefined ? {} : { ownerConfigHash }),
     storedAttendees: options.storedAttendees,
+    storedStart: options.storedStart,
     ...(options.hasWriter === undefined
       ? {}
       : { hasWriter: options.hasWriter }),

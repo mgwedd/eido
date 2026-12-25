@@ -28,6 +28,7 @@ import {
   releaseConnectorProbe,
 } from "../connector-health"
 import type { ConnectorProbe } from "../connector-connect"
+import { controlRefusal } from "../control-approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { OwnerTableInvalid } from "../owner-table"
@@ -551,10 +552,13 @@ export async function completeMessagesConversationsRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
-    return apiError(
-      409,
-      "already_decided",
-      "the Messages allowlist approval was refused"
+    return controlRefusal(
+      error,
+      apiError(
+        409,
+        "already_decided",
+        "the Messages allowlist approval was refused"
+      )
     )
   }
 }

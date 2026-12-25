@@ -50,6 +50,10 @@
             "minimum": 0,
             "maximum": 100000000
           },
+          "unknown": {
+            "const": true,
+            "description": "Core knows nothing of this item: it started again since it reported it."
+          },
           "later": {
             "const": true,
             "description": "The summary is being written; ask again shortly."

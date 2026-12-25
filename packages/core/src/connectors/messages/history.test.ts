@@ -296,8 +296,8 @@ describe("an installation from before this was kept", () => {
     const older = text("m0", AT, "Never read")
     try {
       const old = new Database(path)
-      for (const migration of MIGRATIONS.slice(0, 27)) old.exec(migration)
-      old.exec("PRAGMA user_version = 27")
+      for (const migration of MIGRATIONS.slice(0, 30)) old.exec(migration)
+      old.exec("PRAGMA user_version = 30")
       const addDoc = old.prepare(
         `INSERT INTO documents (sha256, source, source_ref, mime, ingested_at)
          VALUES (?, 'messages', ?, 'application/x-eido-message', '2030-03-01T10:01:00.000Z')`

@@ -8,11 +8,11 @@ import {
   withControlView,
 } from "./control-checkpoint"
 import {
-  ApprovalSuperseded,
+  ControlApprovalStale,
   approvedControlValue,
   controlApprovalChallenge,
+  endPreparedChanges,
   prepareControlApproval,
-  supersedePrepared,
   withControlApproval,
 } from "./control-approvals"
 import type {
@@ -107,7 +107,7 @@ export type OwnerTable<T> = {
   approved: (db: DatabaseSync) => T
   /**
    * Replaces the value in force with one that lets through less. Needs no signature. `replaces` is
-   * as for `prepare`. What was prepared for signing before is worthless from then on.
+   * as for `prepare`. It ends any change prepared before it.
    */
   narrow: (db: DatabaseSync, value: unknown, replaces?: string) => T
 }
@@ -263,7 +263,7 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
           }
         )
       } catch (error) {
-        if (error instanceof ApprovalSuperseded) options.current?.(db, parsed)
+        if (error instanceof ControlApprovalStale) options.current?.(db, parsed)
         throw error
       }
     },
@@ -274,14 +274,17 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
       const parsed = checked(value)
       const before = approved(db)
       // Asked again after an answer that got lost: it is so already.
-      if (canonicalize(before ?? null) === canonicalize(parsed)) return parsed
+      if (canonicalize(before ?? null) === canonicalize(parsed)) {
+        endPreparedChanges(db, "policy.set", target)
+        return parsed
+      }
       if (replaces !== undefined) checkReplaces(before, replaces)
       return refusedOpening(db, target, () =>
         controlTransaction(db, "narrowing", () => {
           if (options.narrower?.(approved(db), parsed) !== true)
             throw new OpensAccess(name)
           storeNarrowing(db, target, parsed)
-          supersedePrepared(db, "policy.set", target)
+          endPreparedChanges(db, "policy.set", target)
           return parsed
         })
       )

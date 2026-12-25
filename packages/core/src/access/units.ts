@@ -132,6 +132,8 @@ export interface UnitQuery {
   limit?: number
   /** What to look for: words from outside, only ever matched against the index. */
   about?: string
+  /** Only the items at these places, in this order. `since` then does not count. */
+  among?: readonly UnitRef[]
 }
 
 /** A document that holds what a question looks for. */
@@ -559,7 +561,8 @@ export function createUnitReader(
       ...(calendar === undefined
         ? {}
         : { keptIn: [calendar].filter((one) => one.length <= MAX_ID) }),
-      version: sha256,
+      // The text of a file is put in later when it could not be read at first.
+      version: row["body"] === "" ? `${sha256} unread` : sha256,
       ref: { kind: "document", sha256 },
       sources: [sha256],
       addresses: people.addresses,
@@ -1062,7 +1065,7 @@ export function createUnitReader(
     refs,
     async *items(query, keep, signal) {
       const seen = new Set<string>()
-      for (const ref of refs(query)) {
+      for (const ref of query.among ?? refs(query)) {
         await breathe()
         if (signal.aborted) return
         const found = placed(ref)

@@ -13,6 +13,9 @@ import type {
   CoreApiMailSenderRequest,
   CoreApiMailSenderResponse,
   CoreApiMailThread,
+  EmailArchiveIntent,
+  EmailTrashIntent,
+  PasswordTidyResponse,
 } from "@eido/schemas"
 import { GMAIL_CONNECTOR } from "../connectors/gmail/routes"
 import { ownerAddresses } from "../connectors/mail/sent"
@@ -52,7 +55,7 @@ type Failure = {
   message: string
   fields?: { field: string; message: string }[]
 }
-type Result<T> = { ok: true; body: T } | Failure
+export type Result<T> = { ok: true; body: T } | Failure
 
 const invalid = (fields: { field: string; message: string }[]): Failure => ({
   ok: false,
@@ -155,28 +158,41 @@ export async function mailArchiveRoute(
       code: "not_found",
       message: "nothing of this sender to archive",
     }
+  const proposed = await proposeForMail(
+    deps,
+    {
+      kind: "email.archive",
+      args: { messageIds: messages.map(({ messageId }) => messageId) },
+      connector: GMAIL_CONNECTOR,
+    },
+    messages.map(({ sha256 }) => sha256)
+  )
+  return proposed.ok
+    ? { ok: true, body: { ...proposed.body, covered: messages.length, left } }
+    : proposed
+}
+
+/** One proposal about mail core named. The gate holds it until the owner approves it. */
+export async function proposeForMail(
+  deps: Pick<MailDeps, "db"> & { gate: Pick<IntentClient, "propose"> },
+  intent: EmailArchiveIntent | EmailTrashIntent,
+  documentIds: string[]
+): Promise<Result<PasswordTidyResponse>> {
   const refused: Failure = {
     ok: false,
     code: "gate_refused",
-    message: "the gate refused the archive",
+    message: "the gate refused the proposal",
   }
   const pack = await emptyContextPack(deps.db, DEFAULT_CHARS_PER_TOKEN)
   let proposed: ProposeResult
   try {
     proposed = await deps.gate.propose({
-      intent: {
-        kind: "email.archive",
-        args: { messageIds: messages.map(({ messageId }) => messageId) },
-        connector: GMAIL_CONNECTOR,
-      },
+      intent,
       origin: "reactive",
       // An archive can run on the auto tier. The gate raises that to approval for a sensitive
       // proposal, so the owner signs each one, as for POST /intents.
       sensitivity: "sensitive",
-      sources: {
-        contextPackId: pack.id,
-        documentIds: messages.map(({ sha256 }) => sha256),
-      },
+      sources: { contextPackId: pack.id, documentIds },
     })
   } catch (error) {
     if (error instanceof GateRequestError) return refused
@@ -196,8 +212,6 @@ export async function mailArchiveRoute(
       intentId: proposed.id,
       tier: proposed.tier,
       state: proposed.state,
-      covered: messages.length,
-      left,
     },
   }
 }

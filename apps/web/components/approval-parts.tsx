@@ -528,7 +528,8 @@ function HistoryList({
 export type DetailsOf = {
   intentId: string
   kind: string
-  payloadHash: string
+  /** Undefined while it is not yet known what would be signed. */
+  payloadHash: string | undefined
   documentIds: readonly string[]
   rationale?: string
   editedFrom?: string
@@ -622,9 +623,11 @@ export function AskedBy({
               editedFrom={of.editedFrom}
             />
           </Fact>
-          <Fact label="Hash">
-            <code title={of.payloadHash}>{shortHash(of.payloadHash)}</code>
-          </Fact>
+          {of.payloadHash === undefined ? null : (
+            <Fact label="Hash">
+              <code title={of.payloadHash}>{shortHash(of.payloadHash)}</code>
+            </Fact>
+          )}
         </Facts>
       </CollapsibleContent>
     </Collapsible>

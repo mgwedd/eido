@@ -5,8 +5,11 @@ import { intentStatus, propose, recentRemoteTwin, transition } from "../intents"
 import { payloadHash } from "../canonical"
 import { encodedField, readsAsWritten } from "../mail-read-back"
 import type { MailSender } from "../mail-senders"
+import { bindRequestKey, findRequestKey } from "../request-keys"
+import type { RequestKey } from "../request-keys"
 import {
   ArgumentError,
+  oneOf,
   onlyKeys,
   optionalText,
   optionalTextList,
@@ -14,13 +17,21 @@ import {
 } from "./args"
 import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
+import { repliesFrom } from "./email-replies"
+import { repliesState } from "./listening"
+import type { Listening } from "./listening"
+import { REPLIES_ASKS, REPLIES_DAYS, repliesAsked } from "./replies-choice"
+import type { RepliesAsk } from "./replies-choice"
+import { askCore } from "./look"
 import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
 import { holdsUnseen, withoutEmoji } from "../unseen"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
 // accounts. The owner reads all of it in eido and signs that one email, unless their access rules
-// and the email checks let it go (email-rules.ts). Replies in a thread and attachments are not offered.
+// and the email checks let it go (email-rules.ts). It can ask to hear the replies (ADR 0026), and an
+// email can go on with a conversation that is heard; any other reply in a thread, and an attachment,
+// is not offered.
 
 export const EMAIL_PER_HOUR = 10
 export const MAX_RECIPIENTS = 20
@@ -46,7 +57,12 @@ export const EMAIL_INPUT_SCHEMA = {
     },
     cc: ADDRESS_LIST,
     bcc: ADDRESS_LIST,
-    subject: { type: "string", minLength: 1, maxLength: 200 },
+    subject: {
+      type: "string",
+      minLength: 1,
+      maxLength: 200,
+      description: "Needed, but left out with answers",
+    },
     body: {
       type: "string",
       minLength: 1,
@@ -60,8 +76,20 @@ export const EMAIL_INPUT_SCHEMA = {
       description:
         "gmail or proton-mail; needed only when the owner can send from both",
     },
+    replies: {
+      type: "string",
+      enum: Object.keys(REPLIES_ASKS),
+      description: `Set it to ask the owner to let you hear the replies to this one email for ${String(REPLIES_DAYS)} days: only that one came, a short summary of each, or every word. They choose on the approval card, and may give less or nothing. Read them with email_replies`,
+    },
+    answers: {
+      type: "string",
+      minLength: 1,
+      maxLength: 64,
+      description:
+        "The proposalId of an email whose replies you hear, to answer in that conversation. It goes out in the same thread, only to people that email went to. Leave out subject, account and replies; without to, it goes to whom that email was to",
+    },
   },
-  required: ["to", "subject", "body"],
+  required: ["body"],
   additionalProperties: false,
 }
 
@@ -96,9 +124,17 @@ function addresses(args: Args, key: string): string[] {
   })
 }
 
-function draftOf(args: Args) {
-  onlyKeys(args, ["to", "cc", "bcc", "subject", "body", "account"])
-  const to = addresses(args, "to")
+const RE = /^re:/i
+const SUBJECT_MAX = 200
+
+/** "Re: Garden plan": what an answer in the conversation is called, so that it stays in the thread. */
+const answerSubject = (subject: string): string =>
+  (RE.test(subject) ? subject : `Re: ${subject}`).slice(0, SUBJECT_MAX)
+
+function draftOf(args: Args, answered: Listening | undefined) {
+  const given = addresses(args, "to")
+  const to =
+    answered !== undefined && given.length === 0 ? [...answered.to] : given
   const cc = addresses(args, "cc")
   const bcc = addresses(args, "bcc")
   if (to.length === 0) throw new ArgumentError("to needs at least one address")
@@ -109,10 +145,20 @@ function draftOf(args: Args) {
     )
   if (new Set(all).size !== all.length)
     throw new ArgumentError("an address is listed twice")
-  const subject = visible(
-    "subject",
-    requiredText(args, "subject", { min: 1, max: 200 }).trim()
-  )
+  const strangers =
+    answered !== undefined &&
+    all.some((address) => !answered.people.includes(address))
+  if (strangers)
+    throw new ArgumentError(
+      "an answer goes only to people that email went to; to write to anyone else, propose a new email"
+    )
+  const subject =
+    answered === undefined
+      ? visible(
+          "subject",
+          requiredText(args, "subject", { min: 1, max: SUBJECT_MAX }).trim()
+        )
+      : answerSubject(answered.subject)
   if (subject === "" || subject.includes("\n"))
     throw new ArgumentError("subject must be one line of text")
   if (encodedField({ subject }) !== undefined)
@@ -134,8 +180,44 @@ function draftOf(args: Args) {
       subject,
       body,
     },
-    account: optionalText(args, "account", { min: 1, max: 100 }),
+    account:
+      answered?.connector ??
+      optionalText(args, "account", { min: 1, max: 100 }),
   }
+}
+
+type Answered = {
+  listening: Listening
+  thread: NonNullable<Extract<Intent, { kind: "email.send" }>["answers"]>
+}
+
+const NOT_HEARD: ToolResult = {
+  outcome: "refused",
+  message:
+    "you do not hear the replies to that email now, so you cannot answer in its conversation; propose a new email instead",
+}
+
+/** The conversation an answer goes on with, and the mail it answers, or what to tell the assistant. */
+async function answeredBy(
+  id: string,
+  context: AssistantContext
+): Promise<Answered | ToolResult> {
+  const heard = () =>
+    repliesState(context.db, id, context.party, context.now())?.listening
+  const asked = heard()
+  if (asked === undefined) return NOT_HEARD
+  const found = await repliesFrom(context, askCore(context), [asked])
+  // The owner may have stopped it while core was looking.
+  const listening = heard()
+  if (listening === undefined) return NOT_HEARD
+  const thread = found?.get(listening.id)?.thread
+  return thread === undefined
+    ? {
+        outcome: "failed",
+        message:
+          "eido has not read that email back from the mailbox yet, so it cannot answer in its thread; try again in a few minutes",
+      }
+    : { listening, thread: { conversation: listening.id, ...thread } }
 }
 
 /** The account to send from, or what to tell the assistant when there is none or it must say. */
@@ -163,6 +245,11 @@ function chosenSender(
 const WAITS =
   "It waits for the owner, who sees all of it in eido and can change it before they approve it with their passkey. It has not been sent. Check proposal_status for what became of it."
 
+const ASKS = Object.keys(REPLIES_ASKS) as RepliesAsk[]
+
+const ASKS_REPLIES =
+  "On the same card they choose how much of the replies you hear, if any. Once it was sent, email_replies says what came back."
+
 /** Says how much of the party's own waits, and nothing else. */
 export const tooManyWaiting = (what: "emails" | "texts"): ToolResult => ({
   outcome: "refused",
@@ -182,6 +269,16 @@ function neverStarted(db: DatabaseSync, id: string): boolean {
       )
       .get(id) === undefined
   )
+}
+
+/** Names an email or a text that was already sent or is on its way by this call's key too. */
+export function keepRequestKey(
+  { db, party }: AssistantContext,
+  requestKey: RequestKey,
+  intentId: string
+): void {
+  if (findRequestKey(db, party, requestKey) === undefined)
+    bindRequestKey(db, party, requestKey, intentId)
 }
 
 type EmailSend = Extract<Intent, { kind: "email.send" }>
@@ -209,7 +306,29 @@ export async function proposeEmail(
     finishes: (running: Promise<unknown>) => Promise<boolean>
   }
 ): Promise<ToolResult> {
-  const { args, account } = draftOf(rawArgs)
+  onlyKeys(rawArgs, [
+    "to",
+    "cc",
+    "bcc",
+    "subject",
+    "body",
+    "account",
+    "replies",
+    "answers",
+  ])
+  const answersId = optionalText(rawArgs, "answers", { min: 1, max: 64 })
+  const ask =
+    rawArgs["replies"] === undefined
+      ? undefined
+      : oneOf(rawArgs, "replies", ASKS, undefined)
+  if (answersId !== undefined)
+    for (const key of ["subject", "account", "replies"])
+      if (rawArgs[key] !== undefined)
+        throw new ArgumentError(`leave out ${key} with answers`)
+  const answered =
+    answersId === undefined ? undefined : await answeredBy(answersId, context)
+  if (answered !== undefined && "outcome" in answered) return answered
+  const { args, account } = draftOf(rawArgs, answered?.listening)
   const sender = chosenSender((await context.mailSenders?.()) ?? [], account)
   if ("outcome" in sender) return sender
   const counted = () => ({
@@ -217,8 +336,11 @@ export async function proposeEmail(
     connector: sender.connector,
     from: sender.address,
     recipientDomains: recipientDomains(context.db, args),
+    ...(ask === undefined ? {} : { replies: repliesAsked(ask) }),
+    ...(answered === undefined ? {} : { answers: answered.thread }),
     args,
   })
+  const asks = ask === undefined ? "" : ` ${ASKS_REPLIES}`
   // The executor sends only a message that reads back as exactly what was signed, so one that
   // would not is refused now and not after the owner approved it.
   if (!(await readsBack(sender.connector, counted())))
@@ -229,13 +351,15 @@ export async function proposeEmail(
     }
   // Counted again now: nothing waits between here and storing it, so the owner's answer holds.
   const intent = counted()
+  const { requestKey } = context
   const twin = recentRemoteTwin(
     context.db,
     intent,
     context.party,
     new Date(context.now() - TWIN_MS).toISOString()
   )
-  if (twin !== undefined)
+  if (twin !== undefined) {
+    if (requestKey !== undefined) keepRequestKey(context, requestKey, twin.id)
     return {
       outcome: "ok",
       value: {
@@ -245,6 +369,7 @@ export async function proposeEmail(
         next: `This same email was already sent or is on its way, so nothing new was made. ${NEVER_AGAIN}`,
       },
     }
+  }
   // `propose` reads the owner's rules as it stores the email, so closing a line holds for a call
   // that had already begun. Without the executor nothing could be sent, so nothing is let go.
   const result = propose(context.db, context.policy, {
@@ -254,6 +379,7 @@ export async function proposeEmail(
     ...(context.execute === undefined ? { waits: true as const } : {}),
     rationale: tool.rationale,
     mostWaiting: MOST_WAITING,
+    ...(requestKey === undefined ? {} : { requestKey }),
   })
   if (!result.ok && result.code === "too_many_waiting")
     return tooManyWaiting("emails")
@@ -280,7 +406,7 @@ export async function proposeEmail(
     }
   if (result.emailRule === undefined || context.execute === undefined) {
     context.notifyPending?.()
-    return { outcome: "ok", value: { ...value, next: WAITS } }
+    return { outcome: "ok", value: { ...value, next: `${WAITS}${asks}` } }
   }
   const finished = await tool.finishes(context.execute(result.intentId))
   // Refused before it started, for example because the connector had just stopped: nothing was
@@ -301,7 +427,7 @@ export async function proposeEmail(
       state,
       next:
         finished && state === "executed"
-          ? "The owner's rules let this email go without their passkey, and it was sent. It cannot be recalled."
+          ? `The owner's rules let this email go without their passkey, and it was sent. It cannot be recalled.${ask === undefined ? "" : " Those rules let you hear the replies too: ask with email_replies."}`
           : finished && state === "failed"
             ? "The owner's rules let this email go without their passkey, but it was not sent. eido shows them why."
             : `The owner's rules let this email go without their passkey, but eido cannot say yet whether it was sent. ${NEVER_AGAIN}`,

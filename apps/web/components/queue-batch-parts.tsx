@@ -54,7 +54,7 @@ export function readReviewed(
   now: Date,
   todos: ThingsTodos
 ): Reviewed | undefined {
-  const view = buildCard(prepared.kind, prepared.payload, now)
+  const view = buildCard(prepared.kind, prepared.payload, now, prepared)
   return view && { prepared, view, name: exactTitle(itemName(view, todos)) }
 }
 

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  noWider,
   validateGateDecisionRequest,
   validateGateEditRequest,
   validateGateResolveRequest,
@@ -15,9 +16,11 @@ import type {
 } from "@eido/schemas"
 import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { PreparedApproval, TapResult } from "../approvals"
+import { asIfSigned, givenOf, onceSent } from "../assistant/listening"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { EIDO } from "../decisions/places"
+import { stepRules } from "../decisions/step-rules"
 import type { ExecutionResult } from "../executor"
 import {
   approvalCard,
@@ -26,6 +29,8 @@ import {
   expireClosed,
   intentHistory,
   intentSummary,
+  lapsedIntent,
+  lapseFor,
 } from "../intents"
 import type { EditResult } from "../intents"
 import { proposeDraftDiscard } from "../draft-discard"
@@ -34,9 +39,32 @@ import { worstOutcome } from "../push-notify"
 import type { Clock } from "../sessions"
 import { notRunOutcome } from "./execution-outcome"
 import type { NotRunOutcome } from "./execution-outcome"
+import { intentIn } from "../stored-intent"
+import { lapsedNow, lapsedReply } from "./lapsed"
 import { unaskedNow } from "./retry-tier"
 import { approvalRefused, jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
+
+const ALL = { see: 100, hide: [] }
+
+/** The most the rules leave of the replies to an email that asks to hear them, when that is not all. */
+function repliesMost(
+  db: DatabaseSync,
+  party: string,
+  payload: string
+): Pick<GatePrepareApproval, "repliesMost"> {
+  const email = intentIn(payload)
+  if (email?.kind !== "email.send") return {}
+  const { replies } = email
+  if (replies === undefined) return {}
+  const { see, hide } = givenOf(
+    onceSent(stepRules(db), email),
+    asIfSigned(party, email, { ...replies, ...ALL })
+  )
+  return noWider(ALL, { see, hide })
+    ? {}
+    : { repliesMost: { see, hide: [...hide] } }
+}
 
 /** The prepare response for an intent issueNonce just prepared. */
 export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
@@ -47,6 +75,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
   }
   const card = approvalCard(state.db, approval.intentId)
   if (card === undefined) return apiError(404, "not_found", "no such intent")
+  const lapse = lapseFor(state.db, approval.intentId)
   const body: GatePrepareApproval = {
     intentId: approval.intentId,
     kind: card.kind,
@@ -57,6 +86,9 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
     payloadHash: approval.payloadHash,
     nonce: approval.nonce,
     documentIds: card.documentIds,
+    ...(lapse === undefined
+      ? {}
+      : { lapsesAt: new Date(lapse.at).toISOString() }),
     ...(card.contextPackId === null
       ? {}
       : { contextPackId: card.contextPackId }),
@@ -70,9 +102,22 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
           ...(card.warnings.length === 0 ? {} : { warnings: card.warnings }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
+    ...repliesMost(state.db, card.party, approval.payload),
     confirm: card.confirm,
   }
   return { status: 200, body }
+}
+
+/** POST /approvals/:id/nonce: the card of a proposal that still waits. */
+export async function prepare(
+  state: PhoneState,
+  id: string,
+  now: Clock
+): Promise<Reply> {
+  return (
+    (await lapsedNow(state, id, now)) ??
+    prepared(state, issueNonce(state.db, id, now()))
+  )
 }
 
 export function history(state: PhoneState, id: string): Reply {
@@ -257,6 +302,8 @@ const TAP_REFUSALS = {
     "this one is approved with your passkey"
   ),
   closed: CLOSED,
+  // `lapsedNow` answers first, with why.
+  lapsed: apiError(409, "lapsed", "its time was up"),
   mismatch: apiError(403, "verification_failed", "the approval was refused"),
 } as const satisfies Record<
   Exclude<Extract<TapResult, { ok: false }>["code"], "changed">,
@@ -281,7 +328,10 @@ export async function tap(
   if (!checked.ok) return invalid("a tap", checked.errors)
   if (id.length > 64)
     return apiError(400, "invalid_request", "the intent id is invalid")
-  return approveByTap(state, id, checked.value, now, execute)
+  return (
+    (await lapsedNow(state, id, now)) ??
+    approveByTap(state, id, checked.value, now, execute)
+  )
 }
 
 async function approveByTap(
@@ -323,6 +373,8 @@ export async function decision(
     return apiError(400, "invalid_request", "intentId does not match the path")
   }
   if (decided.decision === "approved") {
+    const lapsed = await lapsedNow(state, id, now)
+    if (lapsed !== undefined) return lapsed
     const row = state.db
       .prepare("SELECT kind, state FROM intents WHERE id = ?")
       .get(id)
@@ -365,6 +417,8 @@ export async function decision(
   }
   const result = reject(state.db, id, decided.reasonCode)
   if (!result.ok) {
+    const lapsed = lapsedIntent(state.db, id)
+    if (lapsed !== undefined) return lapsedReply(lapsed.reason)
     return result.code === "not_found"
       ? apiError(404, "not_found", "no such intent")
       : apiError(409, "already_decided", "the intent is no longer pending")
@@ -388,12 +442,15 @@ const EDIT_REFUSALS = {
 export async function edit(
   state: PhoneState,
   request: GateRequest,
-  id: string
+  id: string,
+  now: Clock
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
   const checked = validateGateEditRequest(body.value)
   if (!checked.ok) return invalid("an edit", checked.errors)
+  const lapsed = await lapsedNow(state, id, now)
+  if (lapsed !== undefined) return lapsed
   const result = editIntent(
     state.db,
     state.policy,
@@ -410,7 +467,7 @@ export async function edit(
     return apiError(status, code, detail)
   }
   state.push?.notifyPending()
-  return prepared(state, issueNonce(state.db, result.intentId))
+  return prepared(state, issueNonce(state.db, result.intentId, now()))
 }
 
 export async function discardDraft(

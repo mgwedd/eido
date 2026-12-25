@@ -121,8 +121,12 @@ function failure(
       }
     case "refused":
       if (outcome.code === "verification_failed") return { kind: "refused" }
-      // The gate's own words for why it cannot (no Bridge settings, no vault, no Google client).
-      if (outcome.code === "unavailable" && outcome.message !== undefined)
+      // The gate's own words for why it cannot (no Bridge settings, no vault, no Google client), or
+      // why it has to be asked again.
+      if (
+        (outcome.code === "unavailable" || outcome.code === "stale") &&
+        outcome.message !== undefined
+      )
         return { kind: "failed", reason: outcome.message }
       return {
         kind: "failed",
@@ -548,6 +552,7 @@ const FAILURE_REASONS: Readonly<Record<string, string>> = {
   token_endpoint_refused: "Google refused the sign-in.",
   no_refresh_token: "Google did not give a refresh token.",
   scope_not_granted: "The access eido asked for was not granted.",
+  removed: "It was removed while the sign-in was open.",
 }
 
 /** The landing's one-line message. */

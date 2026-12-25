@@ -66,6 +66,8 @@ A line can start from:
 - a topic together with who it is from;
 - one item.
 
+The gate draws one more by itself: the replies to an email that the owner approved together with hearing them ([ADR 0026](0026-hearing-replies.md)). It is not stored with the rules.
+
 General blanks are the point. "Anyone I've written to" stays right as the owner writes to more people, where a list of addresses would not.
 
 **Which line wins.**
@@ -143,6 +145,8 @@ Closing without a signature is safe for three reasons:
 What waits for the owner's yes and is closed by it is let go at once. The page says beforehand how many steps that is (`POST /access/close/drops`), and keeps the rules from before the closing as a start for new ones, which the owner signs.
 
 The same holds for the other signed settings where "less" is plain: allowed folders, Messages conversations, model routes, the limits of the settings toolkit, Proton Drive folders and Proton Pass. `POST /control/narrow` takes a smaller value for one of them, and each says in code what smaller means. For Messages a smaller choice can let in one conversation: the next one of a signed rule that covers more than a choice can open at once (ADR 0017). A page that shows only what changes also sends the hash of the value it was drawn from, and the gate refuses the change when another one is in force (`docs/gate-signed-control-changes.md`). Removing a model key, removing a connector, stopping eido and turning off start at login take a tap as well.
+
+**A signature is for now.** What was prepared can be applied once, within five minutes, which is as long as a sign-in challenge lasts (`CHALLENGE_TTL_MS`). Closing or removing something also ends every change prepared for it before that, signed or not, so no older signature opens it again: narrowing one of the settings above, removing a model key, a connector or a push subscription. The access rules get the same from the hash of the rules they replace. The gate answers 409 `stale` and says to ask again. What was applied does not age. A connect that was signed and still waits for Google or SimpleFIN stores nothing once the connector, or the device that signed it, is removed.
 
 Revoking a **passkey** still takes a passkey. It gives no party access, and it is what keeps a stolen session from locking the owner out.
 

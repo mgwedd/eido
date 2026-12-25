@@ -15,6 +15,7 @@ import type {
   GateRecoveryKey,
   GateRecoveryCompleted,
 } from "@eido/schemas"
+import { controlRefusal } from "../control-approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import type { EnrolResult } from "../credentials"
@@ -255,8 +256,11 @@ export async function recoverCancelRoute(
     )
     const reply: GateRecoveryKey = { recoveryKey }
     return { status: 200, body: reply }
-  } catch {
-    return apiError(403, "verification_failed", "recovery cancel refused")
+  } catch (error) {
+    return controlRefusal(
+      error,
+      apiError(403, "verification_failed", "recovery cancel refused")
+    )
   }
 }
 
@@ -282,7 +286,10 @@ export async function issueEnrolmentCodeRoute(
       expiresAt: issued.expiresAt.toISOString(),
     }
     return { status: 201, body: reply }
-  } catch {
-    return apiError(403, "verification_failed", "enrolment code refused")
+  } catch (error) {
+    return controlRefusal(
+      error,
+      apiError(403, "verification_failed", "enrolment code refused")
+    )
   }
 }

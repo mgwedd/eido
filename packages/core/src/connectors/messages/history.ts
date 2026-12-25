@@ -17,6 +17,11 @@ export const HISTORY_STREAM = "messages-history"
 /** The most pages one run reads: the sync runs every minute, and new messages come first. */
 export const HISTORY_PAGES_PER_RUN = 10
 
+/** Whether a conversation is not read from its start yet. */
+export const hasHistory = (db: DatabaseSync): boolean =>
+  db.prepare("SELECT 1 FROM message_chats WHERE history <> 'done'").get() !==
+  undefined
+
 /** The conversations of the batch in progress; starts the next one when there is none. */
 function batchOf(db: DatabaseSync): string[] {
   const reading = (): string[] =>

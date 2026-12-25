@@ -14,6 +14,7 @@ import {
 } from "../lib/things"
 import { hashOf } from "./batch-gate-stub"
 import { accessView, passwordNotice, tryAnswer } from "./fixtures/access"
+import { listeningView } from "./fixtures/assistant-listening"
 import { chainOk, entry, intentRow } from "./fixtures/activity"
 import { modelList } from "./fixtures/admin-model"
 import { doctorMixed, running, stackAvailable } from "./fixtures/admin-status"
@@ -197,6 +198,8 @@ const ANSWERS: Answers = {
   },
   "/api/gate/audit/chain": chainOk,
   "/api/gate/access": accessView(),
+  "/api/gate/assistant/listening": listeningView(),
+  "/api/gate/clean/saved": { shares: [] },
   "/api/core/access/try": tryAnswer(),
   "/api/core/profile": { profile: owner },
   "/api/core/entity-assignments": {
@@ -282,6 +285,7 @@ const SHOWS: Readonly<
   done: { shows: "waiting for you", full: "The record is complete" },
   chats: { shows: "Main chat" },
   access: { shows: "Main dial" },
+  clean: { shows: "Find the details" },
   connections: { shows: "of 10 connected" },
   folders: { shows: "/Users/owner.example/Notes", full: "Add folder" },
   "folders-review": { shows: "/Users/owner.example/Notes" },
@@ -291,6 +295,7 @@ const SHOWS: Readonly<
   },
   "messages-review": { shows: "Trip planning" },
   pass: { shows: "Work key" },
+  passwords: { shows: "Garden papers" },
   drive: { shows: "Boat papers" },
   you: { shows: "Sam Example" },
   model: { shows: "Gemma 4 26B A4B" },

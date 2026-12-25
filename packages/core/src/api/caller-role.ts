@@ -1,20 +1,24 @@
 import { createPublicKey, verify } from "node:crypto"
 import type { KeyObject } from "node:crypto"
-import { WEB_SESSION_COOKIE, verifyWebSession } from "@eido/gate"
+import {
+  GateRequestError,
+  WEB_SESSION_COOKIE,
+  verifyWebSession,
+} from "@eido/gate"
 import type { CoreApiError } from "@eido/schemas"
 
 // Core's API has no sign-in of its own, and the browser reaches it straight through `tailscale
-// serve`, past Next. So the web app (which holds the Auth0 session) signs a short-lived role
-// assertion and the browser carries it to core as a cookie. Core holds only the public key: it
-// can check an assertion, never make one. Configured (EIDO_CORE_ROLE_PUBLIC_KEY), every
-// state-changing request, and each read ROUTE_PERMISSIONS names, needs an assertion that lists
-// the permission the route requires.
-// Unconfigured (single-owner mode, no Auth0), core behaves as before. See ADR 0010.
+// serve`, past Next. So every request but the health check carries proof of who is calling, one of
+// two, both signed elsewhere and only checked here (ADR 0010):
 //
-// The native app has no Auth0 session and signs nothing of its own. It signs in to the gate with
-// its Secure Enclave key, and the gate sets `eido_web_session` (#678), an Ed25519 token that names
-// the owner. Core accepts that token as an owner assertion, checked against the gate's public key
-// (fetched over the data-plane socket, never configured by hand). See ADR 0010 and #1330.
+// - The web app (which holds the Auth0 session) signs a short-lived role assertion and the browser
+//   carries it to core as a cookie. Configured with EIDO_CORE_ROLE_PUBLIC_KEY.
+// - The gate signs `eido_web_session` (#678) when the owner signs in with a passkey, in the browser
+//   or the native app, and it names the owner. Core checks it against the gate's public key
+//   (fetched over the data-plane socket, never configured by hand) and then asks the gate whether
+//   the session still runs, so a device that was removed or signed out loses core too (#1330).
+//
+// A change, and each read ROUTE_PERMISSIONS names, also needs the permission its row lists.
 
 /** The cookie the web app sets with `Path=/api/core; HttpOnly; Secure; SameSite=Strict`. */
 export const ROLE_COOKIE = "eido_core_role"
@@ -140,6 +144,12 @@ const ROUTE_PERMISSIONS: readonly {
   },
   // A voice turn is an ask: it runs no write, and its proposals still need the owner's signature.
   { methods: ["POST"], path: /^\/voice\/turn$/, anyOf: ["ask:query"] },
+  // The text cleaner answers with names from the owner's mail, so only the owner may ask.
+  {
+    methods: ["POST"],
+    path: /^\/clean\/names$/,
+    anyOf: ["approval:decide"],
+  },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },
   { methods: ["POST"], path: /^\/mail\/archive$/, anyOf: ["draft:create"] },
   {
@@ -226,6 +236,12 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/password-notice$/,
     anyOf: ["approval:decide"],
   },
+  // Only proposes; the owner still approves it at the gate.
+  {
+    methods: ["POST"],
+    path: /^\/password-notice\/tidy$/,
+    anyOf: ["approval:decide"],
+  },
   // An owner-only read: the names of the to-dos waiting approvals are about. Only the person who
   // decides approvals has a use for them, so the assistant role is refused.
   {
@@ -237,8 +253,9 @@ const ROUTE_PERMISSIONS: readonly {
 
 /**
  * The permissions that allow `method` on `path` (below the base path), or null when the request
- * changes nothing and no row guards it. A state-changing request no row names gets an empty list:
- * nobody holds it, so a route added without a row here is refused rather than open.
+ * changes nothing and no row guards it: any signed-in caller may read that. A state-changing
+ * request no row names gets an empty list: nobody holds it, so a route added without a row here is
+ * refused rather than open.
  */
 export function permissionsFor(
   method: string,
@@ -288,33 +305,86 @@ export function createWebSessionKey(
   }
 }
 
-/** The owner a valid `eido_web_session` names, or null for none, a bad one or no key to check. */
-async function webSessionOwner(
-  request: Request,
-  webSessionKey: WebSessionKey | undefined,
-  now: () => Date
-): Promise<RoleAssertion | null> {
-  const token = readCookie(request.headers.get("cookie"), WEB_SESSION_COOKIE)
-  if (token === null || webSessionKey === undefined) return null
-  const key = await webSessionKey()
-  if (key === null) return null
-  try {
-    const checked = verifyWebSession(token, key, now)
-    if (!checked.ok) return null
-    return {
-      sub: checked.payload.sub,
-      role: "owner",
-      permissions: [...OWNER_PERMISSIONS],
-      exp: checked.payload.exp,
-    }
-  } catch {
-    return null
+/**
+ * Nobody gets in on a session unless it `runs`. `unknown`: the gate did not say, and may in a
+ * moment. `outdated`: the gate that answers has no such question, so it is older than core.
+ */
+export type SessionState = "runs" | "ended" | "unknown" | "outdated"
+export type SessionCheck = (token: string) => Promise<SessionState>
+
+/** How long the gate's word on a session stands before core asks again. */
+export const SESSION_CHECK_MS = 3_000
+
+/**
+ * Asks the gate whether a session still runs, at most once in SESSION_CHECK_MS for each session.
+ * Requests that arrive together share one question. An answer that did not come is not kept.
+ * `onOutdated` hears once that the gate is older than core, and again only after it was not.
+ */
+export function createSessionCheck(
+  ask: (token: string) => Promise<boolean>,
+  now: () => number = () => performance.now(),
+  onOutdated: () => void = () => undefined
+): SessionCheck {
+  let told = false
+  const known = new Map<
+    string,
+    { asked: number; state: Promise<SessionState> }
+  >()
+  return (token) => {
+    const at = now()
+    for (const [key, { asked }] of known)
+      if (at - asked >= SESSION_CHECK_MS) known.delete(key)
+    const held = known.get(token)
+    if (held !== undefined) return held.state
+    const state = ask(token).then(
+      (live): SessionState => {
+        told = false
+        return live ? "runs" : "ended"
+      },
+      (error: unknown): SessionState => {
+        if (error instanceof GateRequestError && error.status === 404) {
+          if (!told) onOutdated()
+          told = true
+          return "outdated"
+        }
+        known.delete(token)
+        return "unknown"
+      }
+    )
+    known.set(token, { asked: at, state })
+    return state
   }
 }
 
+/** The gate's sessions as core sees them: the key that signed them, and whether one still runs. */
+export type GateSessions = { key: WebSessionKey; check: SessionCheck }
+
+// A gate that does not answer is asked again, and nothing is let in or out meanwhile. The Keychain
+// can hold a gate up for ten seconds, and each question to it then takes its two seconds to fail. A
+// gate that is not running refuses each at once.
+
+/** How often a new request asks: more than ten seconds of a held-up gate, and one of a stopped one. */
+const FIRST_ASKS = 6
+/** How long an answer that is already made waits, which is time enough for the gate to restart. */
+export const GATE_WAIT_MS = 15_000
+const ASK_AGAIN_MS = 250
+
+/** Asks until the gate says something other than undefined, or `enough` says to stop. */
+async function gateWord<T>(
+  ask: () => Promise<T | undefined>,
+  enough: (asks: number) => boolean
+): Promise<T | undefined> {
+  for (let asks = 1; ; asks++) {
+    const word = await ask()
+    if (word !== undefined || enough(asks)) return word
+    await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
+  }
+}
+const askedEnough = (asks: number): boolean => asks >= FIRST_ASKS
+
 function refusal(
-  status: 401 | 403,
-  code: "unauthenticated" | "forbidden",
+  status: 401 | 403 | 503,
+  code: "unauthenticated" | "forbidden" | "gate_unavailable",
   message: string
 ): Response {
   const body: CoreApiError = { error: { code, message } }
@@ -324,77 +394,120 @@ function refusal(
   })
 }
 
-export type RoleGuard = (
+const signInAgain = () => refusal(401, "unauthenticated", "sign in again")
+const gateSilent = () =>
+  refusal(
+    503,
+    "gate_unavailable",
+    "the gate is not answering, so your sign-in cannot be checked; try again in a moment"
+  )
+
+/** What the owner reads when core runs beside a gate that is older than it. */
+export const HALF_UPDATED =
+  "eido is half updated: its gate is older than the rest, so no sign-in can be checked; run pnpm stack:update on the Mac"
+const halfUpdated = () => refusal(503, "gate_unavailable", HALF_UPDATED)
+
+/** Why a gate session does not let its request in, or null when it does. */
+async function sessionRefusal(
+  token: string,
+  sessions: GateSessions,
+  enough: (asks: number) => boolean
+): Promise<Response | null> {
+  const refused = await gateWord(async () => {
+    switch (await sessions.check(token)) {
+      case "runs":
+        return null
+      case "ended":
+        return signInAgain()
+      case "outdated":
+        return halfUpdated()
+      case "unknown":
+        return undefined
+    }
+  }, enough)
+  return refused === undefined ? gateSilent() : refused
+}
+
+/** Who is calling, once they are let in. */
+export type Caller = {
+  /** For routes whose answer depends on it (the Ask panel's settings tools). */
+  readonly role: RoleAssertion["role"]
+  /**
+   * The response to send instead of an answer when the session the request came in on has ended
+   * since, or null. Cheap: the gate is asked at most once in SESSION_CHECK_MS. While the gate does
+   * not answer this waits, up to GATE_WAIT_MS, so what is held back meanwhile is not lost.
+   */
+  readonly ended: () => Promise<Response | null>
+}
+
+/** The check run before a route: who is calling, or the response that refuses them. */
+export type Admission = (
   request: Request,
   path: string
-) => Response | null | Promise<Response | null>
+) => Promise<Caller | Response>
 
 /**
- * The check run before a route. Null lets the request through; otherwise the response to send:
- * 401 with no valid assertion, 403 when the assertion lacks the permission the route needs. The
- * web app's role cookie is read first; without a valid one, the gate's web session stands in
- * as the owner when `webSessionKey` is given. A valid role cookie decides alone.
+ * 401 with no valid role assertion and no running gate session, 503 when the gate could not be asked
+ * about one, 403 when the caller lacks the permission the route needs. The web app's role cookie is
+ * read first and a valid one decides alone; without one, the gate's session stands in as the owner.
+ * With neither a key nor sessions configured nobody is let in.
  */
-export function createRoleGuard(
-  publicKey: KeyObject,
-  now: () => Date = () => new Date(),
-  webSessionKey?: WebSessionKey
-): RoleGuard {
-  const decide = (
-    assertion: RoleAssertion | null,
-    needed: readonly string[]
-  ): Response | null => {
-    if (assertion === null) {
-      return refusal(401, "unauthenticated", "sign in again")
-    }
-    if (!needed.some((p) => assertion.permissions.includes(p))) {
-      return refusal(403, "forbidden", "you do not have access to this action")
-    }
-    return null
-  }
-  return (request, path) => {
+export function createAdmission({
+  rolePublicKey: publicKey,
+  sessions,
+  now = () => new Date(),
+}: {
+  rolePublicKey?: KeyObject | undefined
+  sessions?: GateSessions | undefined
+  now?: () => Date
+}): Admission {
+  const allowed = (
+    permissions: ReadonlySet<string>,
+    needed: readonly string[] | null,
+    caller: Caller
+  ): Caller | Response =>
+    needed === null || needed.some((p) => permissions.has(p))
+      ? caller
+      : refusal(403, "forbidden", "you do not have access to this action")
+
+  return async (request, path) => {
     const needed = permissionsFor(request.method, path)
-    if (needed === null) return null
-    const token = readCookie(request.headers.get("cookie"), ROLE_COOKIE)
+    const cookies = request.headers.get("cookie")
+    const role = readCookie(cookies, ROLE_COOKIE)
     const assertion =
-      token === null
+      role === null || publicKey === undefined
         ? null
-        : verifyRoleAssertion(token, publicKey, now().getTime() / 1000)
-    if (assertion !== null || webSessionKey === undefined) {
-      return decide(assertion, needed)
+        : verifyRoleAssertion(role, publicKey, now().getTime() / 1000)
+    if (assertion !== null)
+      return allowed(new Set(assertion.permissions), needed, {
+        role: assertion.role,
+        ended: () => Promise.resolve(null),
+      })
+
+    const token = readCookie(cookies, WEB_SESSION_COOKIE)
+    if (token === null || sessions === undefined) return signInAgain()
+    const key = await gateWord(
+      async () => (await sessions.key()) ?? undefined,
+      askedEnough
+    )
+    if (key === undefined) return gateSilent()
+    if (!signedByGate(token, key, now)) return signInAgain()
+    const ended = () => {
+      const until = performance.now() + GATE_WAIT_MS
+      return sessionRefusal(token, sessions, () => performance.now() >= until)
     }
-    return webSessionOwner(request, webSessionKey, now).then((owner) =>
-      decide(owner, needed)
+    return (
+      (await sessionRefusal(token, sessions, askedEnough)) ??
+      allowed(OWNER_PERMISSIONS, needed, { role: "owner", ended })
     )
   }
 }
 
-/** Who is calling, for routes whose answer depends on the role (the Ask panel's settings tools). */
-export type CallerRole = (
-  request: Request
-) => RoleAssertion["role"] | Promise<RoleAssertion["role"]>
-
-/**
- * The caller's role from its assertion, or from the gate's web session. The guard has already
- * refused a state-changing request without a valid one, so a missing or lapsed assertion here
- * reads as the assistant, the role with less: it fails closed.
- */
-export function createCallerRole(
-  publicKey: KeyObject,
-  now: () => Date = () => new Date(),
-  webSessionKey?: WebSessionKey
-): CallerRole {
-  return (request) => {
-    const token = readCookie(request.headers.get("cookie"), ROLE_COOKIE)
-    const assertion =
-      token === null
-        ? null
-        : verifyRoleAssertion(token, publicKey, now().getTime() / 1000)
-    if (assertion !== null || webSessionKey === undefined) {
-      return assertion?.role ?? "assistant"
-    }
-    return webSessionOwner(request, webSessionKey, now).then(
-      (owner) => owner?.role ?? "assistant"
-    )
+/** Whether the gate signed this session and it has not reached its end. */
+function signedByGate(token: string, key: string, now: () => Date): boolean {
+  try {
+    return verifyWebSession(token, key, now).ok
+  } catch {
+    return false
   }
 }

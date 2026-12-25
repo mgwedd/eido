@@ -60,6 +60,7 @@ describe("the settings toolkit's default table", () => {
     inferenceCapabilities: unused,
     models: unused,
     webSessionKey: unused,
+    webSessionLive: unused,
     recordToolCall: unused,
   }
   const { registry } = createGateSettingsToolkit({
@@ -112,6 +113,7 @@ describe("inference_routes_read", () => {
         "propose.sensitivity",
         "reply.prepare",
         "voice.turn",
+        "clean.names",
       ],
     }
     if (result.type !== "text") throw new Error("expected text")

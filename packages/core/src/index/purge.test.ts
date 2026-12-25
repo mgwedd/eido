@@ -240,8 +240,8 @@ describe("the file after a purge", () => {
   test("holds nothing of them either when they were stored, or removed, by an older version", () => {
     db = new DatabaseSync(path())
     db.exec("PRAGMA secure_delete = OFF")
-    for (const migration of MIGRATIONS.slice(0, 28)) db.exec(migration)
-    db.exec("PRAGMA user_version = 28")
+    for (const migration of MIGRATIONS.slice(0, 30)) db.exec(migration)
+    db.exec("PRAGMA user_version = 30")
     store(messages(0, 600))
     purge(0, 300)
     expect(left(...WORDS)).toEqual([...WORDS])

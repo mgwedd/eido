@@ -1,11 +1,13 @@
 import type { DatabaseSync } from "node:sqlite"
+import { forgetGoneDays } from "../../access/feed"
 import { healthAwareSyncRunner } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 import type { IngestEntities } from "../ingest-entity"
+import { recordedSync, syncBehind, syncOff } from "../sync-runs"
 import { writeQueueFor } from "../../db/write-queue"
 import { storePeople, unnamedChats } from "../../texts/people"
 import { removeStoredCodes } from "./code-scan"
-import { readHistory } from "./history"
+import { hasHistory, readHistory } from "./history"
 import { MESSAGES_CONNECTOR, sweepDeletedMessages, syncMessages } from "./sync"
 import type { MessagesClient, PageCounts } from "./sync"
 
@@ -14,6 +16,9 @@ export const MESSAGES_PRESENT_INTERVAL_MS = 15 * 60_000
 
 /** How often names are read again when no new conversation asks for it. */
 export const MESSAGES_PEOPLE_INTERVAL_MS = 15 * 60_000
+
+/** How long a day whose texts are all gone is still told of as gone. */
+export const GONE_DAYS = 90
 
 /** The data plane's log: an event name and string fields, never a message's text. */
 export type MessagesSyncLog = (
@@ -128,17 +133,30 @@ export function createMessagesSyncRuntime(
       done.ingested += ingested
       done.removed += removed
     }
-    await syncMessages({ db, client, entities, onPage })
-    readUnder(page)
-    done.named = await refreshPeople().catch(() => {
-      log("messages_people_failed", { reason: "read_failed" })
-      return 0
-    })
-    await readHistory({ db, client, entities, onPage }).catch(() => {
-      log("messages_history_failed", { reason: "read_failed" })
-    })
+    await recordedSync(
+      db,
+      MESSAGES_CONNECTOR,
+      async () => {
+        await syncMessages({ db, client, entities, onPage })
+        readUnder(page)
+        done.named = await refreshPeople().catch(() => {
+          log("messages_people_failed", { reason: "read_failed" })
+          return 0
+        })
+        if (!hasHistory(db)) return
+        await syncBehind(db, MESSAGES_CONNECTOR)
+        await readHistory({ db, client, entities, onPage }).catch(() => {
+          log("messages_history_failed", { reason: "read_failed" })
+        })
+      },
+      () => !hasHistory(db)
+    )
     if (lastSweep !== undefined && now() - lastSweep < interval) return
     done.removed += (await sweepDeletedMessages({ db, client })).removed
+    const day = new Date(now() - GONE_DAYS * 86_400_000)
+    await writeQueueFor(db).run(() =>
+      forgetGoneDays(db, day.toISOString().slice(0, 10))
+    )
     lastSweep = now()
   }
 
@@ -146,7 +164,11 @@ export function createMessagesSyncRuntime(
     await removeCodes()
     const done: Done = { ingested: 0, removed: 0, named: 0 }
     try {
-      await healthAwareSyncRunner(gate)(MESSAGES_CONNECTOR, () => read(done))
+      await healthAwareSyncRunner(gate)(
+        MESSAGES_CONNECTOR,
+        () => read(done),
+        () => syncOff(db, MESSAGES_CONNECTOR)
+      )
     } catch {
       log("messages_sync_failed", { reason: "run_failed" })
     }
