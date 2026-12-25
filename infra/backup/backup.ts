@@ -14,10 +14,7 @@ import {
 } from "node:fs"
 import { dirname, join, sep } from "node:path"
 
-import {
-  MAX_SNAPSHOT_AGE_HOURS,
-  type BackupConfig,
-} from "./config.ts"
+import { MAX_SNAPSHOT_AGE_HOURS, type BackupConfig } from "./config.ts"
 import { copyDatabase } from "./copy-database.ts"
 import { BackupError } from "./errors.ts"
 import {
