@@ -23,7 +23,7 @@ CREATE TABLE routine_runs (
   at TEXT NOT NULL,
   late INTEGER NOT NULL DEFAULT 0 CHECK (late IN (0, 1)),
   done_at TEXT,
-  left_out TEXT CHECK (left_out IN ('asleep', 'ended', 'newer')),
+  left_out TEXT CHECK (left_out IN ('asleep', 'ended', 'newer', 'overdue')),
   routine_json TEXT NOT NULL CHECK (json_valid(routine_json)),
   CHECK ((state = 'skipped') = (left_out IS NOT NULL)),
   PRIMARY KEY (routine_id, slot)

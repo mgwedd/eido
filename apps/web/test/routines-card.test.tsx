@@ -583,6 +583,26 @@ describe("changing a routine", () => {
     expect(sentence()).toContain("On the last day of every month")
   })
 
+  test.each([
+    ["a number of runs says which bills count", { type: "runs", runs: 3 }, 1],
+    ["a date takes any", { type: "date", date: "2027-06-30" }, 0],
+  ] as const)(
+    "a bill routine that ends after %s",
+    async (_what, ends, said) => {
+      const bill: GateRoutine = {
+        ...plants,
+        id: "bill",
+        when: { type: "bill", daysBefore: 3, time: "09:00" },
+        ends,
+      }
+      serve(routinesView([bill]))
+      await show({ routine: bill.id })
+      expect(
+        page.text().split("Only bills from senders you have written to").length
+      ).toBe(said + 1)
+    }
+  )
+
   test("another kind of start and back again is as it was", async () => {
     serve()
     await show({ routine: rentNote.id })

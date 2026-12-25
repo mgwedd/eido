@@ -20,6 +20,8 @@ export interface ReferableMessage {
   tag: string
   messageId: string
   messageSha256: string
+  /** Another mail had this id first, so the id alone does not name this one. */
+  shared?: true
 }
 
 /** One reason a reply was refused: a code and a field path, never a value. */
@@ -95,14 +97,14 @@ export function referableMessages(
   return pack.members.flatMap((member) => {
     const found = row.get(member.sha256)
     if (found === undefined || found["attachment_of"] !== null) return []
+    const sourceRef = String(found["source_ref"])
+    const messageId = connectorMessageId(sourceRef, member.sha256)
     return [
       {
         tag: member.tag,
-        messageId: connectorMessageId(
-          String(found["source_ref"]),
-          member.sha256
-        ),
+        messageId,
         messageSha256: member.sha256,
+        ...(messageId === sourceRef ? {} : { shared: true as const }),
       },
     ]
   })

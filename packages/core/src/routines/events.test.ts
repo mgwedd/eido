@@ -1059,21 +1059,21 @@ describe("a bill that comes due", () => {
     expect(slots()).toEqual([])
   })
 
-  test("runs first when its time came first, and five a day for one sender", async () => {
-    // The time to run is past for each, so it came when eido learnt of the bill: here the last first.
+  test("in the owner's files runs first, then five of one sender, earliest due first", async () => {
+    gate.routines = [
+      inForce(routine({ when: { ...BILL, daysBefore: 30 }, steps: [TODO] })),
+    ]
     const ids: string[] = []
-    for (let hour = 16; hour >= 10; hour -= 1) {
-      const id = await bill(
-        "2027-01-11",
-        `2027-01-09T${String(hour)}:00:00.000Z`
-      )
-      ids.unshift(`bill:${String(id)}:2027-01-11`)
+    for (let day = 17; day >= 11; day -= 1) {
+      const due = `2027-01-${String(day)}`
+      const id = await bill(due, "2027-01-09T16:00:00.000Z")
+      ids.unshift(`bill:${String(id)}:${due}`)
     }
-    const mine = await owe(db, entityId, file("scan", "upload"), "2027-01-12")
+    const mine = await owe(db, entityId, file("scan", "upload"), "2027-01-20")
     await tick()
     expect(slots()).toEqual([
+      `bill:${String(mine)}:2027-01-20`,
       ...ids.slice(0, 5),
-      `bill:${String(mine)}:2027-01-12`,
     ])
   })
 
@@ -1125,6 +1125,50 @@ describe("a bill that comes due", () => {
     expect(slots().slice(5)).toEqual(
       ids.map((id) => `bill:${String(id)}:2027-01-11`)
     )
+  })
+
+  test("a flood of new senders holds up no bill of one eido has known for long", async () => {
+    const mail = (id: string, from: string, at: string) =>
+      receive(db, entityId, at, { id, from, date: at })
+    const made = async (id: string, from: string, due: string) => {
+      mail(id, from, "2027-01-10T16:00:00.000Z")
+      return `bill:${String(await owe(db, entityId, sha(id), due))}:${due}`
+    }
+    mail("before", "news@water.example", "2026-12-20T16:00:00.000Z")
+    for (let n = 0; n < 35; n += 1)
+      await made(
+        `f${String(n)}`,
+        `pay@f${String(n)}.example`,
+        n < 30 ? "2027-01-31" : "2027-01-12"
+      )
+    const known = await made("w", "billing@water.example", "2027-01-31")
+    const soon = await made("s", "pay@soon.example", "2027-01-11")
+    gate.routines = [
+      inForce(routine({ when: { ...BILL, daysBefore: 30 }, steps: [TODO] })),
+    ]
+    await tick()
+    expect(slots()).toHaveLength(5)
+    expect(slots()).toEqual(expect.arrayContaining([known, soon]))
+  })
+
+  test("one that is past due without a run is on the card as left out, once", async () => {
+    await bill("2027-01-09", "2027-01-10T17:00:00.000Z")
+    const id = await bill("2027-01-12", "2027-01-10T17:00:00.000Z")
+    const paid = await bill("2027-01-12", "2027-01-10T17:00:00.000Z")
+    db.prepare("UPDATE obligations SET status = 'done' WHERE id = ?").run(paid)
+    // The Mac was off in between.
+    const h = scheduled(db, gate, "2027-01-13T17:00:00.000Z")
+    await h.settled()
+    await h.at("2027-01-14T17:00:00.000Z")
+    expect(runsOf(db)).toMatchObject([
+      {
+        slot: `bill:${String(id)}:2027-01-12`,
+        state: "skipped",
+        leftOut: "overdue",
+        steps: [],
+      },
+    ])
+    expect(gate.proposals).toEqual([])
   })
 
   test("from somebody the owner has not written to uses up none of a number of runs", async () => {

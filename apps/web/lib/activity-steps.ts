@@ -83,6 +83,7 @@ const REASONS: Readonly<Record<string, string>> = {
   upstream_error: "The app did not confirm it",
   undelivered: "Messages could not deliver it",
   sender_changed: "The account it is sent from had changed",
+  message_id_shared: "Several emails share its id",
   event_changed: ITEM_CHANGED,
   item_changed: ITEM_CHANGED,
   item_unreadable: "The item could not be read",

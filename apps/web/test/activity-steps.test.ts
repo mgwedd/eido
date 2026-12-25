@@ -113,7 +113,13 @@ describe("stepOf", () => {
     // Why an approved one did not go through, or an undo.
     ...["hash_mismatch", "not_started", "connector_unavailable"],
     ...["changed_during_execution", "upstream_error", "undelivered"],
-    ...["sender_changed", "event_changed", "item_changed", "item_unreadable"],
+    ...[
+      "sender_changed",
+      "message_id_shared",
+      "event_changed",
+      "item_changed",
+      "item_unreadable",
+    ],
     ...["old_text_not_kept", "automation_denied", "unknown_script"],
     ...["unknown_op", "invalid_request", "invalid_inverse"],
     ...["owner_resolved_happened", "owner_resolved_not_happened"],

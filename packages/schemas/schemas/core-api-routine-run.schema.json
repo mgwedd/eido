@@ -19,8 +19,8 @@
     },
     "leftOut": {
       "type": "string",
-      "enum": ["asleep", "ended", "newer"],
-      "description": "Only of a skipped run. `asleep`: its time passed while the Mac was asleep or off, and the routine says to leave those out. `ended`: the routine had ended or was off by then. `newer`: a later run came before it could begin."
+      "enum": ["asleep", "ended", "newer", "overdue"],
+      "description": "Only of a skipped run. `asleep`: its time passed while the Mac was asleep or off, and the routine says to leave those out. `ended`: the routine had ended or was off by then. `newer`: a later run came before it could begin. `overdue`: a bill was past due before its run, because more came than the routine may run for or the Mac was asleep or off."
     },
     "late": {
       "type": "boolean",

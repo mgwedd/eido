@@ -14,6 +14,7 @@ import type {
 } from "@eido/schemas"
 import {
   billEvents,
+  missedBills,
   bringerReader,
   createMailReader,
   mailEvents,
@@ -140,7 +141,8 @@ async function startTimed(
 }
 
 /**
- * Writes down a run for each mail or bill that starts a routine now. Answers with the first one that
+ * Writes down a run for each mail or bill that starts a routine now, and that a bill was left out
+ * once it is past due. Answers with the first one that
  * is too many for the day, if any: it and the others have no run yet, so they are found again until
  * they do.
  */
@@ -171,11 +173,22 @@ async function startEvents(
     ...(mail?.events ?? []),
     ...billEvents(db, times, timezone, now),
   ].filter(({ at }) => !over(at, ran))
+  const missed = missedBills(db, times, timezone, now).filter(
+    ({ at }) => !over(at, ran)
+  )
   const { watch } = mail ?? {}
   const moved = watch !== undefined && !isDeepStrictEqual(watch, before)
-  if (events.length === 0 && !moved) return undefined
+  if (events.length === 0 && missed.length === 0 && !moved) return undefined
   return inTransaction(db, () => {
     if (watch !== undefined) writeWatch(db, id, begins.toISOString(), watch)
+    for (const { slot } of missed)
+      insertRun(db, {
+        routine,
+        slot,
+        at: now,
+        state: "skipped",
+        leftOut: "overdue",
+      })
     const today = broughtBy(busySlots(db, id, dayBefore(now), now))
     const room = ends?.type === "runs" ? ends.runs - ran : undefined
     const taken = takeTurns(events, today, room)

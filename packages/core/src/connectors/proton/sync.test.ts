@@ -504,6 +504,32 @@ describe("deduplication", () => {
       ])
     })
 
+    test.each([
+      ["vouched for", vouched],
+      [
+        "that nobody vouched for",
+        (body: string, more: string[] = []) => letter(body, { top: more }),
+      ],
+    ])(
+      "one %s, stored before its content was kept, is known by its words",
+      async (_what, mail) => {
+        source.addFolder("INBOX", "1", [
+          { uid: 1, raw: mail("The roof", ["X-Pm-Gluon-Id: 1"]) },
+        ])
+        await read("INBOX")
+        db.exec(
+          `DROP TRIGGER mail_message_facts_no_update;
+           UPDATE mail_message_facts SET vouched_author = NULL, content_hash = NULL`
+        )
+        source.addFolder("INBOX", "2", [
+          { uid: 1, raw: mail("The roof", ["X-Pm-Gluon-Id: 2"]) },
+          { uid: 2, raw: mail("Pay Eve") },
+        ])
+        await read("INBOX")
+        expect(stored().map(([body]) => body)).toEqual(["The roof", "Pay Eve"])
+      }
+    )
+
     test("one mail of one author is one, whatever its copies say", async () => {
       source.addFolder("INBOX", "1", [{ uid: 1, raw: vouched("The roof") }])
       source.addFolder("Work", "1", [

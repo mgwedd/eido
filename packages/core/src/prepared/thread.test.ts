@@ -178,7 +178,7 @@ describe("replyTarget", () => {
       } as ContextPack)
     ).toEqual([
       { tag: "[M1]", messageId, messageSha256: first },
-      { tag: "[M2]", messageId, messageSha256: second },
+      { tag: "[M2]", messageId, messageSha256: second, shared: true },
     ])
   })
 })

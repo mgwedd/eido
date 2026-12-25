@@ -102,9 +102,14 @@ interface Copy {
   /** Read from the owner's sent folder. */
   sent: boolean
   author?: string
-  /** Undefined for a mail stored before it was kept. */
+  /** Undefined for a mail stored before it was kept, which is known by its words instead. */
   content?: string
+  words: string
 }
+
+/** What the index holds of any mail, however long ago it was stored. */
+const wordsOf = (title: unknown, body: unknown, date: unknown): string =>
+  sha256(JSON.stringify([title ?? null, body ?? null, date ?? null]))
 
 /**
  * A hash of what a mail says, its HTML and the bytes of its files among it. Proton Bridge gives a
@@ -134,6 +139,8 @@ const contentOf = (mail: ParsedMessage): string =>
  */
 function sameMail(read: Copy, stored: Copy): boolean {
   if (read.sha256 === stored.sha256) return true
+  if (stored.content === undefined)
+    return read.words === stored.words && (stored.sent || !read.sent)
   if (read.author !== stored.author) return false
   return read.content === stored.content
     ? stored.sent || !read.sent
@@ -146,7 +153,7 @@ function copyReader(
   mailboxId: string
 ): (messageId: string) => Copy[] {
   const mails = db.prepare(
-    `SELECT d.sha256, f.vouched_author, f.content_hash,
+    `SELECT d.sha256, t.title, t.body, t.occurred_at, f.vouched_author, f.content_hash,
        EXISTS (SELECT 1 FROM mail_sent s WHERE s.sha256 = d.sha256) AS sent
      FROM document_text t JOIN documents d ON d.sha256 = t.sha256
      JOIN mail_message_mailboxes m ON m.sha256 = d.sha256 AND m.mailbox_id = ?
@@ -161,6 +168,7 @@ function copyReader(
       return {
         sha256: String(row["sha256"]),
         sent: row["sent"] === 1,
+        words: wordsOf(row["title"], row["body"], row["occurred_at"]),
         ...(typeof author === "string" ? { author } : {}),
         ...(typeof content === "string" ? { content } : {}),
       }
@@ -216,6 +224,7 @@ async function readMail(
       sent: folder === PROTON_SENT_FOLDER,
       ...(author === undefined ? {} : { author }),
       content: contentOf(parsed),
+      words: wordsOf(parsed.subject, parsed.text, parsed.date),
     },
   }
 }

@@ -747,7 +747,7 @@ export function createProtonBridge({
           if (found === undefined) continue
           const own = rawSha256(found.raw)
           if (own !== (digest ??= own))
-            throw new BridgeError("bridge_error", "message id is ambiguous")
+            throw new BridgeError("id_shared", "several messages have this id")
         }
         return first
       }),

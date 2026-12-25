@@ -161,6 +161,8 @@ const LEFT_OUT: Readonly<Record<NonNullable<PastRun["leftOut"]>, string>> = {
     "Your Mac was asleep at its time, and this routine leaves such a run out.",
   ended: "The routine had ended by then.",
   newer: "A newer run came before this one could start.",
+  overdue:
+    "The bill was past due before its turn came: more came than this routine may run for, or your Mac was asleep.",
 }
 
 function PastDetail({

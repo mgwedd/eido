@@ -22,6 +22,7 @@ type Row = Record<string, unknown>
 
 /** Why a run never began. */
 type LeftOut = NonNullable<CoreApiRoutineRun["leftOut"]>
+const LEFT_OUT: readonly LeftOut[] = ["asleep", "ended", "newer", "overdue"]
 
 export interface StepResult {
   outcome: CoreApiRoutineRun["steps"][number]["outcome"]
@@ -552,7 +553,8 @@ export function history(db: DatabaseSync, id: string): CoreApiRoutineRun[] {
     )
     .all(id, HISTORY)
     .flatMap((row): CoreApiRoutineRun[] => {
-      const { state, left_out: leftOut } = row
+      const { state } = row
+      const leftOut = LEFT_OUT.find((why) => why === row["left_out"])
       const routine = validateGateRoutine(
         JSON.parse(String(row["routine_json"]))
       )
@@ -568,9 +570,7 @@ export function history(db: DatabaseSync, id: string): CoreApiRoutineRun[] {
           slot,
           at: String(row["at"]),
           state,
-          ...(leftOut === "asleep" || leftOut === "ended" || leftOut === "newer"
-            ? { leftOut }
-            : {}),
+          ...(leftOut === undefined ? {} : { leftOut }),
           ...(row["late"] === 1 ? { late: true } : {}),
           steps: routine.value.steps.flatMap((step, place) => {
             const result = results.get(place)

@@ -32,6 +32,18 @@ function Notes({ routine }: { routine: GateRoutine }) {
   const waits = does.has("email") || does.has("write")
   return (
     <ul className="flex flex-col gap-1.5">
+      {routine.when.type === "bill" && routine.ends?.type === "runs" ? (
+        <li className="flex items-center gap-3">
+          <MarkColumn mark="so" />
+          <span className="min-w-0">
+            Only bills from senders you have written to, or in your files.
+          </span>
+          <InfoTip label="Which bills count">
+            It runs a set number of times, and nobody else should use those up.
+            To include every bill, end it on a date or stop it yourself.
+          </InfoTip>
+        </li>
+      ) : null}
       {does.has("email") ? (
         <li className="flex items-center gap-3">
           <MarkColumn mark="waits" />

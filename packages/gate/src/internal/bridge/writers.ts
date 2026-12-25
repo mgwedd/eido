@@ -343,6 +343,8 @@ export function bridgeTransport(
         options
       )
     } catch (error) {
+      if (error instanceof BridgeError && error.code === "id_shared")
+        throw new WriteRefusedError("message_id_shared")
       throw error instanceof BridgeNotOpenedError && !wrote
         ? new NothingSentError(error)
         : error

@@ -644,8 +644,7 @@ describe("reads against the fake Bridge", () => {
       .get("Archive")
       ?.messages.push({ uid: 2, raw: other, flags: [] })
     await expect(bridge.locate(id)).rejects.toMatchObject({
-      code: "bridge_error",
-      message: "message id is ambiguous",
+      code: "id_shared",
     })
   })
 
@@ -663,7 +662,7 @@ describe("reads against the fake Bridge", () => {
       },
     })
     await expect(bridge.locate(id)).rejects.toMatchObject({
-      code: "bridge_error",
+      code: "id_shared",
     })
   })
 

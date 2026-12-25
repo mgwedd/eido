@@ -680,7 +680,7 @@ describe("Bridge writers through the executor", () => {
       sample("email.trash", { messageIds: ["<original@example.invalid>"] })
     )
     approve(w, id)
-    expect(await w.run(id)).toEqual({ ok: false, code: "upstream_error" })
+    expect(await w.run(id)).toEqual({ ok: false, code: "message_id_shared" })
     expect(writes(w.fake)).toEqual([])
     expect(w.fake.mailboxes.get("INBOX")?.messages).toHaveLength(2)
   })

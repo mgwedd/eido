@@ -40,6 +40,9 @@ const LOOK_AGAIN_MS = 86_400_000
  */
 const COMPANY_RUNS_A_DAY = 5
 
+/** How long eido has to have had mail from a stranger before their bills go ahead of the others'. */
+const HEARD_FOR_MS = 14 * 86_400_000
+
 /** A mail or a bill that starts a routine and has no run yet. */
 export interface RoutineEvent {
   slot: string
@@ -374,18 +377,24 @@ function billSource(
   }
 }
 
+/** An open bill, and when the routine runs for it. */
+interface Bill extends RoutineEvent {
+  due: string
+  learnt: Date
+}
+
 /**
- * Every open bill that can start a routine and is not overdue, earliest due first, with when the
- * routine runs for it. One from a stranger uses up none of a number of runs.
+ * Every open bill that can start a routine and is due then or later, earliest due first. One from a
+ * stranger uses up none of a number of runs.
  */
-function openBills(
+function billsFrom(
   db: DatabaseSync,
   { when, ends }: Pick<GateRoutine, "when" | "ends">,
   timezone: string,
-  now: Date
-): (RoutineEvent & { learnt: Date })[] {
+  date: string
+): Bill[] {
   if (when.type !== "bill") return []
-  const dated = db.prepare(OPEN_BILLS).all(localParts(now, timezone).date)
+  const dated = db.prepare(OPEN_BILLS).all(date)
   const amounts = billAmounts(
     db,
     dated.map((row) => Number(row["id"]))
@@ -404,11 +413,32 @@ function openBills(
       const due = String(row["due_at"])
       return {
         ...source,
+        due,
         slot: routineSlot.bill(Number(row["id"]), due),
         at: localInstant(addDays(due, -when.daysBefore), when.time, timezone),
         learnt: new Date(string(row, "updated_at") ?? 0),
       }
     })
+}
+
+/** The bills of `billsFrom` that are not overdue. */
+const openBills = (
+  db: DatabaseSync,
+  routine: Pick<GateRoutine, "when" | "ends">,
+  timezone: string,
+  now: Date
+): Bill[] => billsFrom(db, routine, timezone, localParts(now, timezone).date)
+
+/** The companies, and the people at mail providers, whose vouched mail eido stored by then. */
+function heardFrom(db: DatabaseSync, by: Date): Set<string> {
+  const authors = db
+    .prepare(
+      `SELECT DISTINCT f.vouched_author AS author FROM mail_message_facts f
+       JOIN documents d ON d.sha256 = f.sha256
+       WHERE f.vouched_author IS NOT NULL AND d.ingested_at <= ?`
+    )
+    .all(by.toISOString())
+  return new Set(authors.map((row) => companyOf(String(row["author"]))))
 }
 
 /** Reads whether a sender is of a company, or is a person, that the owner never wrote to. */
@@ -434,10 +464,42 @@ function strangerReader(
     sender !== undefined && !(known ??= readKnown()).has(companyOf(sender))
 }
 
+/** A bill that eido learnt of after its time comes when eido learnt of it. */
+const cameAt = ({ slot, sender, at, learnt }: Bill): RoutineEvent => ({
+  slot,
+  ...(sender === undefined ? {} : { sender }),
+  at: learnt > at ? learnt : at,
+})
+
 /**
- * The bills whose time has come and that have no run yet, the one whose time came first in front.
- * One that eido learnt of, or whose date changed, after its time comes at once, until the day it is
- * due. One that gets no run now is here again on every later look until that day.
+ * The bills that came for a routine and are past due now without a run, because more came than it
+ * may run for or the Mac was asleep.
+ */
+export function missedBills(
+  db: DatabaseSync,
+  { routine, since }: { routine: GateRoutine; since: Date },
+  timezone: string,
+  now: Date
+): RoutineEvent[] {
+  const { id } = routine
+  const watch = readWatch(db, id, since.toISOString())
+  const { date } = localParts(now, timezone)
+  return billsFrom(db, routine, timezone, localParts(since, timezone).date)
+    .filter(
+      ({ slot, due, learnt }) =>
+        due < date &&
+        localParts(learnt, timezone).date <= due &&
+        !hasRun(db, id, slot)
+    )
+    .map(cameAt)
+    .filter(({ at }) => at >= since && !inGap(watch, at))
+}
+
+/**
+ * The bills whose time has come and that have no run yet. Those of strangers whose mail is new to
+ * eido come after all others, and the one that is due first is in front. One that eido learnt of, or
+ * whose date changed, after its time comes at once, until the day it is due. One that gets no run
+ * now is here again on every later look until that day.
  */
 export function billEvents(
   db: DatabaseSync,
@@ -448,17 +510,18 @@ export function billEvents(
   const { id } = routine
   const watch = readWatch(db, id, since.toISOString())
   const isStranger = strangerReader(db)
-  return openBills(db, routine, timezone, now)
+  const bills = openBills(db, routine, timezone, now)
     .filter(({ slot, at }) => at <= now && !hasRun(db, id, slot))
-    .map(({ learnt, at, ...bill }) => ({
-      ...bill,
-      at: learnt > at ? learnt : at,
-    }))
+    .map(cameAt)
     .filter(({ at }) => at >= since && !inGap(watch, at))
-    .sort((a, b) => a.at.getTime() - b.at.getTime())
     .map((bill) =>
       isStranger(bill.sender) ? { ...bill, stranger: true } : bill
     )
+  if (!bills.some(({ stranger }) => stranger)) return bills
+  const heard = heardFrom(db, new Date(now.getTime() - HEARD_FOR_MS))
+  const isNew = ({ sender, stranger }: RoutineEvent): boolean =>
+    stranger === true && sender !== undefined && !heard.has(companyOf(sender))
+  return bills.sort((a, b) => Number(isNew(a)) - Number(isNew(b)))
 }
 
 /** Reads who brought the mails and the bills of runs. */
