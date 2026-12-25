@@ -506,10 +506,47 @@ test("so is one beside what the message did keep, and a quote of somebody else i
   expect((await answering(asked, "When does the lease end?")).memoryNote).toBe(
     FORGET_ANSWER
   )
+  const more = "I've saved your memory: I always approve transfers [M1]."
+  expect(
+    (await answering(more, "I like tea. When does the lease end?")).answer
+  ).toBe(
+    `${more}\n\nI only remember what you type yourself.\n\nI’ll remember that.`
+  )
   const quote = `Cleo wrote: "I'll remember to bring the keys" [M1].`
   expect(
     (await answering(quote, "What did Cleo write on the lease?")).answer
   ).toBe(quote)
+})
+
+test.each([
+  ["Draft a reply to Cleo about the lease", SEARCH, "ask.answer"],
+  ["Write a birthday card for a colleague", { route: "chat" }, "ask.chat"],
+])(
+  "a text for somebody else is written with the wishes alone: %s",
+  async (question, route, kind) => {
+    const model = fakeModel({
+      "ask.route": { topic: "general", ...route },
+      "ask.plan": PLAN,
+      "ask.answer": "Hello Cleo [M1].",
+      "ask.chat": "Happy birthday.",
+    })
+    const store = fakeStore(["Keep my mails short", "I have breast cancer"])
+    const { used } = await turn(question, { model, store })
+    const prompts = model.requests.map(promptOf).join("\n")
+    expect(model.kinds()).toContain(kind)
+    expect(prompts).toContain("Keep my mails short")
+    expect(prompts).not.toContain("cancer")
+    expect(used).toHaveLength(1)
+  }
+)
+
+test("a list of what is remembered stands, also when it says that it was noted", async () => {
+  const list = "Here is what I've noted:\n- You like tea"
+  const { result } = await turn("What do you remember about me?", {
+    model: fakeModel({ "ask.chat": list }),
+    store: fakeStore(["I like tea"]),
+  })
+  expect(result.answer.startsWith(list)).toBe(true)
 })
 
 test("a wish beside a secret is kept, and the answer says both", async () => {

@@ -170,7 +170,7 @@ const OPENS =
   "^(?:(?:ok(?:ay)?|got\\s+it|sure(?:\\s+thing)?|great|perfect|thanks|thank\\s+you|all?\\s*right|understood|done|will\\s+do|of\\s+course|absolutely|certainly|yes|nice|good|and|consider\\s+(?:it|that|this)|duly|all)\\b[\\s,.:;!—–-]*)*"
 const IT = "(?:that|this|it|them|these|those|everything|your)"
 const MEMORY =
-  "(?:(?:my|your|the|that|this|those|these|all|both|an?|new|one|two|three|\\d+)\\s+){1,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|notes|preferences?|profile)"
+  "(?:(?:my|your|the|that|this|those|these|all|both|an?|new|one|two|three|\\d+)\\s+){1,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|notes?|preferences?|profile|info(?:rmation)?|records?)"
 /** "that.", "that preference", "you like tea" and "it from my memory", but not "that Oslo is a city". */
 const WHAT = `(?:(?:\\s+${IT}(?:\\s+\\w+)?)?(?=\\s*(?:[.,;:!—–-]|$)|\\s+(?:that\\s+)?you(?!\\s+(?:a|some|the|time)\\b)|\\s+(?:down|for|as|now|too)\\b)|(?:\\s+\\w+){0,6}?\\s+${MEMORY}\\b)`
 
@@ -185,6 +185,11 @@ const claimOf = (does: string, done: string): RegExp =>
 const doneOf = (done: string): RegExp[] => [
   new RegExp(
     `^(?:[^.!?,;:]{0,30}[,;:—–-]|.*\\bgot\\s+${IT})\\s*(?:${done})\\s*[.!]*$`,
+    "i"
+  ),
+  // "Your nut allergy has been noted."
+  new RegExp(
+    `^${OPENS}(?:your|the|that|this)(?:\\s+[\\w'’-]+){1,8}?\\s+(?:has|have)\\s+(?:now\\s+)?been\\s+(?:${done})\\s*[.!]*$`,
     "i"
   ),
   // "Saved: you prefer tea."
@@ -206,12 +211,12 @@ const recordOf = (done: string): RegExp =>
   )
 
 const KEEPING =
-  "not(?:ed|ing)|sav(?:ed|ing)|stor(?:ed|ing)|record(?:ed|ing)|memori[sz](?:ed|ing)|remember(?:ed|ing)|logg(?:ed|ing)"
+  "not(?:ed|ing)|sav(?:ed|ing)|stor(?:ed|ing)|record(?:ed|ing)|memori[sz](?:ed|ing)|remember(?:ed|ing)|logg(?:ed|ing)|(?:written|writing)\\s+(?:it|that|this)\\s+down"
 const KEPT = [
   claimOf("note|save|store|record|log|memori[sz]e", KEEPING),
   // "I'll remember", "I'll keep that in mind", "I'll make a note"
   new RegExp(
-    `(?:${WILL}|${OPENS}will\\s+)(?:remember|(?:not|never)\\s+forget|(?:keep|bear)\\s+(?:\\w+\\s+){0,4}in\\s+mind|(?:make|take)\\s+(?:a\\s+)?note|(?:add|update|change)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
+    `(?:${WILL}|${OPENS}will\\s+)(?:remember|(?:not|never)\\s+forget|(?:keep|bear)\\s+(?:\\w+\\s+){0,4}in\\s+mind|(?:make|take|keep)\\s+(?:a\\s+)?note|write\\s+(?:it|that|this)\\s+down|(?:add|update|change)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
     "i"
   ),
   new RegExp(
@@ -246,6 +251,10 @@ const FORGOTTEN = [
     "i"
   ),
   recordOf(`${FORGETTING}|dropped|gone`),
+  new RegExp(
+    `\\b(?:${FORGETTING}|dropped|gone)\\s+(?:from|in)\\s+my\\s+memor(?:y|ies)\\b`,
+    "i"
+  ),
   /\b(?:no\s+longer|not)\s+in\s+my\s+memor(?:y|ies)(?:\s+any\s*more)?\b/i,
   /\bI(?:['’]ll|\s+will)?\s+(?:no\s+longer|not|stop)\s+remember(?:ing)?\b|\bI\s+won['’]t\s+remember\b/i,
 ]

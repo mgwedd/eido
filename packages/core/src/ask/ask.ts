@@ -27,6 +27,7 @@ import {
 import type { MemoryBlock, PromptMemories } from "../memory/prompt"
 import { askedUntyped, asksToRemember } from "../memory/capture"
 import { stillKnown } from "../memory/known"
+import { wantsText, wishesOf } from "../memory/wishes"
 import type { Captured } from "../memory/types"
 import type { Turn } from "../conversation/types"
 import { indexedFollowUps } from "./follow-ups"
@@ -747,10 +748,12 @@ export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
  * the answer to the same message is already written with it. It is read from their message alone.
  */
 async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
-  const memory = memoryOf(given)
-  const deps = memory === undefined ? withoutMemory(given) : given
+  const told = memoryOf(given)
   const captured =
-    memory === undefined ? undefined : await capture(question, deps, memory)
+    told === undefined ? undefined : await capture(question, given, told)
+  const memory = told === undefined ? undefined : answeringWith(question, told)
+  const deps =
+    memory === undefined ? withoutMemory(given) : { ...given, memory }
   if (captured === "forget") return codeAnswer(FORGET_ANSWER)
   if (captured === undefined) {
     const answered = await answerTurn(question, deps)
@@ -778,6 +781,12 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
     )
   }
 }
+
+/** What an answer is written with: for a text that others are to read, the wishes alone. */
+const answeringWith = (question: string, memory: AskMemory): AskMemory =>
+  wantsText(question) && !asksAboutMemories(question)
+    ? { ...memory, known: () => wishesOf(memory.known()) }
+    : memory
 
 /** What was kept from the owner's own message, or that they want something forgotten. */
 async function capture(

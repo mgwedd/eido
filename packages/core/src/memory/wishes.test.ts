@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { wishesOf } from "./wishes"
+import { wantsText, wishesOf } from "./wishes"
 
 const isWish = (text: string): boolean =>
   wishesOf({ memories: [{ id: "m1", text }] }).memories.length === 1
@@ -165,6 +165,12 @@ describe("what says anything else is kept from every draft", () => {
     "Never sign with Varnco",
     "Sign with Varnco",
     "Begin letters with Dear, Robert died in May",
+    // A name that is somebody else's, or none.
+    "End my texts with Mia",
+    "Always finish the letters with Dana",
+    "CALL ME AFTER MY SURGERY",
+    "Call Me After Surgery",
+    "MY NAME IS BO AND DIVORCED",
     // Life, in small words.
     "I'd like to end it all",
     "I'd like to propose on Friday evening",
@@ -211,4 +217,15 @@ test.each([
   const started = performance.now()
   isWish(piece.repeat(Math.ceil(60_000 / piece.length)))
   expect(performance.now() - started).toBeLessThan(2_000)
+})
+
+test.each<[boolean, string]>([
+  [true, "Draft a reply to Cleo about the lease"],
+  [true, "Write a mail to my landlord"],
+  [true, "Can you write a birthday card for a colleague?"],
+  [true, "What should I say to Cleo?"],
+  [false, "What can I eat tonight?"],
+  [false, "When does the lease end? Thank you"],
+])("a text for others is asked for (%j): %s", (wanted, question) => {
+  expect(wantsText(question)).toBe(wanted)
 })

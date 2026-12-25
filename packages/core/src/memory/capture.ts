@@ -352,7 +352,7 @@ const WRITINGS =
 const WISHES: readonly RegExp[] = [
   String.raw`\b(?:from now on|from here on|going forward|by default|as a rule|whenever|every time|each time)\b`,
   String.raw`^in (?:the )?future\b`,
-  String.raw`^${LEAD}(?:always|never)\b`,
+  String.raw`^${LEAD}(?:always|never(?!\s+mind))\b`,
   String.raw`\b(?:i|we|you|should|must|to)\s+(?:always|never)\s+(?!(?:got|get|received|heard|saw|seen|answered|replied|sent|paid|found|finished|did|had|been|knew)\b)`,
   String.raw`\bi\s+${ADVERBS}(?:prefer|like|love|hate|dislike|enjoy|avoid|tend to)\b(?!\s+(?:that|this|these|them|it(?!\s+when))\b)`,
   String.raw`\bi(?:['’]d|\s+would)\s+(?:much\s+)?(?:rather|prefer)\b`,

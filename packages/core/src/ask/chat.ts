@@ -15,6 +15,7 @@ import type { MemoryBlock } from "../memory/prompt"
 import { isAboutKeeping } from "../memory/capture"
 import { meaningfulWords, numbersIn } from "../memory/words"
 import type { KnownMemories } from "../memory/types"
+import { wantsText } from "../memory/wishes"
 import {
   checkTags,
   claimsAbsence,
@@ -60,9 +61,6 @@ export const CHAT_MEMORY_UNCHANGED =
 
 /** A longer reply says something else as well. */
 const MOST_CLAIM_CHARS = 160
-/** The owner wants a text written, and "I'll remember that" may be a line of it. */
-const WANTS_TEXT =
-  /\b(?:write|draft|compose|translate|rephrase|rewrite|proofread|correct|repl(?:y|ies)|story|poem|dialogue|apology)\b/iu
 
 /** The coverage label of a chat reply: nothing was searched or read. */
 export const CHAT_COVERAGE_LABEL = "nothing searched"
@@ -254,7 +252,10 @@ export async function runChat(
   if (!claimsMemory) return result
   const saysMore =
     !claimsData &&
-    (checked.text.length > MOST_CLAIM_CHARS || WANTS_TEXT.test(question))
+    (checked.text.length > MOST_CLAIM_CHARS ||
+      deps.memory?.asked === true ||
+      // "I'll remember that" may be a line of it.
+      wantsText(question))
   return saysMore
     ? {
         ...result,

@@ -20,6 +20,9 @@ const REFUSED = {
     "I only remember what you type yourself. You can add it in Memories (/?open=memories).",
 } as const satisfies Record<NonNullable<Captured["refused"]>, string>
 
+/** Beside what was kept, when an answer says more was. */
+const ONLY_TYPED = "I only remember what you type yourself."
+
 /** For `unusable` beside what was kept. */
 const REST_REFUSED =
   "I haven’t saved the rest. You can add it in Memories (/?open=memories)."
@@ -64,8 +67,9 @@ const PART =
 
 const FORGETS =
   /^(?:forget (?:(?:that |what |about how |how )?(?:i|i['’]m|my|we|everything|all)\b|that$)|stop remembering\b|(?:forget|delete|remove|erase|clear|wipe|reset) (?:(?:that|this|it|everything) from your memory$|(?:my|the|that|this|all|your) (?:\S+ ){0,3}preferences?$)|(?:forget|delete|remove|erase|clear|wipe|reset) (?:(?:that|this|my|the|all|your) ){0,3}memor(?:y|ies)(?:$| (?:about|that|of|saying|where)\b))/iu
-/** "Forget tea" and "forget about my allergy" count when a memory says each of these words. */
-const FORGETS_THING = /^forget (?:about )?(?!what|that|about)\S.{0,60}$/iu
+/** "Forget tea" and "delete what you know about my allergy" count when a memory says each of these words. */
+const FORGETS_THING =
+  /^(?:(?:forget|delete|remove|erase|drop|get rid of) (?:about )?(?!that\b|about\b)|(?:do not|don['’]?t) remember )\S.{0,60}$/iu
 const POLITE = /\b(?:can|could|will|would) you\b/iu
 /** "Forget I asked" takes back a question, and what follows it may be the new one. */
 const TAKES_BACK = /\b(?:asked|question|request|message)\b/iu
@@ -75,7 +79,7 @@ const stemsIn = (text: string): Set<string> =>
 
 /** What a wish to forget is said with, whatever it is about. */
 const ABOUT_ANY = stemsIn(
-  "memory forget delete remove erase clear wipe reset stop remembering tell told like dislike preference habit taste"
+  "memory forget delete remove erase clear wipe reset drop rid know knows note information more anymore stop remembering tell told like dislike preference habit taste"
 )
 
 const aboutIn = (text: string): string[] =>
@@ -215,7 +219,8 @@ export function withCapture(result: AskResult, captured: Captured): AskResult {
 
 /**
  * `result`, and when it says it kept or deleted something, that it did not: what an answer was
- * found in may tell the model to say so. `kept`: this turn did keep something. A chat reply is
+ * found in may tell the model to say so. `kept`: this turn did keep something, which the owner
+ * hears after it (`withCapture`), and which no text it read can add to. A chat reply is
  * held to it by `runChat`.
  */
 export function withoutClaims(result: AskResult, kept: boolean): AskResult {
@@ -223,8 +228,10 @@ export function withoutClaims(result: AskResult, kept: boolean): AskResult {
   if (status !== "answered" || route === "chat") return result
   const note = claimsForgotten(answer, false)
     ? FORGET_ANSWER
-    : !kept && claimsKept(answer, false)
-      ? CHAT_MEMORY_UNCHANGED
+    : claimsKept(answer, false)
+      ? kept
+        ? ONLY_TYPED
+        : CHAT_MEMORY_UNCHANGED
       : undefined
   return note === undefined
     ? result
