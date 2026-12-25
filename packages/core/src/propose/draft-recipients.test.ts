@@ -32,7 +32,6 @@ describe("parseAddress", () => {
 
 describe("draftBounds", () => {
   test("a seed that is not a referable message has no bounds", () => {
-    const db = { prepare: () => ({ all: () => [] }) } as never
-    expect(draftBounds(db, [], "a".repeat(64))).toBeUndefined()
+    expect(draftBounds([], [], "a".repeat(64))).toBeUndefined()
   })
 })

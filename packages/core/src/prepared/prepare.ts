@@ -11,6 +11,7 @@ import type { InferenceQueue } from "../inference/queue"
 import type { InferenceResult } from "../inference/types"
 import { NO_MEMORIES, memoryBlock, memoryBudget } from "../memory/prompt"
 import type { MemoryBlock } from "../memory/prompt"
+import { stillKnown } from "../memory/told"
 import type { KnownMemories } from "../memory/types"
 import { TELLS_MEMORY, checkReply } from "./check"
 import type { CheckedReply, ReplyCheck } from "./check"
@@ -75,7 +76,10 @@ export interface PrepareRun {
   failed: number
 }
 
-type Generated =
+type Generated = {
+  /** The memories the attempt stands for: another set makes the thread due again. */
+  given: MemoryBlock["used"]
+} & (
   | {
       ok: true
       reply: CheckedReply
@@ -84,6 +88,7 @@ type Generated =
       memories: MemoryBlock["used"]
     }
   | { ok: false; reason: FailureReason }
+)
 
 /** What one preparation is written from, and how its prompt is built and its answer checked. */
 interface Material {
@@ -103,63 +108,85 @@ interface Material {
 const budgetFor = (deps: PrepareDeps): number =>
   Math.min(MAX_BUDGET_TOKENS, Math.floor(deps.contextTokens / 2))
 
+const knownTo = (deps: PrepareDeps): KnownMemories =>
+  deps.memories?.() ?? { memories: [] }
+
+const memoriesFor = (deps: PrepareDeps): MemoryBlock =>
+  memoryBlock(knownTo(deps), memoryBudget(budgetFor(deps)))
+
 /**
- * At most two model calls. A cut reply is asked for shorter, a cut prompt sent smaller. A smaller
- * prompt goes without the memories, and so does the second try when the first gave one away: then
- * there is none left to tell. It is held to them all the same.
+ * Two model calls at most, and one more when the second gave a memory away. A cut reply is asked
+ * for shorter, a cut prompt sent smaller. A smaller prompt goes without the memories, and so does
+ * the call after one that gave a memory away: then there is none left to tell. With `without`
+ * there are none from the start.
  */
 async function generate(
   deps: PrepareDeps,
   material: Material,
-  given: MemoryBlock,
-  signal: AbortSignal
+  signal: AbortSignal,
+  without = false
 ): Promise<Generated> {
   let budgetTokens = budgetFor(deps)
-  let memories = given
+  let given = NO_MEMORIES
   let short = false
   let refused: readonly string[] = []
   let reason: FailureReason = "cut_short"
-  for (let call = 0; call < MAX_CALLS; call++) {
-    const prompt = material.build({
-      budgetTokens,
-      short,
-      refused,
-      memories,
-    })
-    let result: InferenceResult | undefined
+  let calls = MAX_CALLS
+  for (let call = 0; call < calls; call++) {
+    let written: { prompt: ReplyPrompt; result: InferenceResult } | undefined
+    let memories = NO_MEMORIES
     try {
-      result = await deps.queue.run(
+      written = await deps.queue.run(
         "background",
-        (client) => client.complete(prompt.request, { signal }),
+        async (client) => {
+          // Read when the prompt is built and not before the wait, so a deleted one is not in it.
+          if (!without) given = memories = memoriesFor(deps)
+          const prompt = material.build({
+            budgetTokens,
+            short,
+            refused,
+            memories,
+          })
+          return {
+            prompt,
+            result: await client.complete(prompt.request, { signal }),
+          }
+        },
         { signal }
       )
     } catch (error) {
       if (!(error instanceof PromptTooLargeError)) throw error
     }
-    if (result === undefined || result.truncationSuspected) {
+    if (written === undefined || written.result.truncationSuspected) {
       budgetTokens = Math.floor(budgetTokens / 2)
-      memories = NO_MEMORIES
+      without = true
       reason = "cut_short"
       continue
     }
+    const { prompt, result } = written
     if (result.finishReason === "length") {
       short = true
       reason = "cut_short"
       continue
     }
-    const checked = material.check(result.text, prompt, given.used)
+    const checked = material.check(result.text, prompt, memories.used)
     if (checked.ok)
       return {
         ok: true,
         reply: checked.reply,
         prompt,
         memories: memories.used,
+        given: given.used,
       }
-    if (checked.failures.includes(TELLS_MEMORY)) memories = NO_MEMORIES
+    if (checked.failures.includes(TELLS_MEMORY)) {
+      // Written without them it always gets a call. That happens once at most.
+      without = true
+      calls = call + 2
+    }
     refused = checked.failures.filter((failure) => failure !== TELLS_MEMORY)
     reason = "refused_by_checks"
   }
-  return { ok: false, reason }
+  return { ok: false, reason, given: given.used }
 }
 
 /** The lines of the thread's stored digest, when it covers exactly this text. */
@@ -271,50 +298,66 @@ async function prepareThread(
   deps: PrepareDeps,
   ref: string,
   material: Material,
-  memories: MemoryBlock,
-  ids: { key: string; fingerprint: string },
+  fingerprint: string,
   signal: AbortSignal
-): Promise<FailureReason | undefined> {
+): Promise<{ reason?: FailureReason; given?: MemoryBlock["used"] }> {
   const { related } = material
-  let generated: Generated
+  const store = ({
+    reply,
+    prompt: { injectionReasons },
+    memories,
+    given,
+  }: Extract<Generated, { ok: true }>): Promise<boolean> => {
+    const preparation: CoreApiReplyPreparation = {
+      preparedAt: (deps.now?.() ?? new Date()).toISOString(),
+      outOfDate: false,
+      ...material.head,
+      ...reply,
+      related: related.map((item) => ({
+        documentId: item.documentId,
+        source: item.source,
+        title: item.title,
+        date: item.date,
+        reason: item.reason,
+        detail: item.detail,
+      })),
+      injectionSuspected: injectionReasons.length > 0,
+    }
+    return writePreparation(
+      deps.db,
+      ref,
+      {
+        preparation,
+        injectionReasons,
+        fingerprint,
+        key: preparationKey(fingerprint, deps.modelId, given),
+      },
+      [...material.sources, ...related.map((item) => item.documentId)],
+      { used: memories, known: () => knownTo(deps) }
+    )
+  }
   try {
-    generated = await generate(deps, material, memories, signal)
+    let generated = await generate(deps, material, signal)
+    if (
+      generated.ok &&
+      !(await store(generated)) &&
+      !stillKnown(generated.memories, knownTo(deps))
+    ) {
+      // One was deleted or changed while the model wrote. Without any, none can go again.
+      generated = await generate(deps, material, signal, true)
+      if (generated.ok) await store(generated)
+    }
+    return generated.ok
+      ? {}
+      : { reason: generated.reason, given: generated.given }
   } catch (error) {
     // The model being away or core stopping says nothing about this thread.
     const own =
       error instanceof MaterialMarkerError ||
       (error instanceof InferenceError && error.kind !== "unreachable")
     if (signal.aborted || !own) throw error
-    return "model_error"
+    return { reason: "model_error" }
   }
-  if (!generated.ok) return generated.reason
-  const { injectionReasons } = generated.prompt
-  const preparation: CoreApiReplyPreparation = {
-    preparedAt: (deps.now?.() ?? new Date()).toISOString(),
-    outOfDate: false,
-    ...material.head,
-    ...generated.reply,
-    related: related.map((item) => ({
-      documentId: item.documentId,
-      source: item.source,
-      title: item.title,
-      date: item.date,
-      reason: item.reason,
-      detail: item.detail,
-    })),
-    injectionSuspected: injectionReasons.length > 0,
-  }
-  await writePreparation(
-    deps.db,
-    ref,
-    { preparation, injectionReasons, ...ids },
-    [...material.sources, ...related.map((item) => item.documentId)],
-    {
-      used: generated.memories,
-      known: deps.memories ?? (() => ({ memories: [] })),
-    }
-  )
-  return undefined
 }
 
 /**
@@ -348,35 +391,37 @@ export async function prepareReplies(
       ? conversationJob(deps, thread)
       : mailJob(deps, thread)
     const { fingerprint } = job
-    const memories =
-      deps.memories === undefined
-        ? NO_MEMORIES
-        : memoryBlock(deps.memories(), memoryBudget(budgetFor(deps)))
-    const ids = {
-      key: preparationKey(fingerprint, deps.modelId, memories.used),
-      fingerprint,
-    }
+    const known = memoriesFor(deps).used
+    const key = preparationKey(fingerprint, deps.modelId, known)
     const { stored, failure } = readPreparation(db, thread.ref)
-    if (stored?.key === ids.key) continue
+    if (stored?.key === key) continue
     if (
-      failure?.key === ids.key &&
+      failure?.key === key &&
       (failure.retryAt === null || failure.retryAt > now().toISOString())
     )
       continue
-    const reason =
+    const { reason, given = known } =
       job.material === undefined
-        ? "no_reply_address"
+        ? ({ reason: "no_reply_address" } as const)
         : await prepareThread(
             deps,
             thread.ref,
             job.material(),
-            memories,
-            ids,
+            fingerprint,
             signal
           )
     if (reason === undefined) run.prepared += 1
     else {
-      await writeFailure(db, thread.ref, { ...ids, reason }, now())
+      await writeFailure(
+        db,
+        thread.ref,
+        {
+          key: preparationKey(fingerprint, deps.modelId, given),
+          fingerprint,
+          reason,
+        },
+        now()
+      )
       run.failed += 1
     }
   }

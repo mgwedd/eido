@@ -58,26 +58,30 @@ export function parseAddress(raw: string): string | null {
   return ADDR_SPEC.test(spec) ? spec.toLowerCase() : null
 }
 
+/** The from, to and cc addresses stored for every message in the context pack, names included. */
+export function threadPeople(
+  db: DatabaseSync,
+  referable: readonly ReferableMessage[]
+): string[] {
+  const rows = db.prepare(
+    "SELECT address FROM mail_addresses WHERE sha256 = ? AND role IN ('from', 'to', 'cc')"
+  )
+  return referable.flatMap((message) =>
+    rows.all(message.messageSha256).map((row) => String(row["address"]))
+  )
+}
+
 /**
- * The bounds for a draft seeded on `seedSha256`: the seed's own message id, and the from, to and
- * cc addresses stored for every message in the context pack (the seed's thread).
+ * The bounds for a draft seeded on `seedSha256`: the seed's own message id, and the addresses of
+ * the people on its thread.
  */
 export function draftBounds(
-  db: DatabaseSync,
   referable: readonly ReferableMessage[],
+  people: readonly string[],
   seedSha256: string
 ): DraftBounds | undefined {
   const seed = referable.find((m) => m.messageSha256 === seedSha256)
   if (seed === undefined) return undefined
-  const rows = db.prepare(
-    "SELECT address FROM mail_addresses WHERE sha256 = ? AND role IN ('from', 'to', 'cc')"
-  )
-  const allowed = new Set<string>()
-  for (const message of referable) {
-    for (const row of rows.all(message.messageSha256)) {
-      const address = parseAddress(String(row["address"]))
-      if (address !== null) allowed.add(address)
-    }
-  }
+  const allowed = new Set(people.flatMap((raw) => parseAddress(raw) ?? []))
   return { seedMessageId: seed.messageId, allowed }
 }
