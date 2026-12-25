@@ -2,8 +2,16 @@
 
 import * as React from "react"
 
-import { accessOffers, type GateAccessView } from "@eido/schemas"
-import { SignInLink, type BarNotice } from "@/components/access/access-bar"
+import {
+  accessOffers,
+  type GateAccessValue,
+  type GateAccessView,
+} from "@eido/schemas"
+import {
+  SignInLink,
+  STALE_NOTICE,
+  type BarNotice,
+} from "@/components/access/access-bar"
 import { AccessEditor, savedNotice } from "@/components/access/access-editor"
 import { AccessReview } from "@/components/access/access-review"
 import { ReadProblem } from "@/components/day-section"
@@ -14,16 +22,20 @@ import { useOpenThing } from "@/components/things/context"
 import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
+import type { AskSwitchedOn } from "@/hooks/use-switched-on"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   countDrops,
   declineSuggestion,
   loadAccess,
+  loadSwitchedOn,
   saveAccess,
   tryAccess,
   type AccessLoad,
 } from "@/lib/access/api"
 import { partiesOf, partsOf, type AccessPair } from "@/lib/access/draft"
+import { keepAccessDraft, readAccessDraft } from "@/lib/access/kept-draft"
+import { startDraft } from "@/lib/access/state"
 
 type Load = AccessLoad | { status: "loading" }
 
@@ -36,6 +48,26 @@ function startAt(
     return undefined
   const known = partiesOf(rules).find((one) => one.id === (party ?? "claude"))
   return known === undefined ? undefined : { thing, party: known.id }
+}
+
+/** What to say over the rules this tab kept unsaved. Undefined when they are what is in force. */
+function unsavedNotice(
+  view: GateAccessView,
+  unsaved: GateAccessValue | undefined,
+  asked: boolean
+): BarNotice | undefined {
+  if (
+    unsaved === undefined ||
+    startDraft(view, unsaved.rules).draft === view.rules
+  )
+    return undefined
+  if (unsaved.replaces !== view.hash) return STALE_NOTICE
+  return {
+    role: "status",
+    text: asked
+      ? "You left this unsaved. Save or cancel it to see the new defaults."
+      : "You left this unsaved.",
+  }
 }
 
 /**
@@ -53,8 +85,15 @@ export default function AccessCard({
   const open = useOpenThing()
   const [load, setLoad] = React.useState<Load>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
+  const asked = params["review"] === "1"
+  /** Whether a draft is kept: answering the list replaces all the rules, so the draft comes first. */
+  const [unsaved, setUnsaved] = React.useState(
+    () => readAccessDraft() !== undefined
+  )
   /** Whether the owner went to the list or left it. Until then the link decides. */
-  const [listed, setListed] = React.useState<boolean>()
+  const [listed, setListed] = React.useState<boolean | undefined>(
+    unsaved && !asked ? false : undefined
+  )
   /** What the owner's answer to the list came to, said over the rules. */
   const [answered, setAnswered] = React.useState<BarNotice>()
   /** Counts the changes sent, so that a read from before one is not taken for what is in force. */
@@ -66,9 +105,15 @@ export default function AccessCard({
       (next) => {
         if (sent.current !== before) return
         // A read that fails behind the rules leaves them, and any draft over them, on screen.
-        setLoad((current) =>
-          current.status === "ready" && next.status !== "ready" ? current : next
-        )
+        setLoad((current) => {
+          if (current.status !== "ready") return next
+          if (next.status !== "ready") return current
+          // The same rules stay the same object, so nothing is worked out or asked again for them.
+          const same = next.view.hash === current.view.hash
+          return same
+            ? { ...next, view: { ...next.view, rules: current.view.rules } }
+            : next
+        })
       },
       () => {
         // Aborted on unmount; nothing to show.
@@ -93,6 +138,21 @@ export default function AccessCard({
     return outcome
   }
 
+  /**
+   * Nothing is signed until this has answered. When it does not, the rules may have changed since
+   * they were read, so they are read again, and whoever asked asks about the new ones.
+   */
+  const askSwitchedOn: AskSwitchedOn = React.useCallback(async (value) => {
+    const outcome = await loadSwitchedOn(value)
+    if (outcome.status === "error") setAttempt((n) => n + 1)
+    return outcome
+  }, [])
+
+  const onDraft = React.useCallback((value: GateAccessValue | undefined) => {
+    keepAccessDraft(value)
+    setUnsaved(value !== undefined)
+  }, [])
+
   switch (load.status) {
     case "loading":
       return (
@@ -114,11 +174,13 @@ export default function AccessCard({
       const { view } = load
       const adopt = (next: GateAccessView) =>
         setLoad({ status: "ready", view: next })
-      const asked = params["review"] === "1"
+      const kept = readAccessDraft()
+      const notice = answered ?? unsavedNotice(view, kept, asked)
       const start = startAt(view, params)
       // Who came for a rule sees that rule first; the way to the new defaults stands after it.
       const due =
         (listed ?? (asked || start === undefined)) &&
+        !unsaved &&
         view.verified &&
         (asked || view.review)
       if (
@@ -133,6 +195,7 @@ export default function AccessCard({
           <AccessReview
             view={view}
             onSave={save}
+            onSwitchedOn={askSwitchedOn}
             onDone={(next, what) => {
               adopt(next)
               setAnswered(
@@ -158,7 +221,9 @@ export default function AccessCard({
             size={size}
             onOpenFull={() => open("access", params, { full: true })}
             {...(start === undefined ? {} : { start })}
-            {...(answered === undefined ? {} : { notice: answered })}
+            {...(notice === undefined ? {} : { notice })}
+            {...(kept === undefined ? {} : { unsaved: kept.rules })}
+            onDraft={onDraft}
             {...(view.review && view.verified && !due
               ? {
                   onReview: () => {
@@ -167,10 +232,16 @@ export default function AccessCard({
                   },
                 }
               : {})}
-            onSave={save}
+            // The list may come next, and is about what is in force by then.
+            onSave={async (value, strength) => {
+              const outcome = await save(value, strength)
+              if (outcome.status === "saved") adopt(outcome.view)
+              return outcome
+            }}
             onDecline={declineSuggestion}
             onTry={tryAccess}
             onDrops={countDrops}
+            onSwitchedOn={askSwitchedOn}
           />
           {size === "full" ? (
             <div className="px-4 empty:hidden">
@@ -193,7 +264,7 @@ export default function AccessCard({
             text={
               load.status === "unreachable"
                 ? UNREACHABLE
-                : "The rules could not be read."
+                : "Your rules could not be read."
             }
             onRetry={() => {
               setLoad({ status: "loading" })

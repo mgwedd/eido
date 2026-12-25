@@ -215,13 +215,14 @@ function UnlockView({
       } else {
         // No live session: drop the cached user data. What was typed waits only where the session ran
         // out by itself: a lost phone's own key may be revoked while another one still stands.
+        const { revoked, enrolled } = result.status
         clearUserCaches({
           keepWork: expired && result.status.cookieKeyStands === true,
         })
         setState({
-          status: result.status.revoked
+          status: revoked
             ? "revoked"
-            : !result.status.enrolled
+            : !enrolled
               ? "not-enrolled"
               : expired
                 ? "expired"

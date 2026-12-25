@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
+import {
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+  validateIntent,
+} from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
+import { DRAFT_HOLD_WORDS } from "./assistant/email-rules"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
 import { checkDrift } from "./connectors"
@@ -17,6 +22,7 @@ import {
   partyOf,
   pendingIntents,
   propose,
+  recentRemoteTwin,
   recordUndo,
   rejectWithoutWriter,
   remoteIntentStatus,
@@ -60,6 +66,14 @@ afterEach(() => {
 function ok(result: ProposeResult): Extract<ProposeResult, { ok: true }> {
   if (!result.ok) throw new Error(`expected ok, got ${result.code}`)
   return result
+}
+
+/** An email as the gate stores it, bound to the one mail connector there is. */
+function checkedSend(body: string): Intent {
+  const intent = { ...sample("email.send", { body }), connector: "mail" }
+  const checked = validateIntent(intent)
+  if (!checked.ok) throw new Error(checked.errors.join("; "))
+  return checked.value
 }
 
 function intentCount(s: Setup): number {
@@ -547,6 +561,74 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     expect(remoteIntentStatus(s.db, first.intentId, "claude")).toBeUndefined()
   })
 
+  it("invariant: does not tell a party that it guessed what the owner made of its proposal", () => {
+    const s = fresh()
+    signedAccess(s.db, {
+      lines: [{ party: "claude", thing: "area:email", act: 1 }],
+    })
+    const by = (body: string) => {
+      const intent = sample("email.send", { body })
+      return ok(
+        propose(s.db, s.policy, {
+          intent,
+          origin: "reactive",
+          party: "claude",
+        })
+      )
+    }
+    const edit = (id: string, body: string) => {
+      const edited = editIntent(
+        s.db,
+        s.policy,
+        id,
+        sample("email.send", { body }),
+        "approver"
+      )
+      if (!edited.ok) throw new Error(edited.code)
+      return edited.intentId
+    }
+    const twin = (body: string) =>
+      recentRemoteTwin(
+        s.db,
+        checkedSend(body),
+        "claude",
+        "2000-01-01T00:00:00.000Z"
+      )
+    const theirs = edit(by("See you at ten").intentId, "See you at noon")
+    expect(by("See you at noon")).not.toHaveProperty("duplicate")
+    // Put back as it was, it is what the party itself proposed.
+    const back = edit(theirs, "See you at ten")
+    expect(by("See you at ten")).toMatchObject({
+      intentId: back,
+      duplicate: true,
+    })
+    transition(s.db, edit(back, "See you at one"), "approved", "approver")
+    expect(twin("See you at one")).toBeUndefined()
+    transition(s.db, by("See you at two").intentId, "approved", "approver")
+    expect(twin("See you at two")).toMatchObject({ state: "approved" })
+  })
+
+  it("stores one apart even when the same one waits", () => {
+    const s = fresh()
+    signedAccess(s.db, {
+      lines: [{ party: "claude", thing: "area:todos", act: 1 }],
+    })
+    const by = (extra: { apart?: true } = {}) =>
+      ok(
+        propose(s.db, s.policy, {
+          intent: sample("things.add_todo"),
+          origin: "reactive",
+          party: "claude",
+          ...extra,
+        })
+      )
+    const first = by()
+    expect(by()).toMatchObject({ intentId: first.intentId, duplicate: true })
+    const other = by({ apart: true })
+    expect(other.intentId).not.toBe(first.intentId)
+    expect(other).not.toHaveProperty("duplicate")
+  })
+
   it("answers a repeat with the one that waits, but never with another party's", () => {
     const s = fresh()
     signedAccess(s.db, {
@@ -797,6 +879,90 @@ describe("transitions", () => {
     expect(() => proposeKind(s, sample("email.send"))).toThrow("events down")
     expect(intentCount(s)).toBe(0)
     expect(verifyChain(s.db).ok).toBe(true)
+  })
+})
+
+describe("a draft of eido's own that gives a secret away", () => {
+  const draft = (subject: string, body: string) =>
+    sample("email.draft", { subject, body })
+
+  it.each([
+    ["Garden shed", "The wifi password is VelvetHarbor9."],
+    ["Garden shed", "Gate code: 77 31 90"],
+    ["Your code", "482913"],
+    ["The alarm pin is 4471", "As promised."],
+  ])("waits for the owner, who reads why: %j, %j", (subject, body) => {
+    const s = fresh()
+    const { intentId, tier, state } = ok(proposeKind(s, draft(subject, body)))
+    expect([tier, state]).toEqual(["approval", "pending"])
+    expect(pendingIntents(s.db)).toMatchObject([
+      { id: intentId, confirm: "tap", rationale: DRAFT_HOLD_WORDS },
+    ])
+  })
+
+  it("is saved without asking when it gives none", () => {
+    const s = fresh()
+    const text = "You can set a new password on Saturday."
+    expect(ok(proposeKind(s, draft("Garden shed", text))).tier).toBe("auto")
+  })
+
+  it("keeps waiting after the owner edits it, without the reason that is gone", () => {
+    const s = fresh()
+    const first = ok(proposeKind(s, draft("Garden", "The pin is 4471")))
+    let id = first.intentId
+    for (const body of ["See you there.", "See you there at ten."]) {
+      const edited = editIntent(
+        s.db,
+        s.policy,
+        id,
+        draft("Garden", body),
+        "approver"
+      )
+      if (!edited.ok) throw new Error(edited.code)
+      expect(edited.state).toBe("pending")
+      id = edited.intentId
+    }
+    const [waiting, ...others] = pendingIntents(s.db)
+    expect(others).toEqual([])
+    expect(waiting).toMatchObject({ id, confirm: "tap" })
+    expect(waiting).not.toHaveProperty("rationale")
+  })
+})
+
+describe("an encoded word in a header", () => {
+  const WORD = "=?utf-8?B?U2VlIHlvdQ==?="
+
+  it.each([
+    ["email.send", { subject: WORD }],
+    ["email.send", { subject: "Garden =?UTF-8?q?plot?=" }],
+    ["email.send", { cc: [`${WORD} <ada@example.com>`] }],
+    ["email.draft", { subject: WORD }],
+    ["email.draft", { bcc: [`${WORD}@example.com`] }],
+    ["email.reply", { to: [`${WORD} <ada@example.com>`] }],
+    ["email.forward", { to: [`${WORD} <ada@example.com>`] }],
+  ] as const)("is refused whoever proposes it: %s %j", (kind, args) => {
+    const s = fresh()
+    const result = proposeKind(s, sample(kind, args))
+    expect(result).toMatchObject({ ok: false, code: "invalid_payload" })
+    expect(result.ok ? [] : result.errors).toEqual([
+      expect.stringContaining("holds an encoded word"),
+    ])
+    expect(intentCount(s)).toBe(0)
+  })
+
+  it("is refused in an edit too, and the email stays as it was", () => {
+    const s = fresh()
+    const { intentId } = ok(proposeKind(s, sample("email.send")))
+    expect(
+      editIntent(
+        s.db,
+        s.policy,
+        intentId,
+        sample("email.send", { subject: WORD }),
+        "approver"
+      )
+    ).toMatchObject({ ok: false, code: "invalid_payload" })
+    expect(intentStatus(s.db, intentId)?.state).toBe("pending")
   })
 })
 
@@ -1301,23 +1467,35 @@ describe("the pending list", () => {
 describe("more waiting than a list holds", () => {
   it("lists the newest 500, oldest first, and counts them all", () => {
     const s = fresh([manifest("things", THINGS_OPS)])
-    s.db.exec("BEGIN")
-    const ids = Array.from({ length: PENDING_LISTED + 7 }, (_, index) => {
-      const intent = sample("things.add_todo", { title: `To-do ${index}` })
-      const stored = propose(s.db, s.policy, {
-        intent,
+    const first = ok(
+      propose(s.db, s.policy, {
+        intent: sample("things.add_todo"),
         origin: "reactive",
         waits: true,
       })
-      return ok(stored).intentId
+    ).intentId
+    // The others are copies of the first, stored after it one by one.
+    s.db
+      .prepare("CREATE TEMP TABLE one AS SELECT * FROM intents WHERE id = ?")
+      .run(first)
+    s.db.exec("BEGIN")
+    const rename = s.db.prepare("UPDATE one SET id = ?")
+    const store = s.db.prepare("INSERT INTO intents SELECT * FROM one")
+    const copies = Array.from({ length: PENDING_LISTED + 6 }, (_, index) => {
+      const id = `copy-${String(index)}`
+      rename.run(id)
+      store.run()
+      return id
     })
     s.db.exec("COMMIT")
+    const ids = [first, ...copies]
     expect(pendingIntents(s.db).map(({ id }) => id)).toEqual(ids.slice(7))
     expect(pendingCount(s.db)).toBe(507)
-    expect(pendingByKind(s.db)).toMatchObject([
+    const all = () => ({ count: true, when: true })
+    expect(pendingByKind(s.db, all)).toMatchObject([
       { kind: "things.add_todo", count: 507 },
     ])
-  }, 30_000)
+  })
 })
 
 describe("the audit trail", () => {

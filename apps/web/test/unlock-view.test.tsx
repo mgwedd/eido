@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { UnlockView } from "@/components/unlock-view"
 import { clearTextDrafts, readTextDraft, saveTextDraft } from "@/lib/text-draft"
+import { keepAccessDraft, readAccessDraft } from "@/lib/access/kept-draft"
 import { TRANSACTIONS_CACHE_KEY } from "@/lib/transactions"
+import { ACCESS_HASH, accessRules } from "./fixtures/access"
 import { IPHONE_UA, MAC_UA } from "./platform"
 
 ;(
@@ -339,6 +341,30 @@ describe("UnlockView", () => {
       expect(readTextDraft("ask")).toBe(left)
       expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
       clearTextDrafts()
+    }
+  )
+
+  it.each([
+    [
+      "ran out",
+      { enrolled: true, revoked: false, cookieKeyStands: true },
+      true,
+    ],
+    ["was revoked", { enrolled: false, revoked: true }, false],
+    ["has no passkey any more", { enrolled: false, revoked: false }, false],
+    [
+      "had its own passkey revoked",
+      { enrolled: true, revoked: false, cookieKeyStands: false },
+      false,
+    ],
+  ])(
+    "keeps unsaved access rules only for the way back: the session %s",
+    async (_, status, kept) => {
+      keepAccessDraft({ rules: accessRules(), replaces: ACCESS_HASH })
+      setup({ status: { ...status, sessionExpiresAt: null } })
+      await render("/?open=access", true)
+      expect(readAccessDraft() !== undefined).toBe(kept)
+      keepAccessDraft(undefined)
     }
   )
 

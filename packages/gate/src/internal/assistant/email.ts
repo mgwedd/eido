@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { Intent } from "@eido/schemas"
 import { GMAIL_CONNECTOR, gmailSendWriter } from "../gmail-writers"
 import { intentStatus, propose, recentRemoteTwin, transition } from "../intents"
 import { payloadHash } from "../canonical"
+import { encodedField, readsAsWritten } from "../mail-read-back"
 import type { MailSender } from "../mail-senders"
 import {
   ArgumentError,
@@ -110,6 +112,10 @@ function draftOf(args: Args) {
   )
   if (subject === "" || subject.includes("\n"))
     throw new ArgumentError("subject must be one line of text")
+  if (encodedField({ subject }) !== undefined)
+    throw new ArgumentError(
+      "subject holds an encoded word; write it as plain text"
+    )
   const body = visible(
     "body",
     requiredText(args, "body", { min: 1, max: 20_000 })
@@ -169,6 +175,22 @@ function neverStarted(db: DatabaseSync, id: string): boolean {
   )
 }
 
+type EmailSend = Extract<Intent, { kind: "email.send" }>
+
+/** Whether whoever gets this email would read exactly what the owner is shown. */
+async function readsBack(
+  connector: string,
+  written: EmailSend
+): Promise<boolean> {
+  if (connector !== GMAIL_CONNECTOR)
+    return readsAsWritten({ ...written.args, text: written.args.body })
+  const built = await gmailSendWriter.buildRequest(written)
+  const back = await gmailSendWriter
+    .intentFromRequest(built, connector)
+    .catch(() => undefined)
+  return back !== undefined && payloadHash(back) === payloadHash(written)
+}
+
 /** Stores one email for the owner to approve, or sends it when their rules let it go. */
 export async function proposeEmail(
   rawArgs: Args,
@@ -188,21 +210,14 @@ export async function proposeEmail(
     recipientDomains: recipientDomains(context.db, args),
     args,
   })
-  if (sender.connector === GMAIL_CONNECTOR) {
-    // The executor sends only a message that reads back as exactly what was signed, so one that
-    // would not is refused now and not after the owner approved it.
-    const written = counted()
-    const built = await gmailSendWriter.buildRequest(written)
-    const back = await gmailSendWriter
-      .intentFromRequest(built, sender.connector)
-      .catch(() => undefined)
-    if (back === undefined || payloadHash(back) !== payloadHash(written))
-      return {
-        outcome: "refused",
-        message:
-          "this text cannot be sent exactly as written; use simpler characters or shorter lines",
-      }
-  }
+  // The executor sends only a message that reads back as exactly what was signed, so one that
+  // would not is refused now and not after the owner approved it.
+  if (!(await readsBack(sender.connector, counted())))
+    return {
+      outcome: "refused",
+      message:
+        "this text cannot be sent exactly as written; use simpler characters or shorter lines",
+    }
   // Counted again now: nothing waits between here and storing it, so the owner's answer holds.
   const intent = counted()
   const twin = recentRemoteTwin(

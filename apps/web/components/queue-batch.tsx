@@ -25,7 +25,7 @@ import {
   prepareBatch,
   type BatchOutcome,
 } from "@/lib/approval/batch"
-import { prepareApproval, TAP_EFFECT } from "@/lib/approval/sign"
+import { prepareApproval, tapEffect } from "@/lib/approval/sign"
 import { mayTakeFocus } from "@/lib/card-keys"
 import {
   batchable,
@@ -426,7 +426,9 @@ function QueueBatch({
           </div>
           <NotShown />
           {going > 0 && strength === "tap" ? (
-            <p className="text-sm text-muted-foreground">{TAP_EFFECT}</p>
+            <p className="text-sm text-muted-foreground">
+              {tapEffect(goes.items.map(({ prepared }) => prepared.kind))}
+            </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
             {going === 0 ? null : (

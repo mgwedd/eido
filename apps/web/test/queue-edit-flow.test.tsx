@@ -316,6 +316,11 @@ describe("Edit before approving", () => {
       await press("e")
       expect(editButton()?.disabled).toBe(strength === null)
       expect(submitButton()?.dataset["strength"] ?? null).toBe(strength)
+      if (kind === "email.draft")
+        for (const place of ["article", "form"])
+          expect(document.querySelector(place)?.textContent).toContain(
+            "Takes effect at once. The draft stays until you delete it in your mail."
+          )
     }
   )
 

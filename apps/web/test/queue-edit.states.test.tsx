@@ -16,6 +16,7 @@ const PAYLOAD = JSON.stringify({
 const form = (busy: boolean, refusal: EditRefusal | null) => () => (
   <QueueEditForm
     intentId="intent-a"
+    kind="email.send"
     payload={PAYLOAD}
     strength="passkey"
     busy={busy}

@@ -19,6 +19,7 @@ import {
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
 import { AHEAD_TICK_INTERVAL_MS, createAhead } from "./access/ahead"
 import { createLook } from "./access/look"
+import { topicsIn } from "./access/rules"
 import type { AccessModel } from "./access/model"
 import { findPasswords } from "./access/passwords"
 import { tryAccess } from "./access/try"
@@ -1647,8 +1648,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     reader: accessItems,
     model: accessModel,
     opensArea: ahead.opensArea,
-    worthJudging: ahead.worthJudging,
-    terms: ahead.terms,
+    words: ahead.words,
     wanted: ahead.want,
   })
   const passwordAbort = new AbortController()
@@ -2029,11 +2029,21 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
-          return replyTracking(db, new Date(), await look.sensitive(signal))
+          return replyTracking(
+            db,
+            new Date(),
+            { party: job.party, layers: job.layers, ...ahead.words() },
+            {
+              threadOf: await look.thread(
+                topicsIn(job.layers, "email"),
+                signal
+              ),
+              read: accessItems.ofDocument,
+            }
+          )
         case "look":
+          ahead.learn({ layers: job.layers })
           return look.look(job, signal)
-        case "look_find":
-          return look.find(job, signal)
         case "look_texts":
           return look.texts(job, signal)
         case "ask": {
@@ -2045,7 +2055,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               question: job.question,
               party: job.party,
-              rules: { layers: job.layers, terms: ahead.terms() },
+              rules: { layers: job.layers, ...ahead.words() },
             },
             {
               db,
@@ -2118,7 +2128,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             tryAccess(
               request,
               await accessModel(),
-              ahead.sensitiveWords(),
+              ahead.words(),
               accessItems.senders,
               signal
             ),

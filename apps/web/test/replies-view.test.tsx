@@ -1045,9 +1045,13 @@ describe("full size", () => {
     })
     await page.press("Save as draft")
     await shows("Not saved yet: it waits for you.")
+    // eido cannot take a draft out of the mailbox, so it does not offer to.
+    expect(page.text()).toContain(
+      "Takes effect at once. The draft stays until you delete it in your mail."
+    )
     await page.press("Save as draft")
     await shows("Saved as a draft in your mailbox.")
-    // eido can undo a draft and nobody is told, so a tap is enough.
+    // Nobody is told of a draft, so a tap is enough.
     expect(passkey).not.toHaveBeenCalled()
   })
 

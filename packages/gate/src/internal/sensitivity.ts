@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
-import { flaggedText } from "@eido/schemas"
-import type { GateAuditActor } from "@eido/schemas"
+import { sensitiveText } from "@eido/schemas"
+import type { GateAuditActor, SensitiveWords } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { ControlStateError, withControlView } from "./control-checkpoint"
@@ -230,10 +230,28 @@ export function mergeSensitivity(
   }
 }
 
+/** Shipped patterns that find an address, a phone number or a long number: kinds of their own. */
+const OTHER_KINDS = ["email", "phone", "longDigits"]
+
+/** What makes an item sensitive, where the owner hides sensitive subjects from someone. */
+export const sensitiveWords = ({
+  patterns,
+  terms,
+}: SensitivityConfig): SensitiveWords => ({
+  terms,
+  flags: Object.entries(patterns).flatMap(([name, source]) =>
+    OTHER_KINDS.includes(name) ? [] : [source]
+  ),
+})
+
+/**
+ * Whether a whole email, answer or request is held back: every pattern counts, the shipped ones for
+ * addresses and numbers too. It hides nothing.
+ */
 export const isDeterministicSensitive = (
   text: string,
   { patterns, terms }: SensitivityConfig
-): boolean => flaggedText(text, { patterns: Object.values(patterns), terms })
+): boolean => sensitiveText(text, { terms, flags: Object.values(patterns) })
 
 export function approvedSensitivityOverlay(
   db: DatabaseSync

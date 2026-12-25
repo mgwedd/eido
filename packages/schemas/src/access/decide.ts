@@ -56,6 +56,15 @@ export function groupThing(
   return `group:${area}${id}${rest.from === undefined ? "" : `+${rest.from}`}`
 }
 
+/**
+ * What the ids of all occurrences of one repeating event start with. The rest of such an id is when
+ * the occurrence starts.
+ */
+export const seriesOf = (area: AccessArea, id: string): string | undefined =>
+  area === "calendar"
+    ? /^recurrence:.+:(?=\d{4}-\d{2}-\d{2}T)/.exec(id)?.[0]
+    : undefined
+
 export type AccessThing =
   | { kind: "area"; area: AccessArea }
   | { kind: "item"; area: AccessArea; id: string }
@@ -233,15 +242,20 @@ function matched(lines: readonly Drawn[], place: AccessPlace): Matched[] {
 /** One layer's rules for one party in one area, ready to decide many places. */
 type Prepared = { start: AccessLevel; lines: Drawn[] }
 
+const prepareOne = (
+  rules: GateAccessRules,
+  area: AccessArea,
+  party: string
+): Prepared => ({
+  start: dialLevel(rules, area, party),
+  lines: drawnIn(rules, area, party),
+})
+
 const prepare = (
   layers: readonly GateAccessRules[],
   area: AccessArea,
   party: string
-): Prepared[] =>
-  layers.map((rules) => ({
-    start: dialLevel(rules, area, party),
-    lines: drawnIn(rules, area, party),
-  }))
+): Prepared[] => layers.map((rules) => prepareOne(rules, area, party))
 
 /**
  * The same rules for each of many places, with only the lines that can bear on it. The owner's
@@ -249,15 +263,17 @@ const prepare = (
  * someone else.
  */
 function nearby(
-  layers: readonly Prepared[]
+  layers: readonly Prepared[],
+  area: AccessArea
 ): (place: AccessPlace) => Prepared[] {
+  const single = (id: string) => itemThing(area, seriesOf(area, id) ?? id)
   const sorted = layers.map(({ start, lines }) => {
     const by = new Map<string, Drawn[]>()
     for (const line of lines) {
       const key =
         line.item === undefined
           ? (line.topic ?? line.who ?? "")
-          : line.line.thing
+          : single(line.item)
       const found = by.get(key)
       if (found === undefined) by.set(key, [line])
       else found.push(line)
@@ -268,13 +284,29 @@ function nearby(
     const keys = [
       "",
       ...place.groups.map((group) => group.id),
-      ...(place.item === undefined ? [] : [itemThing(place.area, place.item)]),
+      ...(place.item === undefined ? [] : [single(place.item)]),
     ]
     return sorted.map(({ start, by }) => ({
       start,
       lines: keys.flatMap((key) => by.get(key) ?? []),
     }))
   }
+}
+
+/**
+ * The lines about other occurrences of the repeating event a place is one of. What takes one away
+ * takes away all of them, since each says what the others are.
+ */
+function ofSeries(lines: readonly Drawn[], { area, item }: AccessPlace) {
+  const series = item === undefined ? undefined : seriesOf(area, item)
+  return series === undefined
+    ? []
+    : lines.filter(
+        (line) =>
+          line.item !== undefined &&
+          line.item !== item &&
+          seriesOf(area, line.item) === series
+      )
 }
 
 function decideOne({ start, lines }: Prepared, place: AccessPlace) {
@@ -346,6 +378,17 @@ function decideOne({ start, lines }: Prepared, place: AccessPlace) {
       actFrom = item.thing
     }
   }
+  for (const { line } of ofSeries(lines, place)) {
+    const own = reading(line)
+    if (own !== undefined) {
+      if (own.see < read.see) readFrom = line.thing
+      read = joinReading(read, own)
+    }
+    if (line.act !== undefined && line.act < act) {
+      act = line.act
+      actFrom = line.thing
+    }
+  }
   return { ...read, act, readFrom, actFrom }
 }
 
@@ -386,6 +429,45 @@ export function decide(
   party: string
 ): AccessDecision {
   return decideAll(prepare(layers, place.area, party), place)
+}
+
+/** The areas whose items are kept in something with rules of its own: a project, a list, a calendar. */
+const KEPT_AREAS: readonly AccessArea[] = ["calendar", "todos"]
+
+/** A party's lines that are each about one single item in an area: about these, or about any. */
+export const itemLines = (
+  layers: readonly GateAccessRules[],
+  { area, party }: { area: AccessArea; party: string },
+  ids?: readonly string[]
+): { line: GateAccessLine; id: string }[] =>
+  layers.flatMap(({ lines }) =>
+    lines.flatMap((line) => {
+      const thing = line.party === party ? parseThing(line.thing) : undefined
+      return thing?.kind === "item" &&
+        thing.area === area &&
+        ids?.includes(thing.id) !== false
+        ? [{ line, id: thing.id }]
+        : []
+    })
+  )
+
+/**
+ * What a party gets of an item once what the item is kept in counts too: the more private of what
+ * the rules say of it and what a line says of any of those. A line that opens a project opens
+ * nothing in it by itself. Where nobody knows what an item is kept in (`keptIn` is left out), every
+ * line about a single item there may be about that.
+ */
+export function heldTo<Level extends Reading>(
+  level: Level,
+  layers: readonly GateAccessRules[],
+  place: { area: AccessArea; party: string },
+  keptIn?: readonly string[]
+): Level {
+  if (!KEPT_AREAS.includes(place.area)) return level
+  return itemLines(layers, place, keptIn).reduce((least, { line }) => {
+    const own = reading(line)
+    return own === undefined ? least : { ...least, ...joinReading(least, own) }
+  }, level)
 }
 
 /** The areas a line about each group is read in, in any of the layers. */
@@ -463,6 +545,11 @@ export type AccessChange = {
   after: AccessDecision
   /** Whether it lets more through, or lets the party do more. */
   wider: boolean
+  /**
+   * What a line about this thing itself opens: some item it was about gets more, or more may be done
+   * with it. Empty where the thing only follows a wider line, which has a change of its own.
+   */
+  opens: readonly Half[]
 }
 
 const sameLevel = (a: AccessLevel, b: AccessLevel): boolean =>
@@ -516,17 +603,16 @@ function opened(
   after: GateAccessRules,
   area: AccessArea,
   party: string
-): Set<string> {
-  const found = new Set<string>()
-  const start = (rules: GateAccessRules): Drawn => {
-    const { see, hide, act } = dialLevel(rules, area, party)
-    return {
-      line: { party, thing: "dial", see, hide: [...hide], act },
-      own: false,
-      kind: false,
-      closes: false,
-    }
-  }
+): Map<string, Half[]> {
+  const found = new Map<string, Half[]>()
+  const from = prepareOne(before, area, party)
+  const to = prepareOne(after, area, party)
+  const start = ({ start: { see, hide, act } }: Prepared): Drawn => ({
+    line: { party, thing: "dial", see, hide: [...hide], act },
+    own: false,
+    kind: false,
+    closes: false,
+  })
   const key = ({ line: { thing } }: Drawn) => thing
   const under = (a: Drawn, b: Drawn) =>
     b.line.thing === "dial" ? a.line.thing !== "dial" : closer(a, b)
@@ -535,22 +621,26 @@ function opened(
   const base = (one: Drawn) =>
     key(one) === "dial" || key(one) === areaThing(area)
   for (const half of ["see", "act"] as const) {
-    const lines = (rules: GateAccessRules) => {
-      const own = drawnIn(rules, area, party).filter((one) => says(one, half))
+    const lines = (rules: Prepared) => {
+      const own = rules.lines.filter((one) => says(one, half))
       // The area's own line stands in for the dial.
       return own.some((one) => one.line.thing === areaThing(area))
         ? own
         : [...own, start(rules)]
     }
-    const was = lines(before)
-    const is = lines(after)
+    const was = lines(from)
+    const is = lines(to)
     const line = (one: Drawn) => (base(one) ? "" : key(one))
+    const add = (one: Drawn) => {
+      const halves = found.get(shown(one)) ?? []
+      if (!halves.includes(half)) found.set(shown(one), [...halves, half])
+    }
     const wasBy = new Map(was.map((one) => [line(one), one]))
     const isBy = new Map(is.map((one) => [line(one), one]))
     for (const now of is) {
       const old = wasBy.get(line(now))
       if (old !== undefined) {
-        if (gives(half, now.line, old.line)) found.add(shown(now))
+        if (gives(half, now.line, old.line)) add(now)
         continue
       }
       // What only ever closes overrides nothing.
@@ -572,7 +662,7 @@ function opened(
             !had.some((wider) => under(wider, one))
         )
       )
-        found.add(shown(now))
+        add(now)
     }
     for (const old of was) {
       if (isBy.has(line(old))) continue
@@ -584,22 +674,26 @@ function opened(
             gives(half, one.line, old.line)
         )
       )
-        found.add(shown(old))
+        add(old)
     }
   }
   return found
 }
 
+const NO_RULES: GateAccessRules = { edition: 1, dial: 0, groups: [], lines: [] }
+
 /**
- * What changing the rules changes, and whether any of it opens something. A line about a person
- * that rules from before `groupAreas` hold in an area where nobody is named still counts for the
- * second, and is left out of the first: there it says nothing the owner could see.
+ * What changing the rules changes, for every party, in every area and for every group and item a
+ * line names. `before` and `after` are layers; the last of each is the one in force, because a
+ * layer is stored only when it opens nothing the one under it does not. A line about a person that
+ * rules from before `groupAreas` hold in an area where nobody is named is left out there, unless
+ * that is the only place where it opens something: `opensAccess` counts it, so it has to show.
  */
-function compare(
+export function accessChanges(
   before: readonly GateAccessRules[],
   after: readonly GateAccessRules[],
   parties: readonly string[]
-): { changes: AccessChange[]; opens: boolean } {
+): AccessChange[] {
   const from = before.at(-1) ?? NO_RULES
   const to = after.at(-1) ?? NO_RULES
   const both = [...before, ...after]
@@ -622,14 +716,13 @@ function compare(
       parsed.ids.every((id) => does.get(id)?.has(area) === true)
     )
   }
-  let anyOpens = false
-  const changes = parties.flatMap((party) => {
+  return parties.flatMap((party) => {
     const found: AccessChange[] = []
+    const elsewhere: AccessChange[] = []
     for (const area of ACCESS_AREAS) {
       const opens = opened(from, to, area, party)
-      anyOpens ||= opens.size > 0
-      const old = nearby(prepare(before, area, party))
-      const now = nearby(prepare(after, area, party))
+      const old = nearby(prepare(before, area, party), area)
+      const now = nearby(prepare(after, area, party), area)
       const at = (thing: string, place: AccessPlace): AccessChange => {
         const was = decideAll(old(place), place)
         const is = decideAll(now(place), place)
@@ -640,6 +733,7 @@ function compare(
           before: was,
           after: is,
           wider: opens.has(thing) || !noWider(is, was) || is.act > was.act,
+          opens: opens.get(thing) ?? [],
         }
       }
       const plain = at(areaThing(area), { area, groups: [] })
@@ -657,9 +751,13 @@ function compare(
       }
       for (const { thing, place } of places) {
         if (place.area !== area) continue
-        if (!shows(thing, area)) continue
+        if (!shows(thing, area)) {
+          if (opens.has(thing)) elsewhere.push(at(thing, place))
+          continue
+        }
         const change = at(thing, place)
-        if (redrawn(thing)) found.push({ ...change, wider: true })
+        if (redrawn(thing))
+          found.push({ ...change, wider: true, opens: ["see", "act"] })
         else if (thing === plain.thing) {
           if (change.wider || !sameLevel(change.before, change.after))
             found.push(change)
@@ -675,23 +773,12 @@ function compare(
           found.push(change)
       }
     }
-    return found
+    const told = new Set(
+      found.filter(({ opens }) => opens.length > 0).map(({ thing }) => thing)
+    )
+    return [...found, ...elsewhere.filter((change) => !told.has(change.thing))]
   })
-  return { changes, opens: anyOpens || changes.some((change) => change.wider) }
 }
-
-/**
- * What changing the rules changes, for every party, in every area and for every group and item a
- * line names. `before` and `after` are layers; the last of each is the one in force, because a
- * layer is stored only when it opens nothing the one under it does not.
- */
-export const accessChanges = (
-  before: readonly GateAccessRules[],
-  after: readonly GateAccessRules[],
-  parties: readonly string[]
-): AccessChange[] => compare(before, after, parties).changes
-
-const NO_RULES: GateAccessRules = { edition: 1, dial: 0, groups: [], lines: [] }
 
 /** Whether new rules let any party get or do more anywhere. They then need the owner's passkey. */
 export function opensAccess(
@@ -701,8 +788,14 @@ export function opensAccess(
 ): boolean {
   const ended = (layers: readonly GateAccessRules[]) =>
     layers.some((rules) => rules.linesOnly === true)
+  if (ended(before) && !ended(after)) return true
+  const from = before.at(-1) ?? NO_RULES
+  const to = after.at(-1) ?? NO_RULES
+  // First, because it is quicker than every change with what it was before.
   return (
-    (ended(before) && !ended(after)) || compare(before, after, parties).opens
+    parties.some((party) =>
+      ACCESS_AREAS.some((area) => opened(from, to, area, party).size > 0)
+    ) || accessChanges(before, after, parties).some((change) => change.wider)
   )
 }
 

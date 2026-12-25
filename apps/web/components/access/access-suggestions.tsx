@@ -8,12 +8,12 @@ import { Item, ItemActions, ItemContent } from "@eido/ui/components/item"
 import { ProblemLine } from "@/components/trace-lines"
 import { describeKind } from "@/lib/today"
 
-/** "You approved the last 9 of these. Let these run without asking?" */
+/** "You approved the last 9. Let these run without asking?" */
 function suggestionWords(suggestion: GateAccessSuggestion): string {
   const { suggests, answers, line } = suggestion
   if (suggests === "relax")
-    return `You approved the last ${String(answers)} of these. Let these run without asking?`
-  return `You turned down the last ${String(answers)} of these. ${line.act === 0 ? "Stop them?" : "Ask you every time?"}`
+    return `You approved the last ${String(answers)}. Let these run without asking?`
+  return `You turned down the last ${String(answers)}. ${line.act === 0 ? "Stop them?" : "Ask you every time?"}`
 }
 
 /** What eido suggests from the owner's own answers. Taking one only changes the draft. */
@@ -57,7 +57,7 @@ export function AccessSuggestions({
                   className="min-h-11"
                   onClick={() => onApply(suggestion)}
                 >
-                  Change it
+                  Change the rule
                 </Button>
                 <Button
                   variant="ghost"

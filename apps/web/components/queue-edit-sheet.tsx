@@ -23,7 +23,7 @@ import {
   hasEdits,
 } from "@/lib/queue/edit"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
-import { TAP_EFFECT } from "@/lib/approval/sign"
+import { tapEffect } from "@/lib/approval/sign"
 import { actOf } from "@/lib/queue/acts"
 import { QueueEditField } from "@/components/queue-edit-fields"
 import { useUnsavedWork } from "@/components/things/context"
@@ -63,6 +63,7 @@ function useChoices(fields: readonly EditField[]) {
 /** The editor's form: fields, what a tap does, the gate's refusal and the buttons. */
 export function QueueEditForm({
   intentId,
+  kind,
   payload,
   strength,
   why,
@@ -72,6 +73,7 @@ export function QueueEditForm({
   onCancel,
 }: {
   intentId: string
+  kind: string
   payload: string
   strength: AccessConfirm
   /** What the card says over its action: this one signs too, and covers the card. */
@@ -136,7 +138,7 @@ export function QueueEditForm({
           )}
         </FieldGroup>
         {strength === "tap" ? (
-          <p className="text-sm text-muted-foreground">{TAP_EFFECT}</p>
+          <p className="text-sm text-muted-foreground">{tapEffect([kind])}</p>
         ) : null}
         {refusal ? (
           <ProblemLine>
@@ -233,6 +235,7 @@ export function QueueEditSheet({
         </SheetHeader>
         <QueueEditForm
           intentId={intentId}
+          kind={kind}
           payload={payload}
           strength={strength}
           why={why}

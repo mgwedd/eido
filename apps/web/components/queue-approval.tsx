@@ -50,7 +50,7 @@ import {
   prepareApproval,
   strengthOf,
   strengthOnceEdited,
-  TAP_EFFECT,
+  tapEffect,
 } from "@/lib/approval/sign"
 import { confirmStep } from "@/lib/approval/confirm"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
@@ -739,7 +739,7 @@ function OpenApproval({
       <NotShown />
       {mayApprove && strength === "tap" ? (
         <p id={`effect-${intent.id}`} className="text-sm text-muted-foreground">
-          {TAP_EFFECT}
+          {tapEffect([intent.kind])}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">

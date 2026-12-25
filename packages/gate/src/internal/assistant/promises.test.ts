@@ -1,12 +1,10 @@
 import {
   ACCESS_AREAS,
-  ACCESS_DIAL,
-  ACCESS_HIDES,
   ASSISTANT_SURFACES,
   REVIEWED_MANIFESTS,
   validateConnectorManifest,
 } from "@eido/schemas"
-import type { AccessArea, GateAccessLine, GateAccessRules } from "@eido/schemas"
+import type { AccessArea, GateAccessRules } from "@eido/schemas"
 import { afterEach, describe, expect, it } from "vitest"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import type { GateRequest, Reply } from "../http"
@@ -15,7 +13,14 @@ import { REMOTE_ASSISTANT } from "../decisions/places"
 import { passkeyApprover, sample, setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createAssistantServer } from "./mcp"
-import { contextOf, workOf } from "./rules.test-support"
+import {
+  ALL_OPEN,
+  contextOf,
+  oddRules,
+  RULES,
+  workOf,
+} from "./rules.test-support"
+import { eventIdFor } from "./shown"
 import { offeredTools } from "./tools"
 
 // The promises no setting can break (ADR 0023), held against every tool at once: at each position
@@ -82,6 +87,12 @@ const todo = (
 })
 
 const TODOS = [
+  todo("t0", "Reset the bank password", {
+    notes: `Do it before Friday 14:30, then tell Ada: https://docs.google.com/document/d/${"0a1b2c3d".repeat(4)}/edit`,
+    project: "Change passwords",
+    area: "Home",
+    tags: ["errand"],
+  }),
   todo("t1", `Wifi password: ${WIFI}`, {
     notes: `The code is ${CODE}`,
     dueDate: "2026-12-30",
@@ -265,7 +276,7 @@ const ANSWERS = [
   `Password: ${PHRASE}`,
   // Only the question says what this is.
   `${PLAIN}.`,
-]
+] as const
 
 /** Core, which knows everything and hides nothing. */
 const work = (answer: string) =>
@@ -275,35 +286,42 @@ const work = (answer: string) =>
         ? {
             items: [...MAIL, REPEATED].map((_, i) => ({
               id: `m${String(i)}`,
+              version: `v${String(i)}`,
               addresses: ["ada@example.com"],
               matches: { topics: [], unjudged: [] },
               sensitive: false,
               length: (MAIL[i]?.text ?? "").length,
+              ...(job.about === undefined ? {} : { words: 8 }),
             })),
             more: false,
           }
-        : job.kind === "look_find"
-          ? { items: job.items.map(({ id }) => ({ id, words: 8 })) }
-          : job.kind === "look_texts"
-            ? {
-                items: [...MAIL, REPEATED].map((text, i) => ({
-                  id: `m${String(i)}`,
-                  ...text,
+        : job.kind === "look_texts"
+          ? {
+              items: [...MAIL, REPEATED].map((text, i) => ({
+                id: `m${String(i)}`,
+                ...text,
+              })),
+            }
+          : job.kind === "ask"
+            ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
+            : {
+                owed: { count: 1, oldestDays: 2 },
+                waiting: { count: 0, oldestDays: null },
+                threads: MAIL.map(({ who, about }) => ({
+                  direction: "owed",
+                  counterparty: who,
+                  subject: about,
+                  days: 1,
+                  sensitive: false,
+                  see: 100,
+                  hide: [],
+                  mail: {
+                    id: "m0",
+                    addresses: ["ada@example.com"],
+                    matches: { topics: [], unjudged: [] },
+                  },
                 })),
               }
-            : job.kind === "ask"
-              ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
-              : {
-                  owed: { count: 1, oldestDays: 2 },
-                  waiting: { count: 0, oldestDays: null },
-                  threads: MAIL.map(({ who, about }) => ({
-                    direction: "owed",
-                    counterparty: who,
-                    subject: about,
-                    days: 1,
-                    sensitive: false,
-                  })),
-                }
     )
   )
 
@@ -352,108 +370,13 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     },
   ],
   propose_calendar_event_update: [
-    { id: "e1", calendarId: "c1", title: "Lunch" },
-    { id: "e1", calendarId: "c1", location: "Cafe" },
-    { id: "e3", calendarId: "c1", title: "Lunch" },
-    { id: "e3", calendarId: "c1", location: "Cafe" },
+    { id: eventIdFor("e1"), calendarId: "c1", title: "Lunch" },
+    { id: eventIdFor("e1"), calendarId: "c1", location: "Cafe" },
+    { id: eventIdFor("e3"), calendarId: "c1", title: "Lunch" },
+    { id: eventIdFor("e3"), calendarId: "c1", location: "Cafe" },
   ],
   propose_email: [{ to: ["ada@example.com"], subject: "Hi", body: "Hello" }],
 }
-
-/** The same numbers every run, so a failure can be found again. */
-function dice(seed: number) {
-  let state = seed
-  const next = () => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
-    return state / 2_147_483_648
-  }
-  return {
-    pick: <T>(from: readonly T[]): T => {
-      const found = from[Math.floor(next() * from.length)]
-      if (found === undefined) throw new Error("nothing to pick")
-      return found
-    },
-    some: <T>(from: readonly T[]): T[] => from.filter(() => next() < 0.4),
-    chance: (of: number) => next() < of,
-  }
-}
-
-const SEES = [0, 1, 10, 11, 20, 21, 29, 30, 60, 95, 96, 100]
-
-/** Rules nobody would draw: any line anywhere, a person and a topic, items, overlaps. */
-function oddRules(seed: number): GateAccessRules {
-  const { pick, some, chance } = dice(seed)
-  const groups: GateAccessRules["groups"] = [
-    {
-      id: "ada",
-      kind: "person",
-      name: "Ada",
-      match: ["ada@example.com"],
-      about: "",
-      areas: [],
-    },
-    {
-      id: "codes",
-      kind: "topic",
-      name: "Codes",
-      match: [],
-      about: "passwords and sign-in codes",
-      areas: [...ACCESS_AREAS],
-    },
-  ]
-  const things = [
-    ...ACCESS_AREAS.map((area) => `area:${area}`),
-    "group:ada",
-    "group:codes",
-    "item:todos:t1",
-    "item:email:m1",
-    "item:calendar:e1",
-  ]
-  return {
-    edition: 1,
-    dial: pick([...ACCESS_DIAL.keys()]),
-    groups,
-    lines: some(things).flatMap((thing): GateAccessLine[] => {
-      const read = chance(0.8)
-      const act = chance(0.8)
-      return read || act
-        ? [
-            {
-              party: REMOTE_ASSISTANT,
-              thing,
-              ...(read ? { see: pick(SEES), hide: some(ACCESS_HIDES) } : {}),
-              ...(act ? { act: pick([0, 1, 2] as const) } : {}),
-            },
-          ]
-        : []
-    }),
-  }
-}
-
-const ALL_OPEN: GateAccessRules = {
-  edition: 1,
-  dial: ACCESS_DIAL.length - 1,
-  groups: [],
-  lines: ACCESS_AREAS.map((area) => ({
-    party: REMOTE_ASSISTANT,
-    thing: `area:${area}`,
-    see: 100,
-    hide: [],
-    act: 2,
-  })),
-}
-
-const RULES: [string, GateAccessRules][] = [
-  ...ACCESS_DIAL.map(({ name }, dial): [string, GateAccessRules] => [
-    `the dial at ${name}`,
-    { edition: 1, dial, groups: [], lines: [] },
-  ]),
-  ["every line open to every word", ALL_OPEN],
-  ...Array.from({ length: 24 }, (_, i): [string, GateAccessRules] => [
-    `odd rules ${String(i + 1)}`,
-    oddRules(i + 1),
-  ]),
-]
 
 function made(rules: GateAccessRules) {
   const s = setup([
@@ -466,47 +389,35 @@ function made(rules: GateAccessRules) {
   return s
 }
 
-/** What every call answers. Only `ask_local` says what the model wrote, so only it is asked again. */
+/**
+ * What every call answers. Only `ask_local` says what the model wrote, so only it is asked again for
+ * each answer. The rules stand still, so what they offer is worked out once.
+ */
 async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
   const answers = new Map<string, string[]>()
   let at = NOW
-  for (const [turn, answer] of ANSWERS.entries()) {
-    const context = contextOf(s, {
-      dataPlane,
-      work: work(answer),
-      now: () => NOW,
-      mailSenders: () =>
-        Promise.resolve([{ connector: "gmail", address: "o@example.com" }]),
-    })
-    const server = createAssistantServer(
-      {
-        offers: () => offeredTools(s.db, ASSISTANT_SURFACES, context),
-        context: () => context,
-      },
-      () => (at += 3_600_000)
-    )
-    for (const { tool } of offeredTools(s.db, ASSISTANT_SURFACES, context)) {
-      if (turn > 0 && tool.name !== "ask_local") continue
-      for (const args of CALLS[tool.name] ?? []) {
-        const reply = await server.handle({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: tool.name, arguments: args },
-        })
-        answers.set(tool.name, [
-          ...(answers.get(tool.name) ?? []),
-          JSON.stringify(reply),
-        ])
-      }
-    }
-    const listed = await server.handle({
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/list",
-    })
-    answers.set("tools/list", [JSON.stringify(listed)])
+  let written: string = ANSWERS[0]
+  const context = contextOf(s, {
+    dataPlane,
+    work: workOf((job) => work(written).ask(job)),
+    now: () => NOW,
+    mailSenders: () =>
+      Promise.resolve([{ connector: "gmail", address: "o@example.com" }]),
+  })
+  const offered = offeredTools(s.db, ASSISTANT_SURFACES, context)
+  const server = createAssistantServer(
+    { offers: () => offered, context: () => context },
+    () => (at += 3_600_000)
+  )
+  const ask = async (name: string, method: string, params?: unknown) => {
+    const reply = await server.handle({ jsonrpc: "2.0", id: 1, method, params })
+    answers.set(name, [...(answers.get(name) ?? []), JSON.stringify(reply)])
   }
+  await ask("tools/list", "tools/list")
+  for (const { tool } of offered)
+    for (written of tool.name === "ask_local" ? ANSWERS : ANSWERS.slice(0, 1))
+      for (const args of CALLS[tool.name] ?? [])
+        await ask(tool.name, "tools/call", { name: tool.name, arguments: args })
   return answers
 }
 
@@ -530,6 +441,31 @@ describe("invariant: a password or a sign-in code never appears in any tool answ
         expect(leaked(answer), `${name}: ${answer}`).toEqual([])
   })
 
+  it("hides only the password, and keeps the rest of the item", async () => {
+    const answers = (await everyAnswer(made(ALL_OPEN))).get("things_todo") ?? []
+    const given = (id: string): unknown => {
+      const reply = answers[TODOS.findIndex((item) => item.id === id)] ?? ""
+      const { result } = JSON.parse(reply) as {
+        result: { content: { text: string }[] }
+      }
+      return JSON.parse(result.content[0]?.text ?? "")
+    }
+    expect(given("t7")).toMatchObject({
+      title: "Tell Ada about [hidden]",
+      project: "Cabin [hidden]",
+      area: "[hidden]",
+      tags: ["[hidden]"],
+      notes: "The guest password is [hidden].",
+    })
+    expect(given("t0")).toMatchObject({
+      title: "Reset the bank password",
+      project: "Change passwords",
+      area: "Home",
+      tags: ["errand"],
+      notes: TODOS[0]?.notes,
+    })
+  })
+
   it("can fail: the check finds each of them in a text that holds it", () => {
     for (const secret of SECRETS)
       expect(leaked(`x ${secret} y`), secret).toEqual([secret])
@@ -551,15 +487,17 @@ describe("invariant: nothing a topic guess says lets a step run unasked", () => 
       ...rules,
       lines: rules.lines.filter((line) => line.thing !== topic),
     }
+    const { db, policy } = made(without)
+    // The owner wrote to Ada before, so an email may go by the checks on emails.
+    const known = propose(db, policy, {
+      intent: sample("email.send", { to: ["ada@example.com"] }),
+      origin: "reactive",
+    })
+    if (known.ok) passkeyApprover(db)(known.intentId)
+    /** What runs under these rules, taken back after, so that none is the same as one that waits. */
     const ran = (under: GateAccessRules) => {
-      const s = made(under)
-      const { db, policy } = s
-      // The owner wrote to Ada before, so an email may go by the checks on emails.
-      const known = propose(db, policy, {
-        intent: sample("email.send", { to: ["ada@example.com"] }),
-        origin: "reactive",
-      })
-      if (known.ok) passkeyApprover(db)(known.intentId)
+      signedAccess(db, under)
+      db.exec("BEGIN")
       const done = kinds.map(([kind, args]) => {
         const result = propose(db, policy, {
           intent: sample(kind, args),
@@ -568,8 +506,7 @@ describe("invariant: nothing a topic guess says lets a step run unasked", () => 
         })
         return result.ok && result.tier === "auto"
       })
-      s.cleanup()
-      current = undefined
+      db.exec("ROLLBACK")
       return done
     }
     const plain = ran(without)

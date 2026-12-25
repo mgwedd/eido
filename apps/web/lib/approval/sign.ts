@@ -216,8 +216,21 @@ async function sendDecision(
   }
 }
 
-/** What a tap does, said beside the button before it is pressed. */
-export const TAP_EFFECT = "Takes effect at once. You can undo it after."
+/**
+ * What a tap does, said beside the button before it is pressed. eido takes back everything a tap
+ * approves but a draft, which it cannot remove from the mailbox without the passkey.
+ */
+export function tapEffect(kinds: readonly string[]): string {
+  const drafts = kinds.filter((kind) => kind === "email.draft").length
+  const undo = drafts === kinds.length ? "" : " You can undo it after."
+  const mail =
+    drafts === 0
+      ? ""
+      : drafts === 1
+        ? " The draft stays until you delete it in your mail."
+        : " Drafts stay until you delete them in your mail."
+  return `Takes effect at once.${undo}${mail}`
+}
 
 type WaitingStep = Pick<GatePrepareApproval, "kind" | "injection"> &
   Partial<Pick<GatePrepareApproval, "confirm" | "editedFrom">>
@@ -243,7 +256,7 @@ export const strengthOnceEdited = (step: WaitingStep): AccessConfirm =>
     : "passkey"
 
 /**
- * Approves a step that eido can undo and that nobody else is told about, on a tap (ADR 0023). The
+ * Approves a step that nobody else is told about, on a tap (ADR 0023). The
  * payload is hashed on this device first, and the id names exactly one payload: an edit is a new
  * step with a new id, and this one is then no longer waiting. The gate works out the strength again
  * and refuses a tap where it wants a signature.

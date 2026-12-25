@@ -12,6 +12,7 @@ import {
   AREA_WORDS,
   groupAreas,
   mostAct,
+  parseThing,
   possibleAreas,
   seeInWords,
   SENDER_KINDS,
@@ -22,7 +23,7 @@ import {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Toggle } from "@eido/ui/components/toggle"
-import { dropsWords, shortList } from "@/components/access/access-bar"
+import { shortList } from "@/components/access/access-bar"
 import { AccessBench, type TryAccess } from "@/components/access/access-bench"
 import {
   AccessControls,
@@ -33,12 +34,11 @@ import type { AccessSelection } from "@/components/access/access-graph"
 import { AccessSentence } from "@/components/access/access-sentence"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
-import { guessWords, ruleName } from "@/lib/access/changes"
+import { aboutWords, guessWords, ruleName } from "@/lib/access/changes"
 import {
   groupOf,
   levelAt,
   lineOf,
-  nameOf,
   onlyCloses,
   partsOf,
   placeOf,
@@ -128,7 +128,7 @@ function Sentence({
           onFill={onFill}
           onAdd={onAdd}
         />
-        <span className="flex shrink-0 gap-6">
+        <span className="-mt-1.5 flex shrink-0 gap-6">
           {tipsFor(draft, selection, area).map(({ label, text }) => (
             <InfoTip key={label} label={label}>
               {text}
@@ -150,17 +150,19 @@ function stopWords(
   thing: string,
   party: AccessParty
 ): string {
-  const { area, item, topic, who } = partsOf(rules, thing) ?? {}
-  const whole =
-    area !== undefined &&
-    item === undefined &&
-    topic === undefined &&
-    who === undefined
-  const name = whole ? AREA_WORDS[area].toLowerCase() : nameOf(rules, thing)
-  if (!party.reads) return `Stop ${name} changes by ${party.name}`
-  return whole
-    ? `Stop all ${name} for ${party.name}`
-    : `Stop ${name} for ${party.name}`
+  const parsed = parseThing(thing)
+  const about = aboutWords(rules, thing)
+  if (parsed?.kind === "area") {
+    const area = areasInWords([parsed.area])
+    if (!party.reads) return `Stop ${party.name} changing ${area}`
+    return parsed.area === "calendar"
+      ? `Stop the whole calendar for ${party.name}`
+      : `Stop all ${area} for ${party.name}`
+  }
+  if (parsed?.kind === "item") return `Stop this item for ${party.name}`
+  return party.reads
+    ? `Stop everything ${about} for ${party.name}`
+    : `Stop ${party.name} changing anything ${about}`
 }
 
 /** "every word about Garden in email". */
@@ -226,7 +228,11 @@ export function RuleHead({
         <div className="flex flex-wrap items-center gap-x-3 text-sm">
           <p>
             {party.name} still{" "}
-            {shortList(still.map((one) => stillWords(draft, one)))}.
+            {shortList(
+              still.map((one) => stillWords(draft, one)),
+              " and "
+            )}
+            .
           </p>
           <Button
             variant="outline"
@@ -235,15 +241,15 @@ export function RuleHead({
             disabled={busy}
             onClick={() => void onStop(still.map(({ pair }) => pair))}
           >
-            {still.length === 1 ? "Close that too" : "Close those too"}
+            {still.length === 1 ? "Stop that too" : "Stop those too"}
           </Button>
         </div>
       ) : null}
       {waiting !== undefined && waiting !== 0 ? (
         <p className="text-sm">
           {waiting === "some"
-            ? "Changes it covers that wait for you will be dropped."
-            : dropsWords(waiting)}
+            ? "Stopping it can drop changes waiting for you."
+            : `Stopping it drops ${waiting === 1 ? "1 change" : `${String(waiting)} changes`} waiting for you.`}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2 empty:hidden">
@@ -343,7 +349,7 @@ export function RuleRest({
       (group.kind !== "topic" && counts.length === possible.length) ? null : (
         <div className="flex flex-col gap-2">
           <span id={`${id}-areas`} className="text-sm">
-            {group.kind === "topic" ? "Looked for in" : "Counts in"}
+            {group.kind === "topic" ? "Look for it in" : "Counts in"}
           </span>
           <div
             role="group"
@@ -386,7 +392,7 @@ export function RuleRest({
             onClick={() => onRemoveGroup(group)}
           >
             {group.kind === "sender"
-              ? "Remove from the graph"
+              ? "Remove this kind of sender"
               : `Remove ${group.name}`}
           </Button>
         </div>

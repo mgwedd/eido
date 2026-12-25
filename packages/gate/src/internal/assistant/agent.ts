@@ -119,6 +119,8 @@ export function startAssistantAgent(
         "content-type": "application/json",
       },
       body: JSON.stringify(replies),
+      // A redirect would carry the token and what the owner's rules gave out to another address.
+      redirect: "error",
       signal: withTimeout(abort.signal, DELIVER_TIMEOUT_MS),
     })
     if (!response.ok)
@@ -199,6 +201,7 @@ export function startAssistantAgent(
           `${base}/agent/poll?wait=${String(POLL_WAIT_SECONDS)}`,
           {
             headers: { authorization: `Bearer ${token}` },
+            redirect: "error",
             signal: withTimeout(abort.signal, POLL_TIMEOUT_MS),
           }
         )

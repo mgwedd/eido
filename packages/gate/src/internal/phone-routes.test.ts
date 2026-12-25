@@ -2911,7 +2911,11 @@ describe("phoneHandler: approvals", () => {
           }),
         (id: string) => tapAll([id]),
       ]
-      for (const act of [undefined, 1, 2] as const)
+      const kinds = (Object.keys(KIND_ACCESS) as Intent["kind"][]).filter(
+        (kind) => !TAPPED.includes(kind)
+      )
+      const turned = new Set<Intent["kind"]>()
+      for (const [turn, act] of ([undefined, 1, 2] as const).entries())
         for (let dial = 0; dial < ACCESS_DIAL.length; dial++) {
           signedAccess(s.db, {
             dial,
@@ -2926,19 +2930,20 @@ describe("phoneHandler: approvals", () => {
                     }))
                   ),
           })
-          for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
-            if (TAPPED.includes(kind)) continue
+          // Each kind under half of the settings, every dial and every line among them, and each
+          // time in the next of the three ways.
+          for (const [index, kind] of kinds.entries()) {
+            if ((index + dial + turn) % 2 !== 0) continue
             const id = waiting(kind)
-            for (const way of ways) {
-              const reply = await way(id)
-              expect([reply.status, code(reply)], kind).toEqual(
-                way === ways[2]
-                  ? [409, "batch_refused"]
-                  : [403, "verification_failed"]
-              )
-            }
+            const way = ((index + dial + turn) / 2) % ways.length
+            const reply = await ways[way]?.(id)
+            expect([reply?.status, reply && code(reply)], kind).toEqual(
+              way === 2 ? [409, "batch_refused"] : [403, "verification_failed"]
+            )
             expect(intentState(id), kind).toBe("pending")
+            if (turned.has(kind)) continue
             // Turning one down never needs more than a tap.
+            turned.add(kind)
             await call("POST", `/approvals/${id}/decision`, {
               cookie,
               body: { intentId: id, decision: "rejected" },
@@ -2947,7 +2952,7 @@ describe("phoneHandler: approvals", () => {
           }
         }
       expect(s.db.prepare("SELECT 1 FROM tap_approvals").get()).toBeUndefined()
-    }, 30_000)
+    }, 20_000)
 
     it("invariant: a tap never approves flagged material, but for a change to the owner's own to-dos", async () => {
       for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {

@@ -20,7 +20,7 @@ import { Note, Said } from "@/components/replies/parts"
 import { usePrepared } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
 import { FlowLine, ThingRow, ThingRows } from "@/components/things/marks"
-import { TAP_EFFECT } from "@/lib/approval/sign"
+import { tapEffect } from "@/lib/approval/sign"
 import { enrolUrl } from "@/lib/enrol"
 import { recipients, type Held } from "@/lib/replies/approve"
 import type { PreparedReply } from "@/lib/replies/core"
@@ -49,12 +49,15 @@ export interface Signing {
 /** The one button that approves, or for a device without a passkey the way to make one. */
 export function ApproveButton({
   signing: { offline, enrolled },
+  kind,
   strength,
   returnTo,
   disabled = false,
   ...props
 }: Omit<React.ComponentProps<typeof ConfirmButton>, "title"> & {
   signing: Signing
+  /** What it approves, which says what a tap does. */
+  kind: string
   /** Where enrolling comes back to. */
   returnTo: string
 }) {
@@ -80,7 +83,7 @@ export function ApproveButton({
       />
       {strength === "tap" ? (
         <span id={id} className="text-sm text-muted-foreground">
-          {TAP_EFFECT}
+          {tapEffect([kind])}
         </span>
       ) : null}
     </>
@@ -176,6 +179,7 @@ function WriteReply({
   const text = edits[choice] ?? plain(options[choice]?.body ?? "")
   const to = preparation?.to ?? waiter.address
   const copyOnly = preparation?.copyOnly ?? waiter.copyOnly
+  const sends = waiter.channel === "mail" ? "email.reply" : "messages.send"
   const working = phase.step === "working"
   const gaps = gapsIn(text)
   const notReady = working || isUnfinished(text)
@@ -262,8 +266,9 @@ function WriteReply({
         ) : (
           <ApproveButton
             action="Send"
+            kind={sends}
             strength={confirmFor(
-              waiter.channel === "mail" ? "email.reply" : "messages.send",
+              sends,
               preparation?.injectionSuspected === true
             )}
             signing={signing}
@@ -345,6 +350,7 @@ function HeldReply({
       <div className="flex flex-wrap items-center gap-2">
         <ApproveButton
           action={message.kind === "email.draft" ? "Save as draft" : "Send"}
+          kind={message.kind}
           strength={held.strength}
           signing={signing}
           returnTo={returnTo(waiter)}

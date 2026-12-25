@@ -479,8 +479,8 @@ export function AccessBench(props: AccessBenchProps) {
     >
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2">
         <h3 id={`${id}-title`} className="font-medium">
-          What {example === undefined ? props.party.name : "an outside agent"}{" "}
-          gets
+          Test: what{" "}
+          {example === undefined ? props.party.name : "an outside agent"} gets
         </h3>
         <NativeSelect
           aria-label="Rule to test"

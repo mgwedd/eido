@@ -151,29 +151,29 @@ describe("the sentence of what is on screen", () => {
     expect(
       say(rulesWith(), at("group:example-nursery", { area: "texts" }))
     ).toBe(
-      "Claude gets who, when and a line eido writes about what was said of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
+      "Claude gets who, when and the gist of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
     )
   })
 
   test("what a rule for more than one area leaves out stays as it is now", () => {
     const acts = rulesWith([{ thing: "group:example-nursery", act: 1 }])
     expect(say(acts, at("group:example-nursery"))).toBe(
-      "Claude gets as much as it does now of email and texts about any topic from Example Nursery, and asks before every change."
+      "Claude gets as much as usual of email and texts about any topic from Example Nursery, and asks before every change."
     )
     const shut = rulesWith([{ thing: "group:example-nursery", act: 0 }], 0)
     expect(say(shut, at("group:example-nursery"))).toBe(
-      "Claude gets as much as it does now of email and texts about any topic from Example Nursery, and may change nothing."
+      "Claude gets as much as usual of email and texts about any topic from Example Nursery, and may change nothing."
     )
     const reads = rulesWith([
       { thing: "group:example-nursery", see: 0, hide: [] },
     ])
     const parts = sentenceOf(reads, at("group:example-nursery"))
     expect(sentenceText(parts)).toBe(
-      "Claude gets nothing from email and texts about any topic from Example Nursery, and asks as it does now."
+      "Claude gets nothing from email and texts about any topic from Example Nursery, and asks as usual."
     )
     expect(parts.at(-2)).toEqual({
       blank: "act",
-      text: "asks as it does now",
+      text: "asks as usual",
       empty: true,
     })
   })
@@ -196,11 +196,11 @@ describe("the sentence of what is on screen", () => {
       "most",
       "every word",
     ])
-    expect(seeStops("calendar")[1]?.text).toBe("only busy times")
+    expect(seeStops("calendar")[1]?.text).toBe("only a count")
     expect(actStops("claude", "todos", false).map(({ text }) => text)).toEqual([
       "change nothing",
       "asks before every change",
-      "changes to-dos without asking; you can undo them; reminders still ask",
+      "changes to-dos without asking, and asks before it changes a reminder",
     ])
     expect(stopOf(33)).toBe(45)
     expect(stopOf(99)).toBe(100)
