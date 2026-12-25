@@ -5,6 +5,10 @@ struct RepliesCard: View {
     let session: Session
     @State private var model: RepliesModel
     @State private var opened: Set<Int> = []
+    @State private var showsAll = false
+
+    /// Rows shown before "Show more".
+    private static let folded = 5
 
     init(session: Session) {
         self.session = session
@@ -38,11 +42,15 @@ struct RepliesCard: View {
             Text("Nobody is waiting to hear from you.").foregroundStyle(Palette.muted).frame(minHeight: 44)
         } else if let today {
             ThingRows {
-                ForEach(rows) { reply in
+                ForEach(showsAll ? rows : Array(rows.prefix(Self.folded))) { reply in
                     OwedRow(
                         reply: reply, today: today, model: model, session: session, isOpen: opened.contains(reply.id),
                         toggle: { toggle(reply) })
                 }
+            }
+            if rows.count > Self.folded {
+                Button(showsAll ? "Show less" : "Show \(rows.count - Self.folded) more") { showsAll.toggle() }
+                    .buttonStyle(.quiet)
             }
         }
     }
@@ -84,7 +92,10 @@ private struct OwedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ThingRow(
-                title: reply.who, detail: detail, opens: !isOpen, spokenState: isOpen ? "Open" : nil, action: toggle
+                title: reply.who, detail: detail, opens: !isOpen, spokenState: isOpen ? "Open" : nil,
+                badge: reply.isText
+                    ? RowBadge(symbol: "message", spoken: "by text") : RowBadge(symbol: "envelope", spoken: "by email"),
+                action: toggle
             ) {
                 StateDot(state: model.isSettled(reply.id) ? .done : .waiting)
             }

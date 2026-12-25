@@ -170,6 +170,7 @@ describe("the gate's codes", () => {
     "invalid_restore_source",
     "hash_mismatch",
     "item_changed",
+    "old_text_not_kept",
     "event_changed",
     "bad_recipient",
     "automation_denied",

@@ -23,6 +23,10 @@ final class AccessibilityTests: XCTestCase {
             try demo.open(title)
             try audit(title, demo)
         }
+        try demo.open("What eido did")
+        try demo.openRun()
+        try audit("a run of many changes", demo)
+        try demo.close()
     }
 
     func testApprovals() throws {

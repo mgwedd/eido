@@ -31,7 +31,7 @@ struct ActivityChangesTests {
         let reads = reads
         let checks = checks
         changes = ActivityChanges(
-            gate: GateClient(api: APIClient(origin: origin, transport: gate.transport)),
+            gate: GateClient(api: APIClient(origin: origin, transport: gate.transport)), askAgain: .zero,
             changed: { reads.increment() }, refused: { checks.increment(); return true })
     }
 
@@ -45,12 +45,12 @@ struct ActivityChangesTests {
     private static let listed =
         #"{"items":[{"id":"a","kind":"email.send","outcome":"unknown","code":"outcome_unknown","at":"2026-05-01T10:00:00.000Z"}]}"#
 
-    @Test("undo is sent once with an empty body, and everything reads again")
+    @Test("undo is sent once for that change, and everything reads again")
     func undo() async throws {
         let t = try Self()
-        t.gate.set("executions/a/undo", 200, #"{"id":"a","undone":true}"#)
+        t.gate.set("executions/undo", 200, #"{"items":[{"id":"a","outcome":"undone"}]}"#)
         await t.changes.undo("a")
-        #expect(t.sent() == ["POST /api/gate/executions/a/undo {}"])
+        #expect(t.sent() == [#"POST /api/gate/executions/undo {"ids":["a"]}"#])
         #expect(t.changes.notes["a"] == ActivityNote(text: "Undone."))
         #expect(t.reads.value == 1)
     }
@@ -58,7 +58,7 @@ struct ActivityChangesTests {
     @Test("an undo that got no answer, or one the gate can't vouch for, is not called failed", arguments: [nil, 503] as [Int?])
     func undoUnknown(status: Int?) async throws {
         let t = try Self()
-        if let status { t.gate.set("executions/a/undo", status, ActivityFakeGate.refusal("unavailable")) }
+        if let status { t.gate.set("executions/undo", status, ActivityFakeGate.refusal("unavailable")) }
         await t.changes.undo("a")
         #expect(t.changes.notes["a"]?.text == "It is not known whether this was undone. Check the app it changed.")
         #expect(t.gate.transport.requests.count == 1)
@@ -67,7 +67,7 @@ struct ActivityChangesTests {
     @Test("an answer about another change confirms nothing")
     func otherAnswer() async throws {
         let t = try Self()
-        t.gate.set("executions/a/undo", 200, #"{"id":"b","undone":true}"#)
+        t.gate.set("executions/undo", 200, #"{"items":[{"id":"b","outcome":"undone"}]}"#)
         await t.changes.undo("a")
         #expect(t.changes.notes["a"]?.isProblem == true)
     }

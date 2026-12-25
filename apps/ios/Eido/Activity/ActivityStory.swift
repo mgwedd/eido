@@ -61,6 +61,13 @@ struct ActivityStory: Equatable, Sendable {
         return words == name ? nil : words
     }
 
+    /// The page of the web app with the rule that stopped it. The steps of one let go while it waited do
+    /// not say what kind it was, so that opens all the rules.
+    var rulePage: String? {
+        if let item { return ActivityIssue.rulePage(item) }
+        return steps.last.map { $0.to == "rejected" && $0.reason == "closed" } == true ? "/?open=access" : nil
+    }
+
     /// The last step, in words.
     var lastStep: String? {
         steps.last.map(ActivityHistoryWords.words)

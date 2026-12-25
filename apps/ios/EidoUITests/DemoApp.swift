@@ -74,6 +74,20 @@ struct DemoApp {
         try settle("the card at full size")
     }
 
+    /// Opens the run of many changes from "What eido did", the last card in the chat, at full size.
+    func openRun() throws {
+        let page = app.scrollViews.firstMatch
+        let fold = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'eido did ' AND label ENDSWITH ' on its own'")).firstMatch
+        try reach(fold, "what eido did on its own", in: page)
+        fold.tap()
+        try settle("what eido did on its own")
+        let run = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Claude made '")).firstMatch
+        try reach(run, "the run of many changes", in: page)
+        run.tap()
+        try expect(app.buttons["Close"], "the run at full size")
+        try settle("the run at full size")
+    }
+
     func close() throws {
         let button = app.buttons["Close"].firstMatch
         try expect(button, "Close")

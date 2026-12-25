@@ -19,6 +19,8 @@ struct ActivityWordsTests {
         ("access.narrowed", "You took some access away"),
         ("clean.saved", "You kept the way back for a text you cleaned"),
         ("execute.failed.already_again", "Did not work: it was asked for again meanwhile"),
+        ("execute.failed.old_text_not_kept", "Did not work: what stood there could not be kept for Undo"),
+        ("undo.refused.item_unreadable", "Not undone: eido could not read the item in Things"),
         ("access.open_refused", "Refused to open access without your passkey"),
         ("push.apns_changes_sent.200", "Sent a notification about many changes in a few minutes"),
         ("push.refused_egress", "Couldn't send a notification about approvals waiting"),
@@ -44,7 +46,10 @@ struct ActivityWordsTests {
         ("a_new_outcome", "x", .sayWhether),
     ])
     func remedies(outcome: String, code: String, remedy: ActivityIssue.Remedy) {
-        #expect(ActivityIssue(item(outcome, code)).remedy == remedy)
+        let issue = ActivityIssue(item(outcome, code))
+        #expect(issue.remedy == remedy)
+        // Orange is for what waits for the owner, red for what has stopped.
+        #expect(issue.state == (remedy == .sayWhether ? .waiting : .stopped))
     }
 
     @Test("a change that may have been sent never says that nothing was sent")
@@ -61,6 +66,8 @@ struct ActivityWordsTests {
         #expect(ActivityIssue(item("refused", "connector_unavailable")).connection == "gmail")
         #expect(ActivityIssue(item("refused", "root_not_allowed", kind: "file.move", connector: nil)).connection == "files")
         #expect(ActivityIssue(item("refused", "session_unavailable")).connection == nil)
+        #expect(ActivityIssue(item("failed", "old_text_not_kept", kind: "things.update_todo", connector: "things")).text
+            == "eido could not keep what stood there, so it changed nothing. Make this change yourself in Things.")
         #expect(ActivityIssue(item("failed", "item_changed", connector: "things")).text
             == "The item changed in Things after you approved this, so eido left it alone. Ask for the change again.")
     }

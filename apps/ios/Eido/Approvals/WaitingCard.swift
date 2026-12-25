@@ -13,7 +13,7 @@ struct WaitingCard: View {
         case (nil, .full):
             ScrollView { WaitingRows(session: session, only: nil).padding(20) }
         case (_, .card):
-            WaitingRows(session: session, only: intent)
+            WaitingRows(session: session, only: intent, most: 8)
         }
     }
 }
@@ -22,6 +22,8 @@ struct WaitingCard: View {
 struct WaitingRows: View {
     let session: Session
     let only: String?
+    /// The most rows shown here. The rest are one tap away.
+    var most = Int.max
     @State private var todos: [String: ApprovalTodo] = [:]
     @State private var isSlow = false
     @State private var isBatchShown = false
@@ -44,10 +46,13 @@ struct WaitingRows: View {
             } else if items.isEmpty {
                 Text(only == nil ? "Nothing waits for you." : "This is no longer waiting.")
                     .foregroundStyle(Palette.secondary)
+                if let only {
+                    Button("What happened") { session.chat.show(ThingRef(.done, ["intent": only])) }.buttonStyle(.outline)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .thingTitle(only == nil ? WaitingQueue.title(count: items.count) : nil)
+        .thingTitle(only == nil ? WaitingQueue.title(count: waiting.count) : nil)
         .task { await waiting.refresh() }
         .task(id: waiting.hasLoaded) {
             guard !waiting.hasLoaded else { return }
@@ -67,7 +72,15 @@ struct WaitingRows: View {
     @ViewBuilder
     private var rows: some View {
         ThingRows {
-            ForEach(items) { item in row(item) }
+            ForEach(items.prefix(most)) { item in row(item) }
+        }
+        if items.count > most {
+            Button("\(waiting.count - most) more") { session.chat.show(ThingRef(.waiting)) }
+                .buttonStyle(.quiet)
+                .accessibilityLabel("Show \(waiting.count - most) more that wait for you")
+        }
+        if only == nil, items.count <= most, let cut = WaitingQueue.cut(listed: items.count, of: waiting.count) {
+            Text(cut).font(.subheadline).foregroundStyle(Palette.muted)
         }
         if let only {
             Button("Review") { review(only) }.buttonStyle(.primaryWide)
@@ -84,7 +97,7 @@ struct WaitingRows: View {
             title: WaitingQueue.name(item, todo: todo),
             detail: isFlagged ? "\(detail) \u{00B7} Contains flagged text" : detail,
             detailColor: isFlagged ? Palette.stopped : Palette.muted, opens: true,
-            spokenState: FlowState.waiting.spoken, action: { review(item.id) },
+            spokenState: FlowState.waiting.spoken, badge: WaitingQueue.badge(item), action: { review(item.id) },
             leading: { StateDot(state: .waiting) })
     }
 

@@ -21,6 +21,8 @@ struct WaitingItem: Decodable, Equatable, Identifiable, Sendable {
     let thingsTodoId: String?
     /// When a proposed new event would be. Absent for any other kind.
     let event: Event?
+    /// `tap`, or `passkey` when only Face ID approves it.
+    var confirm: String? = nil
 
     struct Event: Decodable, Equatable, Sendable {
         let start: String
@@ -38,7 +40,9 @@ final class WaitingList {
     private(set) var hasLoaded = false
     private(set) var problem: LoadProblem?
 
-    var count: Int { items.count }
+    /// How many wait in all: more than are listed when the gate cut the list.
+    var count: Int { max(total, items.count) }
+    private var total = 0
 
     private let gate: GateClient
     private let sessionRefused: () async -> Void
@@ -56,9 +60,10 @@ final class WaitingList {
         generation += 1
         let current = generation
         do {
-            let waiting = try await gate.waitingApprovals()
+            let page = try await gate.waitingPage()
             guard current == generation else { return }
-            items = waiting
+            items = page.intents
+            total = page.total ?? 0
             hasLoaded = true
             problem = nil
         } catch is CancellationError {
@@ -69,6 +74,7 @@ final class WaitingList {
             problem = found
             if found == .refused {
                 items = []
+                total = 0
                 hasLoaded = false
                 await sessionRefused()
             }
@@ -76,10 +82,13 @@ final class WaitingList {
     }
 }
 
+/// The answer of `GET /api/gate/approvals`: the newest of what waits, and how many wait in all.
+struct WaitingPage: Decodable, Sendable {
+    let intents: [WaitingItem]
+    let total: Int?
+}
+
 extension GateClient {
-    func waitingApprovals() async throws -> [WaitingItem] {
-        struct List: Decodable { let intents: [WaitingItem] }
-        let list: List = try await api.get("/api/gate/approvals")
-        return list.intents
-    }
+    func waitingPage() async throws -> WaitingPage { try await api.get("/api/gate/approvals") }
+    func waitingApprovals() async throws -> [WaitingItem] { try await waitingPage().intents }
 }
