@@ -40,12 +40,16 @@ enum LibraryMoney {
     /// "$84.12", with no sign. A currency that is not a three-letter code is written after the number.
     static func plain(minor: Int, currency: String, locale: Locale = .current) -> String {
         let value = Decimal(sign: .plus, exponent: -2, significand: Decimal(minor.magnitude))
-        guard currency.count == 3, currency.allSatisfy({ $0.isASCII && $0.isUppercase }) else {
+        guard isCode(currency) else {
             let number = value.formatted(Decimal.FormatStyle(locale: locale).precision(.fractionLength(2)))
-            return "\(number) \(currency)"
+            return "\(number) \(ApprovalText.line(currency))"
         }
         return value.formatted(
             Decimal.FormatStyle.Currency(code: currency, locale: locale).precision(.fractionLength(2)))
+    }
+
+    static func isCode(_ currency: String) -> Bool {
+        currency.utf8.count == 3 && currency.utf8.allSatisfy { (0x41...0x5A).contains($0) }
     }
 
     /// "−$84.12" for money out, "+$2,900.00" for money in.
@@ -61,7 +65,8 @@ enum LibraryMoney {
     }
 }
 
-/// What a document is, where it came from and what it is called.
+/// What a document is, where it came from and what it is called. Its name, its kind and the facts in it
+/// are someone else's text, so each goes on screen through `ApprovalText`.
 enum DocumentText {
     private static let kinds: [String: String] = [
         "application/x-eido-things-todo": "To-do",
@@ -85,7 +90,7 @@ enum DocumentText {
 
     /// What it was read as or set to, else what kind of file it is.
     static func kind(type: String?, mime: String) -> String {
-        if let type, !type.isEmpty { return type }
+        if let type, !type.isEmpty { return ApprovalText.line(type) }
         return kinds[mime] ?? (mime.hasPrefix("image/") ? "Picture" : "File")
     }
 
@@ -99,7 +104,7 @@ enum DocumentText {
     }
 
     static func title(name: String?, source: String) -> String {
-        if let name, !name.isEmpty { return name }
+        if let name, !name.isEmpty { return ApprovalText.line(name) }
         return "Untitled, from \(place(source))"
     }
 
@@ -110,6 +115,18 @@ enum DocumentText {
         let date = LibraryDate.day(
             document.occurredAt ?? document.ingestedAt, now: now, locale: locale, timeZone: timeZone)
         return [kind(type: document.type, mime: document.mime), date].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    static func title(of file: DocumentThread.Attachment) -> String {
+        file.name.isEmpty ? "Unnamed file" : ApprovalText.line(file.name)
+    }
+
+    /// The line under something a document asks for: "Harbor Marina, due Jan 5".
+    static func detail(
+        of obligation: StoredDocument.Linked.Obligation, now: Date = Date(), locale: Locale = .current
+    ) -> String {
+        [obligation.party.map(ApprovalText.line), LibraryDate.day(obligation.dueAt, now: now, locale: locale).map { "due \($0)" }]
+            .compactMap { $0 }.joined(separator: ", ")
     }
 
     private static let labels = [
@@ -144,41 +161,23 @@ enum DocumentText {
         case .money(let minor, let currency):
             LibraryMoney.plain(minor: minor, currency: currency, locale: locale)
         case .text(let text) where field.field == "due_date":
-            LibraryDate.day(text, now: now, locale: locale, timeZone: .gmt) ?? field.raw
+            LibraryDate.day(text, now: now, locale: locale, timeZone: .gmt) ?? ApprovalText.line(field.raw)
         case .text, .other, nil:
-            field.raw
+            ApprovalText.line(field.raw)
         }
     }
 
-    /// The text in pieces of about `length` characters, cut at line ends, so a long document is
-    /// drawn a piece at a time. A line longer than that is cut inside.
+    /// The text in pieces of at most `length` scalars, so a long document is drawn a piece at a time.
+    /// What nobody can see in it, which newsletters are padded with, is left out.
     static func pages(_ lines: [String], length: Int = 4000) -> [String] {
-        var pages: [String] = []
-        var page: [String] = []
-        var size = 0
-        func turn() {
-            if !page.isEmpty { pages.append(page.joined(separator: "\n")) }
-            page = []
-            size = 0
-        }
-        for line in lines {
-            var left = Substring(line)
-            repeat {
-                let piece = left.prefix(length)
-                left = left.dropFirst(length)
-                if size > 0, size + piece.count > length { turn() }
-                page.append(String(piece))
-                size += piece.count + 1
-            } while !left.isEmpty
-        }
-        turn()
-        return pages
+        guard !lines.isEmpty else { return [] }
+        return ApprovalText.pieces(ApprovalText.withoutUnseen(lines.joined(separator: "\n")), characters: length)
     }
 
     /// Someone named by a message, always with the address: the name alone can say anything.
     static func party(_ party: DocumentThread.Party) -> String {
         let known = [party.name, party.address].compactMap { $0 }.filter { !$0.isEmpty }
-        return known.isEmpty ? "Unknown sender" : known.joined(separator: ", ")
+        return known.isEmpty ? "Unknown sender" : ApprovalText.line(known.joined(separator: ", "))
     }
 
     static func warning(_ kind: String) -> String {
@@ -203,7 +202,7 @@ enum PastChatText {
     static let mainChat = "ask"
 
     static func title(_ chat: PastChat) -> String {
-        if let title = chat.title, !title.isEmpty { return title }
+        if let title = chat.title, !title.isEmpty { return ApprovalText.line(title) }
         return chat.id == mainChat ? "Main chat" : "Untitled chat"
     }
 

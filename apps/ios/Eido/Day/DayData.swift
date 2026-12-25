@@ -12,8 +12,8 @@ struct DayEvent: Equatable, Identifiable, Sendable {
 
     var isProposed: Bool { intentId != nil }
 
-    /// What the event is called on screen.
-    var name: String { title.isEmpty ? "Untitled event" : title }
+    /// What the event is called on screen. Whoever sent the invitation wrote the title.
+    var name: String { title.isEmpty ? "Untitled event" : ApprovalText.line(title) }
 }
 
 /// The day's Apple Calendar events (`GET /api/core/today/events`), or why they can't be read.
@@ -147,6 +147,15 @@ struct DueItem: Decodable, Equatable, Identifiable, Sendable {
     var isReply: Bool { direction != nil }
     /// Something to pay, not only a date to keep.
     var isPayment: Bool { amount != nil || looksPaid != nil }
+
+    // MARK: On screen
+
+    /// What is to be done, who asks for it and whose it is, all read from a document someone sent.
+    var what: String { ApprovalText.line(action) }
+    var who: String? { party.map(ApprovalText.line) }
+    var whose: String { ApprovalText.line(entity.name) }
+    /// What the document is called. Nil when it has no name.
+    var from: String? { source.title.flatMap { $0.isEmpty ? nil : ApprovalText.line($0) } }
 }
 
 /// What is due soon, and the day core counts from (`GET /api/core/today/due-soon`).

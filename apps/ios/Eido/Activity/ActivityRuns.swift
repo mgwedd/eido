@@ -114,7 +114,7 @@ struct ActivityLeftOver: Equatable, Identifiable, Sendable {
 
 /// The words for runs and for what an undo came to.
 enum ActivityRunWords {
-    static func party(_ id: String) -> String { id == "claude" ? "Claude" : id }
+    static func party(_ id: String) -> String { id == "claude" ? "Claude" : ApprovalText.line(id) }
 
     static func changes(_ count: Int) -> String { count == 1 ? "1 change" : "\(count) changes" }
 
@@ -140,7 +140,7 @@ enum ActivityRunWords {
     /// What stays, by name where eido knows it: "Buy soil, Water the plot and 4 more".
     static func kept(_ run: ActivityRun) -> String {
         run.cannotUndo.map { kept in
-            let names = kept.titles ?? []
+            let names = (kept.titles ?? []).map(ApprovalText.line)
             guard !names.isEmpty else { return counted(kept.kind, kept.count) }
             let rest = kept.count - names.count
             return names.joined(separator: ", ") + (rest > 0 ? " and \(rest) more" : "")

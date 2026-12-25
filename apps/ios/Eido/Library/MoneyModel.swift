@@ -69,6 +69,9 @@ final class MoneyModel {
 
 /// The words of the money card.
 enum MoneyText {
+    /// An account or a transaction as the bank names it. Whoever was paid can choose the words.
+    static func name(_ text: String) -> String { ApprovalText.line(text) }
+
     /// "Dec 5, Checking", then whose it is when the list holds more than one person's or company's,
     /// and the bill it paid.
     static func detail(
@@ -76,7 +79,7 @@ enum MoneyText {
     ) -> String {
         let day = LibraryDate.posted(row.postedAt, now: now, locale: locale)
         return [day, row.account.name, namesEntity ? row.entity.name : nil, row.linkedObligation?.action]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            .compactMap { $0 }.filter { !$0.isEmpty }.map(ApprovalText.line).joined(separator: ", ")
     }
 
     static func namesEntity(in rows: [BankTransaction]) -> Bool { Set(rows.map(\.entity.id)).count > 1 }

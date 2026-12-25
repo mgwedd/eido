@@ -72,9 +72,14 @@ struct DueDay: Hashable, Comparable, Sendable {
 }
 
 enum DueMoney {
-    /// "$186.00" from whole cents. The amount is decimal from start to end, so no cent is lost.
+    /// "$186.00" from whole cents. The amount is decimal from start to end, so no cent is lost. What a
+    /// document names that is no currency code is written after the number.
     static func text(cents: Int, currency: String, locale: Locale = .current) -> String {
         let amount = Decimal(cents) / Decimal(100)
+        guard LibraryMoney.isCode(currency) else {
+            let number = amount.formatted(Decimal.FormatStyle(locale: locale).precision(.fractionLength(2)))
+            return "\(number) \(ApprovalText.line(currency))"
+        }
         return amount.formatted(
             Decimal.FormatStyle.Currency(code: currency, locale: locale).precision(.fractionLength(2)))
     }

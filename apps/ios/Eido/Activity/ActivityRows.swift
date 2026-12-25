@@ -246,7 +246,7 @@ struct ActivityFact: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption).foregroundStyle(Palette.muted)
-            Text(verbatim: value).font(.subheadline).foregroundStyle(Palette.ink)
+            Text(verbatim: ApprovalText.line(value)).font(.subheadline).foregroundStyle(Palette.ink)
         }
         .accessibilityElement(children: .combine)
     }
@@ -308,15 +308,15 @@ private struct ActivityBeforeView: View {
     let text: String
     @State private var isWhole = false
 
-    private static let most = 300
-    private var isCut: Bool { !isWhole && text.count > Self.most }
-
     var body: some View {
+        let shown = ApprovalText.visible(text)
+        let start = isWhole ? nil : ApprovalText.excerpt(shown, characters: 300)?.start
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("The \(name) before").font(.caption).foregroundStyle(Palette.muted)
-                Text(verbatim: isCut ? "\(text.prefix(Self.most))\u{2026}" : text)
-                    .font(.subheadline).foregroundStyle(Palette.ink)
+                ForEach(Array((start.map { [$0] } ?? ApprovalText.pieces(shown)).enumerated()), id: \.offset) { _, piece in
+                    Text(verbatim: piece).font(.subheadline).foregroundStyle(Palette.ink)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
@@ -324,7 +324,7 @@ private struct ActivityBeforeView: View {
             .accessibilityElement(children: .combine)
             RowOrStack {
                 PrivateCopyButton(title: "Copy", text: text)
-                if isCut { Button("Show all") { isWhole = true }.buttonStyle(.quiet) }
+                if start != nil { Button("Show all") { isWhole = true }.buttonStyle(.quiet) }
             }
         }
     }

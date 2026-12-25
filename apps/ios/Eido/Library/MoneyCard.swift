@@ -59,7 +59,7 @@ struct MoneyCard: View {
         return Picker("Account", selection: $model.account) {
             Text("All accounts").tag(String?.none)
             ForEach(model.choices) { account in
-                Text(verbatim: account.name).tag(String?.some(account.id))
+                Text(verbatim: MoneyText.name(account.name)).tag(String?.some(account.id))
             }
         }
         .pickerStyle(.menu)
@@ -135,7 +135,7 @@ private struct AccountRow: View {
 
     private var line: some View {
         AmountLine(
-            title: account.name, detail: MoneyText.detail(of: account),
+            title: MoneyText.name(account.name), detail: MoneyText.detail(of: account),
             detailColor: account.entityId == nil ? Palette.waiting : Palette.muted,
             amount: MoneyText.balance(of: account), spokenAmount: "balance \(MoneyText.balance(of: account))")
     }
@@ -159,7 +159,7 @@ private struct TransactionRow: View {
 
     private var line: some View {
         AmountLine(
-            title: row.description, detail: MoneyText.detail(of: row, namesEntity: namesEntity),
+            title: MoneyText.name(row.description), detail: MoneyText.detail(of: row, namesEntity: namesEntity),
             amount: LibraryMoney.signed(minor: row.amountCents, currency: row.currency),
             spokenAmount: LibraryMoney.spoken(minor: row.amountCents, currency: row.currency))
     }

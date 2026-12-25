@@ -4,7 +4,7 @@ import Foundation
 /// the web app's (`gate-audit-actions.ts`), so a row reads the same on both.
 enum ActivityWords {
     /// What a row says happened: the gate's own sentence when it sent one, else the action's label.
-    static func title(_ entry: ActivityEntry) -> String { entry.description ?? label(entry.action) }
+    static func title(_ entry: ActivityEntry) -> String { entry.description.map(ApprovalText.line) ?? label(entry.action) }
 
     /// An action this version has no words for, which only a newer gate writes, is read out as words.
     static func label(_ action: String) -> String {
@@ -39,7 +39,10 @@ enum ActivityWords {
     }
 
     /// A connector by the name people know it by. Any other name is shown as sent.
-    static func place(_ connector: String) -> String { places[connector] ?? connector }
+    static func place(_ connector: String) -> String { places[connector] ?? ApprovalText.line(connector) }
+
+    /// What a change or a to-do is called, on screen. Nil when it has no name.
+    static func name(_ title: String?) -> String? { title.flatMap { $0.isEmpty ? nil : ApprovalText.line($0) } }
 
     private static let places: [String: String] = [
         "gmail": "Gmail",

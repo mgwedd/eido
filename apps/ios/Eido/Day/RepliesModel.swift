@@ -37,7 +37,9 @@ struct OwedReply: Decodable, Equatable, Identifiable, Sendable {
     let live: Live?
 
     var id: Int { obligationId }
-    var who: String { row.sender.name ?? row.sender.address ?? "Unknown" }
+    /// Who wrote and about what, as they put it.
+    var who: String { ApprovalText.line(row.sender.name ?? row.sender.address ?? "Unknown") }
+    var about: String? { row.subject.map(ApprovalText.line) }
     var isText: Bool { row.kind == "text" }
 }
 
@@ -387,7 +389,9 @@ final class RepliesModel {
 enum ReplyWords {
     /// What a reply the owner waits for is about: the mail's title, else what follows the name in
     /// the line core wrote.
-    static func subject(_ item: DueItem) -> String {
+    static func subject(_ item: DueItem) -> String { ApprovalText.line(rawSubject(item)) }
+
+    private static func rawSubject(_ item: DueItem) -> String {
         if let title = item.source.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
         if item.action.hasPrefix("Waiting on "), let colon = item.action.range(of: ": ") {
             let rest = item.action[colon.upperBound...].trimmingCharacters(in: .whitespaces)

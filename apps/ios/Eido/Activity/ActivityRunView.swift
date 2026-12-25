@@ -91,7 +91,7 @@ struct ActivityRunView: View {
 
     private func name(_ id: String) -> String? {
         guard let entry = loader.value?.entries.first(where: { $0.target == id }) else { return nil }
-        return entry.title ?? entry.thingsTodoId.flatMap { todos[$0]?.title }
+        return ActivityWords.name(entry.title) ?? ActivityWords.name(entry.thingsTodoId.flatMap { todos[$0]?.title })
     }
 
     // MARK: Undo and Stop

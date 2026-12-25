@@ -29,7 +29,7 @@ struct DocumentsCard: View {
 
     private var title: String? {
         guard model.entity != nil, let name = model.list.items.first?.entity.name else { return nil }
-        return "Documents for \(name)"
+        return "Documents for \(ApprovalText.line(name))"
     }
 
     @ViewBuilder

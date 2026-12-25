@@ -111,7 +111,7 @@ private struct CleanRestoredView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         StateDot(state: .waiting)
-                        Text(verbatim: "Is “\(piece.raw)” meant to be \(piece.text)?").foregroundStyle(Palette.ink)
+                        Text(verbatim: "Is “\(ApprovalText.line(piece.raw))” meant to be \(ApprovalText.line(piece.text))?").foregroundStyle(Palette.ink)
                     }
                     .accessibilityElement(children: .combine)
                     Button("Yes, put it back") { model.accept(index) }.buttonStyle(.outline)
@@ -186,7 +186,7 @@ enum CleanAnswerText {
         return restored.pieces.compactMap { piece in
             guard piece.kind == .left, piece.why != "gone", said.insert(piece.raw).inserted else { return nil }
             let state: FlowState = piece.why == "figure" || piece.why == "other" ? .waiting : .stopped
-            return Note(state: state, text: "“\(piece.raw)” \(CleanText.why(piece.why))")
+            return Note(state: state, text: "“\(ApprovalText.line(piece.raw))” \(CleanText.why(piece.why))")
         }
     }
 
@@ -204,7 +204,7 @@ enum CleanAnswerText {
             Note(state: .stopped, text: "The text you shared \(day($0.savedAt)) was deleted \(day($0.deletedAt)), so its details can't come back.")
         }
         if !restored.unused.isEmpty {
-            notes.append(Note(state: .done, text: "Not mentioned: \(restored.unused.joined(separator: ", "))."))
+            notes.append(Note(state: .done, text: "Not mentioned: \(restored.unused.map(ApprovalText.line).joined(separator: ", "))."))
         }
         return notes
     }
