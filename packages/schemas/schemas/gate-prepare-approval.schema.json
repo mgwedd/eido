@@ -70,6 +70,12 @@
       "description": "`gate` when the gate wrote the rationale itself, as it does for everything a remote assistant proposes. Absent when the model wrote it.",
       "const": "gate"
     },
+    "warning": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "The sentence of a gate-written `rationale` that warns the owner, as it stands there, so the card can mark it. Absent when nothing in it warns."
+    },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
     },

@@ -291,10 +291,12 @@ export function domainsProblem(
  * What the owner already decided about an email like this one: they turned down or changed one to
  * the same people with the same subject, or the same email was sent, or may have been. Whichever
  * it was, their rules do not decide it again. Letter case, order and spacing make no difference.
+ * `edited` is the card the owner is changing: it and those it was edited from say nothing.
  */
 export function decidedBefore(
   db: DatabaseSync,
-  args: EmailSend["args"]
+  args: EmailSend["args"],
+  edited = ""
 ): "turned_down" | "sent_before" | undefined {
   const plain = (text: string) =>
     text.normalize("NFKC").toLowerCase().replaceAll(/\s+/g, " ").trim()
@@ -302,9 +304,12 @@ export function decidedBefore(
     JSON.stringify([recipientsOf(email).sort(), plain(email.subject)])
   const rows = db
     .prepare(
-      "SELECT state, payload_json FROM intents WHERE kind = 'email.send' AND state IN ('approved', 'executed', 'rejected')"
+      `WITH RECURSIVE own(id) AS (
+         SELECT ? UNION SELECT i.edited_from FROM intents i JOIN own ON own.id = i.id WHERE i.edited_from IS NOT NULL)
+       SELECT state, payload_json FROM intents
+       WHERE kind = 'email.send' AND state IN ('approved', 'executed', 'rejected') AND id NOT IN (SELECT id FROM own)`
     )
-    .all()
+    .all(edited)
   let sent = false
   for (const row of rows) {
     const checked = validateIntent(JSON.parse(String(row["payload_json"])))
@@ -486,11 +491,11 @@ export function judgeEmail(
 }
 
 /** Said on the card whenever a domain is new, since approving answers for it whatever the rules. */
-export const NEW_DOMAIN_NOTE =
-  "Check that Business or Personal is right for each domain, and choose Edit if it isn't. Eido keeps your answer when you approve."
+const NEW_DOMAIN_NOTE =
+  "Check that Business or Personal is right for each domain, and choose Edit if it isn't. eido keeps your answer when you approve."
 
 /** Whether an email goes to a domain the owner has not yet said is a business or personal. */
-export function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
+function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
   const confirmed = confirmedDomains(db)
   return (email.recipientDomains ?? []).some(
     ({ domain, kind }) =>
@@ -499,14 +504,14 @@ export function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
 }
 
 /** What the card tells the owner about an email that waits. */
-export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
+const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
   asks: "Your rules ask you about every email.",
   listed_ask: "Your rules always ask for someone it goes to.",
   personal:
-    "It goes to a personal address, or to one Eido can't tell is a business.",
+    "It goes to a personal address, or to one eido can't tell is a business.",
   lookalike:
     "Someone it goes to has a domain that looks like another one you know.",
-  first_domain: "You haven't confirmed how Eido counts a domain it goes to.",
+  first_domain: "You haven't confirmed how eido counts a domain it goes to.",
   first_email:
     "You haven't approved a new email to someone it goes to before. Once this one is sent, later emails to the business addresses in To may go without asking.",
   secret: "The text may hold a password, a code or an account number.",
@@ -521,12 +526,47 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "The most emails you let go without asking in a day have gone already.",
 }
 
-/** The note without its reason to wait, which need not hold any more once the owner edited it. */
-export function withoutHold(rationale: string | null): string | null {
-  const words = Object.values(HOLD_WORDS).find((hold) =>
-    rationale?.endsWith(` ${hold}`)
-  )
-  return words === undefined || rationale === null
-    ? rationale
-    : rationale.slice(0, -words.length - 1)
+/** The reasons that warn: something may be wrong with the email, or approving it opens more later. */
+const WARNS: readonly EmailHold[] = [
+  "lookalike",
+  "secret",
+  "sent_before",
+  "turned_down",
+  "first_email",
+]
+
+/** What the gate writes on the card of an email that waits, after the words it came with. */
+export function emailNote(
+  db: DatabaseSync,
+  said: string | undefined,
+  email: EmailSend,
+  hold: EmailHold | undefined
+): string | null {
+  const parts = [
+    said,
+    hasNewDomain(db, email) ? NEW_DOMAIN_NOTE : undefined,
+    hold === undefined ? undefined : HOLD_WORDS[hold],
+  ]
+  return parts.filter((part) => part !== undefined).join(" ") || null
 }
+
+/** The end of a note when it is these words, in any letter case: a stored note may be older. */
+function endOf(note: string, words: string): string | undefined {
+  const end = note.slice(-words.length)
+  return end.toLowerCase() === words.toLowerCase() ? end : undefined
+}
+
+/** The words an email came with: a stored note without what `emailNote` added to them. */
+export function saidBefore(note: string | null): string | undefined {
+  let said = note ?? ""
+  for (const words of [...Object.values(HOLD_WORDS), NEW_DOMAIN_NOTE])
+    if (endOf(said, words) !== undefined)
+      said = said.slice(0, -words.length).trimEnd()
+  return said || undefined
+}
+
+/** The sentence of a note that warns the owner, which the card marks; undefined for none. */
+export const warningIn = (note: string): string | undefined =>
+  WARNS.map((hold) => endOf(note, HOLD_WORDS[hold])).find(
+    (warning) => warning !== undefined
+  )

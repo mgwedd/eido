@@ -62,6 +62,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
       : {
           rationale: card.rationale,
           ...(card.gateRationale ? { rationaleFrom: "gate" as const } : {}),
+          ...(card.warning === null ? {} : { warning: card.warning }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
     confirm: card.confirm,
