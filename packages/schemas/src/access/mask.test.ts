@@ -770,6 +770,136 @@ describe("a stretch with a label", () => {
   })
 })
 
+describe("a postal address", () => {
+  it.each([
+    // A word for a street that says so in any case.
+    "221B Baker Street",
+    "9 bell crescent",
+    "12 the crescent",
+    "4 fern grove",
+    "18 Broadway",
+    "100 West Broadway",
+    // One that is an everyday word as well, after a name with a capital.
+    "18 fern way",
+    "4 Fern Grove",
+    "9 Bell Crescent",
+    "22 Elm Close",
+    "22 ELM CLOSE",
+    "12-14 Elm Close",
+    "3 St. Mary's Close",
+    "18 April Close",
+    "5 Larch Hill",
+    "12 Harbour View",
+    "7 Sea Parade",
+    "18 Fern Way",
+    "12 The Row",
+    "4 Fern\nGardens",
+    // The home inside a building.
+    "apartment 4",
+    "apt #4",
+    "flat 3b",
+    "Flat 2, 18 Fern Road",
+    "Flat 2, 12 Harbour View",
+    "18 Fern Road, apt 4",
+    "18 Fern Road flat 4",
+    "12 Harbour View, Unit 4b",
+    // German, Dutch and Swedish.
+    "Lindenstra\u00DFe 14",
+    "Lindenstr. 14a",
+    "Berliner Stra\u00DFe 14",
+    "Karl-Marx-Allee 3",
+    "Potsdamer Platz 4",
+    "Keizersgracht 123",
+    "Lange Straat 5",
+    "Storgatan 3",
+    "Kungsv\u00E4gen 12",
+    // French.
+    "12 rue de la Gare",
+    "12, rue de la gare",
+    "3 bis avenue Victor Hugo",
+    "4 place d'Armes",
+    // Spanish, Italian and Portuguese.
+    "Calle Mayor 8",
+    "calle de la Luna, 5",
+    "Avenida del Sol n\u00BA 5",
+    "Via Roma 12",
+    "Via dell'Orso 3",
+    "Rua das Flores 5",
+    // Postcodes of the United Kingdom and Canada.
+    "SW1A 2AA",
+    "M1 1AE",
+    "K1A 0B1",
+    "PO Box 77",
+  ])("is hidden whole: %j", (address) => {
+    expect(mask(address, ["contact"])).toBe("[hidden]")
+    expect(mask(`It is at ${address} now`, ["contact"])).toBe(
+      "It is at [hidden] now"
+    )
+    expect(
+      findPrivate(`It is at ${address} now`, {
+        hide: ["contact"],
+        terms: {},
+      }).stretches.map(({ label }) => label)
+    ).toEqual(["address"])
+  })
+
+  it.each([
+    ["The hall, flat 3, is free", "The hall, [hidden], is free"],
+    ["Flat 3 is free", "[hidden] is free"],
+    ["Is flat 3b free?", "Is [hidden] free?"],
+    [
+      "See 18 Broadway, Apt 4, then 5 Larch Hill.",
+      "See [hidden], then [hidden].",
+    ],
+    ["A 10 Minute Walk to 4 Fern View", "A 10 Minute Walk to [hidden]"],
+  ])("is told from the words around it: %s", (text, shown) => {
+    expect(mask(text, ["contact"])).toBe(shown)
+  })
+
+  it.each([
+    // A number that counts something.
+    "Sales stayed flat 3 months in a row.",
+    "Sales, flat 3 months in a row",
+    "Flat 20% off, then flat 3.5%",
+    "a flat 5k race",
+    "rendered as flat 3d",
+    "The apartment 3 blocks over is 2 minutes away.",
+    "Leave the apartment 10 minutes early",
+    "in 3 Months we Close",
+    "In 3 Months We Close",
+    "2 more rows",
+    "A 10 Minute Walk and a 3 Mile Trail",
+    "3 hill repeats, then close 3 tabs",
+    "20 minutes each way",
+    "1 easy way to do it",
+    "5 Good Ways",
+    "2 trees in the grove",
+    "2 Broadway tickets",
+    "2 crescent wrenches and 6 frozen crescent rolls",
+    "3 place settings",
+    "Via Email 3 times",
+    "Sitzplatz 14",
+    // One that has a number itself.
+    "the top 10 Hill climbs",
+    "Top 10 Garden View picks",
+    "iOS 17 View",
+    "macOS 15 Split View",
+    "Step 3 Lake Trail",
+    // A price, a time and a date before a name.
+    "Pay $20 Sea View deposit",
+    "At 3:30 Garden Walk with the group",
+    "Open until 2 PM. Close the gate",
+    "On 14 June Rose Hill opens",
+    // A code of another shape than a postcode's.
+    "Order AB12-3CDE",
+    "Order QZ12 3AB",
+    "Take B12 3MG",
+    "b2 3rd floor",
+  ])("is not seen in %j", (text) => {
+    expect(mask(text, ["contact"])).toBe(text)
+  })
+})
+
 describe("amounts and dates with their ends", () => {
   const shown = (text: string, label?: MaskOptions["label"]) =>
     findPrivate(`It was ${text} in all.`, {

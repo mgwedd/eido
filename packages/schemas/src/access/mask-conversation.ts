@@ -32,7 +32,7 @@ type Label = Span & {
 }
 
 /** What a stranger to eido may be called: a number, an address, or anything without a digit. */
-const CALLED = /^(?:\+?[\d\s().-]{7,}|\S+@\S+|\P{Nd}+)$/u
+const CALLED = /^(?:\+?[\d\s().-]{7,}|[^\s@]+@\S+|\P{Nd}+)$/u
 const CAPITAL = /^[^\p{Ll}]/u
 /** The end of a line that goes on in the next one: "the code is". */
 const GOES_ON = /(?:\b(?:is|are|was)|[:=])\s*$/iu
