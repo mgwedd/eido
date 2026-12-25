@@ -163,7 +163,7 @@ extension AccessBook {
         let area = parts.area.map(AccessWords.area)
         if parts.item != nil { return "One item in \(area ?? "")" }
         let name = [parts.topic?.name, parts.who.map { parts.topic == nil ? $0.name : Self.inSentence($0) }]
-            .compactMap { $0 }.joined(separator: " from ")
+            .compactMap { $0 }.map(ApprovalText.line).joined(separator: " from ")
         if name.isEmpty { return area ?? "" }
         return area.map { "\(name) in \($0)" } ?? name
     }
@@ -240,9 +240,9 @@ extension AccessBook {
         if parts.item != nil { return [AccessPhrase(text: ", for this one item only")] }
         return [
             AccessPhrase(text: parts.topic == nil ? " about " : " that looks to be about "),
-            AccessPhrase(text: parts.topic?.name ?? "any topic", blank: .topic, isEmpty: parts.topic == nil),
+            AccessPhrase(text: parts.topic.map { ApprovalText.line($0.name) } ?? "any topic", blank: .topic, isEmpty: parts.topic == nil),
             AccessPhrase(text: " from "),
-            AccessPhrase(text: parts.who.map(inSentence) ?? "anyone", blank: .who, isEmpty: parts.who == nil),
+            AccessPhrase(text: parts.who.map { ApprovalText.line(inSentence($0)) } ?? "anyone", blank: .who, isEmpty: parts.who == nil),
         ]
     }
 
@@ -274,6 +274,8 @@ struct AccessRow: Equatable, Sendable {
     let name: String
     let text: String
     let isWider: Bool
+    /// What stands behind the names in it.
+    let holdings: [AccessHolding]
 }
 
 /// What a change of the rules does (`apps/web/lib/access/changes.ts`).
@@ -322,7 +324,7 @@ enum AccessRows {
             return AccessRow(
                 pair: pair, name: known.ruleName(pair, in: one.areas),
                 text: key.words.isEmpty ? forMore(one.change, reads: reads[key.party] ?? true) : key.words,
-                isWider: key.isWider)
+                isWider: key.isWider, holdings: known.holdings(key.thing))
         }
     }
 

@@ -51,6 +51,7 @@ struct AccessPlanView: View {
         }
         part("Opens", plan.opens, symbol: "plus.circle.fill")
         part("Closes", plan.closes, symbol: "minus.circle")
+        AccessGroupChanges(changes: plan.groups)
         let after = Self.after(plan, drops: model.drops)
         if !after.isEmpty { BeforeYouPress(lines: after) }
         if plan.isUnclear {
@@ -69,7 +70,7 @@ struct AccessPlanView: View {
     /// What else goes, and what can't be taken back.
     static func after(_ plan: AccessPlan, drops: Int) -> [String] {
         var lines: [String] = []
-        if plan.opens.isEmpty, plan.closes.isEmpty, !plan.endsCarried {
+        if plan.opens.isEmpty, plan.closes.isEmpty, plan.groups.isEmpty, !plan.endsCarried {
             lines.append("Nobody gets more or less than now.")
         }
         if !plan.gone.isEmpty { lines.append("Takes out your rule for \(AccessWords.list(plan.gone)).") }
@@ -87,11 +88,14 @@ struct AccessPlanView: View {
                 PartTitle(text: title)
                 ThingRows {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        ThingRow(title: row.name, detail: AccessWords.capital(row.text)) {
-                            Image(systemName: symbol).foregroundStyle(Palette.ink).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ThingRow(title: row.name, detail: AccessWords.capital(row.text)) {
+                                Image(systemName: symbol).foregroundStyle(Palette.ink).accessibilityHidden(true)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(row.name), \(AccessRows.aloud(row.text))")
+                            AccessHoldingsView(holdings: row.holdings).padding(.leading, 32).padding(.bottom, 10)
                         }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(row.name), \(AccessRows.aloud(row.text))")
                     }
                 }
             }

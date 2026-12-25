@@ -26,6 +26,7 @@ struct AccessRuleView: View {
                     Text(Self.styled(book.sentence(pair, in: area))).fixedSize(horizontal: false, vertical: true)
                     if let tip { Tip(about: tip.about, text: tip.text) }
                 }
+                AccessHoldingsView(holdings: book.holdings(pair.thing))
                 if let guess = book.guess(pair, in: area) { Text(verbatim: guess).font(.subheadline).foregroundStyle(Palette.ink) }
             }
             if party.reads {
