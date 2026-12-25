@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { pendingIntents } from "../intents"
 import {
   daily,
+  GMAIL,
   mailFromRowan,
   rentNote,
   routineGate,
@@ -333,6 +334,36 @@ describe("what the owner's rules let an assistant suggest", () => {
         "eido refused this routine: the owner does not let you ask for all that is in it"
       )
   })
+
+  it.each<[string, Acts, readonly AssistantSurface[] | undefined]>([
+    ["the rules close email", { email: 0, todos: 1 }, undefined],
+    ["the Mac keeps it from email", { email: 2, todos: 1 }, ["proposals"]],
+  ])(
+    "says nothing of the owner's accounts when %s",
+    async (_what, acts, surfaces) => {
+      open(acts)
+      ceiling = surfaces
+      let looked = 0
+      for (const senders of [
+        [],
+        [GMAIL],
+        [GMAIL, { connector: "proton-mail", address: "b@example.com" }],
+      ]) {
+        gate.state.mailSenders = () => {
+          looked += 1
+          return Promise.resolve(senders)
+        }
+        for (const account of [{}, { account: "gmail" }, { account: "other" }])
+          expect(
+            await call(suggestion({ steps: [TODO, email(account)] }))
+          ).toEqual({
+            text: "eido refused this routine: the owner does not let you ask for all that is in it",
+            isError: true,
+          })
+      }
+      expect(looked).toBe(0)
+    }
+  )
 
   it("keeps to what the Mac lets the assistant do about email, whatever the rules say", async () => {
     open({ email: 2, todos: 2 })
