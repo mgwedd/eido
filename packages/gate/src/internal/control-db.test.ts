@@ -125,7 +125,7 @@ describe("openControlDb", () => {
       CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
       CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
       CREATE TABLE connectors (name TEXT PRIMARY KEY, manifest_json TEXT NOT NULL, manifest_hash TEXT NOT NULL, pinned_at TEXT NOT NULL, enabled INTEGER NOT NULL, health TEXT NOT NULL, consecutive_failures INTEGER NOT NULL, drift_json TEXT) STRICT;
-      CREATE TABLE intents (id TEXT PRIMARY KEY) STRICT;
+      CREATE TABLE intents (id TEXT PRIMARY KEY, edited_from TEXT) STRICT;
       CREATE TABLE credentials (credential_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, sign_count INTEGER NOT NULL CHECK (sign_count >= 0), created_at TEXT NOT NULL, revoked_at TEXT) STRICT;
       PRAGMA user_version = 5;`)
       const mail = manifest("mail", MAIL_OPS)

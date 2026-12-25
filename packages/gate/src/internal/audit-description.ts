@@ -7,7 +7,7 @@ import {
   RESOLVED_HAPPENED,
   RESOLVED_NOT_HAPPENED,
 } from "./intents"
-import { RESTORED_REASON } from "./restored"
+import { RESTORED_REASON } from "./control-db"
 import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {

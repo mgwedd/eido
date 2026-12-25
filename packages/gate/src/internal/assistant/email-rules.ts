@@ -7,6 +7,7 @@ import {
   validateIntent,
 } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
+import { RESTORED_REASON } from "../control-db"
 import { decideRecipient } from "../decisions/places"
 import type { StepRules } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
@@ -289,7 +290,8 @@ export function domainsProblem(
 
 /**
  * What the owner already decided about an email like this one: they turned down or changed one to
- * the same people with the same subject, or the same email was sent, or may have been. Whichever
+ * the same people with the same subject, or the same email was sent, or may have been, as one may
+ * that was approved before the database was put back from a backup. Whichever
  * it was, their rules do not decide it again. Letter case, order and spacing make no difference.
  */
 export function decidedBefore(
@@ -302,7 +304,9 @@ export function decidedBefore(
     JSON.stringify([recipientsOf(email).sort(), plain(email.subject)])
   const rows = db
     .prepare(
-      "SELECT state, payload_json FROM intents WHERE kind = 'email.send' AND state IN ('approved', 'executed', 'rejected')"
+      `SELECT state, payload_json FROM intents i WHERE kind = 'email.send'
+         AND (state IN ('approved', 'executed', 'rejected') OR (state = 'failed' AND EXISTS (
+           SELECT 1 FROM intent_events e WHERE e.intent_id = i.id AND e.reason = '${RESTORED_REASON}')))`
     )
     .all()
   let sent = false
@@ -516,7 +520,7 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
   many_recipients: `It goes to more than ${String(MAX_UNASKED_RECIPIENTS)} people.`,
   sent_before: "This same email was already sent once.",
   turned_down:
-    "You turned down or changed an email to the same people with this subject before.",
+    "You turned down, changed or did not answer an email to the same people with this subject before.",
   daily_limit:
     "The most emails you let go without asking in a day have gone already.",
 }

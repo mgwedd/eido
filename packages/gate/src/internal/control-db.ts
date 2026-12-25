@@ -1,4 +1,11 @@
-import { closeSync, existsSync, openSync, readSync, rmSync } from "node:fs"
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+} from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
@@ -461,7 +468,8 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    ) STRICT;
    CREATE TRIGGER request_keys_no_update BEFORE UPDATE ON request_keys BEGIN SELECT RAISE(ABORT, 'request_keys is append-only'); END;
    CREATE TRIGGER request_keys_no_delete BEFORE DELETE ON request_keys BEGIN SELECT RAISE(ABORT, 'request_keys is append-only'); END;
-   ALTER TABLE intents ADD COLUMN event_start TEXT;`,
+   ALTER TABLE intents ADD COLUMN event_start TEXT;
+   CREATE INDEX intents_edited_from ON intents (edited_from) WHERE edited_from IS NOT NULL;`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */
@@ -485,6 +493,12 @@ function userVersion(db: DatabaseSync): number {
  */
 export const COPY_MARK = 0x6569646f
 
+/** The audit row a gate leaves that was started on a restored backup (restored.ts). */
+export const RESTORED_ACTION = "control.restored"
+
+/** Why everything that waited then ended: the reason on its last history row. */
+export const RESTORED_REASON = "restored"
+
 /** Where SQLite's file header keeps the `application_id`, big-endian. */
 const APPLICATION_ID_AT = 68
 
@@ -503,7 +517,9 @@ function dropStaleLog(path: string): void {
     closeSync(file)
   }
   if (id.readUInt32BE() !== COPY_MARK) return
-  for (const suffix of ["-wal", "-shm"]) rmSync(path + suffix, { force: true })
+  // SQLite keeps the log beside the file itself, not beside a link to it.
+  const real = realpathSync(path)
+  for (const suffix of ["-wal", "-shm"]) rmSync(real + suffix, { force: true })
 }
 
 /**

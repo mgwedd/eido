@@ -5,6 +5,7 @@ import {
   APPROVAL_LASTS_MS,
   isLapseReason,
   KIND_ACCESS,
+  KIND_LIFETIME,
   lapseOf,
   validateGateIntentInjection,
   validateIntent,
@@ -19,6 +20,7 @@ import type {
   GateIntentStatus,
   GateLapseReason,
   Intent,
+  Lifetime,
 } from "@eido/schemas"
 import {
   decidedBefore,
@@ -34,6 +36,7 @@ import {
 import type { EmailRule, EmailVerdict } from "./assistant/email-rules"
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
+import { RESTORED_ACTION } from "./control-db"
 import { issueCurrentNonce } from "./nonces"
 import { batchEligible } from "./batch-kinds"
 import {
@@ -650,9 +653,6 @@ export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
   return partyOf(db, intentId) !== EIDO
 }
 
-/** The audit row a gate leaves that was started on a restored backup (restored.ts). */
-export const RESTORED_ACTION = "control.restored"
-
 /** The audit row of a claim given up because the service was never reached: nothing was sent. */
 export const CLAIM_RELEASED = "execute.released"
 
@@ -703,6 +703,12 @@ export function answersSince(db: DatabaseSync, intentId: string): number {
   return Date.parse(String(row?.["since"]))
 }
 
+/** Whether an intent of this kind lapses when an event begins, and whether it makes that event. */
+const LIFETIMES: Readonly<Record<string, Lifetime | undefined>> = KIND_LIFETIME
+const hasEventTime = (kind: string): boolean => LIFETIMES[kind]?.event === true
+const createsEvent = (kind: string): boolean =>
+  kind === "calendar.create" || kind === "apple.event_create"
+
 /** What became of an intent, for whoever proposed it. */
 export type RemoteStatus = {
   /** `lapsed` for one whose time was up before it ran: nothing was done. */
@@ -730,7 +736,12 @@ export function remoteIntentStatus(
   expireLapsed(db, id, now)
   const intent = stored(db, id)
   if (intent === undefined) return undefined
-  const lapse = intent.state === "pending" ? lapseFor(db, id) : undefined
+  // When an event begins is told by the tools that read it, as far as the owner opened it. So of a
+  // change to one, or of a time the owner chose, neither the time nor the reason is said here.
+  const ownTime =
+    !hasEventTime(intent.kind) || (createsEvent(intent.kind) && !edited)
+  const lapse =
+    intent.state === "pending" && ownTime ? lapseFor(db, id) : undefined
   const last = db
     .prepare(
       "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
@@ -740,9 +751,13 @@ export function remoteIntentStatus(
   // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds,
   // or what the owner closed: it reads as one they turned down.
   const reason =
-    isSettledReason(stated) || stated === CLOSED_REASON ? null : stated
+    isSettledReason(stated) ||
+    stated === CLOSED_REASON ||
+    (isLapseReason(stated) && !ownTime)
+      ? null
+      : stated
   return {
-    state: isLapseReason(reason) ? "lapsed" : intent.state,
+    state: isLapseReason(stated) ? "lapsed" : intent.state,
     // Only a code leaves the gate: anything that is not one is dropped.
     ...(reason !== null && /^[a-z0-9_]{1,64}$/.test(reason) ? { reason } : {}),
     ...(edited ? { edited: true as const } : {}),
