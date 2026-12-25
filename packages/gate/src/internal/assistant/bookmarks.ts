@@ -13,8 +13,19 @@ import type {
 /** The areas core keeps a list of changes for. */
 export type FeedArea = GateAssistantChanges["areas"][number]["area"]
 
+/**
+ * Items of an area whose date the party is not shown, which wait until all of the area was read: on
+ * a page with those that changed around them, their place would tell it. They are read again from
+ * `from`, and up to `until` once that is under way.
+ */
+export type Held = { refs: string[]; from: number; until?: number }
+
 /** A place in core's list of changes for one area. */
-export type Place = { after: number; window?: GateAssistantChangesWindow }
+export type Place = {
+  after: number
+  window?: GateAssistantChangesWindow
+  held?: Held
+}
 
 /** What one list the gate reads itself held at a read: the digest of each item, by its ref. */
 export type Seen = {
@@ -22,6 +33,8 @@ export type Seen = {
   /** When it was read, and up to when it looked ahead. */
   at: number
   until: number
+  /** When it was read before, while items of then are in it that no read could find or miss since. */
+  since?: number
 }
 
 export type BookmarkState = {

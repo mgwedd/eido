@@ -26,6 +26,7 @@ import {
   wasShown,
 } from "./bookmarks"
 import type {
+  Held,
   BookmarkState,
   FeedArea,
   ItemRefs,
@@ -46,7 +47,7 @@ import {
   UNAVAILABLE,
 } from "./look"
 import type { AskCore, Decided, LookArea, Text } from "./look"
-import { datedFirst } from "./shown"
+import { datedFirst, datesIn } from "./shown"
 import type { AssistantContext, ToolResult } from "./types"
 
 // `changes_since` (#1477): one call after a break that gives each item that changed since the last
@@ -145,7 +146,8 @@ type Source = GateAssistantChanges["sources"][number]
 type AreaRead = {
   area: FeedArea
   /** Where the next page begins; undefined when the area starts afresh. */
-  next: Place | undefined
+  next: Omit<Place, "held"> | undefined
+  held: Held | undefined
   /** The span in which only recent items count, while the first read is not through it. */
   window: GateAssistantChangesWindow | undefined
   /** By id: an item that changed again between two pages counts where it is last. */
@@ -163,7 +165,14 @@ type CoreRead = {
 }
 
 /** What a list the gate reads itself holds now, and which items of the bookmark it lost. */
-type ListRead = { items: readonly LiveItem[]; gone: readonly string[] }
+type ListRead = {
+  items: readonly LiveItem[]
+  gone: readonly string[]
+  /** Those it can neither find nor miss, since something was left out of the read. */
+  unsure: readonly string[]
+  /** Up to when the read before looked ahead, for one whose date is shown or not. */
+  lookedTo?: (dated: boolean) => number
+}
 
 /** What one entry gives the party, before its text is read. */
 type Sight =
@@ -173,13 +182,92 @@ type Sight =
   | Decided
 type Sights = (area: FeedArea, entry: Entry) => Sight
 
+type Due = { entry: Entry; ref: string; seen: Sight }
+/** What of an area is given in this answer, in this order, and what waits until all of it was read. */
+type Turn = {
+  due: Due[]
+  undated: Due[]
+  /** The ones without a date have to wait. */
+  held: boolean
+  /** Whether they ever do in this area. */
+  waits: boolean
+}
+
 const placeOf = (
   after: number,
-  window: GateAssistantChangesWindow | undefined
-): Place => ({ after, ...(window === undefined ? {} : { window }) })
+  window: GateAssistantChangesWindow | undefined,
+  held?: Held
+): Place => ({
+  after: Math.max(0, after),
+  ...(window === undefined ? {} : { window }),
+  ...(held === undefined ? {} : { held }),
+})
 
-const inOrder = ({ entries }: AreaRead): Entry[] =>
-  [...entries.values()].sort((a, b) => a.seq - b.seq)
+const isDated = (seen: Sight): boolean =>
+  typeof seen === "object" && ("given" in seen ? seen.dated : datesGiven(seen))
+
+/**
+ * Sorts what was read of an area. One without a date waits while there is more of the area to read,
+ * unless nothing in it is given with one. In a read of those that waited, nothing else is due.
+ */
+function turnOf(
+  context: AssistantContext,
+  refs: ItemRefs,
+  read: AreaRead,
+  sight: Sights
+): Turn {
+  const { area, held } = read
+  const again =
+    held?.until === undefined
+      ? undefined
+      : { refs: new Set(held.refs), until: held.until }
+  const waits = datesIn(context, area) !== "none"
+  const due: Due[] = []
+  const undated: Due[] = []
+  for (const entry of [...read.entries.values()].sort(
+    (a, b) => a.seq - b.seq
+  )) {
+    const ref = refs.ref(area, entry.id)
+    if (
+      again !== undefined &&
+      !(entry.seq <= again.until && again.refs.has(ref))
+    )
+      continue
+    const seen = sight(area, entry)
+    const list = waits && seen !== "nothing" && !isDated(seen) ? undated : due
+    list.push({ entry, ref, seen })
+  }
+  return {
+    due,
+    undated,
+    held: again === undefined && (read.more || held !== undefined),
+    waits,
+  }
+}
+
+const beforeAll = (items: readonly Due[]): number =>
+  Math.min(...items.map(({ entry }) => entry.seq)) - 1
+
+/** What waits with these added. */
+const holding = (
+  held: Held | undefined,
+  items: readonly Due[]
+): Held | undefined =>
+  items.length === 0
+    ? held
+    : {
+        refs: [
+          ...new Set([...(held?.refs ?? []), ...items.map(({ ref }) => ref)]),
+        ],
+        from: Math.min(
+          held === undefined || held.refs.length === 0 ? Infinity : held.from,
+          beforeAll(items)
+        ),
+      }
+
+/** All that is due in this answer. */
+const dueNow = ({ due, undated, held }: Turn): Due[] =>
+  held ? due : [...due, ...undated]
 
 /**
  * The context with the rules as they are now, for a stretch of work that waits for nothing: to read
@@ -273,16 +361,14 @@ export async function changesSince(
     const rules = accessHash(at.access().layers)
     return (area, entry) => {
       const seen = sightOf(at, todos, refs, rules, area, entry)
-      const dated =
-        typeof seen === "object" &&
-        ("given" in seen ? seen.dated : datesGiven(seen))
       // How far back a read goes would tell a date: one that is hidden drops out of it on its day.
-      return entry.backlog === true && !dated ? "nothing" : seen
+      return entry.backlog === true && !isDated(seen) ? "nothing" : seen
     }
   }
-  await readFurther(context, core, left, sights)
+  await readFurther(context, refs, core, left, sights)
 
   const before = asNow(context)
+  const sightBefore = sights(before)
   const listed = lists.reduce(
     (sum, { area, read, before: seen }) =>
       read === undefined
@@ -290,7 +376,10 @@ export async function changesSince(
         : sum + compare(before, refs, area, read, seen).changes.length,
     0
   )
-  const texts = await readTexts(core, sights(before), CHANGES_MOST - listed)
+  const wanted = core.areas.flatMap((read) =>
+    dueNow(turnOf(before, refs, read, sightBefore))
+  )
+  const texts = await readTexts(core, wanted, CHANGES_MOST - listed)
   if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
   // One that any of these items gives away is hidden in all of them.
   const passwords = passwordsIn(texts.found.values())
@@ -355,56 +444,116 @@ export async function changesSince(
       }
       if (digest !== undefined) digests[ref] = digest
     }
-    next[list] = { digests, at: began, until: began + EVENTS_AHEAD_MS }
+    for (const ref of read.unsure) {
+      const was = before?.digests[ref]
+      if (was !== undefined) digests[ref] = was
+    }
+    next[list] = {
+      digests,
+      at: began,
+      until: began + EVENTS_AHEAD_MS,
+      ...(read.unsure.length > 0 && before !== undefined
+        ? { since: before.since ?? before.at }
+        : {}),
+    }
+  }
+  /** Gives one of core's items; `undated` when it turns out to be one, and those are not due yet. */
+  const giveEntry = (
+    area: FeedArea,
+    { entry, ref, seen }: Due,
+    undatedToo: boolean
+  ): "done" | "full" | "undated" => {
+    if (seen === "nothing") {
+      if (entry.gone !== true) closed.add(ref)
+      return "done"
+    }
+    if (seen === "count") {
+      closed.add(ref)
+      onlyCounted += 1
+      return "done"
+    }
+    let view: Record<string, unknown> | undefined
+    if ("given" in seen) view = seen.given
+    else {
+      const asked = texts.asked.get(seen.fact.id)
+      if (asked === undefined) {
+        more = true
+        return "full"
+      }
+      // Without its text it is gone since, which core's list says in a later place.
+      const text = texts.found.get(seen.fact.id)
+      view =
+        text && isLookArea(area)
+          ? givenView(now, area, asked, text, passwords)
+          : undefined
+      if (view === undefined) return "done"
+    }
+    // What the model wrote can hold one of the owner's words for private subjects.
+    const dated = view["withheld"] !== true && isDated(seen)
+    if (entry.backlog === true && !dated) {
+      closed.add(ref)
+      return "done"
+    }
+    if (!dated && !undatedToo) return "undated"
+    return give(area, ref, view, dated) ? "done" : "full"
   }
   for (const read of core.areas) {
-    if (read.next === undefined || !isOpen(read.area)) continue
-    let { after } = read.next
-    for (const entry of inOrder(read)) {
-      const ref = refs.ref(read.area, entry.id)
-      const seen = sight(read.area, entry)
-      if (seen === "nothing") {
-        if (entry.gone !== true) closed.add(ref)
-        continue
-      }
-      if (seen === "count") {
-        closed.add(ref)
-        onlyCounted += 1
-        continue
-      }
-      let view: Record<string, unknown> | undefined
-      if ("given" in seen) view = seen.given
-      else {
-        const asked = texts.asked.get(seen.fact.id)
-        if (asked === undefined) {
-          more = true
-          after = entry.seq - 1
-          break
-        }
-        // Without its text it is gone since, which core's list says in a later place.
-        const text = texts.found.get(seen.fact.id)
-        view =
-          text && isLookArea(read.area)
-            ? givenView(now, read.area, asked, text, passwords)
-            : undefined
-        if (view === undefined) continue
-      }
-      // What the model wrote can hold one of the owner's words for private subjects.
-      const dated =
-        view["withheld"] !== true &&
-        ("given" in seen ? seen.dated : datesGiven(seen))
-      if (entry.backlog === true && !dated) {
-        closed.add(ref)
-        continue
-      }
-      if (!give(read.area, ref, view, dated)) {
-        after = entry.seq - 1
-        break
-      }
+    const { area, held, window } = read
+    if (read.next === undefined || !isOpen(area)) continue
+    const turn = turnOf(now, refs, read, sight)
+    const list = dueNow(turn)
+    const waiting = turn.held ? [...turn.undated] : []
+    let at = 0
+    for (let one = list[at]; one !== undefined; one = list[at]) {
+      const given = giveEntry(area, one, !turn.waits || at >= turn.due.length)
+      if (given === "full") break
+      if (given === "undated") (turn.held ? waiting : list).push(one)
+      at += 1
+    }
+    const left = list.slice(at)
+    if (held?.until !== undefined) {
+      const { until } = held
+      const met = new Set(list.map(({ ref }) => ref))
+      const again = new Set(left.map(({ ref }) => ref))
+      if (left.length === 0 && read.next.after >= until) {
+        next.places[area] = placeOf(until, window)
+        more ||= [...read.entries.values()].some(
+          (entry) => entry.seq > until && sight(area, entry) !== "nothing"
+        )
+      } else
+        next.places[area] = placeOf(
+          left.length > 0 ? beforeAll(left) : read.next.after,
+          window,
+          {
+            ...held,
+            refs: held.refs.filter((ref) => again.has(ref) || !met.has(ref)),
+          }
+        )
+      continue
     }
     // Without `more` when time ran out in the middle: on a Mac without what is closed it might not
     // have. The next call goes on from there.
-    next.places[read.area] = placeOf(Math.max(0, after), read.window)
+    const [stopped] = at < turn.due.length ? left : []
+    const after =
+      stopped === undefined ? read.next.after : stopped.entry.seq - 1
+    if (!turn.held) waiting.push(...list.slice(Math.max(at, turn.due.length)))
+    const hold = holding(
+      held,
+      waiting.filter(({ entry }) => entry.seq <= after)
+    )
+    if (stopped !== undefined || read.more)
+      next.places[area] = placeOf(
+        after,
+        window,
+        // From now on also without any: on which page the first one is would tell as much.
+        hold ?? (turn.waits ? { refs: [], from: 0 } : undefined)
+      )
+    else if (hold === undefined || hold.refs.length === 0)
+      next.places[area] = placeOf(after, window)
+    else {
+      more = true
+      next.places[area] = placeOf(hold.from, window, { ...hold, until: after })
+    }
   }
 
   const stillSyncing = behind(
@@ -555,6 +704,7 @@ async function readPage(
     core.otherFeed = true
     for (const read of core.areas) {
       read.next = undefined
+      read.held = undefined
       read.window = undefined
     }
   }
@@ -587,13 +737,17 @@ async function readCore(
     ask: askCore(context),
     feed: stored?.feed,
     otherFeed: false,
-    areas: areas.map((area) => ({
-      area,
-      next: stored?.places[area],
-      window: stored?.places[area]?.window,
-      entries: new Map(),
-      more: false,
-    })),
+    areas: areas.map((area) => {
+      const { held, ...next } = stored?.places[area] ?? { after: undefined }
+      return {
+        area,
+        next: next.after === undefined ? undefined : next,
+        held,
+        window: "window" in next ? next.window : undefined,
+        entries: new Map(),
+        more: false,
+      }
+    }),
     sources: new Map(),
   }
   if (areas.length === 0) return core
@@ -608,18 +762,25 @@ async function readCore(
  */
 async function readFurther(
   context: AssistantContext,
+  refs: ItemRefs,
   core: CoreRead,
   left: () => number,
   sights: (at: AssistantContext) => Sights
 ): Promise<void> {
   const enough = (): boolean => {
-    const sight = sights(asNow(context))
-    const seen = core.areas.flatMap((read) =>
-      [...read.entries.values()].map((entry) => sight(read.area, entry))
+    const at = asNow(context)
+    const sight = sights(at)
+    const due = core.areas.flatMap((read) =>
+      dueNow(turnOf(at, refs, read, sight))
     )
-    return seen.filter((one) => typeof one === "object").length > CHANGES_MOST
+    return (
+      due.filter(({ seen }) => typeof seen === "object").length > CHANGES_MOST
+    )
   }
-  let asked = core.areas.filter(({ more }) => more)
+  // A read of what waited ends where that does.
+  const goesOn = ({ more, held, next }: AreaRead): boolean =>
+    more && (next?.after ?? 0) < (held?.until ?? Infinity)
+  let asked = core.areas.filter(goesOn)
   while (
     asked.length > 0 &&
     !enough() &&
@@ -629,7 +790,7 @@ async function readFurther(
     const timeout = Math.min(FACTS_TIMEOUT_MS, left() - TEXTS_LEAST_MS)
     if (!(await readPage(context, core, asked, timeout))) return
     asked = asked.filter(
-      (read) => read.more && read.next?.after !== before.get(read)
+      (read) => goesOn(read) && read.next?.after !== before.get(read)
     )
   }
 }
@@ -637,19 +798,19 @@ async function readFurther(
 /** The texts of as many items as the answer has room for; undefined when core did not give them. */
 async function readTexts(
   core: CoreRead,
-  sight: Sights,
+  due: readonly Due[],
   room: number
 ): Promise<
   { asked: Map<string, Decided>; found: Map<string, Text> } | undefined
 > {
-  const wanted = core.areas
-    .flatMap((read) => inOrder(read).map((entry) => sight(read.area, entry)))
+  const wanted = due
+    .map(({ seen }) => seen)
     .filter((seen) => typeof seen === "object")
     .slice(0, Math.max(0, room))
     .filter((seen) => "fact" in seen)
   const jobs: Promise<ReadonlyMap<string, Text> | undefined>[] = []
   for (let at = 0; at < wanted.length; at += TEXTS_PER_JOB)
-    jobs.push(textsOf(core.ask, wanted.slice(at, at + TEXTS_PER_JOB)))
+    jobs.push(textsOf(core.ask, wanted.slice(at, at + TEXTS_PER_JOB), wanted))
   const found = new Map<string, Text>()
   for (const texts of await Promise.all(jobs)) {
     // To go on without them would pass over these items for good.
@@ -695,24 +856,34 @@ async function readEvents(
   const items = read.items.filter(
     (item) =>
       !item.dated(rules) ||
-      ((item.start ?? NaN) < now + EVENTS_AHEAD_MS && (item.end ?? NaN) >= now)
+      ((item.start ?? NaN) < now + EVENTS_AHEAD_MS &&
+        (item.end ?? NaN) >= now) ||
+      // One the party has a time of that was moved out of these days.
+      (before?.digests[refs.ref("calendar", item.id)] !== undefined &&
+        ((item.start ?? NaN) >= now || (item.modifiedAt ?? NaN) > before.at))
   )
+  if (before === undefined) return { items, gone: [], unsure: [] }
+  const last = before.since ?? before.at
+  const lookedTo = (dated: boolean) =>
+    dated ? before.until : live.weeks(before.at).to
   const found = new Set(read.items.map(({ id }) => refs.ref("calendar", id)))
   const lost = missing(context, before, found)
-  const nobodyKnows =
-    read.incomplete || now - (before?.at ?? now) > EVENTS_BACK_MS
-  if (before === undefined || lost.length === 0 || nobodyKnows)
-    return { items, gone: [] }
+  if (lost.length === 0 || now - last > EVENTS_BACK_MS)
+    return { items, gone: [], unsure: [], lookedTo }
   // One that ended since then is not gone: it is still in the calendar.
-  let { from } = live.weeks(before.at)
+  let { incomplete } = read
+  let { from } = live.weeks(last)
   for (; from < weeks.from; from += EVENTS_AHEAD_MS) {
     const to = Math.min(weeks.from, from + EVENTS_AHEAD_MS)
     const past = await live.events(context, { from, to })
     if (past === undefined) return undefined
-    if (past.incomplete) return { items, gone: [] }
+    incomplete ||= past.incomplete
     for (const { id } of past.items) found.add(refs.ref("calendar", id))
   }
-  return { items, gone: lost.filter((ref) => !found.has(ref)) }
+  const left = lost.filter((ref) => !found.has(ref))
+  return incomplete
+    ? { items, gone: [], unsure: left, lookedTo }
+    : { items, gone: left, unsure: [], lookedTo }
 }
 
 async function readReminders(
@@ -723,11 +894,12 @@ async function readReminders(
 ): Promise<ListRead | undefined> {
   const read = await live.reminders(context)
   if (read === undefined) return undefined
-  const found = new Set(read.items.map(({ id }) => refs.ref("todos", id)))
-  return {
-    items: read.items,
-    gone: read.incomplete ? [] : missing(context, stored?.reminders, found),
-  }
+  const { items, incomplete } = read
+  const found = new Set(items.map(({ id }) => refs.ref("todos", id)))
+  const lost = missing(context, stored?.reminders, found)
+  return incomplete
+    ? { items, gone: [], unsure: lost }
+    : { items, gone: lost, unsure: [] }
 }
 
 type Change = {
@@ -747,7 +919,7 @@ function compare(
   context: AssistantContext,
   refs: ItemRefs,
   area: AccessArea,
-  { items, gone }: ListRead,
+  { items, gone, lookedTo }: ListRead,
   before: Seen | undefined
 ): {
   digests: Record<string, string>
@@ -780,7 +952,7 @@ function compare(
       was === undefined &&
       before !== undefined &&
       item.start !== undefined &&
-      item.start >= before.until &&
+      item.start >= (lookedTo?.(item.dated(context)) ?? 0) &&
       !((item.modifiedAt ?? NaN) > before.at)
     // One that is only counted is counted once.
     if (

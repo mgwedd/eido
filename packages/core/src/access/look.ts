@@ -479,6 +479,13 @@ export function createLook(
           for (const word of reader.passwordsOf(unit)) passwords.add(word)
           items.push(await textOf(asked, unit, known.followed, model, deadline))
         }
+        for (const other of job.beside ?? []) {
+          await breathe()
+          const known = facts.known(other)
+          const unit = known && reader.read(known.ref)
+          if (unit === undefined || !deps.opensArea(unit.area)) continue
+          for (const word of reader.passwordsOf(unit)) passwords.add(word)
+        }
         signal.throwIfAborted()
         return {
           items: await fitted(

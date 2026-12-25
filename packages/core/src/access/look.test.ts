@@ -966,10 +966,19 @@ describe("look_texts", () => {
   }, 60_000)
 
   /** Every word of these mails, as one answer gives them. */
-  const everyWord = async (set: ReturnType<typeof setUp>, ids: string[]) => {
+  const everyWord = async (
+    set: ReturnType<typeof setUp>,
+    ids: string[],
+    beside: string[] = []
+  ) => {
     await set.look(ask(), never)
     const { items } = await set.texts(
-      texts(...ids.map((id) => ({ id, part: "every" as const }))),
+      {
+        ...texts(...ids.map((id) => ({ id, part: "every" as const }))),
+        ...(beside.length === 0
+          ? {}
+          : { beside: beside.map((id) => ({ id, version: id })) }),
+      },
       never
     )
     return items.map(({ about, text }) => `${about ?? ""} | ${text ?? ""}`)
@@ -991,6 +1000,10 @@ describe("look_texts", () => {
     const set = setUp(fakeModel({ topic: () => 0.01 }))
     expect(await everyWord(set, [a, b])).toEqual([
       "At home | The wifi password is [hidden].",
+      "Re: [hidden] | Is [hidden] for guests?",
+    ])
+    // An answer can take more than one job. Each names the items of the others.
+    expect(await everyWord(set, [b], [a])).toEqual([
       "Re: [hidden] | Is [hidden] for guests?",
     ])
     // Alone, nothing says what it is. The decision names this limit.

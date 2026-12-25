@@ -329,13 +329,19 @@ export const passwordsIn = (texts: Iterable<Text>): string[] =>
   )
 
 /**
- * What core reads of these items, only the parts the rules let through. Undefined when it gave no
+ * What core reads of these items, only the parts the rules let through. `all` are those of the whole
+ * answer, when that takes more than one job: a password one of them gives away is hidden in every one. Undefined when it gave no
  * answer, or started again meanwhile and does not know what it reported.
  */
 export async function textsOf(
   core: AskCore,
-  items: readonly Decided[]
+  items: readonly Decided[],
+  all: readonly Decided[] = items
 ): Promise<ReadonlyMap<string, Text> | undefined> {
+  const own = new Set(items.map(({ fact }) => fact.id))
+  const beside = all.flatMap(({ fact: { id, version } }) =>
+    own.has(id) ? [] : [{ id, version }]
+  )
   const texts = validateGateAssistantLookTexts(
     await core(
       {
@@ -351,6 +357,7 @@ export async function textsOf(
             hide: [...level.hide],
           }
         }),
+        ...(beside.length === 0 ? {} : { beside }),
       },
       TEXTS_TIMEOUT_MS
     )

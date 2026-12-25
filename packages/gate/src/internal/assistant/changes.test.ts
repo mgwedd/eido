@@ -1102,7 +1102,13 @@ describe("a password that one item gives away", () => {
       })
     const answer = value(await run())
     expect(answer.items).toHaveLength(45)
-    expect(m.jobs.filter(({ kind }) => kind === "look_texts")).toHaveLength(3)
+    const jobs = m.jobs.filter((job) => job.kind === "look_texts")
+    expect(jobs).toHaveLength(3)
+    // Core hides it before it answers, so each job names the items of the others.
+    for (const { items, beside = [] } of jobs) {
+      const named = [...items, ...beside].map(({ id }) => id)
+      expect(new Set(named).size).toBe(45)
+    }
     expect(JSON.stringify(answer)).not.toContain("bluewhale77")
   })
 })
@@ -1124,6 +1130,21 @@ describe("an event whose time is hidden", () => {
     expect(new Set(seen).size).toBe(1)
     expect(seen[0]).toContain("Event ends")
   })
+
+  it.each([14.2, 14.7, 15.3])(
+    "invariant: does not show by which bookmarks tell of one that came late, %s days on",
+    async (days) => {
+      const { m, run } = mac(hidden)
+      const bookmarks: string[] = []
+      for (let at = 0; at < 36; at += 4) {
+        m.now = NOW + at * HOUR
+        bookmarks.push(value(await run()).bookmark)
+      }
+      m.events = [event("late", NOW + days * DAY, { modifiedAt: null })]
+      for (const bookmark of bookmarks)
+        expect(said(value(await run(bookmark)))).toEqual(["Event late"])
+    }
+  )
 
   it("is not said to be gone once it is over, only when it was deleted", async () => {
     const { m, run } = mac(hidden)
@@ -1207,6 +1228,85 @@ describe("pages", () => {
     expect(gone.every((item) => item["gone"] === true)).toBe(true)
     expect(new Set(gone.map((item) => item["ref"])).size).toBe(79)
     expect([third.more, fourth.more]).toEqual([true, undefined])
+  })
+
+  const HIDES: Partial<GateAccessRules> = {
+    groups: [
+      person("bea", "bea@example.org"),
+      person("cleo", "cleo@example.org"),
+    ],
+    lines: [
+      line("area:email", 100),
+      line("group:bea", 100, ["when"]),
+      line("group:cleo", 10),
+    ],
+  }
+  const pagesOf = async (
+    { run }: ReturnType<typeof mac>,
+    bookmark?: string
+  ): Promise<Answer[]> => {
+    const pages = [value(await run(bookmark))]
+    while (pages.at(-1)?.more === true) {
+      expect(pages.length).toBeLessThan(30)
+      pages.push(value(await run(pages.at(-1)?.bookmark)))
+    }
+    return pages
+  }
+
+  it("invariant: does not tell when one without a date changed by the page it is on", async () => {
+    const answers: string[][] = []
+    for (const place of [3, 70, 155]) {
+      const made = mac(HIDES)
+      const { m } = made
+      const { bookmark } = value(await made.run())
+      for (let i = 0; i < 160; i += 1) {
+        if (i === place) {
+          m.change("email", "hidden", { from: "bea@example.org" })
+          m.change("email", "counted", { from: "cleo@example.org" })
+        }
+        m.change("email", `m${String(i)}`)
+      }
+      const pages = await pagesOf(made, bookmark)
+      const all = pages.flatMap(said)
+      expect(all).toHaveLength(161)
+      expect(new Set(all).size).toBe(161)
+      expect(pages.map(({ onlyCounted = 0 }) => onlyCounted)).toEqual([
+        0, 0, 0, 0, 1,
+      ])
+      answers.push(pages.map(apart))
+      expect(value(await made.run(pages.at(-1)?.bookmark)).items).toEqual([])
+    }
+    expect(answers[1]).toEqual(answers[0])
+    expect(answers[2]).toEqual(answers[0])
+    expect(answers[0]?.at(-1)).toContain("About hidden")
+  })
+
+  it("gives those that waited over several pages too, with what changed meanwhile, each as it is", async () => {
+    const made = mac(HIDES)
+    const { m, run } = made
+    const from = "bea@example.org"
+    const start = value(await run()).bookmark
+    for (let i = 0; i < 130; i += 1)
+      m.change("email", `m${String(i)}`, i % 2 === 0 ? { from } : {})
+    const first = value(await run(start))
+    expect(first.items.every((item) => item["at"] !== "[hidden]")).toBe(true)
+    // One that waits changes again, one is deleted, and one is closed.
+    m.change("email", "m0", {
+      from,
+      text: { who: "Bea", about: "Again m0" },
+    })
+    m.remove("email", "m2")
+    m.change("email", "new")
+    const rest = await pagesOf(made, first.bookmark)
+    const all = [...said(first), ...rest.flatMap(said)]
+    const expected = [
+      "Again m0",
+      "About new",
+      ...Array.from({ length: 127 }, (_, i) => `About m${String(i + 3)}`),
+      "About m1",
+    ]
+    expect(all.sort()).toEqual(expected.sort())
+    expect(value(await run(rest.at(-1)?.bookmark)).items).toEqual([])
   })
 
   it("asks for texts in jobs of at most 20, together", async () => {
@@ -1314,6 +1414,56 @@ describe("events and reminders", () => {
       { area: "calendar", ref: refs.get("e2"), gone: true },
     ])
     expect(value(await run(second.bookmark)).items).toEqual([])
+  })
+
+  it("says when an event was moved out of the days it looks at, and to what time", async () => {
+    const { m, run } = mac(only("calendar"))
+    const [up, back] = [event("e1", NOW + DAY), event("e2", NOW + 2 * DAY)]
+    m.events = [up, back]
+    let { bookmark } = value(await run())
+    m.now = NOW + HOUR
+    const moved = iso(NOW + 16 * DAY)
+    Object.assign(up, { start: moved, end: iso(NOW + 16 * DAY + HOUR) })
+    Object.assign(back, {
+      start: iso(NOW - DAY),
+      end: iso(NOW - DAY + HOUR),
+      modifiedAt: iso(NOW + HOUR / 2),
+    })
+    const after = value(await run(bookmark))
+    expect(after.items).toMatchObject([
+      { id: "e2", start: iso(NOW - DAY) },
+      { id: "e1", start: moved },
+    ])
+    ;({ bookmark } = after)
+    for (let day = 1; day < 20; day += 3) {
+      m.now = NOW + day * DAY
+      const next = value(await run(bookmark))
+      expect(next.items).toEqual([])
+      ;({ bookmark } = next)
+    }
+  })
+
+  it("says that one is gone once a read is whole again, however many were not", async () => {
+    const { m, run } = mac(only("calendar", "todos"))
+    m.events = [event("over", NOW + HOUR), event("e1", NOW + 9 * DAY)]
+    m.reminders = [reminder("r1", "Call Ada")]
+    let { bookmark } = value(await run())
+    m.events.pop()
+    m.reminders = []
+    m.skipped = 1
+    for (const day of [1, 8, 15]) {
+      m.now = NOW + day * DAY
+      const next = value(await run(bookmark))
+      expect(next.items).toEqual([])
+      ;({ bookmark } = next)
+    }
+    m.skipped = 0
+    const whole = value(await run(bookmark))
+    expect(whole.items).toMatchObject([
+      { area: "calendar", gone: true },
+      { area: "todos", gone: true },
+    ])
+    expect(value(await run(whole.bookmark)).items).toEqual([])
   })
 
   it("does not guess what became of an event after four weeks away, or when a read is not whole", async () => {
