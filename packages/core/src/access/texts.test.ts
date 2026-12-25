@@ -100,6 +100,7 @@ async function askOnce(
       reader,
       model: using,
       queue: using.queue,
+      timezone: "Etc/UTC",
       budgetTokens: 3_000,
       stepMs: 1,
       ...(judge === undefined

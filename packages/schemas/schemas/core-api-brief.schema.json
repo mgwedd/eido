@@ -117,6 +117,7 @@
       }
     },
     "coverage": {
+      "description": "The mail and documents that came in since the brief before, and how many of them were looked through for something asked of the owner. To-dos, events and texts are not counted.",
       "type": "object",
       "properties": {
         "messagesRead": { "type": "integer", "minimum": 0 },
@@ -138,7 +139,10 @@
       ],
       "additionalProperties": false
     },
-    "coverageLine": { "type": "string" },
+    "coverageLine": {
+      "description": "`coverage` in words: \"Looked through 12 new messages and 3 documents since yesterday\", or \"Looked through 10 of 12 new messages and 3 of 3 documents\" when some could not be.",
+      "type": "string"
+    },
     "pendingApprovals": { "type": "integer", "minimum": 0 }
   },
   "required": [

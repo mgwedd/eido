@@ -10,7 +10,7 @@ import {
   Info,
   TriangleAlert,
 } from "lucide-react"
-import type { CoreApiProposalResponse } from "@eido/schemas"
+import { unreadApps, type CoreApiProposalResponse } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
 import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
@@ -94,23 +94,27 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
  * carries no seed, so it was too long, or an app on the Mac that it needed could not be read.
  */
 export function refusedMessage(reason: string | undefined): string {
-  switch (reason) {
-    case "prompt_too_large":
-      return "That request is too long to read. Shorten it."
-    case "calendar_unread":
-      return "Can't reach Calendar on your Mac. Nothing was proposed."
-    case "reminders_unread":
-      return "Can't reach Reminders on your Mac. Nothing was proposed."
-    case "calendar_and_reminders_unread":
-      return "Can't reach Calendar and Reminders on your Mac. Nothing was proposed."
-    default:
-      return "eido couldn't work on that. Try again."
-  }
+  if (reason === "prompt_too_large")
+    return "That request is too long to read. Shorten it."
+  const apps = unreadApps(reason)
+  return apps === undefined
+    ? "eido couldn't work on that. Try again."
+    : `Can't reach ${apps} on your Mac. Nothing was proposed.`
 }
 
-/** Some of a request reached the gate and the rest did not pass its checks. */
-export const PART_FAILED_TEXT =
-  "The rest of your request was not proposed. Ask for it again."
+/** What became of the part of a request that was not proposed with the rest, if there is one. */
+function missingPart({
+  status,
+  reason,
+}: CoreApiProposalResponse): string | undefined {
+  // Not even a question about the rest is asked: its answer would send the whole request again.
+  if (status !== "proposed")
+    return "eido couldn't turn the rest into an action. Ask for it on its own."
+  const apps = unreadApps(reason)
+  return apps === undefined
+    ? undefined
+    : `Can't reach ${apps} on your Mac, so that part was not proposed.`
+}
 
 type PickOption = { value: string; label: string }
 
@@ -174,7 +178,11 @@ function canKeepAsTodo(outcome: RequestOutcome): boolean {
   if (outcome.status === "unreachable" || outcome.status === "unconfirmed")
     return false
   if (outcome.status !== "answered") return true
-  return ["empty", "rejected", "refused"].includes(outcome.response.status)
+  // Kept as written, a request would add again the part that was proposed.
+  const { status, intents } = outcome.response
+  return (
+    intents.length === 0 && ["empty", "rejected", "refused"].includes(status)
+  )
 }
 
 function KeepAsTodoButton({ onClick }: { onClick: () => void }) {
@@ -236,7 +244,9 @@ function OutcomeBody({
   if (outcome.status === "error")
     return <ProblemLine>Couldn&apos;t send the request. Try again.</ProblemLine>
   const { response } = outcome
-  switch (response.status) {
+  const missing = missingPart(response)
+  // A request whose later part came to nothing still left the proposals before it.
+  switch (response.intents.length > 0 ? "proposed" : response.status) {
     case "proposed":
       return (
         <section aria-label="Proposals">
@@ -255,11 +265,7 @@ function OutcomeBody({
               <IntentList intents={response.intents} />
             </Trace>
           )}
-          {response.reason === "part_failed" ? (
-            <OutcomeLine icon={<TriangleAlert />}>
-              {PART_FAILED_TEXT}
-            </OutcomeLine>
-          ) : null}
+          {missing === undefined ? null : <ProblemLine>{missing}</ProblemLine>}
         </section>
       )
     case "empty":

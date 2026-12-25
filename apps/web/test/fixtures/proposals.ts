@@ -40,6 +40,20 @@ export const rejectedReply: CoreApiProposalResponse = {
   reason: "reply_failed_twice",
 }
 
+/** One part was proposed, and what came after it did not pass its checks. */
+export const partlyRejectedReply: CoreApiProposalResponse = {
+  status: "rejected",
+  intents: [autoIntent],
+  reason: "reply_failed_twice",
+}
+
+/** One part was proposed; the part for Reminders could not be. */
+export const partlyProposedReply: CoreApiProposalResponse = {
+  status: "proposed",
+  intents: [autoIntent],
+  reason: "reminders_unread",
+}
+
 export const refusedReply: CoreApiProposalResponse = {
   status: "refused",
   intents: [],

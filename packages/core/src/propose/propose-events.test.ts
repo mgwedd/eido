@@ -46,7 +46,7 @@ describe("proposeIntents with calendar events", () => {
     await proposeIntents(request, h.deps)
     const content = prompt(h)
     expect(content).toContain(
-      "## Events (1 of 1 match)\n- uid=apple-dentist | Dentist checkup | 2030-05-01T09:00:00.000Z to 2030-05-01T10:00:00.000Z | source=apple-eventkit | read-only"
+      "## Events (1 of 1 match)\n- uid=apple-dentist | Dentist checkup | 2030-05-01T09:00:00+00:00 to 2030-05-01T10:00:00+00:00 | Wed, May 1, 2030, 9:00 AM to 10:00 AM | source=apple-eventkit | read-only"
     )
     expect(content).not.toContain("proton-offsite@example.invalid")
     expect(content.indexOf("## Events")).toBeGreaterThan(
@@ -77,7 +77,7 @@ describe("proposeIntents with calendar events", () => {
     )
     const result = await proposeIntents(request, h.deps)
     expect(prompt(h)).toContain(
-      "- uid=proton-offsite@example.invalid | Team offsite | 2030-05-03 to 2030-05-04 | all-day | source=proton-calendar"
+      "- uid=proton-offsite@example.invalid | Team offsite | 2030-05-03 to 2030-05-04 | all-day | Fri, May 3, 2030 | source=proton-calendar"
     )
     expect(result.status).toBe("proposed")
     expect(h.gate.proposals.map((p) => p.intent)).toEqual([cancel])

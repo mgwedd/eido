@@ -101,6 +101,7 @@ async function proposerDeps(
     queue: () => Promise.resolve(queue),
     limiter: createProposalLimiter({ maxProposalsPerHour: 100 }),
     budgetTokens: () => 2000,
+    timezone: () => Promise.resolve("Etc/UTC"),
     charsPerToken: 3,
     maxIntentsPerRequest: 5,
     now: () => new Date("2030-03-01T12:00:00.000Z"),

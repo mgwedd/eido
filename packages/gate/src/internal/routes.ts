@@ -204,7 +204,9 @@ async function proposeRoute(
       : { sensitivity: proposal.sensitivity }),
   })
   if (result.ok) {
-    if (result.state === "pending") gate.notifyPending?.()
+    // Nobody asked for a proactive one, so it waits in the queue without sending an alert.
+    if (result.state === "pending" && proposal.origin !== "proactive")
+      gate.notifyPending?.()
     if (result.tier === "auto" && execute !== undefined) {
       // The intent is stored, so the answer says how far it got and never that it failed: one that
       // was started and has no end is listed for the owner to settle.

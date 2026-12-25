@@ -5,6 +5,7 @@ import {
   APPLE_CALENDAR_CONNECTOR,
   appleCalendarCovers,
 } from "../connectors/apple-calendar/sync"
+import { writtenDate } from "../context/owners-time"
 import { isIanaTimezone } from "../profile/validate"
 import { dayOf, localDay } from "../triage/day"
 
@@ -137,19 +138,13 @@ function requestedDay(
   return { day }
 }
 
-/** Whether an all-day event, whose end date is the day after its last, is on `date` as written. */
-function isOnDate(event: Row, date: string): boolean {
-  const first = event.start.slice(0, 10)
-  return first <= date && (date < event.end.slice(0, 10) || date === first)
-}
-
 /**
  * The current Apple Calendar events that overlap one local day in the owner's zone: the day
  * containing `now`, or the one `day` in `params` names, read in the zone `timezone` in `params`
- * names when it does. In such a zone an all-day event counts by its dates as written, since its
- * instants are midnights on the owner's Mac. Earliest start first (all-day events share the day's
- * first instant, so ties go by uid). An event overlaps when it starts before the day ends and ends
- * after the day starts; an event with no length counts when it starts within the day. Titles are
+ * names when it does. An all-day event is on the dates it is written with, whatever zone the Mac
+ * wrote them in. Earliest start first (all-day events share the day's first instant, so ties go by
+ * uid). An event overlaps when it starts before the day ends and ends after the day starts; an
+ * event with no length counts when it starts within the day. Titles are
  * cut at 200 characters and at most 200 events are listed. A connector `health` that is not null
  * makes the reply `appleCalendarAvailable: false` with that cause; the events core already indexed
  * are still listed. A named day the calendar sync has not read in full is unavailable too, as
@@ -188,11 +183,18 @@ export function todayEventsRoute(
     .flatMap((row): Row[] => {
       const event = readRow(row)
       if (event === null) return []
+      if (event.allDay) {
+        const first = writtenDate(event.start)
+        const on =
+          first <= day.date &&
+          (writtenDate(event.end) > day.date || first === day.date)
+        return on
+          ? [{ ...event, startMs: Math.min(event.startMs, dayStart) }]
+          : []
+      }
       const overlaps =
-        event.allDay && asking.zone !== undefined
-          ? isOnDate(event, day.date)
-          : event.startMs < dayEnd &&
-            (event.endMs > dayStart || event.startMs >= dayStart)
+        event.startMs < dayEnd &&
+        (event.endMs > dayStart || event.startMs >= dayStart)
       return overlaps ? [event] : []
     })
     .sort(

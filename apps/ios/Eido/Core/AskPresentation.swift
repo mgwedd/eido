@@ -110,7 +110,7 @@ enum AskPresentation {
             case .unclear: return ProposalWords.unclear
             case .answered(let result):
                 return ProposalQuestion(result)?.text ?? ProposalWords.nothing(result)
-                    ?? ProposalWords.summary(result.intents)
+                    ?? [ProposalWords.summary(result.intents), ProposalWords.rest(result)].compactMap(\.self).joined(separator: ". ")
             }
         }
         switch entry.state {

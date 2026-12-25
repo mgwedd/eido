@@ -75,6 +75,8 @@ struct ProposalQuestion: Equatable, Sendable {
 
     /// Nil when nothing is asked, or something this version can't ask about.
     init?(_ result: ProposalResult) {
+        // The answer would send the whole request again, with the part that was proposed.
+        guard result.intents.isEmpty else { return nil }
         switch (result.status, result.choice?.target) {
         case ("needs_connector", _):
             target = .connector
@@ -141,6 +143,7 @@ enum ProposalWords {
 
     /// Why nothing was proposed. Nil when something was, or core asks something first.
     static func nothing(_ result: ProposalResult) -> String? {
+        guard result.intents.isEmpty else { return nil }
         switch result.status {
         case "proposed": nil
         case "empty": "Nothing to do. eido found no action in that request."
@@ -153,17 +156,27 @@ enum ProposalWords {
     private static func refused(_ reason: String?) -> String {
         switch reason {
         case "prompt_too_large": "That request is too long for eido to read. Shorten it and try again."
-        case "calendar_unread": "Can't reach Calendar on your Mac. Nothing was proposed."
-        case "reminders_unread": "Can't reach Reminders on your Mac. Nothing was proposed."
-        case "calendar_and_reminders_unread": "Can't reach Calendar and Reminders on your Mac. Nothing was proposed."
-        default: "eido couldn't work on that request. Try again."
+        default:
+            unread(reason).map { "Can't reach \($0) on your Mac. Nothing was proposed." }
+                ?? "eido couldn't work on that request. Try again."
         }
     }
 
-    /// Said under what was proposed when the rest did not pass the Mac's checks.
+    /// The apps on the Mac that could not be read, when the reason says that.
+    private static func unread(_ reason: String?) -> String? {
+        switch reason {
+        case "calendar_unread": "Calendar"
+        case "reminders_unread": "Reminders"
+        case "calendar_and_reminders_unread": "Calendar and Reminders"
+        default: nil
+        }
+    }
+
+    /// Said under what was proposed when a part of the request was not.
     static func rest(_ result: ProposalResult) -> String? {
-        result.status == "proposed" && result.reason == "part_failed"
-            ? "The rest of your request was not proposed. Ask for it again." : nil
+        if result.intents.isEmpty { return nil }
+        if result.status != "proposed" { return "eido couldn't turn the rest into an action. Ask for it on its own." }
+        return unread(result.reason).map { "Can't reach \($0) on your Mac, so that part was not proposed." }
     }
 
     /// When no clear answer came back. Said beside a way to "What eido did", never beside "Retry".

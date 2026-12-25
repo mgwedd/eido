@@ -50,6 +50,8 @@ export interface ProposalRouteDeps {
   /** The Things projects and areas a new to-do may go in (see `ProposeDeps.things`). */
   things?: ThingsListReader
   now?: () => Date
+  /** The owner's IANA time zone. Read per call: the owner travels. */
+  timezone: () => Promise<string>
 }
 
 /** Proposes intents for the owner's request text (from a validated `CoreApiProposalRequest`). */
@@ -135,6 +137,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
           ? {}
           : { emailConnectors: deps.emailConnectors }),
         ...(deps.now === undefined ? {} : { now: deps.now }),
+        timezone: await deps.timezone(),
         onProposed: (intent) => accepted.push(intent),
       }
     ).catch((error: unknown) => {

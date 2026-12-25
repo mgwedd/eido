@@ -326,7 +326,7 @@ describe("proposeIntents", () => {
     expect(h.gate.proposals.map((p) => p.intent)).toEqual([ARCHIVE, forward])
     expect(failureRows(h)[0]?.["failure_codes_json"]).toBe('["conflict"]')
     expect(result).toEqual({
-      status: "proposed",
+      status: "rejected",
       intents: [
         {
           intentId: "int_a",
