@@ -48,7 +48,7 @@ struct EnrolmentView: View {
                 Section {
                     Button(action: enrol) {
                         HStack {
-                            Text("Enrol with Face ID")
+                            Text("Enrol with \(Biometry.here.name)")
                             if model.isBusy { Spacer(); ProgressView() }
                         }
                     }
@@ -90,7 +90,7 @@ struct EnrolmentView: View {
         case nil: nil
         case .revoked: "This device was revoked. Re-enrol it from the Mac."
         case .keyLost:
-            "Face ID changed on this iPhone, so Eido's key no longer works. Re-enrol this device from the Mac."
+            "\(Biometry.here.name) changed on this iPhone, so Eido's key no longer works. Re-enrol this device from the Mac."
         }
     }
 
@@ -102,9 +102,9 @@ struct EnrolmentView: View {
         case .codeRejected: "Code not accepted. That code has expired or was already used. Make a new one on the Mac."
         case .offline: "Can't reach Eido. Check that Tailscale is connected."
         case .secureEnclaveUnavailable:
-            "This device cannot make a Secure Enclave key. Eido needs an iPhone with Face ID and a passcode."
-        case .cancelled: "Face ID was cancelled. This device is not enrolled."
-        case .biometryFailed: "Face ID did not match. This device is not enrolled."
+            "This device cannot make a Secure Enclave key. Eido needs an iPhone with \(Biometry.here.name) and a passcode."
+        case .cancelled: "\(Biometry.here.name) was cancelled. This device is not enrolled."
+        case .biometryFailed: "\(Biometry.here.name) did not match. This device is not enrolled."
         case .unconfirmed: SetupCheck.unconfirmed
         case .notSetUp: SetupCheck.notSetUp
         case .failed: "Enrolment failed. Make a new code on the Mac and try again."
@@ -126,7 +126,7 @@ struct SetupCheck: View {
                 Task { await model.checkSetup() }
             } label: {
                 HStack {
-                    Text("Check again with Face ID")
+                    Text("Check again with \(Biometry.here.name)")
                     if model.isBusy { Spacer(); ProgressView() }
                 }
             }

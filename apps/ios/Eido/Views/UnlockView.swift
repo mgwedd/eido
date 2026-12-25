@@ -27,9 +27,11 @@ struct UnlockView: View {
                     .foregroundStyle(Palette.stopped)
                     .multilineTextAlignment(.center)
             }
-            Button("Unlock with Face ID", systemImage: "faceid") { Task { await model.unlock() } }
-                .buttonStyle(.primaryWide)
-                .disabled(model.isBusy)
+            Button("Unlock with \(Biometry.here.name)", systemImage: Biometry.here.symbol) {
+                Task { await model.unlock() }
+            }
+            .buttonStyle(.primaryWide)
+            .disabled(model.isBusy)
             if model.isKeyRefused {
                 Text(Self.keyRefused).multilineTextAlignment(.center)
                 Button("Set up this iPhone again", action: model.setUpAgain)
@@ -47,8 +49,8 @@ struct UnlockView: View {
         switch notice {
         case nil: nil
         case .sessionEnded: "Your session ended. Unlock to continue."
-        case .cancelled: "Face ID was cancelled. Eido is still locked."
-        case .biometryFailed: "Face ID did not match. Eido is still locked."
+        case .cancelled: "\(Biometry.here.name) was cancelled. Eido is still locked."
+        case .biometryFailed: "\(Biometry.here.name) did not match. Eido is still locked."
         case .offline: "Can't reach Eido. Check that Tailscale is connected."
         case .failed: "Couldn't unlock. Try again."
         }

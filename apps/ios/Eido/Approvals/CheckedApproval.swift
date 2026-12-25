@@ -135,7 +135,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
         case .tierChanged: "This change needs a different kind of approval, so it was not saved. Turn it down and ask again."
         case .invalid: "Eido could not accept these changes."
         case .cancelled: "Nothing was approved."
-        case .faceNotMatched: "Face ID did not match. Nothing was approved."
+        case .faceNotMatched: "\(Biometry.here.name) did not match. Nothing was approved."
         case .keyMissing: "This iPhone can no longer approve. Set it up again from the Mac."
         case .offline: "Can't reach your Mac. Nothing was approved."
         case .unconfirmed: "No answer came back, so this may or may not be approved. It never runs twice. Check What eido did."

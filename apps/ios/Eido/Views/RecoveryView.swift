@@ -82,7 +82,7 @@ struct RecoveryView: View {
         Section {
             Button(action: complete) {
                 HStack {
-                    Text("Complete recovery with Face ID")
+                    Text("Complete recovery with \(Biometry.here.name)")
                     if model.isBusy { Spacer(); ProgressView() }
                 }
             }
@@ -123,9 +123,9 @@ struct RecoveryView: View {
         case .notReady: "The 24-hour delay has not ended, or this recovery has lapsed."
         case .offline: "Can't reach Eido. Check that Tailscale is connected."
         case .secureEnclaveUnavailable:
-            "This device cannot make a Secure Enclave key. Eido needs an iPhone with Face ID and a passcode."
-        case .cancelled: "Face ID was cancelled. Recovery is still pending."
-        case .biometryFailed: "Face ID did not match. Recovery is still pending."
+            "This device cannot make a Secure Enclave key. Eido needs an iPhone with \(Biometry.here.name) and a passcode."
+        case .cancelled: "\(Biometry.here.name) was cancelled. Recovery is still pending."
+        case .biometryFailed: "\(Biometry.here.name) did not match. Recovery is still pending."
         case .unconfirmed: SetupCheck.unconfirmed
         case .notSetUp: SetupCheck.notSetUp
         case .failed: "Recovery failed. Check the status and try again."

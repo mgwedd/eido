@@ -100,9 +100,9 @@ struct ConnectionReviewView: View {
 
     private var allowButton: some View {
         Button(action: allow) {
-            if isAllowing { ProgressView() } else { Label("Allow the change", systemImage: "faceid") }
+            if isAllowing { ProgressView() } else { Label("Allow the change", systemImage: Biometry.here.symbol) }
         }
         .buttonStyle(.primaryWide)
-        .accessibilityLabel("Allow the change with Face ID")
+        .accessibilityLabel("Allow the change with \(Biometry.here.name)")
     }
 }
