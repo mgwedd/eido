@@ -43,7 +43,7 @@ struct Connector: Decodable, Equatable, Sendable {
     var waitingUpdate: Update? { enabled ? update : nil }
 
     /// All that differs between the rules it was approved with and the ones that wait, line by line.
-    /// Nil for a paused connection whose new rules the Mac does not have yet, or does not list.
+    /// Nil for a paused connection whose new rules the Mac does not have yet: then nothing can be allowed.
     var difference: Update? { waitingUpdate ?? (pausedByChange == nil ? nil : update) }
 
     /// It answers only while someone is signed in on the Mac, and nobody is.

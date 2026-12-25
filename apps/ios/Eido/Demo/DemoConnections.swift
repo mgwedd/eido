@@ -88,13 +88,14 @@ enum DemoConnections {
     /// What it may do once the change is allowed, and what it was approved with.
     private static let driveRules = rules(version: 2, moving: "approval")
     private static let driveRulesBefore = rules(version: 1, moving: "forbidden")
+    private static let driveHash = ApprovalChallenge.hash(of: CanonicalJSON.text(driveRules))
 
     /// All that differs between the two, a line each, as the gate lists it.
     private static var driveDifference: JSONValue {
         let new = ManifestFacts.of(driveRules) ?? []
         let old = ManifestFacts.of(driveRulesBefore) ?? []
         return [
-            "manifestHash": .string(ApprovalChallenge.hash(of: CanonicalJSON.text(driveRules))),
+            "manifestHash": .string(driveHash),
             "added": .array(new.subtracting(old).sorted().map(JSONValue.string)),
             "removed": .array(old.subtracting(new).sorted().map(JSONValue.string)),
         ]
@@ -127,12 +128,14 @@ enum DemoConnections {
 
     private static func drive(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
         if request.matches("POST", "/api/gate/connector-settings/drive/repin") {
+            guard let shown = request.body["manifestHash"]?.string else { return .refuse(400, "invalid_request") }
+            guard !world.connections.driveIsAllowed else { return .refuse(409, "unavailable") }
+            guard shown == driveHash else { return .refuse(409, "stale") }
             return .ok(prepared(purpose: "manifest.pin", target: "drive", payload: driveRules))
         }
         if request.matches("POST", "/api/gate/connector-settings/drive/repin/decision") {
             world.connections.driveIsAllowed = true
-            let hash = ApprovalChallenge.hash(of: CanonicalJSON.text(driveRules))
-            return .ok(["connector": "drive", "manifestHash": .string(hash)])
+            return .ok(["connector": "drive", "manifestHash": .string(driveHash)])
         }
         return nil
     }

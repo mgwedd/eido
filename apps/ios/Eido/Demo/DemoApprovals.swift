@@ -460,14 +460,11 @@ enum DemoApprovals {
             settle(proposal, isApproved: false, reason: body["reasonCode"]?.string, &world)
             return .ok(["intentId": .string(proposal.id), "state": "rejected"])
         }
-        // A read value is confirmed without a signature. Everything else needs one over the last nonce.
-        if proposal.kind == "confirm.field" {
-            settle(proposal, isApproved: true, reason: nil, &world)
-            return .ok(["intentId": .string(proposal.id), "state": "approved", "nudge": false])
+        // What takes a tap goes to its own route. This one takes a signature over the last nonce.
+        guard let named = body["nonce"]?.string, body["assertion"]?.members != nil else {
+            return refuse(400, "invalid_request")
         }
-        guard let nonce = proposal.nonce, body["nonce"]?.string == nonce, body["assertion"]?.members != nil else {
-            return refuse(403, "verification_failed")
-        }
+        guard named == proposal.nonce else { return refuse(403, "verification_failed") }
         settle(proposal, isApproved: true, reason: nil, &world)
         return .ok(["intentId": .string(proposal.id), "state": "approved", "nudge": false, "execution": "executed"])
     }
@@ -528,7 +525,9 @@ enum DemoApprovals {
     private static func approve(_ proposals: [Proposal], _ world: inout DemoWorld) -> DemoReply {
         for proposal in proposals { settle(proposal, isApproved: true, reason: nil, &world) }
         let results = proposals.map { proposal -> JSONValue in
-            ["intentId": .string(proposal.id), "execution": "executed"]
+            // A confirmed value is the owner's answer itself: there is nothing to run.
+            proposal.kind == "confirm.field"
+                ? ["intentId": .string(proposal.id)] : ["intentId": .string(proposal.id), "execution": "executed"]
         }
         return .ok(["state": "approved", "nudge": false, "items": .array(results)])
     }

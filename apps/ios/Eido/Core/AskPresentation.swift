@@ -52,6 +52,31 @@ enum AskPresentation {
         result.status == .answered ? result.followUps ?? [] : []
     }
 
+    /// The setting a proposed change is about, named here and not in core's words.
+    static func title(of proposal: AskAnswer.SettingsProposal) -> String {
+        if let name = connector(of: proposal) { return KnownConnector.name(name) }
+        return switch proposal.ceremony.target {
+        case "inference-routes": "AI model"
+        case "settings-tools": "Settings tools"
+        case "file-roots": "Folders"
+        default: "A setting"
+        }
+    }
+
+    /// The connection whose new rules a proposed change asks to allow. Its card here lists all of them.
+    static func connector(of proposal: AskAnswer.SettingsProposal) -> String? {
+        proposal.ceremony.purpose == "manifest.pin" ? proposal.ceremony.target : nil
+    }
+
+    /// Said of every other change to a setting. This app has no card that lists all it would do, so it
+    /// offers no button for one.
+    static let confirmedOnMac = "Nothing has changed. To read all it changes and confirm it, ask for it in eido on your Mac."
+
+    /// Whether an answer proposes a change that only eido on the Mac can confirm.
+    static func hasChangeForMac(_ result: AskAnswer) -> Bool {
+        (result.proposals ?? []).contains { connector(of: $0) == nil }
+    }
+
     /// What became of a proposed intent: it waits for the owner, or the gate ran it on its own
     /// policy. A forbidden intent was not stored, so there is nothing to open.
     static func outcome(of result: IntentProposalResult) -> AskModel.Proposal {

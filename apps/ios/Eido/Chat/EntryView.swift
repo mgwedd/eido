@@ -20,6 +20,7 @@ struct EntryView: View {
                     ProposalReplyView(id: entry.id, request: request, session: session)
                 } else {
                     AnswerView(answer: answer, session: session)
+                    SettingsProposalsView(proposals: answer.proposals ?? [], session: session)
                     FollowUpsView(entry: entry, answer: answer, session: session)
                 }
             case .restored(let text):
@@ -175,6 +176,44 @@ private struct SourceRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
+    }
+}
+
+/// The changes to eido's own settings that an answer proposes. New rules of a connection are read and
+/// allowed on its card. Any other is confirmed in eido on the Mac, and the row says so.
+private struct SettingsProposalsView: View {
+    let proposals: [AskAnswer.SettingsProposal]
+    let session: Session
+
+    var body: some View {
+        if !proposals.isEmpty {
+            ThingRows {
+                ForEach(proposals.indices, id: \.self) { index in row(proposals[index]) }
+            }
+        }
+    }
+
+    private func row(_ proposal: AskAnswer.SettingsProposal) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                StateDot(state: .waiting)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: AskPresentation.title(of: proposal)).foregroundStyle(Palette.ink)
+                    if AskPresentation.connector(of: proposal) == nil {
+                        Text(AskPresentation.confirmedOnMac).font(.subheadline).foregroundStyle(Palette.muted)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if let connector = AskPresentation.connector(of: proposal) {
+                Button("Review in Connections") {
+                    session.chat.show(ThingRef(.connections, ["connector": connector]))
+                }
+                .buttonStyle(.outline)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

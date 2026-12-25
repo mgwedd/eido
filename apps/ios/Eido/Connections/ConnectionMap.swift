@@ -147,7 +147,7 @@ enum GoogleSignIn: String, Equatable, Sendable {
 
 /// What one tap does about a connection. Everything else is a step on the Mac, said in words.
 enum ConnectionStep: Equatable, Sendable {
-    /// Read what changed, then allow it or keep it paused.
+    /// Read what changed, then allow it or keep it as it is.
     case review
     /// Things and Apple Calendar need no password: one approval turns them on and checks them.
     case connect(isAgain: Bool)
@@ -161,7 +161,9 @@ enum ConnectionStep: Equatable, Sendable {
     static func of(_ id: String, in settings: ConnectorSettings, now: Date) -> ConnectionStep? {
         let connector = settings.connector(id)
         if let connector, connector.isSetUp {
-            if connector.pausedByChange != nil || connector.waitingUpdate != nil { return .review }
+            if connector.difference != nil { return .review }
+            // Without new rules that fit there is nothing to allow, and nothing else turns it back on.
+            if connector.pausedByChange != nil { return nil }
             guard let problem = ConnectorProblem.of(connector, now: now) else { return missingReader(id, settings) }
             // The gate turns a connection back on only when a refused sign-in was the reason.
             let canReturn = connector.enabled || connector.lastError == "auth_failed"

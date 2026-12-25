@@ -90,6 +90,26 @@ struct ApprovalDemoTests {
         }
     }
 
+    @Test("the card of a value is closed by the hash of what was shown, and by nothing less")
+    func closesConfirm() async throws {
+        let t = Self()
+        let approval = try await t.approver.prepare("demo-confirm")
+        #expect(!approval.needsFace)
+        await #expect(throws: BatchProblem.refused(reason: "changed", intentId: "demo-confirm")) {
+            try await t.gate.tap(BatchTapBody(items: [
+                .init(intentId: "demo-confirm", payloadHash: String(repeating: "a", count: 64)),
+            ]))
+        }
+        struct Unnamed: Encodable { let intentId = "demo-confirm", decision = "approved" }
+        await #expect(throws: APIError.http(status: 400, code: "invalid_request")) {
+            let _: DecisionResult = try await t.gate.api.post(
+                GateClient.approvalPath("demo-confirm", "decision"), body: Unnamed())
+        }
+        #expect(try await t.approver.approve(approval, reason: "Confirm the amount").execution == nil)
+        let left = try await t.gate.waitingApprovals()
+        #expect(!left.contains { $0.id == "demo-confirm" })
+    }
+
     @Test("an edit replaces the proposal with a new one that waits")
     func edits() async throws {
         let t = Self()

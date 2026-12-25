@@ -89,7 +89,10 @@ final class ApprovalModel {
         step == .ready && content != nil && !isConfirm && work == nil && !isSpent && hasKey
     }
 
-    var canApprove: Bool { canEdit && !waitsForOriginal && facts?.held == nil && pause.isOver }
+    var canApprove: Bool { canEdit && !waitsForOriginal && facts?.held == nil && isPressable }
+
+    /// False while another proposal has only just come on screen, for every button under it.
+    var isPressable: Bool { step != .ready || pause.isOver }
 
     /// What a forward passes on is not in the proposal, so it has to be on screen before it can go.
     var waitsForOriginal: Bool { content?.kind == "email.forward" && original?.value == nil }

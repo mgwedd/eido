@@ -38,21 +38,6 @@ struct ConnectionsManifestFactsTests {
         #expect(facts.contains("\(name)… (part 1) sign-in: " + String(repeating: "a", count: 411)))
         #expect(facts.contains("\(name)… (part 2) " + String(repeating: "a", count: 189)))
     }
-
-    @Test("the same value with its keys in another order is no change")
-    func order() {
-        // The gate's own two spellings of one unchanged rule: from a file, and as it stored it.
-        let changes = ManifestFacts.changes(
-            added: [#"ledgerMapping {"source":"drive","refField":"source_ref"}"#, "file_move"],
-            removed: [#"ledgerMapping {"refField":"source_ref","source":"drive"}"#, #"send: scopes ["b","a"]"#])
-        #expect(changes.added == ["file_move"])
-        #expect(changes.removed == [#"send: scopes ["b","a"]"#])
-    }
-
-    @Test("a path with braces in it is left as it is")
-    func braces() {
-        #expect(ManifestFacts.inOrder("get: GET files.example.com/v1/{id}") == "get: GET files.example.com/v1/{id}")
-    }
 }
 
 /// Reading a change and allowing it, against a gate that checks the signature.
@@ -62,14 +47,28 @@ struct ConnectionsReviewTests {
     {"auth":{"scopes":[],"type":"oauth2"},"egress":{"hosts":[]},"name":"drive","operations":[{"defaultTier":"auto","effect":"read","name":"drive_list_files"},{"defaultTier":"approval","effect":"write","name":"file_move","reversibility":"irreversible"}]}
     """#
 
+    /// The hash of `rules`.
+    private static let hash = "f78bd029dd2ba5620d831bdfe8c7f6e79cf62ad3f0309a9311e6977ab81a2017"
+
     private let signer = SoftwareSigner(hasKey: true)
     private let gate: SettingsTestGate
     private let model: ConnectionsModel
 
+    /// The gate puts `rules` up to be signed only when they are asked for by their hash.
+    private static func offer(_ rules: String, on gate: SettingsTestGate) {
+        gate.answers("POST /api/gate/connector-settings/drive/repin") { body in
+            guard body.count == 1, let shown = body["manifestHash"] as? String else {
+                return (400, #"{"code":"invalid_request","message":"No."}"#)
+            }
+            guard shown == editHash(rules) else { return (409, #"{"code":"stale","message":"No."}"#) }
+            return (200, gate.approval(.init(purpose: "manifest.pin", target: "drive", payload: rules)))
+        }
+    }
+
     private init() throws {
         gate = try SettingsTestGate(signer: signer)
         let held = gate
-        held.prepares("/api/gate/connector-settings/drive/repin", .init(purpose: "manifest.pin", target: "drive", payload: Self.rules))
+        Self.offer(Self.rules, on: held)
         held.answers("POST /api/gate/connector-settings/drive/repin/decision") { body in
             // This route takes the approval itself, not wrapped in a field.
             held.accepts(body)
@@ -78,8 +77,11 @@ struct ConnectionsReviewTests {
         model = ConnectionsModel(session: try settingsTestSession(gate.transport, signer: signer), connector: nil)
     }
 
-    private func drifted(added: String = #""file_move""#, removed: String = "") throws -> Connector {
-        try connectionsTestConnector("drive", #""enabled":false,"drift":{"added":[\#(added)],"removed":[\#(removed)]}"#)
+    /// Drive, paused, with the new rules whose hash is `hash` and what they are said to add and remove.
+    private func drifted(
+        added: String = #""file_move""#, removed: String = "", hash: String = ConnectionsReviewTests.hash
+    ) throws -> Connector {
+        try connectionsTestConnector("drive", #""enabled":false,"drift":{"added":["file_move"],"removed":[]},"update":{"manifestHash":"\#(hash)","added":[\#(added)],"removed":[\#(removed)]}"#)
     }
 
     @Test("what is new is named with what it does, and allowing it signs exactly those rules")
@@ -91,6 +93,8 @@ struct ConnectionsReviewTests {
         #expect(review.new.map(\.title) == ["Move files"])
         #expect(review.new.map(\.detail) == ["Changes things, can't be undone, asks you first"])
         #expect(t.signer.signCount == 0)
+        let asked = try #require(t.gate.transport.requests.first { $0.url?.lastPathComponent == "repin" }?.httpBody)
+        #expect(try editJSON(String(decoding: asked, as: UTF8.self)) == ["manifestHash": .string(Self.hash)])
         await t.model.allow()
         #expect(t.gate.accepted == ["drive"])
         #expect(t.model.review == nil)
@@ -111,51 +115,53 @@ struct ConnectionsReviewTests {
     @Test("another connection's rules can't be opened")
     func otherConnection() async throws {
         let t = try Self()
-        t.gate.prepares("/api/gate/connector-settings/drive/repin", .init(
-            purpose: "manifest.pin", target: "drive", payload: Self.rules.replacingOccurrences(of: #""drive""#, with: #""gmail""#)))
-        await t.model.openReview(try t.drifted())
+        let rules = Self.rules.replacingOccurrences(of: #""drive""#, with: #""gmail""#)
+        Self.offer(rules, on: t.gate)
+        await t.model.openReview(try t.drifted(hash: editHash(rules)))
         #expect(t.model.review == nil)
+        #expect(t.model.notice?.text.hasPrefix("What your Mac prepared is not the change shown here") == true)
     }
 
-    @Test("a paused connection also lists where the signed rules let it go and what it signs in for")
-    func places() async throws {
+    @Test("rules that are not the ones asked for can't be opened")
+    func otherRules() async throws {
         let t = try Self()
-        let rules = #"""
-        {"auth":{"scopes":["files.read"],"type":"oauth2"},"egress":{"hosts":[{"host":"files.example.com","methods":["GET"],"pathPrefixes":["/v1"]}]},"name":"drive","operations":[{"defaultTier":"approval","effect":"write","name":"file_move","routes":[{"host":"files.example.com","method":"POST","pathPattern":"/v1/files/{id}"},{"host":"files.example.com","method":"POST","pathPattern":"/v1/files/{id}"}]}]}
-        """#
-        t.gate.prepares("/api/gate/connector-settings/drive/repin", .init(purpose: "manifest.pin", target: "drive", payload: rules))
+        // They hold every line that was listed, and one tool more.
+        let wider = Self.rules.replacingOccurrences(
+            of: #""operations":["#, with: #""operations":[{"defaultTier":"auto","effect":"write","name":"file_delete"},"#)
+        t.gate.prepares("/api/gate/connector-settings/drive/repin", .init(purpose: "manifest.pin", target: "drive", payload: wider))
         await t.model.openReview(try t.drifted())
-        let review = try #require(t.model.review)
-        #expect(review.places.map(\.title) == ["What it can reach", "What it signs in for", "Move files"])
-        #expect(review.places.map(\.detail) == [
-            "GET files.example.com/v1 and below", "files.read", "POST files.example.com/v1/files/{id}",
-        ])
+        #expect(t.model.review == nil)
+        #expect(t.signer.signCount == 0)
+    }
+
+    @Test("a change that is another one by now is read again, and nothing is signed")
+    func stale() async throws {
+        let t = try Self()
+        let hash = Self.hash
+        t.gate.answers("GET /api/gate/connector-settings", #"""
+        {"asOf":"2026-10-18T14:00:00Z","connectors":[{"name":"drive","enabled":false,"health":"healthy",
+        "drift":{"added":["file_move"],"removed":[]},"update":{"manifestHash":"\#(hash)","added":["file_move"],"removed":[]}}]}
+        """#)
+        await t.model.openReview(try t.drifted(hash: String(repeating: "a", count: 64)))
+        #expect(t.model.review == nil)
+        #expect(t.model.notice == ConnectionsModel.Notice(
+            text: "The change is not the one listed here any more, so nothing was allowed. Review it as it is now.",
+            isProblem: true))
+        #expect(t.signer.signCount == 0)
+        // What was read again is the one the gate has, and that one opens.
+        await t.model.openReview(try #require(t.model.loader.value?.settings.connector("drive")))
+        #expect(t.model.review?.new.map(\.title) == ["Move files"])
     }
 
     @Test("a paused connection whose tools are the same still shows what one of them may now do")
     func sameTools() async throws {
         let t = try Self()
-        let hash = "f78bd029dd2ba5620d831bdfe8c7f6e79cf62ad3f0309a9311e6977ab81a2017"
-        let paused = { (hash: String) in
-            try connectionsTestConnector("drive", #""enabled":false,"drift":{"added":[],"removed":[]},"update":{"manifestHash":"\#(hash)","added":["file_move: defaultTier \"approval\""],"removed":["file_move: defaultTier \"forbidden\""]}"#)
-        }
-        await t.model.openReview(try paused(hash))
+        await t.model.openReview(try t.drifted(
+            added: #""file_move: defaultTier \"approval\"""#, removed: #""file_move: defaultTier \"forbidden\"""#))
         let review = try #require(t.model.review)
         #expect(review.isPaused)
         #expect(review.new.map(\.detail) == [#"defaultTier "approval""#])
         #expect(review.gone.map(\.detail) == [#"defaultTier "forbidden""#])
-        #expect(review.places.isEmpty)
-        // Only the rules that were listed can be signed.
-        await t.model.openReview(try paused(String(repeating: "a", count: 64)))
-        #expect(t.model.review == nil)
-    }
-
-    @Test("without the whole difference, equal tool names are not called no change")
-    func namesOnly() async throws {
-        let t = try Self()
-        await t.model.openReview(try t.drifted(added: ""))
-        let review = try #require(t.model.review)
-        #expect(review.unchanged.hasPrefix("The names of its tools are the same. Your Mac doesn't say what else changed"))
     }
 
     @Test("rules whose hosts or scopes can't be read can't be opened", arguments: [
@@ -164,13 +170,13 @@ struct ConnectionsReviewTests {
     ])
     func unreadablePlaces(rules: String) async throws {
         let t = try Self()
-        t.gate.prepares("/api/gate/connector-settings/drive/repin", .init(purpose: "manifest.pin", target: "drive", payload: rules))
-        await t.model.openReview(try t.drifted())
+        Self.offer(rules, on: t.gate)
+        await t.model.openReview(try t.drifted(hash: editHash(rules)))
         #expect(t.model.review == nil)
         #expect(t.signer.signCount == 0)
     }
 
-    private func updated(hash: String, added: String) throws -> Connector {
+    private func updated(hash: String = ConnectionsReviewTests.hash, added: String) throws -> Connector {
         try connectionsTestConnector("drive", #""update":{"manifestHash":"\#(hash)","added":[\#(added)],"removed":["file_delete"]}"#)
     }
 
@@ -178,7 +184,7 @@ struct ConnectionsReviewTests {
     func update() async throws {
         let t = try Self()
         let line = #""file_move","file_move: effect \"write\"""#
-        await t.model.openReview(try t.updated(hash: "f78bd029dd2ba5620d831bdfe8c7f6e79cf62ad3f0309a9311e6977ab81a2017", added: line))
+        await t.model.openReview(try t.updated(added: line))
         let review = try #require(t.model.review)
         #expect(review.new.map(\.title) == ["Move files", "Move files"])
         #expect(review.new.last?.detail == #"effect "write""#)
@@ -187,7 +193,7 @@ struct ConnectionsReviewTests {
 
         await t.model.openReview(try t.updated(hash: String(repeating: "a", count: 64), added: line))
         #expect(t.model.review == nil)
-        await t.model.openReview(try t.updated(hash: "f78bd029dd2ba5620d831bdfe8c7f6e79cf62ad3f0309a9311e6977ab81a2017", added: #""network: GET evil.example.com/ and below""#))
+        await t.model.openReview(try t.updated(added: #""network: GET evil.example.com/ and below""#))
         #expect(t.model.review == nil)
     }
 
@@ -207,10 +213,18 @@ struct ConnectionsReviewTests {
     func missing() async throws {
         let t = try Self()
         t.gate.answers("POST /api/gate/connector-settings/things/repin", 409,
-                       #"{"error":{"code":"unavailable","message":"no reviewed manifest"}}"#)
-        await t.model.openReview(try connectionsTestConnector("things", #""enabled":false,"drift":{"added":["x"],"removed":[]}"#))
+                       #"{"code":"unavailable","message":"no reviewed manifest"}"#)
+        await t.model.openReview(try connectionsTestConnector(
+            "things", #""enabled":false,"drift":{"added":["x"],"removed":[]},"update":{"manifestHash":"\#(Self.hash)","added":["x"],"removed":[]}"#))
         #expect(t.model.notice?.text.hasPrefix("The new rules for Things are not on your Mac yet") == true)
         #expect(t.signer.signCount == 0)
+    }
+
+    @Test("what is known without new rules is the names of the tools, in plain words")
+    func namesOnly() {
+        #expect(ConnectionReview.named(.init(added: ["file_move", "sing"], removed: ["file_delete"]))
+            == ["New tools: Move files, sing", "Tools that are gone: Delete files"])
+        #expect(ConnectionReview.named(.init(added: [], removed: [])).isEmpty)
     }
 
     @Test("a tool eido does not know keeps the name it was sent with")

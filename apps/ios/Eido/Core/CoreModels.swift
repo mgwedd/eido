@@ -1,7 +1,7 @@
 import Foundation
 
 /// The parts of core's `POST /api/core/ask` response (`CoreApiAskResponse`) the app shows.
-/// Fields the app does not show (citation excerpts, settings proposals) are not decoded.
+/// Fields the app does not show (citation excerpts, what a settings proposal says of itself) are not decoded.
 struct AskAnswer: Decodable, Equatable, Sendable {
     enum Status: String, Decodable, Sendable { case answered, noMatch = "no_match", refused }
 
@@ -20,11 +20,23 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     let followUps: [FollowUp]?
     /// Set when the question was a request for a change: what was proposed, or what core asks first.
     var proposalResult: ProposalResult?
+    /// Changes to eido's own settings that core put together. None is made until the owner confirms it.
+    var proposals: [SettingsProposal]?
 
     /// Schema `ask-follow-up`. The intent is passed back to core untouched.
     struct FollowUp: Decodable, Equatable, Sendable {
         let label: String
         let intent: JSONValue
+    }
+
+    /// Schema `ask-settings-proposal`: which setting it would change, and how that is signed.
+    struct SettingsProposal: Decodable, Equatable, Sendable {
+        struct Ceremony: Decodable, Equatable, Sendable {
+            let purpose: String
+            let target: String
+        }
+
+        let ceremony: Ceremony
     }
 
     /// Schema `ask-route`. A value this app does not know reads as `search`, so a newer core

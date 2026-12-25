@@ -1,12 +1,12 @@
 import Foundation
 import Observation
 
-/// Keeps approving off for a moment after something else comes on screen. "Next" and "Read 3
+/// What comes on screen by itself takes no press until it stood there for a moment. "Next" and "Read 3
 /// and approve" stand where the next Approve will be, so a second quick tap would approve what nobody has read.
 @MainActor
 @Observable
 final class ApprovalPause {
-    nonisolated static let usual = Duration.milliseconds(700)
+    nonisolated static let usual = Duration.seconds(1)
 
     private(set) var isOver = false
     private let length: Duration

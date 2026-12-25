@@ -448,7 +448,13 @@ struct ApprovalModelTests {
         await t.model.approve()
         #expect(t.signer.signCount == 0)
         #expect(t.gate.count("decision") == 0)
-        #expect(t.model.canTurnDown)
+        // Every button under it takes no press yet, Turn down and Edit too.
+        #expect(!t.model.isPressable)
+    }
+
+    @Test("what comes up by itself stands for a second before it takes a press")
+    func aSecond() {
+        #expect(ApprovalPause.usual == .seconds(1))
     }
 
     @Test("approving opens by itself after the pause, and closes again when another payload comes")

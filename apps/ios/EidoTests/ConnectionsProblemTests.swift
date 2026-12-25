@@ -198,8 +198,18 @@ struct ConnectionsStepTests {
     @Test("a change is reviewed first, whatever else is wrong")
     func review() throws {
         let drifted = try connectionsTestConnector(
-            "things", #""enabled":false,"lastError":"auth_failed","drift":{"added":[],"removed":["x"]}"#)
+            "things", #""enabled":false,"lastError":"auth_failed","drift":{"added":[],"removed":["x"]},"update":{"manifestHash":"\#(String(repeating: "a", count: 64))","added":[],"removed":["x"]}"#)
         #expect(try step("things", drifted) == .review)
+        #expect(ConnectorProblem.of(drifted, now: now)?.step == "Review the change to turn it back on.")
+    }
+
+    @Test("a change the Mac has no new rules for offers no button, and says that there is nothing to allow")
+    func nothingToAllow() throws {
+        let drifted = try connectionsTestConnector(
+            "things", #""enabled":false,"lastError":"auth_failed","drift":{"added":[],"removed":["x"]}"#)
+        #expect(try step("things", drifted) == nil)
+        #expect(ConnectorProblem.of(drifted, now: now)?.step
+            == "eido has no set-up that fits this yet, so there is nothing to allow.")
     }
 
     @Test("a connection that needs a secret names the step on the Mac")

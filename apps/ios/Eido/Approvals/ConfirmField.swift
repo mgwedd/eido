@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 /// One thing eido read in a document and is not sure of, for the owner to confirm or correct. It
-/// comes only from a checked `confirm.field` proposal, the one kind decided without Face ID:
-/// confirming writes to eido's own record on the Mac and sends nothing to anyone.
+/// comes only from a checked `confirm.field` proposal: confirming writes to eido's own record on the
+/// Mac and sends nothing to anyone.
 struct ConfirmField: Equatable, Sendable {
     let intentId: String
     let extractionId: String
@@ -109,10 +109,13 @@ struct ConfirmFieldProblem: Equatable, Sendable {
     let message: String
     /// There is nothing left to confirm, so the card can only be cleared.
     var canClear = false
+    /// The card is no longer the one on screen, so it has to be read again.
+    var asksToRead = false
 }
 
 /// Confirms or corrects one field: core writes the value first, then the gate closes the card. In
-/// the other order a value that could not be saved would leave no card to try again from.
+/// the other order a value that could not be saved would leave no card to try again from. The gate is
+/// asked before both whether the card is still the one on screen.
 @MainActor
 @Observable
 final class ConfirmFieldModel {
@@ -181,6 +184,20 @@ final class ConfirmFieldModel {
         isWorking = true
         problem = nil
         defer { isWorking = false }
+        let held: CheckedApproval
+        do {
+            held = try await stillShown()
+        } catch {
+            let why = ApprovalModel.problem(error)
+            // The value is saved, and someone else closed the card.
+            if isSaved, Self.isClosed(why) {
+                session.changed()
+                return true
+            }
+            problem = notHeld(why)
+            await checkSession(error)
+            return false
+        }
         do {
             if !isSaved { try await saveValue() }
         } catch {
@@ -189,11 +206,12 @@ final class ConfirmFieldModel {
             return false
         }
         do {
-            try await close()
+            // A tap that names the hash of what is shown, or a signature where its document was flagged.
+            _ = try await session.approver.approve(held, reason: "Confirm the \(field.label.lowercased())")
         } catch where Self.isClosed(error) {
             // The value is saved, and the card is closed.
         } catch {
-            problem = ConfirmFieldProblem(message: "The value is saved, but this card may still be open. Try again to close it.")
+            problem = ConfirmFieldProblem(message: Self.stillOpen)
             await checkSession(error)
             return false
         }
@@ -201,19 +219,30 @@ final class ConfirmFieldModel {
         return true
     }
 
-    /// A tap closes the card, unless its document was flagged: then the gate wants a signature. A gate
-    /// that does not name what it wants still says that it was flagged.
-    private var needsSignature: Bool {
-        switch approval.prepared.confirm {
-        case "passkey": true
-        case nil: approval.prepared.injection != nil
-        default: false
-        }
+    private static let stillOpen = "The value is saved, but this card may still be open. Try again to close it."
+
+    /// The card as the gate holds it now, which has to be the one on screen.
+    private func stillShown() async throws -> CheckedApproval {
+        let held = try await session.approver.prepare(field.intentId)
+        guard held.payloadHash == approval.payloadHash else { throw ApprovalProblem.changed }
+        return held
     }
 
-    private func close() async throws {
-        guard needsSignature else { return try await session.gate.confirm(field) }
-        _ = try await session.approver.approve(approval, reason: "Confirm the \(field.label.lowercased())")
+    /// Why nothing was sent: the card could not be read again, or is another one by now.
+    private func notHeld(_ why: ApprovalProblem) -> ConfirmFieldProblem {
+        switch why {
+        case .changed, .unreadable:
+            ConfirmFieldProblem(
+                message: isSaved
+                    ? "The value is saved, but this card changed since you opened it. Read it again."
+                    : "This changed since you opened it. Nothing was saved.",
+                asksToRead: true)
+        case _ where isSaved: ConfirmFieldProblem(message: Self.stillOpen)
+        case .alreadyDecided, .notFound:
+            ConfirmFieldProblem(message: "This is no longer waiting. Nothing was saved.", canClear: true)
+        case .offline: ConfirmFieldProblem(message: "Can't reach your Mac. Nothing was saved.")
+        default: ConfirmFieldProblem(message: "eido turned this down. Nothing was saved.")
+        }
     }
 
     /// Turns down a card whose reading is gone, so it stops waiting. True when it is.
@@ -275,7 +304,10 @@ final class ConfirmFieldModel {
     }
 
     private func checkSession(_ error: any Error) async {
-        if case APIError.http(401, _) = error { _ = await session.refused() }
+        switch error {
+        case APIError.http(401, _), ApprovalProblem.refused: _ = await session.refused()
+        default: break
+        }
     }
 }
 
@@ -292,19 +324,5 @@ extension CoreClient {
             "/api/core/extractions/\(Self.encode(field.extractionId))/confirm",
             body: Body(field: field.name, value: value, shown: value == nil ? field.shown : nil))
         guard saved.ok else { throw APIError.invalidResponse }
-    }
-}
-
-extension GateClient {
-    /// Closes the card with no signature. The gate takes that for `confirm.field` alone and refuses
-    /// it for anything that acts, and a `ConfirmField` can be made from no other kind.
-    func confirm(_ field: ConfirmField) async throws {
-        struct Body: Encodable {
-            let intentId: String
-            let decision = "approved"
-        }
-        let result: DecisionResult = try await api.post(
-            Self.approvalPath(field.intentId, "decision"), body: Body(intentId: field.intentId))
-        guard result.intentId == field.intentId, result.state == .approved else { throw APIError.invalidResponse }
     }
 }

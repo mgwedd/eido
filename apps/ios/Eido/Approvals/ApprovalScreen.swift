@@ -90,7 +90,9 @@ private struct ApprovalPane: View {
         .toolbar {
             if canSkip, let next {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Skip") { open(next) }.accessibilityHint("Leaves this one waiting")
+                    Button("Skip") { open(next) }
+                        .disabled(!model.isPressable)
+                        .accessibilityHint("Leaves this one waiting")
                 }
             }
         }
@@ -142,7 +144,9 @@ private struct ApprovalPane: View {
             EmptyView()
         } else if let approval = model.approval {
             if model.isConfirm, model.step == .ready {
-                ConfirmFieldView(session: session, approval: approval, onDone: { model.confirmed() })
+                ConfirmFieldView(
+                    session: session, approval: approval, onDone: { model.confirmed() },
+                    readAgain: { Task { await model.reload() } })
             } else if let content = model.content {
                 whole(approval, content)
             } else if case .blocked = model.step {

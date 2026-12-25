@@ -48,7 +48,7 @@ enum ManifestFacts {
 
     /// Where the rules let a connection go and what it signs in for: its network hosts, its sign-in
     /// scopes and each tool's own routes, in that order. Nil when the text is not a connection's rules.
-    static func places(_ manifest: JSONValue) -> [String]? {
+    private static func places(_ manifest: JSONValue) -> [String]? {
         guard let operations = manifest["operations"]?.items, let scopes = manifest["auth"]?["scopes"]?.strings,
               let hosts = manifest["egress"]?["hosts"]?.items else { return nil }
         var facts: [String] = []
@@ -83,24 +83,5 @@ enum ManifestFacts {
             let text = String(decoding: units[start..<min(start + size, units.count)], as: UTF16.self)
             return "\(name)… (part \(index + 1)) \(text)"
         }
-    }
-
-    /// The same line with the keys of any JSON in it in order. The gate writes some lines from a
-    /// file whose keys come in another order, and the same value must read as the same line.
-    static func inOrder(_ line: String) -> String {
-        for (index, character) in zip(line.indices, line) where character == "{" || character == "[" {
-            guard index > line.startIndex, line[line.index(before: index)] == " " else { continue }
-            if let value = try? StrictJSON.parse(String(line[index...])) {
-                return String(line[..<index]) + CanonicalJSON.text(value)
-            }
-        }
-        return line
-    }
-
-    /// The lines that differ between two lists, each written with its keys in order.
-    static func changes(added: [String], removed: [String]) -> (added: [String], removed: [String]) {
-        let new = added.map(inOrder), gone = removed.map(inOrder)
-        let same = Set(new).intersection(gone)
-        return (new.filter { !same.contains($0) }, gone.filter { !same.contains($0) })
     }
 }

@@ -116,13 +116,13 @@ struct ApprovalBar: View {
     }
 
     private var editButton: some View {
-        Button("Edit", action: edit).buttonStyle(.outline).disabled(!model.canEdit)
+        Button("Edit", action: edit).buttonStyle(.outline).disabled(!model.canEdit || !model.isPressable)
     }
 
     private var turnDownButton: some View {
         Button("Turn down", action: turnDown)
             .buttonStyle(EidoButtonStyle(weight: turnDownFirst ? .primary : .outline))
-            .disabled(!model.canTurnDown)
+            .disabled(!model.canTurnDown || !model.isPressable)
     }
 
     // MARK: - Nothing to approve

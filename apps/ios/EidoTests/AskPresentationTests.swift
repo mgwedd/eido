@@ -46,6 +46,39 @@ struct AskPresentationTests {
         #expect(AskPresentation.computedFigures(of: result) == [matched])
     }
 
+    private func proposing(_ ceremony: String) throws -> AskAnswer {
+        try JSONDecoder().decode(AskAnswer.self, from: Data(#"""
+        {"status":"answered","answer":"Review the proposed change below.","citations":[],"coverage":{"searched":0,"matched":0,
+        "readInFull":0,"label":"none"},"figures":[],"possiblyTruncated":false,"proposals":[{"what":"X","from":"A","to":"B",
+        "ceremony":\#(ceremony)}]}
+        """#.utf8))
+    }
+
+    @Test("a proposed setting that this app has no card for is named, and said to be confirmed on the Mac", arguments: [
+        (#"{"purpose":"policy.set","target":"inference-routes","route":"/inference/routes/prepare","payload":{"buckets":[]},"replaces":"r"}"#, "AI model"),
+        (#"{"purpose":"policy.set","target":"settings-tools","route":"/permissions/tools/prepare","payload":{},"replaces":"r"}"#, "Settings tools"),
+        (#"{"purpose":"policy.set","target":"file-roots","route":"/file-roots/prepare","payload":{}}"#, "Folders"),
+        (#"{"purpose":"policy.set","target":"a-new-one","route":"/x","payload":{}}"#, "A setting"),
+    ])
+    func settingOnMac(ceremony: String, title: String) throws {
+        let answer = try proposing(ceremony)
+        let proposal = try #require(answer.proposals?.first)
+        #expect(AskPresentation.title(of: proposal) == title)
+        #expect(AskPresentation.connector(of: proposal) == nil)
+        #expect(SpokenText.make(from: answer)
+            == "Review the proposed change below. Nothing has changed. To read all it changes and confirm it, ask for it in eido on your Mac.")
+    }
+
+    @Test("a connection's new rules are reviewed on its card here")
+    func settingHere() throws {
+        let answer = try proposing(
+            #"{"purpose":"manifest.pin","target":"drive","route":"/connector-settings/drive/repin","payload":{}}"#)
+        let proposal = try #require(answer.proposals?.first)
+        #expect(AskPresentation.title(of: proposal) == "Google Drive")
+        #expect(AskPresentation.connector(of: proposal) == "drive")
+        #expect(SpokenText.make(from: answer) == "Review the proposed change below.")
+    }
+
     @Test("figure labels")
     func figureLabels() {
         #expect(AskPresentation.label(for: .matched) == "Matched")

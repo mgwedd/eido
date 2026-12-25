@@ -7,12 +7,14 @@ struct ConnectionReviewView: View {
     let isAllowing: Bool
     let keep: () -> Void
     let allow: () -> Void
+    /// It comes up where "Review the change" was pressed.
+    @State private var pause = ApprovalPause(ApprovalPause.usual)
 
     private var name: String { KnownConnector.of(review.connector).name }
 
     /// One row on the line, with the line above and below it.
     private struct Row: Identifiable {
-        enum Kind: Equatable { case kept, new, gone, place }
+        enum Kind: Equatable { case kept, new, gone }
         let kind: Kind
         let line: ChangeLine
         var id: String { "\(kind) \(line.id)" }
@@ -20,7 +22,7 @@ struct ConnectionReviewView: View {
         var state: FlowState {
             switch kind {
             case .kept: .done
-            case .new, .place: .waiting
+            case .new: .waiting
             case .gone: .stopped
             }
         }
@@ -38,25 +40,16 @@ struct ConnectionReviewView: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
             if review.new.isEmpty && review.gone.isEmpty {
-                Text(review.unchanged).foregroundStyle(Palette.secondary)
+                Text(ConnectionReview.unchanged).foregroundStyle(Palette.secondary)
             }
-            list(rows)
-            if !review.places.isEmpty {
-                Text("Where it can go and what it signs in for, once you allow this")
-                    .foregroundStyle(Palette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                list(review.places.map { Row(kind: .place, line: $0) })
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    flow(row, above: index == 0 ? nil : rows[index - 1].state, isLast: index == rows.count - 1)
+                }
             }
             buttons
         }
-    }
-
-    private func list(_ rows: [Row]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                flow(row, above: index == 0 ? nil : rows[index - 1].state, isLast: index == rows.count - 1)
-            }
-        }
+        .onAppear { pause.start() }
     }
 
     private var heading: String {
@@ -70,7 +63,7 @@ struct ConnectionReviewView: View {
         } content: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: row.line.title)
-                    .foregroundStyle(row.kind == .kept || row.kind == .place ? Palette.ink : row.state.color)
+                    .foregroundStyle(row.kind == .kept ? Palette.ink : row.state.color)
                 if let note = Self.note(row) {
                     Text(verbatim: note).font(.subheadline).foregroundStyle(Palette.secondary)
                 }
@@ -82,7 +75,7 @@ struct ConnectionReviewView: View {
     /// "New. Changes things, asks you first".
     private static func note(_ row: Row) -> String? {
         let mark = switch row.kind {
-        case .kept, .place: ""
+        case .kept: ""
         case .new: "New"
         case .gone: "No longer"
         }
@@ -103,6 +96,7 @@ struct ConnectionReviewView: View {
             if isAllowing { ProgressView() } else { Label("Allow the change", systemImage: Biometry.here.symbol) }
         }
         .buttonStyle(.primaryWide)
+        .disabled(!pause.isOver)
         .accessibilityLabel("Allow the change with \(Biometry.here.name)")
     }
 }
