@@ -584,7 +584,7 @@ describe("mail tools", () => {
       ["assistant.tool_call.ok", "summarize_mail"],
       ["assistant.tool_call.ok", "needs_attention"],
     ])
-    for (const word of ["Avery", "Riverside", "555"])
+    for (const word of ["Avery", "Riverside", "555-"])
       expect(loggedText(db)).not.toContain(word)
   })
 

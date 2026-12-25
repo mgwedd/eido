@@ -15,6 +15,20 @@ import type { BoundedOptions } from "./bounded"
 /** The answer schema's limit; a longer answer is cut so the gate can refuse it by size. */
 export const ANSWER_MAX = 16_000
 
+/**
+ * What an answer may draw on: the mail, files and calendar the tool's description names, which is
+ * what the owner turned on. Texts stay on the Mac (ADR 0017), so they are never searched here.
+ */
+export const ASSISTANT_SOURCES = [
+  "gmail",
+  "proton",
+  "drive",
+  "files",
+  "proton-drive",
+  "upload",
+  "apple-eventkit",
+] as const
+
 export function assistantAsk(
   question: string,
   deps: Pick<AskDeps, "db" | "queue" | "budgetTokens">,
@@ -26,6 +40,7 @@ export function assistantAsk(
       ...deps,
       queue,
       fenceQuestion: true,
+      sources: ASSISTANT_SOURCES,
       onMaterial: (text) => {
         material = text
       },

@@ -1,19 +1,17 @@
 import { containsAddress, normalizeText } from "../address"
 import {
-  CODE,
-  EMAIL,
-  INTERNATIONAL_PHONE,
-  LINK,
-  LONG_NUMBER,
+  detailRules,
+  LINKS,
   PATTERN_KINDS,
-  STREET,
+  replaceDetails,
 } from "../inference/masking"
+import type { LabelKind, Rule } from "../inference/masking"
 import type { SensitivityConfig } from "../sensitivity"
 
 // What a remote answer loses before it leaves the Mac (#1460, ADR 0018 "Amendment: redacted
 // answers and mail tools"): links, mail addresses, street addresses, phone numbers, account
-// numbers and codes become fixed labels. The patterns of the Lumo masking (inference/masking.ts)
-// come first; the ones below cover forms that masking leaves. Names and subjects are kept, which
+// numbers and codes become fixed labels. The rules of the Lumo masking (inference/masking.ts) find
+// them; the ones below cover forms that masking leaves, and read the text in the same pass. Names and subjects are kept, which
 // is the owner's choice. `detailLeft` then looks again, more loosely, for a detail in a form no
 // label covers ("five five five", "example dot com"); its caller withholds the whole answer.
 
@@ -51,21 +49,25 @@ const STREET_FORMS: readonly RegExp[] = [
   /(?<![\p{L}\p{N}])[A-Z]\d[A-Z]\s?\d[A-Z]\d(?![\p{L}\p{N}])/gu,
 ]
 
-const IBAN =
-  /(?<![\p{L}\p{N}])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,3})?(?![\p{L}\p{N}])/gu
-const SORT_CODE = /(?<![\d-])\d{2}([- ])\d{2}\1\d{2}(?![\d-])/g
 /** A word for a secret, then its value: any word after "is" or ":", else one with a digit. */
-const SECRET =
-  /(?<![\p{L}\p{N}])((?:pass\s?codes?|pass\s?words?|pass\s?phrases?|codes?|pins?|otp|tokens?)(?:\s+(?:is|was)(?![\p{L}])\s*[:=]?|\s*[:=#])\s*["'“‘*`]*)([^\s"'”’*`[\]]{3,})/giu
-const SECRET_NUMBER =
-  /(?<![\p{L}\p{N}])((?:pass\s?codes?|pass\s?words?|codes?|pins?|otp|tokens?)\s+(?:number\s+|no\.?\s+)?["'“‘*`]*)((?=[\p{L}-]*\d)[\p{L}\d-]{3,}|\d(?:[ -]?\d){2,})/giu
+const SECRET_WORD = String.raw`(?<![\p{L}\p{N}])(?:pass\s?codes?|pass\s?words?|pass\s?phrases?|codes?|pins?|otp|tokens?)`
+const QUOTES = "[\"'“‘*`]{0,3}"
+const SECRET = new RegExp(
+  String.raw`(?<=${SECRET_WORD}(?:\s{1,8}(?:is|was)(?![\p{L}])\s{0,8}[:=]?|\s{0,8}[:=#])\s{0,8}${QUOTES})[^\s"'”’*` +
+    "\x60" +
+    String.raw`[\]]{3,}(?:[ -]\d+)*`,
+  "giu"
+)
+const SECRET_NUMBER = new RegExp(
+  String.raw`(?<=${SECRET_WORD}\s{1,8}(?:number\s{1,8}|no\.?\s{1,8})?${QUOTES})(?:(?=[\p{L}-]{0,40}\d)[\p{L}\d-]{3,}|\d(?:[ -]?\d){2,})`,
+  "giu"
+)
 /** A word for an account, then the few digits that name it ("card ending in 4242"). */
 const ACCOUNT_NUMBER =
-  /(?<![\p{L}\p{N}])((?:accounts?|acct|a\/c|cards?|iban|policy|passport|licen[cs]e|member(?:ship)?|reference|ref)\.?(?:\s+(?:numbers?|no\.?|is|was|(?:ending|ends)(?:\s+(?:in|with))?)(?![\p{L}])|\s*[:=#*])*\s*)((?=[\p{L}-]*\d)[\p{L}\d-]{3,}(?:[ -]\d+)*)/giu
-/** Letters and digits in one word, in any case; the masking's CODE knows capitals only. */
+  /(?=[\p{L}-]{0,40}\d)(?<=(?<![\p{L}\p{N}])(?:accounts?|acct|a\/c|cards?|iban|policy|passport|licen[cs]e|member(?:ship)?|reference|ref)\.?(?:\s{1,8}(?:numbers?|no\.?|is|was|(?:ending|ends)(?:\s{1,8}(?:in|with))?)(?![\p{L}])|\s{0,8}[:=#*]){0,8}\s{0,8})[\p{L}\d-]{3,}(?:[ -]\d+)*/giu
+/** Letters and digits in one word, in any case; the masking's codes are capitals only. */
 const MIXED =
   /(?<![\p{L}\p{N}_])(?=[\p{L}_]*\d)(?=[\d_]*\p{L})[\p{L}\d_]{6,}(?![\p{L}\p{N}_])/gu
-/** LONG_NUMBER with an underscore or a letter against it. */
 const DIGIT_RUN = /\d{5,}/g
 const DIGIT_GROUPS = /\(?\d(?:[ \t().\-–—/_]{0,3}\d){6,}/g
 
@@ -99,68 +101,59 @@ export function cleanText(text: string): string {
     .replace(/[^\P{C}\n\t]|\p{Default_Ignorable_Code_Point}/gu, "")
 }
 
-function replaceAll(text: string, pattern: RegExp, label: string): string {
-  return text.replace(pattern, (match) => (match === "" ? "" : label))
-}
+const FORMS: readonly Rule[] = [
+  { kind: "LINK", pattern: IP_ADDRESS },
+  { kind: "LINK", pattern: HOST },
+  ...STREET_FORMS.map((pattern) => ({ kind: "ADDRESS" as const, pattern })),
+  { kind: "CODE", pattern: SECRET },
+  { kind: "CODE", pattern: SECRET_NUMBER },
+  { kind: "NUMBER", pattern: ACCOUNT_NUMBER },
+  // No phone number has more than 15 digits.
+  {
+    kind: "NUMBER",
+    pattern: DIGIT_GROUPS,
+    accept: (match) => digitCount(match) > 15,
+  },
+  {
+    kind: "PHONE",
+    pattern: DIGIT_GROUPS,
+    accept: (match) =>
+      digitCount(withoutPlainDigits(match)) >= 7 && /\D/.test(match),
+  },
+  { kind: "CODE", pattern: MIXED },
+  { kind: "NUMBER", pattern: DIGIT_RUN },
+]
 
-/** Links and mail addresses, which go first: other details can sit inside them. */
-function redactReachable(text: string): string {
-  let out = text
-  for (const pattern of [LINK, OTHER_LINK])
-    out = replaceAll(out, pattern, LABELS.LINK)
-  return replaceAll(out, EMAIL, LABELS.EMAIL)
-}
+/** Taken out first: other details can sit inside a link or a mail address. */
+const REACHABLE: readonly Rule[] = [
+  ...LINKS,
+  { kind: "LINK", pattern: OTHER_LINK },
+]
 
-function redactRest(text: string, sensitivity: SensitivityConfig): string {
-  let out = text
-  for (const pattern of [IP_ADDRESS, HOST])
-    out = replaceAll(out, pattern, LABELS.LINK)
-  for (const pattern of [STREET, ...STREET_FORMS])
-    out = replaceAll(out, pattern, LABELS.ADDRESS)
-  out = replaceAll(out, IBAN, LABELS.NUMBER)
-  out = out.replace(SECRET, (_match, lead: string) => `${lead}${LABELS.CODE}`)
-  out = out.replace(
-    SECRET_NUMBER,
-    (_match, lead: string) => `${lead}${LABELS.CODE}`
-  )
-  out = out.replace(
-    ACCOUNT_NUMBER,
-    (_match, lead: string) => `${lead}${LABELS.NUMBER}`
-  )
-  out = replaceAll(out, INTERNATIONAL_PHONE, LABELS.PHONE)
-  out = out.replace(SORT_CODE, (match) =>
-    withoutPlainDigits(match) === match ? LABELS.NUMBER : match
-  )
-  for (const [name, source] of Object.entries(sensitivity.patterns)) {
-    const kind = PATTERN_KINDS[name]
-    if (kind === "EMAIL" || kind === "PHONE" || kind === "NUMBER")
-      out = replaceAll(out, new RegExp(source, "gi"), LABELS[kind])
-  }
-  out = out.replace(DIGIT_GROUPS, (match) =>
-    digitCount(withoutPlainDigits(match)) >= 7 && /\D/.test(match)
-      ? LABELS.PHONE
-      : match
-  )
-  for (const pattern of [CODE, MIXED])
-    out = out.replace(pattern, (match) =>
-      // An ISO date is digits and dashes; only a match with a letter is a code.
-      /\p{L}/u.test(match) ? LABELS.CODE : match
-    )
-  for (const pattern of [LONG_NUMBER, DIGIT_RUN])
-    out = replaceAll(out, pattern, LABELS.NUMBER)
-  return out
-}
+const labelOf = (_part: string, kind: LabelKind): string =>
+  kind in LABELS ? LABELS[kind as keyof typeof LABELS] : LABELS.CODE
 
 /** `text`, already cleaned, with every detail this module knows swapped for its label. */
 export function redactDetails(
   text: string,
   sensitivity: SensitivityConfig
 ): string {
-  const reachable = redactReachable(text)
+  const reachable = replaceDetails(text, REACHABLE, [], labelOf)
   // An address in a form the label does not cover ("avery at venue.example") must stay whole, so
   // that `detailLeft` still finds it once the host alone would have become a link.
   if (containsAddress(withoutLabels(reachable))) return reachable
-  return redactRest(reachable, sensitivity)
+  // A pattern the owner added withholds the whole answer instead (answers.ts).
+  const shipped = Object.fromEntries(
+    Object.entries(sensitivity.patterns).filter(
+      ([name]) => PATTERN_KINDS[name] !== undefined
+    )
+  )
+  return replaceDetails(
+    text,
+    REACHABLE,
+    [...detailRules(shipped), ...FORMS],
+    labelOf
+  )
 }
 
 /** Redacted text with its labels out of the way, so that a label is never read as a detail. */
@@ -207,7 +200,7 @@ export function detailLeft(
 ): boolean {
   const text = withoutLabels(redacted)
   if (text.includes("@") || containsAddress(text)) return true
-  if (redactRest(redactReachable(text), sensitivity) !== text) return true
+  if (redactDetails(text, sensitivity) !== text) return true
   if (SPELLED_HOST.test(text) || SPELLED_RUN.test(text)) return true
   if (FOREIGN_DIGITS.test(text)) return true
   const digits = withoutPlainDigits(text).replace(

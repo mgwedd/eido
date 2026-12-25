@@ -250,7 +250,9 @@ describe("EnrollView recovery key", () => {
     )
     expect(replace).not.toHaveBeenCalled()
     await act(async () => {
-      container.querySelector("label")?.click()
+      ;[...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
     })
     await act(async () => {
       ;[...container.querySelectorAll("button")]

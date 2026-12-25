@@ -7,6 +7,7 @@ import { relatedExcerpt } from "../prepared/related"
 import { preparedState } from "../prepared/state"
 import { owedThreads, threadMails } from "../prepared/thread"
 import type { OwedThread } from "../prepared/thread"
+import { ASSISTANT_SOURCES } from "./ask"
 import { ageDays } from "./replies"
 
 // What needs the owner's attention, for a remote assistant (#1460, ADR 0018): the summaries core
@@ -21,7 +22,8 @@ type Thread = GateAssistantAttention["threads"][number]
 
 /**
  * What the thread's summary was written from: its mails, and the passages of related items. Null
- * when one of those is gone, since a copy of it could then not be told.
+ * when one of those is gone, since a copy of it could then not be told, or comes from a source that
+ * an answer may not draw on.
  */
 function materialOf(
   thread: OwedThread,
@@ -41,6 +43,7 @@ function materialOf(
   for (const item of related) {
     // Message text was never shown to the model that wrote the summary.
     if (item.source === "messages") continue
+    if (!ASSISTANT_SOURCES.some((source) => source === item.source)) return null
     const excerpt = relatedExcerpt(
       db,
       thread.key.entityId,

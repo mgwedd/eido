@@ -51,7 +51,11 @@ describe("each kind of detail becomes its label", () => {
     ["Pay GB29 NWBK 6016 1331 9268 19 today", "Pay [number] today"],
     ["Sort 12-34-56 today", "Sort [number] today"],
     ["The card ending in 4242 failed", "The card ending in [number] failed"],
+    ["Card 4111 1111 1111 1111 ok", "Card [number] ok"],
+    ["Card 4111-1111-1111-1111/2 ok", "Card [number] ok"],
+    ["Card 3782 822463 10005 ok", "Card [number] ok"],
     // Codes
+    ["Your code: 482 177 today", "Your code: [code] today"],
     ["Booking QX7R2T is confirmed", "Booking [code] is confirmed"],
     ["Booking qx7r2t is confirmed", "Booking [code] is confirmed"],
     ["The password is swordfish today", "The password is [code] today"],
@@ -83,6 +87,30 @@ describe("cleanText", () => {
     )
   })
 })
+
+it("reads hostile text of the largest answer's size in bounded time", () => {
+  const config = rules()
+  for (const part of [
+    " ",
+    "a",
+    "1",
+    "a.",
+    "1 ",
+    "a1-",
+    "code ",
+    "card ",
+    ":",
+    "12 A ",
+    "rue de ",
+  ]) {
+    const text = `code card${part.repeat(Math.ceil(16_000 / part.length))}!`
+    const started = performance.now()
+    detailLeft(redactDetails(cleanText(text), config), config)
+    expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(
+      5_000
+    )
+  }
+}, 60_000)
 
 describe("detailLeft finds a detail no label covers", () => {
   it.each([

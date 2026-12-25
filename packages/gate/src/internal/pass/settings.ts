@@ -1,16 +1,38 @@
 import { validateGatePassSettings } from "@eido/schemas"
 import type { GatePassSettings } from "@eido/schemas"
 import { ownerTable } from "../owner-table"
+import { BITWARDEN_FIELD } from "./bws-cli"
+import { managerOf } from "./reader"
 
-/** What each vendor key read from Pass needs signed (ADR 0021). Off until the owner signs one. */
+/**
+ * What reading a vendor key from the owner's password manager needs signed (ADR 0021). Off until
+ * they sign one. The names say Proton Pass because rows are signed for them: it was the first.
+ */
 export const PASS_TARGET = "proton-pass"
+
+/**
+ * What `op` reads as a field name, or a section and a field. Anything else in a reference has a
+ * meaning of its own, such as `?attribute=otp`, which would read a sign-in code.
+ */
+const ONEPASSWORD_FIELD = /^[\w. -]+(\/[\w. -]+)?$/
 
 function problem(settings: GatePassSettings): string | undefined {
   const vendors = settings.keys.map((key) => key.vendor)
   if (new Set(vendors).size !== vendors.length)
     return "a vendor is listed twice"
+  const manager = managerOf(settings)
+  if (
+    manager === "onepassword" &&
+    settings.keys.some((key) => !ONEPASSWORD_FIELD.test(key.field))
+  )
+    return "a 1Password field can have letters, digits, spaces, dots, dashes and underscores, and one slash after a section; use the field's id instead"
+  if (
+    manager === "bitwarden" &&
+    settings.keys.some((key) => key.field !== BITWARDEN_FIELD)
+  )
+    return `a Bitwarden secret has one field, "${BITWARDEN_FIELD}"`
   if (settings.token === "remove" && settings.keys.length > 0)
-    return "the token is being removed, so no key can be read from Pass"
+    return "the token is being removed, so no key can be read with it"
   if (settings.token === "remove" && settings.tokenExpiresOn !== undefined)
     return "the token is being removed, so it has no expiry"
   if (

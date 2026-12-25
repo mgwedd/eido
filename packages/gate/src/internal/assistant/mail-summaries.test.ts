@@ -155,7 +155,10 @@ describe("needs_attention", () => {
     const { work, asked } = answering(() =>
       list(
         thread({
-          summary: ["Avery offers two dates.", "The hall at 12 Oak Lane is free."],
+          summary: [
+            "Avery offers two dates.",
+            "The hall at 12 Oak Lane is free.",
+          ],
         }),
         thread({ person: null, subject: null, days: null, ask: null })
       )
@@ -171,7 +174,10 @@ describe("needs_attention", () => {
               subject: "Riverside dates",
             },
             days: 3,
-            summary: ["Avery offers two dates.", "The hall at [address] is free."],
+            summary: [
+              "Avery offers two dates.",
+              "The hall at [address] is free.",
+            ],
             ask: "Pick one of the dates",
           },
           {
@@ -211,6 +217,15 @@ describe("needs_attention", () => {
         ],
       },
     })
+  })
+
+  it("leaves no start of a number at the end of a subject that was cut", async () => {
+    const subject = `${"Lorem ".repeat(32)}555-0101`
+    const { work } = answering(() => list(thread({ subject })))
+    const result = await needsAttention({}, work, sensitivity())
+    expect(result).toMatchObject({ outcome: "ok" })
+    expect(JSON.stringify(result)).toContain("Lorem Lorem")
+    expect(JSON.stringify(result)).not.toContain("555")
   })
 
   it("keeps a subject that repeats the mail, which the owner lets through", async () => {

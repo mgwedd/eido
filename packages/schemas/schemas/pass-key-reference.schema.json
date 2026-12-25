@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "PassKeyReference",
-  "description": "One model vendor's API key kept in Proton Pass (ADR 0021): which item and field hold it, by id. A name can match several items, so none is accepted. title is what the owner saw when they picked it, shown back to them and never used to find the item.",
+  "description": "One model vendor's API key kept in the owner's password manager (ADR 0021): which item and field hold it, by id. shareId is the vault the item is in (in Bitwarden, the project or organization). A name can match several items, so none is accepted. title is what the owner saw when they picked it, shown back to them and never used to find the item.",
   "type": "object",
   "properties": {
     "vendor": {

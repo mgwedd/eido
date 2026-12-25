@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { validateGateAssistantMailSummary } from "@eido/schemas"
 import { beforeEach, describe, expect, test } from "vitest"
-import { ledgerFixture } from "../ledger/ledger.test-support"
+import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"
 import { letters, ME, NOW } from "../mail/mail.test-support"
 import type { Letter } from "../mail/mail.test-support"
 import { ESTIMATE_BOUNDARY, plainContent } from "../inference/fence"
@@ -83,8 +83,20 @@ describe("mailSummary finds the mail in code", () => {
 
   test("by person, by days, and by all of them together", async () => {
     add(
-      { id: "a", from: AVERY, name: "Avery Quinn", day: "2030-02-10", body: "One." },
-      { id: "b", from: AVERY, name: "Avery Quinn", day: "2030-02-20", body: "Two." },
+      {
+        id: "a",
+        from: AVERY,
+        name: "Avery Quinn",
+        day: "2030-02-10",
+        body: "One.",
+      },
+      {
+        id: "b",
+        from: AVERY,
+        name: "Avery Quinn",
+        day: "2030-02-20",
+        body: "Two.",
+      },
       { id: "c", from: "bo@example.invalid", day: "2030-02-20", body: "Three." }
     )
     expect(await summarize({ person: "Quinn" })).toMatchObject({ found: 2 })
@@ -100,13 +112,17 @@ describe("mailSummary finds the mail in code", () => {
   })
 
   test("without attachments, and a mail stored by two connectors once", async () => {
-    add(
-      { id: "a", from: AVERY, subject: "Riverside", file: "riverside.txt" },
-      { id: "b", from: AVERY, subject: "Riverside" }
-    )
-    db.prepare(
-      "UPDATE document_text SET message_id = '<same@example.invalid>' WHERE title = 'Riverside'"
-    ).run()
+    add({ id: "a", from: AVERY, subject: "Riverside", file: "riverside.txt" })
+    addDocs(db, [
+      testDoc("a-again", {
+        source: "proton",
+        entityId,
+        title: "Riverside",
+        body: "Lorem ipsum.",
+        occurredAt: "2030-02-28T08:00:00.000Z",
+        headers: { messageId: "<a@example.invalid>", threadId: "t-a" },
+      }),
+    ])
     expect(await summarize({ subject: "riverside" })).toMatchObject({
       found: 1,
       read: 1,

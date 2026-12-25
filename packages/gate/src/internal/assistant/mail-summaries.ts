@@ -92,9 +92,16 @@ export async function summarizeMail(
   return { outcome: "ok", value: { summary: released.text, read, found } }
 }
 
-/** A name or a subject on one line, cut to its limit. */
-const oneLine = (text: string, max: number): string =>
-  [...cleanText(text).replace(/\s+/gu, " ").trim()].slice(0, max).join("")
+/**
+ * A name or a subject on one line, cut to its limit, here or in core. The end of a cut text goes
+ * too: half a number is too short to be told from any other digits.
+ */
+function oneLine(text: string, max: number): string {
+  const line = [...cleanText(text).replace(/\s+/gu, " ").trim()]
+    .slice(0, max)
+    .join("")
+  return text.length < max ? line : line.replace(/[\s\d().+\p{Pd}]*\S*$/u, "")
+}
 
 export async function needsAttention(
   args: Args,

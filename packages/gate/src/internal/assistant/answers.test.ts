@@ -216,6 +216,16 @@ describe("ask_local", () => {
       })
     })
 
+    it("withholds a copied run that a detail splits in two", async () => {
+      const text =
+        "Please ring the desk at 555-010-0199 before noon to hold it."
+      const { work } = answering(answered(text, `Avery | ${text}`))
+      expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+        outcome: "withheld",
+        reason: "verbatim",
+      })
+    })
+
     it("withholds an answer that comes with blank material", async () => {
       const { work } = answering(answered("The venue is booked.", " \n"))
       expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
