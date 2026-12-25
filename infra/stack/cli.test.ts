@@ -135,6 +135,24 @@ describe("start", () => {
     expect(w.tailscaleCalls).toEqual(["status --json", "status --json"])
   })
 
+  it("says that eido runs already, and what to do when only a part does", async () => {
+    const w = world()
+    expect(await main(["prod", "--background"], w.deps)).toBe(0)
+    const { length } = w.procs
+    expect(await main(["prod", "--background"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: eido is running already. To start it again, pnpm stack:reload; to stop it, pnpm stack:stop.",
+    ])
+    const web = w.procs.find((p) => p.spec.name === "web")
+    if (web === undefined) throw new Error("no web")
+    web.exit(null)
+    w.err.length = 0
+    expect(await main(["prod", "--background"], w.deps)).toBe(1)
+    expect(w.err.at(0)).toMatch(/^FAIL: port 8791 \(gate\) is in use/)
+    expect(w.err.at(-1)).toBe("Next: pnpm stack:doctor --fix")
+    expect(w.procs).toHaveLength(length)
+  })
+
   it("stops before anything starts when the gate's read egress port is in use (#936)", async () => {
     const w = world({
       env: {
@@ -1087,6 +1105,7 @@ describe("stack.env", () => {
     expect(await main(["dev", "--background"], w.deps)).toBe(1)
     expect(w.err).toEqual([
       `FAIL: ${SETTINGS}: EIDO_BRIDGE_PASSWORD is not a stack setting`,
+      "Next: pnpm stack:setup",
     ])
     expect(w.procs).toEqual([])
   })
@@ -1096,6 +1115,7 @@ describe("stack.env", () => {
     expect(await main(["prod"], w.deps)).toBe(1)
     expect(w.err).toEqual([
       `FAIL: ${SETTINGS} has mode 0644, not 0600; fix with: chmod 600 '${SETTINGS}'`,
+      "Next: pnpm stack:doctor --fix",
     ])
     expect(w.procs).toEqual([])
   })
@@ -1915,6 +1935,22 @@ describe("a stack.env that cannot be used", () => {
     await main(["bootstrap"], w.deps)
     expect(w.procs.length).toBeGreaterThan(started)
     expect(envOf(w, "gate")["EIDO_ASSISTANT_SURFACES"]).toBe("status")
+  })
+
+  it.each([
+    ["when eido can put it back", LIMITS, "pnpm stack:doctor --fix"],
+    ["when only the owner can", undefined, "pnpm stack:setup"],
+  ])("a start says what puts it right, %s", async (_, before, next) => {
+    const text = LIMITS.replace("=status", "='status")
+    const w =
+      before === undefined
+        ? (await run(text, undefined, "doctor")).w
+        : await damaged(before, text)
+    const started = w.procs.length
+    w.err.length = 0
+    expect(await main(["prod", "--background"], w.deps)).toBe(1)
+    expect(w.err.at(-1)).toBe(`Next: ${next}`)
+    expect(w.procs).toHaveLength(started)
   })
 
   it.each(["setup", "bootstrap"])(

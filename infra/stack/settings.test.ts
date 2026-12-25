@@ -596,6 +596,44 @@ describe("a damaged file", () => {
     )
   })
 
+  it.each([
+    // Bytes that stand where the end of one line and the start of the next were.
+    ["EIDO_ASSISTANT_RELAY_URL=http://127.0\u0000\ufffdSURFACES=status\n"],
+    ["EIDO_WEB_PORT=3100EIDO_ASSISTANT_SURFACES=status\n"],
+  ])("gets back a setting that another's damage took with it: %j", (text) => {
+    const t = damaged(text)
+    expect(t.mend().settings["EIDO_ASSISTANT_SURFACES"]).toBe("status")
+    expect(t.out.join("\n")).toMatch(
+      /As they were when eido last started: .*EIDO_ASSISTANT_SURFACES/
+    )
+  })
+
+  it("does not say that the end of a cut file is a setting", () => {
+    const t = damaged("")
+    t.mend()
+    expect(t.out).toContain("What you set since then may be gone with its end.")
+    expect(t.out.join("\n")).not.toContain("Left out")
+  })
+
+  it("is not taken for a Mac without settings when it is gone", () => {
+    const t = damaged("")
+    t.texts.delete(PATH)
+    t.stats.delete(PATH)
+    expect(() => readStackSettings(t.files, PATH, "darwin")).toThrow(
+      `${PATH} is gone`
+    )
+    expect(canMend(t.files, PATH, "darwin")).toBe(true)
+    expect(settingsToLook(t.files, PATH, "darwin").settings).toEqual(STARTED)
+    expect(t.mend()).toEqual({ settings: STARTED, changed: "settings" })
+    expect(readStackSettings(t.files, PATH, "darwin")).toEqual(STARTED)
+    // Nor when what it could be mended from is damaged too.
+    t.texts.delete(PATH)
+    t.stats.delete(PATH)
+    t.files.replace(`${PATH}.last-start`, "rubbish\n")
+    expect(canMend(t.files, PATH, "darwin")).toBe(false)
+    expect(t.mend).toThrow(`delete '${PATH}.last-start'`)
+  })
+
   it("stays as it is with nothing kept from a start, and the way to put it right is said", () => {
     const text = "EIDO_WEB_PORT=3100\nEIDO_ASSISTANT_SURFACES='status\n"
     const t = damaged(text, false)
@@ -619,6 +657,14 @@ describe("a damaged file", () => {
     expect(t.mend).toThrow("line 1 cannot be read")
     t.stats.set(PATH, { isFile: false, mode: 0o120600, size: 0 })
     expect(t.mend).toThrow("is not a regular file")
+  })
+
+  it("is not offered to be mended while a link is in its place", () => {
+    const t = damaged("")
+    expect(canMend(t.files, PATH, "darwin")).toBe(true)
+    t.stats.set(PATH, { isFile: false, mode: 0o120600, size: 0 })
+    expect(canMend(t.files, PATH, "darwin")).toBe(false)
+    expect(t.mend).toThrow("Move what is there away")
   })
 
   it("is looked at with what is known, and says what is not", () => {

@@ -10,6 +10,7 @@ import {
   main as stackMain,
   readAgentState,
   resolveHost,
+  sayFailure,
   withStackSettings,
   type Deps,
 } from "../stack/cli.ts"
@@ -313,7 +314,7 @@ export async function updateMain(
       err: stack.err,
     })
   } catch (error) {
-    stack.err(`FAIL: ${error instanceof Error ? error.message : String(error)}`)
+    sayFailure(stack, error)
     return 1
   }
 }
