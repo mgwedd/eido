@@ -469,8 +469,8 @@ function OpenApproval({
       }
       return setEditError(editRefusal(result.error))
     }
-    const { warning } = result.value
-    if (warning !== undefined && warning !== prepared.warning) {
+    const shown = prepared.warnings ?? []
+    if (result.value.warnings?.some((warning) => !shown.includes(warning))) {
       // The edit gave the gate something to warn of, and nothing is signed unseen.
       setEditOpen(false)
       return onReplaced(

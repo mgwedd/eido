@@ -2081,9 +2081,9 @@ describe("phoneHandler: approvals", () => {
     }
     expect(await prepare("claude")).toMatchObject({
       rationaleFrom: "gate",
-      warning,
+      warnings: [warning],
     })
-    expect(await prepare("eido")).not.toHaveProperty("warning")
+    expect(await prepare("eido")).not.toHaveProperty("warnings")
   })
 
   describe("injection flag", () => {

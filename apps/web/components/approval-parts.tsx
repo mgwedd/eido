@@ -525,23 +525,24 @@ export type DetailsOf = {
 }
 
 /**
- * Why it waits, in view over the action: the gate's own note whole, with the sentence that warns
- * marked, or what is so of every change of its kind. A model's note is never here.
+ * Why it waits, in view over the action: the gate's own note whole, with each sentence that
+ * warns marked, or what is so of every change of its kind. A model's note is never here.
  */
 export function WhyItWaits({
-  of: { kind, rationale, rationaleFrom, warning },
+  of: { kind, rationale, rationaleFrom, warnings = [] },
 }: {
   of: Pick<
     GatePrepareApproval,
-    "kind" | "rationale" | "rationaleFrom" | "warning"
+    "kind" | "rationale" | "rationaleFrom" | "warnings"
   >
 }) {
   const note =
     (rationaleFrom === "gate" ? rationale : undefined) ?? waitsBecause(kind)
-  const rest =
-    warning !== undefined && note.endsWith(warning)
-      ? note.slice(0, -warning.length).trimEnd()
-      : note
+  const rest = warnings.reduceRight(
+    (left, warning) =>
+      left.endsWith(warning) ? left.slice(0, -warning.length).trimEnd() : left,
+    note
+  )
   return (
     <div data-slot="why" className="flex flex-col gap-1.5 text-sm">
       {rest === "" ? null : (
@@ -549,8 +550,9 @@ export function WhyItWaits({
           <Exact>{rest}</Exact>
         </p>
       )}
-      {warning === undefined ? null : (
+      {warnings.map((warning) => (
         <p
+          key={warning}
           data-slot="warning"
           className="flex items-start gap-2 font-medium text-destructive"
         >
@@ -560,7 +562,7 @@ export function WhyItWaits({
             <Exact>{warning}</Exact>
           </span>
         </p>
-      )}
+      ))}
     </div>
   )
 }
