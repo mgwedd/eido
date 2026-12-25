@@ -65,7 +65,7 @@ A run is named by what it is for: its date in the owner's time zone, the mail, o
 - A mail ends a routine only if it came after the routine was given that end. When the owner gives another end to one that had ended, it goes on, and what came in between starts nothing.
 - What came by the end of a routine's last date starts it until the day after is over: eido may only find it then, because it came just before midnight or the Mac slept.
 - When a run makes a new proposal, what the last one still had waiting about the same thing lapses first, so there are never two to answer. What lapsed for any reason is put up again only while it is the newest and the routine still has the same steps.
-- For a day after the database was put back from a backup every step waits for the owner. A run from after the backup is known to nobody then, and it may have done the step.
+- A run that may have been made between a backup and its restore is known to nobody, and it may have done its steps. Its steps wait for the owner, however late they are asked for: those of a date that had come when the database was put back, those of a bill that was to start by then, and those of a mail for 14 days. The owner can change such a step like any other, and it goes on waiting.
 
 ### 6. Mail can start one, and nothing more
 

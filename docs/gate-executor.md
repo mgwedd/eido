@@ -120,7 +120,7 @@ A waiting reply is withdrawn, `pending` to `rejected` by `system`. `lapse-sweep.
 
 A restored control database stands where it stood when the backup was made, so a change that ran since then would wait again. The backup marks its copy of that file (`application_id`), and a gate that opens a marked file first lets go of everything that waits or was approved and had not begun to run, with the reason `restored`, and ends all sessions (`packages/gate/src/internal/restored.ts`). Then it takes the mark off. Nothing offers these again, nor what had lapsed or was stopped as altered before the restore, because nothing on the Mac can say whether they ran.
 
-For a day after a restore every step of a routine waits for the owner, also a to-do that would run unasked. Core may ask for a run that was made after the backup, and neither database knows of it. The card does not say so.
+A step of a routine that may have run between the backup and the restore waits for the owner, also a to-do that would run unasked, however late core asks for it (`mayHaveRun` in `restored.ts`). That is a run whose date had come somewhere on earth when the database was put back, one for a bill whose start (its due date less the days the routine says) had, and any that a mail starts for 14 days. Neither database knows of such a run. The card does not say so.
 
 A copy from a backup is whole without a write-ahead log, so opening a marked file deletes the `-wal` and `-shm` found beside it (`control-db.ts`). They belong to the database that was replaced.
 

@@ -38,7 +38,7 @@ import type { MessagesReader } from "../messages/reader-client"
 import { messagesSendRefusal } from "../messages/refusal"
 import { isExecuting } from "../phone/approvals"
 import type { ForbiddenReason, Policy } from "../policy"
-import { restoredLately } from "../restored"
+import { mayHaveRun } from "../restored"
 import { atomically } from "../transaction"
 import { stepsHash } from "./behind"
 import {
@@ -238,24 +238,25 @@ function planOf(
 /**
  * The change a step makes, for `propose`. The owner's words come from the step alone. What the
  * model wrote comes from core. That waits for the owner whatever the rules say, and so does every
- * email: a routine takes only a tap to save, so it must never be what lets one go. For a day after
- * a restore everything does: a run from after the backup may have done the step already, and
- * nothing here would know.
+ * email: a routine takes only a tap to save, so it must never be what lets one go. So does what may
+ * have been done already in a run that a restore from a backup made unknown.
  */
 async function inputOf(
   gate: RoutineRunState,
-  routineId: string,
+  { id, when }: Pick<GateRoutine, "id" | "when">,
   step: ChangeStep,
   request: Omit<GateRoutineProposeRequest, "step">,
   now: Date
 ): Promise<{ ok: true; input: ProposeInput } | Refused> {
   const about = {
-    taskId: routineId,
+    taskId: id,
     ...(request.sources ?? {}),
     ...(request.injection === undefined
       ? {}
       : { injection: request.injection }),
-    ...(restoredLately(gate.db, now) ? { waits: true as const } : {}),
+    ...(mayHaveRun(gate.db, when, request.slot, now)
+      ? { waits: true as const }
+      : {}),
   }
   if (step.do === "write") {
     if (request.intent === undefined)
@@ -358,7 +359,7 @@ async function storeStep(
   if (before !== undefined) return { ok: true, ...before, created: false }
   const first = planOf(db, routineId, request, now)
   if (!first.ok) return first
-  const change = await inputOf(gate, routineId, first.step, request, now)
+  const change = await inputOf(gate, first.routine, first.step, request, now)
   if (!change.ok) return change
   return atomically(db, () => {
     const meanwhile = proposedFor(db, key)
@@ -481,7 +482,7 @@ export async function checkStep(
   const found = stepOf(routine, request.slot, at)
   if (!found.ok) return refused("invalid", found.message)
   const { step } = found
-  const change = await inputOf(gate, routine.id, step, request, now)
+  const change = await inputOf(gate, routine, step, request, now)
   if (!change.ok)
     return change.why === "invalid"
       ? change

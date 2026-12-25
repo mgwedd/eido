@@ -242,29 +242,82 @@ describe("the key of a step", () => {
   })
 })
 
-describe("the day after a restore from a backup", () => {
-  it("has every step wait, since it may have run after the backup was made", async () => {
-    await gate.save([routine([TODO], { when: daily })])
-    at("2027-02-01T14:00:00.000Z")
+describe("a run that may have been made before a restore from a backup", () => {
+  /** The database is put back now, from a backup that holds nothing of what waited. */
+  const restore = () => {
     gate.db.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
     expect(settleRestored(gate.db)).toBe(0)
-    const run = async (slot: string) =>
-      resultOf(await gate.propose("rent-note", { slot, step: 0 }))
-    const check = async () =>
+  }
+  const stateOf = async (id: string, slot: string) =>
+    resultOf(await gate.propose(id, { slot, step: 0 })).state
+
+  it("waits when its date had come by then, however late it is asked for", async () => {
+    await gate.save([
+      routine([TODO], { id: "daily", when: daily }),
+      routine([TODO], { id: "monthly" }),
+    ])
+    at("2027-02-01T14:00:00.000Z")
+    restore()
+    const check = async (slot: string) =>
       (
         await gate.ask("POST", "/routines/check", {
           routine: routine([TODO], { when: daily }),
-          slot: FEB,
+          slot,
           step: 0,
         })
       ).body
-    expect(await run(FEB)).toMatchObject({ tier: "approval", state: "pending" })
-    expect(await check()).toMatchObject({ outcome: "waits", confirm: "tap" })
-    expect(gate.ran).toEqual([])
+    expect(await check(FEB)).toMatchObject({ outcome: "waits", confirm: "tap" })
+    // It was the 2nd already where a day begins first.
     at("2027-02-02T14:00:00.000Z")
-    const { id, state } = await run("2027-02-02")
-    expect([state, gate.ran]).toEqual(["executed", [id]])
-    expect(await check()).toMatchObject({ outcome: "runs" })
+    expect(await stateOf("daily", "2027-02-02")).toBe("pending")
+    at("2027-02-03T14:00:00.000Z")
+    expect(await stateOf("daily", "2027-02-03")).toBe("executed")
+    expect(await check("2027-02-03")).toMatchObject({ outcome: "runs" })
+    at("2027-02-26T14:00:00.000Z")
+    expect(await stateOf("monthly", FEB)).toBe("pending")
+    at("2027-03-01T14:00:00.000Z")
+    expect(await stateOf("monthly", MAR)).toBe("executed")
+  })
+
+  it("waits when the day its bill counts from had come by then", async () => {
+    const when = { type: "bill", daysBefore: 3, time: "09:00" } as const
+    await gate.save([routine([TODO], { when })])
+    at("2027-02-01T14:00:00.000Z")
+    restore()
+    at("2027-02-05T14:00:00.000Z")
+    expect(await stateOf("rent-note", "bill:1:2027-02-05")).toBe("pending")
+    expect(await stateOf("rent-note", "bill:2:2027-02-06")).toBe("executed")
+  })
+
+  it("waits for two weeks when a mail started it", async () => {
+    await gate.save([routine([TODO], { when: mailFromRowan })])
+    at("2027-02-01T14:00:00.000Z")
+    restore()
+    at("2027-02-15T14:00:00.000Z")
+    expect(await stateOf("rent-note", mail(1))).toBe("pending")
+    at("2027-02-15T14:00:01.000Z")
+    expect(await stateOf("rent-note", mail(2))).toBe("executed")
+  })
+
+  it("can be changed by the owner while it waits, and goes on waiting", async () => {
+    await gate.save([routine([TODO], { when: daily })])
+    at("2027-02-01T14:00:00.000Z")
+    restore()
+    const { id } = resultOf(
+      await gate.propose("rent-note", { slot: FEB, step: 0 })
+    )
+    const edited = editIntent(
+      gate.db,
+      gate.policy,
+      id,
+      sample("things.add_todo", { title: "Pay Rowan" }),
+      "approver"
+    )
+    if (!edited.ok) throw new Error(edited.code)
+    expect(
+      resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 }))
+    ).toEqual({ id: edited.intentId, tier: "approval", state: "pending" })
+    expect(gate.ran).toEqual([])
   })
 })
 
