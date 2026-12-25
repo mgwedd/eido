@@ -24,15 +24,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # One job, so the app is built once: GitHub gives this repository one of these Macs at a time.
   test:
-    name: ${{ matrix.part }}
     # Apple silicon runners have waited for hours. The app is the same on an Intel simulator.
     runs-on: macos-26-intel
-    timeout-minutes: 170
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [tests, pictures]
+    timeout-minutes: 210
     defaults:
       run:
         working-directory: apps/ios
@@ -59,32 +55,28 @@ jobs:
           xcodebuild build-for-testing \
             -project Eido.xcodeproj -scheme Eido \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -derivedDataPath build/derived CODE_SIGN_IDENTITY=- -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
+            -derivedDataPath build/derived CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep --line-buffered -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
+      # The script ends its tests by itself some minutes before the step does, and keeps what they made.
       - name: Test
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'tests' }}
-        timeout-minutes: 45
-        run: ./scripts/ci-test.sh unit 'iPhone 17' EidoTests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
       - name: Audit for VoiceOver, contrast and large text
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'tests' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 50
+        run: ./scripts/ci-test.sh audit 'iPhone 17' 45 EidoUITests/AccessibilityTests
+      - name: Walk through the demo, light, dark and with large text
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 60
-        run: ./scripts/ci-test.sh audit 'iPhone 17' EidoUITests/AccessibilityTests
-      - name: Walk through the demo, light
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
-        timeout-minutes: 35
-        run: ./scripts/ci-test.sh light 'iPhone 17' EidoUITests/PictureTests/testLight
-      - name: Walk through the demo, dark
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
-        timeout-minutes: 35
-        run: ./scripts/ci-test.sh dark 'iPhone 17' EidoUITests/PictureTests/testDark
-      - name: Walk through the demo, large text
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
-        timeout-minutes: 35
-        run: ./scripts/ci-test.sh large 'iPhone 17' EidoUITests/PictureTests/testLargeText
+        run: ./scripts/ci-test.sh walks 'iPhone 17' 55 EidoUITests/PictureTests
+      # These need a second simulator, so a pull request makes them only when it has the label.
       - name: Take the App Store pictures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
-        timeout-minutes: 25
-        run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' EidoUITests/StorePictureTests
+        if: >-
+          ${{ !cancelled() && steps.build.outcome == 'success' &&
+          (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'store pictures')) }}
+        timeout-minutes: 30
+        run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' 25 EidoUITests/StorePictureTests
       - name: Gather the pictures
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ./scripts/ci-pictures.sh
@@ -92,7 +84,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: iphone-${{ matrix.part }}
+          name: iphone-pictures
           path: |
             apps/ios/build/pictures
             apps/ios/build/*.log

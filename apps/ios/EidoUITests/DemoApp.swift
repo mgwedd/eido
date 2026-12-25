@@ -19,7 +19,7 @@ struct DemoApp {
     enum Look: String { case light, dark, large, largest }
 
     /// Long enough for the slow Macs that CI runs on.
-    private static let patience: TimeInterval = 20
+    private static let patience: TimeInterval = 60
 
     let app: XCUIApplication
 
@@ -46,7 +46,7 @@ struct DemoApp {
         let button = app.buttons["Try the demo"]
         try reach(button, "Try the demo, on the setup screen", in: app.collectionViews.firstMatch)
         button.tap()
-        try expect(app.buttons["Everything"], "the demo's chat")
+        try expect(app.buttons["Open full size"].firstMatch, "the day, in the demo's chat")
         try settle("the day")
     }
 
@@ -61,12 +61,15 @@ struct DemoApp {
         try settle(title)
     }
 
-    /// Opens the card at the end of the chat at full size.
+    /// Opens the card at the end of the chat at full size. Its top, where the button is, can lie above the
+    /// screen.
     func openFull() throws {
         let buttons = app.buttons.matching(identifier: "Open full size")
         let count = buttons.count
         guard count > 0 else { throw Stuck("the last card has no way to full size") }
-        buttons.element(boundBy: count - 1).tap()
+        let button = buttons.element(boundBy: count - 1)
+        try reach(button, "Open full size, on the last card", in: app.scrollViews.firstMatch)
+        button.tap()
         try expect(app.buttons["Close"], "the card at full size")
         try settle("the card at full size")
     }
@@ -114,44 +117,74 @@ struct DemoApp {
 
     // MARK: - Waiting and scrolling
 
+    /// Looks before it waits, because `waitForExistence` only looks after a second.
     private func expect(_ element: XCUIElement, _ step: String) throws {
-        guard element.waitForExistence(timeout: Self.patience) else { throw Stuck("\(step) did not come") }
+        guard element.exists || element.waitForExistence(timeout: Self.patience) else { throw Stuck("\(step) did not come") }
     }
 
-    /// Waits until nothing loads or moves any more, and until `isReady` holds.
+    /// Waits until the screen stops changing, and returns it. What loads turns a spinner, so it is waited
+    /// for too. Two pictures take a moment, where reading every element of a long chat takes seconds.
     @discardableResult
-    func settle(_ step: String, until isReady: (Scene) -> Bool = { _ in true }) throws -> Scene {
+    func settle(_ step: String) throws -> Data {
         let end = Date().addingTimeInterval(Self.patience)
-        var last: Scene?
+        var last = Self.picture()
+        var changes = 0
         while Date() < end {
-            let now = try scene()
-            if now == last, !now.isLoading, isReady(now) { return now }
+            Self.pause()
+            let now = Self.picture()
+            if now == last { return now }
             last = now
-            // Longer than the demo takes to answer, so two alike mean that nothing is on its way.
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            changes += 1
+            // A cursor blinks for as long as a field is typed in. Then the elements say what still moves.
+            if changes.isMultiple(of: 8) {
+                let before = try scene()
+                Self.pause()
+                if try scene() == before, !before.isLoading { return now }
+            }
         }
         throw Stuck("\(step) did not come to rest")
     }
 
-    /// Scrolls until `element` can be tapped.
+    /// Waits until the elements on the screen are at rest and `isReady` holds.
+    func settle(_ step: String, until isReady: (Scene) -> Bool) throws {
+        let end = Date().addingTimeInterval(Self.patience)
+        var last: Scene?
+        while Date() < end {
+            let now = try scene()
+            if now == last, !now.isLoading, isReady(now) { return }
+            last = now
+            Self.pause()
+        }
+        throw Stuck("\(step) did not come to rest")
+    }
+
+    /// Longer than the demo takes to answer, so two alike mean that nothing is on its way.
+    private static func pause() { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+
+    private static func picture() -> Data { XCUIScreen.main.screenshot().pngRepresentation }
+
+    /// Scrolls until `element` can be tapped, back when it lies above.
     func reach(_ element: XCUIElement, _ step: String, in surface: XCUIElement) throws {
-        for _ in 0..<8 {
-            if element.exists, element.isHittable { return }
-            scroll(surface)
+        for _ in 0..<12 {
+            let isThere = element.exists
+            if isThere, element.isHittable { return }
+            scroll(surface, back: isThere && element.frame.midY < surface.frame.midY)
         }
         throw Stuck("\(step) is not on the screen")
     }
 
     /// Scrolls the page on. False when there was no more of it.
-    func scrollOn(from top: Scene, _ step: String) throws -> Bool {
+    func scrollOn(_ step: String) throws -> Bool {
+        let top = Self.picture()
         scroll(app.scrollViews.firstMatch)
         return try settle(step) != top
     }
 
     /// Holds at the end of the drag, so the page stops where it was let go.
-    private func scroll(_ surface: XCUIElement) {
-        let from = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-        let to = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+    private func scroll(_ surface: XCUIElement, back: Bool = false) {
+        let low = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        let high = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        let (from, to) = back ? (high, low) : (low, high)
         from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.1)
     }
 

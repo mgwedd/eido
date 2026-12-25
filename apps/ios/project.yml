@@ -70,6 +70,9 @@ schemes:
       targets:
         Eido: all
     test:
+      # The tests keep the pictures they need. A film of the screen slows a Mac without a graphics card to a crawl.
+      captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots
       targets:
         - EidoTests
         - EidoUITests
