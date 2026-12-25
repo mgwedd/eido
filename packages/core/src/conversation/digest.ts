@@ -11,6 +11,7 @@ export type ConversationConfig = { digestIdleTtlMinutes?: number }
 
 export type DigestSweepDeps = {
   queue: CompactDeps["queue"]
+  timezone: CompactDeps["timezone"]
   /** The queue for a summary of these turns, when what they hold limits where it may run. */
   queueFor?: (turns: readonly Turn[]) => CompactDeps["queue"]
   now: () => Date
@@ -117,6 +118,7 @@ export async function runDigestSweep(
       turns,
       {
         queue: deps.queueFor?.(turns) ?? deps.queue,
+        timezone: deps.timezone,
         lane: "background",
         stored: storedSummary(store, conversationId, deps.now),
       },

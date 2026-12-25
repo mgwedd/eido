@@ -1,3 +1,4 @@
+import { shownTime } from "../context/owners-time"
 import { estimateTokens } from "../inference/budget"
 import {
   INJECTION_REASONS,
@@ -27,6 +28,8 @@ export const DEFAULT_SUMMARY_REPLY_TOKENS = 600
 export type CompactDeps = {
   /** Every model call goes through the queue (#18). */
   queue: InferenceQueue
+  /** The owner's IANA time zone: the summary says when things were said, on their clock. */
+  timezone: string
   /** An ask in flight is foreground work; the idle digest job is background. Default foreground. */
   lane?: Lane
   /** The conversation's stored summary. Unset, every compaction starts from nothing. */
@@ -77,15 +80,19 @@ function sum(turns: readonly Turn[]): number {
  * One turn in the prompt. The owner's words are trusted and sent as written. Assistant turns and
  * summaries are model output that may quote mail, so they are fenced.
  */
-function describeTurn(turn: Turn): PromptPart[] {
-  const label = `[${turn.role} ${turn.at}]`
+function describeTurn(turn: Turn, timezone: string): PromptPart[] {
+  const label = `[${turn.role} ${shownTime(turn.at, timezone)}]`
   if (turn.role === "user") return [`${label} ${turn.text}\n`]
   const source = turn.role === "summary" ? "summary" : "assistant"
   return [`${label}\n`, fence(toMaterial(turn.text, { source })), "\n"]
 }
 
 /** The running summary (fenced, it is model output), the new turns, then the task line last. */
-function summaryContent(running: string, chunk: readonly Turn[]): PromptPart[] {
+function summaryContent(
+  running: string,
+  chunk: readonly Turn[],
+  timezone: string
+): PromptPart[] {
   return [
     ...(running === ""
       ? []
@@ -94,7 +101,7 @@ function summaryContent(running: string, chunk: readonly Turn[]): PromptPart[] {
           fence(toMaterial(running, { source: "summary" })),
           "\n\nNew turns:\n",
         ]),
-    ...chunk.flatMap(describeTurn),
+    ...chunk.flatMap((turn) => describeTurn(turn, timezone)),
     `\n${TASK}`,
   ]
 }
@@ -218,7 +225,12 @@ export async function summarizeTurns(
         return client.complete({
           kind: "conversation.compact",
           system: SYSTEM_PROMPT,
-          messages: [{ role: "user", content: summaryContent(running, chunk) }],
+          messages: [
+            {
+              role: "user",
+              content: summaryContent(running, chunk, deps.timezone),
+            },
+          ],
           jsonSchema: SUMMARY_SCHEMA,
           temperature: 0,
           maxTokens: DEFAULT_SUMMARY_REPLY_TOKENS,

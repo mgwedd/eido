@@ -1,3 +1,5 @@
+import { addDays, momentAt } from "../brief/local-time"
+import type { DateBound, Period } from "../index/search"
 import type { SearchPlan } from "./types"
 
 const DATE =
@@ -72,6 +74,39 @@ export function planFrom(value: unknown): SearchPlan | null {
     wants,
     ...(after === undefined ? {} : { after }),
     ...(before === undefined ? {} : { before }),
+  }
+}
+
+/**
+ * The period a plan's dates name. The model was told the owner's own date, so a date is the owner's
+ * day in `timezone`, from its first moment, and a time it adds is one on the owner's clock, whatever
+ * offset is written after it.
+ */
+export function planPeriod(plan: SearchPlan, timezone: string): Period {
+  const { after, before } = plan
+  const parts = (value: string) => {
+    const [date = "", clock = ""] = value.split("T")
+    const [hours = 0, minutes = 0, seconds = 0] = (
+      /^[\d:]+/.exec(clock)?.[0] ?? ""
+    )
+      .split(":")
+      .map(Number)
+    const at = momentAt(date, hours * 60 + minutes, timezone)
+    at.setUTCSeconds(seconds)
+    return {
+      date,
+      midnight: hours + minutes + seconds === 0,
+      at: at.toISOString().slice(0, 19),
+    }
+  }
+  const bound = (value: string, end: boolean): DateBound => {
+    const { date, midnight, at } = parts(value)
+    // A document with a day and no time began with that day, so an end within the day takes it in.
+    return { at, day: end && !midnight ? addDays(date, 1) : date }
+  }
+  return {
+    ...(after === undefined ? {} : { after: bound(after, false) }),
+    ...(before === undefined ? {} : { before: bound(before, true) }),
   }
 }
 

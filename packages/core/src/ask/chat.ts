@@ -73,6 +73,8 @@ export interface ChatDeps {
    * recent turns that fit the budget are kept; older ones are left out.
    */
   conversation?: readonly Turn[]
+  /** The owner's IANA time zone, for the times of the prior turns. */
+  timezone: string
   /** The input cap for the chat request, in estimated tokens. */
   budgetTokens: number
   /** Characters per estimated token, as configured for the model client. */
@@ -201,7 +203,8 @@ export async function runChat(
   const history = windowParts(
     deps.conversation ?? [],
     deps.budgetTokens - fixedTokens,
-    charsPerToken
+    charsPerToken,
+    deps.timezone
   )
 
   const onText = deps.onText

@@ -82,6 +82,7 @@ async function run(
     {
       db,
       queue: model.queue,
+      timezone: "Etc/UTC",
       gate,
       limiter: createProposalLimiter({ maxProposalsPerHour: 10 }),
       config: {
@@ -118,7 +119,7 @@ describe("a draft written with memories", () => {
     const { model, used } = await run([draft("Thank you.")], {}, [])
     expect(model.requests[0]).not.toHaveProperty("onMac")
     expect(model.prompt(0)).toMatch(
-      /Intent kinds offered for this request: email\.draft\n\nOwner request:\n/
+      /Intent kinds offered for this request: email\.draft\n\nIt is now [^\n]+\n\nOwner request:\n/
     )
     expect(used).toEqual([])
   })

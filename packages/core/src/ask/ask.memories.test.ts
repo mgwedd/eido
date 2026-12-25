@@ -55,6 +55,7 @@ async function turn(
   const result = await ask(question, {
     db,
     queue: model.queue,
+    timezone: "Etc/UTC",
     budgetTokens: 3000,
     now: () => new Date("2030-06-01T00:00:00Z"),
     settings: {
@@ -74,6 +75,7 @@ async function turn(
           text,
           {
             leanings: { email: 0, calendar: 0, files: 0, things: 0 },
+            timezone: "Etc/UTC",
             budgetTokens: 3000,
             memory,
           },
@@ -545,6 +547,43 @@ test.each([
   }
 )
 
+test("a text that a clause asks for beside what to remember is written with the wishes alone", async () => {
+  const model = fakeModel({
+    "ask.remember": picked(["I am a twin"]),
+    "ask.route": SEARCH,
+    "ask.plan": PLAN,
+    "ask.answer": "Sorry, not today [M1].",
+  })
+  await turn("Remember that I am a twin, and text Bo I can't come", {
+    model,
+    store: fakeStore(["I take the train", "Keep my mails short"]),
+  })
+  const written = model.requests.filter(({ kind }) => kind === "ask.answer")
+  const prompt = written.map(promptOf).join()
+  expect(prompt).toContain("Keep my mails short")
+  expect(prompt).not.toMatch(/twin|the train/u)
+})
+
+test("a change that rests on what was told is proposed from the whole message", async () => {
+  const whole = "Remember that Dana's birthday is June 3. Add it to my calendar"
+  const asked: string[] = []
+  await turn(whole, {
+    model: fakeModel({
+      "ask.remember": picked(["Dana's birthday is June 3"]),
+      "ask.route": { topic: "general", route: "propose" },
+    }),
+    extra: {
+      routing: {
+        propose: (text) => {
+          asked.push(text)
+          return Promise.resolve({ limited: true })
+        },
+      },
+    },
+  })
+  expect(asked).toEqual([whole])
+})
+
 test.each([
   ["I am getting divorced", ["I am getting divorced"], "divorced"],
   ["my alarm code is 4821", [], "4821"],
@@ -722,7 +761,9 @@ describe("where memories go", () => {
       store: fakeStore([MEMORY]),
     })
     expect(result.route).toBe("read")
-    expect(model.prompt(1)).toContain(`- ${MEMORY}\n\nQuestion: open my to-do`)
+    expect(model.prompt(1)).toMatch(
+      new RegExp(`- ${MEMORY}\\n\\nIt is now [^\\n]+\\nQuestion: open my to-do`)
+    )
     expect(model.requests.map(({ onMac }) => onMac)).toEqual([undefined, true])
     expect(used).toHaveLength(1)
   })
@@ -738,6 +779,7 @@ describe("where memories go", () => {
         searched: 1,
       },
       {
+        now: "It is Saturday, June 1, 2030.",
         budgetTokens: 1250,
         memory: {
           known: () => ({ memories: [{ id: "m1", text: MEMORY }] }),
@@ -878,6 +920,7 @@ describe("where memories go", () => {
                   text,
                   {
                     leanings: { email: 0, calendar: 0, files: 0, things: 0 },
+                    timezone: "Etc/UTC",
                     budgetTokens,
                     memory,
                   },

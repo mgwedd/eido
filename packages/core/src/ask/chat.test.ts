@@ -64,7 +64,7 @@ describe("runChat", () => {
     const { client } = model(["You have 3 unread emails from the landlord."])
     const result = await runChat(
       "Anything new from the landlord?",
-      { leanings: NO_LEANINGS, budgetTokens: 4000 },
+      { leanings: NO_LEANINGS, timezone: "Etc/UTC", budgetTokens: 4000 },
       client
     )
     expect(result).toEqual({
@@ -94,7 +94,12 @@ describe("runChat", () => {
       const { client, requests } = model([reply])
       const { answer } = await runChat(
         "I like tea",
-        { leanings: NO_LEANINGS, budgetTokens: 4000, memory },
+        {
+          leanings: NO_LEANINGS,
+          timezone: "Etc/UTC",
+          budgetTokens: 4000,
+          memory,
+        },
         client
       )
       expect(requests[0]?.system).toContain("Never say that you will remember")
@@ -134,7 +139,7 @@ describe("runChat", () => {
     const { client } = model(["That meeting never happened."])
     const result = await runChat(
       "Did I meet the plumber?",
-      { leanings: NO_LEANINGS, budgetTokens: 4000 },
+      { leanings: NO_LEANINGS, timezone: "Etc/UTC", budgetTokens: 4000 },
       client
     )
     expect(result.answer).toBe(
@@ -146,7 +151,7 @@ describe("runChat", () => {
     const { client } = model(["Happy to help [M2] any time [M1]."])
     const result = await runChat(
       "Thanks!",
-      { leanings: NO_LEANINGS, budgetTokens: 4000 },
+      { leanings: NO_LEANINGS, timezone: "Etc/UTC", budgetTokens: 4000 },
       client
     )
     expect(result.answer).toBe("Happy to help any time.")
@@ -161,6 +166,7 @@ describe("runChat", () => {
     const result = await runChat(
       "What can you do?",
       {
+        timezone: "Etc/UTC",
         leanings: { email: 0, calendar: 0, files: 2, things: 1 },
         budgetTokens: 4000,
       },
@@ -187,6 +193,7 @@ describe("runChat", () => {
       "Hi there",
       {
         leanings: NO_LEANINGS,
+        timezone: "Etc/UTC",
         budgetTokens: 4000,
         conversation: [
           turn(
@@ -226,12 +233,12 @@ describe("runChat", () => {
         '- things: look up your Things to-dos. Example: "Which to-dos are due this week?"',
         "",
         "Conversation so far:",
-        "[user 2030-01-01T09:00:00Z] When does the lease end?",
-        "[assistant 2030-01-01T09:00:05Z]",
+        "[user Tue, Jan 1, 2030, 9:00 AM] When does the lease end?",
+        "[assistant Tue, Jan 1, 2030, 9:00 AM]",
         '<material id="0" source="assistant">',
         "The lease ends on 31 May [M1].",
         '</material id="0">',
-        "[summary 2030-01-01T08:00:00Z]",
+        "[summary Tue, Jan 1, 2030, 8:00 AM]",
         '<material id="0" source="summary">',
         "Asked about the lease.",
         '</material id="0">',
@@ -254,6 +261,7 @@ describe("runChat", () => {
       "And then?",
       {
         leanings: NO_LEANINGS,
+        timezone: "Etc/UTC",
         // The system prompt, capabilities and question take about 460 tokens at 3 chars each,
         // leaving room for the recent turn (about 15) but not the old one (about 210).
         budgetTokens: 600,
@@ -265,7 +273,7 @@ describe("runChat", () => {
       client
     )
     const text = prompt(requests[0])
-    expect(text).toContain("[user 2030-01-01T09:01:00Z] Tell me a joke.")
+    expect(text).toContain("[user Tue, Jan 1, 2030, 9:01 AM] Tell me a joke.")
     expect(text).not.toContain(old)
   })
 
@@ -273,7 +281,7 @@ describe("runChat", () => {
     const { client, requests } = model(["unused"])
     const result = await runChat(
       "Hello",
-      { leanings: NO_LEANINGS, budgetTokens: 50 },
+      { leanings: NO_LEANINGS, timezone: "Etc/UTC", budgetTokens: 50 },
       client
     )
     expect(result.status).toBe("refused")
@@ -286,7 +294,7 @@ describe("runChat", () => {
     const { client } = model(new PromptTooLargeError(10, 20, 15))
     const result = await runChat(
       "Hello",
-      { leanings: NO_LEANINGS, budgetTokens: 4000 },
+      { leanings: NO_LEANINGS, timezone: "Etc/UTC", budgetTokens: 4000 },
       client
     )
     expect(result.status).toBe("refused")
@@ -298,7 +306,11 @@ describe("runChat", () => {
   test("any other model failure is passed on", async () => {
     const { client } = model(new Error("model down"))
     await expect(
-      runChat("Hello", { leanings: NO_LEANINGS, budgetTokens: 4000 }, client)
+      runChat(
+        "Hello",
+        { leanings: NO_LEANINGS, timezone: "Etc/UTC", budgetTokens: 4000 },
+        client
+      )
     ).rejects.toThrow("model down")
   })
 
@@ -306,7 +318,7 @@ describe("runChat", () => {
     const { client } = model(["[M1]"], true)
     const result = await runChat(
       "Hello",
-      { leanings: NO_LEANINGS, budgetTokens: 4000 },
+      { leanings: NO_LEANINGS, timezone: "Etc/UTC", budgetTokens: 4000 },
       client
     )
     expect(result.status).toBe("refused")
@@ -321,6 +333,7 @@ describe("runChat", () => {
       "Good morning",
       {
         leanings: NO_LEANINGS,
+        timezone: "Etc/UTC",
         budgetTokens: 4000,
         onText: (delta) => heard.push(delta),
       },

@@ -259,7 +259,7 @@ export const wantsText = (question: string): boolean =>
   TEXT_WORDS.test(question) ||
   TO_A_NAME.test(question) ||
   question
-    .split(/(?<=[.!?])\s+|\n+/u)
+    .split(/(?<=[.!?])\s+|\n+|[,;–—]\s+(?=(?:and|then|also)\s)/u)
     .some((sentence) => TELLS_SOMEBODY.test(sentence.trimStart()))
 
 /** The memories that a text for somebody else may be written with. */

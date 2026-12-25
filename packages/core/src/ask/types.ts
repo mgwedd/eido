@@ -5,7 +5,7 @@ import type {
   AskFound,
   CoreApiAskResponse,
 } from "@eido/schemas"
-import type { SearchHit } from "../index/search"
+import type { Period, SearchHit } from "../index/search"
 import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
@@ -29,9 +29,9 @@ export interface AskSettingsDeps {
 /** What the model's first step asks code to run. Code runs it; the model never counts. */
 export interface SearchPlan {
   terms: string[]
-  /** Inclusive lower bound on `occurred_at`, an ISO 8601 date or date-time. */
+  /** From this day on, in the owner's own days: an ISO 8601 date or date-time (`planPeriod`). */
   after?: string
-  /** Exclusive upper bound on `occurred_at`, an ISO 8601 date or date-time. */
+  /** Up to but not including this day, the same way. */
   before?: string
   wants: "count" | "find" | "summarize"
 }
@@ -138,17 +138,20 @@ export interface AskAccess {
   /** The document sources open to this reader at all. */
   sources: readonly string[]
   /**
-   * The best `enough` documents for a plan, going by what this reader is given of each, its date
-   * too, and by nothing else. Says nothing of what was left out.
+   * The best `enough` documents for a plan's words and period, going by what this reader is given
+   * of each, its date too, and by nothing else. Says nothing of what was left out.
    */
-  search: (plan: SearchPlan, enough: number) => Promise<OpenHits>
+  search: (
+    query: Pick<SearchPlan, "terms"> & Period,
+    enough: number
+  ) => Promise<OpenHits>
 }
 
 export interface OpenHits {
   hits: readonly Pick<SearchHit, "sha256" | "score">[]
   /** How each may be read. */
   views: ReadonlyMap<string, SourceView>
-  /** The plan's words as they may be spelled in them. */
+  /** The words as they may be spelled in them. */
   spelled: ReadonlySet<string>
 }
 
@@ -171,6 +174,11 @@ export interface AskDeps {
   searchLimit?: number
   /** The clock the plan's relative dates are resolved against. Default `new Date()`. */
   now?: () => Date
+  /**
+   * The owner's IANA time zone, read for this turn: every date and time a model sees or writes is on
+   * their clock.
+   */
+  timezone: string
   /**
    * The stored digests. When set, a broad question whose best match is in a thread of several
    * messages reads the thread through `selectZoomContext`: ranked digest lines, then verified

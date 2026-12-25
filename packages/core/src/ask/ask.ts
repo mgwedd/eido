@@ -1,10 +1,15 @@
-import type { DatabaseSync, SQLInputValue } from "node:sqlite"
+import type { DatabaseSync } from "node:sqlite"
 import { isDateTime } from "@eido/schemas"
-import { COLLECTION_MEMBER_CONDITION, prepareSearch } from "../index/search"
+import {
+  COLLECTION_MEMBER_CONDITION,
+  periodConditions,
+  prepareSearch,
+} from "../index/search"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import type { SearchQuery } from "../index/search"
+import type { Period, SearchQuery } from "../index/search"
 import { packParts } from "../context/pack-store"
 import type { PackMember } from "../context/pack-store"
+import { nowLine, shownTime, todayLine } from "../context/owners-time"
 import { PromptTooLargeError } from "../inference/errors"
 import { abortable, untilAborted } from "../inference/abortable"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
@@ -44,7 +49,13 @@ import {
 import { buildAskPack } from "./pack"
 import { ZOOM_FACTS_RESERVE, buildZoomedAsk } from "./zoom-pack"
 import { routeQuestion } from "../digest/route"
-import { PLAN_SCHEMA, PLAN_SYSTEM, askScope, parsePlan } from "./plan"
+import {
+  PLAN_SCHEMA,
+  PLAN_SYSTEM,
+  askScope,
+  parsePlan,
+  planPeriod,
+} from "./plan"
 import { directNoteLookup, isDirectNoteLookup } from "./notes-lookup"
 import {
   ROUTE_SCHEMA,
@@ -153,24 +164,15 @@ function figures(
 }
 
 /**
- * Indexed documents inside the plan's date filters, whatever their text. With `collectionId`, only
+ * Indexed documents inside the plan's period, whatever their text. With `collectionId`, only
  * the live members of that collection.
  */
 export function countSearched(
   db: DatabaseSync,
-  plan: SearchPlan,
+  period: Period,
   collectionId?: string
 ): number {
-  const conditions: string[] = []
-  const params: SQLInputValue[] = []
-  if (plan.after !== undefined) {
-    conditions.push("t.occurred_at >= ?")
-    params.push(plan.after)
-  }
-  if (plan.before !== undefined) {
-    conditions.push("t.occurred_at < ?")
-    params.push(plan.before)
-  }
+  const { conditions, params } = periodConditions(period)
   if (collectionId !== undefined) {
     conditions.push(COLLECTION_MEMBER_CONDITION)
     params.push(collectionId)
@@ -222,8 +224,6 @@ function citationFor(
   }
 }
 
-const isoDate = (d: Date): string => d.toISOString().slice(0, 10)
-
 function factsText(
   plan: SearchPlan,
   matched: number,
@@ -243,15 +243,16 @@ function factsText(
   ].join("\n")
 }
 
-function conversationParts(turns: readonly Turn[] = []): PromptPart[] {
+function conversationParts({ conversation, timezone }: AskDeps): PromptPart[] {
+  const turns = conversation?.() ?? []
   if (turns.length === 0) return []
   return [
     "Conversation so far (prior turns may help interpret the question):\n",
     ...turns.flatMap((turn) =>
       turn.role === "user"
-        ? [`[user ${turn.at}] ${turn.text}\n`]
+        ? [`[user ${shownTime(turn.at, timezone)}] ${turn.text}\n`]
         : [
-            `[${turn.role} ${turn.at}]\n`,
+            `[${turn.role} ${shownTime(turn.at, timezone)}]\n`,
             fence(
               toMaterial(turn.text, {
                 source: turn.role === "summary" ? "summary" : "assistant",
@@ -326,13 +327,13 @@ async function planStep(
   deps: AskDeps,
   client: ModelClient
 ): Promise<RoutedPlan | { refused: AskResult }> {
-  const today = isoDate((deps.now ?? (() => new Date()))())
+  const today = todayLine((deps.now ?? (() => new Date()))(), deps.timezone)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const fenced = deps.fenceQuestion === true
   const system = fenced ? `${PLAN_SYSTEM}\n${MATERIAL_RULES}` : PLAN_SYSTEM
   const planContent: string | PromptPart[] = fenced
-    ? [`Today is ${today}.\n`, ...questionTail(question, "")]
-    : `Today is ${today}.\nQuestion: ${question}`
+    ? [`${today}\n`, ...questionTail(question, "")]
+    : `${today}\nQuestion: ${question}`
   const planTokens =
     estimateTokens(system, charsPerToken) +
     estimateTokens(JSON.stringify(PLAN_SCHEMA), charsPerToken) +
@@ -401,17 +402,18 @@ async function run(
       planned
     )
   const { collectionId, access } = deps
+  const period = planPeriod(plan, deps.timezone)
   const query: SearchQuery = {
     text: plan.terms.join(" "),
-    ...(plan.after === undefined ? {} : { after: plan.after }),
-    ...(plan.before === undefined ? {} : { before: plan.before }),
+    ...period,
     ...(collectionId === undefined ? {} : { collectionId }),
   }
   const limit = deps.searchLimit ?? DEFAULT_SEARCH_LIMIT
-  const opened = await access?.search(plan, limit)
+  const opened = await access?.search({ terms: plan.terms, ...period }, limit)
   const prepared = opened === undefined ? prepareSearch(db, query) : undefined
   // A count over everything would tell a reader about what it is not given.
-  const searched = opened?.hits.length ?? countSearched(db, plan, collectionId)
+  const searched =
+    opened?.hits.length ?? countSearched(db, period, collectionId)
   const matchCount = opened?.hits.length ?? prepared?.count() ?? 0
 
   if (matchCount === 0) {
@@ -442,7 +444,7 @@ async function run(
   const ranked = prepared?.ranked(limit) ?? []
   if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, ranked))
   const hits = opened?.hits ?? ranked
-  let historyParts = conversationParts(deps.conversation?.())
+  let historyParts = conversationParts(deps)
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
   const focused =
@@ -494,6 +496,7 @@ async function run(
           // Anything not clearly an overview is treated as an existence question: raw first.
           existence: routeQuestion(question) === "search",
           budgetTokens: packBudgetTokens,
+          timezone: deps.timezone,
           ...(deps.charsPerToken === undefined
             ? {}
             : { charsPerToken: deps.charsPerToken }),
@@ -507,6 +510,7 @@ async function run(
       : await buildAskPack(db, {
           hits: hits.map((h) => h.sha256),
           budgetTokens: packBudgetTokens,
+          timezone: deps.timezone,
           ...(deps.charsPerToken === undefined
             ? {}
             : { charsPerToken: deps.charsPerToken }),
@@ -563,7 +567,7 @@ async function run(
       charsPerToken
     )
   }
-  historyParts = conversationParts(deps.conversation?.())
+  historyParts = conversationParts(deps)
   const remembers = block.used.length > 0
 
   // Step 2: the model answers from the pack.
@@ -726,7 +730,10 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   const told = memoryOf(given)
   const captured =
     told === undefined ? undefined : await capture(question, given, told)
-  const memory = told === undefined ? undefined : answeringWith(question, told)
+  const rest = typeof captured === "object" ? captured.rest : undefined
+  const forText = rest !== undefined && wantsText(rest)
+  const memory =
+    told === undefined ? undefined : answeringWith(question, told, forText)
   const deps =
     memory === undefined ? withoutMemory(given) : { ...given, memory }
   if (captured === "forget") return codeAnswer(FORGET_ANSWER)
@@ -736,10 +743,10 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   }
   if (captured.only) return captureAnswer(captured)
   try {
-    const { rest } = captured
-    // A text for somebody else is written without what the owner only told eido beside it.
-    const asked = rest !== undefined && wantsText(rest) ? rest : question
-    const answered = await answerTurn(asked, {
+    // A text for somebody else is written without what the owner only told eido beside it, and
+    // nothing at all with a secret that is not kept.
+    const without = forText || captured.refused === "secret" ? rest : undefined
+    const answered = await answerTurn(without ?? question, {
       ...deps,
       // The question says a memory, new or known, or what is not kept: no step goes to a vendor.
       queue: queueWith(deps.queue, { onMac: true }),
@@ -749,7 +756,7 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
             memory: {
               ...memory,
               ...(remembersIt(captured) ? { kept: true } : {}),
-              ...(rest === undefined ? {} : { rest }),
+              ...(without === undefined ? {} : { rest: without }),
             },
           }),
     })
@@ -767,8 +774,12 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
 }
 
 /** What an answer is written with: for a text that others are to read, the wishes alone. */
-const answeringWith = (question: string, memory: AskMemory): AskMemory =>
-  wantsText(question) && !asksAboutMemories(question)
+const answeringWith = (
+  question: string,
+  memory: AskMemory,
+  forText: boolean
+): AskMemory =>
+  forText || (wantsText(question) && !asksAboutMemories(question))
     ? { ...memory, known: () => wishesOf(memory.known()) }
     : memory
 
@@ -839,6 +850,7 @@ function memoryTurn(
         text,
         {
           leanings: NO_LEANINGS,
+          timezone: deps.timezone,
           budgetTokens: deps.budgetTokens,
           conversation: deps.conversation?.(),
           charsPerToken: deps.charsPerToken,
@@ -941,14 +953,14 @@ async function routedTurn(
   client: ModelClient
 ): Promise<AskResult | { propose: AskProposer }> {
   const now = (deps.now ?? (() => new Date()))()
-  const today = isoDate(now)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const content = routeRequestContent(
-    today,
+    todayLine(now, deps.timezone),
     question,
     routing.history?.(),
     deps.budgetTokens,
-    charsPerToken
+    charsPerToken,
+    deps.timezone
   )
   if (content === null) return searchRoute(await run(question, deps, client))
   let reply
@@ -981,13 +993,14 @@ async function routedTurn(
   if (decision?.route === "read") {
     // Calendar events come from neither Things nor Drive, so only a to-do read waits.
     if (decision.area === "things") await whenFresh(deps)
-    const read = readArea(deps.db, decision.area, question, now)
+    const read = readArea(deps.db, decision.area, question, now, deps.timezone)
     if (read !== null)
       return readTurn(
         question,
         read,
         {
           budgetTokens: deps.budgetTokens,
+          now: nowLine(now, deps.timezone),
           ...(deps.charsPerToken === undefined
             ? {}
             : { charsPerToken: deps.charsPerToken }),

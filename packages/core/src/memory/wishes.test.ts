@@ -242,6 +242,7 @@ test.each<[boolean, string]>([
   [true, "What would be a nice line to Bo?"],
   [true, "Something short for Bo saying I'm late"],
   [true, "Give Bo an answer"],
+  [true, "I am a twin, and text Bo I can't come"],
   [true, "Hello. Text my mom happy birthday"],
   [true, "What can I send Cleo for her birthday?"],
   [false, "Something good for my dinner tonight"],

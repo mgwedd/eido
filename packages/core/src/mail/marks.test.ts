@@ -28,6 +28,7 @@ afterEach(() => db.close())
 
 const mailPass = (): Promise<unknown> =>
   syncReplyObligations(NOW, {
+    timezone: "Etc/UTC",
     db,
     me: [ME],
     repliesOwed: { afterDays: 2 },

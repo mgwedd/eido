@@ -116,6 +116,7 @@ const MORE_SECRETS: readonly RegExp[] = [
   /\bis (?:what|how) (?:i|we) (?:log|sign|get) (?:in|on)\b/iu,
   // "My wifi is swordfish99" and "my key phrase is blue horse".
   /\bwi-?fi\b[^.;!?\n]{0,20}(?:\b(?:is|are)|[:=]) ?(?=\S{0,30}\p{L})(?=\S{0,30}\d)\S{6}/iu,
+  /\bunlocks?\b[^.;!?\n]{0,20}\b(?:with|using) ?(?:the (?:digits?|numbers?) )?\d(?:[ .-]?\d){3,9}\b/iu,
   // "My laptop unlocks with Swordfish9", "the key is hunter22", "my p/w is hunter2".
   /\bunlock(?:s|ed)?\b[^.;!?\n]{0,20}\b(?:with|using) ?(?!1password\b)(?=\S{0,30}\p{L})(?=\S{0,30}\d)\S{6}/iu,
   /\b(?:the|my|our|its|master) (?:[\p{L}-]{1,20} )?key(?: (?:is|for\b[^.;!?\n]{1,30} is)|[:=]) ?(?!\d+-(?:day|hour|line|minute|page|step|word)s?\b)(?=\S{0,30}\p{L})(?=\S{0,30}\d)\S{6}/iu,

@@ -39,6 +39,7 @@ function ask(
   turns: RawTurn[] = fixture.store.getTurns("c1")
 ): Promise<CompactResult> {
   return compactConversation(turns, OPTIONS, {
+    timezone: "Etc/UTC",
     queue: model.queue,
     stored: storedSummary(fixture.store, "c1", () => NOW),
   })
@@ -70,6 +71,7 @@ describe("a turn left out while the conversation is summed up", () => {
       { thresholdTokens: 60, keepRecentTokens: 40, summaryChunkTokens: 20 },
       {
         queue: model.queue,
+        timezone: "Etc/UTC",
         stored: storedSummary(fixture.store, "c1", () => NOW),
       }
     )
@@ -110,6 +112,7 @@ describe("a turn left out while the conversation is summed up", () => {
     const sweep = () =>
       runDigestSweep(fixture.store, {
         queue: model.queue,
+        timezone: "Etc/UTC",
         now: () => NOW,
         failures: new Map(),
       })
@@ -221,6 +224,7 @@ describe("a long conversation's stored summary", () => {
     await ask(summarizingModel("S1"))
     const idle = summarizingModel("all of it")
     const swept = await runDigestSweep(fixture.store, {
+      timezone: "Etc/UTC",
       queue: idle.queue,
       failures: new Map(),
       now: () => new Date(fixture.clock.now.getTime() + 61 * 60_000),

@@ -1,13 +1,18 @@
 import type { DatabaseSync } from "node:sqlite"
+import { UNREAD_MIME } from "../connectors/mail/parse"
+import { PROTON_SKIPPED_MIME } from "../connectors/proton/sync"
+import { isExtractableMime } from "../extraction/ingest"
+import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import type { BriefCoverage } from "./types"
 
 const plural = (count: number, one: string, many: string): string =>
   `${count} ${count === 1 ? one : many}`
 
 /**
- * "Read N new messages and M documents since yesterday" when everything in the window was read,
- * "Read N of T new messages and M of D documents" when some was not. A brief with no lines opens
- * with `empty` and drops "since yesterday".
+ * "Looked through N new messages and M documents since yesterday" when that is all the window held,
+ * "Looked through N of T new messages and M of D documents" when some could not be. A brief with no
+ * lines opens with `empty` and drops "since yesterday". The words are true of all of them: a
+ * document in which the word search finds nothing that asks for anything is not read by the model.
  */
 export function coverageLine(
   coverage: BriefCoverage,
@@ -23,16 +28,25 @@ export function coverageLine(
   const documents = complete
     ? plural(coverage.documentsRead, "document", "documents")
     : `${coverage.documentsRead} of ${plural(coverage.documentsTotal, "document", "documents")}`
-  const read = `Read ${messages} and ${documents}`
+  const looked = `Looked through ${messages} and ${documents}`
   return hasLines
-    ? `${read}${complete ? " since yesterday" : ""}`
-    : `${empty} ${read}.`
+    ? `${looked}${complete ? " since yesterday" : ""}`
+    : `${empty} ${looked}.`
 }
 
+/** What a message is stored as: its text, or its headers alone. */
+const MESSAGE_MIMES: ReadonlySet<string> = new Set([
+  "message/rfc822",
+  PROTON_SKIPPED_MIME,
+  UNREAD_MIME,
+])
+
 /**
- * Counts documents ingested in (windowStart, windowEnd]. A document is read once it has an
- * extraction row, including `processed_empty`; one whose extraction was rejected has none. The
- * counts come from queries only.
+ * Counts the messages and documents that came in in (windowStart, windowEnd] and that extraction
+ * handles, so not to-dos, events or texts. One is read once it has an extraction row, including
+ * `processed_empty`; one whose extraction failed has none, and neither has a message that is
+ * known by its headers alone. Of a file that changed, only the version it has now counts. The counts come from
+ * queries only.
  */
 export function windowCoverage(
   db: DatabaseSync,
@@ -41,25 +55,29 @@ export function windowCoverage(
 ): Omit<BriefCoverage, "skipped"> {
   const rows = db
     .prepare(
-      `SELECT d.mime = 'message/rfc822' AS is_message,
+      `SELECT d.mime,
               COUNT(*) AS total,
               SUM(EXISTS (SELECT 1 FROM extractions e WHERE e.doc_id = d.sha256)) AS read
        FROM documents d
-       WHERE d.ingested_at > ? AND d.ingested_at <= ?
-       GROUP BY is_message`
+       WHERE d.ingested_at > ? AND d.ingested_at <= ? AND ${LIVE_DOCUMENT_PREDICATE}
+       GROUP BY d.mime`
     )
     .all(windowStart, windowEnd)
-  const counts = { messages: [0, 0], documents: [0, 0] }
+  const messages = { read: 0, total: 0 }
+  const documents = { read: 0, total: 0 }
   for (const row of rows) {
-    const bucket = row["is_message"] === 1 ? counts.messages : counts.documents
-    bucket[0] = Number(row["read"])
-    bucket[1] = Number(row["total"])
+    const mime = String(row["mime"])
+    const isMessage = MESSAGE_MIMES.has(mime)
+    if (!isMessage && !isExtractableMime(mime)) continue
+    const counts = isMessage ? messages : documents
+    counts.read += Number(row["read"])
+    counts.total += Number(row["total"])
   }
   return {
-    messagesRead: counts.messages[0] ?? 0,
-    messagesTotal: counts.messages[1] ?? 0,
-    documentsRead: counts.documents[0] ?? 0,
-    documentsTotal: counts.documents[1] ?? 0,
+    messagesRead: messages.read,
+    messagesTotal: messages.total,
+    documentsRead: documents.read,
+    documentsTotal: documents.total,
     windowStart,
     windowEnd,
   }

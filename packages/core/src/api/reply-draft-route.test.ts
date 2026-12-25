@@ -172,6 +172,7 @@ async function drafterDeps(
     queue: () => Promise.resolve(queue),
     limiter: createProposalLimiter({ maxProposalsPerHour }),
     budgetTokens: () => 2000,
+    timezone: () => Promise.resolve("Etc/UTC"),
     charsPerToken: 3,
     now: () => new Date("2030-03-01T12:00:00.000Z"),
   }

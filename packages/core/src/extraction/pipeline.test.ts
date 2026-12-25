@@ -1,4 +1,6 @@
 import type { IntentProposal } from "@eido/gate"
+import type { ExtractedFields } from "@eido/schemas"
+import { addDocs, testDoc } from "../ledger/ledger.test-support"
 import { putObligation } from "../brief/brief.test-support"
 import { fakeGate } from "../propose/propose.test-support"
 import { createCardBuilders } from "../triage/cards"
@@ -9,7 +11,11 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import { estimateTokens, requiredTokens } from "../inference/budget"
 import { ESTIMATE_BOUNDARY, plainContent } from "../inference/fence"
 import { InferenceError } from "../inference/errors"
-import { listObligations } from "../ledger/store"
+import {
+  insertExtraction,
+  insertObligation,
+  listObligations,
+} from "../ledger/store"
 import { getDocumentType, setDocumentType } from "../index/document-type"
 import type { InferenceResult, ModelClient } from "../inference/types"
 import type { Section } from "../parsers/offsets"
@@ -20,9 +26,15 @@ import {
   jsonReply,
 } from "./extraction.test-support"
 import type { Harness } from "./extraction.test-support"
-import { ExtractionError, createExtractor, quoteProbability } from "./pipeline"
+import {
+  EXTRACTION_SCHEMA,
+  ExtractionError,
+  createExtractor,
+  quoteProbability,
+} from "./pipeline"
 import { EXTRACTION_SYSTEM_PROMPT, passageMessage } from "./prompt"
 import type { ExtractionLogEvent } from "./types"
+import { FIRST_WORD_SEARCH, WORD_SEARCH } from "./word-search"
 
 const urlOf = (input: string | URL | Request): string =>
   input instanceof Request ? input.url : input.toString()
@@ -663,11 +675,11 @@ describe("an extraction record per processed document", () => {
     expect(asked).toEqual([h.docId])
     expect(chatRequests(h.server)).toEqual([])
     expect(extractionRows(h)).toMatchObject([
-      { status: "processed_empty", model: "none" },
+      { status: "processed_empty", model: WORD_SEARCH },
     ])
   })
 
-  test("no prefilter hits: zero model calls, no_candidates and one processed_empty row with model none", async () => {
+  test("no prefilter hits: zero model calls, no_candidates and one processed_empty row naming the word search", async () => {
     h = await harness("A friendly hello from Example Supply Co.", [
       NOTHING_FOUND,
     ])
@@ -680,7 +692,7 @@ describe("an extraction record per processed document", () => {
     })
     expect(chatRequests(h.server)).toEqual([])
     expect(processedEmpty(h)).toEqual([
-      { status: "processed_empty", fields_json: "{}", model: "none" },
+      { status: "processed_empty", fields_json: "{}", model: WORD_SEARCH },
     ])
     expect(listObligations(h.db)).toEqual([])
   })
@@ -946,6 +958,158 @@ describe("document type classification", () => {
   })
 })
 
+describe("a document that only the first word search looked through", () => {
+  const BILL = {
+    action: { quote: "Payment of $4,800.00 is due" },
+    party: { quote: "Example Supply Co." },
+    amount: { quote: "$4,800.00" },
+    due_date: { quote: "March 15, 2031" },
+  }
+  const passOver = (harnessed: Harness, model = FIRST_WORD_SEARCH) =>
+    insertExtraction(harnessed.db, {
+      docId: harnessed.docId,
+      schema: EXTRACTION_SCHEMA,
+      status: "processed_empty",
+      model,
+      createdAt: "2030-01-01T00:00:00.000Z",
+    })
+  /** What another mail about a bill put in the ledger; the owner has settled it since. */
+  async function settledElsewhere(
+    harnessed: Harness,
+    over: {
+      party?: string
+      due?: string | null
+      minor?: number | null
+      reference?: string
+    }
+  ): Promise<void> {
+    const { db, entityId } = harnessed
+    const [docId = ""] = addDocs(db, [testDoc("reminder", { entityId })])
+    const span = { start: 0, end: 4 }
+    const {
+      party = "Example Supply",
+      due = "2031-03-15",
+      minor = 480000,
+    } = over
+    const fields: ExtractedFields = {
+      action: { raw: "Pay the bill", span },
+      party: { raw: party, span },
+      ...(due === null
+        ? {}
+        : { due_date: { raw: due, span, status: "parsed", value: due } }),
+      ...(minor === null
+        ? {}
+        : {
+            amount: {
+              raw: String(minor),
+              span,
+              status: "parsed",
+              value: { amount_minor: minor, currency: "USD" },
+            },
+          }),
+      ...(over.reference === undefined
+        ? {}
+        : { reference_number: { raw: over.reference, span } }),
+    }
+    await insertExtraction(db, {
+      docId,
+      schema: EXTRACTION_SCHEMA,
+      status: "extracted",
+      fields,
+      confidence: Object.fromEntries(
+        Object.keys(fields).map((field) => [field, 1])
+      ),
+      model: "stub-model",
+      createdAt: "2030-01-01T00:00:00.000Z",
+    })
+    await insertObligation(db, {
+      entityId,
+      action: "Pay the bill",
+      status: "done",
+      docId,
+      span,
+    })
+  }
+
+  test("is read once more when asked to, once only, and never on a plain ingest", async () => {
+    h = await harness(INVOICE, [items(BILL)])
+    await passOver(h)
+    const { extractor, docId } = h
+
+    expect((await extractor.extractDocument(docId)).status).toBe(
+      "already_processed"
+    )
+    expect(chatRequests(h.server)).toEqual([])
+    expect(
+      await extractor.extractDocument(docId, { again: true })
+    ).toMatchObject({ status: "ok", verified: 1 })
+    expect(
+      (await extractor.extractDocument(docId, { again: true })).status
+    ).toBe("already_processed")
+    expect(listObligations(h.db)).toHaveLength(1)
+    expect(chatRequests(h.server)).toHaveLength(1)
+  })
+
+  test.each([WORD_SEARCH, "stub-model"])(
+    "is not read again after %s went through it",
+    async (reader) => {
+      h = await harness(INVOICE, [items(BILL)])
+      await passOver(h)
+      await passOver(h, reader)
+      const result = await h.extractor.extractDocument(h.docId, { again: true })
+      expect(result.status).toBe("already_processed")
+      expect(chatRequests(h.server)).toEqual([])
+    }
+  )
+
+  test("is not classified a second time", async () => {
+    h = await harness("A friendly hello.", [jsonReply({ type: "Letter" })], {
+      config: { classifyDocumentType: true },
+    })
+    await passOver(h)
+    await setDocumentType(h.db, h.docId, { type: "Letter", source: "model" })
+    await h.extractor.extractDocument(h.docId, { again: true })
+    expect(chatRequests(h.server)).toEqual([])
+  })
+
+  test.each([
+    ["the same amount and day", {}],
+    ["the same amount and day under another name", { party: "Billing" }],
+    ["the same party and amount, with no day", { due: null }],
+    ["the same party and day, with no amount", { minor: null }],
+  ])(
+    "adds no second bill when the ledger already has one with %s, settled or not",
+    async (_name, over) => {
+      h = await harness(INVOICE, [items(BILL)])
+      await passOver(h)
+      await settledElsewhere(h, over)
+      const result = await h.extractor.extractDocument(h.docId, { again: true })
+      expect(result).toMatchObject({ status: "ok", verified: 0, dropped: 1 })
+      expect(listObligations(h.db).map((o) => o.status)).toEqual(["done"])
+      expect(
+        (await h.extractor.extractDocument(h.docId, { again: true })).status
+      ).toBe("already_processed")
+    }
+  )
+
+  test.each([
+    ["another amount", { minor: 1000 }],
+    ["another day", { due: "2031-04-15" }],
+    ["another party and no day", { party: "Harbor Water", due: null }],
+    ["another reference number", { reference: "INV-9999" }],
+  ])("adds a bill next to one with %s", async (_name, over) => {
+    h = await harness(INVOICE, [
+      items({ ...BILL, reference_number: { quote: "INV-2041" } }),
+    ])
+    await passOver(h)
+    await settledElsewhere(h, over)
+    await h.extractor.extractDocument(h.docId, { again: true })
+    expect(listObligations(h.db).map((o) => o.status)).toEqual(
+      expect.arrayContaining(["done", "open"])
+    )
+  })
+})
+
 describe("prefilter and sampling", () => {
   test("a 200-page document with 60 hits is sampled evenly across its length", async () => {
     const sections: Section[] = Array.from({ length: 200 }, (_, page) => ({
@@ -976,7 +1140,7 @@ describe("prefilter and sampling", () => {
 describe("token budget: refuse or skip, never truncate", () => {
   const LONG = `Tenant may terminate early. ${"Clause text continues here. ".repeat(50)}`
   const SHORT = "Give notice to renew."
-  const TWO = `${SHORT}\n\n${LONG}`
+  const TWO = `${SHORT}\n\nNothing else.\n\n${LONG}`
 
   test("a budget below the smallest passage refuses with no request and no row", async () => {
     h = await harness(TWO, [NOTHING_FOUND], { config: { tokenBudget: 500 } })
@@ -1221,6 +1385,8 @@ describe("the result holds extracted fields only", () => {
   test("a sentinel quote is in the result and a sentinel from an un-extracted passage is not", async () => {
     const text = [
       "Please renew the license. Fee: SENTINEL-QUOTE-7F3K.",
+      "",
+      "The office is on the first floor.",
       "",
       "A separate notice mentions SENTINEL-HIDDEN-Q9ZX.",
     ].join("\n")

@@ -84,6 +84,7 @@ const sweep = (model = summarizingModel("They planned a garden.")) => {
   clock = new Date(clock.getTime() + 2 * 3_600_000)
   return runDigestSweep(conversations, {
     queue: model.queue,
+    timezone: "Etc/UTC",
     now: () => clock,
     failures: new Map(),
   })
@@ -436,6 +437,7 @@ describe("forgetting", () => {
     const model = summarizingModel()
     const outcome = await dispatchCommand("/compact", "c1", {
       store: conversations,
+      timezone: "Etc/UTC",
       queue: model.queue,
       options: { thresholdTokens: 400, keepRecentTokens: 100 },
     })
@@ -523,6 +525,7 @@ describe("what was under way when a memory went", () => {
       { thresholdTokens: 400, keepRecentTokens: 100 },
       {
         queue: model.queue,
+        timezone: "Etc/UTC",
         stored: storedSummary(conversations, "c1", () => clock),
       }
     )

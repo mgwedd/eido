@@ -114,6 +114,7 @@ function model(replies: unknown[]): Model {
 
 function deps(queue: InferenceQueue, gate?: Gate): VoiceTurnDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue,
     budgetTokens: 3000,
@@ -416,6 +417,7 @@ describe("memories in a voice turn", () => {
     const { spoken } = await voiceTurn(transcript, caller, {
       db,
       queue: model.queue,
+      timezone: "Etc/UTC",
       budgetTokens: 3000,
       memory: {
         known: () => ({ memories: store.list() }),

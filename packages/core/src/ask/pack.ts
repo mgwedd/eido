@@ -12,9 +12,10 @@ import {
 } from "../context/pack-store"
 import type { ContextPack, PackBlock, PackMember } from "../context/pack-store"
 import { COMPACTION_LEGEND } from "../context/compact"
+import { shownTime } from "../context/owners-time"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import { fence, plainContent, toMaterial } from "../inference/fence"
-import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
+import { LIVE_DOCUMENT_PREDICATE, OCCURRED_AT } from "../index/heads"
 import { compareUnits, matchingPassages, termHits } from "./passages"
 import type { Passage, RankedUnit } from "./passages"
 import type { SourceView } from "./types"
@@ -24,6 +25,8 @@ export interface AskPackArgs {
   /** sha256 of each search hit, best first. The first one seeds the pack. */
   hits: string[]
   budgetTokens: number
+  /** The owner's IANA time zone: the pack's dates are shown on its clock. */
+  timezone: string
   charsPerToken?: number
   /** Set for a focused request: the pack is ranked passages and whole documents, not a thread. */
   focus?: AskFocus
@@ -55,7 +58,7 @@ export function focusDoc(
 ): FocusDoc {
   const row = db
     .prepare(
-      `SELECT d.source, t.title, t.body, t.occurred_at, t.attachment_of,
+      `SELECT d.source, t.title, t.body, ${OCCURRED_AT} AS occurred_at, t.attachment_of,
          (SELECT address FROM mail_addresses a WHERE a.sha256 = d.sha256 AND a.role = 'from'
           ORDER BY position LIMIT 1) AS sender,
          (SELECT sender FROM message_facts f WHERE f.sha256 = d.sha256) AS message_sender
@@ -86,7 +89,8 @@ export function focusDoc(
 function excerptEntry(
   doc: FocusDoc,
   passages: readonly Passage[],
-  tag: string
+  tag: string,
+  timezone: string
 ): PackBlock {
   const text = passages
     .map((p) => doc.body.slice(p.start, p.end))
@@ -95,16 +99,19 @@ function excerptEntry(
     tag,
     label: doc.label,
     block: fence(
-      toMaterial(`${doc.title} | ${doc.occurredAt}\n${text}`, {
-        source:
-          doc.label === "messages"
-            ? "message"
-            : doc.attachment
-              ? "attachment"
-              : "mail",
-        part: "excerpt",
-        ...(doc.from === undefined ? {} : { from: doc.from }),
-      })
+      toMaterial(
+        `${doc.title} | ${shownTime(doc.occurredAt, timezone)}\n${text}`,
+        {
+          source:
+            doc.label === "messages"
+              ? "message"
+              : doc.attachment
+                ? "attachment"
+                : "mail",
+          part: "excerpt",
+          ...(doc.from === undefined ? {} : { from: doc.from }),
+        }
+      )
     ),
   }
 }
@@ -135,7 +142,8 @@ async function buildFocusedPack(
   hits: readonly string[],
   focus: AskFocus,
   budgetTokens: number,
-  charsPerToken: number
+  charsPerToken: number,
+  timezone: string
 ): Promise<ContextPack | ContextRefusal> {
   const docs = new Map<string, FocusDoc>()
   const units: { unit: RankedUnit; doc: FocusDoc }[] = []
@@ -184,9 +192,18 @@ async function buildFocusedPack(
         : [...(previous?.passages ?? []), unit.passage].sort(byStart)
     const tokens =
       passages === null
-        ? packEntry(db, doc.sha256, widestTag, charsPerToken, viewOf(doc))
-            .member.tokens
-        : entryTokens(excerptEntry(doc, passages, widestTag), charsPerToken)
+        ? packEntry(
+            db,
+            doc.sha256,
+            widestTag,
+            charsPerToken,
+            timezone,
+            viewOf(doc)
+          ).member.tokens
+        : entryTokens(
+            excerptEntry(doc, passages, widestTag, timezone),
+            charsPerToken
+          )
     const added = tokens - (previous?.tokens ?? 0)
     if (used + added > budgetTokens) {
       if (chosen.size === 0)
@@ -212,13 +229,14 @@ async function buildFocusedPack(
         doc.sha256,
         tag,
         charsPerToken,
+        timezone,
         viewOf(doc)
       )
       blocks.push(entry)
       members.push(member)
       continue
     }
-    const entry = excerptEntry(doc, passages, tag)
+    const entry = excerptEntry(doc, passages, tag, timezone)
     blocks.push(entry)
     members.push({
       tag,
@@ -245,6 +263,7 @@ async function buildFocusedPack(
 export async function buildZoomPack(
   db: DatabaseSync,
   items: readonly ZoomItem[],
+  timezone: string,
   charsPerToken: number = DEFAULT_CHARS_PER_TOKEN,
   store = true
 ): Promise<ContextPack> {
@@ -261,7 +280,7 @@ export async function buildZoomPack(
     const doc = focusDoc(db, sha256)
     const passages = [...list].sort(byStart)
     const tag = `[M${String(members.length + 1)}]`
-    const entry = excerptEntry(doc, passages, tag)
+    const entry = excerptEntry(doc, passages, tag, timezone)
     blocks.push(entry)
     members.push({
       tag,
@@ -326,12 +345,13 @@ export async function buildAskPack(
       args.hits,
       args.focus,
       args.budgetTokens,
-      charsPerToken
+      charsPerToken,
+      args.timezone
     )
   const base = await assembleContext(
     db,
     { seed: top, task: "ask", budgetTokens: args.budgetTokens },
-    { charsPerToken }
+    { charsPerToken, timezone: args.timezone }
   )
   if ("refused" in base) return base
 
@@ -342,7 +362,13 @@ export async function buildAskPack(
   for (const hit of rest) {
     if (included.has(hit)) continue
     const tag = `[M${String(members.length + 1)}]`
-    const { entry, member } = packEntry(db, hit, tag, charsPerToken)
+    const { entry, member } = packEntry(
+      db,
+      hit,
+      tag,
+      charsPerToken,
+      args.timezone
+    )
     if (used + member.tokens > args.budgetTokens) continue
     used += member.tokens
     blocks.push(entry)

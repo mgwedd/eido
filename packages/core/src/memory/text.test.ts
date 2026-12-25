@@ -87,6 +87,7 @@ describe("memoryText", () => {
     "My social is 078 05 1120",
     "Mine is 078 05 1120",
     "My laptop unlocks with Swordfish9",
+    "My phone unlocks with 4821",
     "My wifi is called Home and the key is hunter22",
     "My master key is Swordfish9",
     "My p/w is hunter2",

@@ -374,7 +374,24 @@ describe("what is left of a message for a text to somebody else", () => {
     [`Remember I am a twin, and email Cleo hello`, "email Cleo hello"],
     [`${TWIN} I need a reply to Cleo`, "I need a reply to Cleo"],
     [`${TWIN} ${DRAFT}:\n> When?`, `${DRAFT}:\n> When?`],
-    // Who is meant stays known.
+    [`Remember that I am a twin - ${DRAFT}`, DRAFT],
+    [`I am a twin. Please remember this and ${DRAFT}`, DRAFT],
+    [`Remember that I have a cat and a dog, and ${DRAFT}`, DRAFT],
+    [`Remember that I have asthma and start work at 6. ${DRAFT}`, DRAFT],
+    // Who is meant stays known, where only that can be meant.
+    [
+      "Remember that Kim is my ex. Write to my mom and tell her I miss her",
+      "Write to my mom and tell her I miss her",
+    ],
+    [
+      "Remember that Tom's wife is Ana. Write her a birthday card",
+      "Write her (Ana) a birthday card",
+    ],
+    ["Remember that I moved to Berlin. Write her a card", "Write her a card"],
+    [
+      "Remember that my sister is Finnish. Write her a card",
+      "Write her (my sister) a card",
+    ],
     [
       "Remember that my landlord is Cleo. Draft a reply to her",
       "Draft a reply to her (Cleo)",
@@ -405,6 +422,19 @@ describe("what is left of a message for a text to somebody else", () => {
       DRAFT,
     ],
     [`Remember my password. It is hunter2. ${DRAFT}`, DRAFT],
+    [
+      "Remember my PIN is 4821. Write a thank you note to Bo",
+      "Write a thank you note to Bo",
+    ],
+    [
+      "My wifi password is hunter2x. Write a welcome note for my guests",
+      "Write a welcome note for my guests",
+    ],
+    [
+      "Remember that my wifi is Harbor and the password is hunter2x, and write a welcome card for Ana",
+      "write a welcome card for Ana",
+    ],
+    ["Remember my alarm code is 4821. Send it to Bo", "Send it to Bo"],
   ])("and no secret that is not kept: %j", async (message, rest) => {
     const captured = await real(message)
     expect(captured).toMatchObject({ refused: "secret", only: false, rest })
@@ -415,6 +445,9 @@ describe("what is left of a message for a text to somebody else", () => {
     `I am vegan. ${DRAFT}`,
     "Remember that I am vegan so draft a mail to the hotel about it",
     "I like Bo so write him a card, and note that I hate rhymes",
+    "Remember that my new address is 12 Elm Lane. Send it to Bo",
+    "Remember that I am vegan. Draft a mail to the hotel about it",
+    "Remember that Dana's birthday is June 3 and add it to my calendar",
     // Nothing else is asked.
     "Remember that I am a twin.",
     "Remember that I like tea, coffee and long walks. It is great!",
@@ -424,6 +457,32 @@ describe("what is left of a message for a text to somebody else", () => {
     const captured = await real(message, ["I am vegan"])
     expect(captured ?? {}).not.toHaveProperty("rest")
   })
+})
+
+test.each([
+  [[], true],
+  [["I am a twin"], true],
+  [[], false],
+])(
+  "what is left does not hang on what the model picks: %j, asks %j",
+  async (kept, asks) => {
+    const captured = await createRemember({ store: fakeStore(), memoryText })(
+      "Remember that I am a twin. Draft a reply to Cleo",
+      fakeModel({ "ask.remember": { ...picked(kept), asks } }).queue
+    )
+    expect(captured).toMatchObject({
+      only: false,
+      rest: "Draft a reply to Cleo",
+    })
+  }
+)
+
+test("a request that needs what was told is not lost with it", async () => {
+  const captured = await say(
+    "Remember that Dana's birthday is June 3 and add it to my calendar",
+    picked([])
+  )
+  expect(captured.captured?.only).toBe(false)
 })
 
 describe("what is saved", () => {

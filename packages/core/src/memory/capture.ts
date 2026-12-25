@@ -743,16 +743,18 @@ function withoutSecrets(
   }
 }
 
+/** What joins a clause to the next one, at its end. */
+const ENDS_JOINED = /(?:[\s,;–—-]+(?:and|so|then|but|also)?)+$/iu
 /** Where a sentence may go on with something else. */
-const CLAUSE_END = /[,;–—]\s|\s(?:and|so|then|but)\s/giu
+const CLAUSE_END = /[,;–—]\s|\s-\s|\s(?:and|so|then|but|also)\s/giu
 const JOINS =
-  /^[\s,;–—]*(?:(?:and|so|then|but|also)(?![\p{L}\p{N}\p{M}'’-])[\s,]*)*/iu
+  /^[\s,;–—-]*(?:(?:and|so|then|but|also)(?![\p{L}\p{N}\p{M}'’-])[\s,]*)*/iu
 /** What is said of somebody, and not asked for. */
 const SAYS =
   /^(?:i|i['’]\p{L}+|my|we|we['’]\p{L}+|our|he|she|they|it|his|her|their|its|that|this|those|these|not|never|always|no)(?![\p{L}\p{N}\p{M}-])/iu
 const NEEDS = /^(?:i|we)(?:['’]d| would)? (?:need|want|like)\b/iu
 const DOES = new RegExp(
-  `^${LEAD}(?:add|archive|book|call|cancel|change|check|compare|create|delete|explain|file|find|get|give|help|list|look|make|mark|move|open|order|plan|pull|put|read|remind|reschedule|schedule|search|set|show|start|suggest|summari[sz]e|tell|turn|update)\\b`,
+  `^${LEAD}(?:add|archive|book|call|cancel|change|check|compare|create|delete|explain|file|find|get|give|help|list|look|make|mark|move|open|order|plan|pull|put|read|remind|reschedule|schedule|search|set|show|suggest|summari[sz]e|tell|turn|update)\\b`,
   "iu"
 )
 /** Whether a clause asks eido for something besides remembering. */
@@ -764,7 +766,7 @@ const isRequest = (clause: string): boolean =>
 
 /** "…, and remember my code is 4821", after a request. */
 const KEEP_AFTER = new RegExp(
-  `(?:[,;–—]\\s*|\\s)(?:(?:and|also|but)\\s+)*(?:please\\s+)?${KEEP_VERB}\\b`,
+  `(?:[,;–—]\\s*|\\s(?:and|also|but)\\s+)(?:(?:and|also|but)\\s+)*(?:please\\s+)?${KEEP_VERB}\\b`,
   "iu"
 )
 /** "Remember that", about what was said just before. */
@@ -772,9 +774,19 @@ const KEEP_BARE = new RegExp(
   `^${LEAD}${KEEP_VERB}(?:\\s+(?:that|this|it))?(?:,?\\s+please)?[\\s.!]*$`,
   "iu"
 )
-/** "So draft a mail about it": the request needs what comes before it. */
-const ABOUT_IT =
-  /\b(?:about|because of|for|with) (?:it|that|this)(?=[\s.,!?]*$)/iu
+/** The first clause of `text`. */
+const firstClause = (text: string): string => {
+  const [end] = text.matchAll(CLAUSE_END)
+  return end === undefined ? text : text.slice(0, end.index)
+}
+/**
+ * "Add it to my calendar", "draft a mail to the hotel about it": a request that needs what was
+ * said before it.
+ */
+const POINTS_BACK = new RegExp(
+  `^${LEAD}[\\p{L}'’-]+ (?:it|this|that|them)(?= (?:to|in|into|on|onto|for|with|as|at|by|down|up|out|off|over)\\b|[\\s.,!?]*$)|\\b(?:about|because of|for|with) (?:it|this|that)(?=[\\s.,!?]*$)`,
+  "iu"
+)
 
 /**
  * The part of a sentence that is only told to eido, when it was asked to remember it or when it
@@ -795,40 +807,56 @@ function toldPart(
   }
   for (const { index } of text.matchAll(CLAUSE_END)) {
     const after = text.slice(index).replace(JOINS, "")
-    if (index === 0 || !isRequest(after)) continue
-    if (hasSecret(after)) return all
-    return !secret && ABOUT_IT.test(after)
-      ? undefined
+    if (index === 0 || !isRequest(firstClause(after))) continue
+    return hasSecret(after)
+      ? all
       : { start: 0, end: text.length - after.length }
   }
   return all
 }
 
-/** Who "her" or "him" is, by the words that were taken out before it. */
-const NAMED =
-  /(?<=\S\s|^)(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Remember|Please|Note)\p{Lu}[\p{Ll}\p{M}]+/u
+const NAME = "\\p{Lu}[\\p{Ll}\\p{M}'’-]+(?: \\p{Lu}[\\p{Ll}\\p{M}'’-]+)?"
+/** "Dana is my sister" and "my landlord is Cleo". */
+const NAMED = new RegExp(
+  `(?<![\\p{L}'’-])(?!Remember|Please|Note)${NAME}(?= (?:is|was|has|had) )|(?<= (?:is|was|called|named) )${NAME}`,
+  "gu"
+)
+/** "My sister is Finnish" names nobody. */
+const NO_NAME =
+  /^(?:\p{L}+(?:ish|ese|ican|ean)|\p{L}{2,}ian|German|French|Dutch|Greek|Swiss|Czech|Thai|Muslim|Catholic|Protestant|Buddhist|Hindu|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|(?:Janu|Febru)ary|March|April|May|June|July|August|(?:Septem|Octo|Novem|Decem)ber)$/u
 const RELATED =
-  /\bmy [\p{L}-]+(?: [\p{L}-]+)?(?= (?:is|was|has|had|likes?|loves?|hates?|lives?|works?|needs?|wants?)\b)/iu
+  /\bmy [\p{L}-]+(?: [\p{L}-]+)?(?= (?:is|was|has|had|likes?|loves?|hates?|lives?|works?|needs?|wants?)\b)/giu
+/**
+ * Says who "her" or "him" is when only the words that were taken out do, and leave no doubt.
+ */
 function withWho(rest: string, told: string): string {
   const at = rest.search(/\b(?:her|him)\b/iu)
-  if (at === -1 || /(?<=\s)\p{Lu}[\p{Ll}\p{M}]/u.test(rest.slice(0, at)))
+  const before = rest.slice(0, at)
+  if (
+    at === -1 ||
+    /(?<=\s)\p{Lu}[\p{Ll}\p{M}]|\b(?:my|our)\b/u.test(before)
+  )
     return rest
-  const who = NAMED.exec(told)?.[0] ?? RELATED.exec(told)?.[0]
-  return who === undefined
-    ? rest
-    : `${rest.slice(0, at + 3)} (${who})${rest.slice(at + 3)}`
+  const found = (pattern: RegExp) =>
+    [...told.matchAll(pattern)].map(([who]) => who)
+  const names = found(NAMED).filter((name) => !NO_NAME.test(name))
+  const who = names.length > 0 ? names : found(RELATED)
+  return who.length === 1
+    ? `${before}${rest.slice(at, at + 3)} (${who.join("")})${rest.slice(at + 3)}`
+    : rest
 }
 
 /**
  * What a text for somebody else is written from: the message without what the owner only asks to
- * be remembered, and without a secret that is not kept. Nothing when no request, or all of it, is left.
+ * be remembered, and without a secret that is not kept. No `rest` when no request is left, or when the
+ * request needs what was told. `asks` says whether something is asked for either way.
  */
 function restOf(
   { own, tail }: Pick<Typed, "own" | "tail">,
   secrets: readonly Span[],
   memoryText: RememberDeps["memoryText"],
   keeps = true
-): { rest?: string } {
+): { asks: boolean; rest?: string } {
   const hasSecret = (text: string) => isSecret(text, memoryText)
   const sentences = sentencesOf(own)
   const told: Span[] = []
@@ -852,12 +880,21 @@ function restOf(
       (goesOn && !isRequest(text))
     ) {
       const part = toldPart(text, secret, hasSecret)
-      if (part !== undefined)
+      if (part !== undefined) {
         told.push({ start: start + part.start, end: start + part.end })
+        // "Remember this and draft a reply" is about the sentence before.
+        if (
+          keeps &&
+          before !== undefined &&
+          KEEP_BARE.test(text.slice(0, part.end).replace(ENDS_JOINED, "")) &&
+          !isRequest(own.slice(before.start, before.end))
+        )
+          told.push(before)
+      }
       goesOn = part?.end === text.length && !/[.!?]\s*$/u.test(text)
     } else goesOn = false
   }
-  if (told.length === 0) return {}
+  if (told.length === 0) return { asks: false }
   let left = ""
   let at = 0
   for (const { start, end } of told.sort((a, b) => a.start - b.start)) {
@@ -866,13 +903,18 @@ function restOf(
   }
   left += own.slice(at)
   const rest = `${left.trim()}${/^\s/u.test(tail) ? "" : " "}${tail}`.trim()
-  if (
-    !sentencesOf(rest).some(({ start, end }) =>
-      isRequest(rest.slice(start, end))
-    )
+  const requests = sentencesOf(rest).map(({ start, end }) =>
+    rest.slice(start, end)
   )
-    return {}
+  if (!requests.some(isRequest)) return { asks: false }
+  if (
+    secrets.length === 0 &&
+    !/[\p{L}\p{N}]/u.test(tail) &&
+    POINTS_BACK.test(firstClause(requests[0] ?? ""))
+  )
+    return { asks: true }
   return {
+    asks: true,
     rest: withWho(
       rest,
       told.map(({ start, end }) => own.slice(start, end)).join(" ")
@@ -929,7 +971,7 @@ export function askedUntyped(
   )
   if (asked.length === 0) return undefined
   const toDo = TO_DO.test(own)
-  const rest = restOf(
+  const { asks, ...rest } = restOf(
     typed,
     withoutSecrets(own, memoryText).told,
     memoryText,
@@ -938,8 +980,7 @@ export function askedUntyped(
   return {
     remembered: [],
     refused: "untyped",
-    only:
-      !more && isDone(besides(own, asked)) && !toDo && rest.rest === undefined,
+    only: !more && isDone(besides(own, asked)) && !toDo && !asks,
     ...rest,
   }
 }
@@ -970,11 +1011,11 @@ export function createRemember(deps: RememberDeps): Remember {
     )
     if (!sentences.some((s) => isCue(own.slice(s.start, s.end)))) {
       if (!secret) return undefined
-      const rest = restOf(part, toldSecrets, memoryText)
+      const { asks, ...rest } = restOf(part, toldSecrets, memoryText)
       return {
         remembered: [],
         refused: "secret",
-        only: !more && isDone(besides(own, [])) && rest.rest === undefined,
+        only: !more && isDone(besides(own, [])) && !asks,
         ...rest,
       }
     }
@@ -1071,12 +1112,12 @@ export function createRemember(deps: RememberDeps): Remember {
     if (remembered.length === 0 && refused === undefined && !known)
       return undefined
     // Asked to keep something it did not: a to-do said as "remember", so the turn goes on with it.
+    const later = missed.some(({ start, end }) =>
+      TO_DO.test(own.slice(start, end))
+    )
     const toDo =
-      picked !== undefined &&
-      missed.length > 0 &&
-      (picked.asks ||
-        missed.some(({ start, end }) => TO_DO.test(own.slice(start, end))))
-    const rest = restOf(part, toldSecrets, memoryText, !toDo)
+      picked !== undefined && missed.length > 0 && (picked.asks || later)
+    const { asks, ...rest } = restOf(part, toldSecrets, memoryText, !later)
     return {
       remembered,
       ...(refused === undefined ? {} : { refused }),
@@ -1089,7 +1130,7 @@ export function createRemember(deps: RememberDeps): Remember {
           picked?.asks === true &&
           kept.some(({ start, end }) => HAS_CLAUSES.test(own.slice(start, end)))
         ) &&
-        rest.rest === undefined &&
+        !asks &&
         isDone(besides(own, [...kept, ...turnedDown, ...missed])),
       ...rest,
     }
