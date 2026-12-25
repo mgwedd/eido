@@ -160,7 +160,7 @@ function SettingsConfirmation({
             href={thingHref("connections", { connector: ceremony.target })}
             className={LINK}
           >
-            Re-pin in Connections
+            Review in {thingOf("connections").title}
           </Link>
         ) : ceremony.target === "file-roots" ? (
           <ReviewFoldersLink request={ceremony.payload} />
