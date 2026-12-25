@@ -50,7 +50,7 @@ export const hideInWords = (hide: readonly AccessHide[]): string =>
 const ABOUT_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   email: "who, when and the subject",
   // A conversation has no subject, so the model on the Mac writes one.
-  texts: "who, when and a line Eido writes about what was said",
+  texts: "who, when and a line eido writes about what was said",
   money: "who, when and the subject",
   docs: "who, when and the title",
   calendar: "who, when and the title",

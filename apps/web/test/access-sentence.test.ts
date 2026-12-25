@@ -151,7 +151,7 @@ describe("the sentence of what is on screen", () => {
     expect(
       say(rulesWith(), at("group:example-nursery", { area: "texts" }))
     ).toBe(
-      "Claude gets who, when and a line Eido writes about what was said of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
+      "Claude gets who, when and a line eido writes about what was said of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
     )
   })
 

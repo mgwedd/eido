@@ -63,7 +63,7 @@ describe("what a change does, one line for each rule", () => {
     }
     expect(said(bare(), next)).toEqual([
       "+ Email for Claude: a short summary → every word; contact details and amounts no longer hidden",
-      "- Texts for Claude: who, when and a line Eido writes about what was said → nothing",
+      "- Texts for Claude: who, when and a line eido writes about what was said → nothing",
       "- Documents for Claude: names and places and dates hidden too",
       "+ Calendar for Claude: sensitive subjects no longer hidden",
       "- To-dos for Claude: asks before every change",
@@ -232,7 +232,7 @@ describe("the offers of the newest defaults", () => {
   test("each is one short line with only what is different from now", () => {
     expect(short(first)).toEqual([
       "closed, Email: a short summary. eido also answers its questions and says who’s owed a reply",
-      "closed, Texts: who, when and a line Eido writes about what was said",
+      "closed, Texts: who, when and a line eido writes about what was said",
       "closed, Money: who, when and the subject",
       "closed, Documents: a short summary",
       "Calendar: contact details no longer hidden",

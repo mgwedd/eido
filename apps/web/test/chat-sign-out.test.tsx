@@ -68,7 +68,7 @@ beforeEach(() => {
     "fetch",
     withAskThreads(
       (input) => {
-        calls.push(String(input))
+        if (typeof input === "string") calls.push(input)
         return Promise.resolve(new Response(null, { status: 503 }))
       },
       { list: listOf(rentalListed) }

@@ -297,7 +297,7 @@ describe("saving", () => {
     expect(changes()).toEqual([
       "Balanced to Relay",
       "Email for Claude: a short summary to every word; sensitive subjects, contact details and amounts no longer hidden; sends without asking to businesses you’ve emailed before, and asks for the rest",
-      "Texts for Claude: who, when and a line Eido writes about what was said to every word; sensitive subjects, contact details and amounts no longer hidden",
+      "Texts for Claude: who, when and a line eido writes about what was said to every word; sensitive subjects, contact details and amounts no longer hidden",
       "Money for Claude: who, when and the subject to every word; sensitive subjects, contact details and amounts no longer hidden",
       "Documents for Claude: a short summary to every word; sensitive subjects, contact details and amounts no longer hidden",
       "Calendar for Claude: most to every word; sensitive subjects no longer hidden",
@@ -325,7 +325,7 @@ describe("saving", () => {
     render(undefined, { start: { thing: "area:texts", party: "claude" } })
     key(slider("Gets"), "End")
     expect(changes()).toEqual([
-      "Texts for Claude: who, when and a line Eido writes about what was said to every word",
+      "Texts for Claude: who, when and a line eido writes about what was said to every word",
       "What Claude reads leaves your Mac and can’t be taken back. Hiding works well, not perfectly.",
     ])
     expect(confirm().textContent).toBe("Allow with passkey")
@@ -540,7 +540,7 @@ describe("saving", () => {
     expect(read()).toBe("")
     await wait(1)
     expect(read()).toBe(
-      "Opens: Texts for Claude, who, when and a line Eido writes about what was said to every word. Needs your passkey."
+      "Opens: Texts for Claude, who, when and a line eido writes about what was said to every word. Needs your passkey."
     )
   })
 
@@ -821,8 +821,8 @@ describe("the sentence", () => {
       kept,
       { ...kept, thing: "group:email/garden" },
     ])
-    await pickIn("party", "Eido")
-    expect(sentence()).toMatch(/^Eido works on email/)
+    await pickIn("party", "eido")
+    expect(sentence()).toMatch(/^eido works on email/)
   })
 
   test("anything has the topic looked for in every area, which opens those too", async () => {
@@ -1155,7 +1155,7 @@ describe("joining by tapping", () => {
     expect(bar()).toBeNull()
     tap(port(0))
     await click(node("eido"))
-    expect(said()).toBe("Eido is joined to Email already.")
+    expect(said()).toBe("eido is joined to Email already.")
   })
 
   test("a kind that only takes away cannot be joined where there is nothing", async () => {
@@ -1184,7 +1184,7 @@ describe("the graph's question and its room", () => {
     render()
     expect(caption()).toBe("What does Claude get?")
     await click(node("eido"))
-    expect(caption()).toBe("What may Eido do?")
+    expect(caption()).toBe("What may eido do?")
     await click(node("area:money"))
     expect(caption()).toBe("Who gets Money?")
   })
@@ -1227,7 +1227,7 @@ describe("the graph's question and its room", () => {
         )
       ).toEqual([
         ["Email", "A short summary · asks"],
-        ["Texts", "Who, when and a line Eido writes about what was said"],
+        ["Texts", "Who, when and a line eido writes about what was said"],
         ["Money", "Who, when and the subject"],
         ["Documents", "A short summary"],
         ["Calendar", "Most · asks"],
@@ -1710,7 +1710,7 @@ describe("the guide", () => {
     await click(button("Back"))
     await click(button("Back"))
     // Eido can do nothing in Money, so it is not asked about there.
-    await click(choice("Eido"))
+    await click(choice("eido"))
     await next()
     expect(() => choice("Money")).toThrow()
     await click(button("Back"))
@@ -2017,7 +2017,7 @@ describe("stopping", () => {
     expect(onSave).not.toHaveBeenCalled()
     expect(changes()).toEqual([
       "Kai Mercer in email for Claude: a short summary to nothing; may change nothing",
-      "Kai Mercer in texts for Claude: who, when and a line Eido writes about what was said to nothing",
+      "Kai Mercer in texts for Claude: who, when and a line eido writes about what was said to nothing",
     ])
     await click(button("Cancel rule"))
     expect(changes()).toEqual(["Nothing changes for anyone."])
@@ -2033,7 +2033,7 @@ describe("stopping", () => {
       act: 0,
     })
     expect(document.activeElement?.textContent).toBe(
-      "Eido changes nothing in Email now."
+      "eido changes nothing in Email now."
     )
   })
 })

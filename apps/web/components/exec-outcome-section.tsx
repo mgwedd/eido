@@ -7,6 +7,7 @@ import Link from "next/link"
 import { Button } from "@eido/ui/components/button"
 import { AlteredApproval } from "@/components/altered-approval"
 import { ReadProblem } from "@/components/day-section"
+import { Exact } from "@/components/exact"
 import { Dot, ThingRow } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { signedOut } from "@/hooks/use-read"
@@ -16,7 +17,6 @@ import { formatDayTime, intentHref } from "@/lib/activity"
 import { displayName } from "@/lib/connectors"
 import {
   RETRY_FAILURE_TEXT,
-  SENT_TEXT,
   SETTLE_FAILURE_TEXT,
   isAltered,
   loadNotRun,
@@ -46,16 +46,25 @@ type RetryUi =
   | { phase: "settled" }
   | { phase: "unsettled"; reason: SettleFailure }
 
+/** The last answer said aloud: the write a retry ran, or the words for a saved answer. */
+type Notice = { ran: NotRunRow } | { said: string }
+
 type Lookup = "idle" | "checking" | "error"
 
+/** Its own title, else what Things calls the to-do. */
+function titleOf(row: NotRunRow, todos: ThingsTodos): string | undefined {
+  const todo =
+    row.thingsTodoId === undefined ? undefined : todos.get(row.thingsTodoId)
+  return row.title ?? (todo?.title || undefined)
+}
+
 /**
- * What the write is about: its own title, else what Things calls the to-do, and what became of that
- * to-do in Things, which can be the answer to whether it happened.
+ * What the write is about, and what became of its to-do in Things, which can be the answer to whether it happened.
  */
 function nameOf(row: NotRunRow, todos: ThingsTodos): string | undefined {
   const todo =
     row.thingsTodoId === undefined ? undefined : todos.get(row.thingsTodoId)
-  const parts = [row.title ?? (todo?.title || undefined), settledNote(todo)]
+  const parts = [titleOf(row, todos), settledNote(todo)]
   return parts.filter((part) => part !== undefined).join(" · ") || undefined
 }
 
@@ -309,7 +318,7 @@ function useNotRun(onSettled: () => void) {
   )
   const [attempt, setAttempt] = React.useState(0)
   const [retries, setRetries] = React.useState<Record<string, RetryUi>>({})
-  const [notice, setNotice] = React.useState<string | null>(null)
+  const [notice, setNotice] = React.useState<Notice | null>(null)
   // A row the gate said is no longer waiting stays, with that word, though the list drops it.
   const kept = React.useRef(new Set<string>())
   const inFlight = React.useRef(new Set<string>())
@@ -345,7 +354,8 @@ function useNotRun(onSettled: () => void) {
 
   const retry = React.useCallback(
     (id: string) => {
-      if (inFlight.current.has(id)) return
+      const row = items.find((item) => item.id === id)
+      if (row === undefined || inFlight.current.has(id)) return
       inFlight.current.add(id)
       setNotice(null)
       setRetries((current) => ({ ...current, [id]: { phase: "retrying" } }))
@@ -366,7 +376,7 @@ function useNotRun(onSettled: () => void) {
         }
         if (outcome.execution === "executed") {
           setRetries((current) => ({ ...current, [id]: { phase: "executed" } }))
-          setNotice(SENT_TEXT)
+          setNotice({ ran: row })
         } else {
           const execution = outcome.execution
           setRetries((current) => ({
@@ -378,7 +388,7 @@ function useNotRun(onSettled: () => void) {
         onSettled()
       })
     },
-    [onSettled, reload]
+    [items, onSettled, reload]
   )
 
   const settle = React.useCallback(
@@ -402,7 +412,7 @@ function useNotRun(onSettled: () => void) {
         if (list.status === "ready") show(list.items)
         if (result.settled) {
           setRetries((current) => ({ ...current, [id]: { phase: "settled" } }))
-          setNotice(result.notice)
+          setNotice({ said: result.notice })
           onSettled()
         } else {
           setRetries((current) => ({
@@ -464,11 +474,19 @@ function ExecOutcomeSection({
   const rows = state.rows.filter(
     (row) => intentId === undefined || row.id === intentId
   )
-  const todos = useThingsTodos(rows)
+  const { notice } = state
+  const ran = notice !== null && "ran" in notice ? notice.ran : null
+  const todos = useThingsTodos(ran === null ? rows : [...rows, ran])
   return (
     <>
       <p role="status" className="text-sm empty:hidden">
-        {state.notice}
+        {ran === null ? null : (
+          <>
+            <Exact>{titleOf(ran, todos) ?? describeKind(ran.kind)}</Exact> went
+            through.
+          </>
+        )}
+        {notice !== null && "said" in notice ? notice.said : null}
       </p>
       <NotRunSection
         rows={rows}

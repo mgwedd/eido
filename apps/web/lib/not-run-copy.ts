@@ -86,7 +86,7 @@ const REASONS: Readonly<
     text: `The item changed in ${place} after you approved this, so eido left it alone. Ask for the change again.`,
   }),
   old_text_not_kept: (place) => ({
-    text: `Eido could not save what the to-do says now, so an undo would have lost it. Nothing changed. Change it yourself in ${place}.`,
+    text: `eido could not save what the to-do says now, so an undo would have lost it. Nothing changed. Change it yourself in ${place}.`,
   }),
   event_changed: () => ({
     text: "The event changed after you approved this, so eido left it alone. Ask for the change again.",
@@ -148,6 +148,14 @@ const REASONS: Readonly<
   }),
 }
 
+/** The refusals that are about what eido may do; with any other it only could not. */
+const NOT_ALLOWED: ReadonlySet<string> = new Set([
+  "closed",
+  "asks_now",
+  "root_not_allowed",
+  "missing_approval",
+])
+
 /** What a code with no words of its own says, by how the write ended. */
 const OTHERWISE: Readonly<Record<NotRun, (place: string) => string>> = {
   refused: () =>
@@ -193,7 +201,9 @@ export function notRunCopy(
       : item.code === "not_started"
         ? "Approved, but it never ran"
         : item.outcome === "refused"
-          ? "Not allowed to run"
+          ? item.code !== undefined && NOT_ALLOWED.has(item.code)
+            ? "Not allowed to run"
+            : "Did not run"
           : "Did not go through",
     ...(reason ?? { text: OTHERWISE[item.outcome](place) }),
     canSettle: false,

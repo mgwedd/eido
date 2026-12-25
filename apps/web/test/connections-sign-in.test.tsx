@@ -948,11 +948,11 @@ describe("back from Google", () => {
       await settle()
     }
     await show("first")
-    expect(container.textContent).toContain("Drive connected.")
+    expect(container.textContent).toContain("Google Drive connected.")
     expect(panel().getAttribute("aria-label")).toBe("Google Drive")
     expect(window.location.search).toBe("?open=connections")
     await show("second")
-    expect(container.textContent).not.toContain("Drive connected.")
+    expect(container.textContent).not.toContain("Google Drive connected.")
   })
 
   it("says a failed sign-in as an alert", async () => {
