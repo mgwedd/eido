@@ -303,6 +303,14 @@ describe("cleanDetails", () => {
       "Subject: Your confirmation code\n\nHMXK48\n\nSeat\n14A\n\nTerminal\nT2",
       ["HMXK48"],
     ],
+    [
+      "Subject: Your sign-in code\n\nHi Dana,\n\n482 913\n\nType 482913, 482-913 or 482 913 in the app.",
+      ["482 913", "482913", "482-913", "482 913"],
+    ],
+    [
+      "Subject: Your sign-in code\n\nHi Dana,\n\n482913\n\nOrder 482914, call 555-482-9131",
+      ["482913"],
+    ],
     ["Subject: Lunch\n\nRoom 482913", []],
     ["facebook\npassword\n\nmaple7lantern", ["maple7lantern"]],
     ["Subject: Wifi password\n\nplease send when ready", []],
@@ -466,6 +474,11 @@ describe("cleanDetails", () => {
       "different codes under a title",
       `Your code\n${Array.from({ length: 5_700 }, (_, i) => String(100_000 + i * 7)).join("\n")}`,
     ],
+    [
+      "empty lines under a word for a password",
+      `x\npassword${"\n".repeat(39_980)}x`,
+    ],
+    ["single digits under a code", `Your code\n482913\n${"4 ".repeat(19_900)}`],
     ["quoted lines", "> > >\n".repeat(6_600)],
     ["empty headers", `Subject: a${"\n ".repeat(20_000)}`],
     ["one name of many words", "A-".repeat(20_000)],
