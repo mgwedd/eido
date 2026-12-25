@@ -194,6 +194,53 @@ const levels = () =>
 
 type Edit = { does: string; to: GateAccessRules }
 
+/** What can become of who and what the groups are, with the lines as they stand. */
+const regrouped = (rules: GateAccessRules): Edit[] => {
+  const ada = rules.groups.find(({ id }) => id === "ada")
+  const others = rules.groups.filter((one) => one !== ada)
+  if (ada === undefined) return []
+  const other = { ...ada, match: ["other@example.com"] }
+  return [
+    ...[
+      {
+        does: "ada and one more",
+        ada: { ...ada, match: [...ada.match, "other@example.com"] },
+      },
+      { does: "ada with another name", ada: { ...ada, name: "Ada M." } },
+      {
+        does: "someone new",
+        ada: { ...other, id: "rowan", name: "Rowan Hale" },
+        keep: true,
+      },
+      {
+        does: "someone else called ada",
+        ada: { ...other, id: "ada-2", name: " ada moreau" },
+        keep: true,
+      },
+    ].map(({ does, ada: next, keep }) => ({
+      does,
+      to: { ...rules, groups: [...others, ...(keep ? [ada] : []), next] },
+    })),
+    {
+      does: "marina gone, with its lines",
+      to: {
+        ...rules,
+        groups: rules.groups.filter(({ id }) => id !== "marina"),
+        lines: rules.lines.filter(({ thing }) => !thing.includes("marina")),
+      },
+    },
+    {
+      does: "garden about something else",
+      to: {
+        ...rules,
+        groups: rules.groups.map((one) =>
+          one.id === "garden" ? { ...one, about: "everything" } : one
+        ),
+      },
+    },
+  ]
+}
+
 /** What the owner can do to rules on the phone, and two sets with little in common. */
 function editsOf(rules: GateAccessRules, seed: number): Edit[] {
   const pick = numbers(seed + 101)
@@ -212,6 +259,7 @@ function editsOf(rules: GateAccessRules, seed: number): Edit[] {
         ),
       },
     },
+    ...regrouped(rules),
     ...some.flatMap((found): Edit[] => {
       if (found === undefined) return []
       const { thing, area } = found

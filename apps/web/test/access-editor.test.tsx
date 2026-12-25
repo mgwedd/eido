@@ -946,6 +946,24 @@ describe("groups", () => {
     expect(title()).toBe("Seedlings for Claude")
   })
 
+  test("who one is changes with the passkey, and the bar says who it is now", async () => {
+    render(undefined, {
+      start: { thing: "group:rowan-hale", party: "claude" },
+    })
+    await click(button("Change Rowan Hale"))
+    type(field("Name"), "R. Hale")
+    const [match] = all<HTMLTextAreaElement>("form textarea")
+    type(match ?? field("Name"), "rowan@example.com\nother@example.net")
+    await click(button("Done"))
+    expect(changes()).toEqual([
+      "R. Hale: changedWas called: Rowan HaleAdded: other@example.net",
+    ])
+    expect(confirm().textContent).toBe("Sign with passkey")
+    await click(confirm())
+    expect(onSave.mock.lastCall?.[1]).toBe("passkey")
+    expect(draft().lines).toEqual(accessRules().lines)
+  })
+
   test("one can be changed or removed, with its lines", async () => {
     render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await click(button("Change Garden"))

@@ -20,8 +20,11 @@ import {
 } from "../brief/brief.test-support"
 import { confirmExtractionField } from "../ledger/confirm"
 import { insertExtraction } from "../ledger/store"
+import { createCardBuilders } from "../triage/cards"
+import { scanLedgerEvents } from "../triage/scan"
 import { emitEvent } from "../triage/store"
-import { CONFIG, NOW } from "../triage/triage.test-support"
+import { triageTick } from "../triage/tick"
+import { CONFIG, NOW, rows } from "../triage/triage.test-support"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
 import { createConfirmCardResolver } from "./confirm-card-route"
@@ -234,6 +237,29 @@ describe("confirm-card resolver", () => {
       body: { intentId: "card-from-triage", field: "amount", created: false },
     })
     expect(gate.proposals).toEqual([])
+  })
+
+  test("returns the card triage proposed when the gate's answer to it was lost", async () => {
+    const statuses: Record<string, StatusAnswer> = {}
+    const gate = gateFake({
+      propose: () => new GateUnconfirmedError("no answer"),
+      statuses,
+    })
+    const { db, doc, resolver } = await setup(gate)
+    const id = await unconfirmedAmount(db, doc, 0.4)
+    await scanLedgerEvents(db, NOW, CONFIG)
+    const cards = createCardBuilders(db, NOW, CONFIG)
+    await triageTick({ db, gate, cards }, NOW, CONFIG)
+    const card = gate.proposals[0]?.id ?? ""
+    statuses[card] = {}
+    expect(rows(db)).toMatchObject([
+      { disposition: "digest", reason: "gate_unconfirmed" },
+    ])
+    expect(await resolver(id)).toMatchObject({
+      status: 200,
+      body: { intentId: card, field: "amount", created: false },
+    })
+    expect(gate.proposals).toHaveLength(1)
   })
 
   test("proposes a new card when the stored intent is no longer pending", async () => {

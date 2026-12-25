@@ -1038,6 +1038,50 @@ test("a dropped question core never stored is kept for a reload and can be asked
   expect(input.value).toBe("Another thing")
 })
 
+test("a question asked again keeps its name in core, and a new one gets another", async () => {
+  const sent: (string | undefined)[] = []
+  stubFetch((_url, init) => {
+    const body = typeof init?.body === "string" ? init.body : ""
+    sent.push(/"askId":"([^"]+)"/.exec(body)?.at(1))
+    return Promise.resolve(
+      sent.length === 1
+        ? new Response(null, { status: 500 })
+        : Response.json(answered)
+    )
+  })
+  await render()
+  await fill("Add milk to my list")
+  await send()
+  await click("Retry")
+  await fill("Add milk to my list")
+  await send()
+  const [first, again, other] = sent
+  expect(first).toMatch(/^[0-9a-f-]{36}$/)
+  expect(again).toBe(first)
+  expect(other).toMatch(/^[0-9a-f-]{36}$/)
+  expect(other).not.toBe(first)
+})
+
+test("a dropped question asked again and dropped again is still looked for from when it was first asked", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    const turns: StoredTurn[] = []
+    const asked = dropEveryQuestion(turns)
+    await render()
+    await fill()
+    await send()
+    turns.push(storedTurn("user", "Find invoice"))
+    vi.setSystemTime(Date.now() + 120_000)
+    await click("Ask again")
+    expect(asked()).toBe(2)
+    expect(container.textContent).toContain(
+      "Connection dropped. eido is still working on it."
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test("an ended session goes to unlock", async () => {
   stubFetch(() => Promise.resolve(new Response(null, { status: 401 })))
   const replace = vi

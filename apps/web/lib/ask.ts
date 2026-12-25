@@ -72,7 +72,7 @@ export type AskLoad =
  * was found and the provisional text as it is written, and the returned value is the checked
  * answer, which replaces whatever the stream showed. A plain JSON answer is read without it.
  * A question goes to the Main thread unless `conversationId` names another thread. `askId`, a
- * random UUID, is the name `stopAnswer` stops it by.
+ * random UUID, is the name `stopAnswer` stops it by, and the same one again gets the first answer.
  */
 export async function loadAnswer(
   question: string,

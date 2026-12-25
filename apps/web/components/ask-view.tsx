@@ -102,6 +102,7 @@ import {
   type CardEntry,
   type ChatEntry,
   type ChatLog,
+  type TurnEntry,
   type TurnState,
 } from "@/lib/chat-log"
 import { chatAddress, hashTarget } from "@/lib/old-addresses"
@@ -923,13 +924,13 @@ export function AskView() {
   const [checks, setChecks] = React.useState(0)
   const lookForAnswer = React.useEffectEvent(async (signal: AbortSignal) => {
     if (latest?.turn.status !== "dropped") return
-    const { id, turn } = latest
+    const { turn } = latest
     const found = await checkDropped(turn, threadId, signal)
     if (signal.aborted) return
     if (found.status !== "missing" && found.status !== "unreachable")
       saveTextDraft("ask", input)
     if (found.status !== "answered") {
-      dispatch({ type: "turn", id, turn: { ...turn, check: found.status } })
+      dispatch({ ...latest, turn: { ...turn, check: found.status } })
       return
     }
     // Core's copy of the thread holds this session's turns too.
@@ -960,8 +961,11 @@ export function AskView() {
       inputRef.current?.focus()
   }, [status])
 
-  /** Sends words as they are to core. Asking an earlier question again takes its place away. */
-  async function submit(question: string, replaces?: string) {
+  /**
+   * Sends words as they are to core. A question that is asked again takes the place of the first
+   * and keeps its `askId`, so core makes a change it asked for once and answers with that one.
+   */
+  async function submit(question: string, again?: TurnEntry) {
     if (
       lock.current !== undefined ||
       offline ||
@@ -971,10 +975,13 @@ export function AskView() {
       return
     const id = newId()
     const asked = question.trim()
-    const askedAt = Date.now()
+    const first = again?.asked ?? {
+      askId: crypto.randomUUID(),
+      askedAt: Date.now(),
+    }
+    const { askId, askedAt } = first
     const controller = new AbortController()
     controllers.current.add(controller)
-    const askId = crypto.randomUUID()
     const asking: NonNullable<typeof running.current> = {
       controller,
       askId,
@@ -984,8 +991,9 @@ export function AskView() {
     lock.current = asking
     // Asking an earlier question again leaves what is being typed.
     if (question === input) setInput("")
-    if (replaces !== undefined) dispatch({ type: "drop-turn", id: replaces })
-    const show = (turn: TurnState) => dispatch({ type: "turn", id, turn })
+    if (again !== undefined) dispatch({ type: "drop-turn", id: again.id })
+    const show = (turn: TurnState) =>
+      dispatch({ type: "turn", id, asked: first, turn })
     let turn: Extract<TurnState, { status: "running" }> = {
       status: "running",
       question: asked,
@@ -1092,8 +1100,7 @@ export function AskView() {
       text === undefined || text === ""
         ? { type: "drop-turn", id: latest.id }
         : {
-            type: "turn",
-            id: latest.id,
+            ...latest,
             turn: { status: "stopped", question, text, found },
           }
     )
@@ -1228,13 +1235,12 @@ export function AskView() {
                 onSubmit={send}
                 onRetry={() => {
                   if (latest !== undefined)
-                    void submit(latest.turn.question, latest.id)
+                    void submit(latest.turn.question, latest)
                 }}
                 onCheck={() => {
                   if (latest?.turn.status !== "dropped") return
                   dispatch({
-                    type: "turn",
-                    id: latest.id,
+                    ...latest,
                     turn: { ...latest.turn, check: "checking" },
                   })
                   setChecks((n) => n + 1)

@@ -126,7 +126,7 @@ function changeOf(
  * those it no longer has. Rules that failed their check say nothing of what was signed, so then
  * each group is new.
  */
-export function groupChanges(
+export function signedGroupChanges(
   {
     verified,
     rules,

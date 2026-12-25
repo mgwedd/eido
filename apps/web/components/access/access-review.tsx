@@ -26,7 +26,7 @@ import type { AccessSave } from "@/lib/access/api"
 import { partiesOf, saveStrength } from "@/lib/access/draft"
 import { hiddenInAll, leavesMac, offerRow } from "@/lib/access/changes"
 import { offWords } from "@/lib/access/extra"
-import { groupChanges } from "@/lib/access/holdings"
+import { signedGroupChanges } from "@/lib/access/holdings"
 
 /**
  * The one list of what eido's newest defaults would open (ADR 0023). Every line says only what
@@ -91,7 +91,7 @@ export function AccessReview({
 
   const hidden = hiddenInAll(picked)
   const off = offWords(view, opened)
-  const groups = groupChanges(view, opened)
+  const groups = signedGroupChanges(view, opened)
   const names = partiesOf(rules)
     .filter((party) => offers.some((offer) => offer.party === party.id))
     .map((party) => party.name)

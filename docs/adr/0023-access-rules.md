@@ -121,6 +121,7 @@ On an eido that was never set, the first rules equal the old defaults: once the 
 
 - **Opening** is a signed `policy.set` on target `access-rules` (ADR 0005, ADR 0015). The owner signs the whole new rules and the hash of the rules they replace, and the gate checks that hash again inside the transaction that stores them. If anything changed in between, the signature is refused.
 - **Closing** takes a tap. `opensAccess` compares the rules in force with the new ones, line by line and for any mix of groups an item could be in, and the gate refuses the tap when anything opens anywhere for anyone.
+- **What a group stands for** is signed too (`groupChanges`). A signature over a rule shows the name of its group and not who is in it, so an address, a domain or a number more in it, another name, another kind or other words for a topic take the passkey, also while no rule names the group. The page then names the change beside the button. A new group with the name of one that is there, or that was there when the rules were last signed, is held to that one. An address can be taken out with a tap only while no rule names the group, since one that closes the group would stop covering that address. A group nobody has a name like can be added with a tap, so that closing something for someone new needs no passkey, and a group can be taken out with its rules where nothing opens by it.
 
 Closing without a signature is safe for three reasons:
 

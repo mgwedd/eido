@@ -10,6 +10,7 @@ import {
   AREA_WORDS,
   decide,
   groupAreas,
+  groupChanges,
   groupThing,
   itemThing,
   joinReading,
@@ -536,20 +537,9 @@ export const changesOf = (
   )
 }
 
-/** Someone or something the rules in force know already now stands for something else. */
-const changesGroup = (
-  saved: GateAccessRules,
-  draft: GateAccessRules
-): boolean =>
-  saved.groups !== draft.groups &&
-  saved.groups.some((was) => {
-    const now = draft.groups.find((group) => group.id === was.id)
-    return now !== undefined && !sameList([was], [now])
-  })
-
 /**
- * How saving is confirmed: the passkey when something opens, and when a group in force changes,
- * since every rule about it goes by who or what it stands for. Rules eido could not verify are
+ * How saving is confirmed: the passkey when something opens, and when a group's name comes to stand
+ * for something else, since every rule about it goes by that. Rules eido could not verify are
  * nobody's yet, so putting any in their place is signed too.
  */
 export const saveStrength = (
@@ -559,7 +549,7 @@ export const saveStrength = (
 ): AccessConfirm =>
   !view.verified ||
   changes.some((change) => change.wider) ||
-  changesGroup(view.rules, draft)
+  groupChanges([view.rules], draft).length > 0
     ? "passkey"
     : "tap"
 

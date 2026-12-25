@@ -89,7 +89,7 @@ import {
   withSuggestion,
   type AccessPair,
 } from "@/lib/access/draft"
-import { groupChanges } from "@/lib/access/holdings"
+import { signedGroupChanges } from "@/lib/access/holdings"
 import { beforeClosing, offWords, putBack, waitingIn } from "@/lib/access/extra"
 import {
   fillBlank,
@@ -543,7 +543,7 @@ export function AccessEditor({
       ...(dial === undefined ? {} : { dial }),
       opens: rows.filter((row) => row.wider),
       closes: rows.filter((row) => !row.wider),
-      groups: groupChanges(view, settled),
+      groups: signedGroupChanges(view, settled),
       gone: goneRules(saved, settled),
       drops: drops ?? roughly,
       ...(outside === undefined ? {} : { outside }),

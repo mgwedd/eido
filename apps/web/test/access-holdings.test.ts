@@ -2,7 +2,11 @@ import { describe, expect, test } from "vitest"
 import type { GateAccessGroup } from "@eido/schemas"
 import { changeRows } from "../lib/access/changes"
 import { changesOf, saveGroup, setReading } from "../lib/access/draft"
-import { entriesOf, groupChanges, holdingsOf } from "../lib/access/holdings"
+import {
+  entriesOf,
+  signedGroupChanges,
+  holdingsOf,
+} from "../lib/access/holdings"
 import {
   accessRules,
   accessView,
@@ -17,7 +21,7 @@ const change = (
   over: Parameters<typeof accessView>[0] = {}
 ) => {
   const view = accessView(over)
-  return groupChanges(view, saveGroup(view.rules, group))
+  return signedGroupChanges(view, saveGroup(view.rules, group))
 }
 
 describe("what a group stands for", () => {
@@ -53,7 +57,7 @@ describe("what a group stands for", () => {
 
 describe("the groups that differ from what was last signed", () => {
   test("none while all are as they were", () => {
-    expect(groupChanges(accessView(), accessRules())).toEqual([])
+    expect(signedGroupChanges(accessView(), accessRules())).toEqual([])
     expect(
       change({ ...ROWAN }, { signed: accessRules({ lines: [] }) })
     ).toEqual([])
@@ -101,7 +105,7 @@ describe("the groups that differ from what was last signed", () => {
     })
     const view = accessView({ signed })
     expect(
-      groupChanges(view, view.rules).map(({ name, what }) => [name, what])
+      signedGroupChanges(view, view.rules).map(({ name, what }) => [name, what])
     ).toEqual([
       ["Rowan Hale", "Changed"],
       [NEW.name, "Taken out"],
@@ -110,10 +114,8 @@ describe("the groups that differ from what was last signed", () => {
 
   test("nobody signed rules that failed their check, so each group is new", () => {
     const view = accessView({ verified: false })
-    expect(groupChanges(view, view.rules).map(({ what }) => what)).toEqual([
-      "New",
-      "New",
-      "New",
-    ])
+    expect(
+      signedGroupChanges(view, view.rules).map(({ what }) => what)
+    ).toEqual(["New", "New", "New"])
   })
 })

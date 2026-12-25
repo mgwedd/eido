@@ -203,7 +203,8 @@ private struct AccessPrepared {
 /// Two sets of rules, one after the other.
 struct AccessComparison {
     let changes: [AccessChange]
-    /// Something opens for someone, so the change has to be signed.
+    /// Something opens for someone, or a name comes to stand for something else, so the change has to
+    /// be signed.
     let opens: Bool
 
     init(from before: AccessBook, to after: AccessBook) {
@@ -214,6 +215,22 @@ struct AccessComparison {
         }
         self.changes = changes
         opens = changes.contains(where: \.isWider) || walk.opensAnything || (before.linesOnly && !after.linesOnly)
+            || after.groups.contains { Self.meansMore($0, than: before.groups) }
+    }
+
+    /// Whether a group means more than it did. A signature over a rule shows the name of its group and
+    /// not who is in it, so what a name stands for is signed too, also while no rule names it. A new
+    /// group with the name of one that is there is held to that one.
+    private static func meansMore(_ group: AccessGroup, than before: [AccessGroup]) -> Bool {
+        let key = { (one: AccessGroup) -> String in
+            one.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        let own = before.filter { $0.id == group.id }
+        let known = own.isEmpty ? before.filter { key($0) == key(group) } : own
+        return known.contains { was in
+            group.kind != was.kind || group.name != was.name || group.match.contains { !was.match.contains($0) }
+                || (group.kind == .topic && group.about != was.about)
+        }
     }
 }
 
