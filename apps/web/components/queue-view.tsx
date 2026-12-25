@@ -25,6 +25,7 @@ import { Dot, FlowLine, ThingRow, type Mark } from "@/components/things/marks"
 import { OutcomeLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
+import { useKeepFocus } from "@/hooks/use-keep-focus"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
@@ -349,6 +350,12 @@ export function QueueView({
     () => new Map()
   )
   const root = React.useRef<HTMLDivElement>(null)
+  useKeepFocus(
+    root,
+    (card) =>
+      card.querySelector<HTMLElement>("[data-batch-focus]") ??
+      card.querySelector<HTMLElement>("article")
+  )
   /** The one shown next takes the focus, because the open one goes away with it. */
   const refocus = React.useRef(false)
 
@@ -484,6 +491,7 @@ export function QueueView({
     setSelectedId(undefined)
     setNotice(null)
     setDecided([])
+    refocus.current = true
     reload()
     refreshCount()
   }
@@ -509,7 +517,8 @@ export function QueueView({
     <div
       ref={root}
       {...keys}
-      className="@container flex min-w-0 flex-col gap-3"
+      tabIndex={-1}
+      className="@container flex min-w-0 flex-col gap-3 outline-none"
     >
       {state.status === "loading" ? (
         <>
