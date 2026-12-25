@@ -313,6 +313,22 @@ describe("a remote question", () => {
     }
   )
 
+  it.each([
+    ["Survey velvetharbor", "The wifi password is velvetharbor."],
+    ["Survey, wifi password: velvetharbor", "Use velvetharbor there."],
+    ["Survey, wifi password", "velvetharbor"],
+  ])(
+    "invariant: nor one that only the other half of the mail calls a password: %j over %j",
+    async (subject, body) => {
+      letters({ id: "a", subject, body })
+      const model = modelFor(["survey"], { topic: () => 0.01 })
+      const reply = await ask(model, rulesOf(layer([every()])))
+      expect(reply.status).toBe("answered")
+      expect(shown(model)).toContain("[hidden]")
+      expect(model.prompts.join("\n")).not.toContain("velvetharbor")
+    }
+  )
+
   it("invariant: a mail found only by what is hidden in it is no match", async () => {
     letters({ id: "a", body: "The door code is Maple7Lantern." })
     expect(
@@ -338,6 +354,31 @@ describe("a remote question", () => {
       expect(
         await ask(modelFor(["cleo"]), rulesOf(layer([every([hide])])))
       ).toMatchObject({ status: "no_match" })
+  })
+
+  it("invariant: finds a name by its sound whether or not a closed mail holds the word itself", async () => {
+    addDocs(db, [
+      {
+        ...mail({ id: "a", date: "2030-01-05T08:00:00.000Z", body: "Hello." }),
+        names: [{ role: "from", name: "Bram Oster" }],
+        entityId,
+      },
+    ])
+    const rules = rulesOf(
+      layer(
+        [every(), line("group:cleo", 0)],
+        [personGroup("cleo", ["cleo.varn@example.invalid"])]
+      )
+    )
+    const asked = () =>
+      ask(
+        modelFor(["ostir"], {}, () => "{matches}"),
+        rules
+      )
+    const before = await asked()
+    expect(before).toMatchObject({ status: "answered", answer: "1" })
+    letters({ id: "b", from: "Cleo Varn", body: "The ostir is late." })
+    expect(await asked()).toEqual(before)
   })
 
   it("goes past closed mails to find open ones further down", async () => {

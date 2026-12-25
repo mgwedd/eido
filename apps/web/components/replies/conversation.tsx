@@ -5,7 +5,8 @@ import Link from "next/link"
 import { Paperclip } from "lucide-react"
 import type { CoreApiMailThread } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { LoadFailed, LoadingRows } from "@/components/list-parts"
+import { ReadProblem } from "@/components/day-section"
+import { LoadingRows } from "@/components/list-parts"
 import { MailSignalsBody } from "@/components/mail-signals"
 import { Said } from "@/components/replies/parts"
 import type { Read } from "@/components/replies/use-conversation"
@@ -147,7 +148,7 @@ export function Conversation({
         These messages are gone.
       </p>
     ) : (
-      <LoadFailed message="Couldn't load the messages." onRetry={onRetry} />
+      <ReadProblem text="Couldn't load the messages." onRetry={onRetry} />
     )
   const { messages, total } = read.value
   const recent = whole ? 5 : 2

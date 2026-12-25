@@ -41,7 +41,10 @@ const FUZZY_MIN_LENGTH = 4
 interface Plan {
   where: string
   params: SQLInputValue[]
+  /** What every document has to match, or null when `where` says it all. */
   match: string | null
+  /** With `match` null: the words that rank the documents, which not all of them hold. */
+  ranks: string | null
   hitTerms: Set<string>
 }
 
@@ -91,38 +94,29 @@ export function expansions(db: DatabaseSync, term: string): string[] {
 
 const IN_SOURCES = "d.source IN (SELECT value FROM json_each(?))"
 
-// Both ask only the sources that are searched: a word or a name found elsewhere must not change
-// how these are matched.
-function hasExactTerm(db: DatabaseSync, term: string, sources?: string) {
-  const row =
-    sources === undefined
-      ? db
-          .prepare("SELECT 1 AS x FROM document_vocab WHERE term = ? LIMIT 1")
-          .get(term)
-      : db
-          .prepare(`SELECT 1 AS x ${FROM_WITH_MATCH} AND ${IN_SOURCES} LIMIT 1`)
-          .get(quote(term), sources)
-  return row !== undefined
-}
+/** The documents that hold a word, or name someone who sounds like it. */
+const HOLDS_OR_SOUNDS = `t.sha256 IN (
+  SELECT w.sha256 FROM document_fts JOIN document_text w ON w.rowid = document_fts.rowid
+    WHERE document_fts MATCH ?
+  UNION ALL SELECT sha256 FROM name_keys WHERE phonetic_key = ?)`
 
-function hasName(db: DatabaseSync, key: string, sources?: string) {
-  const row =
-    sources === undefined
-      ? db
-          .prepare(
-            "SELECT 1 AS x FROM name_keys WHERE phonetic_key = ? LIMIT 1"
-          )
-          .get(key)
-      : db
-          .prepare(
-            `SELECT 1 AS x FROM name_keys k JOIN documents d ON d.sha256 = k.sha256
-             WHERE k.phonetic_key = ? AND ${LIVE_DOCUMENT_PREDICATE} AND ${IN_SOURCES} LIMIT 1`
-          )
-          .get(key, sources)
-  return row !== undefined
-}
+const hasExactTerm = (db: DatabaseSync, term: string): boolean =>
+  db
+    .prepare("SELECT 1 AS x FROM document_vocab WHERE term = ? LIMIT 1")
+    .get(term) !== undefined
 
-/** Turn user text into a quoted FTS5 MATCH string plus phonetic name clauses. Never concatenates raw input. */
+const hasName = (db: DatabaseSync, key: string): boolean =>
+  db
+    .prepare("SELECT 1 AS x FROM name_keys WHERE phonetic_key = ? LIMIT 1")
+    .get(key) !== undefined
+
+/**
+ * Turn user text into a quoted FTS5 MATCH string plus phonetic name clauses. Never concatenates raw input.
+ *
+ * A word that no document holds is matched by its sound instead. For a reader of only some
+ * `sources` it always counts either way: they are not given every document there, and what they
+ * find by sound must not tell them that a document kept from them holds the word.
+ */
 function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
   const terms = tokenize(q.text)
   if (terms.length === 0) return null
@@ -136,9 +130,10 @@ function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
   for (const term of terms) {
     const key = soundex(term)
     if (
-      !hasExactTerm(db, term, sources) &&
+      sources === undefined &&
       key !== null &&
-      hasName(db, key, sources)
+      !hasExactTerm(db, term) &&
+      hasName(db, key)
     ) {
       conditions.push(
         "t.sha256 IN (SELECT sha256 FROM name_keys WHERE phonetic_key = ?)"
@@ -150,7 +145,12 @@ function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
     if (fuzzy && term.length >= FUZZY_MIN_LENGTH)
       variants.push(...expansions(db, term))
     for (const v of variants) hitTerms.add(v)
-    groups.push(`(${variants.map(quote).join(" OR ")})`)
+    const spelled = `(${variants.map(quote).join(" OR ")})`
+    groups.push(spelled)
+    if (sources !== undefined) {
+      conditions.push(HOLDS_OR_SOUNDS)
+      params.push(spelled, key)
+    }
   }
   if (q.after !== undefined) {
     conditions.push("t.occurred_at >= ?")
@@ -175,7 +175,11 @@ function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
   return {
     where: conditions.map((c) => ` AND ${c}`).join(""),
     params,
-    match: groups.length === 0 ? null : groups.join(" AND "),
+    match:
+      groups.length === 0 || sources !== undefined
+        ? null
+        : groups.join(" AND "),
+    ranks: sources === undefined ? null : groups.join(" OR "),
     hitTerms,
   }
 }
@@ -201,10 +205,17 @@ function snippets(body: string, hitTerms: Set<string>): SearchHit["snippets"] {
   }))
 }
 
+const SCORE = "-bm25(document_fts, 5.0, 1.0)"
 const FROM_WITH_MATCH = `FROM document_fts JOIN document_text t ON t.rowid = document_fts.rowid
   JOIN documents d ON d.sha256 = t.sha256
   WHERE document_fts MATCH ? AND ${LIVE_DOCUMENT_PREDICATE}`
-const FROM_NO_MATCH = `FROM document_text t JOIN documents d ON d.sha256 = t.sha256
+const DOCUMENTS = "FROM document_text t JOIN documents d ON d.sha256 = t.sha256"
+const FROM_NO_MATCH = `${DOCUMENTS}
+  WHERE ${LIVE_DOCUMENT_PREDICATE}`
+/** Every document, with a score for the ones that hold a word. */
+const RANKED = `WITH ranked AS MATERIALIZED (
+  SELECT rowid AS id, ${SCORE} AS score FROM document_fts WHERE document_fts MATCH ?)`
+const FROM_RANKED = `${DOCUMENTS} LEFT JOIN ranked r ON r.id = t.rowid
   WHERE ${LIVE_DOCUMENT_PREDICATE}`
 
 /** One query ready to run: its near spellings are worked out once, whatever is then asked of it. */
@@ -236,19 +247,19 @@ export function prepareSearch(
     }
 
   const rows = (limit: number, body: string): Record<string, unknown>[] => {
-    const select = `SELECT t.sha256, d.source, d.source_ref, t.title, t.occurred_at, t.attachment_of${body},`
-    return p.match === null
-      ? db
-          .prepare(
-            `${select} 0 AS score ${FROM_NO_MATCH}${p.where} ORDER BY t.occurred_at DESC, t.sha256 LIMIT ?`
-          )
-          .all(...p.params, limit)
-      : db
-          .prepare(
-            `${select} -bm25(document_fts, 5.0, 1.0) AS score ${FROM_WITH_MATCH}${p.where}
+    const [first, score, from, words] =
+      p.match !== null
+        ? ["", SCORE, FROM_WITH_MATCH, [p.match]]
+        : p.ranks !== null
+          ? [RANKED, "coalesce(r.score, 0)", FROM_RANKED, [p.ranks]]
+          : ["", "0", FROM_NO_MATCH, []]
+    return db
+      .prepare(
+        `${first} SELECT t.sha256, d.source, d.source_ref, t.title, t.occurred_at, t.attachment_of${body},
+           ${score} AS score ${from}${p.where}
          ORDER BY score DESC, t.occurred_at DESC, t.sha256 LIMIT ?`
-          )
-          .all(p.match, ...p.params, limit)
+      )
+      .all(...words, ...p.params, limit)
   }
   return {
     ranked: (limit = DEFAULT_LIMIT) => rows(limit, "").map(toRanked),

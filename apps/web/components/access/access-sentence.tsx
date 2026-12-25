@@ -53,6 +53,7 @@ import {
   saidParts,
   seeStops,
   sentenceOf,
+  shortSentence,
   stopOf,
   type Filled,
   type ShownPair,
@@ -312,12 +313,15 @@ export function AccessSentence({
   rules,
   at,
   parties,
+  short = false,
   onFill,
   onAdd,
 }: {
   rules: GateAccessRules
   at: ShownPair
   parties: readonly AccessParty[]
+  /** In a card: without the blanks that say any. */
+  short?: boolean
   onFill: (filled: Filled) => void
   /** Adds a topic or a sender that is not in the list, for this blank. */
   onAdd: (blank: "topic" | "who", name: string) => void
@@ -325,6 +329,8 @@ export function AccessSentence({
   const place = placeOf(rules, at.thing, at.area)
   const level = levelAt(rules, place, at.party)
   const { item, topic, who, area } = saidParts(rules, at)
+  const whole = sentenceOf(rules, at)
+  const parts = short ? shortSentence(whole, level.hide.length) : whole
 
   const blankOf = (props: BlankProps) => {
     switch (props.blank) {
@@ -471,7 +477,7 @@ export function AccessSentence({
       tabIndex={-1}
       className="text-base leading-8 text-pretty outline-none pointer-coarse:leading-11"
     >
-      {sentenceOf(rules, at).map((part, index) =>
+      {parts.map((part, index) =>
         "blank" in part ? (
           <React.Fragment key={part.blank}>
             {blankOf({

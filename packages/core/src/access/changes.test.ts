@@ -369,8 +369,10 @@ describe("changes", () => {
       never
     )
     await run({})
-    for (const expected of [1, 1, 0])
-      expect((await texts(job, never)).items).toHaveLength(expected)
+    const asked = async () => (await texts(job, never)).items[0]
+    expect((await asked())?.text).toBeDefined()
+    expect((await asked())?.text).toBeDefined()
+    expect(await asked()).toEqual({ id: a, unknown: true })
   })
 
   it("gives an item again that changed between a look and the call for changes", async () => {
@@ -399,6 +401,41 @@ describe("changes", () => {
     expect(ids(await run({ areas: next(second) }))).toEqual([])
   })
 
+  it("gives a chat that goes on all the time, though a look before never asked for it", async () => {
+    const { run, look, texts, clock } = setUp()
+    const say = (i: number) =>
+      syncTexts(db, entityId, [
+        text(
+          `g${String(i)}`,
+          `2030-01-09T09:0${String(i)}:00Z`,
+          `Word ${String(i)}`
+        ),
+      ])
+    await say(0)
+    await look(
+      { kind: "look", area: "texts", days: 30, limit: 10, topics: [boats] },
+      never
+    )
+    let places: ChangesJob["areas"] = [{ area: "texts" }]
+    const later: boolean[] = []
+    for (let i = 1; i < 6; i += 1) {
+      clock.now += 60_000
+      await say(i)
+      const answer = await run({ areas: places })
+      places = next(answer)
+      const id = page(answer).items[0]?.fact?.id ?? ""
+      const { items } = await texts(
+        {
+          kind: "look_texts",
+          items: [{ id, part: "every", cap: 0, hide: [] }],
+        },
+        never
+      )
+      later.push(items[0]?.later === true)
+    }
+    expect(later).toEqual([true, true, false, false, false])
+  })
+
   it("starts over with the last days when the list is another one, whatever places were named", async () => {
     letters(
       { id: "old", date: "2029-11-20T08:00:00.000Z" },
@@ -413,7 +450,7 @@ describe("changes", () => {
       })
       expect(answer.feed).toBe(feedId(db))
       expect(ids(answer)).toEqual([sha("new")])
-      expect(page(answer)).toMatchObject({ upTo: 2, window: { upTo: 2 } })
+      expect(page(answer).window).toBeUndefined()
     }
   })
 
@@ -451,12 +488,37 @@ describe("changes", () => {
     letters({ id: "late", date: "2029-11-01T08:00:00.000Z" })
     const second = await run({ areas: next(first), limit: 2 })
     expect(ids(second)).toEqual([sha("n3"), sha("late")])
-    // The gate is told how far that went, though it is behind this page.
-    expect(page(second)).toMatchObject({
-      more: false,
-      upTo: 5,
-      window: { upTo: 4 },
-    })
+    expect(page(second)).toMatchObject({ more: false, upTo: 5 })
+    expect(page(second)).not.toHaveProperty("window")
+    // The gate is told which of them is here only for its date.
+    expect(page(second).items.map(({ backlog }) => backlog)).toEqual([
+      true,
+      undefined,
+    ])
+  })
+
+  it("invariant: takes a password out of a to-do's names that only its notes call one", async () => {
+    putTodo(
+      todo("t1", {
+        name: "Tell Ada about bluewhale77",
+        notes: "The guest password is bluewhale77 for the whole cabin.",
+        project: "Cabin bluewhale77",
+        tags: ["bluewhale77"],
+      })
+    )
+    const { run } = setUp()
+    const answer = await run({ areas: [{ area: "todos" }] })
+    expect(page(answer).items).toMatchObject([
+      {
+        todo: {
+          name: "Tell Ada about [hidden]",
+          project: "Cabin [hidden]",
+          tags: ["[hidden]"],
+          notes: "",
+        },
+      },
+    ])
+    expect(JSON.stringify(answer)).not.toContain("bluewhale")
   })
 
   it("dates a to-do by its day, down to the time for the rest", async () => {
@@ -804,11 +866,43 @@ describe("a source that is read for the first time", () => {
     letters({ id: "moved", date: "2029-10-01T08:00:00.000Z" })
     const after = await run({ areas: next(during) })
     expect(ids(after)).toEqual([sha("newer"), sha("moved")])
-    expect(page(after)).toMatchObject({ upTo: 5, window: { upTo: 4 } })
+    expect(page(after).items.map(({ backlog }) => backlog)).toEqual([
+      true,
+      undefined,
+    ])
     // A later read that starts over is after an outage: all it brings is news.
     await syncBehind(db, "gmail")
     letters({ id: "missed", date: "2029-11-21T08:00:00.000Z" })
     expect(ids(await run({ areas: next(after) }))).toEqual([sha("missed")])
+  })
+
+  it("holds back nothing of a mailbox while another one is read for the first time", async () => {
+    const { run } = setUp(undefined, {
+      sources: () => new Map([...every(), ["proton-mail", 60_000]]),
+    })
+    await syncEnded(db, "gmail")
+    const start = await run({})
+    await syncBegan(db, "proton-mail")
+    const old = "2029-11-20T08:00:00.000Z"
+    letters({ id: "moved", date: old }, { id: "came" })
+    addDocs(
+      db,
+      ["held", "holds"].map((id) => ({
+        ...mail({
+          id,
+          body: "A note.",
+          date: id === "held" ? old : "2030-01-05T08:00:00.000Z",
+        }),
+        source: "proton",
+        entityId,
+      }))
+    )
+    const { items } = page(await run({ areas: next(start) }))
+    expect(items.map(({ id, backlog }) => [id, backlog])).toEqual([
+      [sha("moved"), undefined],
+      [sha("came"), undefined],
+      [sha("holds"), true],
+    ])
   })
 
   it("reaches past the start of a read that is still paging", async () => {

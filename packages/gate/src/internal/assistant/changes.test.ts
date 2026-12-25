@@ -47,7 +47,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 
 type AreaAnswer = GateAssistantChanges["areas"][number]
 type Entry = AreaAnswer["items"][number]
-type Text = Omit<GateAssistantLookTexts["items"][number], "id">
+type Text = Omit<GateAssistantLookTexts["items"][number], "id" | "unknown">
 type ChangesJob = Extract<WorkJob, { kind: "changes" }>
 type TextsJob = Extract<WorkJob, { kind: "look_texts" }>
 
@@ -160,7 +160,7 @@ function mac(rules: Partial<GateAccessRules>) {
     skipped: 0,
     appleAway: false,
     /** What happens after core gave its facts, and before it gives the texts. */
-    between: (): void => undefined,
+    between: (): unknown => undefined,
     reply: undefined as ((job: WorkJob) => Promise<unknown>) | undefined,
     /** Puts an item on the list of changes, or moves it to the end. */
     change(area: FeedArea, id: string, extra: Partial<Row> = {}): void {
@@ -214,6 +214,10 @@ function mac(rules: Partial<GateAccessRules>) {
             row.seq <= window.upTo &&
             row.at < Date.parse(window.since)
           if (old) continue
+          const backlog =
+            window !== undefined && row.seq <= window.upTo
+              ? { backlog: true as const }
+              : {}
           const { seq: at, id } = row
           const own = todos.get(id)
           if (row.from === "") items.push({ seq: at, id, gone: true })
@@ -221,12 +225,13 @@ function mac(rules: Partial<GateAccessRules>) {
             items.push(
               own === undefined
                 ? { seq: at, id, gone: true }
-                : { seq: at, id, todo: own }
+                : { seq: at, id, todo: own, ...backlog }
             )
           else
             items.push({
               seq: at,
               id,
+              ...backlog,
               fact: {
                 id: row.factId ?? id,
                 addresses: [row.from],
@@ -243,18 +248,19 @@ function mac(rules: Partial<GateAccessRules>) {
           upTo,
           more,
           items,
-          ...(window === undefined ? {} : { window }),
+          ...(window !== undefined && upTo < window.upTo ? { window } : {}),
         }
       }),
     }
   }
 
   const textsOf = (job: TextsJob): GateAssistantLookTexts => ({
-    items: job.items.flatMap(({ id }) => {
+    items: job.items.flatMap(({ id }): GateAssistantLookTexts["items"] => {
       const row = [...rows.values()].find(
         (one) => (one.factId ?? one.id) === id
       )
-      return row === undefined || row.from === "" ? [] : [{ id, ...row.text }]
+      if (row === undefined) return [{ id, unknown: true as const }]
+      return row.from === "" ? [] : [{ id, ...row.text }]
     }),
   })
 
@@ -702,6 +708,24 @@ describe("what the owner closed", () => {
     expect(second.items[0]?.["ref"]).toBe(first.items[0]?.["ref"])
   })
 
+  it("does not say that an item is gone which the party knew only by number in the end", async () => {
+    const { m, run } = mac({
+      groups: [person("bea", "bea@example.org")],
+      lines: [
+        ...(only("email", "calendar").lines ?? []),
+        line("group:bea", 10),
+      ],
+    })
+    m.change("email", "m1")
+    const first = value(await run())
+    expect(first.items).toHaveLength(1)
+    m.change("email", "m1", { from: "bea@example.org" })
+    const second = value(await run(first.bookmark))
+    expect(second).toMatchObject({ items: [], onlyCounted: 1 })
+    m.remove("email", "m1")
+    expect(value(await run(second.bookmark)).items).toEqual([])
+  })
+
   it("keeps the place of an area while it is closed, and starts one afresh that is opened", async () => {
     const { m, run } = mac(only("email"))
     m.change("texts", "c0", { at: NOW - 40 * DAY })
@@ -792,11 +816,12 @@ describe("how much of an item", () => {
         line("area:calendar", 100, ["when"]),
       ],
     })
+    const { bookmark } = value(await run())
     m.change("email", "m1", { sensitive: true })
     m.todo("t1", "Write to ada@example.com", { area: "Home", tags: ["mail"] })
     m.events = [event("e1", NOW + DAY)]
     m.reminders = [reminder("r1", "Call Ada")]
-    const { items } = value(await run())
+    const { items } = value(await run(bookmark))
     const own = items.map(({ ref, ...item }) => {
       expect(ref).toMatch(/^[A-Za-z0-9_-]{22}$/)
       return item
@@ -810,7 +835,6 @@ describe("how much of an item", () => {
         title: "Call Ada",
         list: "Errands",
       },
-      { area: "email", withheld: true },
       {
         area: "todos",
         thingsArea: "Home",
@@ -833,6 +857,7 @@ describe("how much of an item", () => {
         place: null,
         calendar: "Home",
       },
+      { area: "email", withheld: true },
     ])
   })
 
@@ -915,19 +940,46 @@ describe("a date that is hidden", () => {
     expect(said(value(await run(second.bookmark)))).toEqual(["gone"])
   })
 
+  it("invariant: does not come out of an item that is only said to be private", async () => {
+    const { m, run } = mac({
+      lines: ["email", "todos"].map((area) =>
+        line(`area:${area}`, 100, ["sensitive"])
+      ),
+    })
+    m.change("email", "s1", { sensitive: true })
+    // The owner's words for what is private are in its text, so core did not know.
+    m.change("email", "s2", { text: { about: "Your therapy session" } })
+    m.todo("t1", "Call the therapist")
+    m.change("email", "m1")
+    const first = value(await run())
+    expect(said(first)).toEqual(["About m1"])
+    for (const id of ["s1", "s2"]) m.change("email", id, { sensitive: true })
+    m.todo("t1", "Call the therapist")
+    m.change("email", "m2")
+    const { items } = value(await run(first.bookmark))
+    expect(items.map((item) => item["withheld"] ?? item["about"])).toEqual([
+      "About m2",
+      true,
+      true,
+      true,
+    ])
+  })
+
   it("does not come out of what a mailbox held that was only now connected", async () => {
     const { m, run, context } = mac(HIDES)
     const { bookmark } = value(await run())
     m.change("email", "b1", { from: "bea@example.org" })
     m.change("email", "m1")
     const { work } = context()
-    // Core says up to where the first read of the mailbox went, and goes on behind it.
     const ask = workOf(async (job, options) => {
       const answer = await work?.ask(job, options)
       if (job.kind !== "changes") return answer
       const read = answer as GateAssistantChanges
-      const window = { upTo: 2, since: iso(NOW - FIRST_DAYS * DAY) }
-      return { ...read, areas: read.areas.map((one) => ({ ...one, window })) }
+      const areas = read.areas.map(({ items, ...area }) => ({
+        ...area,
+        items: items.map((item) => ({ ...item, backlog: true })),
+      }))
+      return { ...read, areas }
     })
     expect(said(value(await run(bookmark, { work: ask })))).toEqual([
       "About m1",
@@ -1239,9 +1291,14 @@ describe("when core does not answer", () => {
     m.between = () => rows.clear()
     m.change("email", "m1")
     expect(await run(bookmark)).toEqual(FAILED)
+    // The same when it knows one of them, reported after that.
+    m.between = () => rows.delete("email m1")
+    m.change("email", "m1")
+    m.change("email", "m2")
+    expect(await run(bookmark)).toEqual(FAILED)
     m.between = () => undefined
     m.change("email", "m1")
-    expect(said(value(await run(bookmark)))).toEqual(["About m1"])
+    expect(said(value(await run(bookmark)))).toEqual(["About m2", "About m1"])
   })
 
   it("does not matter to a party that is given only events", async () => {

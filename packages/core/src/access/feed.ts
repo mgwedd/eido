@@ -10,6 +10,18 @@ export type ChangeArea = GateAssistantChanges["areas"][number]["area"]
 export interface ChangeRow {
   seq: number
   key: string
+  /** It is in the backlog, so it counts only when it is recent. */
+  backlog: boolean
+}
+
+/**
+ * The changes that are no news: up to `upTo`, and up to a place of its own for each source, by the
+ * name its documents have. Of those, only items from `since` on count.
+ */
+export interface Backlog {
+  since: string
+  upTo: number
+  sources: readonly { source: string; upTo: number }[]
 }
 
 /** How much of a time is its day. */
@@ -49,11 +61,14 @@ export function forgetGoneDays(db: DatabaseSync, day: string): void {
 }
 
 /** How to tell the date of an item from its key, to pass over old ones without reading them. */
-const DATED: Readonly<Record<ChangeArea, { join: string; date: string }>> = {
+const DATED: Readonly<
+  Record<ChangeArea, { join: string; date: string; source?: string }>
+> = {
   email: {
     join: `LEFT JOIN documents d ON d.sha256 = c.key
       LEFT JOIN document_text t ON t.sha256 = c.key`,
     date: "COALESCE(t.occurred_at, d.ingested_at)",
+    source: "d.source",
   },
   docs: {
     join: `LEFT JOIN documents v ON v.sha256 = c.key
@@ -61,6 +76,7 @@ const DATED: Readonly<Record<ChangeArea, { join: string; date: string }>> = {
       LEFT JOIN documents d ON d.sha256 = h.sha256
       LEFT JOIN document_text t ON t.sha256 = h.sha256`,
     date: "COALESCE(t.occurred_at, d.ingested_at)",
+    source: "v.source",
   },
   texts: { join: "", date: `substr(c.key, 1, ${String(DAY)})` },
   money: {
@@ -71,8 +87,9 @@ const DATED: Readonly<Record<ChangeArea, { join: string; date: string }>> = {
 }
 
 /**
- * The next changes of an area after `after`, up to `last`. Those up to `window.upTo` from a day
- * before `window.since` are left out; the caller checks the time. One with no date stays in.
+ * The next changes of an area after `after`, up to `last`. Those of the backlog from a day before
+ * its `since` are left out; the caller checks the time. One with no date stays in. Where all items
+ * of an area are from one source, the place of that source counts for all of them.
  */
 export function changesAfter(
   db: DatabaseSync,
@@ -80,27 +97,43 @@ export function changesAfter(
   after: number,
   last: number,
   limit: number,
-  window?: { upTo: number; since: string }
+  backlog?: Backlog
 ): ChangeRow[] {
-  const { join, date } = DATED[area]
+  const { join, date, source } = DATED[area]
+  const { upTo = 0, since = "", sources = [] } = backlog ?? {}
+  const places = source === undefined ? [] : sources
+  const whole = Math.max(
+    upTo,
+    ...(source === undefined ? sources.map((one) => one.upTo) : [])
+  )
+  const old = `c.seq <= max(?, ${
+    places.length === 0
+      ? "0"
+      : `CASE ${String(source)} ${places.map(() => "WHEN ? THEN ?").join(" ")} ELSE 0 END`
+  })`
+  const bounds = [whole, ...places.flatMap((one) => [one.source, one.upTo])]
   // The + keeps SQLite on the numbers: they are the order, and the limit ends the search.
   return db
     .prepare(
-      `SELECT c.seq, c.key FROM item_changes c ${window === undefined ? "" : join}
+      `SELECT c.seq, c.key, ${old} AS backlog
+       FROM item_changes c ${backlog === undefined ? "" : join}
        WHERE +c.area = ? AND c.seq > ? AND c.seq <= ?
-         ${window === undefined ? "" : `AND (c.seq > ? OR ${date} IS NULL OR substr(${date}, 1, ${String(DAY)}) >= ?)`}
+         ${backlog === undefined ? "" : `AND (NOT ${old} OR ${date} IS NULL OR substr(${date}, 1, ${String(DAY)}) >= ?)`}
        ORDER BY c.seq LIMIT ?`
     )
     .all(
+      ...bounds,
       area,
       after,
       last,
-      ...(window === undefined
-        ? []
-        : [window.upTo, window.since.slice(0, DAY)]),
+      ...(backlog === undefined ? [] : [...bounds, since.slice(0, DAY)]),
       limit
     )
-    .map((row) => ({ seq: Number(row["seq"]), key: String(row["key"]) }))
+    .map((row) => ({
+      seq: Number(row["seq"]),
+      key: String(row["key"]),
+      backlog: row["backlog"] === 1,
+    }))
 }
 
 /** Where the item is now, or undefined when it is gone. */

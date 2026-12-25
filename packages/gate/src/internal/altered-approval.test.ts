@@ -1041,6 +1041,39 @@ describe("never a second send", () => {
       })
     ).toMatchObject({ duplicate: true, intentId })
   })
+
+  it("does not tell it that the owner discarded what was altered", async () => {
+    openRules(s.db, 1)
+    const id = await altered(undefined, { party: "claude" })
+    await discard(id)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "failed" })
+  })
+
+  it("does not tell it that someone else asked for the same", async () => {
+    openRules(s.db, 1)
+    const id = await altered(undefined, { party: "claude" })
+    const { intentId } = await resent(id)
+    approveOnly(intentId)
+    proposed()
+    await call("POST", `/executions/${intentId}/retry`)
+    expect(intentHistory(s.db, intentId).at(-1)?.reason).toBe("already_again")
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "failed" })
+  })
+
+  it("refuses a resend that was altered to no JSON while it waited, as any altered one", async () => {
+    const prepared = await resent(await altered())
+    const { intentId, nonce } = prepared
+    setPayload(intentId, "not json")
+    const reply = await call("POST", `/approvals/${intentId}/decision`, {
+      intentId,
+      decision: "approved",
+      nonce,
+      assertion: signed(prepared),
+    })
+    expect(reply.status).toBe(403)
+    expect(stateOf(intentId)).toBe("rejected")
+    expect(transport).not.toHaveBeenCalled()
+  })
 })
 
 describe("a change approved with a tap", () => {
@@ -1248,6 +1281,42 @@ describe("the routes", () => {
     expect(
       parsed(validateGateNotRunList(after.body)).items[0]?.title
     ).toBeUndefined()
+  })
+
+  it("name a stopped email by who it was approved for, and never by its subject", async () => {
+    const id = await altered(
+      canonicalize({
+        ...email(),
+        args: {
+          to: ["eve@example.net"],
+          subject: "Slip 22",
+          body: APPROVED,
+        },
+      })
+    )
+    const items = async () =>
+      parsed(
+        validateGateNotRunList((await call("GET", "/executions/not-run")).body)
+      ).items
+    expect(await items()).toMatchObject([
+      { id, title: "Email to office@example.invalid", code: "hash_mismatch" },
+    ])
+    expect(JSON.stringify(await items())).not.toContain("Slip 22")
+    s.db.prepare("DELETE FROM approved_payloads").run()
+    expect((await items())[0]?.title).toBeUndefined()
+  })
+
+  it("name a file change that did not run by its file", async () => {
+    await files()
+    const id = proposed({
+      kind: "file.delete",
+      args: { root: "notes", path: "bills/old.txt" },
+    })
+    approveOnly(id)
+    const list = await call("GET", "/executions/not-run")
+    expect(parsed(validateGateNotRunList(list.body)).items).toMatchObject([
+      { id, title: "Move old.txt to trash", code: "not_started" },
+    ])
   })
 
   it("name a write that may have gone out by what was approved, however it was altered later", async () => {

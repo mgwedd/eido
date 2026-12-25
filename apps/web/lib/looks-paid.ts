@@ -91,9 +91,9 @@ export function markPaidFailureMessage(
 ): string {
   switch (reason) {
     case "invalid_transition":
-      return "This bill was already changed somewhere else. Reload the page."
+      return "This bill was changed somewhere else. Open it again."
     case "not_found":
-      return "This bill is gone. Reload the page."
+      return "This bill is gone."
     case "unauthenticated":
       return "Sign in again to change this bill."
     case "forbidden":
@@ -101,6 +101,6 @@ export function markPaidFailureMessage(
     case "network":
       return "Connection lost, so this may not be saved. Try again."
     default:
-      return "Eido could not save this. Try again."
+      return "eido could not save this. Try again."
   }
 }

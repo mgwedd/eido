@@ -30,7 +30,7 @@ export type PagesState<Row, Extra> =
 
 export interface Pages<Row, Extra> {
   state: PagesState<Row, Extra>
-  /** Reads the first page again, behind the rows shown. */
+  /** Reads it again behind the rows shown, as many of them as there are. */
   reload: () => void
   /** Reads it again after a failure, saying so. */
   retry: () => void
@@ -56,8 +56,13 @@ export function usePages<Row, Extra>(
   }>({ key, value: { status: "loading" } })
   const [attempt, setAttempt] = React.useState(0)
   const [extended, setExtended] = React.useState(false)
+  /** How many rows are on screen, which a later read brings back. */
+  const shown = React.useRef(0)
   const state: PagesState<Row, Extra> =
     held.key === key ? held.value : { status: "loading" }
+  React.useEffect(() => {
+    shown.current = state.status === "ready" ? state.page.rows.length : 0
+  })
 
   const settle = React.useCallback(
     (
@@ -83,12 +88,37 @@ export function usePages<Row, Extra>(
 
   React.useEffect(() => {
     const controller = new AbortController()
-    void (async () => {
-      const result = await latest
-        .current(0, controller.signal)
+    const want = shown.current
+    const read = (offset: number) =>
+      latest
+        .current(offset, controller.signal)
         .catch((): PageLoad<Row, Extra> => ({ status: "error" }))
+    void (async () => {
+      let result = await read(0)
+      let pages = 1
+      while (
+        !controller.signal.aborted &&
+        result.status === "ok" &&
+        result.page.nextOffset !== null &&
+        result.page.rows.length < want
+      ) {
+        const { rows, extra, nextOffset } = result.page
+        const next = await read(nextOffset)
+        pages += 1
+        result =
+          next.status === "ok"
+            ? {
+                status: "ok",
+                page: {
+                  ...next.page,
+                  extra,
+                  rows: [...rows, ...next.page.rows],
+                },
+              }
+            : next
+      }
       if (controller.signal.aborted) return
-      setExtended(false)
+      setExtended(pages > 1)
       settle(result, (loaded, current) =>
         loaded.status === "ok"
           ? { status: "ready", page: loaded.page, more: "idle" }

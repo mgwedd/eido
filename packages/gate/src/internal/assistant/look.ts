@@ -74,7 +74,7 @@ export const ANSWER_MOST = 60_000
 export const TEXTS_PER_JOB = 20
 /** Core answers each job in 8 s; all of a call's end under the relay's 60 s. */
 export const FACTS_TIMEOUT_MS = 12_000
-export const FIND_TIMEOUT_MS = 10_000
+const FIND_TIMEOUT_MS = 10_000
 export const TEXTS_TIMEOUT_MS = 20_000
 export const CALL_MS = 50_000
 
@@ -359,7 +359,10 @@ function itemView(
   return plain
 }
 
-/** What core reads of these items, only the parts the rules let through. */
+/**
+ * What core reads of these items, only the parts the rules let through. Undefined when it gave no
+ * answer, or started again meanwhile and does not know what it reported.
+ */
 export async function textsOf(
   core: AskCore,
   items: readonly Decided[]
@@ -383,7 +386,7 @@ export async function textsOf(
       TEXTS_TIMEOUT_MS
     )
   )
-  return texts.ok
+  return texts.ok && !texts.value.items.some(({ unknown }) => unknown === true)
     ? new Map(texts.value.items.map((text) => [text.id, text]))
     : undefined
 }

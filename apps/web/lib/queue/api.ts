@@ -150,7 +150,7 @@ export async function rejectIntent(
         ok: false,
         error: {
           code: "invalid_response",
-          message: `Eido could not do this (${String(response.status)}).`,
+          message: `eido could not do this (${String(response.status)}).`,
         },
       }
     const parsed = validateGateDecisionResult(await response.json())
@@ -160,7 +160,7 @@ export async function rejectIntent(
           ok: false,
           error: {
             code: "invalid_response",
-            message: "Eido’s answer could not be read.",
+            message: "eido’s answer could not be read.",
           },
         }
   } catch {
@@ -237,14 +237,14 @@ export async function editIntent(
           ok: false,
           error: { code: refusal.value.code, message: refusal.value.message },
         }
-      return other(`Eido could not do this (${String(response.status)}).`)
+      return other(`eido could not do this (${String(response.status)}).`)
     }
     const parsed = validateGatePrepareApproval(json)
     return parsed.ok
       ? { ok: true, value: parsed.value }
-      : other("Eido’s answer could not be read.")
+      : other("eido’s answer could not be read.")
   } catch {
-    return other(`Eido could not do this (${String(response.status)}).`)
+    return other(`eido could not do this (${String(response.status)}).`)
   }
 }
 
@@ -268,7 +268,7 @@ export async function confirmFieldIntent(
       }
     )
     if (!coreRes.ok) {
-      let msg = `Eido could not save this (${String(coreRes.status)}).`
+      let msg = `eido could not save this (${String(coreRes.status)}).`
       try {
         const errJson = (await coreRes.json()) as {
           error?: { message?: string }
@@ -299,7 +299,7 @@ export async function confirmFieldIntent(
     if (!gateRes.ok && (await lapseIn(gateRes)) === undefined) {
       return {
         ok: false,
-        message: `Eido could not do this (${String(gateRes.status)}).`,
+        message: `eido could not do this (${String(gateRes.status)}).`,
       }
     }
     return { ok: true, state: "approved" }

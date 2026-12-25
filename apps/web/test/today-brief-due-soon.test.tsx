@@ -230,14 +230,17 @@ test("each bill has who and which business it is for, when it is due, and its so
   })
   const rows = [...container.querySelectorAll("li")]
   expect(rows.map((row) => row.textContent)).toEqual([
-    "Pay electric billCity Power, Personal3 d overdueSource",
-    "Follow up on depositTenant, Rental, waiting on themOct 20Source",
-    "Send invoice draftStudio Client, PersonalOct 25Source",
+    "Pay electric billCity Power, Personal3 d overdue",
+    "Follow up on depositTenant, Rental, waiting on themOct 20",
+    "Send invoice draftStudio Client, PersonalOct 25",
   ])
   expect(linksOf(rows[0])).toEqual([
     ["Pay electric bill", "/?open=bills&obligation=1"],
-    ["Source", `/?open=document&id=${"3".repeat(64)}&start=100&end=150`],
+    ["", `/?open=document&id=${"3".repeat(64)}&start=100&end=150`],
   ])
+  expect(rows[0]?.querySelectorAll("a")[1]?.getAttribute("aria-label")).toBe(
+    "View source for Pay electric bill"
+  )
   expect(linksOf(container)[0]).toEqual([
     "Bills and dates",
     "/?open=bills&status=open",

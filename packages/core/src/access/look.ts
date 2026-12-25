@@ -312,9 +312,13 @@ export function createLook(
         for (const asked of job.items) {
           await breathe()
           const known = facts.take(asked.id)
-          const unit = known === undefined ? undefined : reader.read(known.ref)
-          // Not reported, or gone since: there is nothing to say about it.
-          if (known === undefined || unit === undefined) continue
+          if (known === undefined) {
+            items.push({ id: asked.id, unknown: true })
+            continue
+          }
+          const unit = reader.read(known.ref)
+          // Gone since: there is nothing to say about it.
+          if (unit === undefined) continue
           // Closed since it was reported.
           if (!deps.opensArea(unit.area)) continue
           // Something else than what the gate decided on. The next look judges it as it is now, and

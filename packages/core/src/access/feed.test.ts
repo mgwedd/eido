@@ -27,6 +27,7 @@ import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { ingestUpload, removeUpload } from "../uploads/uploads"
 import type { UploadDeps } from "../uploads/uploads"
 import { sourcesOf } from "./areas"
+import type { Backlog } from "./feed"
 import {
   awaitItem,
   awaitedItems,
@@ -449,10 +450,15 @@ describe("the list of changes", () => {
       SELECT id, 'acc', (SELECT min(id) FROM entities), at, -100, 'USD', 'Cafe', '{}', at
       FROM (SELECT 't-old' AS id, '2029-11-01T00:00:00.000Z' AS at UNION ALL SELECT 't-new', '2030-01-05T00:00:00.000Z')`)
     const last = lastChange(db)
-    const read = (area: "email" | "docs" | "texts" | "money", upTo: number) =>
+    const read = (
+      area: "email" | "docs" | "texts" | "money",
+      upTo: number,
+      sources: Backlog["sources"] = []
+    ) =>
       changesAfter(db, area, 0, last, 9, {
         upTo,
         since: "2030-01-01T00:00:00.000Z",
+        sources,
       }).map(({ key }) => key)
     expect(read("email", last)).toEqual([sha("new")])
     expect(read("docs", last)).toEqual([sha("f2"), sha("f3")])
@@ -460,6 +466,15 @@ describe("the list of changes", () => {
     expect(read("money", last)).toEqual(["t-new"])
     // After the window an item counts however old it is.
     expect(read("email", 0)).toEqual([sha("old"), sha("new")])
+    // Each source has a place of its own.
+    const first = [{ source: "drive", upTo: last }]
+    expect(read("docs", 0, first)).toEqual([sha("f2"), sha("f3")])
+    expect(
+      read("docs", 0, [{ source: "proton-drive", upTo: last }])
+    ).toHaveLength(3)
+    expect(read("money", 0, [{ source: "simplefin", upTo: last }])).toEqual([
+      "t-new",
+    ])
   })
 
   it("counts an awaited item as changed once more when it is ready, and only once", () => {

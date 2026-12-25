@@ -270,7 +270,7 @@ describe("a signed folder", () => {
 
   test("says when the gate does not hold its link", async () => {
     await open({ ...ONE, locked: ["trips"] })
-    expect(text()).toContain("The gate does not hold this folder")
+    expect(text()).toContain("eido has no link to this folder")
     expect(button("Show what eido sees").disabled).toBe(true)
   })
 })
@@ -278,7 +278,7 @@ describe("a signed folder", () => {
 describe("what stops it", () => {
   test("says when the stored folders do not verify", async () => {
     await open({ ...EMPTY, verified: false })
-    expect(text()).toContain("could not be verified")
+    expect(text()).toContain("could not be checked")
   })
 
   test("offers another try when the gate does not answer", async () => {
@@ -309,4 +309,27 @@ describe("what stops it", () => {
     expect(text()).toContain("Nothing changed.")
     expect(sent(calls, "/proton-drive/complete")).toEqual([])
   })
+})
+
+/** The owner comes back to the page after some minutes. */
+async function comeBack(minutes: number) {
+  const later = Date.now() + minutes * 60_000
+  vi.spyOn(Date, "now").mockReturnValue(later)
+  act(() => {
+    window.dispatchEvent(new Event("focus"))
+  })
+  await settle()
+  vi.mocked(Date.now).mockRestore()
+}
+
+test("coming back shows a folder added elsewhere, and a failed read keeps what is there", async () => {
+  const answers = [json(200, EMPTY), json(500, {}), json(200, ONE)]
+  await open(EMPTY, {
+    "/proton-drive": () => answers.shift() ?? json(500, {}),
+  })
+  await comeBack(1)
+  expect(answers).toHaveLength(1)
+  expect(text()).toContain("Add a folder")
+  await comeBack(2)
+  expect(text()).toContain("Trips")
 })

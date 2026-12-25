@@ -157,7 +157,7 @@ type Sight =
   | "count"
   | { given: Record<string, unknown>; dated: boolean }
   | Decided
-type Sights = (read: AreaRead, entry: Entry) => Sight
+type Sights = (area: FeedArea, entry: Entry) => Sight
 
 const placeOf = (
   after: number,
@@ -253,14 +253,15 @@ export async function changesSince(
 
   const sights = (at: AssistantContext): Sights => {
     const rules = accessHash(at.access().layers)
-    return (read, entry) => {
-      const seen = sightOf(at, live, refs, rules, read.area, entry)
+    return (area, entry) => {
+      const seen = sightOf(at, live, refs, rules, area, entry)
       const dated =
         typeof seen === "object" &&
-        ("given" in seen ? seen.dated : datesShown(seen.level))
-      const old = read.window !== undefined && entry.seq <= read.window.upTo
+        ("given" in seen ? seen.dated : datesGiven(seen))
       // How far back a read goes would tell a date: one that is hidden drops out of it on its day.
-      return old && !dated && seen !== "nothing" ? "passed" : seen
+      return entry.backlog === true && !dated && seen !== "nothing"
+        ? "passed"
+        : seen
     }
   }
   await readFurther(context, core, left, sights)
@@ -343,13 +344,14 @@ export async function changesSince(
     let { after } = read.next
     for (const entry of inOrder(read)) {
       const ref = refs.ref(read.area, entry.id)
-      const seen = sight(read, entry)
+      const seen = sight(read.area, entry)
       if (seen === "nothing") {
         if (entry.gone !== true) closed.add(ref)
         continue
       }
       if (seen === "passed") continue
       if (seen === "count") {
+        closed.add(ref)
         onlyCounted += 1
         continue
       }
@@ -370,7 +372,11 @@ export async function changesSince(
             : undefined
         if (view === undefined) continue
       }
-      const dated = "given" in seen ? seen.dated : datesShown(seen.level)
+      // The owner's words for private subjects are looked for only in the text.
+      const dated =
+        view["withheld"] !== true &&
+        ("given" in seen ? seen.dated : datesGiven(seen))
+      if (entry.backlog === true && !dated) continue
       if (!give(read.area, ref, view, dated)) {
         after = entry.seq - 1
         break
@@ -472,7 +478,11 @@ function sightOf(
     const view = live.todo(context, entry.todo)
     return typeof view === "string"
       ? view
-      : { given: view, dated: live.todoDated(context, entry.todo) }
+      : {
+          given: view,
+          dated:
+            view["withheld"] !== true && live.todoDated(context, entry.todo),
+        }
   }
   if (entry.fact === undefined) return "nothing"
   const level = decideFact(context, area, entry.fact)
@@ -481,6 +491,10 @@ function sightOf(
     ? zone
     : { fact: entry.fact, level }
 }
+
+/** Whether the party gets the date of an item core has: one that is withheld comes without. */
+const datesGiven = ({ fact, level }: Decided): boolean =>
+  datesShown(level) && !(fact.sensitive && level.hide.includes("sensitive"))
 
 /**
  * Asks core for the next page of these areas; false when it gave none that can be used. Only the
@@ -528,9 +542,8 @@ async function readPage(
     read.more = found?.more ?? false
     if (found === undefined) continue
     // A page can be cut before the end of what core scanned, so the span is kept here as well.
-    read.window =
+    read.window ??=
       found.window ??
-      read.window ??
       (read.next === undefined ? { upTo: found.upTo, since } : undefined)
     for (const entry of found.items) read.entries.set(entry.id, entry)
     read.next = placeOf(found.upTo, read.window)
@@ -577,7 +590,7 @@ async function readFurther(
   const enough = (): boolean => {
     const sight = sights(asNow(context))
     const seen = core.areas.flatMap((read) =>
-      [...read.entries.values()].map((entry) => sight(read, entry))
+      [...read.entries.values()].map((entry) => sight(read.area, entry))
     )
     return seen.filter((one) => typeof one === "object").length > CHANGES_MOST
   }
@@ -605,7 +618,7 @@ async function readTexts(
   { asked: Map<string, Decided>; found: Map<string, Text> } | undefined
 > {
   const wanted = core.areas
-    .flatMap((read) => inOrder(read).map((entry) => sight(read, entry)))
+    .flatMap((read) => inOrder(read).map((entry) => sight(read.area, entry)))
     .filter((seen) => typeof seen === "object")
     .slice(0, Math.max(0, room))
     .filter((seen) => "fact" in seen)
@@ -614,9 +627,8 @@ async function readTexts(
     jobs.push(textsOf(core.ask, wanted.slice(at, at + TEXTS_PER_JOB)))
   const found = new Map<string, Text>()
   for (const texts of await Promise.all(jobs)) {
-    // None of what was asked: core started again since and knows of no item. To go on would pass
-    // over all of them for good.
-    if (texts === undefined || texts.size === 0) return undefined
+    // To go on without them would pass over these items for good.
+    if (texts === undefined) return undefined
     for (const [id, text] of texts) found.set(id, text)
   }
   return { asked: new Map(wanted.map((one) => [one.fact.id, one])), found }
@@ -726,6 +738,8 @@ function compare(
       closed.push(ref)
       continue
     }
+    // Known only by number now, so nobody is told that this one is gone.
+    if (view === "count") closed.push(ref)
     const digest = refs.digest(ref, view)
     const was = before?.digests[ref]
     // The days moved on and it came into view. Nobody changed it.
@@ -747,7 +761,9 @@ function compare(
       changes.push({
         ref,
         view,
-        dated: item.dated(context),
+        dated:
+          view === "count" ||
+          (view["withheld"] !== true && item.dated(context)),
         digest,
         ...(was === undefined ? {} : { was }),
       })

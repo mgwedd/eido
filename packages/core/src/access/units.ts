@@ -12,7 +12,13 @@ import { parseAddress } from "../propose/draft-recipients"
 import { areaOf, sourcesOf } from "./areas"
 import { createSenderReader, directHandle } from "./senders"
 import type { SenderKinds, SenderReader, UnaskedMail } from "./senders"
-import { HIDDEN, MAX_TEXT, withoutSecrets } from "./text"
+import {
+  HIDDEN,
+  MAX_TEXT,
+  itemWithoutSecrets,
+  partsOf,
+  withoutSecrets,
+} from "./text"
 
 // The items the owner's access rules are about (ADR 0023), read from the index: one mail, one
 // file, one transaction, or one day of a text conversation (a single text says too little to judge
@@ -150,8 +156,10 @@ const SELECT_DOCUMENT = `SELECT d.sha256, d.source, d.source_ref, d.ingested_at,
 
 const DATE = "COALESCE(t.occurred_at, d.ingested_at)"
 
-function safeText(raw: string): Pick<AccessUnit, "text" | "length" | "cut"> {
-  const text = withoutSecrets(raw)
+function safeText(
+  raw: string,
+  text = withoutSecrets(raw)
+): Pick<AccessUnit, "text" | "length" | "cut"> {
   const cut = raw.length > MAX_TEXT
   return { text, length: cut ? raw.length : text.length, cut }
 }
@@ -313,7 +321,12 @@ export function createUnitReader(
     if (people === undefined) return undefined
     const { addresses, others, names, who } = people
     const event = area === "calendar" ? eventFacts.get(sha256) : undefined
-    const about = withoutSecrets(string(row["title"]) ?? "").trim()
+    const title = string(row["title"]) ?? ""
+    const body = String(row["body"])
+    const place = string(event?.["location"]) ?? ""
+    const item = partsOf({ title, text: body }, place)
+    const safe = itemWithoutSecrets({ title, text: body }, item)
+    const about = safe.title.trim()
     return {
       area,
       id: ownId(area, row),
@@ -331,11 +344,11 @@ export function createUnitReader(
       ...(who === undefined ? {} : { who }),
       ...(within === undefined ? {} : { within }),
       ...(area === "calendar"
-        ? { place: withoutSecrets(string(event?.["location"]) ?? "") }
+        ? { place: withoutSecrets(place, { under: title, item }) }
         : {}),
       when: String(row["occurred_at"] ?? row["ingested_at"]),
       ...(about === "" ? {} : { about: about.slice(0, MAX_ABOUT) }),
-      ...safeText(String(row["body"])),
+      ...safeText(body, safe.text),
       material:
         area !== "email"
           ? "document"

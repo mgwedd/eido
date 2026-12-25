@@ -1,13 +1,10 @@
 import {
-  isLapseReason,
   validateIntent,
   type ConfirmFieldIntent,
-  type GateIntentHistory,
   type GateRejectReason,
 } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
-import { lapseStepText } from "@/lib/queue/lapsed"
 import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
 
@@ -389,7 +386,7 @@ function titleFor(kind: string, args: Args): string {
     case "email.forward":
       return to ? `Forward to ${to}` : "Forward"
     case "messages.send":
-      return to ? `Message to ${to}` : "Message"
+      return to ? `Text to ${to}` : "Text"
     case "email.label":
       return `Label ${messages(args)}`
     case "email.archive":
@@ -597,57 +594,6 @@ export function buildCard(
     ...(todoId === undefined ? {} : { todoId }),
     fields: fieldsOf(kind, parsed, now),
   }
-}
-
-export type HistoryRow = {
-  key: string
-  time: string
-  iso: string
-  change: string
-  actor: string
-  reason?: string
-}
-
-const ACTORS: Readonly<Record<string, string>> = {
-  "data-plane": "Agent",
-  policy: "Policy",
-  approver: "You",
-  executor: "Eido",
-  system: "System",
-}
-
-/**
- * Oldest first, as the gate sends it. An undo is an executed to executed entry. The entry that
- * created an edited intent carries the reason `edited`; `editedFrom` (the original's id, from
- * the pending list) names which intent it replaced.
- */
-export function historyRows(
-  history: GateIntentHistory,
-  formatTime: (iso: string) => string,
-  editedFrom?: string
-): HistoryRow[] {
-  return history.entries.map((entry, index) => {
-    const undo = entry.from === "executed" && entry.to === "executed"
-    const creation = entry.from === null && entry.reason === "edited"
-    const reason =
-      creation && editedFrom
-        ? `edited from ${editedFrom}`
-        : (lapseStepText(entry.reason) ?? entry.reason)
-    return {
-      key: `${entry.at}-${index}`,
-      time: formatTime(entry.at),
-      iso: entry.at,
-      change: undo
-        ? "undone"
-        : entry.to === "rejected" && isLapseReason(entry.reason)
-          ? "lapsed"
-          : entry.from === null
-            ? entry.to
-            : `${entry.from} to ${entry.to}`,
-      actor: ACTORS[entry.actor] ?? entry.actor,
-      ...(reason ? { reason } : {}),
-    }
-  })
 }
 
 export const REJECT_REASONS: readonly {

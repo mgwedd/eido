@@ -154,13 +154,22 @@ export function createFacts(
   const reported = new Map<
     string,
     Omit<Reported, "changed"> & {
-      at: number
-      /** When another version was last reported. */
+      /** When each job was told of it that has not asked for its texts, oldest first. */
+      at: number[]
+      /** When a job was last told of another version. */
       otherAt: number | undefined
-      /** How many jobs were told of it and have not asked for its texts. */
-      jobs: number
     }
   >()
+
+  /** Drops the jobs that were told of it too long ago to ask, and the item with the last one. */
+  const current = (id: string) => {
+    const found = reported.get(id)
+    if (found === undefined) return undefined
+    found.at = found.at.filter((at) => now() - at <= REPORTED_MS)
+    if (found.at.length > 0) return found
+    reported.delete(id)
+    return undefined
+  }
 
   const want: Facts["want"] = async (unit, topics, followed, summary) => {
     const { area } = unit
@@ -200,7 +209,7 @@ export function createFacts(
   }
 
   const known: Facts["known"] = (id) => {
-    const found = reported.get(id)
+    const found = current(id)
     if (found === undefined) return undefined
     const { ref, version, followed, otherAt } = found
     return {
@@ -222,8 +231,7 @@ export function createFacts(
       })
     },
     forget() {
-      for (const [id, { at }] of reported)
-        if (now() - at > REPORTED_MS) reported.delete(id)
+      for (const id of [...reported.keys()]) current(id)
     },
     async factOf(unit, topics, model, signal, followed = false) {
       const { matches, sensitive } = await judge(
@@ -241,24 +249,25 @@ export function createFacts(
       }
     },
     report(unit, followed = false) {
-      const before = reported.get(unit.id)
+      const before = current(unit.id)
       reported.set(unit.id, {
         ref: unit.ref,
         version: unit.version,
-        at: now(),
+        at: [...(before?.at ?? []), now()],
         otherAt:
           before === undefined || before.version === unit.version
             ? before?.otherAt
-            : before.at,
+            : before.at.at(-1),
         followed: followed || before?.followed === true,
-        jobs: (before?.jobs ?? 0) + 1,
       })
     },
     known,
     take(id) {
       const taken = known(id)
       const found = reported.get(id)
-      if (found !== undefined && --found.jobs === 0) reported.delete(id)
+      // Which of the jobs asks is not known. The newest goes, so one that never asks ends in time.
+      found?.at.pop()
+      if (found?.at.length === 0) reported.delete(id)
       return taken
     },
   }

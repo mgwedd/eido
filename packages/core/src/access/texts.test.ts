@@ -113,7 +113,7 @@ async function byLooking(rules: GateAccessRules, using: FakeModel) {
     },
     never
   )
-  return { facts, words }
+  return { facts, words: words.items.map(({ id: _, ...said }) => said) }
 }
 
 /** What the test bench shows of the same text. */
@@ -160,7 +160,7 @@ describe("invariant: texts nobody opened", () => {
     })
     expect(await byLooking(rules, using)).toEqual({
       facts: { items: [], more: false },
-      words: { items: [] },
+      words: [{ unknown: true }],
     })
     // Nothing above gave the model a text either. The bench reads only what the owner typed there.
     expect(using.prompts.join("\n")).not.toContain("leak")
@@ -229,7 +229,7 @@ describe("texts the owner opened", () => {
     expect(facts.items).toMatchObject([
       { addresses: [MIRA], senderKinds: ["written"] },
     ])
-    expect(words.items[0]?.text).toContain("leak")
+    expect(words[0]?.text).toContain("leak")
     expect(await byTrying(rules, using)).toMatchObject({
       see: 100,
       gets: "view",

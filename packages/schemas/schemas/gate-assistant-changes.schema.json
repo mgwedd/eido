@@ -56,6 +56,10 @@
                 },
                 "gone": {
                   "const": true
+                },
+                "backlog": {
+                  "const": true,
+                  "description": "It was there before the caller asked, or came with the first read of its source, so it is here only because its date is recent."
                 }
               },
               "required": ["seq", "id"],

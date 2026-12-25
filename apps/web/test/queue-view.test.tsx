@@ -68,7 +68,34 @@ describe("Queue states", () => {
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
       "Couldn't load what waits for you."
     )
-    expect(view.textContent).toContain("Try again")
+    expect(view.textContent).toContain("Retry")
+  })
+
+  test("a waiting email is one short line, with the rest of the address under it until it opens", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url.endsWith("/approvals")
+            ? Response.json({
+                intents: ["intent-a", "intent-b"].map((id) => ({
+                  ...queued[0],
+                  id,
+                  title: "Reply to dana@yard.example.invalid",
+                })),
+              })
+            : new Response(null, { status: 500 })
+        )
+      )
+    )
+    const view = await render()
+    const [opened, closed] = [...view.querySelectorAll("[data-queue-row]")].map(
+      (row) => row.textContent
+    )
+    expect(opened).toBe("Reply to dana")
+    expect(closed).toMatch(
+      /^Reply to dana@yard\.example\.invalid · You asked, /
+    )
   })
 
   test("a pending intent opens, and its action stays disabled until the payload loads", async () => {

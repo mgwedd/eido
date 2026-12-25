@@ -21,13 +21,12 @@ function secretMessage(result: SecretResult): {
     case "sealed":
       return {
         role: "status",
-        text:
-          result.message ?? "Sealed in the gate's vault. The field is cleared.",
+        text: result.message ?? "Saved on your Mac.",
       }
     case "refused":
       return {
         role: "alert",
-        text: "Not saved: the passkey signature was refused. The field is cleared; type it again.",
+        text: "Not saved: your passkey was not accepted. The field is cleared; type it again.",
       }
     case "failed":
       return {

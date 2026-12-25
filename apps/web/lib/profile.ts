@@ -188,7 +188,7 @@ export const FIELD_MESSAGES = {
   tag: `Use 1 to ${MAX_TAG_LENGTH} characters, no brackets.`,
   tagDuplicate: "Another business uses this tag.",
   signature: "Keep the sign-off under 2000 characters.",
-  generic: "Not saved. Retry.",
+  generic: "Not saved. Try again.",
 } as const
 
 const EMAIL =
@@ -393,7 +393,7 @@ const REFERENCE_LABELS: Readonly<Record<string, string>> = {
   documents: "documents",
   entity_assignments: "assigned accounts",
   default_entity: "the default business",
-  obligations: "ledger obligations",
+  obligations: "bills",
 }
 
 function referenceLabel(table: string): string {

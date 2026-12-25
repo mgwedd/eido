@@ -67,7 +67,7 @@ For every item in an answer:
 
 - Your rules decide for that one item. An item closed to Claude is left out, and nothing says so. One open only to a count is counted.
 - What you hide reads `[hidden]`. Passwords and sign-in codes are always hidden, as far as eido finds them.
-- An item on a sensitive subject, while you hide those, says only that something private is there. For an event it also gives the time, unless you hide places and dates. The model on the Mac judges mail, texts, money and documents. For to-dos and the calendar only your list of sensitive words counts.
+- An item on a sensitive subject, while you hide those, says only that something private is there. For an event it also gives the time, unless you hide places and dates. The model on the Mac judges mail, texts, money and documents. For to-dos and the calendar only a fixed list of words counts.
 - A person or a company in your rules counts for email and texts only. Nothing else says who it is from.
 - Where you hide dates, or give only a count, asking for fewer days makes no difference, and the lists Today and Upcoming leave those to-dos out.
 - `look` finds an item by the words Claude is given of it, and never by one that is hidden from it. It goes through the newest 300 items of an area at most, and fills up its answer when it leaves one out, so nothing says that it did. It says `summaryNotReady` while the model on the Mac is still writing one.

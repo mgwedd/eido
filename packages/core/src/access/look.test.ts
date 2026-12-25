@@ -503,10 +503,14 @@ describe("look_texts", () => {
     const [a = ""] = letters({ id: "a" })
     const { look, texts: read } = setUp(fakeModel())
     const job = texts({ id: a, part: "every" })
-    expect(await read(job, never)).toEqual({ items: [] })
+    expect(await read(job, never)).toEqual({
+      items: [{ id: a, unknown: true }],
+    })
     await look(ask(), never)
     expect((await read(job, never)).items).toHaveLength(1)
-    expect(await read(job, never)).toEqual({ items: [] })
+    expect(await read(job, never)).toEqual({
+      items: [{ id: a, unknown: true }],
+    })
   })
 
   it("invariant: never gives a text that came in after the look was decided on", async () => {

@@ -10,12 +10,12 @@ import type {
 
 export type SearchHit = CoreApiConversationSearch["hits"][number]
 
-/** The Show filter on the board: All, Turns and Digests map to the core `kind` values. */
+/** What is searched: every message, or the summaries core wrote of older chats. */
 export type KindFilter = "any" | "raw" | "digest"
 export const KIND_FILTERS: readonly { value: KindFilter; label: string }[] = [
   { value: "any", label: "All" },
-  { value: "raw", label: "Turns" },
-  { value: "digest", label: "Digests" },
+  { value: "raw", label: "Messages" },
+  { value: "digest", label: "Summaries" },
 ]
 
 export const SEARCH_DEBOUNCE_MS = 250
@@ -134,5 +134,5 @@ export function conversationDate(
 }
 
 export function turnCountLabel(count: number): string {
-  return `${count.toLocaleString()} ${count === 1 ? "turn" : "turns"} · read only`
+  return `${count.toLocaleString()} ${count === 1 ? "message" : "messages"}`
 }

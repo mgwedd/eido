@@ -21,8 +21,9 @@ import {
 } from "./facts"
 import type { Facts, FactsDeps } from "./facts"
 import { changesAfter, feedId, lastChange, placeOf, todoNow } from "./feed"
-import type { ChangeArea, ChangeRow } from "./feed"
+import type { Backlog, ChangeArea, ChangeRow } from "./feed"
 import type { AccessModel } from "./model"
+import { withoutSecrets } from "./text"
 
 // Core's answers to the gate's `changes` and `sources` jobs (#1477): what changed since a place in
 // core's own list, each item once and as it is now, and how far each source has been read. As with
@@ -56,6 +57,11 @@ const CONNECTOR_AREAS: Readonly<
   files: ["docs"],
   things: ["todos"],
   "apple-eventkit": ["calendar"],
+}
+
+/** What the documents of a connector have as their source, where that is another name. */
+const SOURCE_NAMES: Readonly<Record<string, string | undefined>> = {
+  "proton-mail": "proton",
 }
 
 export interface ChangesDeps extends Pick<
@@ -134,14 +140,37 @@ const isFrom = (when: string | null, since: string): boolean =>
     ? when >= since.slice(0, 10)
     : Date.parse(when) >= Date.parse(since))
 
+/** The most characters of a to-do's name, area, project and tags (gate-things-todo-item). */
+const NAME_MOST = 500
+const FILED_MOST = 200
+const TAG_MOST = 100
+
 /**
  * The to-do as the gate reads it, or undefined for one stored in an older shape: the next read of
  * Things stores it anew, and it counts as changed then. Its notes stay in core, since a caller is
- * never given them here.
+ * never given them here. They can say that a word in its name is a password, so that is taken out
+ * before.
  */
 function todoOf(stored: unknown): GateThingsTodoItem | undefined {
   const item = validateGateThingsTodoItem(stored)
-  return item.ok ? { ...item.value, notes: "" } : undefined
+  if (!item.ok) return undefined
+  const { name, notes, area, project, tags } = item.value
+  const under = `${project ?? ""}\n${area ?? ""}`
+  const whole = [
+    { text: name, under },
+    { text: notes, under: `${under}\n${name}` },
+    ...[project ?? "", area ?? "", ...tags].map((text) => ({ text })),
+  ]
+  const safe = (text: string, most: number, title = "") =>
+    withoutSecrets(text, { under: title, item: whole }).slice(0, most)
+  return {
+    ...item.value,
+    name: safe(name, NAME_MOST, under),
+    project: project === null ? null : safe(project, FILED_MOST),
+    area: area === null ? null : safe(area, FILED_MOST),
+    tags: tags.map((tag) => safe(tag, TAG_MOST)),
+    notes: "",
+  }
 }
 
 export function createChanges(deps: ChangesDeps): Changes {
@@ -182,32 +211,40 @@ export function createChanges(deps: ChangesDeps): Changes {
   }
 
   /**
-   * The last change that the first read of one of the area's sources stored, or `last` while such a
-   * read goes on. What a mailbox held before it was connected is no news, however late it came in.
+   * For each of the area's sources, the last change that its first read stored, or `last` while
+   * that read goes on. What a mailbox held before it was connected is no news, however late it came
+   * in; what another one brings meanwhile is.
    */
-  function firstReadsTo(area: ChangeArea, last: number): number {
-    return Math.max(
-      0,
-      ...syncRuns(db)
-        .filter(
-          ({ connector }) =>
-            CONNECTOR_AREAS[connector]?.includes(area) === true &&
-            deps.sources().has(connector)
-        )
-        .map(({ firstSeq }) => firstSeq ?? last)
-    )
+  function firstReads(
+    area: ChangeArea,
+    after: number,
+    last: number
+  ): Backlog["sources"] {
+    return syncRuns(db)
+      .filter(
+        ({ connector }) =>
+          CONNECTOR_AREAS[connector]?.includes(area) === true &&
+          deps.sources().has(connector)
+      )
+      .map(({ connector, firstSeq = last }) => ({
+        source: SOURCE_NAMES[connector] ?? connector,
+        upTo: firstSeq,
+      }))
+      .filter(({ upTo }) => upTo > after)
   }
 
   /** What became of one item, or undefined when there is nothing to say about it. */
   async function changeOf(
     area: ChangeArea,
-    { seq, key }: ChangeRow,
-    since: string | undefined,
+    { seq, key, backlog }: ChangeRow,
+    recent: string,
     job: ChangesJob,
     model: () => Promise<AccessModel | undefined>,
     signal: AbortSignal
   ): Promise<{ change: Change; report?: () => void } | undefined> {
     const id = idOf(area, key)
+    const since = backlog ? recent : undefined
+    const old = backlog ? { backlog } : {}
     if (area === "todos") {
       const stored = todoNow(db, key)
       if (stored === undefined) return { change: { seq, id, gone: true } }
@@ -216,7 +253,7 @@ export function createChanges(deps: ChangesDeps): Changes {
       const when = todo.modificationDate ?? todo.creationDate
       return since !== undefined && !isFrom(when, since)
         ? undefined
-        : { change: { seq, id, todo } }
+        : { change: { seq, id, todo, ...old } }
     }
     const place = placeOf(db, area, key)
     if (place === undefined) return { change: { seq, id, gone: true } }
@@ -232,6 +269,7 @@ export function createChanges(deps: ChangesDeps): Changes {
         seq,
         id,
         fact: await facts.factOf(unit, job.topics, await model(), signal, true),
+        ...old,
       },
       report: () => facts.report(unit, true),
     }
@@ -245,21 +283,20 @@ export function createChanges(deps: ChangesDeps): Changes {
     const { area } = from
     const starts = afresh || from.after === undefined
     const after = starts ? 0 : (from.after ?? 0)
-    const firstTo = firstReadsTo(area, last)
     const since = new Date(now() - job.days * DAY_MS).toISOString()
-    const asked: Window | undefined = starts
+    const window: Window | undefined = starts
       ? { upTo: last, since }
-      : (from.window ??
-        (firstTo > after ? { upTo: firstTo, since } : undefined))
-    const window =
-      asked === undefined
+      : from.window
+    const first = firstReads(area, after, last)
+    const backlog: Backlog | undefined =
+      window === undefined && first.length === 0
         ? undefined
-        : { ...asked, upTo: Math.max(asked.upTo, firstTo) }
+        : { since, upTo: 0, ...window, sources: first }
     const page = (upTo: number, more: boolean, items: Change[]): Page => ({
       area,
       upTo,
       more,
-      ...(window === undefined ? {} : { window }),
+      ...(window !== undefined && upTo < window.upTo ? { window } : {}),
       items,
     })
     // The gate asks only about what is open. A mistake there must not get the owner's items, and
@@ -271,12 +308,12 @@ export function createChanges(deps: ChangesDeps): Changes {
     if (late.aborted)
       return page(
         after,
-        changesAfter(db, area, after, last, 1, window).length > 0,
+        changesAfter(db, area, after, last, 1, backlog).length > 0,
         items
       )
     for (;;) {
       const wanted = job.limit - items.length + 1
-      const rows = changesAfter(db, area, upTo, last, wanted, window)
+      const rows = changesAfter(db, area, upTo, last, wanted, backlog)
       for (const row of rows) {
         if (items.length === job.limit || (late.aborted && upTo > after))
           return page(upTo, true, items)
@@ -286,9 +323,7 @@ export function createChanges(deps: ChangesDeps): Changes {
         const found = await changeOf(
           area,
           row,
-          window !== undefined && row.seq <= window.upTo
-            ? window.since
-            : undefined,
+          backlog?.since ?? since,
           job,
           model,
           deadline
