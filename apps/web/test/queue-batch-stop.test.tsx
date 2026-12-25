@@ -60,6 +60,7 @@ function gate(titles: Record<string, string>, enrolled = true) {
   const prepared = (id: string): GatePrepareApproval => ({
     intentId: id,
     kind: kindOf(id),
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload: payload(id),

@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { approvedCopy, isAsApproved } from "../altered-approval"
 import { intentBindings } from "../connectors"
-import { ALTERED_DISCARDED, RESOLVED_NOT_HAPPENED } from "../intents"
+import { ALTERED_DISCARDED, partyOf, RESOLVED_NOT_HAPPENED } from "../intents"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
@@ -133,9 +133,11 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     const kind = String(row["kind"])
     const payloadJson = namedBy(state.db, row)
     const connector = connectorOf(state.db, kind, payloadJson)
+    const id = String(row["id"])
     items.push({
-      id: String(row["id"]),
+      id,
       kind,
+      party: partyOf(state.db, id),
       ...(connector === undefined ? {} : { connector }),
       ...displayOf(kind, payloadJson),
       outcome: notRunOutcome(code, storedState),

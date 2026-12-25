@@ -13,6 +13,7 @@ import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 const prepared: GatePrepareApproval = {
   intentId: "intent-1",
   kind: "email.send",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload: '{"a":1}',

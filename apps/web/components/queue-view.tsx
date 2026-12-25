@@ -180,11 +180,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
   const { intent, decision } = item
   const rule =
     decision.kind === "let-go"
-      ? ruleOf({
-          kind: intent.kind,
-          // The gate writes the note only on what another party asked for.
-          ...(intent.rationaleFrom === "gate" ? { party: "claude" } : {}),
-        })
+      ? ruleOf({ kind: intent.kind, party: decision.party })
       : undefined
   return (
     <div data-decided={intent.id} className="flex flex-col gap-2 py-1.5">

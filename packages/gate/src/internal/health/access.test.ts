@@ -1,4 +1,3 @@
-import { SUGGESTED_DIAL } from "@eido/schemas"
 import type { Fact, GateAccessRules } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { guardedGate } from "../access/guarded.test-support"
@@ -39,7 +38,7 @@ describe("accessFacts", () => {
       "access.defaults": "waiting",
       "claude.tools": "suggested",
     })
-    gate.open(rules({ dial: SUGGESTED_DIAL }))
+    gate.open(rules({ dial: 3 }))
     expect(read()).toMatchObject({
       "access.defaults": "signed",
       "claude.tools": "chosen",

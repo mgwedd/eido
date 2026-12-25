@@ -85,6 +85,9 @@ const REASONS: Readonly<
   item_changed: (place) => ({
     text: `The item changed in ${place} after you approved this, so Eido left it alone. Ask for the change again.`,
   }),
+  old_text_not_kept: (place) => ({
+    text: `Eido could not save what the to-do says now, so an undo would have lost it. Nothing changed. Change it yourself in ${place}.`,
+  }),
   event_changed: () => ({
     text: "The event changed after you approved this, so Eido left it alone. Ask for the change again.",
   }),
@@ -157,7 +160,9 @@ const OTHERWISE: Readonly<Record<NotRun, (place: string) => string>> = {
 
 /** The badge, line and link for one listed write. */
 export function notRunCopy(
-  item: Pick<NotRunItem, "kind" | "connector" | "outcome"> & { code?: string }
+  item: Pick<NotRunItem, "kind" | "party" | "connector" | "outcome"> & {
+    code?: string
+  }
 ): NotRunCopy {
   const place = item.kind.startsWith("file.")
     ? "the folder"

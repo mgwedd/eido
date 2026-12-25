@@ -217,6 +217,7 @@ describe("a stranger", () => {
 const PREPARED: GatePrepareApproval = {
   intentId: "intent-1",
   kind: "email.send",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload: '{"a":1}',

@@ -96,12 +96,7 @@ import {
 import { notRunList } from "./phone/not-run"
 import { batchDecision, tapMany } from "./phone/batch"
 import { undo, undoRun } from "./phone/undo"
-import {
-  backupStatusRoute,
-  auditPage,
-  permissionList,
-  passkeyList,
-} from "./phone/pages"
+import { backupStatusRoute, auditPage, passkeyList } from "./phone/pages"
 import { namedPendingIntents } from "./phone/pending"
 import { pendingCount } from "./intents"
 import {
@@ -229,7 +224,6 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/passkeys", tier: "session" },
   { method: "POST", path: "/passkeys/revoke/prepare", tier: "session" },
   { method: "POST", path: "/passkeys/revoke", tier: "signed" },
-  { method: "GET", path: "/permissions", tier: "session" },
   { method: "GET", path: "/approvals/:id/history", tier: "session" },
   { method: "POST", path: "/approvals/:id/nonce", tier: "session" },
   // Before "/approvals/:id/decision", which would otherwise read "batch" as an intent id.
@@ -452,8 +446,6 @@ function route(
       return passkeyRevokePrepareRoute(state, request)
     case "/passkeys/revoke":
       return passkeyRevokeRoute(state, request, elevations, now)
-    case "/permissions":
-      return permissionList(state)
     case "/approvals/:id/history":
       return history(state, matched.id)
     case "/approvals/:id/nonce":

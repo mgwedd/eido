@@ -164,8 +164,8 @@ export function AccessControls({
                 <span id={`${id}-hides`}>Hides</span>
                 {place.area === "calendar" || place.area === "todos" ? (
                   <InfoTip label="About sensitive subjects here">
-                    In the calendar and to-dos, sensitive subjects go by your
-                    word list.
+                    In the calendar and to-dos, sensitive subjects go by a fixed
+                    list of words.
                   </InfoTip>
                 ) : null}
               </span>

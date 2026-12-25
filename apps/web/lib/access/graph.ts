@@ -20,7 +20,7 @@ export type GraphLayout = {
  * Below this width the graph uses its small layout, and below the next a plain list stands in for
  * it. Both are for text of the usual size: larger text needs more room, so they grow with it.
  */
-export const SMALL_WIDTH = 560
+const SMALL_WIDTH = 560
 export const LIST_WIDTH = 400
 
 /** How wide and high the target of a line's end is. It lies beside its node and never on it. */

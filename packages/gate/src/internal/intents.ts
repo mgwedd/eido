@@ -170,13 +170,13 @@ export type PendingIntentSummary = {
 /** What the approval card shows besides the payload: no payload, nonce or hash. */
 export type ApprovalCard = {
   kind: string
+  /** Who asked for it: eido, or a party of the access rules. */
+  party: string
   origin: IntentOrigin
   contextPackId: string | null
   documentIds: string[]
   editedFrom: string | null
   rationale: string | null
-  /** The gate wrote the rationale, as it does for everything a remote assistant proposes. */
-  gateRationale: boolean
   injection: GateIntentInjection | null
   confirm: AccessConfirm
 }
@@ -602,11 +602,6 @@ export function confirmOf(
  * connector is not told (`remoteIntentStatus`).
  */
 export const CLOSED_REASON = "closed"
-
-/** Whether a connector outside the Mac proposed this intent. */
-export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
-  return partyOf(db, intentId) !== EIDO
-}
 
 /**
  * The state of an intent this party proposed, with a reason code; no payload, no text. An intent
@@ -1672,12 +1667,12 @@ export function approvalCard(
   if (row === undefined) return undefined
   return {
     kind: String(row["kind"]),
+    party: partyOf(db, intentId),
     origin: toOrigin(row["origin"]),
     contextPackId: optionalText(row["context_pack_id"]),
     documentIds: documentIds(optionalText(row["document_ids_json"])),
     editedFrom: optionalText(row["edited_from"]),
     rationale: optionalText(row["rationale"]),
-    gateRationale: isRemoteIntent(db, intentId),
     injection: injectionOf(optionalText(row["injection_reasons_json"])),
     confirm: confirmOf(db, intentId, row),
   }

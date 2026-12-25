@@ -52,6 +52,7 @@ const EDITED_PAYLOAD = JSON.stringify({
 const editedPrepared = {
   intentId: "intent-b",
   kind: "email.send",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload: EDITED_PAYLOAD,
@@ -86,6 +87,7 @@ function stubGate(edit: Edit) {
           Response.json({
             intentId: url.split("/").at(-2),
             kind: "email.send",
+            party: "eido",
             origin: "reactive",
             state: "pending",
             payload: url.includes("intent-b") ? EDITED_PAYLOAD : PAYLOAD,
@@ -552,6 +554,7 @@ describe("Edit before approving", () => {
             Response.json({
               intentId: url.split("/").at(-2),
               kind: url.includes("intent-c") ? "calendar.event" : "email.send",
+              party: "eido",
               origin: "reactive",
               state: "pending",
               payload: PAYLOAD,

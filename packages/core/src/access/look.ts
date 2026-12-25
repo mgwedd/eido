@@ -43,7 +43,7 @@ type Fact = GateAssistantLookFacts["items"][number]
 type Text = GateAssistantLookTexts["items"][number]
 
 /** How long either job may take, just inside the gate's own wait for a quick job (10 s). */
-export const LOOK_DEADLINE_MS = 8_000
+const LOOK_DEADLINE_MS = 8_000
 /** How long the gate has to ask for the texts of what a look reported. */
 const REPORTED_MS = 2 * 60_000
 /** The gate refuses an answer over 64 KiB; this leaves room for its envelope. */

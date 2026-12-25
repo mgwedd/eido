@@ -32,6 +32,7 @@ const DISCARD = `POST /api/gate/executions/${ALTERED_ID}/altered/discard`
 const prepared = (payload = emailPayload("$412.80")) => ({
   intentId: NEXT_ID,
   kind: "email.send",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload,

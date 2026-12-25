@@ -1321,7 +1321,9 @@ test("in the calendar and to-dos a tooltip says how sensitive subjects are known
   await click(button("About sensitive subjects here"))
   expect(
     document.querySelector('[data-slot="popover-content"]')?.textContent
-  ).toBe("In the calendar and to-dos, sensitive subjects go by your word list.")
+  ).toBe(
+    "In the calendar and to-dos, sensitive subjects go by a fixed list of words."
+  )
   await click(node("area:email"))
   expect(has("About sensitive subjects here")).toBe(false)
 })

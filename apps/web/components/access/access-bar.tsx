@@ -157,7 +157,7 @@ export const dropsWords = (drops: number): string =>
     : `${String(drops)} changes waiting in the Queue will be dropped.`
 
 /** Whether there is more than the bar has room for, so the one list holds the button. */
-export const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
+const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
   opens.length > BAR_ROWS
 
 /** The words between the rows and the button: what else goes, and what cannot be taken back. */
