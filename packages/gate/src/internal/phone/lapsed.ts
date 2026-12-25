@@ -73,7 +73,7 @@ export function lapsedIntents(
           createdAt: String(row["created_at"]),
           lapsedAt: lapsed.at,
           reason: lapsed.reason,
-          again: renewable(db, id).ok,
+          again: renewable(db, id, now).ok,
         },
       ]
     })

@@ -1,3 +1,4 @@
+import { closeSync, existsSync, openSync, readSync, rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
@@ -479,11 +480,39 @@ function userVersion(db: DatabaseSync): number {
 }
 
 /**
+ * The `application_id` the backup gives its copy of this file (infra/backup/copy-database.ts); the
+ * live file has none. "eido" in ASCII.
+ */
+export const COPY_MARK = 0x6569646f
+
+/** Where SQLite's file header keeps the `application_id`, big-endian. */
+const APPLICATION_ID_AT = 68
+
+/**
+ * Deletes the write-ahead log beside a file that came out of a backup. The copy is whole without
+ * one, so a log found there belongs to the database that was replaced, and SQLite would write that
+ * one's pages into this file: what had run could wait again.
+ */
+function dropStaleLog(path: string): void {
+  if (!existsSync(path)) return
+  const id = Buffer.alloc(4)
+  const file = openSync(path, "r")
+  try {
+    readSync(file, id, 0, 4, APPLICATION_ID_AT)
+  } finally {
+    closeSync(file)
+  }
+  if (id.readUInt32BE() !== COPY_MARK) return
+  for (const suffix of ["-wal", "-shm"]) rmSync(path + suffix, { force: true })
+}
+
+/**
  * Opens (creating if needed) the gate's control database and applies pending migrations. Refuses
  * one from a newer eido before writing to it: an older gate would not read the settings that
  * replaced the ones it knows, so it could serve access the owner has since closed.
  */
 export function openControlDb(path: string): DatabaseSync {
+  dropStaleLog(path)
   const db = new DatabaseSync(path)
   const found = userVersion(db)
   if (found > MIGRATIONS.length) {

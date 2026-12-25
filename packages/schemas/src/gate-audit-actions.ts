@@ -35,6 +35,7 @@ const LABELS = {
   // Changes eido makes, and the way they are decided.
   execute: "Did what was approved or allowed",
   "execute.started": "Started a change",
+  "execute.released": "Nothing was sent: the service was not reached",
   "execute.replayed": "Already done, so not done again",
   "execute.outcome_unknown": "Can't tell whether a change went through",
   undo: "Undid a change",

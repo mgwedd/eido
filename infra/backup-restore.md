@@ -139,7 +139,7 @@ Checks to run once at setup, and note in the log below:
 
 ## After a real restore
 
-1. On a split host use "Restore on a split host" above. Otherwise put the restored `eido-data.db`, `eido-control.db` and `blobs/` where `infra/stack/config.ts` says (`EIDO_DATA_DIR`, `EIDO_GATE_DATA_DIR`) with the stack stopped. In the restore directory they sit under their original absolute paths; the databases are under the staging directory name `backup-staging`.
+1. On a split host use "Restore on a split host" above. Otherwise put the restored `eido-data.db`, `eido-control.db` and `blobs/` where `infra/stack/config.ts` says (`EIDO_DATA_DIR`, `EIDO_GATE_DATA_DIR`) with the stack stopped, and delete `eido-data.db-wal`, `eido-data.db-shm`, `eido-control.db-wal` and `eido-control.db-shm` if they are there: they belong to the databases you replaced, and SQLite would write them into the restored ones. In the restore directory they sit under their original absolute paths; the databases are under the staging directory name `backup-staging`.
 2. Re-authorize Google and re-run Bridge login: Keychain items are not backed up.
 3. Re-fetch model weights by the pin in `infra/model.lock` (#29).
 4. The gate refuses authority until its control-state anchor matches the restored database (ADR 0005); follow that recovery. The anchor does not cover proposals.

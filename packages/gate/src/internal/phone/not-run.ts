@@ -2,9 +2,14 @@ import { validateIntent } from "@eido/schemas"
 import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
-import { approvedCopy, isAsApproved } from "../altered-approval"
+import { approvedCopy } from "../altered-approval"
 import { intentBindings } from "../connectors"
-import { ALTERED_DISCARDED, RENEWED, RESOLVED_NOT_HAPPENED } from "../intents"
+import {
+  ALTERED_DISCARDED,
+  RENEWED,
+  RESOLVED_NOT_HAPPENED,
+  isAsApproved,
+} from "../intents"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"

@@ -15,6 +15,7 @@ import {
 } from "./approvals"
 import { openRules } from "./assistant/rules.test-support"
 import { verifyChain } from "./audit"
+import { canonicalize, payloadHash } from "./canonical"
 import { createExecutor } from "./executor"
 import type { WriteRequest } from "./executor"
 import type { Handler, Reply } from "./http"
@@ -32,6 +33,15 @@ import {
 } from "./intents"
 import type { ProposeInput } from "./intents"
 import { NothingSentError } from "./mail-send"
+import {
+  prepareMessagesAllowlist,
+  setMessagesAllowlist,
+} from "./messages/allowlist"
+import {
+  CHAT_A,
+  CONVERSATIONS,
+  fakeMessagesReader,
+} from "./messages/fake-messages-reader.test-support"
 import { phoneHandler } from "./phone-routes"
 import type { PhoneState } from "./phone-routes"
 import { HOST, signIn } from "./phone-undo-harness"
@@ -42,6 +52,7 @@ import {
   THINGS_OPS,
   WEBAUTHN,
   assertion,
+  controlAuthorization,
   deviceChallenge,
   loggedText,
   manifest,
@@ -83,6 +94,14 @@ beforeEach(async () => {
     mail,
     manifest("calendar", CALENDAR_OPS),
     manifest("things", THINGS_OPS),
+    manifest("messages", [
+      {
+        name: "send_message",
+        intentKind: "messages.send",
+        reversibility: "irreversible",
+        defaultTier: "approval",
+      },
+    ]),
   ])
   transport.mockClear()
   notifyPending.mockClear()
@@ -440,6 +459,38 @@ describe("invariant: an approval counts for a day", () => {
     expect(expireLapsed(s.db, id, Date.now() + HOUR)).toBe("lapsed_waited")
   })
 
+  it("leaves one that is no longer what was approved to the executor, which stops it", async () => {
+    const id = await approvedWhileDown()
+    s.db
+      .prepare("UPDATE intents SET payload_json = ? WHERE id = ?")
+      .run(
+        canonicalize({ ...email(), args: { ...email().args, body: "Other." } }),
+        id
+      )
+    wait(DAY)
+    expect(expireAllLapsed(s.db, Date.now())).toBe(0)
+    await back()
+    await call("POST", `/executions/${id}/retry`)
+    expect(intentHistory(s.db, id).at(-1)).toMatchObject({
+      to: "failed",
+      reason: "hash_mismatch",
+    })
+    // It never reached the service, so what was approved can be put up again.
+    expect((await call("GET", `/executions/${id}/altered`)).body).toMatchObject(
+      { resend: "available" }
+    )
+  })
+
+  it("is not kept from the others by one that cannot be read", () => {
+    const broken = waiting(email())
+    const id = waiting(sample("email.forward"))
+    s.db
+      .prepare("UPDATE intents SET payload_json = '{' WHERE id = ?")
+      .run(broken)
+    expect(expireAllLapsed(s.db, Date.now() + 7 * DAY)).toBe(1)
+    expect(stateOf(id)).toBe("rejected")
+  })
+
   it("leaves a field the owner answered as answered", () => {
     const id = waiting(sample("confirm.field"))
     decidePending(s.db, id, "approved", "approver")
@@ -496,6 +547,112 @@ describe("POST /approvals/:id/again", () => {
     )
     expect(await again(id)).toMatchObject(LAPSED("lapsed_event_began"))
     expect((await queue()).lapsed).toMatchObject([{ id, again: false }])
+  })
+
+  it("nor one whose event has begun since it lapsed for another reason", async () => {
+    const id = waiting(
+      sample("calendar.create", {
+        start: from(30 * HOUR),
+        end: from(31 * HOUR),
+      })
+    )
+    decidePending(s.db, id, "approved", "approver")
+    wait(25 * HOUR)
+    expect(expireLapsed(s.db, id, Date.now())).toBe("lapsed_approval_old")
+    await back()
+    expect((await queue()).lapsed).toMatchObject([{ id, again: true }])
+    wait(5 * HOUR)
+    expect(await again(id)).toMatchObject(LAPSED("lapsed_event_began"))
+    expect((await queue()).lapsed).toMatchObject([{ id, again: false }])
+  })
+
+  /** The same email, asked for again and sent. */
+  const twin = async (extra: Partial<ProposeInput> = {}) => {
+    const id = waiting(email(), extra)
+    await decide(await prepare(id))
+    expect(stateOf(id)).toBe("executed")
+  }
+  const ASKED_AGAIN = { status: 409, body: { code: "already_decided" } }
+
+  it("invariant: does not send again what was asked for again and sent since", async () => {
+    const id = await lapsed()
+    await twin()
+    expect(await again(id)).toMatchObject(ASKED_AGAIN)
+    expect((await queue()).lapsed).toMatchObject([{ id, again: false }])
+    expect(transport).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["as it was", false],
+    ["with its text edited and put back", true],
+  ])(
+    "invariant: nor when that one went out while this one waited, %s",
+    async (_name, edited) => {
+      openRules(s.db, 1)
+      const id = await lapsed()
+      let waits = parsed(
+        validateGatePrepareApproval((await again(id)).body)
+      ).intentId
+      const edit = (to: Intent) => {
+        const result = editIntent(s.db, s.policy, waits, to, "approver")
+        if (!result.ok) throw new Error(result.code)
+        waits = result.intentId
+      }
+      if (edited) edit(sample("email.send", { to: ["bea@example.invalid"] }))
+      await twin({ party: "claude" })
+      if (edited) edit(email())
+      const prepared = await prepare(waits)
+      expect(await decide(prepared)).toMatchObject(ASKED_AGAIN)
+      expect(transport).toHaveBeenCalledTimes(1)
+      expect(intentHistory(s.db, waits).at(-1)).toMatchObject({
+        to: "rejected",
+        actor: "system",
+        reason: "already_again",
+      })
+    }
+  )
+
+  it("refuses one that was altered after its approval, whatever its row says", async () => {
+    const id = waiting(email())
+    decidePending(s.db, id, "approved", "approver")
+    wait(DAY)
+    expect(expireLapsed(s.db, id, Date.now())).toBe("lapsed_approval_old")
+    const other = { ...email(), args: { ...email().args, body: "Other." } }
+    s.db
+      .prepare(
+        "UPDATE intents SET payload_json = ?, payload_hash = ? WHERE id = ?"
+      )
+      .run(canonicalize(other), payloadHash(other), id)
+    await back()
+    expect((await again(id)).status).toBe(422)
+    expect((await queue()).lapsed).toMatchObject([{ id, again: false }])
+  })
+
+  it("checks a text's conversation as it is now", async () => {
+    const list = { conversations: [CHAT_A] }
+    setMessagesAllowlist(
+      s.db,
+      list,
+      controlAuthorization(
+        s.db,
+        prepareMessagesAllowlist(s.db, list, new Set([CHAT_A]))
+      )
+    )
+    const text = sample("messages.send", {
+      conversation: CHAT_A,
+      to: "ada@example.invalid",
+    })
+    const id = await lapsed(text, 2 * DAY)
+    expect((await again(id)).status).toBe(503)
+    let conversations = CONVERSATIONS.slice(1)
+    state = {
+      ...state,
+      messages: fakeMessagesReader({ conversations: () => conversations }),
+    }
+    expect((await again(id)).status).toBe(403)
+    expect(pendingIntents(s.db)).toEqual([])
+    conversations = CONVERSATIONS
+    expect((await again(id)).status).toBe(200)
   })
 
   it("refuses one that waits, one the owner turned down, and one nobody knows", async () => {

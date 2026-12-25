@@ -33,7 +33,12 @@ import { UNDOABLE_KINDS } from "./decisions/places"
 import { ownerApproved, runProblem } from "./decisions/run"
 import { answersConversation } from "./conversation"
 import type { ConversationCheck } from "./conversation"
-import { AGAIN_REASON, CLOSED_REASON } from "./intents"
+import {
+  AGAIN_REASON,
+  CLAIM_RELEASED,
+  CLOSED_REASON,
+  answersSince,
+} from "./intents"
 import { atomically } from "./transaction"
 import {
   clearConnectorSessionUnavailable,
@@ -164,7 +169,6 @@ type Stored = {
   tier: string
   state: string
   injectionJson: string | null
-  createdAt: number
 }
 type Ready = {
   connector: string
@@ -197,7 +201,6 @@ function readIntent(db: DatabaseSync, id: string): Stored | undefined {
       row["injection_reasons_json"] === null
         ? null
         : String(row["injection_reasons_json"]),
-    createdAt: Date.parse(String(row["created_at"])),
   }
 }
 
@@ -671,6 +674,7 @@ export function createExecutor(
       db.prepare(
         "DELETE FROM execution_attempts WHERE intent_id=? AND direction=?"
       ).run(id, direction)
+      if (direction === "execute") auditEvent(db, id, CLAIM_RELEASED, {})
       return refuse(id, direction, "connector_unavailable")
     })
 
@@ -1366,12 +1370,12 @@ export function createExecutor(
    */
   async function movedOn(
     id: string,
-    { intent, stored }: Ready,
+    { intent }: Ready,
     check: ConversationCheck
   ): Promise<ExecutionResult | undefined> {
     let on: boolean | undefined
     try {
-      on = await check(intent, stored.createdAt)
+      on = await check(intent, answersSince(db, id))
     } catch {
       on = undefined
     }

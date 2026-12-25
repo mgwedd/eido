@@ -113,7 +113,7 @@ describe("invariant: one request key is one proposal and at most one run", () =>
     expect(ask()).toMatchObject({ intentId: edited.intentId, state: "pending" })
     vi.setSystemTime(Date.now() + 7 * DAY)
     expect(ask()).toMatchObject({ state: "rejected" })
-    const again = renewIntent(s.db, s.policy, edited.intentId)
+    const again = renewIntent(s.db, s.policy, edited.intentId, Date.now())
     if (!again.ok) throw new Error(again.code)
     expect(ask()).toMatchObject({ intentId: again.intentId, state: "pending" })
   })

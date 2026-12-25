@@ -1,17 +1,15 @@
 import type { DatabaseSync } from "node:sqlite"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
-import { letGo, unfinished } from "./intents"
+import { COPY_MARK } from "./control-db"
+import { RESTORED_ACTION, letGo, unfinished } from "./intents"
 import { atomically } from "./transaction"
 
 // After a restore from a backup the database stands where it stood when the backup was made. What
 // waited then may have run since, and nothing here says so: approving it again could send an email
 // twice. So everything that waits is let go, and the sessions of that day end. The backup marks
 // each copy it makes of this file (infra/backup/copy-database.ts), and a marked file is one that
-// was put back.
-
-/** The `application_id` of a copy; the live file has none. "eido" in ASCII. */
-export const COPY_MARK = 0x6569646f
+// was put back. What ended before the backup is not offered again either (`endedBeforeRestore`).
 
 /** Why a proposal ended: the reason on its last history row. */
 export const RESTORED_REASON = "restored"
@@ -22,16 +20,21 @@ export function settleRestored(db: DatabaseSync): number | undefined {
     db.prepare("PRAGMA application_id").get()?.["application_id"] !== COPY_MARK
   )
     return undefined
-  return atomically(db, () => {
+  const count = atomically(db, () => {
     const gone = unfinished(db).filter((id) => letGo(db, id, RESTORED_REASON))
     db.prepare("DELETE FROM sessions").run()
     append(db, {
       actor: "gate",
-      action: "control.restored",
+      action: RESTORED_ACTION,
       target: `proposals:${String(gone.length)}`,
       detailHash: payloadHash({ proposals: gone }),
     })
     db.exec("PRAGMA application_id = 0")
     return gone.length
   })
+  // The mark has to leave the file itself, not only the log beside it: `openControlDb` drops the
+  // log of a marked file.
+  if (db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.["busy"] !== 0)
+    throw new Error("the restored database is in use")
+  return count
 }

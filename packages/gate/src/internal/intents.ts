@@ -306,8 +306,12 @@ function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
     .prepare("SELECT payload_json FROM intents WHERE id = ?")
     .get(id)
   if (row === undefined) return undefined
-  const checked = check(JSON.parse(String(row["payload_json"])))
-  return checked.ok ? checked.intent : undefined
+  try {
+    const checked = check(JSON.parse(String(row["payload_json"])))
+    return checked.ok ? checked.intent : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Whether `next`, a messages.send, names the same conversation, recipient and service as intent `id`. */
@@ -602,6 +606,22 @@ function alteredBehind(db: DatabaseSync, intentId: string): string | undefined {
   return row === undefined ? undefined : String(row["original_id"])
 }
 
+/** The lapsed intent that this one, or the one it is an edit of, puts up again. */
+function lapsedBehind(db: DatabaseSync, intentId: string): string | undefined {
+  const row = db
+    .prepare(
+      `WITH RECURSIVE made (id, renewed, back) AS (
+         SELECT ?, 0, 0 UNION ALL
+         SELECT i.edited_from, e.reason = '${RENEWED}', m.back + 1
+         FROM made m JOIN intents i ON i.id = m.id
+           JOIN intent_events e ON e.intent_id = i.id AND e.from_state IS NULL
+         WHERE i.edited_from IS NOT NULL)
+       SELECT id FROM made WHERE renewed = 1 ORDER BY back LIMIT 1`
+    )
+    .get(intentId)
+  return row === undefined ? undefined : String(row["id"])
+}
+
 /**
  * Whether an intent is what the owner had approved of an altered one, put up again, or an edit of
  * that: it takes a new signature, whatever its kind (ADR 0024).
@@ -630,6 +650,12 @@ export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
   return partyOf(db, intentId) !== EIDO
 }
 
+/** The audit row a gate leaves that was started on a restored backup (restored.ts). */
+export const RESTORED_ACTION = "control.restored"
+
+/** The audit row of a claim given up because the service was never reached: nothing was sent. */
+export const CLAIM_RELEASED = "execute.released"
+
 /** The reasons on the first history row of an intent made from another one. */
 const EDITED = "edited"
 export const RENEWED = "renewed"
@@ -657,6 +683,24 @@ function latestOf(
       edited: latest.edited || row["edited"] === 1,
     }
   }
+}
+
+/**
+ * When what an intent answers was looked at: when it was proposed or put up again. An edit does not
+ * move it, since a message may have come before the edit that nobody could read then.
+ */
+export function answersSince(db: DatabaseSync, intentId: string): number {
+  const row = db
+    .prepare(
+      `WITH RECURSIVE made (id) AS (
+         SELECT ? UNION
+         SELECT i.edited_from FROM made m JOIN intents i ON i.id = m.id
+           JOIN intent_events e ON e.intent_id = i.id
+         WHERE e.from_state IS NULL AND e.reason = '${EDITED}')
+       SELECT MIN(i.created_at) AS since FROM intents i JOIN made m ON i.id = m.id`
+    )
+    .get(intentId)
+  return Date.parse(String(row?.["since"]))
 }
 
 /** What became of an intent, for whoever proposed it. */
@@ -1150,7 +1194,7 @@ export function lapseFor(
 ): { at: number; reason: GateLapseReason } | undefined {
   const row = db
     .prepare(
-      `SELECT i.payload_json, i.created_at, i.event_start,
+      `SELECT i.created_at, i.event_start,
          (SELECT MAX(a.ts) FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
           WHERE e.intent_id = i.id AND i.state = 'approved' AND i.tier = 'approval'
             AND e.to_state = 'approved') AS approved_at
@@ -1158,10 +1202,10 @@ export function lapseFor(
     )
     .get(intentId)
   if (row === undefined) return undefined
-  const checked = check(JSON.parse(String(row["payload_json"])))
-  if (!checked.ok) return undefined
+  const intent = storedPayload(db, intentId)
+  if (intent === undefined) return undefined
   const lapse = lapseOf(
-    checked.intent,
+    intent,
     Date.parse(String(row["created_at"])),
     optionalText(row["event_start"]) ?? undefined
   )
@@ -1219,8 +1263,35 @@ export function letGo(
 }
 
 /**
+ * Whether `json` is what `id` was approved with, by the owner or by their rules: its hash is the
+ * one bound into the audit row of that approval, which nobody can change unseen.
+ */
+export function isAsApproved(
+  db: DatabaseSync,
+  id: string,
+  json: string,
+  by: "owner" | "anyone" = "anyone"
+): boolean {
+  const hash = hashCanonicalString(json)
+  const bound = (from: "pending" | "proposed", actor: "approver" | "policy") =>
+    db
+      .prepare(
+        `SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
+         WHERE e.intent_id = ? AND a.target = e.intent_id AND a.actor = ?
+           AND a.action = 'intent.transition' AND a.detail_hash = ?`
+      )
+      .get(id, actor, transitionDetail(from, "approved", null, hash)) !==
+    undefined
+  return (
+    bound("pending", "approver") ||
+    (by === "anyone" && bound("proposed", "policy"))
+  )
+}
+
+/**
  * Lets go of an intent whose time is up before it ran, and says why, or undefined when it still
- * waits, has begun to run, or is over.
+ * waits, has begun to run, or is over. One that is no longer what was approved stays for the
+ * executor, which stops it as altered (ADR 0024).
  */
 export function expireLapsed(
   db: DatabaseSync,
@@ -1229,10 +1300,23 @@ export function expireLapsed(
 ): GateLapseReason | undefined {
   return atomically(db, () => {
     const reason = lapsedBy(db, intentId, now)
-    return reason !== undefined && letGo(db, intentId, reason)
+    return reason !== undefined &&
+      !alteredSinceApproval(db, intentId) &&
+      letGo(db, intentId, reason)
       ? reason
       : undefined
   })
+}
+
+/** Whether what is stored of an approved intent is not what was approved. */
+function alteredSinceApproval(db: DatabaseSync, intentId: string): boolean {
+  const row = db
+    .prepare("SELECT state, payload_json FROM intents WHERE id = ?")
+    .get(intentId)
+  return (
+    row?.["state"] === "approved" &&
+    !isAsApproved(db, intentId, String(row["payload_json"]))
+  )
 }
 
 /** `expireLapsed` for everything that waits: before it is listed or counted, and every minute. */
@@ -1453,7 +1537,7 @@ export function editIntent(
 }
 
 export type RenewResult =
-  /** `created` false: the same change already waits, or this one was put up again before. */
+  /** `created` false: this one was put up again before, and waits. */
   | { ok: true; intentId: string; created: boolean }
   | {
       ok: false
@@ -1461,15 +1545,36 @@ export type RenewResult =
         | "not_found"
         | "not_lapsed"
         | "already_decided"
+        | typeof AGAIN_REASON
         | "began"
+        | "restored"
         | "invalid_payload"
         | "forbidden"
     }
 
+/**
+ * Whether an intent ended before the database was put back from a backup. The backup does not know
+ * what was done after it was made: this change may have been put up again then, and have run.
+ */
+export function endedBeforeRestore(
+  db: DatabaseSync,
+  intentId: string
+): boolean {
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM audit_log WHERE action = '${RESTORED_ACTION}' AND seq >
+           (SELECT MAX(audit_seq) FROM intent_events WHERE intent_id = ?)`
+      )
+      .get(intentId) !== undefined
+  )
+}
+
 /** The intent an intent that lapsed can be put up again as, when it can. */
 export function renewable(
   db: DatabaseSync,
-  intentId: string
+  intentId: string,
+  now: number
 ):
   | { ok: true; intent: Intent }
   | Extract<RenewResult, { ok: false; code: string }> {
@@ -1481,17 +1586,33 @@ export function renewable(
   if (original === undefined) return refuse("not_found")
   const lapsed = lapsedIntent(db, intentId)
   if (lapsed === undefined) return refuse("not_lapsed")
-  // The change would lapse again at once.
-  if (lapsed.reason === "lapsed_event_began") return refuse("began")
+  if (endedBeforeRestore(db, intentId)) return refuse("restored")
+  // The event may have begun since it lapsed for another reason.
+  const lapse = lapseFor(db, intentId)
+  if (
+    lapsed.reason === "lapsed_event_began" ||
+    (lapse?.reason === "lapsed_event_began" && lapse.at <= now)
+  )
+    return refuse("began")
   const intent = storedPayload(db, intentId)
-  return intent === undefined || payloadHash(intent) !== original.payloadHash
-    ? refuse("invalid_payload")
+  if (
+    intent === undefined ||
+    payloadHash(intent) !== original.payloadHash ||
+    (lapsed.reason === "lapsed_approval_old" &&
+      !isAsApproved(db, intentId, canonicalize(intent)))
+  )
+    return refuse("invalid_payload")
+  // One already put up again is not a second one: `renewIntent` answers with it.
+  return latestOf(db, intentId).id === intentId &&
+    proposedAgain(db, intentId, canonicalize(intent))
+    ? refuse(AGAIN_REASON)
     : { ok: true, intent }
 }
 
 /**
  * Puts a change that lapsed up again, as it was, at the owner's word: a new intent that waits for
- * them like any other, whatever the kind's tier. Policy runs on it as it stands now. It is linked
+ * them like any other, whatever the kind's tier. Policy runs on it as it stands now, and an email
+ * says what its domains count as now: an old card must not undo what the owner has signed since. It is linked
  * as an edit is, so whoever proposed it finds what became of it under the id and the request key
  * they have. Asked twice, it answers with the one that waits.
  */
@@ -1499,11 +1620,12 @@ export function renewIntent(
   db: DatabaseSync,
   policy: Policy,
   originalId: string,
+  now: number,
   messagesRefusal?: MessagesSendRefusalCode
 ): RenewResult {
   return atomically(db, () => {
     const original = stored(db, originalId)
-    const renewed = renewable(db, originalId)
+    const renewed = renewable(db, originalId, now)
     if (original === undefined || !renewed.ok)
       return renewed.ok ? { ok: false, code: "not_found" } : renewed
     const { id: latest } = latestOf(db, originalId)
@@ -1511,7 +1633,15 @@ export function renewIntent(
       return stored(db, latest)?.state === "pending"
         ? { ok: true, intentId: latest, created: false }
         : { ok: false, code: "already_decided" }
-    const checked = check(renewed.intent)
+    const checked = check(
+      renewed.intent.kind === "email.send" &&
+        renewed.intent.recipientDomains !== undefined
+        ? {
+            ...renewed.intent,
+            recipientDomains: recipientDomains(db, renewed.intent.args),
+          }
+        : renewed.intent
+    )
     if (!checked.ok) return { ok: false, code: "invalid_payload" }
     const party = partyOf(db, originalId)
     if (
@@ -1519,9 +1649,6 @@ export function renewIntent(
       intentTier(db, policy, checked.intent, party).tier === "forbidden"
     )
       return { ok: false, code: "forbidden" }
-    const waiting = pendingDuplicate(db, checked.intent, party)
-    if (waiting !== undefined)
-      return { ok: true, intentId: waiting.id, created: false }
     const id = insert(db, {
       checked,
       tier: "approval",
@@ -1594,12 +1721,12 @@ export function recordAlteredDiscarded(
 export const RESOLVED_HAPPENED = "owner_resolved_happened"
 export const RESOLVED_NOT_HAPPENED = "owner_resolved_not_happened"
 
-/** Why a resend ended when the same change was asked for again. */
+/** Why one put up again ended when the same change was asked for again. */
 export const AGAIN_REASON = "already_again"
 
 /**
  * Whether the same proposal as `signedJson` waits or runs, or ran or may have run since
- * `originalId` was stopped: someone asked again, and doing it once more would do it twice. A failed one counts
+ * `originalId` was stopped or lapsed: someone asked again, and doing it once more would do it twice. A failed one counts
  * once its write was claimed, unless the owner said that it did not happen. It is compared by what
  * was approved too, since a write can fail because its row was altered while the call was out.
  * `exceptId` is the resend that is being checked.
@@ -1624,7 +1751,7 @@ export function proposedAgain(
            OR EXISTS (SELECT 1 FROM intent_events y
                       WHERE y.intent_id = i.id AND y.to_state IN ('approved', 'executed')
                         AND y.audit_seq > (SELECT MIN(audit_seq) FROM intent_events
-                                           WHERE intent_id = ? AND to_state = 'failed')))
+                                           WHERE intent_id = ? AND to_state IN ('failed', 'rejected'))))
          AND (i.state IN ('proposed', 'pending', 'approved', 'executed')
            OR (i.state = 'failed'
              AND EXISTS (SELECT 1 FROM execution_attempts x
@@ -1648,11 +1775,11 @@ export function proposedAgain(
 }
 
 /**
- * Whether an intent puts up an altered change again that was asked for again meanwhile: checked
- * when it is approved and before it runs, since days may lie between.
+ * Whether an intent puts a change up again, altered or lapsed, that was asked for again meanwhile:
+ * checked when it is approved and before it runs, since days may lie between.
  */
 export function askedAgain(db: DatabaseSync, intentId: string): boolean {
-  const original = alteredBehind(db, intentId)
+  const original = alteredBehind(db, intentId) ?? lapsedBehind(db, intentId)
   const own = db
     .prepare("SELECT payload_json FROM intents WHERE id = ?")
     .get(intentId)?.["payload_json"]
@@ -1664,7 +1791,7 @@ export function askedAgain(db: DatabaseSync, intentId: string): boolean {
 }
 
 /**
- * Lets go of a waiting resend when the same change was asked for again, and says whether it did:
+ * Lets go of a waiting one that was put up again when the same change was asked for again, and says whether it did:
  * that one waits, went out or may have, so this one must not (ADR 0024).
  */
 export function expireAgain(db: DatabaseSync, intentId: string): boolean {

@@ -10,8 +10,10 @@ import {
   decidePending,
   editIntent,
   failUnstartedEmails,
+  letGo,
   pendingIntents,
   propose,
+  renewIntent,
   transition,
 } from "../intents"
 import type { ProposeInput } from "../intents"
@@ -819,6 +821,28 @@ describe("how eido counts a domain", () => {
     )
     m.approve(again)
     expect((await m.email({ subject: "Last" })).state).toBe("executed")
+  })
+
+  it("counts a domain as it does now when a lapsed card is put up again", async () => {
+    const m = await made(2)
+    const old = await m.email({ subject: "Older" })
+    // The owner changed one card each way. Only the second was signed.
+    const personal = editedId(correct(m, old.id, { "example.com": "personal" }))
+    const business = editedId(
+      correct(m, personal, { "example.com": "business" })
+    )
+    const first = await m.email()
+    m.approve(editedId(correct(m, first.id, { "example.com": "personal" })))
+    expect(letGo(m.s.db, business, "lapsed_waited")).toBe(true)
+    const again = renewIntent(m.s.db, m.s.policy, business, Date.now())
+    if (!again.ok) throw new Error(again.code)
+    expect(domains(m, again.intentId)).toEqual([
+      { domain: "example.com", kind: "personal" },
+    ])
+    m.approve(again.intentId)
+    expect(domains(m, (await m.email({ subject: "Later" })).id)).toEqual([
+      { domain: "example.com", kind: "personal" },
+    ])
   })
 
   it("never counts a mail provider as a business, or a domain the card did not show", async () => {
