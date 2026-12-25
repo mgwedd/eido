@@ -743,7 +743,11 @@ export function QueueView({
                       asked={words.asked}
                       todos={todos}
                       size={size}
-                      cameUp={gone || (!stillFirst && intent.id !== picked)}
+                      cameUp={
+                        gone ||
+                        named !== undefined ||
+                        (!stillFirst && intent.id !== picked)
+                      }
                       passkeyEnrolled={passkeyEnrolled !== false}
                       isKey={isKey}
                       onTitle={(title) =>

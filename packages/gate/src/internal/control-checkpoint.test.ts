@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "node:sqlite"
 import type { GateAccessRules } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { accessHash, accessLayers, accessTable } from "./access/layers"
@@ -23,6 +23,7 @@ import type {
 import {
   ControlStateError,
   MemoryControlStore,
+  NEWEST_CONTROL_ROW,
   attachControlCheckpoint,
   controlStatus,
   controlTransaction,
@@ -290,6 +291,38 @@ describe("forged control state in the database file", () => {
     expect(denial(() => pinnedOperation(restarted.db, "evil", "send"))).toBe(
       "control_state_mismatch"
     )
+  })
+
+  it("reads the log itself at a start, so a row kept out of its index is found", () => {
+    const owner = testAuthenticator()
+    const { db, guard } = start()
+    enrol(db, owner)
+    stop(db, guard)
+    const file = new DatabaseSync(dbPath, { defensive: false })
+    const index = file
+      .prepare("SELECT * FROM sqlite_schema WHERE name = 'audit_log_control'")
+      .get()
+    file.exec(
+      "PRAGMA writable_schema = ON; DELETE FROM sqlite_schema WHERE name = 'audit_log_control'; PRAGMA writable_schema = RESET"
+    )
+    append(file, {
+      actor: "owner",
+      action: "access.rules.changed",
+      target: "access",
+      detailHash: payloadHash({}),
+    })
+    file.exec("PRAGMA writable_schema = ON")
+    file
+      .prepare("INSERT INTO sqlite_schema VALUES (?, ?, ?, ?, ?)")
+      .run(...Object.values(index ?? {}))
+    file.exec("PRAGMA writable_schema = RESET")
+    // The index does not know the row, and the log's own chain holds.
+    expect(file.prepare(NEWEST_CONTROL_ROW).get()).not.toEqual(
+      file.prepare("SELECT max(seq) AS seq FROM audit_log").get()
+    )
+    expect(verifyChain(file).ok).toBe(true)
+    file.close()
+    expect(start().guard.denied()).toBe("control_state_mismatch")
   })
 
   it("refuses a rewritten manifest for an already pinned connector", () => {
