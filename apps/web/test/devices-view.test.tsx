@@ -223,7 +223,7 @@ test("alerts that could not be stopped say why, and an ended session signs in ag
   answers[ALERTS] = alertsTo("gone-0002")
   await render("full")
   await press("Stop alerts on another device, added Oct 1, 2026")
-  expect(alert()).toBe("The gate could not be reached.")
+  expect(alert()).toBe("No answer from your Mac.")
   answers["POST /push/gone-0002/remove"] = () =>
     new Response("{}", { status: 401 })
   await press("Stop alerts on another device, added Oct 1, 2026")
@@ -242,13 +242,15 @@ test("no alerts and an unreadable list each say so", async () => {
   root = createRoot(container)
   delete answers[ALERTS]
   await render("full")
-  expect(alert()).toBe("Can't reach the gate on the host.")
+  expect(alert()).toBe(
+    "No answer from your Mac. Check that Tailscale is connected."
+  )
 })
 
 test("passkeys that cannot be read say so, and Retry reads them", async () => {
   answers[PASSKEYS] = () => new Response("{}", { status: 500 })
   await render("card")
-  expect(alert()).toBe("Could not read your passkeys from the gate.")
+  expect(alert()).toBe("Your passkeys could not be read.")
   answers[PASSKEYS] = keys(currentPasskey)
   await press("Retry")
   expect(rows("Passkeys")).toHaveLength(1)

@@ -90,15 +90,15 @@ function reason(
     case "cancelled":
       return "The passkey prompt was cancelled."
     case "unreachable":
-      return "The gate did not answer. Check that Tailscale is connected."
+      return "No answer from your Mac. Check that Tailscale is connected."
     case "expired":
       return "Your session ended. Sign in again, then retry."
     case "refused":
       return outcome.message === undefined
-        ? "The gate refused."
+        ? "eido did not do this."
         : `Not done: ${outcome.message}.`
     default:
-      return "The gate's answer was not understood."
+      return "eido's answer could not be read."
   }
 }
 

@@ -6,7 +6,7 @@ import {
 } from "@eido/schemas"
 import { formatDayTime } from "@/lib/activity"
 import type { ApprovalFailure } from "@/lib/approval/sign"
-import { daysUntil } from "@/lib/today-due-soon"
+import { daysTo } from "@/lib/bill-line"
 import { clockTime, dayIn, weekdayOf } from "@/lib/today-events"
 
 export type LapsedIntent = NonNullable<GatePendingIntentList["lapsed"]>[number]
@@ -16,7 +16,7 @@ export function lapsesText(lapsesAt: string, now: Date): string {
   const at = new Date(lapsesAt)
   const { timeZone } = new Intl.DateTimeFormat().resolvedOptions()
   const day = dayIn(at, timeZone)
-  const days = daysUntil(day, now)
+  const days = daysTo(day, now)
   if (days < 1 || days > 6)
     return `Lapses ${formatDayTime(lapsesAt, now).replace(/^Today/, "today")}`
   return `Lapses ${days === 1 ? "tomorrow" : weekdayOf(day)}, ${clockTime(at, timeZone)}`

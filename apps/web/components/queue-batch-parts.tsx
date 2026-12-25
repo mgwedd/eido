@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { CircleCheck } from "lucide-react"
 
 import type {
@@ -9,7 +10,7 @@ import type {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
-import { AskedBy } from "@/components/approval-parts"
+import { AskedBy, WhyItWaits } from "@/components/approval-parts"
 import { Exact } from "@/components/exact"
 import { ApprovalBody } from "@/components/queue-bodies"
 import { useOpenThing } from "@/components/things/context"
@@ -20,10 +21,9 @@ import {
   UndoManyResult,
   useUndoMany,
 } from "@/components/undo-many"
-import { formatDayTime } from "@/lib/activity"
 import { changesText } from "@/lib/activity-runs"
 import { strengthOf } from "@/lib/approval/sign"
-import { whoAsked } from "@/lib/queue/acts"
+import { askedText, whoAsked } from "@/lib/queue/acts"
 import {
   aloneText,
   apartText,
@@ -59,7 +59,7 @@ export function readReviewed(
 
 /** On what takes the focus at each step, so that a press is never followed by nothing. */
 export const BATCH_FOCUS = {
-  "data-batch-focus": "",
+  [NEXT_FOCUS]: "",
   tabIndex: -1,
 } as const
 
@@ -169,11 +169,12 @@ export function ReviewedItem({
         ) : null}
         {settled ? <p className="text-sm">{settled}</p> : null}
         <ApprovalBody intent={prepared} />
+        <WhyItWaits of={prepared} />
         <AskedBy
           summary={
             intent === undefined
               ? whoAsked(prepared)
-              : `${whoAsked(prepared)}, ${formatDayTime(intent.createdAt, now)}`
+              : askedText({ ...prepared, createdAt: intent.createdAt }, now)
           }
           of={prepared}
         />

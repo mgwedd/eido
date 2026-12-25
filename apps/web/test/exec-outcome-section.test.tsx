@@ -549,6 +549,7 @@ test("one that lapsed before it ran offers no Retry but a new proposal, which op
       Response.json({
         intentId: "new-1",
         kind: "email.send",
+        party: "eido",
         origin: "reactive",
         state: "pending",
         payload: "{}",
@@ -581,4 +582,27 @@ test("one that lapsed before it ran offers no Retry but a new proposal, which op
   await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
   expect(posts).toEqual([`/api/gate/approvals/${FAILED_ID}/again`])
   expect(open).toHaveBeenCalledWith("waiting", { intent: "new-1" })
+})
+
+test("emails that did not run are told apart by who they go to, in the row and on its buttons", async () => {
+  const to = ["dana@example.invalid", "office@example.invalid"]
+  serve({
+    list: [
+      listing(
+        ...to.map((address, index) => ({
+          ...refusedRow,
+          id: `row-${String(index)}`,
+          title: `Email to ${address}`,
+        }))
+      ),
+    ],
+  })
+  await render()
+  expect(
+    items().map((li) => li.querySelector("[data-name]")?.textContent)
+  ).toEqual(to.map((address) => `Email to ${address}`))
+  for (const address of to)
+    expect(
+      container.querySelector(`button[aria-label="Retry: Email to ${address}"]`)
+    ).not.toBeNull()
 })

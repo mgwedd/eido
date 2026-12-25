@@ -39,12 +39,25 @@ export type ChangeRow = {
   wider: boolean
 }
 
+/** Between what is so now and what a change makes it. */
+export const ARROW = " → "
+
+/** What a screen reader says for it: it has no good word for an arrow. */
+export const ARROW_ALOUD = " to "
+
+/** The words of a change as they are read out. */
+export const aloud = (text: string): string =>
+  text.replaceAll(ARROW, ARROW_ALOUD)
+
 const minus = (a: readonly AccessHide[], b: readonly AccessHide[]) =>
   a.filter((kind) => !b.includes(kind))
 
 type Side = Pick<AccessDecision, "see" | "hide" | "act">
 
-/** Only what is different: "a short summary, now nothing", "names no longer hidden". */
+/** "nothing → a short summary". `ArrowText` draws it. */
+const fromTo = (from: string, to: string): string => `${from}${ARROW}${to}`
+
+/** Only what is different: "nothing → a short summary", "names no longer hidden". */
 function differenceWords(
   { party, area, named }: { party: string; area: AccessArea; named: boolean },
   before: Side,
@@ -55,7 +68,7 @@ function differenceWords(
   if (reads) {
     const is = seeInWords(after.see, area)
     const was = seeInWords(before.see, area)
-    if (is !== was) words.push(`${is}, now ${was}`)
+    if (is !== was) words.push(fromTo(was, is))
     else if (after.see !== before.see)
       words.push(after.see > before.see ? "a longer summary" : "a shorter one")
     if (before.see > 0 && after.see > 0) {
@@ -205,7 +218,7 @@ export const dialWords = (
 ): string | undefined =>
   saved.dial === draft.dial
     ? undefined
-    : `${dialNameOf(saved)} → ${dialNameOf(draft)}`
+    : fromTo(dialNameOf(saved), dialNameOf(draft))
 
 /** The most the bar lists. More go in the one list, which then holds the button. */
 export const BAR_ROWS = 3
@@ -235,7 +248,7 @@ export function offerRow({ party, area, before, after }: AccessOffer): {
   return {
     name:
       party === "claude" ? AREA_WORDS[area] : `${AREA_WORDS[area]} for Eido`,
-    text: `${words.join("; ")}${more === "" ? "" : `. Eido also ${more}`}`,
+    text: `${words.join("; ")}${more === "" ? "" : `. eido also ${more}`}`,
   }
 }
 
@@ -294,6 +307,6 @@ export function guessWords(
   if (!noWider(level, missed))
     return `A wrong guess would show ${name ?? pair.party} ${seeInWords(level.see, here.area)} of something else.`
   if (!noWider(missed, level) || level.act < missed.act)
-    return "Eido can miss one. What it misses follows the rule for the area."
+    return "eido can miss one. What it misses follows the rule for the area."
   return undefined
 }

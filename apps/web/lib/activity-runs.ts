@@ -1,5 +1,5 @@
 import { ACCESS_PARTIES, KIND_ACCESS } from "@eido/schemas"
-import type { AuditEntry, AuditRun } from "@/lib/activity"
+import { ACTOR_LABEL, type AuditEntry, type AuditRun } from "@/lib/activity"
 import { kindAction } from "@/lib/today"
 
 /** One line of the list: a row on its own, or a run shown at `entry`'s place with its loaded rows. */
@@ -53,6 +53,15 @@ export function mergeRuns(
 /** Who made the changes; a party this version has no name for is shown as the gate sent it. */
 export const partyName = (party: string): string =>
   ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? party
+
+/** Who did what a row says. In a run, what went without asking is its party's: `party`. */
+export const actorText = (
+  { displayActor }: Pick<AuditEntry, "displayActor">,
+  party?: string
+): string =>
+  displayActor === "auto" && party !== undefined && party !== "eido"
+    ? `${partyName(party)} on its own`
+    : ACTOR_LABEL[displayActor]
 
 export const changesText = (count: number): string =>
   count === 1 ? "1 change" : `${String(count)} changes`

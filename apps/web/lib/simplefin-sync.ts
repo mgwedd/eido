@@ -125,7 +125,7 @@ export function syncLine(health: SimpleFinSyncHealth): string {
   return [next, count].filter((part) => part !== null).join(" · ")
 }
 
-export const SYNC_OFFLINE_LINE = "Offline. Sync needs a connection to the host."
+export const SYNC_OFFLINE_LINE = "Offline. Syncing needs your Mac."
 export const SYNCING_MESSAGE = "Syncing SimpleFIN…"
 
 export function syncedMessage(nextSyncAt: string | undefined): string {
@@ -141,7 +141,7 @@ export function dailyLimitMessage(nextSyncAt: string | undefined): string {
 }
 
 export const UNAVAILABLE_MESSAGE =
-  "SimpleFIN is paused or failing in the gate. Nothing was synced."
+  "SimpleFIN is paused or failing. Nothing was synced."
 export const SYNC_FAILED_MESSAGE = "Sync failed. Nothing was synced."
 export const REQUEST_FAILED_MESSAGE =
-  "Could not reach core. Nothing was synced."
+  "No answer from your Mac. Nothing was synced."

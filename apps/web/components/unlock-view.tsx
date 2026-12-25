@@ -36,9 +36,9 @@ type UnlockState =
 
 const MESSAGES = {
   "not-enrolled": "This device has no passkey yet.",
-  revoked: "This passkey was revoked. Re-enroll this device from the Mac.",
-  offline: "Can't reach Eido. Check that Tailscale is connected.",
-  "wrong-origin": "Open Eido from its Tailscale address to unlock.",
+  revoked: "This passkey was revoked. Set up this device again from the Mac.",
+  offline: "Can't reach eido. Check that Tailscale is connected.",
+  "wrong-origin": "Open eido at its Tailscale address to unlock.",
   unsupported: "This browser can't use passkeys.",
 } as const
 
@@ -48,7 +48,7 @@ function alertMessage(
 ): string | null {
   switch (state.status) {
     case "cancelled":
-      return `${copy.subject} was cancelled. Eido is still locked.`
+      return `${copy.subject} was cancelled.`
     case "not-enrolled":
     case "revoked":
     case "offline":
@@ -58,9 +58,7 @@ function alertMessage(
     case "rejected":
       return state.message
     case "check-failed":
-      return state.offline
-        ? MESSAGES.offline
-        : "Couldn't check this device with the gate."
+      return state.offline ? MESSAGES.offline : "Couldn't check this device."
     default:
       return null
   }
@@ -99,19 +97,20 @@ function UnlockCard({
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
-          <h1 className="text-xl font-semibold tracking-tight">Unlock Eido</h1>
-
-          {host !== null ? (
-            <div className="flex flex-col gap-1 rounded-lg border p-3">
-              <span className="text-xs text-muted-foreground">
-                Passkey will be used on
-              </span>
-              <span className="font-mono text-sm break-all">{host}</span>
-            </div>
-          ) : null}
+          <header className="flex flex-col gap-1.5">
+            <h1 className="text-xl font-semibold tracking-tight">
+              Unlock eido
+            </h1>
+            {/* What the passkey is used on: an installed app shows no address bar. */}
+            {host !== null ? (
+              <p className="font-mono text-sm break-all text-muted-foreground">
+                {host}
+              </p>
+            ) : null}
+          </header>
 
           <div role="status" className="flex items-center gap-2 text-sm">
             {progress !== "" ? (
@@ -138,7 +137,7 @@ function UnlockCard({
               onClick={onRetry}
               className="h-12 rounded-xl"
             >
-              Try again
+              Retry
             </Button>
           ) : null}
 
@@ -147,16 +146,7 @@ function UnlockCard({
               href={enrolUrl(next)}
               className={`${buttonVariants({ size: "lg" })} h-12 rounded-xl`}
             >
-              Enroll this device
-            </Link>
-          ) : null}
-
-          {canUnlock ? (
-            <Link
-              href="/recover"
-              className={buttonVariants({ variant: "ghost", size: "lg" })}
-            >
-              Lost your passkey?
+              Set up this device
             </Link>
           ) : null}
 
@@ -169,6 +159,15 @@ function UnlockCard({
               busy={waiting}
               className="h-12 rounded-xl"
             />
+          ) : null}
+
+          {canUnlock ? (
+            <Link
+              href="/recover"
+              className={`${buttonVariants({ variant: "ghost", size: "lg" })} min-h-11`}
+            >
+              Lost your passkey?
+            </Link>
           ) : null}
         </CardContent>
       </Card>
@@ -212,7 +211,9 @@ function UnlockView({
         router.replace(next)
       } else {
         // No live session (locked, expired or revoked): drop the cached user data.
-        clearUserCaches()
+        clearUserCaches({
+          keepWork: expired && result.status.enrolled && !result.status.revoked,
+        })
         setState({
           status: result.status.revoked
             ? "revoked"

@@ -2,13 +2,20 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { ArrowRight } from "lucide-react"
 
 import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import type { AccessSave } from "@/lib/access/api"
-import { BAR_ROWS, leavesMac, type ChangeRow } from "@/lib/access/changes"
+import {
+  ARROW,
+  ARROW_ALOUD,
+  BAR_ROWS,
+  leavesMac,
+  type ChangeRow,
+} from "@/lib/access/changes"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 
 export type BarNotice = {
@@ -114,13 +121,31 @@ export function SaveNotice({ notice }: { notice: BarNotice | null }) {
   )
 }
 
+/** What a change does: "nothing → a short summary", read aloud as "nothing to a short summary". */
+export function ArrowText({ text }: { text: string }) {
+  return text.split(ARROW).map((part, index) => (
+    <React.Fragment key={index}>
+      {index === 0 ? null : (
+        <>
+          <ArrowRight
+            aria-hidden
+            className="mx-1 inline size-3.5 align-[-0.125em]"
+          />
+          <span className="sr-only">{ARROW_ALOUD}</span>
+        </>
+      )}
+      {part}
+    </React.Fragment>
+  ))
+}
+
 /** The rules a change shows on, each with what it does there. */
 export function ChangeRows({ rows }: { rows: readonly ChangeRow[] }) {
   return (
     <ul className="flex flex-col gap-1">
       {rows.map(({ pair, name, text }, index) => (
         <li key={`${pair.party} ${pair.thing} ${String(index)}`}>
-          <span className="font-medium">{name}:</span> {text}
+          <span className="font-medium">{name}:</span> <ArrowText text={text} />
         </li>
       ))}
     </ul>
@@ -153,11 +178,11 @@ export type DraftWords = {
 
 export const dropsWords = (drops: number): string =>
   drops === 1
-    ? "1 change waiting in the Queue will be dropped."
-    : `${String(drops)} changes waiting in the Queue will be dropped.`
+    ? "1 change waiting for you will be dropped."
+    : `${String(drops)} changes waiting for you will be dropped.`
 
 /** Whether there is more than the bar has room for, so the one list holds the button. */
-export const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
+const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
   opens.length > BAR_ROWS
 
 /** The words between the rows and the button: what else goes, and what cannot be taken back. */
@@ -210,9 +235,7 @@ export function AccessBar({
       aria-label="Changes"
       className={cn(
         "sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t-2 bg-card px-4 py-3 @2xl/access:px-6",
-        words !== undefined && strength === "passkey"
-          ? "border-confirm-foreground"
-          : "border-primary"
+        words !== undefined && "border-dashed border-wait"
       )}
     >
       <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1 text-sm">
@@ -259,7 +282,11 @@ function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
   const nothing = rows.length === 0 && gone.length === 0
   return (
     <>
-      {dial === undefined ? null : <p className="font-medium">{dial}</p>}
+      {dial === undefined ? null : (
+        <p className="font-medium">
+          <ArrowText text={dial} />
+        </p>
+      )}
       {listed ? (
         <p>This opens {opens.length} things.</p>
       ) : (

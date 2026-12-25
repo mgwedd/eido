@@ -206,7 +206,7 @@ test("a prepared change that does not match is not signed", async () => {
   await click("Revoke passkey aaaaaaaa")
   expect(admin.signed).not.toHaveBeenCalled()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Not revoked: the gate did not answer as expected. Nothing changed."
+    "Not revoked: eido's answer could not be read."
   )
 })
 
@@ -263,7 +263,7 @@ test("a refused enrolment code says so", async () => {
   render([activePasskey])
   await click("Add a device")
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Not issued: the passkey signature was refused."
+    "No code: your passkey was not accepted."
   )
 })
 

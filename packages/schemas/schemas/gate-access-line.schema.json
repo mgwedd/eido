@@ -33,7 +33,7 @@
     "act": {
       "type": "integer",
       "enum": [0, 1, 2],
-      "description": "0 look only, 1 asks every time, 2 asks when it matters."
+      "description": "0 look only, 1 asks before every change, 2 makes some changes without asking."
     }
   },
   "required": ["party", "thing"],

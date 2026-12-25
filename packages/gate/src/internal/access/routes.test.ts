@@ -424,6 +424,23 @@ describe("what waits when the rules change", () => {
       expect(intentHistory(gate.db, waiting).at(-1)?.reason).toBe("closed")
     }
   )
+
+  it("lets the others go when one that waits was altered to no JSON", async () => {
+    const propose = proposesCancel()
+    const [altered, waiting] = [propose("one"), propose("two")]
+    gate.db
+      .prepare("UPDATE intents SET payload_json = 'not json' WHERE id = ?")
+      .run(altered)
+    const first = await view()
+    expect(first.waiting).toMatchObject([{ area: "todos", count: 1 }])
+    viewOf(
+      await call("POST", "/access/close", {
+        rules: email(0),
+        replaces: first.hash,
+      })
+    )
+    expect(intentStatus(gate.db, waiting)?.state).toBe("rejected")
+  })
 })
 
 describe("what the screen says beside the rules", () => {

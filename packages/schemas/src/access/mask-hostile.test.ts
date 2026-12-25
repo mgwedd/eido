@@ -107,9 +107,44 @@ describe("two hundred thousand characters of near-matches", () => {
     "Ab-",
     "Dana_",
     "dana-",
+    // Amounts and dates with their ends.
+    "$ 1 ",
+    "\u20AC",
+    "$1,234",
+    "1 234 ",
+    "1'234'",
+    "1,234.",
+    "USD ",
+    "USD1",
+    "Rs. ",
+    "1 million ",
+    "2 bn",
+    `$1${GAP}`,
+    `kr${GAP}`,
+    "Mondays",
+    "Sat ",
+    "Tue-",
+    "2027-08-02",
+    "2027-08-02T09:15:00.1",
+    "02.08.",
+    "2/8/",
+    "2-5 ",
+    "2 to 5 ",
+    "2nd of ",
+    "2 of August ",
+    "12-Aug-",
+    "Aug 2 to ",
+    "August 2027",
+    "May 1,",
+    "14:30:",
+    "9.30 ",
+    "9 a.",
+    "14h30",
+    `August${GAP}2 `,
   ])("are read quickly: %j", { timeout: 60_000 }, (piece) => {
     const text = long(piece)
     quickly(() => findPrivate(text, options))
+    quickly(() => findPrivate(text, { ...options, label: ["amount", "date"] }))
     quickly(() => holdsPassword(text))
     quickly(() => sensitiveText(text, terms))
     quickly(() => readsAsAddress(text))

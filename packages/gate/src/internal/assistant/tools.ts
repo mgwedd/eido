@@ -17,6 +17,7 @@ import type {
   GateThingsProjectItem,
   GateThingsTodoItem,
   Intent,
+  MaskedItem,
 } from "@eido/schemas"
 import {
   ACCESS_AREAS,
@@ -295,8 +296,35 @@ function todoShown(context: AssistantContext, item: GateThingsTodoItem) {
 const filedUnder = (item: { project?: string | null; area?: string | null }) =>
   `${item.project ?? ""}\n${item.area ?? ""}`
 
-const orNull = (shown: Shown, value: string | null): string | null =>
-  value === null ? null : shown.text(value)
+/**
+ * Every part of an item, also the notes a tool does not give: they can say that a word in its
+ * title is a password, and so can the name of what it is in. `under` is what its title stands
+ * under, `names` are the other names shown with it.
+ */
+const wholeItem = (
+  title: string,
+  notes: readonly (string | null | undefined)[],
+  { under = "", names = [] }: { under?: string; names?: readonly string[] } = {}
+): MaskedItem => [
+  { text: title, under },
+  ...notes.map((text) => ({ text: text ?? "", under: `${under}\n${title}` })),
+  ...[...under.split("\n"), ...names].map((text) => ({ text })),
+]
+
+const wholeTodo = (item: GateThingsTodoItem): MaskedItem =>
+  wholeItem(item.name, [item.notes], {
+    under: filedUnder(item),
+    names: item.tags,
+  })
+
+const wholeEvent = (event: CalendarEvent, calendar: string): MaskedItem =>
+  wholeItem(event.title, [event.location, event.notes], { names: [calendar] })
+
+const orNull = (
+  shown: Shown,
+  value: string | null,
+  item: MaskedItem
+): string | null => (value === null ? null : shown.text(value, undefined, item))
 
 function todoView(
   shown: ReturnType<typeof todoShown>,
@@ -304,16 +332,17 @@ function todoView(
 ): TodoView | "nothing" | "count" {
   if (shown === "withheld") return { id: item.id, withheld: true }
   if (typeof shown === "string") return shown
+  const whole = wholeTodo(item)
   return {
     id: item.id,
     status: item.status,
     deadline: shown.when(item.dueDate),
     ...(shown.about
       ? {
-          title: shown.text(item.name, filedUnder(item)),
-          project: orNull(shown, item.project),
-          area: orNull(shown, item.area),
-          tags: item.tags.map((tag) => shown.text(tag)),
+          title: shown.text(item.name, filedUnder(item), whole),
+          project: orNull(shown, item.project, whole),
+          area: orNull(shown, item.area, whole),
+          tags: item.tags.map((tag) => shown.text(tag, undefined, whole)),
         }
       : {}),
   }
@@ -493,6 +522,7 @@ function eventView(
       ? { start: event.start, end: event.end, withheld: true }
       : { withheld: true }
   if (typeof shown === "string") return shown
+  const whole = wholeEvent(event, calendar.title)
   return {
     id: event.id,
     calendarId: calendar.id,
@@ -501,13 +531,13 @@ function eventView(
     allDay: event.allDay,
     ...(shown.about
       ? {
-          title: shown.text(event.title),
+          title: shown.text(event.title, undefined, whole),
           // `when` stands for dates and places.
           place:
             event.location === null
               ? null
-              : shown.when(shown.text(event.location, event.title)),
-          calendar: shown.text(calendar.title),
+              : shown.when(shown.text(event.location, event.title, whole)),
+          calendar: shown.text(calendar.title, undefined, whole),
         }
       : {}),
   }
@@ -595,8 +625,13 @@ function eventTime(args: Args, key: string): string | undefined {
  * Whether the party is given all of a text. Only then may it replace it: it cannot keep what it
  * does not know is there.
  */
-const showsWhole = (shown: Shown, value: string, under?: string): boolean =>
-  value === "" || (shown.about && shown.text(value, under) === value)
+const showsWhole = (
+  shown: Shown,
+  value: string,
+  item: MaskedItem,
+  under?: string
+): boolean =>
+  value === "" || (shown.about && shown.text(value, under, item) === value)
 
 const NOT_SHOWN_WHOLE: ToolResult = {
   outcome: "refused",
@@ -663,10 +698,11 @@ async function proposeEventUpdate(
       message:
         "Calendar does not report when this event last changed, so an update could overwrite a later edit",
     }
+  const whole = wholeEvent(event, calendar.calendar.title)
   if (
-    (title !== undefined && !showsWhole(shown, event.title)) ||
+    (title !== undefined && !showsWhole(shown, event.title, whole)) ||
     (location !== undefined &&
-      !showsWhole(shown, event.location ?? "", event.title))
+      !showsWhole(shown, event.location ?? "", whole, event.title))
   )
     return NOT_SHOWN_WHOLE
   // What the assistant leaves out keeps its current value. The notes are never shown to the
@@ -756,6 +792,9 @@ async function remindersList(
         id: reminder.id,
         values: [reminder.title, list.title],
       })
+      const whole = wholeItem(reminder.title, [reminder.notes], {
+        under: list.title,
+      })
       reminders.push(
         shown === "withheld"
           ? { id: reminder.id, withheld: true }
@@ -767,8 +806,8 @@ async function remindersList(
                 listId: list.id,
                 ...(shown.about
                   ? {
-                      title: shown.text(reminder.title, list.title),
-                      list: shown.text(list.title),
+                      title: shown.text(reminder.title, list.title, whole),
+                      list: shown.text(list.title, undefined, whole),
                     }
                   : {}),
               }
@@ -995,14 +1034,16 @@ function projectView(
 ): Record<string, unknown> | "nothing" | "count" {
   if (shown === "withheld") return { id: project.id, withheld: true }
   if (typeof shown === "string") return shown
+  const under = filedUnder({ area: project.area })
+  const whole = wholeItem(project.name, [project.notes], { under })
   return {
     id: project.id,
     deadline: shown.when(project.dueDate ?? null),
     todos: project.todoCount ?? null,
     ...(shown.about
       ? {
-          title: shown.text(project.name, filedUnder({ area: project.area })),
-          area: orNull(shown, project.area ?? null),
+          title: shown.text(project.name, under, whole),
+          area: orNull(shown, project.area ?? null, whole),
         }
       : {}),
   }
@@ -1063,7 +1104,9 @@ function notesShown(
   return !shown.every ||
     (shown.level.hide.includes("sensitive") && flagged(context, [notes]))
     ? undefined
-    : shown.text(notes, item.name).slice(0, MAX_NOTES)
+    : shown
+        .text(notes, `${filedUnder(item)}\n${item.name}`, wholeTodo(item))
+        .slice(0, MAX_NOTES)
 }
 
 const notesShownWhole = (
@@ -1114,10 +1157,12 @@ async function proposeThingsUpdate(
       message:
         "things_todo does not show this to-do's notes in full, so they cannot be replaced; leave notes out",
     }
+  const whole = wholeTodo(item)
   if (
-    (title !== undefined && !showsWhole(shown, item.name, filedUnder(item))) ||
+    (title !== undefined &&
+      !showsWhole(shown, item.name, whole, filedUnder(item))) ||
     (changes.tags !== undefined &&
-      !item.tags.every((tag) => showsWhole(shown, tag)))
+      !item.tags.every((tag) => showsWhole(shown, tag, whole)))
   )
     return NOT_SHOWN_WHOLE
   const unknown =

@@ -1,8 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateIntent } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { decidePending } from "./intents"
 import type { SettledReason } from "./settled-reasons"
+import { intactIntent } from "./stored-intent"
 
 // A proposal whose to-do or reminder is already as it asks leaves the queue by itself. The gate
 // decides this only from what Things or Reminders answered a read the gate made: core can ask for
@@ -43,16 +43,16 @@ export function waitingOnItems(
   const heldSince = new Date(now - OPENED_HOLD_MS).toISOString()
   return db
     .prepare(
-      `SELECT i.id, i.payload_json, i.current_nonce, n.issued_at > ? AS held
+      `SELECT i.id, i.payload_json, i.payload_hash, i.current_nonce, n.issued_at > ? AS held
        FROM intents i JOIN approval_nonces n ON n.nonce = i.current_nonce
        WHERE i.state = 'pending' AND i.kind LIKE ?
        ORDER BY i.created_at ASC, i.rowid ASC`
     )
     .all(heldSince, `${app}.%`)
     .flatMap((row) => {
-      const checked = validateIntent(JSON.parse(String(row["payload_json"])))
-      if (!checked.ok) return []
-      const { kind, args } = checked.value
+      const intent = intactIntent(row)
+      if (intent === undefined) return []
+      const { kind, args } = intent
       const reasons = LETS_GO[kind]
       if (reasons === undefined || !("id" in args) || args.id === undefined)
         return []

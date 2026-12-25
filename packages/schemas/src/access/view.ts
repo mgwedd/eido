@@ -95,7 +95,15 @@ export function viewItem(
     ...(item.names ?? []),
     ...(item.who === undefined ? [] : [item.who]),
   ]
-  const options: MaskOptions = { hide: level.hide, names, terms }
+  const options: MaskOptions = {
+    hide: level.hide,
+    names,
+    terms,
+    item: [
+      { text: item.about ?? "" },
+      { text: item.text ?? item.summary ?? "", under: item.about ?? "" },
+    ],
+  }
   if (
     level.hide.includes("sensitive") &&
     (item.sensitive === true ||

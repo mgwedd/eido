@@ -261,6 +261,7 @@ describe("prepare approval", () => {
   const prepared = {
     intentId: "i-1",
     kind: "email.send",
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload: '{"body":"Hi","subject":"Hi","to":["a@example.com"]}',
@@ -572,10 +573,11 @@ describe("decision result and error", () => {
     )
   })
 
-  test("a not-run list item needs its outcome, code and time, and the connector is optional", () => {
+  test("a not-run list item needs its party, outcome, code and time, and the connector is optional", () => {
     const item = {
       id: "i-1",
       kind: "email.send",
+      party: "eido",
       outcome: "refused",
       code: "missing_approval",
       at: "2026-05-01T10:00:00.000Z",
@@ -589,6 +591,11 @@ describe("decision result and error", () => {
     expect(errorsOf(validateGateNotRunList({ items: [withoutCode] }))).toEqual([
       "$.items[0].code: required",
     ])
+    const withoutParty: Record<string, unknown> = { ...item }
+    delete withoutParty["party"]
+    expect(errorsOf(validateGateNotRunList({ items: [withoutParty] }))).toEqual(
+      ["$.items[0].party: required"]
+    )
   })
 
   test("a not-run list cannot carry an executed outcome", () => {
@@ -599,6 +606,7 @@ describe("decision result and error", () => {
             {
               id: "i-1",
               kind: "email.send",
+              party: "eido",
               outcome: "executed",
               code: "x",
               at: "2026-05-01T10:00:00.000Z",

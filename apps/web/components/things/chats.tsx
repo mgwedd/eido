@@ -39,6 +39,11 @@ export default function ChatsCard({ params, size }: ThingProps) {
       turn={params["turn"]}
       threadNames={names}
       onNewQuestion={focusBox}
+      {...(size === "full"
+        ? {
+            onOpenAlone: (found) => open("chats", found, { full: true }),
+          }
+        : {})}
     >
       <ThreadList list={listed} openId={threadId} onSelect={selectThread} />
       <div className="flex flex-wrap gap-2">

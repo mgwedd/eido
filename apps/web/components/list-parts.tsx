@@ -87,25 +87,6 @@ export function LoadingRows({ label, rows }: { label: string; rows: number }) {
   )
 }
 
-export function LoadFailed({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p role="alert" className="text-sm text-destructive">
-        {message}
-      </p>
-      <Button variant="outline" className="min-h-11" onClick={onRetry}>
-        Retry
-      </Button>
-    </div>
-  )
-}
-
 /** A list with nothing in it, or a line about what the list leaves out. */
 export function ListNote({ children }: { children: React.ReactNode }) {
   return (
@@ -158,7 +139,7 @@ export function LoadMore({
     <>
       {more === "error" ? (
         <p role="alert" className="text-sm text-destructive">
-          Could not load more.
+          Couldn&apos;t load more.
         </p>
       ) : null}
       {hasNext ? (

@@ -57,13 +57,13 @@ describeStates("Admin status", [
     state: "error",
     render: body({ state: { status: "error" } }),
     role: "alert",
-    message: "Could not read how eido is from the gate.",
+    message: "eido's state could not be read.",
   },
   {
     state: "gate unreachable",
     render: body({ state: { status: "unreachable" } }),
     role: "alert",
-    message: "Can't reach the gate on the host.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "supervisor down",
@@ -190,7 +190,7 @@ describeStates("Admin status", [
     }),
     role: "status",
     selector: RECORD,
-    message: "Can't reach the gate to check",
+    message: "No answer from your Mac",
   },
   {
     state: "the record cannot be read: error",
