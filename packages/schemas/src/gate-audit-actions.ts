@@ -269,6 +269,7 @@ const REASONS: Readonly<Record<string, string>> = {
   needs_passkey: "it takes your passkey",
   no_full_disk_access: "the Mac does not allow it",
   outcome_unresolved: "an earlier try may have gone through",
+  passed: "its time had passed",
   permission_denied: "the Mac does not allow it",
   rules: "your rules do not let it be done",
   session_unavailable: "the Mac was signed out or its helper was not running",

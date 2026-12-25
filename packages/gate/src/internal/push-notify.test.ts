@@ -1210,6 +1210,20 @@ describe("alerts that wait for a phone out of reach", () => {
     }
   })
 
+  it("says of more than a routine may run for what it says of a step that did not run", async () => {
+    const r = recorded(["one"])
+    try {
+      await r.notifier.notifyRoutine("more")
+      await r.notifier.notifyRoutine("not_run")
+      expect(r.sends.map((send) => send.text)).toEqual([
+        '{"v":1,"routine":"not_run"}',
+      ])
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
   it("sends nothing for a suggested routine, which can wait on My day", async () => {
     const r = recorded(["one"])
     try {

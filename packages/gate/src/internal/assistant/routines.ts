@@ -205,10 +205,20 @@ export const ROUTINE_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-/** The steps with the account each email is sent from, as `propose_email` picks it. */
+const REFUSED: ToolResult = {
+  outcome: "refused",
+  message:
+    "eido refused this routine: the owner does not let you ask for all that is in it",
+}
+
+/**
+ * The steps with the account each email is sent from, as `propose_email` picks it. A party that may
+ * do nothing about email is told nothing of the accounts.
+ */
 async function withAccounts(
   steps: unknown,
-  context: AssistantContext
+  context: AssistantContext,
+  email: boolean
 ): Promise<{ ok: true; steps: unknown } | { ok: false; result: ToolResult }> {
   if (!Array.isArray(steps)) return { ok: true, steps }
   const all: readonly unknown[] = steps
@@ -220,6 +230,7 @@ async function withAccounts(
       filled.push(step)
       continue
     }
+    if (!email) return { ok: false, result: REFUSED }
     const { account } = step
     const sender = chosenSender(
       (await context.mailSenders?.()) ?? [],
@@ -240,24 +251,18 @@ const DATES = { date: "2027-01-01", due: "2027-01-01" }
 function allowed(
   { when, steps, ends }: RoutineContent,
   context: AssistantContext,
-  mostEmail: AccessAct
+  email: boolean
 ): boolean {
   const rules = stepRules(context.db)
-  // What the Mac keeps the assistant from, it cannot have eido do for it later either.
-  const mail = context.surfaces?.includes("email") ?? true
   const may = (intent: Intent) =>
     decideStep(rules, context.party, intent).act > 0
-  const reads = mail && mostEmail > 0
-  if ((when.type !== "time" || ends?.type === "mail") && !reads) return false
+  if ((when.type !== "time" || ends?.type === "mail") && !email) return false
   return steps.every((step) => {
     if (step.do === "email")
-      return (
-        mail &&
-        may(emailOf(step, DATES, { connector: step.account, address: "" }))
-      )
+      return may(emailOf(step, DATES, { connector: step.account, address: "" }))
     if (step.do === "todo") return may(todoOf(step, DATES))
     // What a question brings back is the owner's alone, but it is read from their mail.
-    return step.do === "ask" && reads
+    return step.do === "ask" && email
   })
 }
 
@@ -282,16 +287,13 @@ export async function proposeRoutine(
   mostEmail: AccessAct
 ): Promise<ToolResult> {
   onlyKeys(args, KEYS)
-  const steps = await withAccounts(args["steps"], context)
+  // What the Mac keeps the assistant from, it cannot have eido do for it later either.
+  const email = mostEmail > 0 && (context.surfaces?.includes("email") ?? true)
+  const steps = await withAccounts(args["steps"], context, email)
   if (!steps.ok) return steps.result
   const checked = checkedContent({ ...args, steps: steps.steps })
   if (!checked.ok) throw new ArgumentError(checked.problem.slice(0, 300))
-  if (!allowed(checked.content, context, mostEmail))
-    return {
-      outcome: "refused",
-      message:
-        "eido refused this routine: the owner does not let you ask for all that is in it",
-    }
+  if (!allowed(checked.content, context, email)) return REFUSED
   const kept = suggest(
     context.db,
     context.party,

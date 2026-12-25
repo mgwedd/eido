@@ -242,29 +242,82 @@ describe("the key of a step", () => {
   })
 })
 
-describe("the day after a restore from a backup", () => {
-  it("has every step wait, since it may have run after the backup was made", async () => {
-    await gate.save([routine([TODO], { when: daily })])
-    at("2027-02-01T14:00:00.000Z")
+describe("a run that may have been made before a restore from a backup", () => {
+  /** The database is put back now, from a backup that holds nothing of what waited. */
+  const restore = () => {
     gate.db.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
     expect(settleRestored(gate.db)).toBe(0)
-    const run = async (slot: string) =>
-      resultOf(await gate.propose("rent-note", { slot, step: 0 }))
-    const check = async () =>
+  }
+  const stateOf = async (id: string, slot: string) =>
+    resultOf(await gate.propose(id, { slot, step: 0 })).state
+
+  it("waits when its date had come by then, however late it is asked for", async () => {
+    await gate.save([
+      routine([TODO], { id: "daily", when: daily }),
+      routine([TODO], { id: "monthly" }),
+    ])
+    at("2027-02-01T14:00:00.000Z")
+    restore()
+    const check = async (slot: string) =>
       (
         await gate.ask("POST", "/routines/check", {
           routine: routine([TODO], { when: daily }),
-          slot: FEB,
+          slot,
           step: 0,
         })
       ).body
-    expect(await run(FEB)).toMatchObject({ tier: "approval", state: "pending" })
-    expect(await check()).toMatchObject({ outcome: "waits", confirm: "tap" })
-    expect(gate.ran).toEqual([])
+    expect(await check(FEB)).toMatchObject({ outcome: "waits", confirm: "tap" })
+    // It was the 2nd already where a day begins first.
     at("2027-02-02T14:00:00.000Z")
-    const { id, state } = await run("2027-02-02")
-    expect([state, gate.ran]).toEqual(["executed", [id]])
-    expect(await check()).toMatchObject({ outcome: "runs" })
+    expect(await stateOf("daily", "2027-02-02")).toBe("pending")
+    at("2027-02-03T14:00:00.000Z")
+    expect(await stateOf("daily", "2027-02-03")).toBe("executed")
+    expect(await check("2027-02-03")).toMatchObject({ outcome: "runs" })
+    at("2027-02-26T14:00:00.000Z")
+    expect(await stateOf("monthly", FEB)).toBe("pending")
+    at("2027-03-01T14:00:00.000Z")
+    expect(await stateOf("monthly", MAR)).toBe("executed")
+  })
+
+  it("waits when the day its bill counts from had come by then", async () => {
+    const when = { type: "bill", daysBefore: 3, time: "09:00" } as const
+    await gate.save([routine([TODO], { when })])
+    at("2027-02-01T14:00:00.000Z")
+    restore()
+    at("2027-02-05T14:00:00.000Z")
+    expect(await stateOf("rent-note", "bill:1:2027-02-05")).toBe("pending")
+    expect(await stateOf("rent-note", "bill:2:2027-02-06")).toBe("executed")
+  })
+
+  it("waits for two weeks when a mail started it", async () => {
+    await gate.save([routine([TODO], { when: mailFromRowan })])
+    at("2027-02-01T14:00:00.000Z")
+    restore()
+    at("2027-02-15T14:00:00.000Z")
+    expect(await stateOf("rent-note", mail(1))).toBe("pending")
+    at("2027-02-15T14:00:01.000Z")
+    expect(await stateOf("rent-note", mail(2))).toBe("executed")
+  })
+
+  it("can be changed by the owner while it waits, and goes on waiting", async () => {
+    await gate.save([routine([TODO], { when: daily })])
+    at("2027-02-01T14:00:00.000Z")
+    restore()
+    const { id } = resultOf(
+      await gate.propose("rent-note", { slot: FEB, step: 0 })
+    )
+    const edited = editIntent(
+      gate.db,
+      gate.policy,
+      id,
+      sample("things.add_todo", { title: "Pay Rowan" }),
+      "approver"
+    )
+    if (!edited.ok) throw new Error(edited.code)
+    expect(
+      resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 }))
+    ).toEqual({ id: edited.intentId, tier: "approval", state: "pending" })
+    expect(gate.ran).toEqual([])
   })
 })
 
@@ -925,7 +978,7 @@ describe("the runs a routine has", () => {
     // One that is past stays past.
     at("2027-01-22T14:00:00.000Z")
     await gate.save([routine([TODO, TODO], { when: daily })])
-    expect(await refusal("2027-01-20", 1)).toEqual([409, "stopped"])
+    expect(await refusal("2027-01-20", 1)).toEqual([409, "passed"])
     resultOf(await gate.propose("rent-note", { slot: "2027-01-21", step: 1 }))
 
     await gate.save([rentNote()])
@@ -952,7 +1005,7 @@ describe("the runs a routine has", () => {
     at("2027-01-22T20:59:00.000Z")
     resultOf(await gate.propose("rent-note", { slot: "2027-01-21", step: 0 }))
     at("2027-01-22T21:00:00.000Z")
-    expect(await refusal("2027-01-21", 1)).toEqual([409, "stopped"])
+    expect(await refusal("2027-01-21", 1)).toEqual([409, "passed"])
     resultOf(await gate.propose("rent-note", { slot: "2027-01-22", step: 0 }))
   })
 
@@ -962,7 +1015,7 @@ describe("the runs a routine has", () => {
     resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 }))
     at("2027-03-05T14:00:00.000Z")
     await gate.save([routine([TODO, TODO])])
-    expect(await refusal(FEB, 1)).toEqual([409, "stopped"])
+    expect(await refusal(FEB, 1)).toEqual([409, "passed"])
   })
 
   it("go on after a day when the clock was ahead, and not twice for one date", async () => {
@@ -973,7 +1026,7 @@ describe("the runs a routine has", () => {
     ).id
     at("2027-01-21T14:00:00.000Z")
     resultOf(await gate.propose("rent-note", { slot: "2027-01-21", step: 0 }))
-    expect(await refusal("2027-01-20")).toEqual([409, "stopped"])
+    expect(await refusal("2027-01-20")).toEqual([409, "passed"])
     // The day before its own, too, when it is that date already somewhere.
     at("2027-03-09T14:00:00.000Z")
     resultOf(await gate.propose("rent-note", { slot: "2027-03-09", step: 0 }))
@@ -1005,6 +1058,8 @@ describe("the runs a routine has", () => {
     resultOf(
       await gate.propose("rent-note", { slot: due(5, "2027-01-20"), step: 0 })
     )
+    at("2027-01-21T12:00:00.000Z")
+    expect(await refusal(due(6, "2027-01-20"))).toEqual([409, "passed"])
   })
 
   it("end after so many, which the gate counts by what they proposed", async () => {
@@ -1016,7 +1071,7 @@ describe("the runs a routine has", () => {
     resultOf(await run(2))
     // The second may still finish, and a third may not begin.
     resultOf(await run(2, 1))
-    expect(await refusal(mail(3))).toEqual([409, "stopped"])
+    expect(await refusal(mail(3))).toEqual([409, "passed"])
 
     // Another number counts from when the owner sets it.
     at("2027-01-21T14:00:00.000Z")
@@ -1025,7 +1080,7 @@ describe("the runs a routine has", () => {
       routine([TODO, TODO], { when: mailFromRowan, ends: other }),
     ])
     resultOf(await run(3))
-    expect(await refusal(mail(4))).toEqual([409, "stopped"])
+    expect(await refusal(mail(4))).toEqual([409, "passed"])
 
     // One that is resumed counts from then.
     at("2027-01-22T14:00:00.000Z")
@@ -1047,7 +1102,7 @@ describe("the runs a routine has", () => {
 
     const ends = { type: "runs", runs: 1 } as const
     await gate.save([{ ...own, ends }])
-    expect(await refusal(mail(22))).toEqual([409, "stopped"])
+    expect(await refusal(mail(22))).toEqual([409, "passed"])
   })
 
   it("end with its last date", async () => {
@@ -1063,14 +1118,31 @@ describe("the runs a routine has", () => {
       }),
     ])
     resultOf(await gate.propose("rent-note", { slot: "2027-01-20", step: 0 }))
-    expect(await refusal("2027-01-21")).toEqual([409, "stopped"])
+    expect(await refusal("2027-01-21")).toEqual([409, "passed"])
     // An event may be found the day after, for as long as that is the date somewhere.
     at("2027-01-22T11:00:00.000Z")
     resultOf(await gate.propose("by-mail", { slot: mail(1), step: 0 }))
     at("2027-01-22T13:00:00.000Z")
     expect(
       refusedAs(await gate.propose("by-mail", { slot: mail(2), step: 0 }))
-    ).toEqual([409, "stopped"])
+    ).toEqual([409, "passed"])
+  })
+
+  it("are for the last date there is until something newer was proposed", async () => {
+    const ends = { type: "date", date: "2027-02-02" } as const
+    const own = routine([TODO, TODO], { when: daily })
+    await gate.save([{ ...own, ends }])
+    // 9:00 on the 3rd has come everywhere, and the routine has no run then.
+    at("2027-02-03T21:00:00.000Z")
+    expect(await refusal(FEB)).toEqual([409, "passed"])
+    expect(await refusal("2027-02-03")).toEqual([409, "passed"])
+    resultOf(await gate.propose("rent-note", { slot: "2027-02-02", step: 0 }))
+
+    // One that ran on the 3rd before it was given this end has a newer run.
+    await gate.save([own])
+    resultOf(await gate.propose("rent-note", { slot: "2027-02-03", step: 0 }))
+    await gate.save([{ ...own, ends }])
+    expect(await refusal("2027-02-02", 1)).toEqual([409, "passed"])
   })
 
   it("are started by what it says, and have its own steps", async () => {
@@ -1317,6 +1389,75 @@ describe("POST /routines/:id/alert", () => {
       expect((await alert("bill:1:2027-01-22", about, "bill")).status).toBe(200)
     }
     expect(told).toEqual(["result", "not_run"])
+  })
+
+  it("tells of steps that did not run also once the time for them has passed", async () => {
+    await gate.save([
+      rentNote({ alert: true, when: daily }),
+      routine([TODO], {
+        id: "bill",
+        alert: true,
+        when: { type: "bill", daysBefore: 3, time: "09:00" },
+      }),
+    ])
+    at("2027-01-26T14:00:00.000Z")
+    for (const [id, slot] of [
+      ["rent-note", "2027-01-22"],
+      ["bill", "bill:1:2027-01-22"],
+    ] as const) {
+      expect(refusedAs(await alert(slot, "result", id))).toEqual([
+        409,
+        "passed",
+      ])
+      expect((await alert(slot, "not_run", id)).status).toBe(200)
+    }
+    expect(told).toEqual(["not_run", "not_run"])
+    // Not for what the routine never had: another kind, or a time from before it was turned on.
+    for (const [id, slot, refusal] of [
+      ["rent-note", mail(1), "stopped"],
+      ["rent-note", "2027-01-19", "stopped"],
+      ["bill", "bill:1:2027-01-19", "stopped"],
+      ["rent-note", "2027-01-28", "invalid_request"],
+    ] as const)
+      expect(refusedAs(await alert(slot, "not_run", id))[1]).toBe(refusal)
+  })
+
+  it("tells of the run of the last date after the next one would have come", async () => {
+    const ends = { type: "date", date: "2027-01-21" } as const
+    await gate.save([rentNote({ alert: true, when: daily, ends })])
+    at("2027-01-22T21:00:00.000Z")
+    expect((await alert("2027-01-21", "result")).status).toBe(200)
+    expect(told).toEqual(["result"])
+  })
+
+  it("tells once a day that more came than a routine may run for, apart from what did not run", async () => {
+    await gate.save([
+      rentNote({ when: mailFromRowan }),
+      rentNote({ id: "other", when: mailFromRowan }),
+      rentNote({ id: "daily", when: daily }),
+    ])
+    for (const [slot, about, id] of [
+      [mail(1), "more"],
+      [mail(1), "more"],
+      [mail(2), "more"],
+      [mail(1), "not_run"],
+      [mail(1), "more", "other"],
+    ] as const)
+      expect((await alert(slot, about, id)).status).toBe(200)
+    expect(told).toEqual(["more", "not_run", "more"])
+    // The next day it may name the same mail.
+    at("2027-01-21T14:00:00.000Z")
+    await alert(mail(1), "more")
+    await alert(mail(1), "more")
+    await alert(mail(1), "not_run")
+    expect(told).toEqual(["more", "not_run", "more", "more"])
+
+    expect(refusedAs(await alert("2027-01-21", "more", "daily"))).toEqual([
+      400,
+      "invalid_request",
+    ])
+    await gate.save([rentNote({ when: mailFromRowan, on: false })])
+    expect(refusedAs(await alert(mail(3), "more"))).toEqual([409, "stopped"])
   })
 
   it("tells of a step that was refused before anything was stored", async () => {

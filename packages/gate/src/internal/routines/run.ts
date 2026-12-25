@@ -38,7 +38,7 @@ import type { MessagesReader } from "../messages/reader-client"
 import { messagesSendRefusal } from "../messages/refusal"
 import { isExecuting } from "../phone/approvals"
 import type { ForbiddenReason, Policy } from "../policy"
-import { restoredLately } from "../restored"
+import { mayHaveRun } from "../restored"
 import { atomically } from "../transaction"
 import { stepsHash } from "./behind"
 import {
@@ -154,23 +154,30 @@ function dateProblem(
     return refused("invalid", "this time has not come anywhere yet")
   if (localInstant(date, when.time, LAST_ZONE) < new Date(since))
     return refused("stopped", "the routine was turned on after this time")
+  const last = routine.ends?.type === "date" ? routine.ends.date : undefined
   const passed = [
     newestDate(db, routine.id, now),
-    dueEverywhere(when, now),
+    dueEverywhere(when, now, last),
   ].some((later) => later !== undefined && date < later)
   return passed
-    ? refused("stopped", "a later date of the routine has come since")
+    ? refused("passed", "a later date of the routine has come since")
     : undefined
 }
 
 /** Why a bill that is due then is not one to run for now, or undefined. */
 function billProblem(
+  { since }: GateRoutineInForce,
   { daysBefore }: Extract<GateRoutineWhen, { type: "bill" }>,
   due: string,
   now: Date
 ): Refused | undefined {
+  if (due < datesOnEarth(new Date(since)).earliest)
+    return refused(
+      "stopped",
+      "the routine was turned on after this bill was due"
+    )
   const { earliest, latest } = datesOnEarth(now)
-  if (due < earliest) return refused("stopped", "the bill is past due")
+  if (due < earliest) return refused("passed", "the bill is past due")
   return due > addDays(latest, daysBefore)
     ? refused("invalid", "it is too early for this bill everywhere")
     : undefined
@@ -190,7 +197,7 @@ function slotProblem(
     (when.type === "time" && run.type === "time"
       ? dateProblem(db, held, when, run.date, now)
       : when.type === "bill" && run.type === "bill"
-        ? billProblem(when, run.due, now)
+        ? billProblem(held, when, run.due, now)
         : undefined)
   )
 }
@@ -218,7 +225,7 @@ function planOf(
   // when a mail ended the routine.
   const runs = otherRunsSince(db, routineId, slot, new Date(endsSince))
   if (endedBy(routine, { date, runs }) !== undefined)
-    return refused("stopped", "the routine has ended")
+    return refused("passed", "the routine has ended")
   const problem = slotProblem(db, held, slot, now)
   if (problem !== undefined) return problem
   const found = stepOf(routine, slot, at)
@@ -238,24 +245,25 @@ function planOf(
 /**
  * The change a step makes, for `propose`. The owner's words come from the step alone. What the
  * model wrote comes from core. That waits for the owner whatever the rules say, and so does every
- * email: a routine takes only a tap to save, so it must never be what lets one go. For a day after
- * a restore everything does: a run from after the backup may have done the step already, and
- * nothing here would know.
+ * email: a routine takes only a tap to save, so it must never be what lets one go. So does what may
+ * have been done already in a run that a restore from a backup made unknown.
  */
 async function inputOf(
   gate: RoutineRunState,
-  routineId: string,
+  { id, when }: Pick<GateRoutine, "id" | "when">,
   step: ChangeStep,
   request: Omit<GateRoutineProposeRequest, "step">,
   now: Date
 ): Promise<{ ok: true; input: ProposeInput } | Refused> {
   const about = {
-    taskId: routineId,
+    taskId: id,
     ...(request.sources ?? {}),
     ...(request.injection === undefined
       ? {}
       : { injection: request.injection }),
-    ...(restoredLately(gate.db, now) ? { waits: true as const } : {}),
+    ...(mayHaveRun(gate.db, when, request.slot, now)
+      ? { waits: true as const }
+      : {}),
   }
   if (step.do === "write") {
     if (request.intent === undefined)
@@ -358,7 +366,7 @@ async function storeStep(
   if (before !== undefined) return { ok: true, ...before, created: false }
   const first = planOf(db, routineId, request, now)
   if (!first.ok) return first
-  const change = await inputOf(gate, routineId, first.step, request, now)
+  const change = await inputOf(gate, first.routine, first.step, request, now)
   if (!change.ok) return change
   return atomically(db, () => {
     const meanwhile = proposedFor(db, key)
@@ -481,7 +489,7 @@ export async function checkStep(
   const found = stepOf(routine, request.slot, at)
   if (!found.ok) return refused("invalid", found.message)
   const { step } = found
-  const change = await inputOf(gate, routine.id, step, request, now)
+  const change = await inputOf(gate, routine, step, request, now)
   if (!change.ok)
     return change.why === "invalid"
       ? change
@@ -517,8 +525,9 @@ export async function checkStep(
 /**
  * `POST /routines/:id/alert`, once its body is checked: one alert for each run and kind, with
  * nothing in it, and only for a run the routine has now. That a run has something to show alerts
- * only when the owner asked for it. Of one that proposed something the owner also hears that the
- * rest did not run when they paused or changed the routine meanwhile.
+ * only when the owner asked for it. That steps did not run they also hear of a run whose time has
+ * passed since, and of one that proposed something before they paused or changed the routine. That
+ * more came than the routine may run for is told once a day, whichever run it names.
  */
 export function alertRun(
   gate: RoutineRunState,
@@ -536,31 +545,35 @@ export function alertRun(
     const problem = held.routine.on
       ? slotProblem(db, held, slot, now)
       : refused("stopped", "the routine is paused")
-    if (
-      problem !== undefined &&
-      (about === "result" || !hasProposed(db, routineId, slot))
-    )
-      return problem
+    const had =
+      about === "not_run" &&
+      (problem?.why === "passed" || hasProposed(db, routineId, slot))
+    if (problem !== undefined && !had) return problem
     if (about === "result" && !held.routine.alert)
       return refused("stopped", "the routine now shows its result quietly")
-    const told = Number(
-      db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM routine_alerts WHERE routine_id = ? AND about = ? AND at > ? AND at <= ? AND slot <> ?"
-        )
-        .get(
-          routineId,
-          about,
-          new Date(now.getTime() - DAY_MS).toISOString(),
-          now.toISOString(),
-          slot
-        )?.["n"]
+    if (about === "more" && held.routine.when.type === "time")
+      return refused("invalid", "only mail and bills can be too many")
+    const lately = db
+      .prepare(
+        "SELECT slot FROM routine_alerts WHERE routine_id = ? AND about = ? AND at > ? AND at <= ?"
+      )
+      .all(
+        routineId,
+        about,
+        new Date(now.getTime() - DAY_MS).toISOString(),
+        now.toISOString()
+      )
+    if (about === "more" && lately.length > 0)
+      return { ok: true as const, fresh: false }
+    if (
+      lately.filter((sent) => sent["slot"] !== slot).length >= EVENT_RUNS_A_DAY
     )
-    if (told >= EVENT_RUNS_A_DAY)
       return refused("limit", "the routine alerted too often in a day")
+    // The same mail or bill can be the one too many on another day as well.
     const { changes } = db
       .prepare(
-        "INSERT OR IGNORE INTO routine_alerts (routine_id, slot, about, at) VALUES (?, ?, ?, ?)"
+        `INSERT INTO routine_alerts (routine_id, slot, about, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET at = excluded.at WHERE about = 'more'`
       )
       .run(routineId, slot, about, now.toISOString())
     return { ok: true as const, fresh: Number(changes) === 1 }

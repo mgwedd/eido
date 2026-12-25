@@ -68,7 +68,8 @@ What eido did names it, as `routine.refused.<why>`.
 - `rules`: your access rules do not let eido do it. Change the line for eido in "Who gets what".
 - `connection`: the connector it needs is off. Turn it on under Connections.
 - `account`: the account the email is sent from is not connected, is off, or its sign-in is gone.
-- `stopped`: the routine was paused, changed, deleted or had ended when the run got to this step.
+- `stopped`: the routine was paused, changed or deleted when the run got to this step.
+- `passed`: a later date had come, the bill was past due, or the routine had ended by then.
 - `limit`: mail or bills started it 20 times in a day. Core leaves what is more for the next day, so this is rare.
 - `failed` or `invalid`: the change was not one that can be made. For an email, Gmail would not send the text exactly as written; use simpler characters.
 

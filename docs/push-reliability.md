@@ -12,15 +12,15 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 
 ## What is pushed, and when
 
-| Event                                    | Payload                                         | Opens                |
-| ---------------------------------------- | ----------------------------------------------- | -------------------- |
-| Approvals wait                           | `{v:1, pending:<n>}`                            | `/?open=waiting`     |
-| A write did not run                      | `{v:1, execution:<refused, failed or unknown>}` | `/?open=done`        |
-| A connector stopped until the owner acts | `{v:1, connector:"stopped"}`                    | `/?open=connections` |
-| A routine has something to show          | `{v:1, routine:"result"}`                       | `/?open=routines`    |
-| A step of a routine did not run          | `{v:1, routine:"not_run"}`                      | `/?open=routines`    |
-| A passkey recovery started               | `{v:1, recovery:"started"}`                     | `/unlock`            |
-| Probe                                    | `{v:1, probe:<id>, sentAt}`                     | `/?open=waiting`     |
+| Event                                                                      | Payload                                         | Opens                |
+| -------------------------------------------------------------------------- | ----------------------------------------------- | -------------------- |
+| Approvals wait                                                             | `{v:1, pending:<n>}`                            | `/?open=waiting`     |
+| A write did not run                                                        | `{v:1, execution:<refused, failed or unknown>}` | `/?open=done`        |
+| A connector stopped until the owner acts                                   | `{v:1, connector:"stopped"}`                    | `/?open=connections` |
+| A routine has something to show                                            | `{v:1, routine:"result"}`                       | `/?open=routines`    |
+| A step of a routine did not run, or more came in a day than it may run for | `{v:1, routine:"not_run"}`                      | `/?open=routines`    |
+| A passkey recovery started                                                 | `{v:1, recovery:"started"}`                     | `/unlock`            |
+| Probe                                                                      | `{v:1, probe:<id>, sentAt}`                     | `/?open=waiting`     |
 
 - Waiting approvals are pushed at most once a minute, however many arrive.
 - A write that did not run is pushed at once for a decision or a retry, and once for a whole batch. For writes that run without asking it is pushed at once, then at most once a minute, unless a later one ended worse.

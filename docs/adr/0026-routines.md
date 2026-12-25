@@ -46,7 +46,9 @@ Core has the clock, the mail and the model, so it decides when a run is due. It 
 - the bill is not past due, and not due later than the routine says;
 - mail or a bill started it at most 20 times in a day.
 
-An alert is sent only for a run that these allow, apart from the end and the 20 runs, or that proposed something before the owner paused or changed the routine.
+The last date of a routine has no later one, so its run can still be made after the next would have come. A refusal says whether the time had passed (`passed`: a later date, a bill past due, a routine that ended) or the owner changed or stopped the routine (`stopped`).
+
+An alert is sent only for a run that these allow, apart from the end and the 20 runs. That steps did not run is also told of a run whose time has passed since, and of one that proposed something before the owner paused or changed the routine. That more came than a routine may run for is told once a day.
 
 The gate does not know the owner's time zone, so a date is refused only when it would be wrong in every one. It counts a routine's runs by what they proposed, from when the owner set the number they end after: a run that only looked something up is known to core alone. So is mail that ended a routine, which the gate cannot see.
 
@@ -65,7 +67,7 @@ A run is named by what it is for: its date in the owner's time zone, the mail, o
 - A mail ends a routine only if it came after the routine was given that end. When the owner gives another end to one that had ended, it goes on, and what came in between starts nothing.
 - What came by the end of a routine's last date starts it until the day after is over: eido may only find it then, because it came just before midnight or the Mac slept.
 - When a run makes a new proposal, what the last one still had waiting about the same thing lapses first, so there are never two to answer. What lapsed for any reason is put up again only while it is the newest and the routine still has the same steps.
-- For a day after the database was put back from a backup every step waits for the owner. A run from after the backup is known to nobody then, and it may have done the step.
+- A run that may have been made between a backup and its restore is known to nobody, and it may have done its steps. Its steps wait for the owner, however late they are asked for: those of a date that had come when the database was put back, those of a bill that was to start by then, and those of a mail for 14 days. The owner can change such a step like any other, and it goes on waiting.
 
 ### 6. Mail can start one, and nothing more
 
