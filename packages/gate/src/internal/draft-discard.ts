@@ -6,6 +6,7 @@ import { executionReceipt } from "./executor"
 import { propose } from "./intents"
 import { kindTier } from "./policy"
 import type { Policy } from "./policy"
+import { intactIntent } from "./stored-intent"
 import { atomically } from "./transaction"
 
 /** Propose Trash for exactly the message created by a successful Gmail draft write. */
@@ -90,17 +91,23 @@ export function draftDiscarded(db: DatabaseSync, draftId: string): boolean {
     typeof result.messageId !== "string"
   )
     return false
-  const trashed = db
+  const { messageId } = result
+  const restored = new Set<string>()
+  const trashed: string[] = []
+  for (const row of db
     .prepare(
-      `SELECT 1 FROM intents t, json_each(t.payload_json, '$.args.messageIds') m
-       WHERE t.kind = 'email.trash' AND t.state = 'executed' AND m.value = ?
-       AND NOT EXISTS (
-         SELECT 1 FROM intents u
-         WHERE u.kind = 'email.untrash' AND u.state = 'executed'
-         AND json_extract(u.payload_json, '$.args.sourceIntentId') = t.id
-       )
-       LIMIT 1`
+      `SELECT id, payload_json, payload_hash FROM intents
+       WHERE kind IN ('email.trash', 'email.untrash') AND state = 'executed'`
     )
-    .get(result.messageId)
-  return trashed !== undefined
+    .all()) {
+    const intent = intactIntent(row)
+    if (intent?.kind === "email.untrash")
+      restored.add(intent.args.sourceIntentId)
+    if (
+      intent?.kind === "email.trash" &&
+      intent.args.messageIds.includes(messageId)
+    )
+      trashed.push(String(row["id"]))
+  }
+  return trashed.some((id) => !restored.has(id))
 }

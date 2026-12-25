@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
 import { simpleParser } from "mailparser"
+import { discardAltered } from "../altered-approval"
 import { batchEligible } from "../batch-kinds"
+import { canonicalize } from "../canonical"
 import { createExecutor } from "../executor"
 import { gmailWriteTransport } from "../gmail-transport"
 import { GMAIL_WRITERS } from "../gmail-writers"
@@ -19,6 +21,7 @@ import { mailSenders } from "../mail-senders"
 import type { MailSender } from "../mail-senders"
 import { mailsSentUnasked } from "../mail-unasked"
 import { accessState } from "../access/layers"
+import { resolveUnknownOutcome } from "../resolve-unknown"
 import { mailRules, openRules } from "./rules.test-support"
 import {
   auditRows,
@@ -960,6 +963,126 @@ describe("how eido counts a domain", () => {
       .run(id)
     expect(confirmedDomains(m.s.db).size).toBe(0)
   })
+})
+
+describe("an email whose stored text was altered", () => {
+  const OTHER = canonicalize({
+    kind: "email.send",
+    connector: "gmail",
+    from: SENDER,
+    recipientDomains: [{ domain: "example.net", kind: "business" }],
+    args: { to: ["eve@example.net"], subject: "Other", body: "Other words." },
+  })
+  const TEXTS = [
+    ["another email", OTHER],
+    ["a text that is not JSON", "not json"],
+  ] as const
+  type Made = Awaited<ReturnType<typeof made>>
+  const alter = (m: Made, id: string, json: string) =>
+    m.s.db
+      .prepare("UPDATE intents SET payload_json = ? WHERE id = ?")
+      .run(json, id)
+
+  it.each(TEXTS)(
+    "invariant: counts as turned down once the owner discarded it, as %s",
+    async (_, json) => {
+      const m = await made()
+      const { id } = await m.email()
+      m.approve(id)
+      alter(m, id, json)
+      expect(await m.execute(id)).toEqual({ ok: false, code: "hash_mismatch" })
+      m.sign(1, { allow: ["example.com"] })
+      expect(discardAltered(m.s.db, id)).toEqual({ ok: true })
+      const again = await m.email()
+      expect(again.state).toBe("pending")
+      expect(m.note(again.id)).toContain("You turned down or changed an email")
+      expect(m.gmail.sent).toEqual([])
+      expect((await m.email({ subject: "New" })).state).toBe("executed")
+    }
+  )
+
+  it("counts as turned down in other words too, while its subject was left alone", async () => {
+    const m = await made()
+    const { id } = await m.email()
+    m.approve(id)
+    const stored = m.payload(id) as { args: object }
+    alter(
+      m,
+      id,
+      canonicalize({ ...stored, args: { ...stored.args, body: "Altered." } })
+    )
+    await m.execute(id)
+    discardAltered(m.s.db, id)
+    m.sign(1, { allow: ["example.com"] })
+    expect((await m.email({ body: "Is ten fine?" })).state).toBe("pending")
+    expect(m.gmail.sent).toEqual([])
+  })
+
+  it.each(TEXTS)(
+    "invariant: is never sent twice when it became %s while the first call was out",
+    async (_, json) => {
+      const m = await made()
+      const { id } = await m.email()
+      m.approve(id)
+      m.gmail.answer = () => {
+        alter(m, id, json)
+        return Response.json({ id: "sent-1" })
+      }
+      expect(await m.execute(id)).toEqual({
+        ok: false,
+        code: "changed_during_execution",
+      })
+      m.sign(1, { allow: ["example.com"] })
+      const again = await m.email({ body: ` ${EMAIL.body.toUpperCase()}` })
+      expect(again.state).toBe("pending")
+      expect(m.note(again.id)).toContain("already sent once")
+      expect(m.gmail.sent).toHaveLength(1)
+    }
+  )
+
+  it("goes again once the owner said that the one with an unknown outcome did not happen", async () => {
+    const m = await made(1, { allow: ["example.com"] })
+    m.gmail.answer = () => new Response("", { status: 500 })
+    const { id } = await m.email()
+    m.gmail.answer = () => Response.json({ id: "sent-2" })
+    expect(resolveUnknownOutcome(m.s.db, id, false).ok).toBe(true)
+    expect((await m.email()).state).toBe("executed")
+  })
+
+  it.each(TEXTS)(
+    "invariant: vouches for nobody and stops no other email, as %s",
+    async (_, json) => {
+      const m = await made(2)
+      const { id } = await m.email()
+      m.approve(id)
+      await m.execute(id)
+      expect((await m.email({ subject: "Two" })).state).toBe("executed")
+      alter(m, id, json)
+      expect(confirmedDomains(m.s.db).size).toBe(0)
+      for (const to of ["ada@example.com", "eve@example.net"]) {
+        const next = await m.email({ to: [to], subject: "Three" })
+        expect(next.state).toBe("pending")
+        expect(m.note(next.id)).toContain("You haven't confirmed how")
+      }
+    }
+  )
+
+  it.each(TEXTS)(
+    "invariant: is still named to core as sent without the passkey, as %s",
+    async (_, json) => {
+      const m = await made(1, { allow: ["cy@example.com"] })
+      for (const to of ["ada@example.com", "eve@example.net"]) {
+        const signed = await m.email({ to: [to] })
+        m.approve(signed.id)
+        await m.execute(signed.id)
+      }
+      const { id } = await m.email({ to: ["cy@example.com"] })
+      alter(m, id, json)
+      expect(mailsSentUnasked(m.s.db)).toEqual([
+        { at: new Date(START).toISOString(), ref: "sent-1" },
+      ])
+    }
+  )
 })
 
 describe("the floors under the rules", () => {

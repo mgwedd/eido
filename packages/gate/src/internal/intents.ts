@@ -54,7 +54,12 @@ import { requireControlState } from "./control-checkpoint"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
-import { isSettledReason } from "./settled-reasons"
+import {
+  ALTERED_DISCARDED,
+  isSettledReason,
+  RESOLVED_NOT_HAPPENED,
+} from "./settled-reasons"
+import { intactIntent, intentIn, isIntact } from "./stored-intent"
 import { atomically } from "./transaction"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
@@ -280,14 +285,12 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
   }
 }
 
-/** What the intent stored under `id` holds; undefined when there is none or it cannot be read. */
+/** What the intent stored under `id` holds; undefined when there is none or its text was altered. */
 function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
   const row = db
-    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .prepare("SELECT payload_json, payload_hash FROM intents WHERE id = ?")
     .get(id)
-  if (row === undefined) return undefined
-  const checked = check(JSON.parse(String(row["payload_json"])))
-  return checked.ok ? checked.intent : undefined
+  return row === undefined ? undefined : intactIntent(row)
 }
 
 /** Whether `next`, a messages.send, names the same conversation, recipient and service as intent `id`. */
@@ -603,6 +606,16 @@ export function confirmOf(
  */
 export const CLOSED_REASON = "closed"
 
+/** Why a resend ended when the same change was asked for again. */
+export const AGAIN_REASON = "already_again"
+
+/** The reasons only the owner is told (`remoteIntentStatus`). */
+const UNTOLD_REASONS: readonly (string | null)[] = [
+  CLOSED_REASON,
+  AGAIN_REASON,
+  ALTERED_DISCARDED,
+]
+
 /**
  * The state of an intent this party proposed, with a reason code; no payload, no text. An intent
  * the owner edited, or whose approved version they put up again, is followed to its replacement,
@@ -636,10 +649,11 @@ export function remoteIntentStatus(
     )
     .get(id)
   const stated = optionalText(last?.["reason"])
-  // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds,
-  // or what the owner closed: it reads as one they turned down.
+  // Left out: what Things or Reminders holds, what the owner closed, that another party may have
+  // asked for the same, and that the owner discarded what was altered. A proposal the gate let go
+  // so reads as one they turned down.
   const reason =
-    isSettledReason(stated) || stated === CLOSED_REASON ? null : stated
+    isSettledReason(stated) || UNTOLD_REASONS.includes(stated) ? null : stated
   return {
     state: intent.state,
     // Only a code leaves the gate: anything that is not one is dropped.
@@ -668,13 +682,8 @@ function proposalHash(intent: Intent): string {
 const holdsSame = (intent: Intent) => {
   const hash = proposalHash(intent)
   return (json: unknown): boolean => {
-    if (typeof json !== "string") return false
-    try {
-      const other = validateIntent(JSON.parse(json))
-      return other.ok && proposalHash(other.value) === hash
-    } catch {
-      return false
-    }
+    const other = intentIn(json)
+    return other !== undefined && proposalHash(other) === hash
   }
 }
 
@@ -728,7 +737,7 @@ function emailVerdict(
   const access = { ...stepRules(db), party }
   const verdict = judgeEmail(db, access, intent, policy.sensitivity)
   // What the owner turned down, or what already went, needs them again, however long ago it was.
-  const decided = verdict.go ? decidedBefore(db, intent.args) : undefined
+  const decided = verdict.go ? decidedBefore(db, intent) : undefined
   if (decided !== undefined) return { go: false, hold: decided }
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
   return verdict.go && emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
@@ -1093,12 +1102,13 @@ export function failUnstartedEmails(db: DatabaseSync): void {
  */
 export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
   const rows = db
-    .prepare("SELECT id, payload_json FROM intents WHERE state = 'pending'")
+    .prepare(
+      "SELECT id, payload_json, payload_hash FROM intents WHERE state = 'pending'"
+    )
     .all()
   for (const row of rows) {
-    const checked = check(JSON.parse(String(row["payload_json"])))
-    if (!checked.ok) continue
-    const { intent } = checked
+    const intent = intactIntent(row)
+    if (intent === undefined) continue
     const decision = kindTier(
       db,
       policy,
@@ -1224,9 +1234,6 @@ export function editIntent(
   }
 }
 
-/** The reason on the history row the owner's discard of an altered intent leaves. */
-export const ALTERED_DISCARDED = "altered_discarded"
-
 /**
  * Settles an intent that failed because it was altered, at the owner's word: an audit row and a
  * history entry from failed to failed. The state does not change and nothing is sent.
@@ -1255,13 +1262,6 @@ export function recordAlteredDiscarded(
     })
   })
 }
-
-/** The reasons the owner's answer about an unknown outcome leaves on the intent's history row. */
-export const RESOLVED_HAPPENED = "owner_resolved_happened"
-export const RESOLVED_NOT_HAPPENED = "owner_resolved_not_happened"
-
-/** Why a resend ended when the same change was asked for again. */
-export const AGAIN_REASON = "already_again"
 
 /**
  * Whether the same proposal as `signedJson` waits or runs, or ran or may have run since
@@ -1319,12 +1319,14 @@ export function proposedAgain(
  */
 export function askedAgain(db: DatabaseSync, intentId: string): boolean {
   const original = alteredBehind(db, intentId)
-  const own = db
-    .prepare("SELECT payload_json FROM intents WHERE id = ?")
-    .get(intentId)?.["payload_json"]
+  const row = db
+    .prepare("SELECT payload_json, payload_hash FROM intents WHERE id = ?")
+    .get(intentId)
+  const own = row?.["payload_json"]
+  // One that was altered is not approved and does not run, whatever was asked for since.
   return (
     original !== undefined &&
-    typeof own === "string" &&
+    isIntact(own, row?.["payload_hash"]) &&
     proposedAgain(db, original, own, intentId)
   )
 }
@@ -1529,7 +1531,7 @@ export const pendingByKind = (
 export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
   return db
     .prepare(
-      "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json FROM intents WHERE state = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT ?"
+      "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json, payload_hash FROM intents WHERE state = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT ?"
     )
     .all(PENDING_LISTED)
     .reverse()
@@ -1537,21 +1539,11 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
       const editedFrom = optionalText(row["edited_from"])
       const rationale = optionalText(row["rationale"])
       const injection = injectionOf(optionalText(row["injection_reasons_json"]))
-      let messageSha256: string | undefined
-      if (
-        (row["kind"] === "email.reply" || row["kind"] === "email.forward") &&
-        typeof row["payload_json"] === "string"
-      ) {
-        const payload: unknown = JSON.parse(row["payload_json"])
-        const checked = validateIntent(payload)
-        if (
-          checked.ok &&
-          (checked.value.kind === "email.reply" ||
-            checked.value.kind === "email.forward")
-        ) {
-          messageSha256 = checked.value.args.messageSha256
-        }
-      }
+      const intent = intactIntent(row)
+      const messageSha256 =
+        intent?.kind === "email.reply" || intent?.kind === "email.forward"
+          ? intent.args.messageSha256
+          : undefined
       let title: string | undefined
       let subtitle: string | undefined
       if (

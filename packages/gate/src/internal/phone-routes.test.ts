@@ -3102,7 +3102,7 @@ describe("phoneHandler: approvals", () => {
       expect(transport).not.toHaveBeenCalled()
     })
 
-    it("names the owner's own to-dos, and never a mail", async () => {
+    it("names the owner's own to-dos, and a mail by who it goes to, never its subject", async () => {
       const failed = (intent: Intent) => {
         const result = propose(s.db, s.policy, { intent, origin: "proactive" })
         if (!result.ok) throw new Error("not proposed")
@@ -3116,6 +3116,7 @@ describe("phoneHandler: approvals", () => {
         sample("things.update_todo", { id: "todo-8", title: "Buy blue paint" })
       )
       const mail = pendingSend({ subject: "Not in the list" })
+      approve(mail)
       attempt(mail, "execute.failed.upstream_error")
       setState(mail, "failed")
       const reply = await call("GET", "/executions/not-run", { cookie })
@@ -3131,8 +3132,12 @@ describe("phoneHandler: approvals", () => {
       ).toEqual({
         [complete]: { title: undefined, thingsTodoId: "todo-7" },
         [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
-        [mail]: { title: undefined, thingsTodoId: undefined },
+        [mail]: {
+          title: "Email to someone@example.com",
+          thingsTodoId: undefined,
+        },
       })
+      expect(JSON.stringify(reply.body)).not.toContain("Not in the list")
     })
 
     it("says who asked for each, also for one the owner edited", async () => {

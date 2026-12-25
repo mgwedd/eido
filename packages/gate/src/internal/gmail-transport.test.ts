@@ -1923,6 +1923,31 @@ describe("a draft's discarded status (#549)", () => {
     expect(await discarded(f)).toBe(false)
   })
 
+  it.each(["another trash", "no JSON"])(
+    "still answers, and as it was, when another trash was altered to %s",
+    async (what) => {
+      const f = await draftDiscardFixture()
+      const other = proposeIntent(f, {
+        kind: "email.trash",
+        connector: "gmail",
+        args: { messageIds: ["unrelated"] },
+      })
+      approve(f, other.intentId)
+      expect((await f.executor.execute(other.intentId)).ok).toBe(true)
+      f.db.prepare("UPDATE intents SET payload_json = ? WHERE id = ?").run(
+        what === "no JSON"
+          ? "not json"
+          : JSON.stringify({
+              kind: "email.trash",
+              connector: "gmail",
+              args: { messageIds: ["message-1"] },
+            }),
+        other.intentId
+      )
+      expect(await discarded(f)).toBe(false)
+    }
+  )
+
   it("ignores a trash of another message", async () => {
     const f = await draftDiscardFixture()
     const other = proposeIntent(f, {

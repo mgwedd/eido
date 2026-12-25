@@ -3,7 +3,6 @@ import {
   GATE_AUDIT_READ_ACTIONS,
   gateAuditDisplayActor,
   validateGateAuditPageRequest,
-  validateIntent,
 } from "@eido/schemas"
 import type {
   GateAuditActor,
@@ -19,6 +18,7 @@ import { UNDOABLE_KINDS } from "../decisions/places"
 import { isUnsafeInverse } from "../executor"
 import { sessionCredential, sessionToken } from "../sessions"
 import type { Clock } from "../sessions"
+import { intactIntent, isIntact } from "../stored-intent"
 import { runFinder } from "./activity-runs"
 import type { ChangeQuery } from "./activity-runs"
 import { displayOfChange } from "./pending"
@@ -52,11 +52,13 @@ function auditActor(value: string): GateAuditActor {
  * (`hash_mismatch`), so neither is offered.
  */
 function undoAlwaysRefused(row: Record<string, unknown>): boolean {
-  const payload = row["payload_json"]
   const inverse = row["inverse_op"]
-  if (typeof payload !== "string" || typeof inverse !== "string") return true
-  const original = validateIntent(JSON.parse(payload))
-  return !original.ok || isUnsafeInverse(original.value, JSON.parse(inverse))
+  const original = intactIntent(row)
+  return (
+    original === undefined ||
+    typeof inverse !== "string" ||
+    isUnsafeInverse(original, JSON.parse(inverse))
+  )
 }
 
 // An Undo attempt is claimed once and never repeated (the executor answers `outcome_unresolved`
@@ -83,9 +85,9 @@ const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
        WHEN t.intent_id IS NOT NULL THEN 'none'
        WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND i.kind IN (${UNDOABLE}))) THEN 'available'
        ELSE 'none' END AS undo,
-  e.inverse_op AS inverse_op, i.payload_json AS payload_json,
+  e.inverse_op AS inverse_op, i.payload_json AS payload_json, i.payload_hash AS payload_hash,
   v.to_state AS to_state, v.reason AS reason,
-  n.kind AS named_kind, n.payload_json AS named_payload, c.audit_seq AS change_seq`
+  n.kind AS named_kind, n.payload_json AS named_payload, n.payload_hash AS named_hash, c.audit_seq AS change_seq`
 
 /**
  * The records of an execution (`e`) and of an intent's state change that a row (`a`) belongs to, and
@@ -100,6 +102,18 @@ const RECORDS = `LEFT JOIN execution_undos u ON u.intent_id = e.intent_id
   LEFT JOIN executions c ON c.intent_id = a.target`
 
 const LOG = `audit_log a LEFT JOIN executions e ON e.audit_seq = a.seq ${RECORDS}`
+
+/** What the change a row is about was made to. A payload altered since names nothing. */
+function namedAs(
+  row: Record<string, unknown>
+): ReturnType<typeof displayOfChange> {
+  const payload = row["named_payload"]
+  return displayOfChange(
+    String(row["named_kind"]),
+    isIntact(payload, row["named_hash"]) ? payload : "",
+    row["inverse_op"]
+  )
+}
 
 /**
  * The rows of each view, and the column they are paged by. Neither view scans the reads it leaves
@@ -135,12 +149,7 @@ export const CHANGE_QUERY: ChangeQuery = {
   before: `${CHANGES} WHERE e.audit_seq < ? ORDER BY e.audit_seq DESC`,
   after: `${CHANGES} WHERE e.audit_seq > ? ORDER BY e.audit_seq`,
   undoOf: undoState,
-  titleOf: (row) =>
-    displayOfChange(
-      String(row["named_kind"]),
-      String(row["named_payload"]),
-      row["inverse_op"]
-    ).title,
+  titleOf: (row) => namedAs(row).title,
 }
 
 /** These changes, newest first, before a place in the log. */
@@ -178,12 +187,12 @@ function auditEntry(
   const actor = auditActor(String(row["actor"]))
   const action = String(row["action"])
   const payload = row["payload_json"]
-  const namedKind = row["named_kind"]
-  const namedPayload = row["named_payload"]
   const toState = row["to_state"]
   const description =
     typeof payload === "string"
-      ? describeIntent(payload)
+      ? isIntact(payload, row["payload_hash"])
+        ? describeIntent(payload)
+        : undefined
       : action === "intent.transition" && typeof toState === "string"
         ? describeTransition(toState, actor, row["reason"])
         : undefined
@@ -197,9 +206,7 @@ function auditEntry(
     detailHash: String(row["detail_hash"]),
     undo: undoState(row),
     ...(description === undefined ? {} : { description }),
-    ...(typeof namedKind === "string" && typeof namedPayload === "string"
-      ? displayOfChange(namedKind, namedPayload, row["inverse_op"])
-      : {}),
+    ...namedAs(row),
   }
 }
 
