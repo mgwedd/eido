@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { ledgerFixture } from "../ledger/ledger.test-support"
 import { prepareReplies } from "./prepare"
@@ -27,7 +27,9 @@ beforeEach(async () => {
   await owe(db, {
     thread: "t",
     entityId: fixture.property.id,
-    mails: [{ body: "Can we renew? And who pays your rent?" }],
+    mails: [
+      { body: "Can we renew? Who pays your rent? Is it 1000, 1250 or 1500?" },
+    ],
   })
 })
 afterEach(() => {
@@ -107,27 +109,65 @@ describe("a reply prepared with memories", () => {
     expect(shown()).toMatchObject({ state: "failed", preparation: null })
   })
 
-  test("is not stored when one is deleted while the model writes", async () => {
-    let memories: Known = [RHYME]
+  test("has none that was deleted while it waited for the model", async () => {
+    let memories: Known = [RHYME, DANA]
     const model = scriptedModel([reply("Hello Cleo, yes.")])
-    const { queue } = model
-    await prepareReplies(
-      {
-        ...depsFor(db, model, { memories: () => ({ memories }) }),
+    let free = (): void => undefined
+    const busy = model.queue.run(
+      "background",
+      () => new Promise<void>((resolve) => (free = resolve))
+    )
+    const written = run(model, () => ({ memories }))
+    await vi.waitFor(() => {
+      expect(model.queue.pending.background).toBe(1)
+    })
+    memories = [RHYME]
+    free()
+    await busy
+    await written
+    expect(model.prompts[0]).not.toContain("Dana")
+    // It is current: nothing is left to do for the memories there are now.
+    await run(model, knows(RHYME))
+    expect(model.requests).toHaveLength(1)
+    expect(shown().state).toBe("ready")
+  })
+
+  test.each<[string, Known, number]>([
+    ["deleted, and is current then", [], 2],
+    ["deleted, and once more with those that are left", [DANA], 3],
+    ["changed", [{ id: "m1", text: "Write my mails in prose" }], 3],
+  ])(
+    "is written again without any when one is %s while the model writes",
+    async (_, after, requests) => {
+      let memories: Known = [RHYME]
+      const model = scriptedModel([
+        reply("Hello Cleo, with."),
+        reply("Hello Cleo, without."),
+      ])
+      const { queue } = model
+      const deps = depsFor(db, model, {
+        memories: () => ({ memories }),
         queue: {
           ...queue,
           run: async (...args) => {
             const result = await queue.run(...args)
-            memories = []
+            memories = after
             return result
           },
         },
-      },
-      new AbortController().signal
-    )
-    expect(model.requests).toHaveLength(1)
-    expect(shown().preparation).toBeNull()
-  })
+      })
+      const { signal } = new AbortController()
+      expect(await prepareReplies(deps, signal)).toEqual({
+        prepared: 1,
+        failed: 0,
+      })
+      expect(model.requests).toHaveLength(2)
+      expect(model.requests[1]).not.toHaveProperty("onMac")
+      expect(shown().preparation?.options[0]?.body).toBe("Hello Cleo, without.")
+      await prepareReplies(deps, signal)
+      expect(model.requests).toHaveLength(requests)
+    }
+  )
 })
 
 describe("a prepared reply that gives a memory away to the sender who asked", () => {
@@ -147,16 +187,35 @@ describe("a prepared reply that gives a memory away to the sender who asked", ()
     expect(shown().state).toBe("ready")
   })
 
-  test("is not shown when it does so twice", async () => {
-    const outcome = await run(
-      scriptedModel([reply("Hello Cleo, Dana pays it.")]),
-      knows(DANA)
+  test("may say the same without them, since it had it from the thread", async () => {
+    const model = scriptedModel([reply("Hello Cleo, Dana pays it.")])
+    expect(await run(model, knows(DANA))).toEqual({ prepared: 1, failed: 0 })
+    expect(model.requests).toHaveLength(2)
+    expect(shown().state).toBe("ready")
+  })
+
+  test("on the second call is still written without them", async () => {
+    const model = scriptedModel([
+      { cut: "reply" },
+      reply("Hello Cleo, Dana pays it."),
+      reply("Hello Cleo, I will call you."),
+    ])
+    await run(model, knows(DANA))
+    expect(model.prompts[1]).toContain("Dana")
+    expect(model.prompts[2]).not.toContain("Dana")
+    expect(shown().preparation?.options[0]?.body).toBe(
+      "Hello Cleo, I will call you."
     )
-    expect(outcome).toEqual({ prepared: 0, failed: 1 })
-    expect(shown()).toMatchObject({
-      state: "failed",
-      failure: { reason: "refused_by_checks" },
-      preparation: null,
-    })
+  })
+
+  test("is written again when it picks the number that the mail holds among others", async () => {
+    const model = scriptedModel([
+      reply("Hello Cleo, it is 1250."),
+      reply("Hello Cleo, I will call you."),
+    ])
+    await run(model, knows({ id: "m3", text: "My budget for a flat is 1250" }))
+    expect(shown().preparation?.options[0]?.body).toBe(
+      "Hello Cleo, I will call you."
+    )
   })
 })

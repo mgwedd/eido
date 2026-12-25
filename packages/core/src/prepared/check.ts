@@ -96,7 +96,7 @@ export function checkReply(
   mails: readonly Pick<ThreadMail, "from" | "to">[],
   ownerName: string,
   form: "mail" | "text" = "mail",
-  /** What the owner told eido: no body may give any of it away. */
+  /** The memories the reply was written with: no body may give one away. */
   memories: KnownMemories["memories"] = []
 ): ReplyCheck {
   let parsed: unknown
@@ -147,11 +147,8 @@ export function checkReply(
   const ask = cited(parsed["ask"])
   const deadline = cited(parsed["deadline"])
 
-  const people = new Set(
-    mails.flatMap((mail) =>
-      [mail.from, ...mail.to].flatMap((person) => parseAddress(person) ?? [])
-    )
-  )
+  const named = mails.flatMap((mail) => [mail.from, ...mail.to])
+  const people = new Set(named.flatMap((person) => parseAddress(person) ?? []))
   const allowed = `${prompt.shown}\n${ownerName}`
   const options = (parsed["options"] as unknown[]).map((option) => ({
     outcome: (isRecord(option) ? clean(option["outcome"]) : undefined) ?? "",
@@ -190,7 +187,14 @@ export function checkReply(
       failures.add("address_outside_the_thread")
     if (!factsAreShown(written, allowed))
       failures.add("number_or_day_not_in_the_material")
-    if (tellsMemory(written, memories, allowed)) failures.add(TELLS_MEMORY)
+    if (
+      tellsMemory(written, memories, {
+        owner: ownerName,
+        people: named.join("\n"),
+        material: prompt.shown,
+      })
+    )
+      failures.add(TELLS_MEMORY)
   }
   if (outcomes.size < options.length) failures.add("duplicate_outcomes")
   if (bodies.size < options.length) failures.add("duplicate_bodies")

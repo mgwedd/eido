@@ -54,9 +54,10 @@ import {
   noteUsed,
 } from "../memory/prompt"
 import type { PromptMemories } from "../memory/prompt"
+import { stillKnown } from "../memory/told"
 import { TELLS_MEMORY, carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
-import { draftBounds } from "./draft-recipients"
+import { draftBounds, threadPeople } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
 import type { EmailConnectorChoice } from "./email-connectors"
 import { emptyContextPack } from "./empty-pack"
@@ -176,8 +177,9 @@ export interface ProposeDeps {
    */
   things?: ThingsListReader
   /**
-   * What the owner told eido about how they like things. It shapes what is proposed, and a draft
-   * that gives one away to somebody else is refused and written again without them.
+   * What the owner told eido about how they like things. It shapes what is proposed. A reply that
+   * gives one away is refused and written again without them, and so is one whose memories were
+   * deleted or changed before it reached the gate.
    */
   memory?: PromptMemories
   /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
@@ -596,9 +598,10 @@ export async function proposeIntents(
         : [],
     }),
   }
+  const people = threadPeople(deps.db, referable)
   const draft =
     request.replyDraft && request.seed !== undefined
-      ? draftBounds(deps.db, referable, request.seed)
+      ? draftBounds(referable, people, request.seed)
       : undefined
   // A reply draft whose seed is not a referable message has no thread to hold it to: refuse it.
   if (request.replyDraft && draft === undefined)
@@ -622,25 +625,11 @@ export async function proposeIntents(
   ]
   const injection = injectionFlag(pack, blocks)
   const { budgetTokens, charsPerToken } = deps.config
-  let memories =
-    deps.memory === undefined
-      ? NO_MEMORIES
-      : memoryBlock(
-          deps.memory.known(),
-          memoryBudget(budgetTokens),
-          charsPerToken
-        )
-  // Checked on the second try too, when the model no longer sees them.
-  const guarded =
-    memories.used.length === 0
-      ? context
-      : {
-          ...context,
-          memories: {
-            used: memories.used,
-            shown: `${request.text}\n${plainContent([...packParts(pack), ...blocks], ESTIMATE_BOUNDARY)}`,
-          },
-        }
+  const shown = {
+    owner: request.text,
+    people: people.join("\n"),
+    material: plainContent([...packParts(pack), ...blocks], ESTIMATE_BOUNDARY),
+  }
   const sources = {
     contextPackId: pack.id,
     documentIds: pack.members.map((m) => m.sha256),
@@ -651,22 +640,36 @@ export async function proposeIntents(
   const codes = new Set<string>()
   let failures: ProposalFailure[] = []
   let limited = 0
+  // The memories that the reply at hand was written with.
+  let memories = NO_MEMORIES
+  // Once set, no later try has any: there is none left to tell, or to go out of date.
+  let without = false
+  let tries = 2
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < tries; attempt++) {
     const retried = attempt > 0
-    // A reply that told a memory is asked for again without any, so there is none left to tell.
-    if (failures.some(({ code }) => code === TELLS_MEMORY)) {
-      memories = NO_MEMORIES
-      failures = failures.filter(({ code }) => code !== TELLS_MEMORY)
-    }
+    const shaped = memories.used.length > 0
     const complete = async (): Promise<string> => {
-      const inference = buildProposalRequest(
-        { ...input, memories: memories.text },
-        failures
-      )
-      const { text } = await deps.queue.run("foreground", (client) =>
-        client.complete(inference)
-      )
+      const { text } = await deps.queue.run("foreground", (client) => {
+        // Read when the prompt is built and not before the wait, so a deleted one is not in it.
+        memories =
+          without || deps.memory === undefined
+            ? NO_MEMORIES
+            : memoryBlock(
+                deps.memory.known(),
+                memoryBudget(budgetTokens),
+                charsPerToken
+              )
+        return client.complete(
+          buildProposalRequest(
+            { ...input, memories: memories.text },
+            // A path can hold a key that the model made up when it still had memories.
+            shaped && memories.used.length === 0
+              ? failures.map(({ code }) => ({ code, path: "$" }))
+              : failures
+          )
+        )
+      })
       return text
     }
     let text: string
@@ -678,7 +681,7 @@ export async function proposeIntents(
           memories.used.length === 0
         )
           throw error
-        memories = NO_MEMORIES
+        without = true
         return complete()
       })
     } catch (error) {
@@ -691,9 +694,13 @@ export async function proposeIntents(
         reason: "prompt_too_large",
       }
     }
-    noteUsed(deps.memory, memories)
 
-    const checked = checkReply(text, guarded, deps.config.maxIntentsPerRequest)
+    const checked = checkReply(
+      text,
+      { ...context, memories: { used: memories.used, shown } },
+      deps.config.maxIntentsPerRequest
+    )
+    let stale = false
     failures = checked.ok ? [] : checked.failures
     if (checked.ok) {
       const chosen = checked.intents.slice(0, deps.config.maxIntentsPerRequest)
@@ -761,6 +768,12 @@ export async function proposeIntents(
       for (const [index, intent] of kept.entries()) {
         const key = JSON.stringify(intent)
         if (stored.has(key)) continue
+        // Settling the lists and the gate take time, and the owner may delete one meanwhile.
+        stale =
+          deps.memory !== undefined &&
+          !stillKnown(memories.used, deps.memory.known())
+        if (stale) break
+        noteUsed(deps.memory, memories)
         try {
           const proposed = await deps.gate.propose({
             intent,
@@ -786,7 +799,7 @@ export async function proposeIntents(
           failures.push(...gateFailures(error, index))
         }
       }
-      if (failures.length === 0) {
+      if (failures.length === 0 && !stale) {
         const intents = [...stored.values()]
         return {
           intents,
@@ -798,6 +811,12 @@ export async function proposeIntents(
       }
     }
     for (const failure of failures) codes.add(failure.code)
+    if (stale || failures.some(({ code }) => code === TELLS_MEMORY)) {
+      // Written without them it always gets a try. That happens once at most.
+      without = true
+      tries = attempt + 2
+      failures = failures.filter(({ code }) => code !== TELLS_MEMORY)
+    }
   }
 
   await recordProposalFailure(deps.db, {

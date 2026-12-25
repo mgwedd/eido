@@ -8,6 +8,7 @@ import { writeQueueFor } from "../db/write-queue"
 import { sha256Hex } from "../digest/fingerprint"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InjectionReason } from "../inference/fence"
+import { stillKnown } from "../memory/told"
 import type { KnownMemories } from "../memory/types"
 import { REPLY_PREPARATION_VERSION } from "./prompt"
 
@@ -157,11 +158,7 @@ export function writePreparation(
   }
 ): Promise<boolean> {
   return writeQueueFor(db).run(() => {
-    const written = memories.used.map(memorySource)
-    if (written.length > 0) {
-      const now = new Set(memories.known().memories.map(memorySource))
-      if (!written.every((source) => now.has(source))) return false
-    }
+    if (!stillKnown(memories.used, memories.known())) return false
     // Only messages are ever purged; a mail may have no text of its own.
     const purged = db
       .prepare(
@@ -183,7 +180,7 @@ export function writePreparation(
         preparation: stored.preparation,
         injectionReasons: stored.injectionReasons,
       }),
-      JSON.stringify([...sources, ...written])
+      JSON.stringify([...sources, ...memories.used.map(memorySource)])
     )
     return true
   })
