@@ -251,15 +251,25 @@ describe("every password found", () => {
   test("leads to each of them", async () => {
     all({
       count: 7,
-      items: [mail, { documentId: "t1", source: "messages", acts: [] }],
+      items: [
+        mail,
+        {
+          documentId: "t1",
+          source: "messages",
+          occurredAt: "2030-01-06T09:00:00.000Z",
+          acts: [],
+        },
+      ],
     })
     await show(null)
     expect(page.href("Move the password in Boat papers")).toBe(
       `/?open=passwords&id=${mail.documentId}`
     )
-    expect(page.href("Move the password in Text")).toBe(
+    expect(page.href("Move the password in Messages · Jan 6")).toBe(
       "/?open=passwords&id=t1"
     )
+    // The day stands in the name, so it is not said again.
+    expect(page.text().match(/Jan 6/gu)).toHaveLength(1)
     expect(page.text()).toContain("and 5 more")
   })
 
