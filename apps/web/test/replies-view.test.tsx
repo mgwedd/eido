@@ -147,7 +147,7 @@ describe("who waits", () => {
     expect(page.title()).toBe("3 people wait for a reply")
     expect(names()).toEqual([
       "Kai MercerDinner on Sundayby email, 12 days",
-      "Harbor MarinaWinter storage form, answer by tomorrow, unreadby email, 1 day",
+      "Harbor Marina, unreadanswer by tomorrow, Winter storage formby email, 1 day",
       "Avery QuinnAre you home tonight?by text, today",
     ])
     expect(
@@ -254,7 +254,8 @@ describe("one conversation in the card", () => {
     const server = await card()
     await openRow("Kai Mercer")
     expect(isOpen("Kai Mercer")).toBe("true")
-    expect(line()).toBe("waits")
+    // The row says who. A line is drawn once the reply is sent or stopped.
+    expect(line()).toBeUndefined()
     expect(messages()).toContain("Did you see this?")
     expect(messages()).not.toContain("First hello")
     expect(page.text()).toContain(`To ${KAI}`)
@@ -441,7 +442,7 @@ describe(SEND, () => {
     expect(page.text()).not.toContain(`To ${KAI}`)
     expect(passkey).not.toHaveBeenCalled()
     expect(server.to(DECIDE)).toEqual([])
-    expect(line()).toBe("waits")
+    expect(line()).toBeUndefined()
 
     await page.press(SEND)
     await shows(`Sent to ${other}.`)
@@ -993,6 +994,7 @@ describe("full size", () => {
     expect(messages()).toContain("First hello")
     // A name is whatever the sender wrote, so its address stands beside it.
     expect(messages()).toContain(`Kai Mercer ${KAI}`)
+    expect(line()).toBe("waits")
     expect(page.text()).toContain("Kai invites you to dinner.")
     expect(page.text()).toContain("Wants A yes or a no, by Friday")
     expect(page.text()).toContain("Dinner last monthsame person, Sep 12")
@@ -1049,7 +1051,7 @@ describe("full size", () => {
     for (const name of groups) await page.press(name)
     expect(names().slice(3)).toEqual([
       "BoatyardQuote for the keel2 days",
-      "Robin ValePhotos from the weekend, unreadby email, 3 days",
+      "Robin Vale, unreadPhotos from the weekendby email, 3 days",
       "Policy renewsExample InsuranceNov 4",
       "Example ShopFrom Example Shop, 3 unreadby email, 18 messages",
       "Example NewsFrom Example Newsby email, 18 messages",

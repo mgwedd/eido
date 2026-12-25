@@ -70,6 +70,7 @@ import {
   kindsText,
   mergeRuns,
   partyName,
+  wasMade,
   type ActivityLine,
 } from "@/lib/activity-runs"
 import { loadConnectors } from "@/lib/connectors"
@@ -610,7 +611,10 @@ function LatestDeeds({
 }) {
   const [open, setOpen] = React.useState(false)
   const yours = latestDeeds(entries, "you", notRun)
-  const own = activityLines(latestDeeds(entries, "auto", notRun), runs)
+  const own = activityLines(
+    latestDeeds(entries.filter(wasMade), "auto", notRun),
+    runs
+  )
   const count = own.reduce((sum, { run }) => sum + (run?.of.changes ?? 1), 0)
   const shown = [
     ...yours.slice(0, CARD_DEEDS),
@@ -653,16 +657,10 @@ function LatestDeeds({
       ) : null}
       {yours.length + own.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Nothing done yet.
+          {hasMore && oldest !== undefined
+            ? `Nothing done since ${dayTimeWithin(oldest.ts)}.`
+            : "Nothing done yet."}
         </p>
-      ) : null}
-      {entries.length > shown.length ? (
-        <Link
-          href={thingHref("done", {}, { full: true })}
-          className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"
-        >
-          Full record
-        </Link>
       ) : null}
     </>
   )

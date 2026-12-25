@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { useSignOut } from "@/components/ask-chat"
 import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
 import {
@@ -26,7 +27,6 @@ import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
-import { interceptSignOut } from "@/lib/auth/sign-out"
 import {
   FIELD_MESSAGES,
   accountRows,
@@ -184,10 +184,14 @@ function SendsFrom({ accounts }: { accounts: ProfilePageData["sendsFrom"] }) {
 
 /** Sign out is a plain link, never a prefetched one. */
 function SignOut() {
+  const signOut = useSignOut()
   return (
     <a
       href="/auth/logout"
-      onClick={interceptSignOut}
+      onClick={(event) => {
+        event.preventDefault()
+        signOut()
+      }}
       className={`${buttonVariants({ variant: "outline" })} min-h-11`}
     >
       <LogOut aria-hidden />

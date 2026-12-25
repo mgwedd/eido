@@ -47,7 +47,7 @@ export type AccessParty = {
 }
 
 export const ACCESS_PARTIES: readonly AccessParty[] = [
-  { id: "eido", name: "Eido", zone: "mac", reads: false },
+  { id: "eido", name: "eido", zone: "mac", reads: false },
   { id: "claude", name: "Claude", zone: "outside", reads: true },
 ]
 

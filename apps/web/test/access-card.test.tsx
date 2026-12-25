@@ -157,14 +157,16 @@ test("the one list says only what each default would change, in under 90 words",
   )
   await show()
   const words = [
-    ...container.querySelectorAll("h2, li, section > p, button"),
+    ...container.querySelectorAll("h2, h3, li, section > p, button"),
   ].map((one) => one.textContent)
   expect(words).toEqual([
     "Let Claude have this?",
-    "Email: nothing to a short summary. eido also answers its questions and says who’s owed a reply",
-    "Texts: nothing to who, when and a line Eido writes about what was said",
-    "Money: nothing to who, when and the subject",
-    "Documents: nothing to a short summary",
+    "Gets nothing today",
+    "Email: a short summary. eido also answers its questions and says who’s owed a reply",
+    "Texts: who, when and a line eido writes about what was said",
+    "Money: who, when and the subject",
+    "Documents: a short summary",
+    "Open today, gets more",
     "Calendar: contact details no longer hidden",
     "To-dos: contact details no longer hidden; changes them without asking",
     "Always hidden: account numbers and sensitive subjects.",
@@ -174,7 +176,7 @@ test("the one list says only what each default would change, in under 90 words",
     "See rules",
   ])
   // The buttons aside, which are not part of what is read before them.
-  expect(words.slice(0, 9).join(" ").split(/\s+/).length).toBeLessThan(90)
+  expect(words.slice(0, 11).join(" ").split(/\s+/).length).toBeLessThan(90)
   expect(
     [...container.querySelectorAll("[role=checkbox]")].map((box) =>
       box.getAttribute("aria-checked")
@@ -326,10 +328,21 @@ test.each(["card", "full"] as const)(
 )
 
 test("a change is drawn with an arrow and read aloud from what is to what will be", async () => {
-  openGate(due)
+  openGate({
+    ...due,
+    rules: accessRules({
+      dial: 0,
+      groups: [],
+      lines: [
+        { party: "claude", thing: "area:email", see: 5, hide: [], act: 0 },
+      ],
+    }),
+  })
   await show()
-  const [email] = container.querySelectorAll("li")
-  expect(email?.textContent).toContain("Email: nothing to a short summary")
+  const email = [...container.querySelectorAll("li")].find((one) =>
+    one.textContent.startsWith("Email")
+  )
+  expect(email?.textContent).toContain("Email: only a count to a short summary")
   expect(email?.querySelectorAll("svg[aria-hidden]").length).toBeGreaterThan(0)
   expect(email?.querySelector("span.sr-only")?.textContent).toBe(" to ")
 })
@@ -383,10 +396,20 @@ test("a card draws fewer groups than the full size", async () => {
   }))
   openGate(accessView({ rules: accessRules({ groups, lines: [] }) }))
   await show({}, "card")
-  expect(button("19 more, and every control")).toBeDefined()
+  expect(button("19 more")).toBeDefined()
   act(() => root.render(null))
   await show({}, "full")
   expect(button("15 more")).toBeDefined()
+})
+
+test("a card that draws every group has only the header's way to full size", async () => {
+  openGate(accessView({ rules: accessRules({ groups: [], lines: [] }) }))
+  await show({}, "card")
+  expect(
+    [...container.querySelectorAll("button")].filter((one) =>
+      /more$|control/i.test(one.textContent)
+    )
+  ).toEqual([])
 })
 
 describe("in a card", () => {
@@ -431,7 +454,7 @@ describe("in a card", () => {
     // A change made in the card is still waiting at full size.
     await press("Change it")
     expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
-    await press("2 more, and every control")
+    await press("2 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     await draw("full")
     expect(button("Stop all email for Claude")).toBeDefined()
@@ -519,7 +542,7 @@ describe("in a card", () => {
       return settle()
     }
     await draw("card")
-    await press("3 more, and every control")
+    await press("3 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     const people = () =>
       container.querySelectorAll('[data-node^="group:person"]').length
@@ -546,10 +569,10 @@ test("what still does as an earlier setting said is on the screen, with what end
   openGate({ ...due, carried })
   await show()
   const said =
-    "Claude still does these without asking, from your earlier settings: Change a to-do, Cancel a to-do."
+    "Claude still does without asking, from before: Change a to-do, Cancel a to-do."
   expect(container.textContent).toContain(said)
   expect(container.textContent).toContain(
-    "Claude can still ask to do these, from your earlier settings: Complete a to-do."
+    "Claude can still ask, from before: Complete a to-do."
   )
   expect(container.textContent).toContain("Allowing any of this ends it.")
   expect(button("Keep as is").disabled).toBe(false)
@@ -638,7 +661,7 @@ test("keeping things as they are leaves what still runs on the screen", async ()
   await press("Keep as is")
   await waitUntil(() => sentence() !== undefined, "the rules never showed")
   expect(container.textContent).toContain(
-    "Claude still does these without asking, from your earlier settings: Change a to-do."
+    "Claude still does without asking, from before: Change a to-do."
   )
 })
 

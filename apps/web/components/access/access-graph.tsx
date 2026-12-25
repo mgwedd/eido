@@ -39,6 +39,7 @@ import {
   partsOf,
   placeOf,
   sameLevel,
+  shortLevelText,
   shownExtras,
   type AccessPair,
 } from "@/lib/access/draft"
@@ -326,8 +327,8 @@ type Drag = {
 }
 
 /**
- * The graph: things on the left, parties on the right, and a line for each result. On a phone the
- * parties stand in a row over one column of things. Selecting a party shows everything it can
+ * The graph: things on the left, parties on the right, and a line for each result. Where that does
+ * not fit, the parties stand in a row over one column of things. Selecting a party shows everything it can
  * reach; selecting a thing shows everyone it can reach. Every node is a button and says its result,
  * so the drawing itself is hidden from a screen reader. Where text is too large for a drawing, a
  * list with the same words stands in for it.
@@ -537,6 +538,12 @@ export function AccessGraph({
       line === undefined || known === undefined
         ? undefined
         : levelText(known, line.level, line.area)
+    const short =
+      line === undefined || known === undefined
+        ? undefined
+        : compact || layout.small
+          ? shortLevelText(known, line.level)
+          : text
     const on = id === thing || id === party
     const changed = line !== undefined && !sameLevel(line.level, line.was)
     const { name, Icon, column } = options
@@ -555,7 +562,7 @@ export function AccessGraph({
         aria-label={[name, text, changed ? "changed" : undefined]
           .filter((part) => part !== undefined)
           .join(", ")}
-        title={name}
+        title={[name, text].filter((part) => part !== undefined).join(", ")}
         onClick={() => pick(id)}
         onKeyDown={(event) => keys(event, id)}
         style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
@@ -565,7 +572,7 @@ export function AccessGraph({
             ? "grid-cols-[1rem_minmax(0,1fr)]"
             : "grid-cols-[minmax(0,1fr)] px-2.5",
           column === "party"
-            ? cn("rounded-full", !layout.stacked && "px-4")
+            ? cn("rounded-full", !layout.small && "px-4")
             : "rounded-xl",
           on
             ? "border-primary bg-primary text-primary-foreground"
@@ -595,7 +602,7 @@ export function AccessGraph({
                   : "text-muted-foreground"
             )}
           >
-            {text}
+            {short}
           </span>
         )}
       </button>

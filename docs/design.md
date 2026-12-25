@@ -35,7 +35,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `dev`           | Developer, only where the panel is turned on                          |
 | `recovery`      | Recovery                                                              |
 
-To add a card, add a row to `THINGS` in `apps/web/lib/things.ts` (its kind, title, icon, group, the phrases that open it and the parameters it takes) and its component to `THING_COMPONENTS` in `apps/web/components/things/index.tsx`. The chat gives the component `params` and `size` (`card` or `full`) and does the rest: the frame, the title, loading its code, full size, folding, the address and the entry in Everything. Lay it out by the width of its container (`@container`), not of the screen, and open other cards with `useOpenThing` or a `thingHref` link.
+To add a card, add a row to `THINGS` in `apps/web/lib/things.ts` (its kind, title, icon, group, the phrases that open it and the parameters it takes) and how to fetch its component to `THING_CODE` in `apps/web/components/things/index.tsx`. The chat gives the component `params` and `size` (`card` or `full`) and does the rest: the frame, the title, loading its code, full size, folding, the address and the entry in Everything. Lay it out by the width of its container (`@container`), not of the screen, and open other cards with `useOpenThing` or a `thingHref` link.
 
 ## How cards behave
 

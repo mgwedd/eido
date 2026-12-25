@@ -187,7 +187,7 @@ test(
     expect(posts).toEqual([`/api/gate/executions/${REFUSED_ID}/retry`])
     expect(items()).toHaveLength(0)
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "It went through."
+      "Email · Send went through."
     )
     expect(onSettled).toHaveBeenCalledTimes(1)
     await waitUntil(() => listReads(fetchMock) === 2, "list never re-read")

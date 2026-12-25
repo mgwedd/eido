@@ -337,12 +337,11 @@ describe("every thing, in the chat as it ships", slow, () => {
 /** What a card says stands where its rows end, and the thing that holds the rest. */
 const MORE: readonly [ThingKind, string][] = [
   ["waiting", "2 more"],
-  ["bills", "5 more"],
+  ["bills", "6 more"],
   ["replies", "4 more"],
   ["documents", "3 more"],
   ["collections", "3 more"],
   ["money", "3 more"],
-  ["done", "Full record"],
   ["connections", "2 more"],
   ["you", "Addresses and businesses"],
   ["memories", "3 more"],

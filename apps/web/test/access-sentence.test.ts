@@ -100,7 +100,7 @@ describe("combined things", () => {
     const wide = { ...GARDEN, areas: ["email" as const, "texts" as const] }
     const narrowed = saveGroup(saveGroup(rules, away), wide)
     expect(areasFor({ topic: wide, who: away })).toEqual(["texts"])
-    // Eido knows nobody in Documents.
+    // eido knows nobody in Documents.
     expect(areasFor({ topic: GARDEN, who: ROWAN })).toEqual(["email"])
     expect(placeOf(narrowed, "group:garden+rowan-hale", "email")).toEqual({
       area: "texts",
@@ -151,7 +151,7 @@ describe("the sentence of what is on screen", () => {
     expect(
       say(rulesWith(), at("group:example-nursery", { area: "texts" }))
     ).toBe(
-      "Claude gets who, when and a line Eido writes about what was said of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
+      "Claude gets who, when and a line eido writes about what was said of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
     )
   })
 
@@ -393,7 +393,7 @@ describe("filling a blank", () => {
     )
   })
 
-  test("someone Eido cannot know there leaves the area out of the rule", () => {
+  test("someone eido cannot know there leaves the area out of the rule", () => {
     const rules = rulesWith()
     expect(
       fill(rules, at("area:money", { area: "money" }), {

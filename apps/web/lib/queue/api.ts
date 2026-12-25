@@ -41,13 +41,12 @@ async function getJson<T>(
   }
 }
 
-/** The pending intents, oldest first. */
-export async function loadQueue(signal?: AbortSignal): Promise<
-  Loaded<PendingIntent[]> & {
-    /** How many wait in all, when that is more than the gate lists. */
-    total?: number
-  }
-> {
+type QueueLoad = Loaded<PendingIntent[]> & {
+  /** How many wait in all, when that is more than the gate lists. */
+  total?: number
+}
+
+async function readQueue(signal: AbortSignal): Promise<QueueLoad> {
   const result = await getJson(
     APPROVALS_URL,
     validateGatePendingIntentList,
@@ -63,6 +62,97 @@ export async function loadQueue(signal?: AbortSignal): Promise<
     value: sorted,
     ...(total > sorted.length ? { total } : {}),
   }
+}
+
+/** A request out this long may never be answered, as when the Mac went to sleep. */
+const LOST_MS = 5_000
+/** A card that opens this soon after an answer shows that answer. */
+const SAME_MOMENT_MS = 1_000
+
+/** One request for the list. Its signal is aborted once its answer no longer counts. */
+type QueueRead = {
+  controller: AbortController
+  begun: number
+  answer: Promise<QueueLoad>
+  /** When it was answered; never set for a failure, which nobody is handed later. */
+  answered?: number
+  /** Everyone who waits for the answer or shows it. */
+  readers: Set<object>
+}
+
+let latest: QueueRead | undefined
+
+/**
+ * What was read of the list no longer counts: something in it was decided or proposed, or the
+ * session is over. Whoever waits for an answer that is on its way gets a new one instead.
+ */
+export function forgetQueue(): void {
+  latest?.controller.abort()
+  latest = undefined
+}
+
+function beginRead(): QueueRead {
+  forgetQueue()
+  const controller = new AbortController()
+  const read: QueueRead = {
+    controller,
+    begun: Date.now(),
+    answer: readQueue(controller.signal).then((result) => {
+      if (result.ok) read.answered = Date.now()
+      else if (latest === read) latest = undefined
+      return result
+    }),
+    readers: new Set(),
+  }
+  latest = read
+  return read
+}
+
+/** The clock may have been set back, so the distance counts and not the sign. */
+const within = (ms: number, since: number) => Math.abs(Date.now() - since) < ms
+
+function currentRead(anew: boolean): QueueRead {
+  const shared =
+    latest !== undefined &&
+    (latest.answered === undefined
+      ? within(LOST_MS, latest.begun)
+      : !anew && within(SAME_MOMENT_MS, latest.answered))
+  return latest !== undefined && shared ? latest : beginRead()
+}
+
+/** Once nobody waits for it or shows it, a request is stopped and an answer is not kept. */
+function leave(read: QueueRead | undefined, reader: object): void {
+  if (read?.readers.delete(reader) !== true) return
+  // One who asks again leaves first, so whether anybody is left shows only after that.
+  queueMicrotask(() => {
+    if (read.readers.size > 0) return
+    read.controller.abort()
+    if (latest === read) latest = undefined
+  })
+}
+
+/**
+ * The pending intents, oldest first. Everyone who asks in the same moment shares one request and
+ * its answer, and nobody is handed an answer from before `forgetQueue`. `signal` is aborted when
+ * the one who asked no longer waits for the answer or shows it. `anew` takes only an answer that
+ * is still to come.
+ */
+export async function loadQueue(
+  signal?: AbortSignal,
+  { anew = false }: { anew?: boolean } = {}
+): Promise<QueueLoad> {
+  const reader = {}
+  let read: QueueRead | undefined
+  signal?.addEventListener("abort", () => leave(read, reader), { once: true })
+  while (signal?.aborted !== true) {
+    read = currentRead(anew)
+    read.readers.add(reader)
+    const result = await read.answer
+    if (read.controller.signal.aborted) continue
+    if (signal === undefined) leave(read, reader)
+    return result
+  }
+  return { ok: false, status: "network" }
 }
 
 export function loadHistory(

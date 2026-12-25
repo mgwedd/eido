@@ -240,7 +240,7 @@ describeStates("What did not run", [
       ),
     interact: clickRetry,
     role: "status",
-    message: "It went through.",
+    message: "Email · Send went through.",
   },
   {
     state: "gate unreachable on retry, wired",

@@ -19,8 +19,8 @@ import { levelAt, placeOf } from "@/lib/access/draft"
 import { kindAction } from "@/lib/today"
 
 const SAID = {
-  2: "Claude still does these without asking",
-  1: "Claude can still ask to do these",
+  2: "Claude still does without asking, from before",
+  1: "Claude can still ask, from before",
 } as const
 
 /**
@@ -78,8 +78,7 @@ export function AccessCarried({
         const kinds = carried.filter((one) => one.act === act)
         return kinds.length === 0 ? null : (
           <p key={act}>
-            {SAID[act]}, from your earlier settings:{" "}
-            {kinds.map(({ kind }) => kindAction(kind)).join(", ")}.
+            {SAID[act]}: {kinds.map(({ kind }) => kindAction(kind)).join(", ")}.
           </p>
         )
       })}

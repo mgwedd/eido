@@ -83,7 +83,7 @@ const links = () =>
 test("new defaults are one line on the day and a mark on the row, both to the list", async () => {
   await show(due)
   expect(container.querySelector("p")?.textContent).toBe(
-    "New defaults for Claude wait for your answer."
+    "New defaults for Claude"
   )
   expect(links()).toEqual([["Choose", "/?open=access&review=1"]])
   expect(row().textContent).toBe(MARKED)
@@ -95,7 +95,7 @@ test("the line is put away for these defaults, and the mark stays", async () => 
   await show(due)
   act(() =>
     [...container.querySelectorAll("button")]
-      .find((one) => one.textContent === "Not now")
+      .find((one) => one.getAttribute("aria-label") === "Not now")
       ?.click()
   )
   expect(links()).toEqual([])

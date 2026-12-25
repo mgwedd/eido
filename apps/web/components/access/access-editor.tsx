@@ -939,20 +939,18 @@ export function AccessEditor({
           </Button>
         </div>
       )}
-      {compact ? (
+      {!compact ? (
+        <AccessPromises />
+      ) : rest > 0 ? (
         <Button
           variant="ghost"
           className="mx-1.5 mb-1 min-h-11 self-start text-muted-foreground"
           onClick={onOpenFull}
         >
-          {rest > 0
-            ? `${String(rest)} more, and every control`
-            : "All controls"}
+          {`${String(rest)} more`}
           <ChevronRight aria-hidden />
         </Button>
-      ) : (
-        <AccessPromises />
-      )}
+      ) : null}
       <AccessBar
         {...(words === undefined ? {} : { words })}
         strength={strength}
