@@ -221,8 +221,8 @@ export function RoutineOne({
             disabled={saver.busy}
             onClick={() => {
               setPlace(null)
-              saver.say(null)
               onDraft(undefined)
+              saver.say({ role: "status", text: "Your changes are discarded." })
             }}
           >
             Discard

@@ -11,19 +11,10 @@ import { Button } from "@eido/ui/components/button"
 import { BriefCitation } from "@/components/brief-citation"
 import { Exact } from "@/components/exact"
 import { useOpenThing } from "@/components/things/context"
-import { Dot, type Mark } from "@/components/things/marks"
+import { MarkColumn, type Mark } from "@/components/things/marks"
 import { thingHref, type ThingKind, type ThingParams } from "@/lib/things"
 
 // What one step of a routine came to, the same for a run and for a try.
-
-/** A mark in a column of its own, so what stands beside any of them lines up. */
-export function MarkColumn({ mark }: { mark: Mark }) {
-  return (
-    <span className="flex h-6 w-3.5 shrink-0 items-center justify-center">
-      <Dot mark={mark} />
-    </span>
-  )
-}
 
 /** One line under a routine: its mark, what it says, and more under that. */
 export function MarkedLine({
@@ -123,31 +114,44 @@ export function NotRun({
   )
 }
 
-/** What `ask` found, with a way to each document it names. */
+/** The marks a model puts behind what it read, with the space before each. */
+const withoutMarks = (text: string): string => text.replace(/\s*\[M\d+\]/g, "")
+
+/**
+ * What `ask` found, with a way to each document it names. The words are the model's, from what it
+ * read, so they are text and nothing else: only a document core named beside them can be opened.
+ */
 export function Answer({
   text,
   documentIds = [],
 }: {
   text: string
+  /** What its marks stand for. Without them, as in a try, the marks lead nowhere and are left out. */
   documentIds?: readonly string[]
 }) {
+  const shown = documentIds.length === 0 ? withoutMarks(text) : text
   return (
     <p className="max-w-full [overflow-wrap:anywhere] whitespace-pre-wrap">
-      {text.split(/(\[M\d+\])/).map((piece, at) => {
-        const number = Number(/^\[M(\d+)\]$/.exec(piece)?.[1])
-        const documentId = documentIds[number - 1]
-        return documentId === undefined ? (
-          <Exact key={at}>{piece}</Exact>
-        ) : (
-          <BriefCitation
-            key={at}
-            number={number}
-            text={text}
-            documentId={documentId}
-            href={thingHref("document", { id: documentId })}
-          />
-        )
-      })}
+      {shown.split("\n").map((line, row) => (
+        <React.Fragment key={row}>
+          {row === 0 ? "" : "\n"}
+          {line.split(/(\[M\d+\])/).map((piece, at) => {
+            const number = Number(/^\[M(\d+)\]$/.exec(piece)?.[1])
+            const documentId = documentIds[number - 1]
+            return documentId === undefined ? (
+              <Exact key={at}>{piece}</Exact>
+            ) : (
+              <BriefCitation
+                key={at}
+                number={number}
+                text={withoutMarks(line)}
+                documentId={documentId}
+                href={thingHref("document", { id: documentId })}
+              />
+            )
+          })}
+        </React.Fragment>
+      ))}
     </p>
   )
 }

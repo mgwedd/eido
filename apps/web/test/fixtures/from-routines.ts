@@ -113,6 +113,13 @@ export const routine = (over: Partial<GateRoutine> = {}): GateRoutine => ({
   ...over,
 })
 
+const SINCE = "2026-10-01T00:00:00.000Z"
+export const inForce = (over: Partial<GateRoutine> = {}, since = SINCE) => ({
+  routine: routine(over),
+  since,
+  endsSince: since,
+})
+
 const suggestion = {
   id: "suggestion-1",
   at: "2026-12-24T10:20:00.000Z",
@@ -124,7 +131,7 @@ export const gateRoutines = (
 ): GateRoutinesView => ({
   verified: true,
   hash: "a".repeat(64),
-  routines: [{ routine: routine(), since: "2026-11-01T00:00:00.000Z" }],
+  routines: [inForce()],
   suggested: [suggestion],
   proposals: [],
   ...over,

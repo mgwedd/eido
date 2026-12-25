@@ -137,7 +137,11 @@ export function routinesView(
   return {
     verified: true,
     hash: routinesHash(routines),
-    routines: routines.map((routine) => ({ routine, since: SINCE })),
+    routines: routines.map((routine) => ({
+      routine,
+      since: SINCE,
+      endsSince: SINCE,
+    })),
     suggested: [],
     proposals: [],
     ...over,
@@ -184,10 +188,15 @@ const run = (
 })
 
 const emailed: CoreApiRoutineRun["steps"] = [
-  { do: "email", outcome: "proposed" },
+  {
+    do: "email",
+    words: "prepare an email to rowan@hill.example",
+    outcome: "proposed",
+  },
 ]
 const lookedUp: CoreApiRoutineRun["steps"][number] = {
   do: "ask",
+  words: "look up “What came in this week?”",
   outcome: "done",
   answer: "Rowan asked about the gutters [M1]. Nobody else waits.",
   documentIds: ["a".repeat(64)],
@@ -229,7 +238,12 @@ export const routineRuns: CoreApiRoutines = {
       history: [
         run("2026-12-18", "21", [
           lookedUp,
-          { do: "todo", outcome: "not_run", why: "rules" },
+          {
+            do: "todo",
+            words: "add the to-do “Plan next week”",
+            outcome: "not_run",
+            why: "rules",
+          },
         ]),
         run("2026-12-11", "21", [
           { do: "ask", outcome: "nothing" },

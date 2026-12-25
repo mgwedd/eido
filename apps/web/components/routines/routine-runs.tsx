@@ -4,18 +4,18 @@ import * as React from "react"
 
 import {
   localParts,
-  stepInWords,
   type GateRoutine,
   type GateRoutineStep,
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { Exact } from "@/components/exact"
 import { Answer, MarkedLine, NotRun } from "@/components/routines/step-result"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, type Mark } from "@/components/things/marks"
 import { momentInWords, shortDate } from "@/lib/routines/dates"
 import { runDate, type PastRun, type StepOutcome } from "@/lib/routines/runs"
-import { capital } from "@/lib/routines/shown"
+import { capital, STEP_NAMES } from "@/lib/routines/shown"
 
 /** How many past runs the line starts with. */
 const PAST_SHOWN = 3
@@ -112,24 +112,24 @@ function Cells({
   )
 }
 
-/** What one step of a run did, and what became of the change it proposed. */
+/** What one step of a run was when it ran, and what became of the change it proposed. */
 function RunStep({
   outcome,
   step,
 }: {
   outcome: StepOutcome
-  /** The step as the routine has it now, when it is still of the same kind. */
+  /** The step as the routine has it now, when it is still of the same kind: where to put it right. */
   step: GateRoutineStep | undefined
 }) {
   const open = useOpenThing()
-  const { proposal, answer, documentIds, why } = outcome
+  const { proposal, answer, documentIds, why, words } = outcome
   const waits = proposal?.state === "pending"
   return (
     <MarkedLine
       mark={outcome.mark}
-      title={step === undefined ? outcome.label : capital(stepInWords(step))}
+      title={<Exact>{capital(words ?? STEP_NAMES[outcome.do])}</Exact>}
     >
-      {step === undefined || outcome.outcome === "not_run" ? null : (
+      {outcome.outcome === "not_run" ? null : (
         <p className="text-sm text-muted-foreground">{outcome.label}</p>
       )}
       {outcome.outcome === "not_run" ? (
@@ -231,6 +231,11 @@ export function RoutineRuns({
   onSelect: (key: string) => void
 }) {
   const [all, setAll] = React.useState(false)
+  const root = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    // The button that asked for them is gone, so the focus goes to the first of them.
+    if (all) root.current?.querySelector<HTMLElement>("[data-run]")?.focus()
+  }, [all])
   const today = localParts(now, timezone).date
   const shown = all ? past : past.slice(-PAST_SHOWN)
   const cells: Cell[] = [
@@ -262,7 +267,7 @@ export function RoutineRuns({
   ]
   const run = past.find(({ slot }) => slot === selected)
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={root} className="flex flex-col gap-2">
       {cells.length === 0 ? null : (
         <Cells
           cells={cells}

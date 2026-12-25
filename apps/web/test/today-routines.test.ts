@@ -4,7 +4,7 @@ import { routineNeeds } from "../lib/today-routines"
 import {
   coreRoutines,
   gateRoutines,
-  routine,
+  inForce,
   run,
 } from "./fixtures/from-routines"
 
@@ -13,15 +13,16 @@ const NOW = new Date("2026-12-19T12:00:00.000Z")
 /** What the one routine asks after these runs, newest first. */
 const stopped = (
   history: CoreApiRoutineRun[],
-  over: Partial<GateRoutine> = {}
+  over: Partial<GateRoutine> = {},
+  since?: string
 ) =>
   routineNeeds(
     gateRoutines({
-      routines: [{ routine: routine(over), since: "2026-11-01T00:00:00.000Z" }],
+      routines: [inForce(over, since)],
     }),
     coreRoutines(history),
     NOW
-  ).stopped.map(({ detail }) => detail)
+  ).stopped?.map(({ detail }) => detail)
 
 const did = run({
   steps: [
@@ -48,6 +49,20 @@ test("a paused one, one the owner changed meanwhile and one from over a week ago
       run({ steps: [{ do: "todo", outcome: "not_run", why: "stopped" }] }),
     ])
   ).toEqual([])
+  // The run is from before it was turned on again.
+  expect(stopped([run()], {}, "2026-12-18T21:30:00.000Z")).toEqual([])
   expect(stopped([run({ at: "2026-12-13T12:00:00.000Z" })])).toHaveLength(1)
   expect(stopped([run({ at: "2026-12-12T12:00:00.000Z" })])).toEqual([])
+})
+
+test("a suggestion asks though nobody says how the routines ran", () => {
+  const { stopped, suggested } = routineNeeds(gateRoutines(), undefined, NOW)
+  expect(stopped).toBeNull()
+  expect(suggested).toEqual([
+    {
+      name: "Reply to the surveyor",
+      detail: "Claude suggests it. Nothing runs until you turn it on",
+      href: "/?open=routines&suggested=suggestion-1",
+    },
+  ])
 })

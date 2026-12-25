@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { stepInWords, type GateRoutine } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
+import { Exact } from "@/components/exact"
 import { EndsPicker } from "@/components/routines/picker-ends"
 import { Pills, TextField } from "@/components/routines/picker-parts"
 import { StepPicker } from "@/components/routines/picker-step"
@@ -184,7 +185,7 @@ export function RoutinePanel({
       )}
       {gap === undefined || gap.missing === true ? null : (
         <p role="alert" className="text-sm text-destructive">
-          {gap.text}.
+          <Exact>{gap.text}</Exact>.
         </p>
       )}
       <Button

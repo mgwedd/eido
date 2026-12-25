@@ -11,15 +11,20 @@ import {
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { SaveNotice } from "@/components/access/access-bar"
+import { Exact } from "@/components/exact"
 import { ListNote, LoadFailed } from "@/components/list-parts"
-import { MarkColumn } from "@/components/routines/step-result"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
-import { ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import {
+  MarkColumn,
+  ThingRow,
+  ThingRows,
+  type Mark,
+} from "@/components/things/marks"
 import type { Routines } from "@/hooks/use-routines"
 import { nextInWords } from "@/lib/routines/dates"
 import { MAX_ROUTINES } from "@/lib/routines/edit"
 import { standingOf, type CoreRoutine } from "@/lib/routines/runs"
-import { capital } from "@/lib/routines/shown"
+import { capital, SUGGESTED_WORDS } from "@/lib/routines/shown"
 
 function Row({
   id,
@@ -47,7 +52,7 @@ function Row({
             className="text-left break-words outline-none after:absolute after:inset-x-0 after:inset-y-0.5 after:rounded-lg hover:underline hover:underline-offset-4 focus-visible:after:ring-2 focus-visible:after:ring-ring"
             onClick={onOpen}
           >
-            {name}
+            <Exact>{name}</Exact>
           </button>
         }
         detail={detail}
@@ -134,7 +139,7 @@ export function RoutineList({
               id={suggestion.id}
               mark="waits"
               name={suggestion.routine.name}
-              detail="Claude suggests it. Nothing runs until you turn it on."
+              detail={`${SUGGESTED_WORDS}.`}
               side="Look"
               onOpen={() => onSuggested(suggestion)}
             />

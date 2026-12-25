@@ -1,8 +1,7 @@
 import {
   routineProblem,
   routinesProblem,
-  validateGateRoutineStep,
-  validateGateRoutineWhen,
+  validateGateRoutine,
   type GateRoutine,
   type GateRoutinePeople,
   type GateRoutineStep,
@@ -58,8 +57,6 @@ const PLAIN_WHEN: Readonly<Record<GateRoutineWhen["type"], GateRoutineWhen>> = {
   mail: { type: "mail", answers: true },
 }
 
-const TOO_LONG = "This is too long"
-
 /** Everything to fill in or put right, in the order of the sentence. */
 export function gapsOf(
   routine: GateRoutine,
@@ -73,13 +70,21 @@ export function gapsOf(
   const wrong = (place: Place, problem: string | undefined) => {
     if (problem !== undefined) gaps.push({ place, text: capital(problem) })
   }
-  const plain: GateRoutine = {
-    id: routine.id,
-    name: "x",
-    on: true,
-    when: PLAIN_WHEN[when.type],
-    steps: [PLAIN_STEP],
-    alert: true,
+  /** What the gate finds wrong in one part, beside others with nothing wrong in them. */
+  const problemIn = (part: Partial<GateRoutine>): string | undefined => {
+    const alone: GateRoutine = {
+      id: routine.id,
+      name: "x",
+      on: true,
+      when: PLAIN_WHEN[when.type],
+      steps: [PLAIN_STEP],
+      alert: true,
+      ...part,
+    }
+    return (
+      routineProblem(alone) ??
+      (validateGateRoutine(alone).ok ? undefined : "this is too long")
+    )
   }
 
   if (blankText(name)) missing({ blank: "name" }, "Give it a name")
@@ -88,31 +93,20 @@ export function gapsOf(
     missing({ blank: "when" }, "Say whose mail starts it")
   else if (open.includes("when"))
     missing({ blank: "when" }, "Check when it runs")
-  else
-    wrong(
-      { blank: "when" },
-      routineProblem({ ...plain, when }) ??
-        (validateGateRoutineWhen(when).ok ? undefined : TOO_LONG)
-    )
+  else wrong({ blank: "when" }, problemIn({ when }))
 
   for (const [step, one] of steps.entries()) {
     const place: Place = { blank: "do", step }
     const text = missingIn(one)
     if (text !== undefined) missing(place, text)
-    else
-      wrong(
-        place,
-        routineProblem({ ...plain, steps: [one] }) ??
-          (validateGateRoutineStep(one).ok ? undefined : TOO_LONG)
-      )
+    else wrong(place, problemIn({ steps: [one] }))
   }
 
   if (ends?.type === "mail" && noPeople(ends.people))
     missing({ blank: "ends" }, "Say whose mail ends it")
   else if (open.includes("ends"))
     missing({ blank: "ends" }, "Check when it ends")
-  else if (ends !== undefined)
-    wrong({ blank: "ends" }, routineProblem({ ...plain, ends }))
+  else if (ends !== undefined) wrong({ blank: "ends" }, problemIn({ ends }))
 
   // What no part has alone: the brief made twice, here or by another routine.
   if (gaps.length === 0)

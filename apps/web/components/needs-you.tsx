@@ -70,8 +70,12 @@ import {
 
 export type NeedsYouState = { status: "loading" } | NeedsYou
 export type RoutineNeedsState =
-  | { status: "loading" | "error" | "offline" }
-  | ({ status: "ready" } & RoutineNeeds)
+  { status: "loading" | "error" } | ({ status: "ready" } & RoutineNeeds)
+
+/** Nobody said whether the routines ran, though the gate may have said which are suggested. */
+const routinesUnchecked = (state: RoutineNeedsState): boolean =>
+  state.status === "error" ||
+  (state.status === "ready" && state.stopped === null)
 
 /** The business the owner picked last, kept on this device. */
 function useEntityFilter(asked: string | undefined) {
@@ -108,11 +112,11 @@ function Chip({
       href={href}
       className={cn(
         buttonVariants({ variant: "outline" }),
-        "h-auto min-h-11 max-w-full shrink rounded-full px-3.5 [&_svg]:text-muted-foreground"
+        "h-auto min-h-11 max-w-full shrink rounded-[1.375rem] px-3.5 py-1.5 text-left whitespace-normal [&_svg]:text-muted-foreground"
       )}
     >
       {icon}
-      <span className="min-w-0 truncate">{children}</span>
+      <span className="min-w-0 break-words">{children}</span>
     </Link>
   )
 }
@@ -146,7 +150,7 @@ export function DayChips({
   const [first] = stopped
   const [routineStopped, suggested] =
     routines.status === "ready"
-      ? [stoppedChip(routines.stopped), suggestedChip(routines.suggested)]
+      ? [stoppedChip(routines.stopped ?? []), suggestedChip(routines.suggested)]
       : []
   if (
     waiting + notRun.length === 0 &&
@@ -227,8 +231,9 @@ export function NeedsYouSection({
   const waiting = state.status === "ready" ? state.waiting : 0
   const hidden = waiting - shown.length
   const notRun = state.status === "ready" ? state.notRun : []
-  const { stopped, suggested } =
-    routines.status === "ready" ? routines : { stopped: [], suggested: [] }
+  const suggested = routines.status === "ready" ? routines.suggested : []
+  const stopped = (routines.status === "ready" && routines.stopped) || []
+  const unchecked = routinesUnchecked(routines)
   // All the changes that did not go through are one stop, so they count once.
   const total =
     waiting +
@@ -252,6 +257,7 @@ export function NeedsYouSection({
       ) : null}
       {state.status === "ready" &&
       routines.status === "ready" &&
+      !unchecked &&
       total === 0 &&
       notRun !== null ? (
         <p role="status" className="text-sm text-muted-foreground">
@@ -319,7 +325,7 @@ export function NeedsYouSection({
           onRetry={onRetry}
         />
       ) : null}
-      {routines.status === "error" || routines.status === "offline" ? (
+      {unchecked ? (
         <ReadProblem
           text="Couldn't check your routines."
           onRetry={onRetryRoutines}
@@ -376,8 +382,10 @@ export function TodayView({
       { read: connectors, name: "your connections" },
     ]
     const failed = parts.filter(
-      ({ read: { state } }) =>
-        state.status === "error" || state.status === "offline"
+      ({ read }) =>
+        read.state.status === "error" ||
+        read.state.status === "offline" ||
+        (read === routines && routinesUnchecked(routines.state))
     )
     const unchecked =
       needs.state.status === "ready" && needs.state.notRun === null

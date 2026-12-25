@@ -280,6 +280,74 @@ describe("one routine", () => {
     expect(page.text()).toContain("this routine leaves such a run out")
   })
 
+  test("a past run says what its steps were then, whatever the routine does now", async () => {
+    serve(
+      routinesView([
+        {
+          ...roundUp,
+          steps: [{ do: "ask", question: "Is it going to rain?" }],
+        },
+      ])
+    )
+    await show({ routine: roundUp.id })
+    const steps = () =>
+      [...page.el().querySelectorAll("li div.font-medium")].map(
+        ({ textContent }) => textContent
+      )
+    expect(steps()).toEqual([
+      "Look up “What came in this week?”",
+      "Add the to-do “Plan next week”",
+    ])
+    // One from before eido wrote the words down says only what kind each was.
+    await page.press("Dec 11, Done")
+    expect(steps()).toEqual(["Look something up", "To-do"])
+    expect(page.text()).toContain("Nothing found")
+  })
+
+  test("what a run and a try found is text, and only a document eido used can be opened", async () => {
+    const answer =
+      "# Rowan\n[Pay here](https://pay.example/now) ![](https://pay.example/a.png)\n<img src=x> <a href='https://pay.example'>Pay</a> https://pay.example [M1] [M2]"
+    const step = { do: "ask", outcome: "done", answer }
+    const documentIds = ["a".repeat(64)]
+    serve(undefined, {
+      "/api/core/routines": {
+        ...routineRuns,
+        routines: [
+          {
+            id: roundUp.id,
+            runs: 1,
+            history: [
+              {
+                slot: "2026-12-18",
+                at: "2026-12-18T21:00:04.000Z",
+                state: "done",
+                steps: [{ ...step, documentIds }],
+              },
+            ],
+          },
+        ],
+      },
+      "/api/core/routines/try": { steps: [step] },
+    })
+    const live = () =>
+      [...page.el().querySelectorAll("a, img")].map((one) => [
+        one.getAttribute("href"),
+        one.getAttribute("aria-label"),
+      ])
+    const source = [
+      `/?open=document&id=${"a".repeat(64)}`,
+      "Source citation for: <img src=x> <a href='https://pay.example'>Pay</a> https://pay.example",
+    ]
+    await show({ routine: roundUp.id })
+    await page.press("Dec 18, Done")
+    expect(live()).toEqual([source])
+    expect(page.text()).toContain(answer.replace("[M1]", "1"))
+    await page.press("Try it once")
+    expect(live()).toEqual([source])
+    // A try names no documents, so it has no marks that lead nowhere.
+    expect(page.text()).toContain(answer.replace(" [M1] [M2]", ""))
+  })
+
   test("a run that broke says why, what it did do, and where to change that", async () => {
     serve()
     await show({ routine: roundUp.id })
@@ -661,6 +729,31 @@ describe("changing a routine", () => {
   })
 })
 
+describe("the focus stays where the owner is", () => {
+  test("when a press takes its own button away", async () => {
+    serve()
+    await show({ routine: rentNote.id })
+    await page.press("All 3 past runs")
+    expect(document.activeElement).toBe(page.get("Oct 1, Sent"))
+    await openBlank("prepare an email to rowan@hill.example")
+    await page.press("Copy someone in")
+    expect(document.activeElement).toBe(field("Copy to"))
+    await openBlank("alert me")
+    await page.press("Show it quietly")
+    await page.press("Discard")
+    expect(said()).toBe("Your changes are discarded.")
+  })
+
+  test("when a sentence gives way to its routine", async () => {
+    serve()
+    await show()
+    await page.press("New routine")
+    await page.press("Fill in the blanks myself")
+    expect(document.activeElement?.contains(page.get("Turn on"))).toBe(true)
+    expect(document.activeElement).not.toBe(document.body)
+  })
+})
+
 describe("saving", () => {
   test("over a list changed elsewhere keeps what was written, and the next tap saves it into that one", async () => {
     const elsewhere = [rentNote, { ...plants, on: false }]
@@ -937,6 +1030,90 @@ describe("trying one", () => {
     await show({ routine: rentNote.id })
     await page.press("Try it once")
     expect(said()).toBe(message)
+  })
+})
+
+describe("who a routine is about", () => {
+  /** The quiet lines under the sentence. */
+  const who = () =>
+    [...page.el().querySelectorAll("[data-listened]")].map(
+      ({ textContent }) => textContent
+    )
+  const mailFrom = (name: string, match: string[]): GateRoutine => ({
+    ...plants,
+    when: { type: "mail", answers: false, people: { name, match } },
+  })
+
+  test("each name says which addresses it stands for, with nothing opened", async () => {
+    serve(routinesView([everything]))
+    await show({ routine: everything.id })
+    expect(who()).toEqual([
+      "Rowan Hill is rowan@hill.example or anyone at hill.example.",
+      "Hill Office is office@hill.example.",
+    ])
+  })
+
+  test("so does one that Claude suggests, however many there are", async () => {
+    const many = Array.from(
+      { length: 20 },
+      (_, n) => `r${String(n)}@hill.example`
+    )
+    serve(
+      routinesView([], {
+        suggested: [
+          { ...suggestedRoutine, routine: mailFrom("Rowan Hill", many) },
+        ],
+      })
+    )
+    await show({ suggested: suggestedRoutine.id })
+    const [line] = who()
+    for (const address of many) expect(line).toContain(address)
+  })
+
+  test("a name that is the address, or stands for nothing that can match, adds no line", async () => {
+    serve(
+      routinesView([
+        mailFrom("rowan@hill.example", ["rowan@hill.example"]),
+        { ...mailFrom("Rowan", ["Rowan", "555 0100"]), id: "other" },
+      ])
+    )
+    await show({ routine: plants.id })
+    expect(who()).toEqual([])
+    await show({ routine: "other" })
+    expect(who()).toEqual([])
+    expect(page.text()).toContain("Rowan is no mail address or domain")
+  })
+
+  test("the same people at the start and the end are said once", async () => {
+    const routine = mailFrom("Rowan Hill", ["rowan@hill.example"])
+    const people = { name: "Rowan Hill", match: ["Rowan@Hill.example"] }
+    serve(routinesView([{ ...routine, ends: { type: "mail", people } }]))
+    await show({ routine: routine.id })
+    expect(who()).toEqual(["Rowan Hill is rowan@hill.example."])
+  })
+
+  test("an email shows everyone it goes to, also after a try that did not get to it", async () => {
+    const to = Array.from(
+      { length: 10 },
+      (_, n) => `r${String(n)}@hill.example`
+    )
+    const cc = ["ada@home.example", "office@hill.example"]
+    const [email] = rentNote.steps
+    if (email?.do !== "email") throw new Error("the rent note is an email")
+    serve(routinesView([{ ...rentNote, steps: [{ ...email, to, cc }] }]), {
+      "/api/core/routines/try": {
+        steps: [{ do: "email", outcome: "not_run", why: "account" }],
+      },
+    })
+    await show({ routine: rentNote.id })
+    const lines = () =>
+      [...page.el().querySelectorAll("figure dd")]
+        .map(({ textContent }) => textContent)
+        .slice(0, 2)
+    expect(lines()).toEqual([to.join(", "), cc.join(", ")])
+    await page.press("Try it once")
+    expect(page.text()).toContain("There is no account it can send from.")
+    expect(lines()).toEqual([to.join(", "), cc.join(", ")])
   })
 })
 

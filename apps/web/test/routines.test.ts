@@ -134,6 +134,10 @@ describe("what is left to fill in", () => {
     expect(texts({ ...rentNote, steps: [{ ...email, to }] })).toEqual([
       "This is too long",
     ])
+    const people = { name: "Rowan Hill", match: [...to, ...to.slice(1)] }
+    expect(gapsOf({ ...plants, ends: { type: "mail", people } }, [])).toEqual([
+      { place: { blank: "ends" }, text: "This is too long" },
+    ])
   })
 })
 
@@ -285,7 +289,11 @@ describe("runs", () => {
   test("stand in the list by what needs the owner most", () => {
     const since = "2026-09-01T12:00:00.000Z"
     const state = (routine: GateRoutine, from = since) =>
-      standingOf({ routine, since: from }, core(routine.id), proposals).state
+      standingOf(
+        { routine, since: from, endsSince: from },
+        core(routine.id),
+        proposals
+      ).state
     expect(state(plants)).toEqual({ is: "waits", count: 1 })
     expect(state({ ...plants, on: false })).toEqual({ is: "waits", count: 1 })
     expect(state({ ...roundUp, on: false })).toEqual({ is: "paused" })
@@ -294,7 +302,7 @@ describe("runs", () => {
     expect(state(roundUp, "2026-12-20T00:00:00.000Z")).toEqual({ is: "on" })
     expect(
       standingOf(
-        { routine: rentNote, since },
+        { routine: rentNote, since, endsSince: since },
         { id: rentNote.id, runs: 3, ended: "runs", history: [] },
         []
       ).state

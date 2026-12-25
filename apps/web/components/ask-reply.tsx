@@ -408,7 +408,8 @@ function RoutineReply({
         aria-label="Routine"
         // As in any card, what it loads or tries is its own to announce.
         aria-live="off"
-        className={`@container flex min-w-0 flex-col gap-4 ${CARD_BOX}`}
+        // Its type is a card's, not the smaller one of what stands around an answer.
+        className={`@container flex min-w-0 flex-col gap-4 text-base ${CARD_BOX}`}
       >
         <CardBody>
           <RoutineDraft draft={draft} />

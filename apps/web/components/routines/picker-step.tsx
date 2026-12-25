@@ -13,14 +13,11 @@ import {
 import { WordsFields } from "@/components/routines/words-fields"
 import { emptyStep, NO_ACCOUNT, type Step } from "@/lib/routines/edit"
 import type { MailAccount } from "@/lib/routines/api"
+import { STEP_NAMES } from "@/lib/routines/shown"
 
-const KINDS = [
-  { value: "email", label: "Email" },
-  { value: "todo", label: "To-do" },
-  { value: "ask", label: "Look something up" },
-  { value: "write", label: "Write something" },
-  { value: "brief", label: "Morning brief" },
-] as const satisfies readonly { value: GateRoutineStep["do"]; label: string }[]
+const KINDS = (["email", "todo", "ask", "write", "brief"] as const).map(
+  (value) => ({ value, label: STEP_NAMES[value] })
+)
 
 const ADDRESS = "name@example.com"
 
@@ -98,6 +95,8 @@ function EmailFields({
       {copies ? (
         <AddressesField
           label="Copy to"
+          // Its button is gone once it is there.
+          autoFocus={step.cc === undefined}
           placeholder={ADDRESS}
           value={step.cc ?? []}
           onChange={(list) => {

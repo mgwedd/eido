@@ -7,11 +7,11 @@ import { NOW, pendingIntents } from "./fixtures/today"
 import { describeStates } from "./render-states"
 
 type Props = Parameters<typeof NeedsYouSection>[0]
-const NO_ROUTINES: Props["routines"] = {
+const NO_ROUTINES = {
   status: "ready",
   stopped: [],
   suggested: [],
-}
+} satisfies Props["routines"]
 const card =
   (state: Props["state"], routines: Props["routines"] = NO_ROUTINES) =>
   () => (
@@ -72,6 +72,12 @@ describeStates("My day: needs you", [
     render: card(nothing, twoRoutines),
     role: "status",
     message: "2 items need you",
+  },
+  {
+    state: "nothing waits, and how the routines ran is not known",
+    render: card(nothing, { ...NO_ROUTINES, stopped: null }),
+    role: "alert",
+    message: "Couldn't check your routines.",
   },
   {
     state: "what waits is known, and what the routines ask is not",

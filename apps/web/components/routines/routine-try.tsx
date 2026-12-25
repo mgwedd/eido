@@ -9,16 +9,17 @@ import {
   type GateRoutineStep,
 } from "@eido/schemas"
 import { Answer, MarkedLine, NotRun } from "@/components/routines/step-result"
+import { Exact } from "@/components/exact"
 import { ApprovalBody } from "@/components/queue-bodies"
 import type { Mark } from "@/components/things/marks"
 import { SaveNotice, type BarNotice } from "@/components/access/access-bar"
 import { RunningLine } from "@/components/trace-lines"
 import { tryRoutine } from "@/lib/routines/api"
-import { capital } from "@/lib/routines/shown"
+import { capital, STEP_NAMES } from "@/lib/routines/shown"
 
 type TryStep = CoreApiRoutineTry["steps"][number]
 
-export type Trial =
+type Trial =
   | { status: "running"; routine: GateRoutine }
   | { status: "failed"; notice: BarNotice }
   | {
@@ -114,7 +115,13 @@ function TriedStep({
   return (
     <MarkedLine
       mark={MARK[tried.outcome]}
-      title={step === undefined ? "" : capital(stepInWords(step))}
+      title={
+        <Exact>
+          {step === undefined
+            ? STEP_NAMES[tried.do]
+            : capital(stepInWords(step))}
+        </Exact>
+      }
     >
       {words === null ? null : <p>{words}</p>}
       {tried.outcome === "not_run" ? (
