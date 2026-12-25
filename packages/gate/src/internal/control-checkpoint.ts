@@ -170,6 +170,14 @@ const CONTROL_ACTIONS = [
   "control.epoch_established",
 ] as const
 
+/**
+ * The newest row of those. The actions are written out, not bound: only then can SQLite answer from
+ * the index `audit_log_control` instead of reading the log back to that row.
+ */
+export const NEWEST_CONTROL_ROW = `SELECT seq FROM audit_log WHERE action IN (${CONTROL_ACTIONS.map(
+  (action) => `'${action}'`
+).join(", ")}) ORDER BY seq DESC LIMIT 1`
+
 type ApprovalBinding = {
   id: string
   purpose: string
@@ -310,12 +318,7 @@ export function computeSnapshot(db: DatabaseSync): Snapshot {
   const approvals = [...approvalIds]
     .sort()
     .flatMap((id) => bindingFor(db, id) ?? [])
-  const placeholders = CONTROL_ACTIONS.map(() => "?").join(", ")
-  const last = db
-    .prepare(
-      `SELECT seq FROM audit_log WHERE action IN (${placeholders}) ORDER BY seq DESC LIMIT 1`
-    )
-    .get(...CONTROL_ACTIONS)
+  const last = db.prepare(NEWEST_CONTROL_ROW).get()
   const headSeq = typeof last?.["seq"] === "number" ? last["seq"] : undefined
   const headHash = headSeq === undefined ? undefined : auditRowHash(db, headSeq)
   const narrowed = db
