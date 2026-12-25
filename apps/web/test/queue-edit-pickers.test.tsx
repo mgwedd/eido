@@ -56,7 +56,9 @@ async function render(payload: string) {
     root.render(
       <QueueEditForm
         intentId="intent-a"
+        kind="email.send"
         payload={payload}
+        strength="passkey"
         busy={false}
         refusal={null}
         onSubmit={(values) => submitted.push(values)}
@@ -92,7 +94,7 @@ const pick = (element: HTMLSelectElement | null, value: string) =>
 const submit = () =>
   act(() => {
     ;[...document.querySelectorAll("button")]
-      .find((b) => b.textContent?.startsWith("Sign and approve"))
+      .find((b) => b.textContent?.startsWith("Approve"))
       ?.click()
   })
 

@@ -64,14 +64,10 @@ function errorCode(reply: Reply): string | undefined {
 }
 
 /** Prepares over the route and signs the way the owner's device does. */
-async function prepareAndSign(
-  state: State,
-  vendor: InferenceVendor,
-  action: "set" | "remove"
-) {
+async function prepareAndSign(state: State, vendor: InferenceVendor) {
   const reply = await control(state, "/inference/keys/prepare", {
     vendor,
-    action,
+    action: "set",
   })
   const prepared = validateGateControlPrepared(reply.body)
   if (!prepared.ok) throw new Error(`prepare refused: ${JSON.stringify(reply)}`)
@@ -117,7 +113,7 @@ const stored = (vault: Vault, vendor: InferenceVendor) =>
 describe("preparing a key ceremony", () => {
   it("names the action and the vendor for the device to show, never a key", async () => {
     const state = newState()
-    const { prepared } = await prepareAndSign(state, "openai", "set")
+    const { prepared } = await prepareAndSign(state, "openai")
     expect(prepared.target).toBe("inference_key:openai")
     expect(JSON.parse(prepared.payload)).toEqual({
       action: "inference.key.set",
@@ -127,7 +123,7 @@ describe("preparing a key ceremony", () => {
 
   it("puts the paid-tier notice into what the owner signs for a Gemini key", async () => {
     const state = newState()
-    const { prepared } = await prepareAndSign(state, "gemini", "set")
+    const { prepared } = await prepareAndSign(state, "gemini")
     expect(JSON.parse(prepared.payload)).toEqual({
       action: "inference.key.set",
       vendor: "gemini",
@@ -135,18 +131,10 @@ describe("preparing a key ceremony", () => {
     })
   })
 
-  it("has no notice when a Gemini key is removed", async () => {
-    const state = newState()
-    const { prepared } = await prepareAndSign(state, "gemini", "remove")
-    expect(JSON.parse(prepared.payload)).toEqual({
-      action: "inference.key.remove",
-      vendor: "gemini",
-    })
-  })
-
   it.each([
     ["an unknown vendor", { vendor: "mistral", action: "set" }],
     ["an unknown action", { vendor: "openai", action: "rotate" }],
+    ["a removal, which nobody signs", { vendor: "openai", action: "remove" }],
     ["no vendor", { action: "set" }],
   ])("refuses %s", async (_name, body) => {
     const reply = await control(newState(), "/inference/keys/prepare", body)
@@ -162,7 +150,7 @@ describe("preparing a key ceremony", () => {
 describe("setting a key", () => {
   it("stores the key in the vault under the signed ceremony and audits it, without the key", async () => {
     const state = newState()
-    const { authorization } = await prepareAndSign(state, "anthropic", "set")
+    const { authorization } = await prepareAndSign(state, "anthropic")
     const reply = await control(state, "/inference/keys/set", {
       vendor: "anthropic",
       key: KEY,
@@ -202,7 +190,7 @@ describe("setting a key", () => {
 
   it("refuses an authorization with an assertion that does not verify", async () => {
     const state = newState()
-    const { authorization } = await prepareAndSign(state, "anthropic", "set")
+    const { authorization } = await prepareAndSign(state, "anthropic")
     const reply = await control(state, "/inference/keys/set", {
       vendor: "anthropic",
       key: KEY,
@@ -220,7 +208,7 @@ describe("setting a key", () => {
 
   it("refuses a ceremony signed for another vendor", async () => {
     const state = newState()
-    const { authorization } = await prepareAndSign(state, "anthropic", "set")
+    const { authorization } = await prepareAndSign(state, "anthropic")
     const reply = await control(state, "/inference/keys/set", {
       vendor: "openai",
       key: KEY,
@@ -231,21 +219,9 @@ describe("setting a key", () => {
     expect(await stored(state.vault, "anthropic")).toBeUndefined()
   })
 
-  it("refuses a remove ceremony used to set a key", async () => {
-    const state = newState()
-    const { authorization } = await prepareAndSign(state, "openai", "remove")
-    const reply = await control(state, "/inference/keys/set", {
-      vendor: "openai",
-      key: KEY,
-      authorization,
-    })
-    expect(errorCode(reply)).toBe("verification_failed")
-    expect(await stored(state.vault, "openai")).toBeUndefined()
-  })
-
   it("refuses to use one signature twice and keeps the first key", async () => {
     const state = newState()
-    const { authorization } = await prepareAndSign(state, "gemini", "set")
+    const { authorization } = await prepareAndSign(state, "gemini")
     const body = { vendor: "gemini", authorization }
     expect(
       (await control(state, "/inference/keys/set", { ...body, key: KEY }))
@@ -261,7 +237,7 @@ describe("setting a key", () => {
 
   it("refuses a key that is not printable ASCII, which cannot go in a header", async () => {
     const state = newState()
-    const { authorization } = await prepareAndSign(state, "openai", "set")
+    const { authorization } = await prepareAndSign(state, "openai")
     const reply = await control(state, "/inference/keys/set", {
       vendor: "openai",
       key: "fake key with a space",
@@ -273,7 +249,7 @@ describe("setting a key", () => {
 
   it("answers 503 when the gate has no vault", async () => {
     const state = newState()
-    const { authorization } = await prepareAndSign(state, "openai", "set")
+    const { authorization } = await prepareAndSign(state, "openai")
     const reply = await control(
       { db: state.db, webAuthn: WEBAUTHN },
       "/inference/keys/set",
@@ -284,7 +260,7 @@ describe("setting a key", () => {
 
   it("answers 503 when WebAuthn is unavailable", async () => {
     const state = newState()
-    const { authorization } = await prepareAndSign(state, "openai", "set")
+    const { authorization } = await prepareAndSign(state, "openai")
     const reply = await control(
       { db: state.db, vault: state.vault },
       "/inference/keys/set",
@@ -296,76 +272,42 @@ describe("setting a key", () => {
 })
 
 describe("removing a key", () => {
-  async function withStoredKey(): Promise<State & { vault: Vault }> {
+  it("deletes the key with no passkey and audits it", async () => {
     const state = newState()
     await state.vault.set(vendorKeyEntry("openai"), KEY)
-    return state
-  }
-
-  it("deletes the key under the signed ceremony and audits it", async () => {
-    const state = await withStoredKey()
-    const { authorization } = await prepareAndSign(state, "openai", "remove")
+    await state.vault.set(vendorKeyEntry("gemini"), KEY)
     const reply = await control(state, "/inference/keys/remove", {
       vendor: "openai",
-      authorization,
     })
     expect(validateGateInferenceKeySaved(reply.body)).toEqual({
       ok: true,
       value: { vendor: "openai", action: "remove" },
     })
     expect(await stored(state.vault, "openai")).toBeUndefined()
+    expect(await stored(state.vault, "gemini")).toBe(KEY)
     expect(
       auditRows(state.db).filter((row) => row.action === "inference.key.remove")
-    ).toHaveLength(1)
+    ).toMatchObject([{ actor: "owner", target: "openai" }])
   })
 
-  it("refuses a request with no authorization and keeps the key", async () => {
-    const state = await withStoredKey()
-    const reply = await control(state, "/inference/keys/remove", {
-      vendor: "openai",
-    })
+  it.each([
+    ["an unknown vendor", { vendor: "mistral" }],
+    ["anything more than the vendor", { vendor: "openai", key: "x" }],
+  ])("refuses %s and keeps the key", async (_, body) => {
+    const state = newState()
+    await state.vault.set(vendorKeyEntry("openai"), KEY)
+    const reply = await control(state, "/inference/keys/remove", body)
     expect([reply.status, errorCode(reply)]).toEqual([400, "invalid_request"])
     expect(await stored(state.vault, "openai")).toBe(KEY)
   })
 
-  it("refuses a set ceremony used to remove a key", async () => {
-    const state = await withStoredKey()
-    const { authorization } = await prepareAndSign(state, "openai", "set")
-    const reply = await control(state, "/inference/keys/remove", {
+  it("answers 503 without a vault, and logs no removal", async () => {
+    const { db } = newState()
+    const reply = await control({ db }, "/inference/keys/remove", {
       vendor: "openai",
-      authorization,
     })
-    expect(errorCode(reply)).toBe("verification_failed")
-    expect(await stored(state.vault, "openai")).toBe(KEY)
-  })
-
-  it("refuses a ceremony signed for another vendor and keeps the key", async () => {
-    const state = await withStoredKey()
-    const { authorization } = await prepareAndSign(state, "gemini", "remove")
-    const reply = await control(state, "/inference/keys/remove", {
-      vendor: "openai",
-      authorization,
-    })
-    expect(errorCode(reply)).toBe("verification_failed")
-    expect(await stored(state.vault, "openai")).toBe(KEY)
-  })
-
-  it("answers 503 without a vault and without WebAuthn", async () => {
-    const state = await withStoredKey()
-    const { authorization } = await prepareAndSign(state, "openai", "remove")
-    const body = { vendor: "openai", authorization }
-    const noVault = await control(
-      { db: state.db, webAuthn: WEBAUTHN },
-      "/inference/keys/remove",
-      body
-    )
-    const noWebAuthn = await control(
-      { db: state.db, vault: state.vault },
-      "/inference/keys/remove",
-      body
-    )
-    expect([noVault.status, noWebAuthn.status]).toEqual([503, 503])
-    expect(await stored(state.vault, "openai")).toBe(KEY)
+    expect(reply.status).toBe(503)
+    expect(auditRows(db)).toEqual([])
   })
 })
 

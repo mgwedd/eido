@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import { getCursor, ingestBatch } from "../../index/index"
+import { checkStoredMail, getCursor, ingestBatch } from "../../index/index"
 import type { IndexedDocument } from "../../index/index"
 import { ingestEntityId } from "../ingest-entity"
 import { writeQueueFor } from "../../db/write-queue"
@@ -16,10 +16,13 @@ import {
 import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
+import { senderVouched } from "../mail/auth-results"
+import { correspondentDomains } from "../mail/correspondents"
 import { computeMailSignals } from "../mail/phishing"
 import {
   PROTON_SENT_FOLDER,
   markSentComplete,
+  recordSentMail,
   recordSentSenders,
 } from "../mail/sent"
 import { refreshInboxState } from "../mail/inbox-state"
@@ -53,22 +56,6 @@ export type FolderSyncResult = {
   skipped: number
   /** True when UIDVALIDITY changed and the folder was read again from the start. */
   resynced: boolean
-}
-
-/**
- * Domains the owner has corresponded with: every sender and recipient domain in stored Proton mail
- * that raised no signal itself, so a phishing sender cannot make its own domain familiar.
- */
-function correspondentDomains(db: DatabaseSync): Set<string> {
-  const rows = db
-    .prepare(
-      `SELECT DISTINCT lower(substr(a.address, instr(a.address, '@') + 1)) AS domain
-       FROM mail_addresses a JOIN documents d ON d.sha256 = a.sha256
-       WHERE d.source = ? AND a.role IN ('from', 'to', 'cc')
-         AND NOT EXISTS (SELECT 1 FROM mail_message_signals s WHERE s.sha256 = a.sha256)`
-    )
-    .all(CONNECTOR)
-  return new Set(rows.map((r) => String(r["domain"])))
 }
 
 const sha256 = (data: string | Uint8Array): string =>
@@ -150,6 +137,7 @@ async function toDocuments(
     addresses: extractAddresses(parsed),
     mailboxId,
     ...(mailSignals.length === 0 ? {} : { mailSignals }),
+    senderVouched: senderVouched(parsed, "proton"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
       ...(parsed.autoSubmitted === undefined
@@ -259,8 +247,9 @@ export async function syncFolder(
     }
     const seen = new Set<string>()
     const documents: IndexedDocument[] = []
+    const read: IndexedDocument[] = []
     let duplicates = 0
-    const knownDomains = correspondentDomains(db)
+    const knownDomains = correspondentDomains(db, CONNECTOR)
     for (const message of fetched) {
       const decision: { action: "new" | "reparse" | "skip" } = { action: "new" }
       const docs = await toDocuments(
@@ -288,6 +277,7 @@ export async function syncFolder(
           return decision.action === "skip" ? undefined : options.parser
         }
       )
+      read.push(...docs.slice(0, 1))
       if (decision.action === "skip") {
         duplicates++
         continue
@@ -312,11 +302,15 @@ export async function syncFolder(
         documents,
         nextCursor: String(last),
         uidvalidity: state.uidValidity,
-        ...(folder === PROTON_SENT_FOLDER
-          ? {
-              beforeCommit: () => recordSentSenders(db, CONNECTOR, documents),
-            }
-          : {}),
+        beforeCommit: () => {
+          checkStoredMail(db, read)
+          if (folder !== PROTON_SENT_FOLDER) return
+          recordSentSenders(db, CONNECTOR, documents)
+          recordSentMail(
+            db,
+            read.map((doc) => doc.sha256)
+          )
+        },
       })
     )
     if (

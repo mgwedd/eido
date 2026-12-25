@@ -1,7 +1,7 @@
 # 0015: The settings toolkit proposes, the owner approves
 
 Status: accepted (#1163). The core toolkit, its gate routes and the Ask settings mode with its proposal cards are built; the rest is listed under Not built.
-Related: ADR 0003, 0009, 0012
+Related: ADR 0003, 0009, 0012. Amended by ADR 0023 (the end of this page).
 
 ## Context
 
@@ -40,3 +40,11 @@ These need a gate change or a design choice the owner has not made, so they are 
 - The assistant role (ADR 0010) is offered the read tools only and gets no proposal; a missing or unverifiable role assertion counts as the assistant.
 - Core returns each proposal on the Ask response; it never posts a ceremony. The web panel signs a `policy.set` tool-limit card itself: it prepares the proposed table on the gate, checks on the device that the prepared table, hash and challenge match, then asks for the passkey. An `inference-routes` card is signed the same way, through `/inference/routes/prepare` and `/inference/routes/complete`, after the device checks the prepared list, hash and challenge. A `manifest.pin` card links to the Connectors page, which runs the re-pin ceremony; a `file-roots` card hands its list to the allowed-folders review page, which runs that ceremony.
 - A tool-limit, inference-route or folder proposal carries the whole table or list as the gate reported it during the turn. If it changes before the owner signs, the signed version replaces it; the card shows only the from and to values of the one change.
+
+## Amendment: the access rules (ADR 0023)
+
+- **What still stands.** The model proposes and never writes; the registry and its limits; the tools that do not exist; fenced material turning writes off; the audit row; content-free reads. No tool of this toolkit reads or changes the access rules, so nothing Ask reads can loosen them.
+- **Permission overrides are gone.** The table of kinds eido may run by itself is replaced by the `eido` lines of the access rules. The "permission tiers" that `GET /settings` returns are now worked out from them. The names for writing overrides stay on the list of tools that can never be registered.
+- **No tool may be named for what the owner alone does.** The registry and the gate refuse any tool named after the access rules, a passkey, a sign-in, an approval, or the control of eido itself (`isForbiddenSettingsTool`), and core refuses a proposal that would send the owner to sign at any route but the four these tools have.
+- **Limits may be tightened with a tap.** A table that turns a tool off, or asks for a stronger approval, needs no passkey. It is kept beside the signed table (ADR 0005, amendment). Loosening one is still signed on target `settings-tools`.
+- **Removing takes a tap too.** A card that only drops a folder or a whole bucket is confirmed with a tap. The device sends it as a smaller value, and the gate refuses it when it is not one.

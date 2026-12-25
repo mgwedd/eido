@@ -29,8 +29,8 @@ export type GateRequest = {
   query: URLSearchParams
   /** The Host, Cookie and Content-Type request headers; absent when the request had none. */
   headers: { host?: string; cookie?: string; contentType?: string }
-  /** Reads the body; `ok: false` when it is over MAX_BODY_BYTES. */
-  body: () => Promise<Body>
+  /** Reads the body; `ok: false` when it is over `limit` bytes, or MAX_BODY_BYTES. */
+  body: (limit?: number) => Promise<Body>
   /** Aborts when the client goes away before the reply is sent, such as a long poll it dropped. */
   closed?: AbortSignal
 }
@@ -49,7 +49,10 @@ export type Log = Logger
 
 export function apiError(
   status: number,
-  code: Exclude<GateApiError, { rootId: string } | { reason: string }>["code"],
+  code: Exclude<
+    GateApiError,
+    { rootId: string } | { reason: string } | { notPutBack: unknown }
+  >["code"],
   message: string
 ): Reply {
   const body: GateApiError = { code, message }
@@ -138,7 +141,7 @@ export function createGateServer(
           ? {}
           : { contentType: request.headers["content-type"] }),
       },
-      body: () => readBody(request),
+      body: (limit) => readBody(request, limit),
       closed: closed.signal,
     }
     const started = clock()

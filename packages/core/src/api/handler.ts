@@ -1,5 +1,7 @@
 import { GateUnavailableError } from "@eido/gate"
 import type {
+  AccessTryAnswer,
+  AccessTryRequest,
   CoreApiAccountList,
   CoreApiAssignmentList,
   CoreApiAskRequest,
@@ -18,6 +20,7 @@ import type {
   ProfileAccountAssignment,
 } from "@eido/schemas"
 import {
+  validateAccessTryRequest,
   validateCoreApiAskRequest,
   validateCoreApiCollectionMembersRequest,
   validateCoreApiCollectionRequest,
@@ -32,8 +35,15 @@ import {
   validateCoreApiConfirmCardRequest,
   validateGateIntentProposal,
   validateIntent,
+  validatePasswordNoticeAnswer,
 } from "@eido/schemas"
 import type { IntentClient, IntentProposal } from "@eido/gate"
+import {
+  PASSWORD_NOTICE_PATH,
+  answerPasswordNotice,
+  passwordNotice,
+} from "../access/passwords"
+import { ACCESS_TRY_PATH, AccessTryInvalid } from "../access/try"
 import type { AskResult } from "../ask/types"
 import {
   ASK_LEANINGS_PATH,
@@ -218,6 +228,14 @@ export interface ApiDeps {
   obligations?: ObligationStateStore
   /** The data DB the Documents list and viewer, Today due-soon and morning brief read. When absent, none of them is served. */
   documents?: DocumentsDeps
+  /**
+   * The access test bench (ADR 0023): what a party would get of a text under rules the owner is
+   * editing. Nothing of it is kept. Absent, no model is configured, and the route answers busy.
+   */
+  tryAccess?: (
+    request: AccessTryRequest,
+    signal: AbortSignal
+  ) => Promise<AccessTryAnswer>
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
@@ -275,6 +293,9 @@ const STATUS: Record<ErrorCode, number> = {
 
 /** Largest request body core reads. Profile and entity writes are a few KB at most. */
 export const MAX_BODY_BYTES = 64 * 1024
+
+/** A whole set of access rules, 300 groups and 1,000 lines, is the largest thing the bench sends. */
+export const MAX_TRY_BYTES = 1024 * 1024
 
 class HttpError extends Error {
   readonly code: ErrorCode
@@ -401,7 +422,10 @@ function profileFailure(error: ProfileError): Response {
  * browser sends application/json cross-origin only after a CORS preflight, which core does not
  * answer.
  */
-async function readJson(request: Request): Promise<unknown> {
+async function readJson(
+  request: Request,
+  maxBytes: number = MAX_BODY_BYTES
+): Promise<unknown> {
   const type = request.headers.get("content-type") ?? ""
   if (!/^application\/json\s*(;|$)/i.test(type)) {
     throw new HttpError(
@@ -410,11 +434,11 @@ async function readJson(request: Request): Promise<unknown> {
     )
   }
   const declared = Number(request.headers.get("content-length") ?? 0)
-  if (declared > MAX_BODY_BYTES) {
+  if (declared > maxBytes) {
     throw new HttpError("payload_too_large", "request body too large")
   }
   const body = await request.text()
-  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
+  if (new TextEncoder().encode(body).length > maxBytes) {
     throw new HttpError("payload_too_large", "request body too large")
   }
   try {
@@ -705,6 +729,48 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       return failure("invalid", "invalid input", {
         fields: toFieldErrors(result.issues),
       })
+    }
+
+    if (path === ACCESS_TRY_PATH) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateAccessTryRequest(
+        await readJson(request, MAX_TRY_BYTES)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      if (deps.tryAccess === undefined)
+        return failure("busy", "the model is not ready")
+      try {
+        return json(await deps.tryAccess(validation.value, request.signal))
+      } catch (error) {
+        // The rules problem names a group the owner drew; the text itself is in no error.
+        if (error instanceof AccessTryInvalid)
+          return failure("invalid", "invalid rules", {
+            fields: [{ field: "rules", message: error.message.slice(0, 200) }],
+          })
+        return failure("busy", "the model is not ready")
+      }
+    }
+
+    if (path === PASSWORD_NOTICE_PATH && deps.documents !== undefined) {
+      if (method === "GET") return json(passwordNotice(deps.documents.db))
+      if (method !== "POST") return notAllowed("GET", "POST")
+      const validation = validatePasswordNoticeAnswer(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      return json(
+        await answerPasswordNotice(
+          deps.documents.db,
+          validation.value,
+          deps.now?.() ?? new Date()
+        )
+      )
     }
 
     if (path === REPLY_DRAFT_PATH && deps.draftReply !== undefined) {

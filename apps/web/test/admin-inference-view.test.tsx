@@ -74,6 +74,15 @@ async function sign() {
   await settle()
 }
 
+/** Confirms the tap that removes the Anthropic key. */
+async function confirmRemoval() {
+  const asking = () => text().includes("Remove the Anthropic key?")
+  await waitFor(asking)
+  await click(document.body, "Remove the Anthropic key")
+  await waitFor(() => !asking())
+  await settle()
+}
+
 type Extra = Record<string, (call: Call) => Response | Promise<Response>>
 
 /** A gate holding `list`, whose prepare answers with whatever list it is sent. */
@@ -111,6 +120,7 @@ function stubGate(list: GateInferenceRoutes = routes, extra: Extra = {}) {
         vendor: (call.body as { vendor: string }).vendor,
         action: "remove",
       }),
+    "POST /control/narrow": () => json(200, {}),
     ...extra,
   })
   vi.stubGlobal("fetch", gate.fetch)
@@ -309,10 +319,10 @@ describe("editing a bucket", () => {
     typeInto(field("Name"), "Digests")
     await apply()
     expect(bar()?.textContent).toContain(
-      "1 bucket edited. Not live until signed."
+      "1 bucket edited. Not live until saved."
     )
     expect(bucketNames()[0]).toBe("Bucket 1, Digests")
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await waitFor(prompting)
     expect(text()).toContain("Replace the routing list with 3 buckets")
     expect(text()).toContain("Summaries")
@@ -329,9 +339,7 @@ describe("editing a bucket", () => {
     expect(calls(gate, "/inference/routes/complete")[0]?.body).toMatchObject({
       authorization: { id: "routes-1", assertion: FAKE_ASSERTION },
     })
-    expect(text()).toContain(
-      "Routing saved and signed. It applies to the next request."
-    )
+    expect(text()).toContain("Routing saved. It applies to the next request.")
     expect(bar()).toBeNull()
   })
 
@@ -387,7 +395,7 @@ describe("editing a bucket", () => {
     )
     await pick("1, Summaries")
     expect(text()).not.toContain("also sits in")
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets.map((b) => b.kinds)).toStrictEqual([
       ["digest.summarize", "conversation.compact"],
@@ -402,7 +410,7 @@ describe("editing a bucket", () => {
     await pick("3, Extraction")
     await click(container, "propose.intents")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets[2]?.kinds).toStrictEqual([
       "extraction.fields",
@@ -439,7 +447,7 @@ describe("editing a bucket", () => {
     act(() => headroom?.click())
     await apply()
     expect(text()).toContain("No OpenAI key is set.")
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets[2]?.provider).toStrictEqual({
       vendor: "openai",
@@ -456,7 +464,7 @@ describe("editing a bucket", () => {
     expect(container.querySelector('[role="switch"]')).toBeNull()
     await click(container, "Local")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets[0]).toStrictEqual({
       name: "Summaries",
@@ -488,7 +496,7 @@ describe("editing a bucket", () => {
     await click(container, "Remove step 1")
     expect(button(container, "Add step").disabled).toBe(false)
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets[2]?.escalateTo).toStrictEqual([
       { vendor: "anthropic", model: "model-b" },
@@ -504,7 +512,7 @@ describe("editing a bucket", () => {
     if (step === null) throw new Error("no step group")
     await click(step, "Apple on-device")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets[2]?.escalateTo).toStrictEqual([
       "apple-on-device",
@@ -546,7 +554,7 @@ describe("editing a bucket", () => {
     expect(button(container, "ask.answer").disabled).toBe(true)
     typeInto(field("Model"), "lumo-example")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets).toStrictEqual([
       {
@@ -601,7 +609,7 @@ describe("the list", () => {
     expect(button(container, "Add bucket").title).toBe(
       "A list holds at most 4 buckets."
     )
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets.map((b) => b.name)).toStrictEqual([
       "Summaries",
@@ -622,7 +630,7 @@ describe("the list", () => {
     expect(text()).not.toContain("Task kinds")
   })
 
-  it("deletes a bucket and shows it as removed in what is signed", async () => {
+  it("deletes a bucket on a tap that says what goes", async () => {
     const gate = stubGate()
     await render()
     await pick("2, Private asks")
@@ -632,16 +640,19 @@ describe("the list", () => {
       "Bucket 2, Extraction",
     ])
     expect(field("Name").value).toBe("Extraction")
-    await click(container, "Review and sign")
-    await waitFor(prompting)
+    await click(container, "Review and save")
+    await waitFor(() => text().includes("Remove these routes?"))
     expect(text()).toContain("Private asks (removed)")
-    await click(document.body, "Sign with passkey")
-    await waitFor(() => !prompting())
+    await click(document.body, "Remove these routes")
+    await waitFor(() => !text().includes("Remove these routes?"))
     await settle()
-    expect(sentList(gate).buckets.map((b) => b.name)).toStrictEqual([
-      "Summaries",
-      "Extraction",
-    ])
+    const [sent] = calls(gate, "/control/narrow")
+    expect(sent?.body).toMatchObject({
+      target: "inference-routes",
+      value: { buckets: [{ name: "Summaries" }, { name: "Extraction" }] },
+    })
+    expect(calls(gate, "/inference/routes/prepare")).toHaveLength(0)
+    expect(bar()).toBeNull()
   })
 
   it("deletes the last bucket and shows the empty state", async () => {
@@ -666,7 +677,7 @@ describe("the list", () => {
     ])
     expect(bar()?.textContent).toContain("2 buckets edited")
     await click(container, "Move Summaries down")
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(sentList(gate).buckets.map((b) => b.name)).toStrictEqual([
       "Private asks",
@@ -741,7 +752,7 @@ describe("signing the list", () => {
     await render()
     typeInto(field("Name"), "Digests")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "Not saved: the passkey signature was refused. The list is unchanged."
@@ -751,7 +762,7 @@ describe("signing the list", () => {
     await click(container, "Try again")
     await sign()
     expect(container.querySelector('[role="alert"]')).toBeNull()
-    expect(text()).toContain("Routing saved and signed.")
+    expect(text()).toContain("Routing saved.")
     expect(calls(gate, "/inference/routes/complete")).toHaveLength(2)
   })
 
@@ -766,7 +777,7 @@ describe("signing the list", () => {
     await render()
     typeInto(field("Name"), "Digests")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await waitFor(() => container.querySelector('[role="alert"]') !== null)
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "Not saved: Too many buckets for this gate. The list is unchanged."
@@ -780,7 +791,7 @@ describe("signing the list", () => {
     await render()
     typeInto(field("Name"), "Digests")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(calls(gate, "/inference/routes/complete")).toHaveLength(0)
     expect(bar()?.textContent).toContain("1 bucket edited")
@@ -792,7 +803,7 @@ describe("signing the list", () => {
     await render()
     typeInto(field("Name"), "Digests")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
     expect(router.push).toHaveBeenCalledWith(
       "/unlock?next=%2Fadmin%2Finference&expired=1"
@@ -804,11 +815,11 @@ describe("signing the list", () => {
     await render()
     typeInto(field("Name"), "Digests")
     await apply()
-    await click(container, "Review and sign")
+    await click(container, "Review and save")
     await sign()
-    expect(text()).toContain("Routing saved and signed.")
+    expect(text()).toContain("Routing saved.")
     await click(container, "Move Private asks up")
-    expect(text()).not.toContain("Routing saved and signed.")
+    expect(text()).not.toContain("Routing saved.")
   })
 })
 
@@ -937,7 +948,7 @@ describe("vendor keys", () => {
     expect(keyField()).toBeNull()
   })
 
-  it("removes a key after a signed confirmation", async () => {
+  it("removes a key on a tap", async () => {
     let set = true
     const gate = stubGate(routes, {
       "GET /inference/capabilities": () => json(200, withKey("anthropic", set)),
@@ -948,11 +959,11 @@ describe("vendor keys", () => {
     })
     await render()
     await click(card(), "Remove Anthropic key")
-    await sign()
+    await confirmRemoval()
     expect(calls(gate, "/inference/keys/remove")[0]?.body).toMatchObject({
       vendor: "anthropic",
-      authorization: { id: "control-1" },
     })
+    expect(calls(gate, "/inference/keys/prepare")).toHaveLength(0)
     expect(card().textContent).toContain("Anthropic key removed.")
     expect(has(card(), "Set Anthropic key")).toBe(true)
     expect(text()).toContain("No Anthropic key. Skips to step 1.")
@@ -965,7 +976,7 @@ describe("vendor keys", () => {
     })
     await render()
     await click(card(), "Remove Anthropic key")
-    await sign()
+    await confirmRemoval()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "Key not removed: The vault is locked."
     )
@@ -979,7 +990,7 @@ describe("vendor keys", () => {
     })
     await render()
     await click(card(), "Remove Anthropic key")
-    await sign()
+    await confirmRemoval()
     expect(card().textContent).toContain(
       "Anthropic key removed. Reload the page to see its state."
     )

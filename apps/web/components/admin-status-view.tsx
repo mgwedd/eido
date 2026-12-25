@@ -121,7 +121,7 @@ function StackCard({
       onClick={() => onAct(verb)}
       className="min-h-11"
     >
-      <Lock aria-hidden />
+      {verb === "stop" ? null : <Lock aria-hidden />}
       {VERBS[verb]}
     </Button>
   )
@@ -180,7 +180,9 @@ function LoginItemCard({
             <span className="text-sm text-muted-foreground">
               {loginItem.enabled ? "Loaded" : "Not loaded"}
             </span>
-            <Lock aria-hidden className="size-3.5 text-muted-foreground" />
+            {loginItem.enabled ? null : (
+              <Lock aria-hidden className="size-3.5 text-muted-foreground" />
+            )}
             <Switch
               id="start-at-login"
               checked={loginItem.enabled}
@@ -420,9 +422,18 @@ function AdminStatusView() {
   async function act(verb: StackVerb) {
     setActing(verb)
     setNotice(null)
-    const result = await admin.elevated(`${VERBS[verb]} core and llama`, () =>
-      requestJob(verb)
-    )
+    const action = `${VERBS[verb]} core and llama`
+    const result = await (verb === "stop"
+      ? admin.tapped(
+          {
+            action,
+            fields: [
+              ["Effect", "Ask, sync and the queue wait until you start"],
+            ],
+          },
+          () => requestJob(verb)
+        )
+      : admin.elevated(action, () => requestJob(verb)))
     setActing(null)
     if (result.kind === "ok") {
       const { processes } = result.value
@@ -439,10 +450,15 @@ function AdminStatusView() {
   async function toggleLogin(enabled: boolean) {
     setLoginPending(true)
     setNotice(null)
-    const result = await admin.elevated(
-      enabled ? "Start the stack at login" : "Stop starting the stack at login",
-      () => setLoginItem(enabled)
-    )
+    const result = await (enabled
+      ? admin.elevated("Start the stack at login", () => setLoginItem(true))
+      : admin.tapped(
+          {
+            action: "Turn off Start at login",
+            fields: [["Effect", "After a restart you start Eido yourself"]],
+          },
+          () => setLoginItem(false)
+        ))
     setLoginPending(false)
     if (result.kind === "ok") {
       const loginItem: LoginItemState = {

@@ -17,7 +17,13 @@ import {
 } from "./gmail-writers"
 import { propose } from "./intents"
 import { dataPlaneHandler } from "./routes"
-import { MAIL_OPS, manifest, setup, signedPin } from "./test-fixtures"
+import {
+  MAIL_OPS,
+  manifest,
+  setup,
+  signedAccess,
+  signedPin,
+} from "./test-fixtures"
 import {
   assertion,
   deviceChallenge,
@@ -959,6 +965,42 @@ describe("Gmail draft and send through fake Gmail", () => {
     expect(parsed.headers.get("references")).toBeUndefined()
   })
 
+  it("sends no reply under a subject that reads as something else than it says", async () => {
+    const setUp = pinnedGmail(true)
+    // What the original's subject decodes to is an encoded word again.
+    const twice = `=?utf-8?B?${Buffer.from("=?utf-8?B?SW52b2ljZQ==?=").toString("base64")}?=`
+    const original = Buffer.from(
+      `From: sender@example.invalid\r\nTo: signed-sender@example.invalid\r\nSubject: ${twice}\r\n\r\nHello.\r\n`
+    )
+    const gmail = fakeGmailApi(
+      {},
+      {
+        "original-249": {
+          raw: original.toString("base64url"),
+          threadId: "thread-249",
+        },
+      }
+    )
+    const executor = await gmailExecutor(setUp, gmail)
+    const { intentId } = proposeIntent(setUp, {
+      kind: "email.reply",
+      connector: "gmail",
+      args: {
+        messageId: "original-249",
+        messageSha256: sha256(original),
+        replyAll: false,
+        to: ["sender@example.invalid"],
+        body: "Approved reply body.",
+      },
+    })
+    approve(setUp, intentId)
+    expect(await executor.execute(intentId)).toEqual({
+      ok: false,
+      code: "not_as_written",
+    })
+    expect(gmail.postedBodies).toEqual([])
+  })
+
   it("refuses to send a reply that cannot be placed in a Gmail thread", async () => {
     const setUp = pinnedGmail(true)
     const original = Buffer.from(
@@ -1791,7 +1833,7 @@ describe("Gmail draft discard through the phone approval flow", () => {
     "missing_message",
     "wrong_draft_id",
     "invalid_message",
-    "auto_trash",
+    "closed",
   ])("refuses %s sources without proposing Trash", async (scenario) => {
     const draftResult =
       scenario === "missing_message"
@@ -1833,8 +1875,10 @@ describe("Gmail draft discard through the phone approval flow", () => {
         .run(JSON.stringify({ id: "draft-1", messageId: "unrelated" }), id)
     if (scenario === "missing_receipt")
       f.db.prepare("DELETE FROM executions WHERE intent_id=?").run(id)
-    if (scenario === "auto_trash")
-      f.policy.shipped.tiers["email.trash"] = "auto"
+    if (scenario === "closed")
+      signedAccess(f.db, {
+        lines: [{ party: "eido", thing: "area:email", act: 0 }],
+      })
     const before = f.gmail.calls.length
     const response = await f.call(
       scenario === "unknown" ? "/executions/missing/discard-draft" : undefined

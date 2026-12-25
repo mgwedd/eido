@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite"
 import {
   GATE_AUDIT_READ_ACTIONS,
   gateAuditDisplayActor,
@@ -8,18 +9,19 @@ import type {
   GateAuditActor,
   GateAuditPage,
   GatePasskeyList,
-  GatePermissionList,
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { permissionTiers } from "../policy"
 import { listPasskeys } from "../credentials"
 import { readBackupStatus } from "../backup-status"
 import { describeIntent, describeTransition } from "../audit-description"
+import { UNDOABLE_KINDS } from "../decisions/places"
 import { isUnsafeInverse } from "../executor"
 import { sessionCredential, sessionToken } from "../sessions"
 import type { Clock } from "../sessions"
-import { displayOf } from "./pending"
+import { runFinder } from "./activity-runs"
+import type { ChangeQuery } from "./activity-runs"
+import { displayOfChange } from "./pending"
 import type { PhoneState } from "./types"
 
 /**
@@ -61,8 +63,12 @@ function undoAlwaysRefused(row: Record<string, unknown>): boolean {
 // to every retry), so a claimed attempt without a result is not offered again. A refusal the
 // executor makes before claiming (its `UNCLAIMED_UNDO_REFUSALS`) leaves no attempt row, so Undo
 // stays offered and a retry can succeed (#846).
+const UNDOABLE = UNDOABLE_KINDS.map((kind) => `'${kind}'`).join(", ")
 const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
-  EXISTS (
+  (EXISTS (
+    SELECT 1 FROM tap_approvals p JOIN intents i ON i.id = p.intent_id
+    WHERE p.intent_id = a.target AND p.payload_hash = i.payload_hash AND p.decided_at <= a.ts
+  ) OR EXISTS (
     SELECT 1 FROM approvals p
     JOIN approval_nonces n ON n.nonce = p.nonce AND n.intent_id = p.intent_id
     JOIN credentials c ON c.credential_id = p.credential_id
@@ -72,24 +78,26 @@ const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
       AND n.used_at IS NOT NULL
       AND (c.revoked_at IS NULL OR c.revoked_at >= p.decided_at)
       AND p.decided_at <= a.ts
-  ) AS approved,
+  )) AS approved,
   CASE WHEN u.intent_id IS NOT NULL THEN 'done'
        WHEN t.intent_id IS NOT NULL THEN 'none'
-       WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND (i.kind = 'file.delete' OR i.kind LIKE 'things.%'))) THEN 'available'
+       WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND i.kind IN (${UNDOABLE}))) THEN 'available'
        ELSE 'none' END AS undo,
   e.inverse_op AS inverse_op, i.payload_json AS payload_json,
   v.to_state AS to_state, v.reason AS reason,
-  n.kind AS named_kind, n.payload_json AS named_payload`
+  n.kind AS named_kind, n.payload_json AS named_payload, c.audit_seq AS change_seq`
 
 /**
  * The records of an execution (`e`) and of an intent's state change that a row (`a`) belongs to, and
- * the intent the row is about (`n`), whatever the row says happened to it.
+ * the intent the row is about (`n`), with where it was carried out (`c`), whatever the row says
+ * happened to it.
  */
 const RECORDS = `LEFT JOIN execution_undos u ON u.intent_id = e.intent_id
   LEFT JOIN execution_attempts t ON t.intent_id = e.intent_id AND t.direction = 'undo'
   LEFT JOIN intents i ON i.id = e.intent_id
   LEFT JOIN intent_events v ON v.audit_seq = a.seq
-  LEFT JOIN intents n ON n.id = a.target`
+  LEFT JOIN intents n ON n.id = a.target
+  LEFT JOIN executions c ON c.intent_id = a.target`
 
 const LOG = `audit_log a LEFT JOIN executions e ON e.audit_seq = a.seq ${RECORDS}`
 
@@ -121,15 +129,54 @@ export function auditPageSql(view: keyof typeof VIEWS, paged: boolean): string {
     WHERE ${where}${paged ? ` AND ${seq} < ?` : ""} ORDER BY ${seq} DESC`
 }
 
+const CHANGES = `SELECT ${COLUMNS} FROM executions e CROSS JOIN audit_log a ON a.seq = e.audit_seq ${RECORDS}`
+/** The changes that were made, each by its own row, around one place in the log. */
+export const CHANGE_QUERY: ChangeQuery = {
+  before: `${CHANGES} WHERE e.audit_seq < ? ORDER BY e.audit_seq DESC`,
+  after: `${CHANGES} WHERE e.audit_seq > ? ORDER BY e.audit_seq`,
+  undoOf: undoState,
+  titleOf: (row) =>
+    displayOfChange(
+      String(row["named_kind"]),
+      String(row["named_payload"]),
+      row["inverse_op"]
+    ).title,
+}
+
+/** These changes, newest first, before a place in the log. */
+const CHANGES_OF = `${CHANGES} WHERE e.intent_id IN (SELECT value FROM json_each(?))
+  AND e.audit_seq < ? ORDER BY e.audit_seq DESC`
+
+/** Every change in the run a change belongs to, or that one alone. */
+function changesOf(
+  db: DatabaseSync,
+  finder: ReturnType<typeof runFinder>,
+  id: string
+): readonly string[] {
+  const seq = db
+    .prepare("SELECT audit_seq FROM executions WHERE intent_id = ?")
+    .get(id)?.["audit_seq"]
+  if (seq === undefined) return []
+  const run = finder.runOf(Number(seq))
+  return run === undefined ? [id] : finder.changesIn(run)
+}
+
+/** Whether the change a row is about can be undone now. */
+function undoState(
+  row: Record<string, unknown>
+): GateAuditPage["entries"][number]["undo"] {
+  const state = row["undo"]
+  if (state !== "available" && state !== "done" && state !== "none") {
+    throw new Error("stored undo state is not recognized")
+  }
+  return state === "available" && undoAlwaysRefused(row) ? "none" : state
+}
+
 function auditEntry(
   row: Record<string, unknown>
 ): GateAuditPage["entries"][number] {
   const actor = auditActor(String(row["actor"]))
   const action = String(row["action"])
-  const state = row["undo"]
-  if (state !== "available" && state !== "done" && state !== "none") {
-    throw new Error("stored undo state is not recognized")
-  }
   const payload = row["payload_json"]
   const namedKind = row["named_kind"]
   const namedPayload = row["named_payload"]
@@ -148,10 +195,10 @@ function auditEntry(
     action,
     target: String(row["target"]),
     detailHash: String(row["detail_hash"]),
-    undo: state === "available" && undoAlwaysRefused(row) ? "none" : state,
+    undo: undoState(row),
     ...(description === undefined ? {} : { description }),
     ...(typeof namedKind === "string" && typeof namedPayload === "string"
-      ? displayOf(namedKind, namedPayload)
+      ? displayOfChange(namedKind, namedPayload, row["inverse_op"])
       : {}),
   }
 }
@@ -164,33 +211,47 @@ export function auditPage(state: PhoneState, request: GateRequest): Reply {
     const value = request.query.get(key)
     if (value === null || request.query.getAll(key).length !== 1)
       return invalid()
-    if (key === "view") raw[key] = value
+    if (key === "view" || key === "run") raw[key] = value
     else if ((key === "before" || key === "limit") && /^\d+$/.test(value))
       raw[key] = Number(value)
     else return invalid()
   }
   const checked = validateGateAuditPageRequest(raw)
   if (!checked.ok) return invalid(checked.errors[0])
-  const { before, limit = 50, view = "all" } = checked.value
-  const statement = state.db.prepare(auditPageSql(view, before !== undefined))
+  const { before, limit = 50, view = "all", run: asked } = checked.value
+  if (asked !== undefined && view !== "all") return invalid()
   const entries: GateAuditPage["entries"] = []
+  const finder = runFinder(state.db, CHANGE_QUERY)
+  const rows =
+    asked === undefined
+      ? state.db
+          .prepare(auditPageSql(view, before !== undefined))
+          .iterate(...(before === undefined ? [] : [before]))
+      : state.db
+          .prepare(CHANGES_OF)
+          .iterate(
+            JSON.stringify(changesOf(state.db, finder, asked)),
+            before ?? Number.MAX_SAFE_INTEGER
+          )
   let hasMore = false
   // One row past the page says whether there is another page. Rows are read one at a time because
   // an undo the executor always refuses is only found here, and `automatic` leaves it out.
-  for (const row of before === undefined
-    ? statement.iterate()
-    : statement.iterate(before)) {
+  for (const row of rows) {
     const entry = auditEntry(row)
     if (view === "automatic" && entry.undo === "none") continue
     if (entries.length === limit) {
       hasMore = true
       break
     }
-    entries.push(entry)
+    const change = row["change_seq"]
+    const run = change === null ? undefined : finder.runOf(Number(change))
+    entries.push(run === undefined ? entry : { ...entry, run: run.id })
   }
   const lastEntry = entries.at(-1)
+  const runs = finder.runs()
   const body: GateAuditPage = {
     entries,
+    ...(runs.length === 0 ? {} : { runs }),
     ...(hasMore && lastEntry !== undefined
       ? { nextBefore: lastEntry.seq }
       : {}),
@@ -214,10 +275,5 @@ export function passkeyList(
     now
   )
   const body: GatePasskeyList = { passkeys: listPasskeys(state.db, current) }
-  return { status: 200, body }
-}
-
-export function permissionList(state: PhoneState): Reply {
-  const body: GatePermissionList = permissionTiers(state.db, state.policy)
   return { status: 200, body }
 }

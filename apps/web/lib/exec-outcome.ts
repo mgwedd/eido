@@ -89,7 +89,7 @@ export const NOT_RUN_ANCHOR = "did-not-run"
 
 /** One line per outcome where the reply gives no reason; the Activity list says more (`not-run-copy.ts`). */
 export const OUTCOME_TEXT: Readonly<Record<NotRun, string>> = {
-  refused: "The gate refused it. Nothing was sent.",
+  refused: "Eido did not do it. Nothing was sent.",
   failed: "It did not go through. Activity says why and what to do.",
   unknown:
     "Eido can't tell whether this went through. Check the service it was sent to. Eido won't send it again.",
@@ -103,7 +103,7 @@ export const OUTCOME_LABEL: Readonly<Record<NotRun, string>> = {
 
 /** The Queue banner after approving, by what the decision reply said happened. */
 const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
-  refused: "Approved, but the gate refused it. Nothing was sent.",
+  refused: "Approved, but Eido did not do it. Nothing was sent.",
   failed: "Approved, but it did not go through.",
   unknown: "Approved, but Eido can't tell whether it went through.",
 }
@@ -132,11 +132,11 @@ export type RetryFailure =
   "unreachable" | "not_retryable" | "asks_now" | "error"
 
 export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
-  unreachable: "Can't reach the gate. Nothing was retried.",
+  unreachable: "No connection to your Mac. Nothing was retried.",
   not_retryable: "Not retried. It is no longer waiting to run.",
   asks_now:
-    "Not retried. Your permissions no longer let this run without asking. Ask for it again, then approve it.",
-  error: "The gate could not run the retry. Reload to see where it stands.",
+    "Not retried. Your rule now asks you first. Ask for it again, then approve it.",
+  error: "Eido could not try again. Reload to see where it stands.",
 }
 
 export const SENT_TEXT = "Sent. Moved to Done."
@@ -149,7 +149,7 @@ export type RetryOutcome =
 /**
  * POSTs the empty retry request for one intent. Only a 200 whose body is a GateRetryResult for
  * this id is an answer; a 409 means the intent is not an approved write waiting to run (or it is
- * running now), or with `tier_changed` that the owner's permissions now ask first; a TypeError is
+ * running now), or with `tier_changed` that the owner's rules now ask first; a TypeError is
  * fetch's network failure.
  */
 export async function requestRetry(intentId: string): Promise<RetryOutcome> {

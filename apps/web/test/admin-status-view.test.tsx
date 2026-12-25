@@ -18,6 +18,7 @@ import {
 
 const admin = vi.hoisted(() => ({
   elevated: vi.fn(),
+  tapped: vi.fn(),
   sessionEnded: vi.fn(),
 }))
 vi.mock("../components/admin-step-up", async (original) => ({
@@ -33,9 +34,9 @@ let container: HTMLElement
 let root: Root
 
 beforeEach(() => {
-  admin.elevated.mockImplementation((_action: string, run: () => unknown) =>
-    run()
-  )
+  // Every prompt is confirmed at once.
+  for (const confirm of [admin.elevated, admin.tapped])
+    confirm.mockImplementation((_what: unknown, run: () => unknown) => run())
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -47,6 +48,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   admin.elevated.mockReset()
+  admin.tapped.mockReset()
   admin.sessionEnded.mockReset()
 })
 
@@ -156,9 +158,9 @@ test("the controls are disabled and the live region says what is happening while
   expect(button("Stop")?.disabled).toBe(false)
 })
 
-test("a cancelled step-up changes nothing and says nothing", async () => {
+test("closing the prompt changes nothing and says nothing", async () => {
   gate(healthy())
-  admin.elevated.mockResolvedValue({ kind: "cancelled" })
+  admin.tapped.mockResolvedValue({ kind: "cancelled" })
   await render()
   await click(button("Stop"))
   expect(alert()).toBeUndefined()
@@ -209,9 +211,24 @@ test("a job answer that does not match the schema is reported, not shown as succ
   expect(alert()).toBe("Could not stop core and llama.")
 })
 
+test("Stop says what stops before the tap, and asks for no passkey", async () => {
+  gate(healthy())
+  admin.tapped.mockResolvedValue({ kind: "cancelled" })
+  await render()
+  await click(button("Stop"))
+  expect(admin.tapped).toHaveBeenCalledWith(
+    {
+      action: "Stop core and llama",
+      fields: [["Effect", "Ask, sync and the queue wait until you start"]],
+    },
+    expect.any(Function)
+  )
+  expect(admin.elevated).not.toHaveBeenCalled()
+})
+
 test("losing the gate during a job shows the unreachable state", async () => {
   gate(healthy())
-  admin.elevated.mockResolvedValue({ kind: "unreachable" })
+  admin.tapped.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click(button("Stop"))
   expect(alert()).toContain("Can't reach the gate on the host.")
@@ -273,7 +290,7 @@ test("an ended session sends the owner to sign in and shows no content", async (
   expect(status()).toBe("Loading the stack status…")
 })
 
-test("Start at login shows its state and turning it off is an elevated post", async () => {
+test("Start at login shows its state and turning it off is a tap", async () => {
   const table = healthy(running, true)
   const fetchMock = gate(table)
   table["/admin/login-item"] = () => Response.json({ enabled: true })
@@ -283,10 +300,14 @@ test("Start at login shows its state and turning it off is an elevated post", as
   expect(container.textContent).toContain("Loaded")
   table["/admin/login-item"] = () => Response.json({ enabled: false })
   await click(toggle)
-  expect(admin.elevated).toHaveBeenCalledWith(
-    "Stop starting the stack at login",
+  expect(admin.tapped).toHaveBeenCalledWith(
+    {
+      action: "Turn off Start at login",
+      fields: [["Effect", "After a restart you start Eido yourself"]],
+    },
     expect.any(Function)
   )
+  expect(admin.elevated).not.toHaveBeenCalled()
   const post = callsTo(fetchMock, "/admin/login-item").find(
     ([, init]) => init?.method === "POST"
   )
@@ -324,7 +345,7 @@ test("a refused login item change keeps the switch and says so", async () => {
 
 test("losing the gate while changing the login item shows the unreachable state", async () => {
   gate(healthy())
-  admin.elevated.mockResolvedValue({ kind: "unreachable" })
+  admin.tapped.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click(container.querySelector('[role="switch"]'))
   expect(alert()).toContain("Can't reach the gate on the host.")

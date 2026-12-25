@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
 import { readFileSync } from "node:fs"
 import {
+  INTENT_KINDS,
   validateGateBatchDecisionResult,
   validateGateNotRunList,
   validateGatePendingIntentList,
@@ -10,7 +11,7 @@ import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { issueNonce } from "./approvals"
 import { verifyChain } from "./audit"
-import { BATCH_KINDS } from "./batch-kinds"
+import { batchEligible } from "./batch-kinds"
 import { createExecutor } from "./executor"
 import type { ExecutionResult } from "./executor"
 import type { GateRequest, Handler, Reply } from "./http"
@@ -30,6 +31,8 @@ import {
   testAuthenticator,
 } from "./test-fixtures"
 import type { Setup, TestAuthenticator } from "./test-fixtures"
+import { withState } from "./things/fake-things.test-support"
+import type { ThingsScriptRunner } from "./things/runner"
 import { THINGS_WRITERS, createThingsTransport } from "./things/things-writers"
 import { batchApprovalChallenge } from "./webauthn"
 
@@ -197,7 +200,9 @@ describe("batch approval challenge", () => {
   })
 
   it("lists only to-do, reminder and event changes", () => {
-    expect([...BATCH_KINDS].sort()).toEqual([
+    expect(
+      INTENT_KINDS.filter((kind) => batchEligible(kind, null)).sort()
+    ).toEqual([
       "apple.event_create",
       "apple.event_update",
       "apple.reminder_complete",
@@ -252,8 +257,8 @@ describe("POST /approvals/batch/decision", () => {
 
   it("writes rows the executor accepts, one Things write per item", async () => {
     const items = three()
-    const runner = vi.fn<(script: string) => Promise<string>>(() =>
-      Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n")
+    const runner = vi.fn<ThingsScriptRunner>(
+      withState(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n"))
     )
     const executor = createExecutor(
       s.db,

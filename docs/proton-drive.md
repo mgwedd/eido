@@ -24,4 +24,4 @@ Run the `host plane` plan again: it adds `drive-api.proton.me` to the hosts that
 
 ## Turning it off
 
-Remove the folder and sign. eido deletes the link and drops the files from search within five minutes. Then stop sharing the link in Proton Drive.
+Remove the folder. That takes a tap, not your passkey. eido deletes the link and drops the files from search within five minutes. Then stop sharing the link in Proton Drive.

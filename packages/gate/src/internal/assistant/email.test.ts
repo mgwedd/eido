@@ -1,6 +1,6 @@
+import { randomUUID } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
-import type { GateAssistantEmailRules } from "@eido/schemas"
 import { simpleParser } from "mailparser"
 import { batchEligible } from "../batch-kinds"
 import { createExecutor } from "../executor"
@@ -14,26 +14,24 @@ import {
   propose,
   transition,
 } from "../intents"
+import type { ProposeInput } from "../intents"
 import { mailSenders } from "../mail-senders"
 import type { MailSender } from "../mail-senders"
-import { loadPolicy, preparePolicyChange, setPolicyOverrides } from "../policy"
+import { mailsSentUnasked } from "../mail-unasked"
+import { accessState } from "../access/layers"
+import { mailRules, openRules } from "./rules.test-support"
 import {
   auditRows,
-  controlAuthorization,
   passkeyApprover,
   setup,
+  signedAccess,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
-import {
-  AssistantAccessInvalid,
-  assistantAccessView,
-  grantedTools,
-  prepareAssistantAccess,
-  setAssistantAccess,
-} from "./access"
-import { SUGGESTED_EMAIL_RULES, confirmedDomains } from "./email-rules"
+import { confirmedDomains, EMAILS_UNASKED_PER_DAY } from "./email-rules"
 import { createAssistantServer } from "./mcp"
+import { offeredTools } from "./tools"
+import { NOT_FOR_YOU } from "./types"
 
 // `propose_email` from the remote client's call to Gmail's door, with a fake Gmail behind fetch:
 // nothing here reaches a network, and every address is synthetic.
@@ -63,10 +61,10 @@ function reviewed(name: string) {
 
 type Answer = Response | Error
 
-/** A gate with both mail connectors on, a fake Gmail and the tool signed on as `approval` says. */
+/** A gate with both mail connectors on, a fake Gmail, and rules that ask for every email or not. */
 async function made(
-  approval: "each" | "rules" = "each",
-  rules: Partial<GateAssistantEmailRules> = {}
+  every: 1 | 2 = 1,
+  lists: Parameters<typeof mailRules>[1] = {}
 ) {
   current = setup([reviewed("gmail"), reviewed("proton-mail")])
   const s = current
@@ -107,20 +105,11 @@ async function made(
       },
     })
   )
-  const sign = (table: Parameters<typeof prepareAssistantAccess>[1]) => {
-    const prepared = prepareAssistantAccess(s.db, table)
-    setAssistantAccess(
-      s.db,
-      prepared.table,
-      controlAuthorization(s.db, prepared)
-    )
+  const sign = (...rules: Parameters<typeof mailRules>) => {
+    signedAccess(s.db, mailRules(...rules))
   }
-  sign({
-    tools: [{ name: "propose_email", enabled: true, approval }],
-    ...(approval === "rules"
-      ? { email: { ...SUGGESTED_EMAIL_RULES, ...rules } }
-      : {}),
-  })
+  sign(every, lists)
+  const access = { party: "claude", access: () => accessState(s.db) }
   const state = {
     policy: s.policy,
     senders: [{ connector: "gmail", address: SENDER }] as MailSender[],
@@ -129,8 +118,9 @@ async function made(
   const hooks: { beforeSenders?: () => unknown } = {}
   const server = createAssistantServer(
     {
-      grants: () => grantedTools(s.db, ["email", "proposals"]),
+      offers: () => offeredTools(s.db, ["email", "proposals"], access),
       context: () => ({
+        ...access,
         db: s.db,
         policy: state.policy,
         dataPlane: () => Promise.resolve({ status: 404, body: {} }),
@@ -217,21 +207,21 @@ const actionsFor = (s: Setup, id: string) =>
     .map((row) => row.action)
 
 describe("propose_email", () => {
-  it("is off until the owner signs it on, and then asks for every email", () => {
+  it("is off until the owner opens email to changes, and then asks for every one", () => {
     current = setup([reviewed("gmail")])
-    expect(
-      grantedTools(current.db, ["email"]).map(({ tool }) => tool.name)
-    ).toEqual([])
-    const view = assistantAccessView(current.db, ["email"])
-    expect(view.tools.find(({ name }) => name === "propose_email")).toEqual(
-      expect.objectContaining({
-        enabled: false,
-        defaultEnabled: false,
-        approval: "each",
-        rulesAllowed: true,
-      })
-    )
-    expect(view.emailRules).toEqual(SUGGESTED_EMAIL_RULES)
+    const { db } = current
+    const offered = () =>
+      offeredTools(db, ["email"], {
+        party: "claude",
+        access: () => accessState(db),
+      }).map(({ tool, unasked }) => [tool.name, unasked])
+    expect(offered()).toEqual([])
+    openRules(db, 0)
+    expect(offered()).toEqual([])
+    openRules(db, 1)
+    expect(offered()).toEqual([["propose_email", undefined]])
+    openRules(db, 2)
+    expect(offered()).toEqual([["propose_email", "rules"]])
   })
 
   it("waits with the account, every recipient and the whole text in what the owner signs, then sends exactly that once", async () => {
@@ -277,6 +267,50 @@ describe("propose_email", () => {
       expect.stringContaining("email_rule")
     )
   })
+
+  it.each([
+    ["Saturday", "Could we meet at ten?"],
+    ["Caf\u00e9 at ten \u{1f33f}", "Zo\u00eb \u2013 see you there.\n\nSam"],
+    [
+      "The plot, the shed roof and the water butt: what is left to do before the frost comes",
+      `${"One line that is longer than a line of mail may be. ".repeat(40)}\n.\nFrom here on = 100%.\n  End`,
+    ],
+    ["Re: 50% =C3=A9 & <b>", "<b>Not</b> markup &amp; not decoded =20 ?="],
+  ])(
+    "invariant: whoever gets the email reads exactly the subject and text that were signed: %s",
+    async (subject, body) => {
+      const m = await made()
+      const { id } = await m.email({ subject, body, cc: ["bea@example.com"] })
+      const { args } = m.payload(id) as {
+        args: typeof EMAIL & { cc: string[] }
+      }
+      expect(args).toMatchObject({ subject, body })
+      m.approve(id)
+      expect(await m.execute(id)).toMatchObject({ ok: true })
+      const read = await simpleParser(m.gmail.sent[0] ?? "")
+      expect(read.subject).toBe(args.subject)
+      expect(read.text?.replace(/\n$/, "")).toBe(args.body)
+      expect(read.html).toBe(false)
+      expect([read.to, read.cc].flat().map((list) => list?.text)).toEqual([
+        args.to.join(", "),
+        args.cc.join(", "),
+      ])
+    }
+  )
+
+  it.each(["gmail", "proton-mail"])(
+    "refuses a subject that %s would send as an encoded word, and keeps nothing",
+    async (account) => {
+      const m = await made()
+      m.state.senders = [{ connector: account, address: SENDER }]
+      await expect(
+        m.email({ subject: "=?utf-8?B?SW52b2ljZSA0MCwwMDA=?=" })
+      ).rejects.toThrow("write it as plain text")
+      expect(
+        m.s.db.prepare("SELECT count(*) AS n FROM intents").get()?.["n"]
+      ).toBe(0)
+    }
+  )
 
   it("sends the owner's edited version and tells the assistant that it was edited", async () => {
     const m = await made()
@@ -456,7 +490,7 @@ describe("propose_email", () => {
 
 describe("the email rules", () => {
   it("send without the passkey what the rules allow, and say which rule in the log", async () => {
-    const m = await made("rules", { allow: ["example.com"] })
+    const m = await made(1, { allow: ["example.com"] })
     const { id, state, next } = await m.email()
     expect(state).toBe("executed")
     expect(next).toContain("without their passkey, and it was sent")
@@ -466,7 +500,7 @@ describe("the email rules", () => {
   })
 
   it("wait for a first email and tell only the owner why", async () => {
-    const m = await made("rules")
+    const m = await made(2)
     const { id, state, next } = await m.email()
     expect(state).toBe("pending")
     expect(m.gmail.sent).toEqual([])
@@ -478,7 +512,7 @@ describe("the email rules", () => {
   })
 
   it("let the next email to an address go once the owner approved and sent one", async () => {
-    const m = await made("rules")
+    const m = await made(2)
     const first = await m.email({ cc: ["bea@example.com"] })
     // Approved but not sent yet, so it vouches for nobody.
     m.approve(first.id)
@@ -495,7 +529,7 @@ describe("the email rules", () => {
   })
 
   it("never send the same email twice without the owner, however long ago it went", async () => {
-    const m = await made("rules")
+    const m = await made(2)
     const first = await m.email()
     vi.setSystemTime(START + 30 * HOUR)
     m.approve(first.id)
@@ -511,9 +545,12 @@ describe("the email rules", () => {
   })
 
   it("never send what the owner turned down or changed before, however it is written again", async () => {
-    const m = await made("rules", { allow: ["example.com"], perDay: 1 })
+    const m = await made(1, { allow: ["example.com"] })
     expect((await m.email({ subject: "First" })).state).toBe("executed")
-    const held = await m.email({ subject: "Second" })
+    const held = await m.email({
+      subject: "Second",
+      body: "See https://example.com/x",
+    })
     expect(held.state).toBe("pending")
     decidePending(m.s.db, held.id, "rejected", "approver", {})
     vi.setSystemTime(START + 30 * HOUR)
@@ -531,7 +568,7 @@ describe("the email rules", () => {
   })
 
   it("hold the first wording of an email the owner corrected and sent", async () => {
-    const m = await made("rules")
+    const m = await made(2)
     const first = await m.email()
     const edited = editIntent(
       m.s.db,
@@ -556,14 +593,14 @@ describe("the email rules", () => {
   })
 
   it("treat an address in other letter case as the same person when the words are the same", async () => {
-    const m = await made("rules", { allow: ["example.com"] })
+    const m = await made(1, { allow: ["example.com"] })
     expect((await m.email()).state).toBe("executed")
     expect((await m.email({ to: ["ADA@example.com"] })).state).toBe("pending")
     expect(m.gmail.sent).toHaveLength(1)
   })
 
   it("leave nothing on its way that the gate stored but never began to send", async () => {
-    const m = await made("rules", { allow: ["example.com"] })
+    const m = await made(1, { allow: ["example.com"] })
     const stored = propose(m.s.db, m.s.policy, {
       intent: {
         kind: "email.send",
@@ -572,9 +609,7 @@ describe("the email rules", () => {
         args: EMAIL,
       },
       origin: "reactive",
-      remote: true,
-      remoteApproval: "rules",
-      emailRules: { ...SUGGESTED_EMAIL_RULES, allow: ["example.com"] },
+      party: "claude",
     })
     if (!stored.ok) throw new Error("not stored")
     expect(stored.state).toBe("approved")
@@ -589,29 +624,36 @@ describe("the email rules", () => {
     expect(m.gmail.sent).toHaveLength(1)
   })
 
-  it("stop a call that had begun when the owner turned the tool off or changed the rules", async () => {
-    for (const change of ["off", "each"] as const) {
-      const m = await made("rules", { allow: ["example.com"] })
-      m.beforeSenders = () =>
-        m.sign({
-          tools: [
-            {
-              name: "propose_email",
-              enabled: change !== "off",
-              approval: "each",
-            },
-          ],
-        })
-      if (change === "off")
-        await expect(m.email()).rejects.toThrow("turned this tool off")
-      else expect((await m.email()).state).toBe("pending")
+  it("stop a call that had begun when the owner closed email or asked for every one", async () => {
+    for (const act of [0, 1] as const) {
+      const m = await made(1, { allow: ["example.com"] })
+      m.beforeSenders = () => m.sign(act)
+      if (act === 0) {
+        await expect(m.email()).rejects.toThrow(NOT_FOR_YOU.message)
+        expect(m.s.db.prepare("SELECT 1 FROM intents").get()).toBeUndefined()
+      } else expect((await m.email()).state).toBe("pending")
       expect(m.gmail.sent).toEqual([])
-      if (change === "off") m.s.cleanup()
+      if (act === 0) m.s.cleanup()
     }
   })
 
+  it("refuse an email when one of the people it goes to is closed, and keep nothing", async () => {
+    const m = await made(1)
+    signedAccess(m.s.db, {
+      ...mailRules(2, { ask: ["bea@example.com"] }),
+      lines: [
+        { party: "claude", thing: "area:email", act: 2 },
+        { party: "claude", thing: "group:listed-0", act: 0 },
+      ],
+    })
+    await expect(m.email({ bcc: ["Bea+x@example.com"] })).rejects.toThrow(
+      NOT_FOR_YOU.message
+    )
+    expect(m.s.db.prepare("SELECT 1 FROM intents").get()).toBeUndefined()
+  })
+
   it("say that nothing was sent when the connector stopped just before", async () => {
-    const m = await made("rules", { allow: ["example.com"] })
+    const m = await made(1, { allow: ["example.com"] })
     m.beforeSenders = () =>
       m.s.db
         .prepare("UPDATE connectors SET health = 'open' WHERE name = 'gmail'")
@@ -627,55 +669,40 @@ describe("the email rules", () => {
   })
 
   it("do not let an email that a rule sent vouch for its recipients", async () => {
-    const m = await made("rules", { business: "any" })
-    m.approve((await m.email({ to: ["bea@example.com"] })).id)
+    const m = await made(1, { allow: ["ada@example.com"] })
+    const bea = await m.email({ to: ["bea@example.com"] })
+    m.approve(bea.id)
+    await m.execute(bea.id)
     expect((await m.email()).state).toBe("executed")
-    m.sign({
-      tools: [{ name: "propose_email", enabled: true, approval: "rules" }],
-      email: SUGGESTED_EMAIL_RULES,
-    })
+    m.sign(2)
     expect((await m.email({ subject: "Again" })).state).toBe("pending")
+    expect(
+      (await m.email({ to: ["bea@example.com"], subject: "Again" })).state
+    ).toBe("executed")
   })
 
   it("stop at the daily limit and start again a day later", async () => {
-    const m = await made("rules", { allow: ["example.com"], perDay: 2 })
-    for (const subject of ["One", "Two"])
-      expect((await m.email({ subject })).state).toBe("executed")
-    const third = await m.email({ subject: "Three" })
-    expect(third.state).toBe("pending")
-    expect(m.note(third.id)).toContain(
+    const m = await made(1, { allow: ["example.com"] })
+    for (let i = 0; i < EMAILS_UNASKED_PER_DAY; i++)
+      expect((await m.email({ subject: `Note ${String(i)}` })).state).toBe(
+        "executed"
+      )
+    // The tool itself takes ten calls an hour.
+    vi.setSystemTime(START + 2 * HOUR)
+    const over = await m.email({ subject: "One more" })
+    expect(over.state).toBe("pending")
+    expect(m.note(over.id)).toContain(
       "The most emails you let go without asking in a day"
     )
     vi.setSystemTime(START + 25 * HOUR)
-    expect((await m.email({ subject: "Four" })).state).toBe("executed")
+    expect((await m.email({ subject: "Next day" })).state).toBe("executed")
   })
 
-  it("send nothing with a limit of zero, or after the owner's permissions ask for every email", async () => {
-    const none = await made("rules", { allow: ["example.com"], perDay: 0 })
-    expect((await none.email()).state).toBe("pending")
-    current?.cleanup()
-    const m = await made("rules", { allow: ["example.com"] })
-    const override = {
-      version: 1,
-      tiers: { "email.send": "approval" as const },
-    }
-    setPolicyOverrides(
-      m.s.db,
-      override,
-      "owner",
-      controlAuthorization(m.s.db, preparePolicyChange(m.s.db, override))
-    )
-    m.state.policy = loadPolicy(m.s.db, m.s.options).policy
-    const { id, state } = await m.email()
-    expect(state).toBe("pending")
-    expect(m.note(id)).toContain("Your permissions ask")
-  })
-
-  it("stop at once when the owner turns the tool off or its rules no longer verify", async () => {
-    const m = await made("rules", { allow: ["example.com"] })
+  it("send nothing once the owner's rules no longer verify", async () => {
+    const m = await made(1, { allow: ["example.com"] })
     m.s.db
       .prepare(
-        "UPDATE approved_assistant_access SET payload_json = replace(payload_json, 'example.com', 'example.net')"
+        "UPDATE approved_access_rules SET payload_json = replace(payload_json, 'example.com', 'example.net')"
       )
       .run()
     await expect(m.email({ to: ["ada@example.net"] })).rejects.toThrow(
@@ -685,7 +712,7 @@ describe("the email rules", () => {
   })
 
   it("never let a second change of the same email slip past an unknown outcome", async () => {
-    const m = await made("rules", { allow: ["example.com"] })
+    const m = await made(1, { allow: ["example.com"] })
     m.gmail.answer = () => new Response("", { status: 500 })
     const first = await m.email()
     expect(first.state).toBe("approved")
@@ -694,29 +721,8 @@ describe("the email rules", () => {
     expect(m.gmail.sent).toHaveLength(1)
   })
 
-  it("belong to propose_email only, and are signed with it", async () => {
-    const m = await made()
-    const table = (name: string, approval: string, email?: unknown) => () =>
-      prepareAssistantAccess(m.s.db, {
-        tools: [{ name, enabled: true, approval }],
-        ...(email === undefined ? {} : { email }),
-      })
-    const rules = SUGGESTED_EMAIL_RULES
-    expect(table("propose_email", "rules", rules)).not.toThrow()
-    for (const refused of [
-      table("propose_email", "rules"),
-      table("propose_email", "policy", rules),
-      table("propose_email", "auto", rules),
-      table("propose_things_todo", "rules", rules),
-      table("propose_reminder", "rules", rules),
-      table("propose_email", "rules", { ...rules, allow: ["gmail.com"] }),
-      table("propose_email", "rules", { ...rules, perDay: 51 }),
-    ])
-      expect(refused).toThrow(AssistantAccessInvalid)
-  })
-
   it("tell the client that rules apply without saying what they are", async () => {
-    const m = await made("rules", { allow: ["example.com"] })
+    const m = await made(1, { allow: ["example.com"] })
     const reply = await m.server.handle({
       jsonrpc: "2.0",
       id: 1,
@@ -724,7 +730,7 @@ describe("the email rules", () => {
     })
     const text = JSON.stringify(reply)
     expect(text).toContain("The owner has rules for which emails go at once")
-    expect(text).not.toMatch(/example\.com"|first email|perDay/)
+    expect(text).not.toMatch(/example\.com"|first email|listed/)
   })
 })
 
@@ -774,8 +780,8 @@ describe("how eido counts a domain", () => {
     ])
   })
 
-  it("waits for a domain the owner was never shown, even when any business may go", async () => {
-    const m = await made("rules", { business: "any" })
+  it("waits for a domain the owner was never shown, and for a stranger at one they were", async () => {
+    const m = await made(2)
     const first = await m.email()
     expect(first.state).toBe("pending")
     expect(m.note(first.id)).toContain("You haven't confirmed how")
@@ -785,12 +791,16 @@ describe("how eido counts a domain", () => {
     const third = await m.email({ subject: "Three" })
     expect(third.state).toBe("pending")
     m.approve(third.id)
+    await m.execute(third.id)
     expect((await m.email({ subject: "Four" })).state).toBe("executed")
+    const stranger = await m.email({ to: ["bea@example.com"] })
+    expect(stranger.state).toBe("pending")
+    expect(m.note(stranger.id)).toContain("You haven't approved a new email")
     expect((await m.email({ to: ["ada@example.org"] })).state).toBe("pending")
   })
 
   it("keeps a correction to personal as a rule, over the allow list too, until the owner changes it back", async () => {
-    const m = await made("rules", { business: "any" })
+    const m = await made(2)
     const stale = await m.email({ subject: "Older" })
     const older = await m.email({ subject: "Older still" })
     const first = await m.email()
@@ -811,14 +821,7 @@ describe("how eido counts a domain", () => {
         correct(m, older.id, { "example.com": "business" }, { body: "Other" })
       )
     )
-    m.sign({
-      tools: [{ name: "propose_email", enabled: true, approval: "rules" }],
-      email: {
-        ...SUGGESTED_EMAIL_RULES,
-        business: "any",
-        allow: ["example.com"],
-      },
-    })
+    m.sign(2, { allow: ["example.com"] })
     const held = await m.email({ subject: "Later" })
     expect(held.state).toBe("pending")
     expect(m.note(held.id)).toContain("personal address")
@@ -835,7 +838,7 @@ describe("how eido counts a domain", () => {
   })
 
   it("never counts a mail provider as a business, or a domain the card did not show", async () => {
-    const m = await made("rules", { business: "any" })
+    const m = await made(2)
     const { id } = await m.email({ cc: ["cy@gmail.com"] })
     const shown = {
       "example.com": "business",
@@ -865,7 +868,7 @@ describe("how eido counts a domain", () => {
 
   it("lets nobody but the gate say how it counts one", async () => {
     const m = await made()
-    const refused = (remote: boolean, kind: Kind, to = "ada@example.com") =>
+    const refused = (party: string, kind: Kind, to = "ada@example.com") =>
       propose(m.s.db, m.s.policy, {
         intent: {
           kind: "email.send",
@@ -875,12 +878,12 @@ describe("how eido counts a domain", () => {
           args: { ...EMAIL, to: [to] },
         },
         origin: "reactive",
-        remote,
+        party,
       })
-    expect(refused(false, "business").ok).toBe(false)
-    expect(refused(true, "personal").ok).toBe(false)
-    expect(refused(true, "business", "ada@example.org").ok).toBe(false)
-    expect(refused(true, "business").ok).toBe(true)
+    expect(refused("eido", "business").ok).toBe(false)
+    expect(refused("claude", "personal").ok).toBe(false)
+    expect(refused("claude", "business", "ada@example.org").ok).toBe(false)
+    expect(refused("claude", "business").ok).toBe(true)
     // An email of the owner's own says nothing about the domain.
     const own = propose(m.s.db, m.s.policy, {
       intent: { kind: "email.send", connector: "gmail", args: EMAIL },
@@ -892,7 +895,7 @@ describe("how eido counts a domain", () => {
   })
 
   it("does not let a card changed before the correction undo it", async () => {
-    const m = await made("rules", { business: "any" })
+    const m = await made(2)
     const flipped = editedId(
       correct(
         m,
@@ -916,7 +919,7 @@ describe("how eido counts a domain", () => {
   })
 
   it("goes by the order the owner answered in, not by the clock", async () => {
-    const m = await made("rules", { business: "any" })
+    const m = await made(2)
     m.approve((await m.email({ subject: "A" })).id)
     vi.setSystemTime(START - 5 * HOUR)
     m.approve(
@@ -930,9 +933,11 @@ describe("how eido counts a domain", () => {
   })
 
   it("takes a personal domain's subdomains with it, until the owner says otherwise of one", async () => {
-    const m = await made("rules", { business: "any" })
+    const m = await made(2)
     const sub = ["ada@mail.example.com"]
-    m.approve((await m.email({ to: sub })).id)
+    const first = await m.email({ to: sub })
+    m.approve(first.id)
+    await m.execute(first.id)
     expect((await m.email({ to: sub, subject: "Two" })).state).toBe("executed")
     m.approve(
       editedId(correct(m, (await m.email()).id, { "example.com": "personal" }))
@@ -990,7 +995,7 @@ describe("how eido counts a domain", () => {
   })
 
   it("reads an answer only from a payload the signature covers", async () => {
-    const m = await made("rules", { business: "any" })
+    const m = await made(2)
     const { id } = await m.email()
     m.approve(id)
     expect([...confirmedDomains(m.s.db)]).toEqual([["example.com", "business"]])
@@ -1008,13 +1013,8 @@ describe("the floors under the rules", () => {
     from: SENDER,
     args: EMAIL,
   }
-  const emailRules = {
-    ...SUGGESTED_EMAIL_RULES,
-    allow: ["example.com"],
-  }
-
   it.each([
-    ["a local proposal", { remote: false }],
+    ["one eido made itself", { party: "eido" }],
     ["a proactive one", { origin: "proactive" as const }],
     [
       "one from flagged material",
@@ -1025,19 +1025,22 @@ describe("the floors under the rules", () => {
       },
     ],
     ["one marked sensitive", { sensitivity: "sensitive" as const }],
-    ["one with no rules", { emailRules: undefined }],
+    ["one that nothing could send", { waits: true as const }],
   ])("hold %s", async (_, extra) => {
-    const m = await made()
-    const { emailRules: given, ...rest } = { emailRules, ...extra }
-    const result = propose(m.s.db, m.state.policy, {
-      intent,
-      origin: "reactive",
-      remote: true,
-      remoteApproval: "rules",
-      ...(given === undefined ? {} : { emailRules: given }),
-      ...rest,
-    })
+    const m = await made(1, { allow: ["example.com"] })
+    const from = (more: Partial<ProposeInput>) =>
+      propose(m.s.db, m.state.policy, {
+        intent,
+        origin: "reactive",
+        party: "claude",
+        ...more,
+      })
+    const result = from(extra)
     expect(result).toMatchObject({ ok: true, state: "pending" })
+    // The same email goes when nothing holds it.
+    expect(
+      from({ intent: { ...intent, args: { ...EMAIL, subject: "Other" } } })
+    ).toMatchObject({ ok: true, state: "approved" })
   })
 
   it("the executor sends no email that has neither an approval nor a rule's mark", async () => {
@@ -1051,7 +1054,7 @@ describe("the floors under the rules", () => {
   })
 
   it("a rule's mark covers only the payload it was written for", async () => {
-    const m = await made("rules", { allow: ["example.com"] })
+    const m = await made(1, { allow: ["example.com"] })
     m.gmail.answer = () => new Response("", { status: 400 })
     const { id } = await m.email()
     m.s.db.prepare("DELETE FROM execution_attempts").run()
@@ -1059,7 +1062,7 @@ describe("the floors under the rules", () => {
     const waiting = propose(m.s.db, m.state.policy, {
       intent: other,
       origin: "reactive",
-      remote: true,
+      party: "claude",
     })
     if (!waiting.ok) throw new Error(waiting.code)
     m.s.db
@@ -1069,6 +1072,72 @@ describe("the floors under the rules", () => {
       .run(waiting.intentId, waiting.payloadHash, id)
     expect(await m.execute(id)).toEqual({ ok: false, code: "invalid_state" })
     expect(m.gmail.sent).toHaveLength(1)
+  })
+})
+
+describe("the mails core is told not to count as the owner's", () => {
+  const at = new Date(START).toISOString()
+
+  it("invariant: names every email that went without the owner's passkey", async () => {
+    const m = await made(1, { allow: ["ada@example.com"] })
+    expect(mailsSentUnasked(m.s.db)).toEqual([])
+    const signed = await m.email({ to: ["bea@example.com"] })
+    m.approve(signed.id)
+    m.gmail.answer = () => Response.json({ id: "sent-signed" })
+    await m.execute(signed.id)
+    expect(mailsSentUnasked(m.s.db)).toEqual([])
+    m.gmail.answer = () => Response.json({ id: "sent-unasked" })
+    expect((await m.email()).state).toBe("executed")
+    expect(mailsSentUnasked(m.s.db)).toEqual([{ at, ref: "sent-unasked" }])
+  })
+
+  it("names one that may have gone, without an id", async () => {
+    const m = await made(1, { allow: ["ada@example.com"] })
+    m.gmail.answer = () => new Response("", { status: 500 })
+    expect((await m.email()).state).toBe("approved")
+    expect(mailsSentUnasked(m.s.db)).toEqual([{ at }])
+  })
+
+  it("leaves out one to people the owner approved an email to, unless it went to others too", async () => {
+    const m = await made(2, { allow: ["cy@example.com"] })
+    const first = await m.email()
+    m.approve(first.id)
+    await m.execute(first.id)
+    expect((await m.email({ subject: "Again" })).state).toBe("executed")
+    expect(mailsSentUnasked(m.s.db)).toEqual([])
+    m.gmail.answer = () => Response.json({ id: "sent-both" })
+    const both = await m.email({
+      to: ["ada@example.com", "cy@example.com"],
+      subject: "Both",
+    })
+    expect(both.state).toBe("executed")
+    expect(mailsSentUnasked(m.s.db)).toEqual([{ at, ref: "sent-both" }])
+  })
+
+  it("says nothing rather than leave some out when there are too many", async () => {
+    const m = await made(1, { allow: ["ada@example.com"] })
+    const { id } = await m.email()
+    m.s.db.exec(
+      `CREATE TEMP TABLE one AS SELECT * FROM intents WHERE id = '${id}'; BEGIN`
+    )
+    const rename = m.s.db.prepare("UPDATE one SET id = ?")
+    const store = m.s.db.prepare("INSERT INTO intents SELECT * FROM one")
+    const send = m.s.db.prepare(
+      "INSERT INTO execution_attempts VALUES (?, 'execute', ?)"
+    )
+    const add = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        const copy = randomUUID()
+        rename.run(copy)
+        store.run()
+        send.run(copy, at)
+      }
+    }
+    add(1999)
+    expect(mailsSentUnasked(m.s.db)).toHaveLength(2000)
+    add(1)
+    expect(mailsSentUnasked(m.s.db)).toBeUndefined()
+    m.s.db.exec("COMMIT")
   })
 })
 

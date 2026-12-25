@@ -19,6 +19,7 @@ const html = (description?: string) =>
     <DoneAutomaticallyCard
       state={{
         status: "ready",
+        runs: [],
         entries: [
           entry(5, {
             displayActor: "auto",
@@ -77,6 +78,7 @@ test("two of the same change are told apart by name, on the row and on its Undo"
       <DoneAutomaticallyCard
         state={{
           status: "ready",
+          runs: [],
           entries: [
             entry(6, {
               ...auto,

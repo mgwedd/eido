@@ -1,25 +1,21 @@
-/**
- * The intent kinds one passkey may approve several of at once (ADR 0019): changes to the owner's
- * own to-dos, reminders and events. Everything else (sends, mail, files, deletes, `calendar.*`,
- * `confirm.field`) is approved one at a time. A list of what is allowed, so a new kind is never
- * batched until someone adds it here.
- */
-export const BATCH_KINDS: ReadonlySet<string> = new Set([
-  "things.add_todo",
-  "things.add_project",
-  "things.update_todo",
-  "things.schedule_todo",
-  "things.complete_todo",
-  "things.cancel_todo",
-  "apple.reminder_create",
-  "apple.reminder_complete",
-  "apple.event_create",
-  "apple.event_update",
-])
+import { ASSISTANT_KINDS, KIND_ACCESS } from "@eido/schemas"
 
-/** Whether a stored intent may be part of a batch: a listed kind with no injection flag. */
-export function batchEligible(kind: unknown, injectionJson: unknown): boolean {
-  return (
-    typeof kind === "string" && BATCH_KINDS.has(kind) && injectionJson === null
+/**
+ * Whether a kind changes the owner's own plans: their to-dos, reminders and events, as a remote
+ * assistant has tools for them. It is what one passkey may approve several of at once (ADR 0019),
+ * and what a list may name by its title. Sends, mail, files, deletes, `calendar.*` (which writes to
+ * guests) and `confirm.field` are none of these.
+ */
+export function plansKind(kind: string): boolean {
+  return ASSISTANT_KINDS.some(
+    (own) =>
+      own === kind &&
+      (KIND_ACCESS[own].area === "todos" ||
+        KIND_ACCESS[own].area === "calendar")
   )
+}
+
+/** Whether a stored intent may be part of a batch: one of the plans above, with no injection flag. */
+export function batchEligible(kind: unknown, injectionJson: unknown): boolean {
+  return typeof kind === "string" && plansKind(kind) && injectionJson === null
 }

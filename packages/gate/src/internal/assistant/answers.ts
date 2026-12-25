@@ -1,20 +1,30 @@
 import {
+  ACCESS_HIDES,
   askedFor,
-  hideSecrets,
+  heldTo,
+  maskedText,
+  maskText,
+  seeZone,
+  summaryCap,
   validateGateAssistantAskAnswer,
   validateGateAssistantWorkFailure,
 } from "@eido/schemas"
+import type { AccessHide, GateAssistantAskAnswer } from "@eido/schemas"
 import { containsAddress, normalizeText } from "../address"
-import { isDeterministicSensitive } from "../sensitivity"
+import { isDeterministicSensitive, sensitiveWords } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
+import { decideItem } from "../decisions/places"
 import { onlyKeys, requiredText } from "./args"
 import type { Args } from "./args"
+import { factsOf, HIDDEN } from "./shown"
+import type { AssistantContext, WithheldReason } from "./types"
 import { WorkUnavailable } from "./work"
-import type { AssistantWork } from "./work"
 
 // ask_local (#1338): the remote assistant asks a question, core's Ask answers it on the local
 // model over the owner's mail, files and calendar, and only the answer text comes back through the
-// work channel (work.ts). Before a remote client sees it, the gate applies ADR 0012's checks for
+// work channel (work.ts). Core leaves out what the owner's access rules do not open to the party
+// and says what it used; the gate decides each of those again (ADR 0023), hides in the answer what
+// any of them hides, and withholds it when one is not open. Then the gate applies ADR 0012's checks for
 // anything that leaves the Mac: a size limit, the owner's sensitivity rules, and a refusal of an
 // answer that quotes addresses or mail headers (raw mail), read through the same folding as the
 // shared address detector. Core withholds an answer that repeats its source material word for
@@ -38,16 +48,6 @@ const UNAVAILABLE = "eido cannot answer this right now"
 /** The one text the remote client sees for every withheld answer and for no match. */
 export const WITHHELD_MESSAGE =
   "eido has no answer it can send for that question"
-
-/** Why an answer did not reach the remote client; written to the local audit only. */
-export type WithheldReason =
-  | "too_long"
-  | "address"
-  | "mail_header"
-  | "sensitive"
-  | "verbatim"
-  | "no_match"
-  | "declined"
 
 const HEADER_NAMES =
   "from|to|cc|bcc|subject|date|reply-to|sender|message-id|in-reply-to|references|received|return-path|content-type|content-transfer-encoding|content-disposition|mime-version"
@@ -77,18 +77,72 @@ export function withholdReason(
   const folded = normalizeText(answer).replace(OTHER_BREAKS, "\n")
   if (MAIL_HEADER.test(folded)) return "mail_header"
   if (
-    isDeterministicSensitive(answer, sensitivity) ||
-    isDeterministicSensitive(folded, sensitivity)
+    [answer, folded].some((text) => isDeterministicSensitive(text, sensitivity))
   )
     return "sensitive"
   return null
 }
 
+/**
+ * What the owner hides in anything the answer drew on, and the shortest summary they allow of any
+ * of it, or why it may not go. An answer that names no source cannot be checked, so it does not go
+ * either.
+ */
+function sourcesProblem(
+  { party, access }: AssistantContext,
+  used: GateAssistantAskAnswer["used"]
+):
+  | WithheldReason
+  | { hide: AccessHide[]; names: string[]; cap: number | undefined } {
+  if (used.length === 0) return "not_open"
+  const hidden = new Set<AccessHide>()
+  let cap: number | undefined
+  const now = access().layers
+  for (const source of used) {
+    const { area, id, partOf, keptIn, matches, sensitive } = source
+    const own = decideItem(now, party, {
+      area,
+      id,
+      ...(partOf === undefined ? {} : { partOf }),
+      facts: factsOf(source),
+      matches,
+    })
+    const level = heldTo(own, now, { area, party }, keptIn)
+    const zone = seeZone(level.see)
+    if (zone !== "summary" && zone !== "every") return "not_open"
+    if (sensitive && level.hide.includes("sensitive")) return "sensitive"
+    for (const hide of level.hide) hidden.add(hide)
+    if (zone === "summary") {
+      const most = summaryCap(level.see, source.length ?? 0)
+      cap = Math.min(cap ?? most, most)
+    }
+  }
+  return {
+    hide: ACCESS_HIDES.filter((hide) => hidden.has(hide)),
+    names: [...new Set(used.flatMap((source) => source.names ?? []))],
+    cap,
+  }
+}
+
+/**
+ * The first characters of a text, whole words of them. Cut after what is hidden is out: what tells
+ * that a number is a code may stand last.
+ */
+export function cutToWords(text: string, most: number | undefined): string {
+  if (most === undefined || text.length <= most) return text
+  const space = text.slice(0, most + 1).search(/\s\S*$/u)
+  // Never inside a character that takes two.
+  return space > 0
+    ? text.slice(0, space).trimEnd()
+    : text.slice(0, most).replace(/[\uD800-\uDBFF]$/u, "")
+}
+
 export async function askLocal(
   args: Args,
-  work: AssistantWork | undefined,
-  sensitivity: SensitivityConfig
+  context: AssistantContext
 ): Promise<AskLocalResult> {
+  const { party, work } = context
+  const { sensitivity } = context.policy
   onlyKeys(args, ["question"])
   const question = requiredText(args, "question", {
     min: 1,
@@ -96,11 +150,13 @@ export async function askLocal(
     pattern: /\S/,
     hint: "a question",
   })
-  if (work === undefined) return { outcome: "failed", message: UNAVAILABLE }
+  const layers = [...context.access().layers]
+  if (work === undefined || layers.length === 0)
+    return { outcome: "failed", message: UNAVAILABLE }
   let body: unknown
   try {
     body = await work.ask(
-      { kind: "ask", question },
+      { kind: "ask", question, party, layers },
       { timeoutMs: ASK_TIMEOUT_MS }
     )
   } catch (error) {
@@ -116,11 +172,28 @@ export async function askLocal(
       outcome: "failed",
       message: "eido answered in an unexpected shape",
     }
-  const { status } = parsed.value
+  const { status, used } = parsed.value
   if (status === "no_match") return { outcome: "withheld", reason: "no_match" }
   if (status === "refused") return { outcome: "withheld", reason: "declined" }
   if (status === "withheld") return { outcome: "withheld", reason: "verbatim" }
-  const answer = hideSecrets(parsed.value.answer, { under: askedFor(question) })
+  // Read again: the owner may have closed something while core was answering.
+  const sources = sourcesProblem(context, used)
+  if (typeof sources === "string")
+    return { outcome: "withheld", reason: sources }
+  const { cap, ...hidden } = sources
+  const answer = cutToWords(
+    maskedText(
+      maskText(parsed.value.answer, {
+        ...hidden,
+        ...sensitiveWords(sensitivity),
+        // "What is the wifi password?" over a bare word says that the word is one.
+        under: askedFor(question),
+      })
+    ),
+    cap
+  )
+  if (answer.replaceAll(HIDDEN, "").trim() === "")
+    return { outcome: "withheld", reason: "sensitive" }
   const reason = withholdReason(answer, sensitivity)
   if (reason !== null) return { outcome: "withheld", reason }
   return { outcome: "ok", value: { status: "answered", answer } }

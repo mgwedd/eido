@@ -93,7 +93,7 @@ describe("describeTransition", () => {
   it.each([
     ["pending", "policy", null, "Asked for your approval"],
     ["approved", "approver", null, "You approved it"],
-    ["approved", "policy", null, "Allowed by your permission settings"],
+    ["approved", "policy", null, "Allowed by your rules"],
     ["rejected", "approver", "wrong_content", "You rejected it"],
     ["rejected", "approver", "edited", "Replaced by your edit"],
     ["rejected", "policy", "no_writer", "Not allowed by eido's rules"],
@@ -102,6 +102,13 @@ describe("describeTransition", () => {
       "system",
       "approval_mismatch",
       "Stopped, because it no longer matched what was shown",
+    ],
+    ["rejected", "policy", "closed", "Not allowed by your rules"],
+    [
+      "rejected",
+      "system",
+      "closed",
+      "Your rules no longer let this be done, so eido let it go",
     ],
     [
       "rejected",

@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  ArrowLeft,
   CircleSlash,
   Logs,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
 } from "@eido/ui/components/trace"
 import { ActivityRowsSkeleton } from "@/components/skeletons"
 import { ActivityHistory } from "@/components/activity-history"
+import { ActivityRun, UndoRun } from "@/components/activity-run"
 import { ExecOutcomeSection } from "@/components/exec-outcome-section"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
@@ -43,6 +45,7 @@ import {
   entryConnector,
   entryName,
   entryTitle,
+  formatDayTime,
   formatTime,
   formatTimestamp,
   groupByDay,
@@ -50,15 +53,25 @@ import {
   intentIdOf,
   loadAudit,
   loadChain,
+  loadRun,
   mergePage,
   mergeRefresh,
   nextCursor,
   rowKind,
   type AuditEntry,
+  type AuditRun,
   type AuditView,
   type ChainLoad,
+  type RunLoad,
   type RowKind,
 } from "@/lib/activity"
+import {
+  activityLines,
+  changesText,
+  kindsText,
+  mergeRuns,
+  partyName,
+} from "@/lib/activity-runs"
 import type { ThingsTodos } from "@/lib/queue/todos"
 
 type ChainState =
@@ -71,6 +84,8 @@ type ListState =
   | {
       status: "ready"
       entries: AuditEntry[]
+      /** The runs those rows belong to, as last read. */
+      runs: AuditRun[]
       /** The lowest seq loaded when the gate has more; null on the last page. */
       cursor: number | null
       more: "idle" | "loading" | "error"
@@ -121,6 +136,7 @@ function useAuditList() {
       setState({
         status: "ready",
         entries: next.entries,
+        runs: next.runs,
         cursor: nextCursor(next.entries, next.nextBefore),
         more: "idle",
       })
@@ -159,6 +175,7 @@ function useAuditList() {
         setState({
           status: "ready",
           entries,
+          runs: mergeRuns(current.runs, next.runs),
           cursor: nextCursor(entries, next.nextBefore),
           more: "idle",
         })
@@ -176,6 +193,7 @@ function useAuditList() {
         current.status === "ready"
           ? {
               ...current,
+              runs: mergeRuns(current.runs, next.runs),
               ...mergeRefresh(
                 current.entries,
                 current.cursor,
@@ -340,7 +358,7 @@ function ActivityRow({
           {intentId ? (
             <Link
               href={intentHref(intentId)}
-              className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-2 md:min-h-7"
+              className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-2 md:pointer-fine:min-h-7"
             >
               See every step
             </Link>
@@ -362,15 +380,49 @@ function ActivityRow({
   )
 }
 
-function EntryGroups({
+/** The rows of an opened run, which names its to-dos as the rest of the list does. */
+function RunRows({
   entries,
   onUndoSettled,
 }: {
   entries: readonly AuditEntry[]
   onUndoSettled: () => void
 }) {
-  const groups = groupByDay(entries)
   const todos = useThingsTodos(entries)
+  return entries.map((entry) => (
+    <ActivityRow
+      key={entry.seq}
+      entry={entry}
+      todos={todos}
+      onUndoSettled={onUndoSettled}
+    />
+  ))
+}
+
+function EntryGroups({
+  entries,
+  runs,
+  onUndoSettled,
+}: {
+  entries: readonly AuditEntry[]
+  runs: readonly AuditRun[]
+  onUndoSettled: () => void
+}) {
+  const lines = React.useMemo(
+    () => activityLines(entries, runs),
+    [entries, runs]
+  )
+  const runAt = new Map(lines.map(({ entry, run }) => [entry, run]))
+  const groups = groupByDay(lines.map(({ entry }) => entry))
+  const todos = useThingsTodos(entries)
+  const row = (entry: AuditEntry) => (
+    <ActivityRow
+      key={entry.seq}
+      entry={entry}
+      todos={todos}
+      onUndoSettled={onUndoSettled}
+    />
+  )
   return (
     <div className="flex flex-col">
       {groups.map((group) => (
@@ -382,14 +434,25 @@ function EntryGroups({
             {group.label}
           </h2>
           <ul>
-            {group.entries.map((entry) => (
-              <ActivityRow
-                key={entry.seq}
-                entry={entry}
-                todos={todos}
-                onUndoSettled={onUndoSettled}
-              />
-            ))}
+            {group.entries.map((entry) => {
+              const run = runAt.get(entry)
+              return run === undefined ? (
+                row(entry)
+              ) : (
+                <ActivityRun
+                  key={run.of.id}
+                  run={run.of}
+                  entries={run.entries}
+                  todos={todos}
+                  onSettled={onUndoSettled}
+                  onSignedOut={signedOut}
+                >
+                  {(changes) => (
+                    <RunRows entries={changes} onUndoSettled={onUndoSettled} />
+                  )}
+                </ActivityRun>
+              )
+            })}
           </ul>
         </section>
       ))}
@@ -447,7 +510,7 @@ function ActivityBody({
       <p role="status" className="text-sm text-muted-foreground">
         {view === "all"
           ? "No activity yet."
-          : "Nothing done yet. Turn on Show reads to see what eido looked at."}
+          : "Nothing done yet. Turn on Show reads to see what Eido looked at."}
       </p>
     )
   return (
@@ -457,7 +520,11 @@ function ActivityBody({
           ? "1 entry loaded"
           : `${state.entries.length} entries loaded`}
       </p>
-      <EntryGroups entries={state.entries} onUndoSettled={onUndoSettled} />
+      <EntryGroups
+        entries={state.entries}
+        runs={state.runs}
+        onUndoSettled={onUndoSettled}
+      />
       {state.more === "error" ? (
         <OutcomeLine role="alert">Could not load more entries.</OutcomeLine>
       ) : null}
@@ -515,9 +582,112 @@ function ActivityList() {
   )
 }
 
-/** `/activity`, or `/activity?intent=<id>` for one intent's history. */
-function ActivityView({ intentId }: { intentId?: string }) {
-  return intentId ? <ActivityHistory intentId={intentId} /> : <ActivityList />
+type RunState =
+  { status: "loading" } | Exclude<RunLoad, { status: "unauthenticated" }>
+
+/** One run by itself, where an alert about many changes leads: all of it, with Undo and Stop. */
+function ActivityRunPage({ runId }: { runId: string }) {
+  const [state, setState] = React.useState<RunState>({ status: "loading" })
+  const [attempt, setAttempt] = React.useState(0)
+  React.useEffect(() => {
+    const controller = new AbortController()
+    void loadRun(runId, controller.signal).then((next) => {
+      if (controller.signal.aborted) return
+      if (next.status === "unauthenticated") return signedOut()
+      setState((now) =>
+        now.status === "ready" && next.status !== "ready" ? now : next
+      )
+    })
+    return () => controller.abort()
+  }, [runId, attempt])
+  const refresh = () => setAttempt((n) => n + 1)
+  useRefreshOnReturn(refresh)
+  const todos = useThingsTodos(state.status === "ready" ? state.entries : [])
+  const run = state.status === "ready" ? state.run : undefined
+  return (
+    <>
+      <header className="flex flex-col gap-1">
+        <Link
+          href="/activity"
+          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft aria-hidden className="size-4" />
+          Back to Activity
+        </Link>
+        <h1 className="text-xl font-semibold tracking-tight">
+          {run === undefined
+            ? "Changes"
+            : `${partyName(run.party)} made ${changesText(run.changes)}`}
+        </h1>
+        {run === undefined ? null : (
+          <p className="text-sm text-muted-foreground">
+            {kindsText(run.kinds)} · {formatDayTime(run.to)}
+          </p>
+        )}
+      </header>
+      {state.status === "loading" ? (
+        <>
+          <p role="status" className="sr-only">
+            Loading the changes…
+          </p>
+          <ActivityRowsSkeleton />
+        </>
+      ) : null}
+      {state.status === "error" || state.status === "offline" ? (
+        <>
+          <OutcomeLine role="alert">Could not load these changes.</OutcomeLine>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setState({ status: "loading" })
+              refresh()
+            }}
+            className="min-h-11 self-start"
+          >
+            Retry
+          </Button>
+        </>
+      ) : null}
+      {state.status === "ready" && state.entries.length === 0 ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Nothing was changed here.
+        </p>
+      ) : null}
+      {state.status === "ready" && run !== undefined ? (
+        <UndoRun
+          run={run}
+          entries={state.entries}
+          todos={todos}
+          onSettled={refresh}
+          onSignedOut={signedOut}
+        />
+      ) : null}
+      {state.status === "ready" && state.entries.length > 0 ? (
+        <ul className="flex flex-col">
+          <RunRows entries={state.entries} onUndoSettled={refresh} />
+        </ul>
+      ) : null}
+    </>
+  )
+}
+
+/**
+ * `/activity`, `/activity?intent=<id>` for one change's history, or `/activity?run=<id>` for the
+ * run a change belongs to.
+ */
+function ActivityView({
+  intentId,
+  runId,
+}: {
+  intentId?: string
+  runId?: string
+}) {
+  if (intentId) return <ActivityHistory intentId={intentId} />
+  return runId ? (
+    <ActivityRunPage key={runId} runId={runId} />
+  ) : (
+    <ActivityList />
+  )
 }
 
 export { ActivityBody, ActivityView, ChainBanner }

@@ -22,7 +22,7 @@ describe("editIntent", () => {
     gateAnswers(new TypeError("offline"))
     expect(await editIntent("i-1", INTENT)).toEqual({
       ok: false,
-      error: { code: "network", message: "The gate could not be reached." },
+      error: { code: "network", message: "No connection to your Mac." },
     })
   })
 
@@ -45,7 +45,7 @@ describe("editIntent", () => {
     )
     expect(await editIntent("i-1", INTENT)).toEqual({
       ok: false,
-      error: { code: "other", message: "The gate answered 503." },
+      error: { code: "other", message: "Eido could not do this (503)." },
     })
   })
 
@@ -53,7 +53,7 @@ describe("editIntent", () => {
     gateAnswers(new Response("oops", { status: 500 }))
     expect(await editIntent("i-1", INTENT)).toEqual({
       ok: false,
-      error: { code: "other", message: "The gate answered 500." },
+      error: { code: "other", message: "Eido could not do this (500)." },
     })
   })
 
@@ -61,7 +61,7 @@ describe("editIntent", () => {
     gateAnswers(Response.json({ intentId: "i-2" }))
     expect(await editIntent("i-1", INTENT)).toEqual({
       ok: false,
-      error: { code: "other", message: "The gate sent an unreadable result." },
+      error: { code: "other", message: "Eido’s answer could not be read." },
     })
   })
 })

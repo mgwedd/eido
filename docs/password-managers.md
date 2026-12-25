@@ -82,4 +82,4 @@ A vendor with no item keeps using the key typed on Admin, Inference, if there is
 
 ## Turning it off
 
-Take the items off and sign, or choose "Remove the token". Then revoke the token in the manager. `bws` can go on using a session it started until that session ends, so remove the token in eido too, which deletes the session. Removing the two lines from `stack.env` stops the gate from running the command at all.
+Take the items off, or choose "Remove the token". Taking something away takes a tap, not your passkey. Then revoke the token in the manager. `bws` can go on using a session it started until that session ends, so remove the token in eido too, which deletes the session. Removing the two lines from `stack.env` stops the gate from running the command at all.

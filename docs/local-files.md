@@ -19,7 +19,7 @@ Pin the `filesManifest()` connector through the ordinary signed manifest ceremon
 - `POST /file-roots/complete`: `{ "roots": <returned roots object>, "authorization": { "id": <approval id>, "nonce": <nonce>, "assertion": <WebAuthn assertion> } }`. The gate first asks the helper to identify every root again; a root whose canonical path, `dev` or `ino` changed since prepare, or that is gone, is refused with `409 {"code": "root_changed", "rootId": <its id>}`, and nothing is stored or consumed. Without the helper, or when it fails, complete answers `503 unavailable`.
 - `GET /file-roots` (phone listener, session required): the currently approved roots, re-verified against their signed approval and audit row; `{ "roots": [] }` when none verify.
 
-On the phone listener a valid session is necessary but never sufficient: only a fresh owner WebAuthn assertion over the prepared challenge stores roots, exactly as on the control socket.
+On the phone listener a valid session is not enough to add or change a root: only a fresh owner WebAuthn assertion over the prepared challenge stores roots, exactly as on the control socket. Taking a root off the list needs only the session: `POST /control/narrow` with target `file-roots` and the roots that stay, each exactly as signed (ADR 0023).
 
 Create the root and its trash directory before approval. A replaced directory no longer matches its signed identity; it must be explicitly reapproved. Unsigned, replayed, changed and cross-target authorizations are refused. Root signing UI design is tracked in #467; no automatic signing is provided.
 
@@ -33,7 +33,7 @@ The core facade provides `file_read_text`, `file_read_pdf_text` and `files_searc
 
 ## Writes and recovery
 
-`file_create`, `file_rename` and `file_move` default to auto. `file_delete` always requires signed approval and moves bytes to Eido Trash. Core returns only `{intentId}`; the receipt is not a claim that execution succeeded. Gate failures are propagated and uncertain proposals are not retried automatically.
+`file_create`, `file_rename` and `file_move` run without asking where the access rules let eido make some changes to documents without asking, which is the default, and otherwise take a tap (ADR 0023). `file_delete` always requires signed approval and moves bytes to Eido Trash. Core returns only `{intentId}`; the receipt is not a claim that execution succeeded. Gate failures are propagated and uncertain proposals are not retried automatically.
 
 All execution uses signed roots and exclusive/no-replace native operations. Existing destination files, including dangling links, are preserved. The executor claims each attempt durably and does not retry an unresolved upstream outcome. Successful receipts and inverse operations are audit-bound. Undo restores moves/renames, moves created files into Trash, and restores approved Trash actions without overwriting an occupied original path. Root changes, modified inverses, revoked approvals and collisions fail closed. No permanent-delete operation exists. User data stays recoverable in its current location or Trash after refusal or uncertainty.
 

@@ -31,9 +31,10 @@ import {
   SettingsSectionSkeleton,
   SimpleFinRowsSkeleton,
 } from "@/components/skeletons"
-import { Switch } from "@eido/ui/components/switch"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
+import { AccessReviewMark } from "@/components/access-review-line"
 import { AdminProvider } from "@/components/admin-step-up"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
 import { PasskeyManager } from "@/components/passkey-manager"
 import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
@@ -58,18 +59,13 @@ import {
   loadBackupStatus,
   loadFileRoots,
   loadPasskeys,
-  loadPermissions,
-  reasonLabel,
-  TIER_LABELS,
   type AboutInfo,
   type BackupStatus,
   type ChainStatus,
   type FileRoots,
   type Passkey,
-  type PermissionList,
   type SectionLoad,
 } from "@/lib/settings"
-import { describeKind } from "@/lib/today"
 import {
   balanceLine,
   loadSimpleFinAccounts,
@@ -106,7 +102,6 @@ type RecoveryLoad =
 type SettingsData = {
   recovery: RecoveryLoad
   passkeys: Settled<Passkey[]>
-  permissions: Settled<PermissionList>
   backup: Settled<BackupStatus>
   chain: Settled<ChainStatus>
   fileRoots: Settled<FileRoots>
@@ -117,13 +112,9 @@ type SettingsState =
 
 /** Whether any part of the page could not be read. */
 function anyFailed(data: SettingsData): boolean {
-  return [
-    data.passkeys,
-    data.permissions,
-    data.backup,
-    data.chain,
-    data.fileRoots,
-  ].some((part) => part.status === "offline" || part.status === "error")
+  return [data.passkeys, data.backup, data.chain, data.fileRoots].some(
+    (part) => part.status === "offline" || part.status === "error"
+  )
 }
 
 function useSettings(): { state: SettingsState; retry: () => void } {
@@ -134,16 +125,14 @@ function useSettings(): { state: SettingsState; retry: () => void } {
     const controller = new AbortController()
     void Promise.all([
       loadPasskeys(controller.signal),
-      loadPermissions(controller.signal),
       loadBackupStatus(controller.signal),
       loadAuditChain(controller.signal),
       loadFileRoots(controller.signal),
       loadCredentialStatus(controller.signal),
-    ]).then(([passkeys, permissions, backup, chain, fileRoots, credential]) => {
+    ]).then(([passkeys, backup, chain, fileRoots, credential]) => {
       if (controller.signal.aborted) return
       if (
         passkeys.status === "unauthenticated" ||
-        permissions.status === "unauthenticated" ||
         backup.status === "unauthenticated" ||
         chain.status === "unauthenticated" ||
         fileRoots.status === "unauthenticated"
@@ -162,7 +151,6 @@ function useSettings(): { state: SettingsState; retry: () => void } {
           passkeys.status === "ready"
             ? { status: "ready", value: passkeys.value.passkeys }
             : passkeys,
-        permissions,
         backup,
         chain,
         fileRoots,
@@ -301,14 +289,14 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
     setAttempt((n) => n + 1)
   }
 
-  const toggle = (on: boolean) => {
+  const toggle = () => {
     if (status === null || busy) return
     setBusy(true)
     setProblem(null)
     const run =
-      on || status.status !== "subscribed"
-        ? subscribePush(push)
-        : unsubscribePush(push, status.id)
+      status.status === "subscribed"
+        ? unsubscribePush(push, status.id)
+        : subscribePush(push)
     void run.then((result) => {
       if (result.ok) setStatus(result.value)
       else if ("expired" in result) toUnlock()
@@ -342,12 +330,18 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
             </span>
           )}
         </div>
-        <Switch
-          aria-label="Push on this device"
-          checked={status?.status === "subscribed"}
-          disabled={!ready || busy}
-          onCheckedChange={toggle}
-        />
+        {ready ? (
+          <ConfirmButton
+            strength={status.status === "subscribed" ? "tap" : "passkey"}
+            action={
+              status.status === "subscribed" ? "Turn off push" : "Turn on push"
+            }
+            variant="outline"
+            busy={busy}
+            className="min-h-11"
+            onConfirm={toggle}
+          />
+        ) : null}
       </div>
       {failed ? (
         <>
@@ -452,86 +446,48 @@ function PasskeysSection({
   )
 }
 
-function PermissionsSection({ load }: { load: SettingsData["permissions"] }) {
+function AccessSection() {
   return (
-    <Section
-      id="assistant"
-      title="Assistant behaviour"
-      tip="What Eido may do by itself, what waits for your approval and what it never does. This list only changes on the Mac. For what Claude suggests, open Claude access: there you can let a change run without asking."
-    >
+    <Section id="access" title="Access">
       <SignedPageRow
-        title="Claude access"
-        description="What Claude can see and suggest, and what runs without asking"
-        href="/settings/assistant"
+        title="Who gets what"
+        description="What Claude and Eido may see and do"
+        href="/settings/access"
+        mark={<AccessReviewMark />}
       />
-      {load.status === "ready" ? (
-        <ul className="flex flex-col divide-y divide-border">
-          {load.value.tiers.map((row) => {
-            const why = reasonLabel(row.reason)
-            return (
-              <li
-                key={row.kind}
-                className="flex min-h-11 items-center justify-between gap-3 py-2"
-              >
-                <span className="min-w-0 text-sm break-words">
-                  {describeKind(row.kind)}
-                </span>
-                <span className="flex shrink-0 items-center gap-1">
-                  <Badge
-                    variant={
-                      row.tier === "forbidden"
-                        ? "destructive"
-                        : row.tier === "approval"
-                          ? "default"
-                          : "outline"
-                    }
-                  >
-                    {TIER_LABELS[row.tier]}
-                  </Badge>
-                  {why ? (
-                    <InfoTip
-                      label={`Why not allowed: ${describeKind(row.kind)}`}
-                    >
-                      {why}
-                    </InfoTip>
-                  ) : null}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-      ) : (
-        <SectionError load={load} what="Permissions" />
-      )}
       <SignedPageRow
         title="Password manager"
-        description="Model API keys eido reads from your password manager"
+        description="Model API keys Eido reads from your password manager"
         href="/settings/pass"
       />
       <SignedPageRow
         title="Proton Drive"
-        description="Shared folders eido may read and search"
+        description="Shared folders Eido may read and search"
         href="/settings/drive"
       />
     </Section>
   )
 }
 
-/** The way to a page of settings the owner signs (ADR 0019, 0021, 0022). */
+/** The way to a page of settings the owner signs (ADR 0021, 0022, 0023). */
 function SignedPageRow({
   title,
   description,
   href,
+  mark,
 }: {
   title: string
   description: string
   href: string
+  /** Something about it that waits for the owner. */
+  mark?: React.ReactNode
 }) {
   return (
     <div className="flex min-h-11 items-center justify-between gap-3">
       <span className="flex min-w-0 flex-col">
         <span className="text-sm">{title}</span>
         <span className="text-xs text-muted-foreground">{description}</span>
+        {mark}
       </span>
       <Link
         href={href}
@@ -587,7 +543,7 @@ function DataSection({
     <Section
       id="data"
       title="Data"
-      tip="Encrypted backups run on the Mac. The gate checks snapshot freshness; a backup older than 36 hours is marked stale."
+      tip="Encrypted backups run on the Mac. Eido checks how old the newest one is; a backup older than 36 hours is marked stale."
     >
       {load.status === "ready" ? (
         <div className="flex items-center justify-between gap-3">
@@ -977,7 +933,7 @@ function SecuritySection({ load }: { load: SettingsData["chain"] }) {
     <Section
       id="security"
       title="Security"
-      tip="The audit log links every row to the one before it. The gate checks the chain; a broken link means the log was changed."
+      tip="The audit log links every row to the one before it. Eido checks the chain; a broken link means the log was changed."
     >
       {load.status === "ready" ? (
         <div className="flex flex-col gap-1">
@@ -1074,7 +1030,7 @@ function SettingsBody({
         <AppearanceSection key="appearance" />
         <NotificationsSection key="notifications" device={pushDevice} />
         <SettingsSectionSkeleton section="passkeys" />
-        <SettingsSectionSkeleton section="permissions" />
+        <AccessSection key="access" />
         <SettingsSectionSkeleton section="data" />
         <SimpleFinAccountsSection key="simplefin" />
         <SettingsSectionSkeleton section="security" />
@@ -1092,7 +1048,7 @@ function SettingsBody({
         recovery={state.recovery}
         now={now}
       />
-      <PermissionsSection load={state.permissions} />
+      <AccessSection key="access" />
       <DataSection load={state.backup} fileRoots={state.fileRoots} />
       <SimpleFinAccountsSection key="simplefin" />
       <SecuritySection load={state.chain} />

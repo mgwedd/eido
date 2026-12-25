@@ -8,12 +8,9 @@ import {
   loadAuditChain,
   loadBackupStatus,
   loadPasskeys,
-  loadPermissions,
-  reasonLabel,
   shortFingerprint,
   isRevoked,
   revocable,
-  TIER_LABELS,
 } from "../lib/settings"
 import {
   activePasskey,
@@ -23,7 +20,6 @@ import {
   chainBroken,
   chainOk,
   chainOneRow,
-  permissions,
   revokedPasskey,
 } from "./fixtures/settings"
 
@@ -51,20 +47,14 @@ describe("loadSection", () => {
       json(
         requestUrl(input).endsWith("/passkeys")
           ? { passkeys: [activePasskey] }
-          : requestUrl(input).endsWith("/permissions")
-            ? permissions
-            : requestUrl(input).endsWith("/backup/status")
-              ? backupFresh
-              : chainOk
+          : requestUrl(input).endsWith("/backup/status")
+            ? backupFresh
+            : chainOk
       )
     )
     expect(await loadPasskeys(signal())).toEqual({
       status: "ready",
       value: { passkeys: [activePasskey] },
-    })
-    expect(await loadPermissions(signal())).toEqual({
-      status: "ready",
-      value: permissions,
     })
     expect(await loadBackupStatus(signal())).toEqual({
       status: "ready",
@@ -76,7 +66,6 @@ describe("loadSection", () => {
     })
     expect(fn.mock.calls.map((c) => c[0])).toEqual([
       "/api/gate/passkeys",
-      "/api/gate/permissions",
       "/api/gate/backup/status",
       "/api/gate/audit/chain",
     ])
@@ -140,12 +129,6 @@ describe("labels", () => {
   test("a device key is revocable while any other key remains", () => {
     expect(revocable([activePasskey, deviceKey], deviceKey)).toBe(true)
     expect(revocable([deviceKey, revokedPasskey], deviceKey)).toBe(false)
-  })
-  test("tiers and reasons", () => {
-    expect(TIER_LABELS.approval).toBe("Needs approval")
-    expect(reasonLabel(undefined)).toBeNull()
-    expect(reasonLabel("connector_disabled")).toBe("Its connector is off.")
-    expect(reasonLabel("something_new")).toBe("something_new")
   })
   test("chain summary and reason", () => {
     expect(chainSummary(chainOk)).toBe("OK, 42 rows")

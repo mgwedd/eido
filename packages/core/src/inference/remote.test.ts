@@ -5,6 +5,9 @@ import type {
 import { describe, expect, test } from "vitest"
 import { fence, toMaterial } from "./fence"
 import type { RemoteRefusalReason } from "./remote"
+import { withoutSecrets } from "../access/text"
+import { PLAN_SCHEMA, PLAN_SYSTEM } from "../ask/plan"
+import { MERGE_SYSTEM, SECTION_SYSTEM } from "../digest/build"
 import {
   RemoteRequestRefusedError,
   createRemoteClient,
@@ -54,6 +57,18 @@ function refusalOf(request: InferenceRequest): unknown {
   }
   return undefined
 }
+
+describe("the prompts that may leave the Mac", () => {
+  // The gate refuses a request that holds a password or a code, its system text included.
+  test.each([
+    ["ask.plan", PLAN_SYSTEM],
+    ["the plan's schema", JSON.stringify(PLAN_SCHEMA)],
+    ["a mail section", SECTION_SYSTEM],
+    ["merged mail lines", MERGE_SYSTEM],
+  ])("%s holds nothing the gate would take for a secret", (_, text) => {
+    expect(withoutSecrets(text)).toBe(text)
+  })
+})
 
 describe("a reply with no token counts", () => {
   test("reports the estimate and does not claim the reply was cut off", async () => {

@@ -25,7 +25,7 @@ function ExecOutcomeBanner({
       </Alert>
       <Link
         href="/activity"
-        className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-2 md:min-h-8"
+        className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-2 md:pointer-fine:min-h-8"
       >
         See in Activity
       </Link>

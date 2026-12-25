@@ -21,7 +21,8 @@ import {
   submitControl,
   type SubmitOutcome,
 } from "@/lib/admin/control"
-import type { Signer } from "@/lib/admin/connectors"
+import type { Signer, Tapper } from "@/lib/admin/connectors"
+import { changeStrength, narrow, opensAfterAll } from "@/lib/narrow"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 
 const ROUTES_PATH = "/inference/routes"
@@ -617,15 +618,26 @@ export async function checkedRoutes(
 }
 
 /**
- * Replaces the whole list. Prepares it, checks on this device that the gate bound exactly this
- * list, shows it for signing, and on Sign sends the list the gate prepared with the assertion.
+ * Replaces the whole list. A list that only takes routes away is stored on a tap. Any other is
+ * prepared, checked on this device to be exactly this list, shown for signing, and on Sign sent as
+ * the gate prepared it with the assertion.
  */
 export async function saveRoutes(
-  signed: Signer,
+  { signed, tapped }: { signed: Signer; tapped: Tapper },
+  saved: readonly DraftBucket[],
   draft: readonly DraftBucket[],
   fields: readonly (readonly [string, string])[]
 ): Promise<SaveResult> {
   const routes = toRoutes(draft)
+  if (changeStrength("inference-routes", toRoutes(saved), routes) === "tap") {
+    const closed = await tapped({ action: "Remove these routes", fields }, () =>
+      narrow("inference-routes", routes)
+    )
+    if (closed.kind === "ok") return { kind: "saved" }
+    if (closed.kind === "cancelled") return { kind: "cancelled" }
+    if (!opensAfterAll(closed))
+      return { kind: "refused", reason: reasonOf(closed, "list") }
+  }
   const prepared = await callGate(
     "/inference/routes/prepare",
     validateGateInferenceRoutesPrepared,
@@ -657,11 +669,11 @@ export async function saveRoutes(
 }
 
 /** What the key ceremony signs; the gate builds the same payload and the device compares. */
-function keyPayload(vendor: InferenceVendor, action: "set" | "remove") {
+function keyPayload(vendor: InferenceVendor) {
   return {
-    action: `inference.key.${action}`,
+    action: "inference.key.set",
     vendor,
-    ...(action === "set" && vendor === "gemini"
+    ...(vendor === "gemini"
       ? { notice: "use a billing-enabled (paid tier) key" }
       : {}),
   }
@@ -670,34 +682,33 @@ function keyPayload(vendor: InferenceVendor, action: "set" | "remove") {
 /** The text of a key, as the field holds it: nothing here keeps it. */
 export type KeyReader = () => string
 
-export async function changeKey(
+/** Seals a vendor's key in the gate's vault, signed with the passkey. */
+export async function setKey(
   signed: Signer,
   vendor: InferenceVendor,
-  action: "set" | "remove",
   readKey: KeyReader
 ): Promise<SaveResult> {
-  if (action === "set" && !KEY_PATTERN.test(readKey().trim()))
+  if (!KEY_PATTERN.test(readKey().trim()))
     return {
       kind: "refused",
       reason: "a key is 8–512 printable characters with no spaces",
     }
   const prepared = await prepareControl({
     preparePath: "/inference/keys/prepare",
-    prepareBody: { vendor, action },
+    prepareBody: { vendor, action: "set" },
     target: `inference_key:${vendor}`,
-    payload: keyPayload(vendor, action),
+    payload: keyPayload(vendor),
   })
   if (prepared.kind === "expired") return { kind: "expired" }
   if (prepared.kind !== "ok")
     return { kind: "refused", reason: reasonOf(prepared, "key change") }
-  const notice = action === "set" && vendor === "gemini"
   const outcome = await signed(
     {
-      action: `${action === "set" ? "Set" : "Remove"} the ${VENDOR_LABELS[vendor]} key`,
+      action: `Set the ${VENDOR_LABELS[vendor]} key`,
       fields: [
         ["Vendor", VENDOR_LABELS[vendor]],
         ["Host", vendorHost(vendor)],
-        ...(notice
+        ...(vendor === "gemini"
           ? [["Notice", "Use a billing-enabled (paid tier) key"] as const]
           : []),
       ],
@@ -706,13 +717,42 @@ export async function changeKey(
     () =>
       submitControl(
         prepared.value,
-        action === "set" ? "/inference/keys/set" : "/inference/keys/remove",
+        "/inference/keys/set",
         validateGateInferenceKeySaved,
-        () =>
-          action === "set" ? { vendor, key: readKey().trim() } : { vendor },
+        () => ({ vendor, key: readKey().trim() }),
         "authorization"
       )
   )
+  return keyResult(outcome)
+}
+
+/**
+ * Deletes a vendor's key from the gate's vault. It only takes something away, so it needs the
+ * session and no passkey (ADR 0023).
+ */
+export async function removeKey(
+  tapped: Tapper,
+  vendor: InferenceVendor
+): Promise<SaveResult> {
+  return keyResult(
+    await tapped(
+      {
+        action: `Remove the ${VENDOR_LABELS[vendor]} key`,
+        fields: [
+          ["Vendor", VENDOR_LABELS[vendor]],
+          ["Effect", "Deletes it from the gate's vault"],
+        ],
+      },
+      () =>
+        callGate("/inference/keys/remove", validateGateInferenceKeySaved, {
+          method: "POST",
+          body: { vendor },
+        })
+    )
+  )
+}
+
+function keyResult(outcome: SubmitOutcome<unknown>): SaveResult {
   if (outcome.kind === "ok") return { kind: "saved" }
   if (outcome.kind === "cancelled") return { kind: "cancelled" }
   return { kind: "refused", reason: reasonOf(outcome, "key change") }

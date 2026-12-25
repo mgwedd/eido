@@ -76,7 +76,7 @@ describe("Queue states", () => {
     const view = await render()
     expect(view.querySelector("article h2")?.textContent).toBe("Email · Reply")
     expect(view.querySelector('[role="alert"]')?.textContent).toContain(
-      "Could not load the payload."
+      "Could not load this change."
     )
     const approve = [...view.querySelectorAll("button")].find((b) =>
       b.textContent?.startsWith("Approve")

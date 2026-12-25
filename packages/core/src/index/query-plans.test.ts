@@ -30,6 +30,12 @@ const LOOKUPS = [
             AND t.body = '' LIMIT 1`,
   },
   {
+    name: "the files attached to a mail",
+    step: "SEARCH t USING INDEX document_text_attachment_of (attachment_of=?)",
+    sql: `SELECT t.title, t.body FROM document_text t CROSS JOIN documents d ON d.sha256 = t.sha256
+          WHERE t.attachment_of = ? AND d.source = ?`,
+  },
+  {
     name: "the mail of a thread",
     step: "SEARCH t USING INDEX document_text_thread_id (thread_id=?)",
     sql: `SELECT d.sha256 FROM documents d JOIN document_text t ON t.sha256 = d.sha256

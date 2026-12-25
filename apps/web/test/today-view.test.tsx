@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { accessRules, accessView } from "./fixtures/access"
 import { TodayView } from "../components/needs-you"
 import { storeRegistration } from "./push-device"
 import { eventsReply } from "./fixtures/today-events"
@@ -57,7 +58,9 @@ test("lists pending intents from the gate, oldest first, and counts them in the 
   })
   vi.stubGlobal("fetch", fetchMock)
   await render()
-  expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/gate/approvals")
+  expect(fetchMock.mock.calls.map(([url]) => toUrlString(url))).toContain(
+    "/api/gate/approvals"
+  )
   const rows = [
     ...container.querySelectorAll('[aria-labelledby="needs-you-heading"] li'),
   ].map((li) => li.textContent)
@@ -66,6 +69,37 @@ test("lists pending intents from the gate, oldest first, and counts them in the 
   expect(
     container.querySelector("h1")?.nextElementSibling?.textContent
   ).toContain("2 items need you")
+})
+
+test("counts what waits beyond the gate's list, and says once that new defaults wait", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) => {
+      const path = toUrlString(url)
+      if (path === "/api/gate/access")
+        return Promise.resolve(
+          Response.json(
+            accessView({
+              rules: accessRules({ dial: 0, groups: [], lines: [] }),
+              chosen: false,
+              review: true,
+              stopped: ["replies"],
+            })
+          )
+        )
+      return Promise.resolve(
+        path.includes("/api/gate/approvals")
+          ? Response.json({ intents: pendingIntents.slice(0, 1), total: 640 })
+          : new Response(null, { status: 404 })
+      )
+    })
+  )
+  await render()
+  expect(container.textContent).toContain("Needs you · 640")
+  expect(container.textContent).toContain("639 more in the Queue")
+  expect(container.textContent).toContain(
+    "Claude can’t see who is owed a reply until you let it."
+  )
 })
 
 test("says how many more wait when the card does not show them all", async () => {
@@ -101,8 +135,22 @@ test("says how many more wait when the card does not show them all", async () =>
 test("changes that did not go through are one row to the Did not run section, counted once", async () => {
   const at = new Date(Date.now() - 60_000).toISOString()
   const items = [
-    { id: "w-1", kind: "things.add_todo", outcome: "failed", code: "x", at },
-    { id: "w-2", kind: "email.send", outcome: "refused", code: "x", at },
+    {
+      id: "w-1",
+      kind: "things.add_todo",
+      party: "claude",
+      outcome: "failed",
+      code: "x",
+      at,
+    },
+    {
+      id: "w-2",
+      kind: "email.send",
+      party: "eido",
+      outcome: "refused",
+      code: "x",
+      at,
+    },
   ]
   vi.stubGlobal(
     "fetch",
