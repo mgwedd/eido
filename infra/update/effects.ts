@@ -36,6 +36,7 @@ import { ANSWER_MS, MAX_ANSWER_BYTES, type Ask } from "./checks.ts"
 import { createCommand } from "./command.ts"
 import {
   databasePaths,
+  DATABASES,
   databaseState,
   nothingDecided,
   restoreDatabase,
@@ -204,7 +205,10 @@ export function tooFull(
   )
 }
 
-/** Removes the copies of the databases that `history` does not name; whether there were any. */
+/**
+ * Removes the copies of the databases that `history` does not name, and of those it names the ones
+ * that go with every update; whether there were any.
+ */
 export function forgetCopies(
   layout: AppLayout,
   history: History,
@@ -212,10 +216,18 @@ export function forgetCopies(
 ): boolean {
   if (!existsSync(layout.backup)) return false
   const kept = stillKept(history, now)
-  const copies = readdirSync(layout.backup).filter(
-    (name) => !kept.some(({ backup }) => backup === name)
-  )
-  for (const name of copies) removeTree(join(layout.backup, name))
+  const copies = readdirSync(layout.backup)
+    .flatMap((name) =>
+      kept.some(({ backup }) => backup === name)
+        ? DATABASES.flatMap((database) =>
+            database.brief === true
+              ? join(layout.backup, name, `${database.name}.db`)
+              : []
+          )
+        : join(layout.backup, name)
+    )
+    .filter((path) => existsSync(path))
+  for (const path of copies) removeTree(path)
   return copies.length > 0
 }
 

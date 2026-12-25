@@ -130,7 +130,15 @@ export function macSteps(input: {
     .slice(0, MAX_STEPS)
 }
 
-/** The news the running version does not have, newest file name first. */
+/** The day in a note's file name; none for a name without one. */
+const dayOf = (name: string): string =>
+  /^\d{4}-\d{2}-\d{2}/.exec(name)?.[0] ?? ""
+
+/** The newest day first, and within a day by name: a number there says what the owner meets first. */
+const inOrder = (a: string, b: string): number =>
+  dayOf(b).localeCompare(dayOf(a)) || a.localeCompare(b)
+
+/** The news the running version does not have, in the order the owner reads it. */
 export async function newsBetween(
   source: Pick<Source, "names" | "file">,
   from: string,
@@ -144,8 +152,7 @@ export async function newsBetween(
         name !== STEPS_FILE &&
         /^[a-z0-9][a-z0-9._-]*\.json$/.test(name)
     )
-    .sort()
-    .reverse()
+    .sort(inOrder)
     .slice(0, MAX_NEWS)
   const news: WhatsNew[] = []
   for (const name of names) {

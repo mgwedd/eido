@@ -8,6 +8,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { registerApnsToken } from "../apns-tokens"
 import { append } from "../audit"
 import {
+  CLEAN_DB_FILE,
+  CLEAN_KEY,
+  MAX_SAVED,
+  openCleanStore,
+} from "../clean/store"
+import type { CleanStore } from "../clean/store"
+import {
   attachControlCheckpoint,
   MemoryControlStore,
 } from "../control-checkpoint"
@@ -56,6 +63,7 @@ const sources = ({ configured, ...more }: More = {}): HealthSources => ({
   seen: createSeen(),
   stored: createStored(more.vault ?? vault, () => NOW.getTime()),
   vault,
+  clean: { count: () => 0 },
   core: { read: () => "waiting" },
   reviewed: () => undefined,
   configured: {
@@ -323,6 +331,58 @@ describe("alerts", () => {
     expect(await read({ configured: on })).toMatchObject({
       "alerts.delivery": "unreliable",
     })
+  })
+})
+
+describe("the text cleaner's way back", () => {
+  let dir: string
+  let store: CleanStore
+  let time: number
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "eido-clean-health-"))
+    time = NOW.getTime()
+    store = openCleanStore({
+      path: join(dir, CLEAN_DB_FILE),
+      vault,
+      now: () => new Date(time),
+    })
+  })
+  afterEach(() => {
+    store.close()
+    rmSync(dir, { recursive: true })
+  })
+  const saved = async (more: More = {}) =>
+    (await read({ clean: store, ...more }))["clean.saved"]
+  const keep = (days: 1 | 7) =>
+    store.save({
+      letters: store.letters("about a boat"),
+      days,
+      items: [{ n: 1, type: "Person", value: "Dana Whitlock" }],
+    })
+
+  it("is ready before anything was saved, and looking makes no key", async () => {
+    expect(await saved()).toBe("ready")
+    expect(await vault.get(CLEAN_KEY)).toBeUndefined()
+    await keep(7)
+    expect(await saved()).toBe("ready")
+  })
+
+  it("says that a locked keychain, a lost key or a file that does not open stops it", async () => {
+    await keep(1)
+    expect(await saved({ vault: locked })).toBe("locked")
+    expect(await saved({ clean: undefined })).toBe("not-readable")
+    await vault.delete(CLEAN_KEY)
+    expect(await saved()).toBe("no-key")
+    // Once they have run out, a new key can be made.
+    time += 25 * 60 * 60_000
+    expect(await saved()).toBe("ready")
+  })
+
+  it("is off without a vault, and says when no more fit", async () => {
+    expect(await saved({ vault: undefined })).toBe("off")
+    await vault.set(CLEAN_KEY, "0".repeat(64))
+    expect(await saved({ clean: { count: () => MAX_SAVED - 1 } })).toBe("ready")
+    expect(await saved({ clean: { count: () => MAX_SAVED } })).toBe("full")
   })
 })
 

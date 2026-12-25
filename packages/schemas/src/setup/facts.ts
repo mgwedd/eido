@@ -40,6 +40,7 @@ export const CHECK_SOURCE = {
   "claude.link": "gate",
   "claude.relay": "mac",
   "claude.tools": "gate",
+  "clean.saved": "gate",
   "files.connection": "gate",
   "files.folders": "gate",
   "files.helper": "mac",

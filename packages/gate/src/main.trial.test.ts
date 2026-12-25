@@ -366,14 +366,36 @@ describe("a trial of the whole gate", () => {
     db.close()
   })
 
+  it("brings the text cleaner's file up to date and deletes nothing in it", async () => {
+    const env = { ...base(), ...keychain() }
+    const cleanPath = join(dataDir, CLEAN_DB_FILE)
+    // With no vault there is no cleaner, and no file is left for one.
+    expect((await trial(base())).answer.ok).toBe(true)
+    expect(existsSync(cleanPath)).toBe(false)
+    expect((await trial(env)).answer.ok).toBe(true)
+    const db = new DatabaseSync(cleanPath)
+    expect(userVersion(db)).toBe(1)
+    // Its day has passed: a live start deletes it, a trial that may be undone does not.
+    db.exec(
+      "INSERT INTO saved VALUES ('WXV', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z', x'00')"
+    )
+    db.close()
+    const before = contents(cleanPath)
+    expect((await trial(env)).answer.ok).toBe(true)
+    expect(contents(cleanPath)).toEqual(before)
+    // A live start replaces a damaged file, so it is no reason to stay on the old version.
+    writeFileSync(
+      cleanPath,
+      "not a database at all, but long enough to be read"
+    )
+    expect((await trial(env)).answer.ok).toBe(true)
+    expect(readFileSync(cleanPath, "utf8")).toContain("not a database")
+  })
+
   it("stores no first checkpoint for a gate that never ran", async () => {
     const { answer } = await trial({ ...base(), ...keychain() })
     expect(answer.ok).toBe(true)
     expect([store.saves, store.value]).toEqual([0, undefined])
-    // Nor the text cleaner's file, which an update does not copy.
-    expect(existsSync(join(dataDir, CLEAN_DB_FILE))).toBe(false)
-    await live({ ...base(), ...keychain() })
-    expect(existsSync(join(dataDir, CLEAN_DB_FILE))).toBe(true)
   })
 })
 
@@ -415,6 +437,16 @@ describe("what a trial refuses", () => {
       { ...env, EIDO_PUSH_VAPID_SUBJECT: "mailto:ops@example.invalid" },
       "settings"
     )
+  })
+
+  it("a file of saved texts that a newer eido wrote", async () => {
+    const env = { ...base(), ...keychain() }
+    await trial(env)
+    const db = new DatabaseSync(join(dataDir, CLEAN_DB_FILE))
+    db.exec("PRAGMA user_version = 2")
+    db.close()
+    await failsAs(env, "database")
+    expect(logged()).toContain("database")
   })
 
   it("a keychain that does not unlock, and one that is locked", async () => {

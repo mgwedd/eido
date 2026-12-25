@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import { errorFields, fact } from "@eido/schemas"
 import type { Fact } from "@eido/schemas"
+import { CLEAN_KEY, MAX_SAVED } from "../clean/store"
+import type { CleanStore } from "../clean/store"
 import { ControlStateError } from "../control-checkpoint"
 import { SIMPLEFIN_KEY } from "../connector-secrets"
 import type { ReviewedManifestReader } from "../connector-connect"
@@ -39,6 +41,8 @@ export type HealthSources = {
   seen: Seen
   stored: Stored
   vault: Vault | undefined
+  /** The text cleaner's saved texts; undefined when its file could not be opened. */
+  clean: Pick<CleanStore, "count"> | undefined
   core: Pick<CoreFacts, "read">
   reviewed: ReviewedManifestReader
   /** What the Mac's settings turn on. */
@@ -109,6 +113,24 @@ async function simplefinFacts(input: HealthSources): Promise<Fact[]> {
   ]
 }
 
+/**
+ * Whether a cleaned text can be brought back. Asks for the count and for the key's presence alone:
+ * reading a saved text would make a key where there is none.
+ */
+async function cleanFacts({
+  vault,
+  clean,
+  stored,
+}: HealthSources): Promise<Fact[]> {
+  if (vault === undefined) return [fact("clean.saved", "off")]
+  if (clean === undefined) return [fact("clean.saved", "not-readable")]
+  const held = await stored.has(CLEAN_KEY)
+  if (held === undefined) return [fact("clean.saved", "locked")]
+  const saved = clean.count()
+  if (!held && saved > 0) return [fact("clean.saved", "no-key")]
+  return [fact("clean.saved", saved >= MAX_SAVED ? "full" : "ready")]
+}
+
 function coreFacts(core: HealthSources["core"]): readonly Fact[] {
   const last = core.read()
   if (last === "waiting") return []
@@ -153,6 +175,7 @@ export async function healthFacts(input: HealthSources): Promise<Fact[]> {
     ),
     area("google", () => googleFacts(input)),
     area("simplefin", () => simplefinFacts(input)),
+    area("clean", () => cleanFacts(input)),
     area("folders", () => folderFacts(db, seen, configured.fileHelper)),
     area("conversations", () =>
       conversationFacts(db, stands("messages.connection", "healthy"))

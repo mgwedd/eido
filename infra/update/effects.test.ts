@@ -164,6 +164,24 @@ posix("the versions on the disk", () => {
     expect(readdirSync(layout.versions).sort()).toEqual([OLD, NEW])
   })
 
+  it("keeps no saved text of the cleaner, also where the other copies of a stuck update stay", () => {
+    addVersion(NEW)
+    pointCurrent(layout, NEW)
+    mkdirSync(join(layout.backup, ID))
+    for (const name of ["gate", "clean", "core"])
+      writeFileSync(join(layout.backup, ID, `${name}.db`), "a copy")
+    const history = {
+      ...EMPTY_HISTORY,
+      kept: [{ commit: OLD, backup: ID, at: 0 }],
+    }
+    expect(forgetCopies(layout, history, 1)).toBe(true)
+    expect(readdirSync(join(layout.backup, ID)).sort()).toEqual([
+      "core.db",
+      "gate.db",
+    ])
+    expect(forgetCopies(layout, history, 1)).toBe(false)
+  })
+
   it("has nothing to remove before the first update", async () => {
     rmSync(layout.app, { recursive: true })
     expect(await clean(1)).toBe(false)

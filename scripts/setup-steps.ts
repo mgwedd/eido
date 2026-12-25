@@ -2,7 +2,7 @@
 // `--write` writes whats-new/steps.json: every setup step with its version, so an update can say
 // what it will ask of the person before any of the new version's code runs. Without it, this fails when
 //   - that file is not what packages/schemas/src/setup declares now;
-//   - another file in whats-new/ is not a dated note that fits the WhatsNew schema;
+//   - another file in whats-new/ is not a dated and numbered note that fits the WhatsNew schema;
 //   - a step or a fix names a command, a guide or a setting that is not there, or a setting that
 //     chooses who may reach eido or where its secrets live: those stay in Terminal.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -19,7 +19,7 @@ import { validateWhatsNew } from "../packages/schemas/src/generated/validators.t
 
 const DIR = "whats-new"
 export const STEPS_FILE = "steps.json"
-const NOTE_NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.json$/
+const NOTE_NAME = /^\d{4}-\d{2}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.json$/
 const GUIDES = "https://github.com/mgwedd/eido/blob/main/"
 
 /** Settings that decide who reaches eido, what it trusts and where it keeps its secrets. */
@@ -32,7 +32,7 @@ const stepsText = (features: readonly SetupFeature[]): string =>
 /** What is wrong with one note, or undefined. */
 export function noteProblem(name: string, text: string): string | undefined {
   if (!NOTE_NAME.test(name))
-    return `${name}: name it <year>-<month>-<day>-<words>.json`
+    return `${name}: name it <year>-<month>-<day>-<two digits>-<words>.json`
   let value: unknown
   try {
     value = JSON.parse(text)

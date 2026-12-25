@@ -15,7 +15,7 @@
 1. Write `src/setup/features/<feature>.ts` with `defineFeature`; `proton-mail.ts` is a full example. Add one line to `features/index.ts`, in the place a person should meet it.
 2. Say in `facts.ts` (`CHECK_SOURCE`) which part answers each check, and report it there with `fact("<check>", "<code>")`. A code without words does not compile. A connection uses `connection()` and `sync()` from `features/shared.ts`, so the gate and core report it like every other.
 3. Run `pnpm check:setup-steps --write` and commit `whats-new/steps.json`.
-4. If people will notice the change, add `whats-new/<year>-<month>-<day>-<words>.json`: a title, one or two sentences, and `new`, `better` or `fixed`.
+4. If people will notice the change, add `whats-new/<year>-<month>-<day>-<two digits>-<words>.json`: a title, one or two sentences, and `new`, `better` or `fixed`. The newest day is shown first, and within a day the lowest number: number by what the owner meets first, and leave gaps.
 
 Steps:
 
