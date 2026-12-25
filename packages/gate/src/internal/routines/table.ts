@@ -1,19 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import {
-  FIRST_ROUTINES,
-  routinesProblem,
-  validateGateRoutineList,
-} from "@eido/schemas"
-import type {
-  GateRoutine,
-  GateRoutineInForce,
-  GateRoutineList,
-  ValidationResult,
-} from "@eido/schemas"
+import { FIRST_ROUTINES, validateGateRoutineList } from "@eido/schemas"
+import type { GateRoutineInForce, ValidationResult } from "@eido/schemas"
 import { payloadHash } from "../canonical"
 import { ControlStateError, withControlView } from "../control-checkpoint"
 import { NarrowingUnverified, storedNarrowing } from "../narrowing"
-import { wordsProblem } from "./words"
 
 // The owner's routines as the gate holds them (ADR 0026): the whole list and since when each counts,
 // in one row the protected record covers (save.ts). Until the owner saves a list, eido's own first
@@ -60,27 +50,18 @@ export function shaped<T>(parsed: ValidationResult<T>): T {
   return parsed.value
 }
 
-export function requireSound(routines: readonly GateRoutine[]): void {
-  const problem =
-    routinesProblem(routines) ??
-    routines.map(wordsProblem).find((found) => found !== undefined)
-  if (problem !== undefined) throw new RoutinesInvalid(problem)
-}
-
-/** A list as it is stored. */
-function storedList(value: unknown): GateRoutineList {
-  const list = shaped(validateGateRoutineList(value))
-  requireSound(list.routines.map(({ routine }) => routine))
-  return list
-}
-
-/** The routines in force. Never throws for a list that does not verify: that one counts for nothing. */
+/**
+ * The routines in force. What was sound when the owner saved it stays in force, also once an update
+ * takes less: a new save says so. Never throws for a list that does not verify: that one counts for nothing. */
 export function routinesState(db: DatabaseSync): RoutinesState {
   try {
     return withControlView(db, () => {
       const stored = storedNarrowing(db, ROUTINES_TARGET)
       if (stored === undefined) return { verified: true, routines: FIRST }
-      return { verified: true, routines: storedList(stored).routines }
+      return {
+        verified: true,
+        routines: shaped(validateGateRoutineList(stored)).routines,
+      }
     })
   } catch (error) {
     if (

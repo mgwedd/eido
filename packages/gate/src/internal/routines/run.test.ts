@@ -1064,10 +1064,10 @@ describe("the runs a routine has", () => {
     ])
     resultOf(await gate.propose("rent-note", { slot: "2027-01-20", step: 0 }))
     expect(await refusal("2027-01-21")).toEqual([409, "stopped"])
-    // An event counts as long as it is still the last date somewhere.
-    at("2027-01-21T11:00:00.000Z")
+    // An event may be found the day after, for as long as that is the date somewhere.
+    at("2027-01-22T11:00:00.000Z")
     resultOf(await gate.propose("by-mail", { slot: mail(1), step: 0 }))
-    at("2027-01-21T13:00:00.000Z")
+    at("2027-01-22T13:00:00.000Z")
     expect(
       refusedAs(await gate.propose("by-mail", { slot: mail(2), step: 0 }))
     ).toEqual([409, "stopped"])

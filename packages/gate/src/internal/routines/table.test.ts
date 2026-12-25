@@ -4,7 +4,9 @@ import type { GateRoutine } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { append, verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
+import { controlTransaction } from "../control-checkpoint"
 import { intentStatus, lastReason, propose } from "../intents"
+import { storeNarrowing } from "../narrowing"
 import { auditRows, sample } from "../test-fixtures"
 import { routineOf } from "./record"
 import {
@@ -17,7 +19,12 @@ import {
 } from "./routine-gate.test-support"
 import type { RoutineGate } from "./routine-gate.test-support"
 import { RoutinesStale, saveRoutines } from "./save"
-import { routinesHash, RoutinesInvalid, routinesState } from "./table"
+import {
+  ROUTINES_TARGET,
+  routinesHash,
+  RoutinesInvalid,
+  routinesState,
+} from "./table"
 
 const NOW = "2027-01-20T14:00:00.000Z"
 
@@ -231,6 +238,22 @@ describe("invariant: a list changed behind the gate counts for nothing", () => {
     expect(now()).toEqual(FIRST)
     // The protected record no longer matches, so nothing is stored over it either.
     await expect(gate.save([])).rejects.toThrow()
+  })
+
+  it("not what was sound when the owner saved it, and which a new save would not take", async () => {
+    const saved = rentNote({
+      when: {
+        type: "mail",
+        answers: false,
+        people: { name: "Neighbors", match: ["groups.io"] },
+      },
+    })
+    const row = { routine: saved, since: NOW, endsSince: NOW }
+    controlTransaction(gate.db, "narrowing", () => {
+      storeNarrowing(gate.db, ROUTINES_TARGET, { routines: [row] })
+    })
+    expect(now()).toEqual({ verified: true, routines: [saved] })
+    await expect(gate.save([saved])).rejects.toThrow(RoutinesInvalid)
   })
 
   it.each(["not json", "", "[", '{"routines":[]}'])(

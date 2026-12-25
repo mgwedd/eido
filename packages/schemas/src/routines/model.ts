@@ -157,7 +157,8 @@ export function routinesProblem(
 /**
  * Whether a mail is from someone a routine listens for, by the matcher the access rules use. The
  * caller passes only the addresses eido can vouch for, since anyone can write a From line. Only a
- * sure match counts: a tagged address is not the plain one.
+ * sure match counts: a tagged address is not the plain one. An entry that would not be taken any
+ * more, such as a domain that has become everybody's, matches nobody.
  */
 export function fromPeople(
   people: GateRoutinePeople,
@@ -167,7 +168,9 @@ export function fromPeople(
     id: "people",
     kind: "person" as const,
     name: people.name,
-    match: people.match,
+    match: people.match.filter(
+      (entry) => mailEntryProblem(entry) === undefined
+    ),
     about: "",
     areas: [],
   }

@@ -210,8 +210,10 @@ function planOf(
   const { routine, endsSince } = held
   if (!routine.on) return refused("stopped", "the routine is paused")
   const run = parseSlot(slot)
-  // An event has no date, so its routine has ended once the last date is past everywhere.
-  const date = run.type === "time" ? run.date : datesOnEarth(now).earliest
+  // An event has no date here. Core runs one that came by the last date until the day after is
+  // over, so its routine has ended once that day is past everywhere.
+  const date =
+    run.type === "time" ? run.date : addDays(datesOnEarth(now).earliest, -1)
   // Only runs that proposed something are known here. Core counts them all, and it alone knows
   // when a mail ended the routine.
   const runs = otherRunsSince(db, routineId, slot, new Date(endsSince))

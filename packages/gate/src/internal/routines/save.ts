@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
-import { validateGateRoutinesValue } from "@eido/schemas"
+import { routinesProblem, validateGateRoutinesValue } from "@eido/schemas"
 import type {
   GateRoutine,
   GateRoutineInForce,
@@ -12,14 +12,13 @@ import { storeNarrowing } from "../narrowing"
 import { letGoChanged } from "./record"
 import { takeSuggested } from "./suggestions"
 import {
-  requireSound,
   ROUTINES_TARGET,
   routinesHash,
   RoutinesInvalid,
   routinesState,
   shaped,
 } from "./table"
-import { unsendable } from "./words"
+import { unsendable, wordsProblem } from "./words"
 
 // The owner's change to their routines (ADR 0026). Only their session makes one, and it takes a tap:
 // a routine has no access of its own, the rules the owner signed decide each step when it runs, and
@@ -36,7 +35,10 @@ export class RoutinesStale extends Error {
 /** A list as the owner sends it. */
 function sentList(value: unknown): GateRoutinesValue {
   const list = shaped(validateGateRoutinesValue(value))
-  requireSound(list.routines)
+  const problem =
+    routinesProblem(list.routines) ??
+    list.routines.map(wordsProblem).find((found) => found !== undefined)
+  if (problem !== undefined) throw new RoutinesInvalid(problem)
   return list
 }
 
