@@ -72,7 +72,7 @@ describe("ruleSentence", () => {
     [
       "area:texts",
       { see: 25 },
-      "Claude gets who, when and a line Eido writes about what was said of texts about any topic from anyone, with account numbers hidden.",
+      "Claude gets who, when and a line eido writes about what was said of texts about any topic from anyone, with account numbers hidden.",
     ],
     [
       "area:money",
@@ -87,7 +87,7 @@ describe("ruleSentence", () => {
     [
       "area:texts",
       { party: "eido" },
-      "Eido works on texts about any topic from anyone, and asks before every change.",
+      "eido works on texts about any topic from anyone, and asks before every change.",
     ],
   ])("says %s", (thing, rest, sentence) => {
     expect(say(thing, rest)).toBe(sentence)
@@ -217,7 +217,7 @@ describe("short words", () => {
   it("has words of its own for busy times and for texts", () => {
     expect(seeWords(5, "calendar")).toBe("Only busy times")
     expect(seeWords(25, "texts")).toBe(
-      "Who, when and a line Eido writes about what was said"
+      "Who, when and a line eido writes about what was said"
     )
   })
 

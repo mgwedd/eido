@@ -300,37 +300,43 @@ function ChecklistControl({
       data-changed={changed}
       className={`flex flex-col gap-2 p-1 ${CHANGED_BOX}`}
     >
-      {rows.map((row, index) => (
-        <div key={row.key} className="flex gap-2">
-          <Input
-            id={index === 0 ? id : undefined}
-            aria-label={`Checklist item ${index + 1}`}
-            value={row.text}
-            disabled={disabled}
-            className="min-h-11"
-            onChange={(event) =>
-              update(
-                rows.map((item) =>
-                  item.key === row.key
-                    ? { ...item, text: event.target.value }
-                    : item
-                )
-              )
-            }
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="min-h-11 min-w-11"
-            aria-label={`Remove item ${index + 1}`}
-            disabled={disabled}
-            onClick={() => update(rows.filter((item) => item.key !== row.key))}
-          >
-            <X />
-          </Button>
-        </div>
-      ))}
+      {rows.length === 0 ? null : (
+        <ul className="flex flex-col gap-2">
+          {rows.map((row, index) => (
+            <li key={row.key} className="flex gap-2">
+              <Input
+                id={index === 0 ? id : undefined}
+                aria-label={`Checklist item ${index + 1}`}
+                value={row.text}
+                disabled={disabled}
+                className="min-h-11"
+                onChange={(event) =>
+                  update(
+                    rows.map((item) =>
+                      item.key === row.key
+                        ? { ...item, text: event.target.value }
+                        : item
+                    )
+                  )
+                }
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="min-h-11 min-w-11"
+                aria-label={`Remove item ${index + 1}`}
+                disabled={disabled}
+                onClick={() =>
+                  update(rows.filter((item) => item.key !== row.key))
+                }
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       <Button
         type="button"
         variant="outline"

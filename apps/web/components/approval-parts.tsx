@@ -19,10 +19,10 @@ import { ThingRow, ThingRows } from "@/components/things/marks"
 import { ReadProblem } from "@/components/day-section"
 import { RunningLine } from "@/components/trace-lines"
 import { formatDayTime, formatTimestamp, intentHref } from "@/lib/activity"
-import { stepOf } from "@/lib/activity-steps"
+import { stepOf, type Asker } from "@/lib/activity-steps"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
-import { waitsBecause } from "@/lib/queue/acts"
+import { askerOf, waitsBecause } from "@/lib/queue/acts"
 import { loadHistory } from "@/lib/queue/api"
 import type { CardField, CardFile } from "@/lib/queue/card"
 import type { ChoiceSource } from "@/lib/queue/edit"
@@ -447,9 +447,11 @@ type HistoryState =
 /** What the gate recorded about it, read when the owner opens the fold it stands in. */
 function HistoryList({
   intentId,
+  asker,
   editedFrom,
 }: {
   intentId: string
+  asker: Asker
   /** The id of the intent this one replaced, when it was created by an edit. */
   editedFrom?: string
 }) {
@@ -486,7 +488,11 @@ function HistoryList({
   return (
     <ol className="flex flex-col gap-1">
       {entries.map((entry, index) => {
-        const { text, by, why } = stepOf(entry, index === entries.length - 1)
+        const { text, by, why } = stepOf(
+          entry,
+          index === entries.length - 1,
+          asker
+        )
         return (
           <li key={`${entry.at}-${String(index)}`}>
             {by === undefined ? text : `${text} by ${by}`}
@@ -520,9 +526,8 @@ export type DetailsOf = {
   payloadHash: string
   documentIds: readonly string[]
   rationale?: string
-  rationaleFrom?: "gate"
   editedFrom?: string
-}
+} & Parameters<typeof askerOf>[0]
 
 /**
  * Why it waits, in view over the action: the gate's own note whole, with each sentence that
@@ -606,7 +611,11 @@ export function AskedBy({
             </Fact>
           )}
           <Fact label="History">
-            <HistoryList intentId={of.intentId} editedFrom={of.editedFrom} />
+            <HistoryList
+              intentId={of.intentId}
+              asker={askerOf(of)}
+              editedFrom={of.editedFrom}
+            />
           </Fact>
           <Fact label="Hash">
             <code title={of.payloadHash}>{shortHash(of.payloadHash)}</code>

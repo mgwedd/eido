@@ -433,7 +433,7 @@ describe("Queue card", () => {
     )
     routed({ history: "ok" })
     await click("Retry")
-    expect(fact(view, "History")?.textContent).toContain("Asked for by eido")
+    expect(fact(view, "History")?.textContent).toContain("Asked for by you")
   })
 
   test("the history is read only once the fold opens", async () => {
@@ -777,12 +777,19 @@ describe("Queue card", () => {
       })
     )
     expect(rows).toEqual([
-      { iso: "2026-10-17T10:00:00.000Z", text: "Asked for by eido, " },
+      { iso: "2026-10-17T10:00:00.000Z", text: "Asked for by you, " },
       {
         iso: "2026-10-17T10:01:00.000Z",
         text: "Waits for you by your rules, ",
       },
     ])
+  })
+
+  test("the first step names whoever the line above says asked", async () => {
+    routed({ rationaleFrom: "gate" })
+    const view = await render()
+    await unfold()
+    expect(fact(view, "History")?.textContent).toContain("Asked for by Claude")
   })
 
   test("the history shows no payload text", async () => {

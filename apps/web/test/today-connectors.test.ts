@@ -65,7 +65,7 @@ describe("connectorRow", () => {
   })
   test("degraded says why and when eido tries again", () => {
     expect(connectorRow(driveDegraded, NOW)).toEqual({
-      name: "Drive",
+      name: "Google Drive",
       mark: "stopped",
       status: "Paused",
       detail: `Google did not answer. eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
@@ -76,7 +76,7 @@ describe("connectorRow", () => {
     expect(
       connectorRow({ ...driveDisabled, lastError: "auth_failed" }, NOW)
     ).toEqual({
-      name: "Drive",
+      name: "Google Drive",
       mark: "stopped",
       status: "Disabled",
       detail: "Google refused eido's access. Sign in again.",
@@ -139,7 +139,7 @@ describe("catalogConnectorRows", () => {
     const rows = catalogConnectorRows([], NOW)
     expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
       ["Gmail", "Not connected", "Connect"],
-      ["Drive", "Not connected", "Connect"],
+      ["Google Drive", "Not connected", "Connect"],
       ["Proton Mail (Bridge)", "Not connected", "Connect"],
       ["Proton Calendar (invitations via Bridge)", "Not connected", "Connect"],
       ["SimpleFIN", "Not connected", "Connect"],

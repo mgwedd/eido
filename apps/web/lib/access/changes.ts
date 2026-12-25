@@ -105,7 +105,7 @@ const withAllGroups = (
   ],
 })
 
-/** "Email", or "Email for Eido" when it is not about the one party outside the Mac. */
+/** "Email", or "Email for eido" when it is not about the one party outside the Mac. */
 const forWhom = (
   rules: GateAccessRules,
   party: string,
@@ -252,7 +252,7 @@ export function offerRow({ party, area, before, after }: AccessOffer): {
           .join(" and ")
   return {
     name:
-      party === "claude" ? AREA_WORDS[area] : `${AREA_WORDS[area]} for Eido`,
+      party === "claude" ? AREA_WORDS[area] : `${AREA_WORDS[area]} for eido`,
     text: `${closed ? words.join("; ").replace(fromTo("nothing", ""), "") : words.join("; ")}${more === "" ? "" : `. eido also ${more}`}`,
     closed,
   }
