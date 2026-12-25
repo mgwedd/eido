@@ -19,7 +19,7 @@ import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
-import { OpensAccess, OwnerTableInvalid } from "../owner-table"
+import { OpensAccess, OwnerTableInvalid, SettingStale } from "../owner-table"
 import { allowedTools, offeredTools } from "../assistant/tools"
 import { REMOTE_ASSISTANT } from "../decisions/places"
 import { expireAllClosed, waitingSteps } from "../intents"
@@ -38,7 +38,6 @@ import {
   accessState,
   accessTable,
   afterClosing,
-  AccessStale,
   checkNewRules,
   closeAccess,
   partiesIn,
@@ -122,7 +121,8 @@ const viewed = (db: DatabaseSync, now: Clock): Reply => ({
 function refusal(error: unknown): Reply {
   if (error instanceof OwnerTableInvalid)
     return apiError(400, "invalid_request", error.message.slice(0, 300))
-  if (error instanceof AccessStale) return apiError(409, "stale", error.message)
+  if (error instanceof SettingStale)
+    return apiError(409, "stale", error.message)
   if (error instanceof OpensAccess)
     return apiError(409, "opens_access", error.message)
   return apiError(503, "unavailable", "the stored settings cannot be verified")
@@ -211,7 +211,7 @@ export async function completeAccessRoute(
       request: checked.value.authorization,
     })
   } catch (error) {
-    return error instanceof OwnerTableInvalid || error instanceof AccessStale
+    return error instanceof OwnerTableInvalid || error instanceof SettingStale
       ? refusal(error)
       : apiError(409, "already_decided", "the access rules were refused")
   }
@@ -275,20 +275,20 @@ export async function declineSuggestionRoute(
   return viewed(state.db, now)
 }
 
-function narrow(db: DatabaseSync, { target, value }: GateControlNarrow): void {
-  switch (target) {
+function narrow(db: DatabaseSync, change: GateControlNarrow): void {
+  switch (change.target) {
     case "file-roots":
-      return void fileRoots.narrow(db, value)
+      return void fileRoots.narrow(db, change.value)
     case "messages-conversations":
-      return void messagesAllowlist.narrow(db, value)
+      return void messagesAllowlist.narrow(db, change.value)
     case "inference-routes":
-      return void inferenceRoutes.narrow(db, value)
+      return void inferenceRoutes.narrow(db, change.value, change.replaces)
     case "settings-tools":
-      return void settingsTools.narrow(db, value)
+      return void settingsTools.narrow(db, change.value, change.replaces)
     case "proton-drive":
-      return void driveSettings.narrow(db, value)
+      return void driveSettings.narrow(db, change.value, change.replaces)
     case "proton-pass":
-      return void passSettings.narrow(db, value)
+      return void passSettings.narrow(db, change.value, change.replaces)
   }
 }
 
