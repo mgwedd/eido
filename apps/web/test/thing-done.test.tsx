@@ -70,7 +70,7 @@ const list = (label: string) =>
     li.textContent?.replace(li.querySelector("time")?.textContent ?? "", "")
   )
 
-test("first what stopped or waits, then what the owner did, then what eido did on its own", async () => {
+test("first what stopped or waits, then what the owner did, then what went without asking", async () => {
   serveAnswers({
     ...calm(
       did(9, "you", "Moved the dentist"),
@@ -88,7 +88,7 @@ test("first what stopped or waits, then what the owner did, then what eido did o
     "Your Mac is signed out.",
     "2 waiting for you",
     "Moved the dentist",
-    "eido did 2 on its own",
+    "2 done without asking",
   ].map((text) => words.indexOf(text))
   expect(order).not.toContain(-1)
   expect(order).toEqual([...order].sort((a, b) => a - b))
@@ -97,8 +97,8 @@ test("first what stopped or waits, then what the owner did, then what eido did o
     ["2 waiting for you", "/?open=waiting"],
   ])
   expect(words).not.toContain("Archived 12 messages")
-  await settled(() => buttonOf(container, "eido did 2 on its own")?.click())
-  expect(list("What eido did on its own")).toEqual([
+  await settled(() => buttonOf(container, "2 done without asking")?.click())
+  expect(list("Done without asking")).toEqual([
     "Marked 3 messages readUndo",
     "Archived 12 messagesUndo",
   ])
@@ -148,7 +148,7 @@ test("how far back the count goes is said while the record goes on", async () =>
   serveAnswers({ ...calm(), [AUDIT]: { entries, nextBefore: 8 } })
   await show()
   expect(container.querySelector("button[aria-expanded]")?.textContent).toMatch(
-    /^eido did 1 on its ownSince /
+    /^1 done without askingSince /
   )
 })
 

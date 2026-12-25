@@ -38,7 +38,6 @@ import {
 } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import {
-  ACTOR_LABEL,
   ROW_KIND_LABEL,
   chainBrokenMessage,
   dayTimeWithin,
@@ -66,6 +65,7 @@ import {
 } from "@/lib/activity"
 import {
   activityLines,
+  actorText,
   changesText,
   kindsText,
   mergeRuns,
@@ -250,10 +250,13 @@ function ChainBanner({
 /** One entry of the record: what happened, who did it and when. It opens to the exact time, the code, the id and the hash. */
 function ActivityRow({
   entry,
+  party,
   todos,
   onUndoSettled,
 }: {
   entry: AuditEntry
+  /** Who made the run it is one of. */
+  party?: string | undefined
   /** What Things calls the to-dos the rows name by id. */
   todos: ThingsTodos
   onUndoSettled: () => void
@@ -288,7 +291,7 @@ function ActivityRow({
                 )}
                 {name === undefined ? null : `${title}, `}
                 {connector === null ? null : `${connector}, `}
-                {ACTOR_LABEL[entry.displayActor]},{" "}
+                {actorText(entry, party)},{" "}
                 <time dateTime={entry.ts}>{formatTime(entry.ts)}</time>
               </>
             }
@@ -339,9 +342,11 @@ function ActivityRow({
 /** The rows of an opened run, which names its to-dos as the rest of the list does. */
 function RunRows({
   entries,
+  party,
   onUndoSettled,
 }: {
   entries: readonly AuditEntry[]
+  party: string
   onUndoSettled: () => void
 }) {
   const todos = useThingsTodos(entries)
@@ -349,6 +354,7 @@ function RunRows({
     <ActivityRow
       key={entry.seq}
       entry={entry}
+      party={party}
       todos={todos}
       onUndoSettled={onUndoSettled}
     />
@@ -397,7 +403,11 @@ function EntryGroups({
                   onSettled={onUndoSettled}
                 >
                   {(changes) => (
-                    <RunRows entries={changes} onUndoSettled={onUndoSettled} />
+                    <RunRows
+                      entries={changes}
+                      party={run.of.party}
+                      onUndoSettled={onUndoSettled}
+                    />
                   )}
                 </ActivityRun>
               )
@@ -573,7 +583,7 @@ function OpenEnds({
   )
 }
 
-/** The latest things the owner did, and what eido did on its own behind one line. */
+/** The latest things the owner did, and what went without asking behind one line. */
 function LatestDeeds({
   entries,
   runs,
@@ -618,7 +628,7 @@ function LatestDeeds({
             open={open}
             onToggle={() => setOpen(!open)}
             mark={<Beads count={count} />}
-            title={`eido did ${String(count)} on its own`}
+            title={`${String(count)} done without asking`}
             detail={
               hasMore && oldest !== undefined
                 ? `Since ${dayTimeWithin(oldest.ts)}`
@@ -626,7 +636,7 @@ function LatestDeeds({
             }
           />
           {open ? (
-            <ThingRows aria-label="What eido did on its own">
+            <ThingRows aria-label="Done without asking">
               {rows(own.slice(0, CARD_OWN))}
             </ThingRows>
           ) : null}
@@ -784,6 +794,7 @@ function ActivityRunAlone({ runId, size }: { runId: string; size: ThingSize }) {
             <ActivityRow
               key={entry.seq}
               entry={entry}
+              party={run?.party}
               todos={todos}
               onUndoSettled={refresh}
             />

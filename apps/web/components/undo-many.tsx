@@ -98,7 +98,7 @@ export function UndoManyResult({
   )
 }
 
-/** The button: how many it takes back, of how many. */
+/** The button: how many it takes back, of how many. One alone needs no count. */
 export function UndoManyButton({
   count,
   of,
@@ -124,6 +124,8 @@ export function UndoManyButton({
       <Undo2 aria-hidden data-icon="inline-start" />
       {busy ? (
         <span role="status">Undoing…</span>
+      ) : of === 1 ? (
+        "Undo"
       ) : count === of ? (
         `Undo all ${String(count)}`
       ) : (
