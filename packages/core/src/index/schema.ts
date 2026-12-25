@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import {
   DEFAULT_ENTITY_MIGRATION_SQL,
@@ -5,7 +6,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 29
+export const SCHEMA_VERSION = 30
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -596,12 +597,195 @@ BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
 UPDATE cursors SET cursor = '0'
   WHERE connector = 'proton' AND stream NOT LIKE 'sent-%';
 `,
-  // v29: whether a mail held characters that hide text (ADR 0026). They are taken out of the stored
+  // v29: which items changed, in the order they did (#1477), so a caller that was away can ask for
+  // what came since. An item has one row, and a change moves it to the end with a new number.
+  // Triggers write it, because an item can change on many paths: a sync, an upload, a purge. Each
+  // names what changed in `key`: the document id of a mail's or file's first version, the day and
+  // chat of a text conversation, the id of a transaction or a to-do. An update that leaves the
+  // values as they were records nothing.
+  // A plain INSERT records a change, and `item_changes_once` drops the item's older row. A conflict
+  // clause would not do: a trigger takes that of the statement that fired it, and some of those are
+  // INSERT OR IGNORE.
+  // `change_feed` names this list. A new database has another name, so a place in one list is never
+  // used in another. `changes_awaited` holds the items a caller was given before the model on the
+  // Mac was done with them: they are listed once more when it is, and `changed_at` then keeps the
+  // number of their last real change.
+  // `things_todo_now` is each to-do as Things last gave it, and `gone` once it left Things.
+  // `sync_runs` says how far each source has been read. `synced_at` is when it was last read to the
+  // end, `caught_up` is 0 while a first read or a backfill has more to fetch, `first_seq` is the last
+  // change when the first read ended, and `off` is 1 while the gate has no such connector.
+  // SimpleFIN is read a few times a day, so what it stored counts; the others are read within
+  // minutes of this version starting.
+  // The list starts with everything stored, oldest first.
+  `
+CREATE TABLE item_changes (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  area TEXT NOT NULL CHECK (area IN ('email', 'texts', 'money', 'docs', 'todos')),
+  key TEXT NOT NULL CHECK (length(key) > 0),
+  changed_at INTEGER,
+  UNIQUE (area, key)
+);
+INSERT INTO item_changes (area, key)
+SELECT area, key FROM (
+  SELECT 'email' AS area, d.sha256 AS key, COALESCE(t.occurred_at, d.ingested_at) AS at,
+    min(d.rowid) AS first
+  FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+  WHERE d.source IN ('gmail', 'proton') AND t.attachment_of IS NULL
+    AND d.mime IN ('message/rfc822', 'application/x-eido-mail-not-read')
+  GROUP BY d.source, d.source_ref
+  UNION ALL
+  SELECT 'docs', (SELECT v.sha256 FROM documents v
+      WHERE v.source_ref = h.source_ref AND v.source = h.source ORDER BY v.rowid LIMIT 1),
+    COALESCE(t.occurred_at, d.ingested_at), 0
+  FROM document_heads h JOIN documents d ON d.sha256 = h.sha256
+  JOIN document_text t ON t.sha256 = h.sha256
+  WHERE h.source IN ('drive', 'files', 'proton-drive', 'upload')
+  UNION ALL
+  SELECT 'texts', substr(t.occurred_at, 1, 10) || ' ' || f.chat, max(t.occurred_at), 0
+  FROM message_facts f JOIN document_text t ON t.sha256 = f.sha256
+  WHERE t.occurred_at IS NOT NULL
+  GROUP BY f.chat, substr(t.occurred_at, 1, 10)
+  UNION ALL
+  SELECT 'money', id, posted_at, 0 FROM transactions
+) ORDER BY at, area, key;
+CREATE TRIGGER item_changes_once BEFORE INSERT ON item_changes
+BEGIN DELETE FROM item_changes WHERE area = NEW.area AND key = NEW.key; END;
+
+CREATE TRIGGER mail_changed AFTER INSERT ON document_text
+WHEN NEW.attachment_of IS NULL AND EXISTS (
+  SELECT 1 FROM documents d
+  WHERE d.sha256 = NEW.sha256 AND d.source IN ('gmail', 'proton')
+    AND d.mime IN ('message/rfc822', 'application/x-eido-mail-not-read')
+)
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'email', v.sha256 FROM documents d
+  JOIN documents v ON v.source_ref = d.source_ref AND v.source = d.source
+  WHERE d.sha256 = NEW.sha256 ORDER BY v.rowid LIMIT 1;
+END;
+CREATE TRIGGER file_added AFTER INSERT ON document_heads
+WHEN NEW.sha256 IS NOT NULL AND NEW.source IN ('drive', 'files', 'proton-drive', 'upload')
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'docs', sha256 FROM documents
+  WHERE source_ref = NEW.source_ref AND source = NEW.source ORDER BY rowid LIMIT 1;
+END;
+CREATE TRIGGER file_changed AFTER UPDATE ON document_heads
+WHEN NEW.sha256 IS NOT OLD.sha256 AND NEW.source IN ('drive', 'files', 'proton-drive', 'upload')
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'docs', sha256 FROM documents
+  WHERE source_ref = NEW.source_ref AND source = NEW.source ORDER BY rowid LIMIT 1;
+END;
+CREATE TRIGGER file_removed AFTER DELETE ON document_heads
+WHEN OLD.sha256 IS NOT NULL AND OLD.source IN ('drive', 'files', 'proton-drive', 'upload')
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'docs', sha256 FROM documents
+  WHERE source_ref = OLD.source_ref AND source = OLD.source ORDER BY rowid LIMIT 1;
+END;
+-- The one-way fill of an empty body gives a stored version its text.
+CREATE TRIGGER file_text_filled AFTER UPDATE ON document_text
+WHEN OLD.body = '' AND NEW.body <> ''
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'docs', v.sha256 FROM document_heads h
+  JOIN documents v ON v.source_ref = h.source_ref AND v.source = h.source
+  WHERE h.sha256 = NEW.sha256 AND h.source IN ('drive', 'files', 'proton-drive', 'upload')
+  ORDER BY v.rowid LIMIT 1;
+END;
+CREATE TRIGGER text_added AFTER INSERT ON message_facts
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'texts', substr(occurred_at, 1, 10) || ' ' || NEW.chat FROM document_text
+  WHERE sha256 = NEW.sha256 AND occurred_at IS NOT NULL;
+END;
+-- A purge clears the text, and with it the day, before it drops the facts. Whichever goes first
+-- still finds the other.
+CREATE TRIGGER text_cleared AFTER UPDATE ON document_text
+WHEN OLD.occurred_at IS NOT NULL AND NEW.occurred_at IS NULL
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'texts', substr(OLD.occurred_at, 1, 10) || ' ' || chat FROM message_facts
+  WHERE sha256 = NEW.sha256;
+END;
+CREATE TRIGGER text_removed AFTER DELETE ON message_facts
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'texts', substr(occurred_at, 1, 10) || ' ' || OLD.chat FROM document_text
+  WHERE sha256 = OLD.sha256 AND occurred_at IS NOT NULL;
+END;
+CREATE TRIGGER transaction_added AFTER INSERT ON transactions
+BEGIN INSERT INTO item_changes (area, key) VALUES ('money', NEW.id); END;
+CREATE TRIGGER transaction_changed AFTER UPDATE ON transactions
+WHEN NEW.posted_at IS NOT OLD.posted_at OR NEW.amount_cents IS NOT OLD.amount_cents
+  OR NEW.currency IS NOT OLD.currency OR NEW.description IS NOT OLD.description
+  OR NEW.category IS NOT OLD.category OR NEW.account_id IS NOT OLD.account_id
+BEGIN INSERT INTO item_changes (area, key) VALUES ('money', NEW.id); END;
+CREATE TRIGGER transaction_removed AFTER DELETE ON transactions
+BEGIN INSERT INTO item_changes (area, key) VALUES ('money', OLD.id); END;
+
+CREATE TABLE things_todo_now (
+  todo_id TEXT PRIMARY KEY CHECK (length(todo_id) > 0),
+  item_json TEXT NOT NULL CHECK (json_valid(item_json)),
+  gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0, 1))
+);
+CREATE TRIGGER todo_added AFTER INSERT ON things_todo_now
+BEGIN INSERT INTO item_changes (area, key) VALUES ('todos', NEW.todo_id); END;
+CREATE TRIGGER todo_changed AFTER UPDATE ON things_todo_now
+WHEN NEW.item_json IS NOT OLD.item_json OR NEW.gone IS NOT OLD.gone
+BEGIN INSERT INTO item_changes (area, key) VALUES ('todos', NEW.todo_id); END;
+
+CREATE TABLE changes_awaited (
+  area TEXT NOT NULL,
+  key TEXT NOT NULL,
+  PRIMARY KEY (area, key)
+);
+CREATE TABLE change_feed (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  feed_id TEXT NOT NULL CHECK (length(feed_id) = 36)
+);
+INSERT INTO change_feed (id, feed_id)
+SELECT 1, substr(hex, 1, 8) || '-' || substr(hex, 9, 4) || '-4' || substr(hex, 14, 3) || '-8'
+  || substr(hex, 18, 3) || '-' || substr(hex, 21, 12)
+FROM (SELECT lower(hex(randomblob(16))) AS hex);
+
+CREATE TABLE sync_runs (
+  connector TEXT PRIMARY KEY CHECK (length(connector) > 0),
+  started_at TEXT NOT NULL,
+  synced_at TEXT,
+  caught_up INTEGER NOT NULL DEFAULT 0 CHECK (caught_up IN (0, 1)),
+  first_seq INTEGER,
+  off INTEGER NOT NULL DEFAULT 0 CHECK (off IN (0, 1))
+);
+INSERT INTO sync_runs (connector, started_at, synced_at, caught_up, first_seq)
+SELECT connector, updated_at, updated_at,
+  NOT EXISTS (SELECT 1 FROM accounts WHERE backfill_pending = 1),
+  (SELECT COALESCE(max(seq), 0) FROM item_changes)
+FROM cursors WHERE connector = 'simplefin' AND stream = 'transactions';
+`,
+  // v30: whether a mail held characters that hide text (ADR 0026). They are taken out of the stored
   // text, so only the sync that parsed the mail can tell. NULL is a mail stored before this.
   `
 ALTER TABLE mail_message_facts ADD COLUMN hidden_text INTEGER CHECK (hidden_text IN (0, 1));
 `,
 ]
+
+/**
+ * The `application_id` the backup gives its copy of this file (infra/backup/copy-database.ts); the
+ * live file has none. "eido" in ASCII.
+ */
+export const COPY_MARK = 0x6569646f
+
+/**
+ * Gives the list of changes another name. For an older copy of the database: its numbers will be
+ * used again for other changes, so a place in the list as it was says nothing about this one.
+ */
+export function renewFeed(db: DatabaseSync): string {
+  const id = randomUUID()
+  db.prepare("UPDATE change_feed SET feed_id = ?").run(id)
+  return id
+}
 
 /** Open (or create) the index database and bring its schema to the current version. Idempotent. */
 export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
@@ -627,6 +811,12 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
       db.exec("ROLLBACK")
       throw error
     }
+  }
+  if (
+    db.prepare("PRAGMA application_id").get()?.["application_id"] === COPY_MARK
+  ) {
+    renewFeed(db)
+    db.exec("PRAGMA application_id = 0")
   }
   return db
 }

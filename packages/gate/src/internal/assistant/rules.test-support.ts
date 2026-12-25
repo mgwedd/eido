@@ -93,6 +93,20 @@ export function contextOf(
   }
 }
 
+let calls = 0
+/**
+ * The arguments of a call as a client sends them: a proposing tool also gets a key of its own. A
+ * group carries one for each of its calls instead, which the test gives.
+ */
+export function keyed(
+  tool: string,
+  args: Record<string, unknown> = {}
+): Record<string, unknown> {
+  if (!tool.startsWith("propose_") || tool === "propose_group") return args
+  calls += 1
+  return { request_key: `test-call-${String(calls)}`, ...args }
+}
+
 /** A work channel whose core answers each job with `reply`. */
 export function workOf(reply: AssistantWork["ask"]): AssistantWork {
   return { ask: reply, route: () => undefined, stop: () => undefined }

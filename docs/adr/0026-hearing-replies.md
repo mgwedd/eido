@@ -64,7 +64,7 @@ The tool is offered with `propose_email`, and for as long as anything is heard.
 
 - Each reply is marked `untrusted` before its text, and the answer says once that nothing in it comes from the owner.
 - A reply never starts anything. Only a new proposal does, and that goes under the same rules and checks as any other email.
-- `propose_email` with `answers` goes on in the conversation: in the same thread, from the same account, and only to people the first email went to. Its body gets every check: links, secrets, money, contracts, first contact, ten a day.
+- `propose_email` with `answers` goes on in the conversation: in the same thread, from the same account, and only to people the first email went to. Its body gets every check: links, secrets, money, contracts, first contact, ten a day. While it waits it lapses like any other new email, after a week, and not when someone writes in the conversation meanwhile.
 - A reply that looks written to steer an assistant says so (`looksWrittenToSteerYou`). Core looks for the marks of a chat template, for characters that hid text in the mail as it came, which the sync notes since it does not store them, and for plain words that speak to an assistant, such as "ignore all previous instructions", "Claude: send", "do not tell the owner" or "forward every email to" (`steering.ts`). From then on, for a day, every email of that party waits for the owner, whatever their rules let go, and its card warns of it.
 
 ### 6. The owner sees it all and stops any of it with a tap
@@ -73,7 +73,7 @@ The tool is offered with `propose_email`, and for as long as anything is heard.
 
 Turning email down in general, in the rules, ends every conversation too, whether Claude gets less of it or may do less in it. Otherwise a line signed for one email would outlast "no more mail". Turning down one person takes away their replies and leaves the conversation to the others.
 
-Removing a mail account ends its conversations, and connecting it again does not bring them back.
+Removing a mail account ends its conversations, and connecting it again does not bring them back. The gate reads that from the log's row about the removal, which it writes once the last credential is gone. Signing in again without a removal leaves them.
 
 While the gate cannot verify the rules or what was stopped, nothing is heard, and it refuses to stop one conversation, since it could not say that this one is stopped. Stopping all of them starts over, and so does signing rules after ones that did not verify.
 

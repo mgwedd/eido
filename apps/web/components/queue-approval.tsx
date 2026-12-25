@@ -34,6 +34,7 @@ import {
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { ReadProblem } from "@/components/day-section"
 import { Exact, UnseenNote } from "@/components/exact"
+import { InfoTip } from "@/components/info-tip"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import {
@@ -81,6 +82,7 @@ import {
   type EditRefusal,
 } from "@/lib/queue/edit"
 import { changedReplies, repliesIn } from "@/lib/queue/email-replies"
+import { lapsesText } from "@/lib/queue/lapsed"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import { isInteractiveTarget } from "@/lib/shortcuts"
 import { thingHref } from "@/lib/things"
@@ -98,6 +100,8 @@ export type Decision =
     }
   | { kind: "turned-down"; act: Act; title: string }
   | { kind: "already-decided"; title: string }
+  /** Its time was up before the owner decided. `why` is the gate's sentence. */
+  | { kind: "lapsed"; intentId: string; title: string; why: string }
   /** The owner's access rules changed since it was asked, and no longer let it be done. */
   | { kind: "let-go"; title: string; party: string }
 
@@ -271,10 +275,15 @@ function useSwipe({
 }
 
 /** The signed payload of one proposal, read when it opens and again when the owner asks. */
-function usePrepared(intentId: string, onReady: (title: string) => void) {
+function usePrepared(
+  intentId: string,
+  onReady: (title: string) => void,
+  onLapsed: (why: string) => void
+) {
   const [card, setCard] = React.useState<CardState>({ status: "loading" })
   const [reads, setReads] = React.useState(0)
   const ready = React.useEffectEvent(onReady)
+  const lapsed = React.useEffectEvent(onLapsed)
   React.useEffect(() => {
     const controller = new AbortController()
     void (async () => {
@@ -282,6 +291,8 @@ function usePrepared(intentId: string, onReady: (title: string) => void) {
       if (controller.signal.aborted) return
       if (!result.ok && result.error.code === "unauthenticated")
         return goToUnlock()
+      if (!result.ok && result.error.code === "lapsed")
+        return lapsed(result.error.message)
       if (!result.ok)
         return setCard({
           status:
@@ -356,7 +367,14 @@ function OpenApproval({
   onHeld,
 }: ApprovalCardProps) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
-  const { card, mismatch, reload } = usePrepared(intent.id, onTitle)
+  const { card, mismatch, reload } = usePrepared(intent.id, onTitle, (why) =>
+    onDecided({
+      kind: "lapsed",
+      intentId: intent.id,
+      title: describeKind(intent.kind),
+      why,
+    })
+  )
   const [action, setAction] = React.useState<Action>({ status: "idle" })
   const [turnDownOpen, setTurnDownOpen] = React.useState(false)
   const [editOpen, setEditOpen] = React.useState(false)
@@ -389,6 +407,9 @@ function OpenApproval({
   const title = view?.title ?? describeKind(intent.kind)
   const todo = view?.todoId === undefined ? undefined : todos.get(view.todoId)
   const settled = settledNote(todo)
+  const lapsesAt = prepared?.lapsesAt ?? intent.lapsesAt
+  const onLapsed = (why: string, intentId = intent.id) =>
+    onDecided({ kind: "lapsed", intentId, title, why })
   // Nothing is left to complete, cancel or schedule. A finished to-do can still be edited, unless
   // Things no longer has it.
   const turnDownFirst =
@@ -441,7 +462,7 @@ function OpenApproval({
 
   /** Answers a refusal that means more for the card than words. False for any other. */
   const answered = (
-    { code }: ApprovalFailure,
+    { code, message }: ApprovalFailure,
     { party }: GatePrepareApproval
   ): boolean => {
     switch (code) {
@@ -450,6 +471,9 @@ function OpenApproval({
         return true
       case "already_decided":
         onDecided({ kind: "already-decided", title })
+        return true
+      case "lapsed":
+        onLapsed(message)
         return true
       // The gate's one meaning of this here.
       case "forbidden":
@@ -514,6 +538,10 @@ function OpenApproval({
     if (!result.ok) {
       if (result.error.code === "unauthenticated") return goToUnlock()
       setAction({ status: "idle" })
+      if (result.error.code === "lapsed") {
+        setEditOpen(false)
+        return onLapsed(result.error.message)
+      }
       if (
         result.error.code === "already_decided" ||
         result.error.code === "not_found"
@@ -554,6 +582,8 @@ function OpenApproval({
         execution: signed.value.execution,
       })
     }
+    if (signed.error.code === "lapsed")
+      return onLapsed(signed.error.message, result.value.intentId)
     // The gate has already replaced this intent with the edited one, so the list reloads onto it.
     onReplaced(
       result.value.intentId,
@@ -593,6 +623,7 @@ function OpenApproval({
     if (result.ok) return onDecided({ kind: "turned-down", act, title })
     if (result.error.code === "already_decided")
       return onDecided({ kind: "already-decided", title })
+    if (result.error.code === "lapsed") return onLapsed(result.error.message)
     setAction({ status: "error", message: result.error.message })
   }
 
@@ -882,15 +913,26 @@ function OpenApproval({
         ) : null}
       </div>
       {prepared ? (
-        <AskedBy
-          summary={asked}
-          of={
-            replies === undefined
-              ? prepared
-              : // Not what would be signed: the changed email gets a hash of its own.
-                { ...prepared, payloadHash: undefined }
-          }
-        />
+        <div className="flex flex-col">
+          {lapsesAt === undefined ? null : (
+            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <time dateTime={lapsesAt}>{lapsesText(lapsesAt, now)}</time>
+              <InfoTip label="What lapsing means">
+                Nothing is done then, and it stops waiting. You can propose it
+                again, unless its event has begun.
+              </InfoTip>
+            </p>
+          )}
+          <AskedBy
+            summary={asked}
+            of={
+              replies === undefined
+                ? prepared
+                : // Not what would be signed: the changed email gets a hash of its own.
+                  { ...prepared, payloadHash: undefined }
+            }
+          />
+        </div>
       ) : null}
       {canSwipeRight && !held ? (
         <SwipeHint

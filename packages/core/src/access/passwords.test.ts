@@ -199,7 +199,7 @@ describe("the password notice", () => {
 
   it("starts at what is stored when it first runs, so old mail raises nothing", () => {
     letters({ id: "a" })
-    // The migration to v28 again, on a file that already holds mail.
+    // The migration that made it, on a file that already holds mail.
     for (const table of [
       "password_notice",
       "password_finds",

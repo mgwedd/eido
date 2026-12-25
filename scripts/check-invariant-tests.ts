@@ -178,6 +178,35 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: drops what the model wrote when the owner hid more while it was writing",
   ],
+  // The catch-up call: what is closed leaves no trace, and what is kept tells nothing.
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: an area that is closed leaves no trace in an answer",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: one person who is closed leaves no trace, however many pages of theirs there are",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: an event or a to-do that is closed leaves no trace, gone or not",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: decides again after the texts, and keeps the place of an area closed meanwhile",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: drops what the model wrote when the owner hid more while it was writing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: says nothing when a whole calendar is hidden, nor when one of its events goes",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: holds no bookmark, id or word of an item in the database or the log",
+  ],
   // Then what the gate makes of it.
   [
     "packages/gate/src/internal/assistant/email.test.ts",

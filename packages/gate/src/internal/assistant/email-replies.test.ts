@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { closeAccess, accessHash } from "../access/layers"
 import { resendApproved } from "../altered-approval"
 import { issueNonce } from "../approvals"
-import { approvalCard } from "../intents"
+import { approvalCard, renewIntent } from "../intents"
 import { loggedText } from "../test-fixtures"
 import { MOST_CONVERSATIONS, REPLY_NOTE } from "./email-replies"
 import { stopAllListening, stopListening } from "./listening"
@@ -435,6 +435,19 @@ describe("email_replies", () => {
     })
     expect(m.listening().map((one) => one.id)).toEqual([again.intentId])
   })
+
+  it("follows the email the owner put up again after it lapsed, once they sign that one", async () => {
+    const m = await made()
+    const { id } = await m.email({ replies: "summary" })
+    vi.setSystemTime(START + 8 * DAY)
+    expect(await m.status(id)).toMatchObject({ state: "lapsed" })
+    const again = renewIntent(m.db, m.policy, id, Date.now())
+    if (!again.ok) throw new Error(again.code)
+    expect(await m.replies(id)).toEqual({ proposalId: id, state: "waiting" })
+    await m.allow(again.intentId)
+    expect(await m.replies(id)).toMatchObject({ state: "listening" })
+    expect(m.listening().map((one) => one.id)).toEqual([again.intentId])
+  })
 })
 
 describe("invariant: the replies are heard only as the owner approved", () => {
@@ -510,7 +523,7 @@ describe("invariant: the replies are heard only as the owner approved", () => {
       party: "claude",
       access: m.accessNow,
     }).map(({ tool }) => tool.name)
-    expect(tools).toEqual(["propose_email", "email_replies"])
+    expect(tools).toEqual(["propose_email", "email_replies", "propose_group"])
   })
 
   it("nothing once the time on the card is over", async () => {

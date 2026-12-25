@@ -9,6 +9,7 @@ import {
 } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { payloadHash } from "../canonical"
+import { RESTORED_REASON } from "../control-db"
 import { decideRecipient } from "../decisions/places"
 import type { StepRules } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
@@ -315,7 +316,8 @@ export function domainsProblem(
 /**
  * What the emails decided before say of this one, so that the owner's rules do not decide it again:
  * they turned down or changed one to the same people with the same subject, or the same email was
- * sent, or may have been. Letter case, order and spacing make no difference.
+ * sent, or may have been, as one may that was approved before the database was put back from a
+ * backup. Letter case, order and spacing make no difference.
  *
  * One that was altered and stopped is turned down once they discard it, and one that failed after
  * its call went out counts as sent until they say that it did not happen. As the stored text may
@@ -353,7 +355,7 @@ export function decidedBefore(
          LEFT JOIN approvals a ON a.intent_id = i.id
        WHERE i.kind = 'email.send' AND i.id NOT IN (SELECT id FROM own)
          AND (i.state IN ('approved', 'executed', 'rejected')
-         OR (i.state = 'failed' AND (${said(ALTERED_DISCARDED)}
+         OR (i.state = 'failed' AND (${said(ALTERED_DISCARDED)} OR ${said(RESTORED_REASON)}
            OR (NOT ${said(RESOLVED_NOT_HAPPENED)}
              AND EXISTS (SELECT 1 FROM execution_attempts x
                          WHERE x.intent_id = i.id AND x.direction = 'execute')))))`
@@ -706,7 +708,7 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
   many_recipients: `It goes to more than ${String(MAX_UNASKED_RECIPIENTS)} people.`,
   sent_before: "This same email was already sent once, or may have been.",
   turned_down:
-    "You turned down or changed an email to the same people with this subject before.",
+    "You turned down, changed or did not answer an email to the same people with this subject before.",
   altered_record:
     "The record of an earlier email was altered, so eido asks about every email for a while.",
   daily_limit:

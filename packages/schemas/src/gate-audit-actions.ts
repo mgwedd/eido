@@ -35,6 +35,7 @@ const LABELS = {
   // Changes eido makes, and the way they are decided.
   execute: "Did what was approved or allowed",
   "execute.started": "Started a change",
+  "execute.released": "Nothing was sent: the service was not reached",
   "execute.replayed": "Already done, so not done again",
   "execute.outcome_unknown": "Can't tell whether a change went through",
   undo: "Undid a change",
@@ -143,6 +144,7 @@ const LABELS = {
   "assistant.tool_call.busy": "Claude was told to try again later",
   "assistant.tool_call.rate_limited": "Claude made too many requests",
   "assistant.tool_call.invalid_arguments": "Claude made a request wrongly",
+  "assistant.looked.changes": "Claude asked what changed since it last looked",
   // Signing in, passkeys and recovery.
   "session.created": "You signed in",
   "session.logged_out": "You signed out",
@@ -162,9 +164,17 @@ const LABELS = {
   "recovery.completed": "Account recovery finished",
   "recovery.complete_refused": "Refused to finish account recovery",
   "recovery.cancelled": "You cancelled an account recovery",
+  "control.restored":
+    "eido was restored from a backup, and what waited was let go",
   "control.epoch_established": "Signed settings were started afresh",
   "control.keychain_locked": "The Mac's keychain was locked",
   "control.keychain_lock_cleared": "The Mac's keychain was unlocked",
+  // When eido was away.
+  "outage.stopped": "eido was stopped for a while",
+  "outage.mac_restarted": "eido was away while the Mac was off or restarting",
+  "outage.crashed": "eido stopped unexpectedly for a while",
+  "outage.mac_asleep": "eido was away while the Mac was asleep",
+  "outage.relay_unreachable": "Claude could not reach eido for a while",
   // Notifications.
   "push.registered": "Notifications were turned on for a device",
   "push.removed": "Notifications were turned off for a device",

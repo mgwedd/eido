@@ -144,7 +144,6 @@ function decided(
       {
         fact,
         level: { act: 0, readFrom: "", actFrom: "", ...level },
-        words: 0,
         listening,
         marks: found?.marks.find(({ id }) => id === fact.id),
       },

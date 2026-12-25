@@ -404,7 +404,9 @@ describe("the texts of a reply", () => {
   it("are not given of what was not reported", async () => {
     store(db, [sentLetter(), reply()])
     const replies = setUp(fakeModel())
-    expect(await replies.texts(texts("every"), never)).toEqual({ items: [] })
+    expect(await replies.texts(texts("every"), never)).toEqual({
+      items: [{ id: expect.any(String) as string, unknown: true }],
+    })
   })
 })
 

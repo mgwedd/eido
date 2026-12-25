@@ -12,6 +12,7 @@ import { getCursor, ingestBatch, purgeSourceRef } from "../../index/index"
 import type { DocumentHeadChange, IndexedDocument } from "../../index/index"
 import { stripInvisible } from "../mail/html-text"
 import type { IngestEntities } from "../ingest-entity"
+import { syncBehind } from "../sync-runs"
 
 // The Messages connector (ADR 0017, decision 6). The gate reads approved conversations through
 // its reader; core asks for pages from its cursor, stores each message with text as one document,
@@ -285,6 +286,7 @@ export async function syncMessages({
   entities,
 }: MessagesSyncOptions): Promise<MessagesSyncResult> {
   const entityId = await entities.getDefaultEntityId()
+  if (storedCursor(db) === null) await syncBehind(db, MESSAGES_CONNECTOR)
   const result: MessagesSyncResult = {
     pages: 0,
     messages: 0,

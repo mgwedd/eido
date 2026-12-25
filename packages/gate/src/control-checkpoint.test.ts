@@ -10,7 +10,8 @@ import {
 } from "./control-checkpoint"
 import { MemoryControlStore } from "./internal/control-checkpoint"
 import { attachControlCheckpoint } from "./internal/control-checkpoint"
-import { openControlDb } from "./internal/control-db"
+import { COPY_MARK, openControlDb } from "./internal/control-db"
+import { settleRestored } from "./internal/restored"
 import { CONTROL_DB_FILE, CONTROL_LOCK_FILE } from "./main"
 
 let dir: string
@@ -66,6 +67,17 @@ describe("control-checkpoint status", () => {
     expect(out[1]).toMatch(
       /^Installation [0-9a-f-]{36}, epoch [0-9a-f-]{36}, generation 1, 0 signed changes kept$/
     )
+  })
+
+  it("settles a file from a backup, so a gate started beside it keeps its log", async () => {
+    const path = join(dir, CONTROL_DB_FILE)
+    const db = openControlDb(path)
+    db.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
+    db.close()
+    await run(["status"], false)
+    const after = openControlDb(path)
+    expect(settleRestored(after)).toBeUndefined()
+    after.close()
   })
 
   it("reports a database that no longer matches", async () => {

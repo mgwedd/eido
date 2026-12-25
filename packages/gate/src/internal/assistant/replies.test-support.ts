@@ -30,7 +30,7 @@ import { InMemoryVault } from "../vault/vault"
 import { listenings } from "./listening"
 import type { Listening } from "./listening"
 import { createAssistantServer } from "./mcp"
-import { contextOf, workOf } from "./rules.test-support"
+import { contextOf, keyed, workOf } from "./rules.test-support"
 import { offeredTools } from "./tools"
 import type { WorkJob } from "./work"
 
@@ -212,7 +212,7 @@ export async function hearing(rules: GateAccessRules = emailRules({ act: 1 })) {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name, arguments: args },
+      params: { name, arguments: keyed(name, args) },
     })
     if (reply === undefined || !("result" in reply))
       throw new Error(JSON.stringify(reply))

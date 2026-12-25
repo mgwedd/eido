@@ -17,6 +17,7 @@ import { ADA, choice, sentAndHeard } from "./replies.test-support"
 import {
   ALL_OPEN,
   contextOf,
+  keyed,
   oddRules,
   RULES,
   workOf,
@@ -321,38 +322,77 @@ const work = (answer: string) =>
               })),
               more: false,
             }
-          : job.kind === "look_texts"
+          : job.kind === "changes"
             ? {
-                items: job.items.some(({ id }) => id.startsWith("reply:"))
-                  ? REPLIES.map((text, i) => ({
-                      id: `reply:${String(i)}`,
-                      ...text,
-                    }))
-                  : [...MAIL, REPEATED].map((text, i) => ({
-                      id: `m${String(i)}`,
-                      ...text,
-                    })),
+                feed: "11111111-1111-4111-8111-111111111111",
+                sources: [],
+                areas: job.areas.map(({ area }) => ({
+                  area,
+                  upTo: 99,
+                  more: false,
+                  items:
+                    area === "todos"
+                      ? TODOS.map((item, i) => ({
+                          seq: i + 1,
+                          id: item.id,
+                          todo: item,
+                        }))
+                      : [...MAIL, REPEATED].map((_, i) => ({
+                          seq: i + 1,
+                          id: `m${String(i)}`,
+                          fact: {
+                            id: `m${String(i)}`,
+                            version: `v${String(i)}`,
+                            addresses: ["ada@example.com"],
+                            matches: { topics: [], unjudged: [] },
+                            sensitive: false,
+                            length: 9000,
+                          },
+                        })),
+                })),
               }
-            : job.kind === "ask"
-              ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
-              : {
-                  owed: { count: 1, oldestDays: 2 },
-                  waiting: { count: 0, oldestDays: null },
-                  threads: MAIL.map(({ who, about }) => ({
-                    direction: "owed",
-                    counterparty: who,
-                    subject: about,
-                    days: 1,
-                    sensitive: false,
-                    see: 100,
-                    hide: [],
-                    mail: {
-                      id: "m0",
-                      addresses: ["ada@example.com"],
-                      matches: { topics: [], unjudged: [] },
-                    },
-                  })),
+            : job.kind === "look_texts"
+              ? {
+                  items: job.items.some(({ id }) => id.startsWith("reply:"))
+                    ? REPLIES.map((text, i) => ({
+                        id: `reply:${String(i)}`,
+                        ...text,
+                      }))
+                    : [...MAIL, REPEATED].map((text, i) => ({
+                        id: `m${String(i)}`,
+                        ...text,
+                      })),
                 }
+              : job.kind === "ask"
+                ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
+                : job.kind === "sources"
+                  ? {
+                      sources: ["gmail", `door code ${DOOR}`].map(
+                        (connector) => ({
+                          connector,
+                          areas: ["email"],
+                          syncing: false,
+                        })
+                      ),
+                    }
+                  : {
+                      owed: { count: 1, oldestDays: 2 },
+                      waiting: { count: 0, oldestDays: null },
+                      threads: MAIL.map(({ who, about }) => ({
+                        direction: "owed",
+                        counterparty: who,
+                        subject: about,
+                        days: 1,
+                        sensitive: false,
+                        see: 100,
+                        hide: [],
+                        mail: {
+                          id: "m0",
+                          addresses: ["ada@example.com"],
+                          matches: { topics: [], unjudged: [] },
+                        },
+                      })),
+                    }
     )
   )
 
@@ -369,6 +409,7 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     { area, about: "password" },
     { area, about: CODE },
   ]),
+  changes_since: [{}, { bookmark: "unknown" }],
   things_list: [{ list: "Inbox" }],
   things_due: [{}],
   things_todo: TODOS.map(({ id }) => ({ id })),
@@ -411,6 +452,18 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
   ],
   propose_email: [{ to: ["ada@example.com"], subject: "Hi", body: "Hello" }],
   email_replies: [{ proposalIds: [HEARD] }],
+  propose_group: [
+    {
+      proposals: [
+        ["propose_things_complete", { id: "t1" }],
+        ["propose_things_update", { id: "t5", notes: "Nothing" }],
+      ].map(([tool, args], i) => ({
+        tool,
+        arguments: args,
+        request_key: `grouped-${String(i)}`,
+      })),
+    },
+  ],
 }
 
 function made(rules: GateAccessRules) {
@@ -463,7 +516,12 @@ async function everyAnswer(
       for (const args of CALLS[tool.name] ?? [])
         await ask(tool.name, "tools/call", {
           name: tool.name,
-          arguments: "proposalIds" in args ? { proposalIds: [s.heard] } : args,
+          arguments: keyed(
+            tool.name,
+            "proposalIds" in args && tool.name === "email_replies"
+              ? { proposalIds: [s.heard] }
+              : args
+          ),
         })
   return answers
 }
@@ -479,6 +537,7 @@ describe("invariant: a password or a sign-in code never appears in any tool answ
     // The items themselves do go out, so what is missing from them was taken out.
     for (const name of [
       "look",
+      "changes_since",
       "things_list",
       "things_todo",
       "reminders_list",

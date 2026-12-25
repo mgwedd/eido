@@ -61,6 +61,13 @@
         "maxLength": 128
       }
     },
+    "lapsesAt": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40,
+      "description": "When it lapses if nobody decides it."
+    },
     "editedFrom": {
       "type": "string",
       "minLength": 1,
