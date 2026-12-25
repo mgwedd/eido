@@ -11,6 +11,7 @@ export type ConversationConfig = { digestIdleTtlMinutes?: number }
 
 export type DigestSweepDeps = {
   queue: CompactDeps["queue"]
+  timezone: CompactDeps["timezone"]
   now: () => Date
   failures: DigestFailures
   config?: ConversationConfig
@@ -105,7 +106,7 @@ export async function runDigestSweep(
     if (before !== undefined && deps.now().getTime() < before.retryAt) continue
     const summarized = await summarizeTurns(
       turns,
-      { queue: deps.queue, lane: "background" },
+      { queue: deps.queue, timezone: deps.timezone, lane: "background" },
       DEFAULT_SUMMARY_CHUNK_TOKENS,
       resumable(store, conversationId, turns)
     )

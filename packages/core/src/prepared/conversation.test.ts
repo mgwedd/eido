@@ -66,6 +66,7 @@ async function store(
   await syncTextObligations(NOW, {
     db,
     ownerName: "Bram Oster",
+    timezone: "Etc/UTC",
     excludeSenders: [],
   })
 }
@@ -236,6 +237,15 @@ describe("next to mail", () => {
       "cleo.varn@example.invalid"
     )
     expect(row().stored?.preparation.to).toBe(MIRA)
+  })
+
+  test("shows the model when a text came on the owner's own clock", async () => {
+    await store([question({ sentAt: "2030-03-01T03:30:00Z" })])
+    const { prompts } = await prepare(undefined, {
+      timezone: "America/New_York",
+    })
+    expect(prompts[0]).toContain('date="Thu, Feb 28, 2030, 10:30 PM"')
+    expect(prompts[0]).not.toContain("2030-03-01T")
   })
 
   test("sent mail that is not read yet holds back mail only", async () => {

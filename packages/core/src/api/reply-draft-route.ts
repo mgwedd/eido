@@ -80,6 +80,8 @@ export interface ReplyDraftDeps {
   budgetTokens: () => number
   charsPerToken: number
   now?: () => Date
+  /** The owner's IANA time zone. Read per call: the owner travels. */
+  timezone: () => Promise<string>
 }
 
 export type ReplyDraftResult =
@@ -212,6 +214,7 @@ async function modelDraft(
         charsPerToken: deps.charsPerToken,
       },
       ...(deps.now === undefined ? {} : { now: deps.now }),
+      timezone: await deps.timezone(),
     }
   )
   return (
@@ -349,7 +352,7 @@ async function chosenDraft(
       task: "propose",
       budgetTokens: deps.budgetTokens(),
     },
-    { charsPerToken: deps.charsPerToken }
+    { charsPerToken: deps.charsPerToken, timezone: await deps.timezone() }
   )
   // The pack is only what the approval card shows as sources; the text is already written.
   const pack =

@@ -37,7 +37,11 @@ beforeEach(async () => {
 })
 afterEach(() => db.close())
 
-const rules = { ownerName: "Bram Oster", excludeSenders: [] }
+const rules = {
+  ownerName: "Bram Oster",
+  timezone: "Etc/UTC",
+  excludeSenders: [],
+}
 
 async function call(
   method: string,

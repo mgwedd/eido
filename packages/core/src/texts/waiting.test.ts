@@ -193,7 +193,11 @@ describe("who waits", () => {
 
   test("one whose reply the owner marked as done waits again only after a new text", async () => {
     await store([text("a", "2030-03-01T09:00:00Z", "Can you come?")])
-    await syncTextObligations(NOW, { db, ...cfg })
+    await syncTextObligations(NOW, {
+      db,
+      ...cfg,
+      timezone: "Etc/UTC",
+    })
     db.exec("UPDATE obligations SET status = 'done'")
     expect(waiting()).toEqual([])
     // The clock of a stored document is the machine's, so let it move on.

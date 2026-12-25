@@ -115,6 +115,7 @@ export async function buildZoomedAsk(
     terms: ReadonlySet<string>
     existence: boolean
     budgetTokens: number
+    timezone: string
     charsPerToken?: number
   }
 ): Promise<ZoomedAsk | ContextRefusal | undefined> {
@@ -140,7 +141,13 @@ export async function buildZoomedAsk(
       existence: args.existence,
     })
     if (zoom.items.length === 0) break
-    const pack = await buildZoomPack(db, zoom.items, charsPerToken, false)
+    const pack = await buildZoomPack(
+      db,
+      zoom.items,
+      args.timezone,
+      charsPerToken,
+      false
+    )
     const parts = summaryParts(zoom)
     const actual =
       pack.tokenCount +

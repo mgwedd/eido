@@ -50,7 +50,9 @@ async function open(
   ids: readonly string[],
   { flagged, fields = [] }: { flagged?: string; fields?: string[] } = {}
 ) {
-  decided = []
+  // Its own list: an answer that comes late, after the test, is not counted in the next one.
+  const own: string[] = []
+  decided = own
   reads = []
   const kindOf = (id: string) =>
     fields.includes(id) ? "confirm.field" : "things.cancel_todo"
@@ -58,7 +60,7 @@ async function open(
     flagged === undefined ? {} : { injection: { reasons: ["fence-tag"] } }
   const gone = new Set<string>()
   const decide = (id: string) => {
-    decided.push(id)
+    own.push(id)
     gone.add(id)
   }
   vi.stubGlobal(
@@ -168,6 +170,14 @@ async function hammer(press: () => void) {
     await tick()
   }
 }
+/** Waits for a press to count: the answer to it takes a busy machine more than a moment. */
+async function nowDecided(ids: readonly string[]) {
+  await waitUntil(
+    () => decided.length >= ids.length,
+    `never decided: ${ids.join()}`
+  )
+  expect(decided).toEqual(ids)
+}
 const nextIsUp = (id: string) =>
   waitUntil(
     () => box.querySelector(`#card-${id} dl`) !== null,
@@ -190,8 +200,7 @@ describe("the next change", () => {
     expect(approve()?.disabled).toBe(true)
     await stood()
     press()
-    await tick()
-    expect(decided).toEqual(["a", "b"])
+    await nowDecided(["a", "b"])
   })
 
   test("is not confirmed as a fact either", async () => {
@@ -207,8 +216,7 @@ describe("the next change", () => {
     expect(decided).toEqual(["a"])
     await stood()
     key("a")
-    await tick()
-    expect(decided).toEqual(["a", "field"])
+    await nowDecided(["a", "field"])
   })
 
   test("nor after a skip", async () => {
@@ -220,8 +228,7 @@ describe("the next change", () => {
     expect(decided).toEqual([])
     await stood()
     key("a")
-    await tick()
-    expect(decided).toEqual(["b"])
+    await nowDecided(["b"])
   })
 
   test("nor by a key that is still held, or a finger that came down too early", async () => {
@@ -267,8 +274,7 @@ describe("the next change", () => {
     expect(decided).toEqual([])
     await stood()
     click()
-    await tick()
-    expect(decided).toEqual(["a"])
+    await nowDecided(["a"])
   })
 })
 
@@ -280,6 +286,5 @@ test("one the owner goes to is approved at once", async () => {
     "it was held back"
   )
   click()
-  await tick()
-  expect(decided).toEqual(["b"])
+  await nowDecided(["b"])
 })

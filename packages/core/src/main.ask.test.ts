@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CoreApi } from "./api/index"
+import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
 import { purgeSourceRef } from "./index/purge"
 import { startStubModelServer } from "./inference/stub-server"
@@ -37,6 +38,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await api.close()
   await plane.close()
   await model.close()
@@ -95,6 +97,7 @@ async function serve(
     ],
     nextCursor: "{}",
   })
+  markLookedThrough(plane.db, "a".repeat(64))
   api = await serveDataPlane(plane, config.api)
 }
 
@@ -350,5 +353,168 @@ describe("a question over the data plane", () => {
       false,
     ])
     expect(users[4]).toContain("They spoke of boats.")
+  }, 30_000)
+
+  it("reads the owner's time zone for every question, whichever way it is asked", async () => {
+    const plan = JSON.stringify({ terms: ["invoice"], wants: "find" })
+    const none = JSON.stringify({ result: "none", reason: "nothing to do" })
+    const turn = [SEARCH, "Paid [M1]."]
+    await serve([...turn, ...turn, plan, "Paid [M1].", none])
+    // 8:30 PM on Christmas Eve in New York.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T01:30Z") })
+    const question = "Was the invoice paid?"
+    await post("/ask", { question })
+    await plane.profile.updateProfile({
+      displayName: "Test Owner",
+      timezone: "America/New_York",
+    })
+    await post("/ask", { question })
+    await post("/voice/turn", { transcript: question })
+    await post("/proposals", { text: "Add a to-do to buy milk" })
+    const prompts = model
+      .completions()
+      .map((c) => c.turns.find((t) => t.role === "user")?.content ?? "")
+    // With no zone set, the day is counted in UTC as everywhere else.
+    expect(prompts[0]).toContain("Today is Friday, 2026-12-25.\n")
+    expect(prompts[2]).toContain("Today is Thursday, 2026-12-24.\n")
+    expect(prompts[2]).toContain("[user Thu, Dec 24, 2026, 8:30 PM] ")
+    expect(prompts[4]).toContain("Today is Thursday, 2026-12-24.\n")
+    expect(prompts[6]).toContain(
+      "It is now Thursday, December 24, 2026, 8:30 PM (America/New_York)."
+    )
+  }, 30_000)
+
+  /** A conversation one answer short of a summary. */
+  const nearlyDue = async () => {
+    for (let n = 0; n < 14; n++)
+      await plane.conversation?.appendTurn("ask", {
+        id: `old-${String(n)}`,
+        role: n % 2 === 0 ? "user" : "assistant",
+        text: `${String(n)} ${"boat ".repeat(60)}`,
+        at: new Date(Date.UTC(2030, 0, 1, 0, n)).toISOString(),
+        sources: [],
+      })
+  }
+  const LONG_ANSWER = "boat ".repeat(120)
+
+  /** The owner's turn of every prompt the model was sent. */
+  const asked = () =>
+    model
+      .completions()
+      .map((c) => c.turns.find((t) => t.role === "user")?.content ?? "")
+
+  it("a summary that an answer made due is written after it, before the next question", async () => {
+    const summary = JSON.stringify({ summary: "They spoke of boats." })
+    await serve([CHAT, LONG_ANSWER, summary, CHAT, { deltas: ["Second."] }])
+    await nearlyDue()
+    const ask = async (question: string): Promise<unknown> =>
+      (await post("/ask", { question })).json()
+    await ask("Why is the sky blue?")
+    await vi.waitFor(
+      () => expect(plane.conversation?.digestStart("ask")).toBeDefined(),
+      { timeout: 10_000 }
+    )
+    expect(asked().at(-1)).toContain("Summarize the turns above.")
+    expect(await ask("Why is the sea blue?")).toMatchObject({
+      answer: "Second.",
+    })
+    expect(
+      asked().map((u) => u.includes("Summarize the turns above."))
+    ).toEqual([false, false, true, false, false])
+  }, 30_000)
+
+  /** What a request takes when the model is free at once: less than the queue's own grace. */
+  const AT_ONCE_MS = 1_500
+  const timed = async (request: Promise<Response>) => {
+    const started = performance.now()
+    const body: unknown = await (await request).json()
+    expect(performance.now() - started).toBeLessThan(AT_ONCE_MS)
+    return body
+  }
+  /** A reply that never ends, and when the model has begun it. */
+  const endless = (text: string) => {
+    let writing: () => void = () => undefined
+    const begun = new Promise<void>((resolve) => (writing = resolve))
+    return {
+      begun,
+      reply: { deltas: [text], hang: true, onFirstChunk: () => writing() },
+    }
+  }
+  const open = () => fetch(`http://127.0.0.1:${String(api.port)}/conversations`)
+
+  it("a question cuts off the summary being written ahead of it, and writes it itself", async () => {
+    const early = endless('{"summary')
+    const summary = JSON.stringify({ summary: "They spoke of boats." })
+    await serve([CHAT, LONG_ANSWER, early.reply, summary, CHAT, "Second."])
+    await nearlyDue()
+    await post("/ask", { question: "Why is the sky blue?" })
+    await early.begun
+    expect(
+      await timed(post("/ask", { question: "Why is the sea blue?" }))
+    ).toMatchObject({ answer: "Second." })
+    expect(plane.conversation?.digestStart("ask")?.summary).toContain(
+      "They spoke of boats."
+    )
+    // Routed with the summary it wrote, as it would be with one written ahead.
+    expect(asked().at(-2)).toContain("They spoke of boats.")
+  }, 30_000)
+
+  it("the local model reads what every question begins with when the app opens, once", async () => {
+    await serve([".", ".", ".", ".", "."])
+    const routed = vi.spyOn(plane, "getInferenceQueue")
+    expect((await open()).status).toBe(200)
+    await vi.waitFor(() => expect(model.completions()).toHaveLength(5), {
+      timeout: 10_000,
+    })
+    expect(new Set(asked())).toEqual(new Set(["."]))
+    await open()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(model.completions()).toHaveLength(5)
+    // Never through the owner's routes, which can lead off the Mac.
+    expect(routed).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it("a list that was asked for wrongly has the model read nothing", async () => {
+    await serve([])
+    const wrong = `http://127.0.0.1:${String(api.port)}/conversations?limit=x`
+    expect((await fetch(wrong)).status).toBe(422)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(model.completions()).toHaveLength(0)
+  }, 30_000)
+
+  it.each([
+    ["a question", "/ask", { question: "Why is the sky blue?" }],
+    ["a voice turn", "/voice/turn", { transcript: "Was the invoice paid?" }],
+  ])(
+    "%s cuts off what the model reads as the app opens",
+    async (_, path, body) => {
+      const early = endless(".")
+      const plan = JSON.stringify({ terms: ["invoice"], wants: "find" })
+      await serve(
+        path === "/ask"
+          ? [early.reply, CHAT, "Because."]
+          : [early.reply, plan, "Paid [M1]."]
+      )
+      await open()
+      await early.begun
+      expect(await timed(post(path, body))).toMatchObject({
+        status: "answered",
+      })
+      expect(asked()).toHaveLength(3)
+    },
+    30_000
+  )
+
+  it("closing cuts off what runs early", async () => {
+    const early = endless(".")
+    await serve([early.reply])
+    await open()
+    await early.begun
+    await api.close()
+    const queue = await plane.getInferenceQueue()
+    const started = performance.now()
+    await queue.run("foreground", () => Promise.resolve())
+    expect(performance.now() - started).toBeLessThan(AT_ONCE_MS)
+    api = { ...api, close: () => Promise.resolve() }
   }, 30_000)
 })

@@ -12,6 +12,7 @@ import {
   text,
 } from "./connectors/messages/messages.test-support"
 import { markSentComplete } from "./connectors/mail/sent"
+import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
 import { startFakeHelper } from "./inference/fake-on-device-helper.test-support"
 import type { FakeHelper } from "./inference/fake-on-device-helper.test-support"
@@ -181,6 +182,7 @@ async function askPlane(env: Record<string, string>) {
     ],
     nextCursor: "{}",
   })
+  markLookedThrough(plane.db, "a".repeat(64))
   const api = await serveDataPlane(plane, config.api)
   const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
     method: "POST",

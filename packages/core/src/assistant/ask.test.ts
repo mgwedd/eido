@@ -39,7 +39,7 @@ const ask = (
   {
     areas = ["email"],
     ...deps
-  }: { queue: InferenceQueue; areas?: AccessArea[] },
+  }: { queue: InferenceQueue; areas?: AccessArea[]; timezone?: string },
   options?: AssistantAskOptions
 ) =>
   assistantAsk(
@@ -53,6 +53,7 @@ const ask = (
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
       textsCurrent: () => true,
       model: fakeModel(),
+      timezone: "Etc/UTC",
       budgetTokens: 3000,
       stepMs: 1,
       ...deps,
@@ -135,6 +136,14 @@ describe("assistantAsk", () => {
       answer: "It was paid [M1].",
     })
     expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
+  })
+
+  test("reads the material on the owner's clock", async () => {
+    const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
+    await ask("Was it paid?", { queue, timezone: "America/New_York" })
+    const answer = plainContent(requests[1]?.messages[0]?.content ?? "", "B")
+    expect(answer).toContain("| Tue, Jan 1, 2030, 7:00 PM |")
+    expect(answer).not.toContain("2030-01-02T")
   })
 
   test("fences the question in the prompt", async () => {

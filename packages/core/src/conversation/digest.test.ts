@@ -39,6 +39,7 @@ const sweep = (
   failures: DigestFailures = new Map()
 ) =>
   runDigestSweep(fixture.store, {
+    timezone: "Etc/UTC",
     queue: model.queue,
     now: () => at,
     failures,
@@ -89,6 +90,7 @@ describe("the idle digest job", () => {
       },
     } as typeof model.queue
     await runDigestSweep(fixture.store, {
+      timezone: "Etc/UTC",
       queue,
       now: () => minutes(90),
       failures: new Map(),
@@ -208,7 +210,7 @@ describe("the idle digest job", () => {
     const result = await compactConversation(
       fixture.store.getTurns("c1"),
       { thresholdTokens: 30, keepRecentTokens: 10 },
-      { queue: summarizingModel("S").queue }
+      { timezone: "Etc/UTC", queue: summarizingModel("S").queue }
     )
     expect(result.compacted).toBe(true)
     expect(digestRows()).toHaveLength(0)

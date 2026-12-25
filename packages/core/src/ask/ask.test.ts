@@ -19,7 +19,7 @@ import {
   planReply,
   scripted,
 } from "./ask.test-support"
-import type { AskDeps, SearchPlan } from "./types"
+import type { AskDeps } from "./types"
 
 let db: DatabaseSync
 let model: Scripted | undefined
@@ -37,6 +37,7 @@ const INVOICE_PLAN = { terms: ["invoice"], wants: "find" }
 
 function deps(queue: Scripted["queue"], extra: Partial<AskDeps> = {}): AskDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue,
     budgetTokens: 3000,
@@ -209,7 +210,7 @@ describe("code-computed facts", () => {
     expect(text).toMatch(
       /\n\[M1\] gmail\n<material id="[0-9a-f]{32}" source="mail">\n/
     )
-    expect(step1Turns).toContain("Today is 2030-06-01.")
+    expect(step1Turns).toContain("Today is Saturday, 2030-06-01.")
   })
 })
 
@@ -265,6 +266,7 @@ describe("refusals", () => {
   test("conversation context reduces the document pack's share of the ask budget", async () => {
     ingestMatching(db, 1, "invoice")
     const standalonePack = await buildAskPack(db, {
+      timezone: "Etc/UTC",
       hits: [sha("m-0")],
       budgetTokens: 1000,
     })
@@ -684,7 +686,12 @@ describe("foreground lane", () => {
     )
     await settle()
     expect(lane.started).toEqual(["bg1"])
-    const asked = ask("invoice?", { db, queue, budgetTokens: 3000 })
+    const asked = ask("invoice?", {
+      db,
+      queue,
+      budgetTokens: 3000,
+      timezone: "Etc/UTC",
+    })
     await settle()
     expect(lane.started).toEqual(["bg1"])
     lane.release()
@@ -700,6 +707,9 @@ describe("foreground lane", () => {
   })
 })
 
+/** The start of a day in UTC. */
+const day = (date: string) => ({ at: `${date}T00:00:00`, day: date })
+
 describe("countSearched", () => {
   test("counts indexed documents inside the date filters only", () => {
     ingest(db, [
@@ -707,19 +717,13 @@ describe("countSearched", () => {
       mail({ id: "b", date: "2030-02-01T00:00:00Z", body: "two" }),
       mail({ id: "c", date: "2030-03-01T00:00:00Z", body: "three" }),
     ])
-    expect(countSearched(db, { terms: ["x"], wants: "find" })).toBe(3)
-    expect(
-      countSearched(db, { terms: ["x"], wants: "find", after: "2030-02-01" })
-    ).toBe(2)
-    expect(
-      countSearched(db, { terms: ["x"], wants: "find", before: "2030-02-01" })
-    ).toBe(1)
+    expect(countSearched(db, {})).toBe(3)
+    expect(countSearched(db, { after: day("2030-02-01") })).toBe(2)
+    expect(countSearched(db, { before: day("2030-02-01") })).toBe(1)
     expect(
       countSearched(db, {
-        terms: ["x"],
-        wants: "find",
-        after: "2030-01-15",
-        before: "2030-03-01",
+        after: day("2030-01-15"),
+        before: day("2030-03-01"),
       })
     ).toBe(1)
   })
@@ -741,11 +745,10 @@ describe("countSearched in a collection", () => {
     add.run(sha("a"), null)
     add.run(sha("b"), null)
     add.run(sha("c"), "later")
-    const plan: SearchPlan = { terms: ["x"], wants: "find" }
-    expect(countSearched(db, plan, "c1")).toBe(2)
-    expect(countSearched(db, { ...plan, after: "2030-02-01" }, "c1")).toBe(1)
-    expect(countSearched(db, plan, "unknown")).toBe(0)
-    expect(countSearched(db, plan)).toBe(3)
+    expect(countSearched(db, {}, "c1")).toBe(2)
+    expect(countSearched(db, { after: day("2030-02-01") }, "c1")).toBe(1)
+    expect(countSearched(db, {}, "unknown")).toBe(0)
+    expect(countSearched(db, {})).toBe(3)
   })
 })
 

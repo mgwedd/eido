@@ -59,10 +59,10 @@ export const currentBriefFingerprint = (
 /** The one request that describes a conversation, with what is needed to check its answer. */
 export function buildBriefPrompt(
   texts: readonly ConversationText[],
-  ownerName: string,
+  { ownerName, timezone }: { ownerName: string; timezone: string },
   options: ReplyPromptOptions
 ): ReplyPrompt {
-  const kept = newestThatFit(texts, options.budgetTokens, textBlock)
+  const kept = newestThatFit(texts, options.budgetTokens, textBlock(timezone))
   const blocks = kept.map(({ block }) => block)
   const reasons = new Set<InjectionReason>(
     blocks.flatMap((block) => [...block.reasons])

@@ -176,6 +176,7 @@ async function drafterDeps(
     queue: () => Promise.resolve(queue),
     limiter: createProposalLimiter({ maxProposalsPerHour }),
     budgetTokens: () => 2000,
+    timezone: () => Promise.resolve("Etc/UTC"),
     charsPerToken: 3,
     now: () => new Date("2030-03-01T12:00:00.000Z"),
   }
@@ -1054,6 +1055,7 @@ describe("POST /replies/draft for a text conversation", () => {
     await syncTextObligations(new Date("2030-03-01T12:00:00.000Z"), {
       db,
       ownerName: "Bram Oster",
+      timezone: "Etc/UTC",
       excludeSenders: [],
     })
   }
@@ -1373,6 +1375,7 @@ describe("POST /replies/draft for a text conversation that owes no reply", () =>
     await syncTextObligations(new Date("2030-03-01T12:00:00.000Z"), {
       db,
       ownerName: "Bram Oster",
+      timezone: "Etc/UTC",
       excludeSenders: [],
     })
     const owed = db.prepare("SELECT id FROM obligations").get()?.["id"]

@@ -160,10 +160,15 @@ describe("where a text's sender is shown", () => {
   const header = async (): Promise<string[]> => {
     const seed = documentOf("m")
     const packs = [
-      await assembleContext(db, { seed, task: "ask", budgetTokens: 4000 }),
+      await assembleContext(
+        db,
+        { seed, task: "ask", budgetTokens: 4000 },
+        { timezone: "Etc/UTC" }
+      ),
       await buildAskPack(db, {
         hits: [seed],
         budgetTokens: 4000,
+        timezone: "Etc/UTC",
         focus: {
           terms: new Set(["ladder"]),
           searchScores: new Map([[seed, 1]]),

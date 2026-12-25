@@ -73,7 +73,11 @@ afterEach(() => {
 })
 
 const AT = "2030-03-01T10:00:00Z"
-const rules = { ownerName: "Bram Oster", excludeSenders: [] }
+const rules = {
+  ownerName: "Bram Oster",
+  timezone: "Etc/UTC",
+  excludeSenders: [],
+}
 const REPLY = {
   topic: "Borrowing the ladder",
   summary: ["Mira wants to borrow the ladder."],
@@ -100,6 +104,7 @@ const api = () =>
       limiter: createProposalLimiter({ maxProposalsPerHour: 100 }),
       budgetTokens: () => 2000,
       charsPerToken: 3,
+      timezone: () => Promise.resolve("Etc/UTC"),
       now: () => NOW,
     }),
     texts: {

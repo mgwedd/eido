@@ -66,6 +66,8 @@ export interface PrepareDeps {
   contextTokens: number
   /** The owner's name, for the greeting and voice of a draft. */
   ownerName: string
+  /** The owner's IANA zone, for the times in a text conversation. */
+  timezone: string
   /** Patterns for senders whose texts never wait, as for the owed replies. */
   excludeSenders?: readonly string[]
   now?: () => Date
@@ -234,7 +236,7 @@ function mailJob(deps: PrepareDeps, thread: OwedThread): Job {
 }
 
 function conversationJob(deps: PrepareDeps, thread: OwedThread): Job {
-  const { db, ownerName } = deps
+  const { db, ownerName, timezone } = deps
   const texts = conversationTexts(db, thread.key)
   const target = textTarget(db, thread)
   return {
@@ -254,7 +256,7 @@ function conversationJob(deps: PrepareDeps, thread: OwedThread): Job {
         target.to,
         rareWords(db, asked?.body ?? "")
       )
-      const input = { texts, related, target, ownerName }
+      const input = { texts, related, target, ownerName, timezone }
       const head = {
         to: target.to,
         subject: null,
@@ -283,7 +285,7 @@ function briefJob(deps: PrepareDeps, waiting: WaitingConversation): Job {
     fingerprint: briefFingerprint(texts),
     material: () => ({
       sources: documentsOf(texts, []),
-      build: (options) => buildBriefPrompt(texts, deps.ownerName, options),
+      build: (options) => buildBriefPrompt(texts, deps, options),
       check: (text, { shown, injectionReasons }) => {
         const checked = checkBrief(text, shown)
         return checked.ok

@@ -31,7 +31,7 @@ export type AssistantQuestion = {
 
 export type AssistantAskDeps = Pick<
   AskDeps,
-  "db" | "queue" | "budgetTokens"
+  "db" | "queue" | "budgetTokens" | "timezone"
 > & {
   reader: UnitReader
   /** Whether the texts that are stored are those of the conversations the owner has open now. */
@@ -60,7 +60,8 @@ export async function assistantAsk(
   options.signal?.addEventListener("abort", stop, { once: true })
   let material = ""
   let documents: readonly string[] = []
-  const { db, queue, budgetTokens, reader, model, wanted, stepMs } = deps
+  const { db, queue, budgetTokens, timezone, reader, model, wanted, stepMs } =
+    deps
   const openNow = <Unit extends { area: AccessArea }>(
     unit: Unit | undefined
   ): Unit | undefined =>
@@ -87,6 +88,7 @@ export async function assistantAsk(
     const result = await ask(question, {
       db,
       budgetTokens,
+      timezone,
       queue,
       signal: controller.signal,
       fenceQuestion: true,

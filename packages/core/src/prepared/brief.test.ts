@@ -70,8 +70,11 @@ describe("the brief of a conversation that only waits", () => {
     await store([remark()])
     nameMira(db)
     expect(state()).toEqual({ state: "preparing", brief: null })
-    const { requests, prompts } = await prepare()
+    const { requests, prompts } = await prepare(undefined, {
+      timezone: "America/New_York",
+    })
     expect(prompts[0]).toContain(`from="Mira Holt (${MIRA})"`)
+    expect(prompts[0]).toContain('date="Fri, Mar 1, 2030, 5:00 AM"')
     expect(requests[0]?.jsonSchema).toMatchObject({
       required: ["topic", "summary"],
     })
@@ -107,6 +110,7 @@ describe("the brief of a conversation that only waits", () => {
     await syncTextObligations(NOW, {
       db,
       ownerName: "Bram Oster",
+      timezone: "Etc/UTC",
       excludeSenders: [],
     })
     const reply = {

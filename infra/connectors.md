@@ -349,21 +349,23 @@ The Messages card shows each step in order, from `GET /messages/setup`, and one 
 
 ## Extraction backfill
 
-Core extracts a document when it is ingested. A document stored before extraction ran, or whose extraction failed, has no `extractions` row and is never looked at again. The backfill finds those documents and runs them through the same extractor. It is opt-in and off by default: nothing runs, and no model call is made, until the owner turns it on.
+Core extracts a document when it is ingested. A document whose extraction failed, because the model was away or core restarted, has no `extractions` row. The backfill finds the ones that came in during the last 30 days and runs them through the same extractor. That is always on. Documents that came in longer ago, before extraction ran, are left alone until the owner turns the wider backfill on.
 
-Set `EIDO_EXTRACTION_BACKFILL_CONFIG` in `stack.env` to one inline JSON object, not a path. Every key is optional and unknown keys are refused, so a typo cannot leave the backfill silently off. Core refuses to start on a malformed value and names the variable.
+Set `EIDO_EXTRACTION_BACKFILL_CONFIG` in `stack.env` to one inline JSON object, not a path. Every key is optional and unknown keys are refused, so a typo cannot leave the wider backfill silently off. Core refuses to start on a malformed value and names the variable.
 
-| Key          | Default | Meaning                                                                                       |
-| ------------ | ------- | --------------------------------------------------------------------------------------------- |
-| `enabled`    | `false` | `true` turns the backfill on.                                                                 |
-| `perTick`    | `5`     | Documents handed to the extractor on each tick, failures included. An integer from 1 to 100.  |
-| `maxAgeDays` | `30`    | Documents dated more than this many days ago are never backfilled. An integer from 1 to 3650. |
+| Key          | Default | Meaning                                                                                               |
+| ------------ | ------- | ----------------------------------------------------------------------------------------------------- |
+| `enabled`    | `false` | `true` also reads older documents, back to `maxAgeDays`.                                              |
+| `perTick`    | `5`     | Documents handed to the extractor on each tick, failures included. An integer from 1 to 100.          |
+| `maxAgeDays` | `30`    | With `enabled`, documents dated more than this many days ago are not read. An integer from 1 to 3650. |
 
 For example, `EIDO_EXTRACTION_BACKFILL_CONFIG={"enabled":true,"perTick":10,"maxAgeDays":90}`. Restart core after changing it.
 
-- **Which documents.** Extractable documents (the mime types ingest-time extraction handles) that have stored text and no `extractions` row. A document's date is its `occurred_at` when that is ISO 8601, else the time core ingested it, so a freshly connected mailbox's old mail stays outside the age bound.
+- **Which documents.** Extractable documents (the mime types ingest-time extraction handles) that have stored text and no `extractions` row: those core ingested in the last 30 days, and with `enabled` those dated within `maxAgeDays`. A document's date is its `occurred_at` when that is ISO 8601, else the time core ingested it. An older version of a file is not read once a newer one is stored.
+- **Looked through once more.** Only a passage that asks for money, or for something by a date, is shown to the model. A document dated in the last 30 days that an earlier, narrower word search found nothing in is looked through once more, with or without `enabled`. What it asks is left out when another document already put the same thing in the ledger, whether it is still open or settled.
 - **Order and pace.** Newest first. A tick runs every 5 minutes (`BACKFILL_TICK_INTERVAL_MS`), once at start and then on each tick, so the defaults reach at most 60 documents an hour. Ticks share the serial chain that ingest-time extraction uses, and only one is queued at a time.
 - **An Ask is never blocked.** Every model call goes through the inference queue's background lane, so an Ask waits for at most the call already running.
+- **Model away.** While the model does not answer or is still loading, a tick tries one document and ends, and no document is held back for it, so reading goes on within 5 minutes of the model being back.
 - **Failures.** A document that raises an error, is refused over budget or has its model output rejected is skipped for 2, 4, 8 and so on ticks (up to 96) before it is tried again, and the rest of the tick goes to other documents. The back-off is in memory, so a restart tries every document afresh.
 - **Log.** A tick that handed documents to the extractor logs `extraction_backfill_ticked` with the counts `attempted`, `extracted` and `failed`; each failing document logs `extraction_backfill_failed` with its id, a reason and the failures in a row. Extracted documents log `document_extracted` as ingest-time extraction does.
 

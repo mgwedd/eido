@@ -115,6 +115,7 @@ async function askOnce(
       textsCurrent: () => true,
       model: using,
       queue: using.queue,
+      timezone: "Etc/UTC",
       budgetTokens: 3_000,
       stepMs: 1,
       ...(judge === undefined
@@ -350,6 +351,7 @@ describe("invariant: texts of another choice than the owner has now", () => {
           db,
           reader,
           textsCurrent,
+          timezone: "Etc/UTC",
           model: using,
           queue: using.queue,
           budgetTokens: 3_000,
@@ -554,6 +556,7 @@ describe("invariant: who a conversation is with, at every setting of the dial", 
           db,
           reader,
           textsCurrent: () => true,
+          timezone: "Etc/UTC",
           model: using,
           queue: fakeModel({
             reply: (request) =>

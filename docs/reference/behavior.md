@@ -133,6 +133,8 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - One brief is made a day, at the first minute past 07:00 in your timezone, from the ledger, with no model call.
 - After core starts, or the Mac was asleep for more than about 3 minutes, a brief that is due waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted, so it is not made from yesterday's data. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
 - `GET /brief/latest`, which My day shows, leaves out a line once its obligation is done or dismissed or its extraction is confirmed, and "3 more" counts only what is still open. When everything is settled the brief says so. The stored brief keeps every line, and `GET /brief/:date` serves it as it was made.
+- The brief ends with what it was made from: "Looked through 12 new messages and 3 documents since yesterday". It counts mail and documents, not to-dos, events or texts. "10 of 12 new messages" means that some could not be looked through yet, because the model was away or a message was too large to fetch.
+- Each of them is searched for the ordinary ways of asking for money, or for something by a date, and only the passages around those go to the local model. What came in while the model was away or Core restarted is read within a few minutes of the model being back (`infra/connectors.md`, "Extraction backfill").
 - A bill that looks paid (below) keeps its line and its place in the brief, with "looks paid Oct 28" after it. It is not left out: the match is a hint, and a bill dropped from the brief by mistake would be a missed payment.
 
 ## Due soon and Bills and dates
@@ -147,6 +149,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 - The chat is the whole app. A message that is only the name of something eido shows ("what's waiting", "my bills") opens its card at once and goes to no model. Everything else is a question or a request.
 - It answers from your local index with the local model. It cites the items it used.
+- "Today", "yesterday" and "tomorrow at 9" are read in your profile's time zone, as My day and the brief are, and events, mails and earlier messages are given to the model in it. The zone is read for each question, so a change counts from the next one. With no time zone in your profile, UTC counts. An all-day event stays on its date wherever you are.
 - While an answer is being written, the chat first shows what the search found: up to five items, best match first. The answer may use others. An item whose text looks like an injection attempt is listed without its title. The assistant role gets the answer and its sources, not this list.
 - The words appear as the local model writes them, for a search, a question about a to-do or a calendar item, and plain conversation. Settings answers and proposals come whole. The checked answer replaces the words.
 - Cancel stops the model at once, so the next question does not wait for it. Your question stays in the thread with no answer and goes back into the box, and nothing more is proposed. If a change had already reached the gate when you pressed Cancel, the question ends instead: its answer, with what was proposed, is stored in the thread, so that asking again does not do it twice. It does not count as a model failure: no other model is tried. A stop is `POST /api/core/ask/stop` with the `askId` that the question was sent with.
@@ -160,6 +163,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
 - A proposed settings change shows as a card. A change to tool limits or to where work goes is confirmed in place, and the card lists everything it changes, read from the setting itself, with the vendor's name where text would leave your Mac: with a tap when it only takes something away, with your passkey otherwise. If the setting changed after eido proposed it, the card says so and cannot be confirmed; ask again. A folder card opens the review page. A connector re-pin card opens Connections. Nothing changes until you confirm.
 - Asked through the assistant role, settings mode only reads; it proposes nothing.
+- A page left open while eido is updated loads itself again when you come back to it, unless something in it is unsaved or still under way. If you are in it, it says that eido was updated and offers Reload. What you typed and the cards you had open come back.
 
 ## Voice turns
 

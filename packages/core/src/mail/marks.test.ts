@@ -28,6 +28,7 @@ afterEach(() => db.close())
 
 const mailPass = (): Promise<unknown> =>
   syncReplyObligations(NOW, {
+    timezone: "Etc/UTC",
     db,
     me: [ME],
     repliesOwed: { afterDays: 2 },
@@ -35,7 +36,12 @@ const mailPass = (): Promise<unknown> =>
     excludeSenders: [],
   })
 const textPass = (): Promise<unknown> =>
-  syncTextObligations(NOW, { db, ownerName: "", excludeSenders: [] })
+  syncTextObligations(NOW, {
+    db,
+    ownerName: "",
+    timezone: "Etc/UTC",
+    excludeSenders: [],
+  })
 
 const rows = (): unknown[] =>
   db

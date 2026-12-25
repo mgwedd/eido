@@ -118,8 +118,8 @@ function beforeTheUpdate(): void {
     DROP TABLE approved_access_rules; DROP TABLE tap_approvals;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
     DROP TRIGGER altered_resends_decided;
-    ALTER TABLE intents DROP COLUMN party; DROP INDEX audit_log_sending_check;
-    PRAGMA user_version = 32;`)
+    DROP INDEX audit_log_sending_check; DROP INDEX audit_log_target; DROP INDEX audit_log_control;
+    ALTER TABLE intents DROP COLUMN party; PRAGMA user_version = 32;`)
   db.close()
 }
 

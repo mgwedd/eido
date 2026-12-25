@@ -8,7 +8,7 @@ import type {
 } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { syncTextObligations } from "../obligations/texts"
-import type { TextRepliesConfig } from "../obligations/texts"
+import type { TextObligationsConfig } from "../obligations/texts"
 import { conversationKey, textTarget } from "../prepared/conversation"
 import { briefState, preparedState } from "../prepared/state"
 import { owedThreads } from "../prepared/thread"
@@ -27,8 +27,8 @@ export const TEXTS_CLEAR_PATH = "/texts/clear"
 
 export interface TextsDeps {
   db: DatabaseSync
-  /** The owner's name and the senders that never wait, as the reply pass reads them. */
-  rules: () => Promise<Omit<TextRepliesConfig, "db">>
+  /** The owner's name and zone and the senders that never wait, as the reply pass reads them. */
+  rules: () => Promise<Omit<TextObligationsConfig, "db">>
   /** Whether a local model prepares briefs and drafts. */
   prepares: boolean
   /** Says which conversations have a live intent. */

@@ -1,3 +1,4 @@
+import { localParts } from "../brief/local-time"
 import type { DatabaseSync } from "node:sqlite"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { threadSubjectId } from "../digest/thread"
@@ -38,6 +39,9 @@ export interface TextRepliesConfig {
   /** Patterns matched against the other person's handle, as for mail. */
   excludeSenders: readonly string[]
 }
+
+/** A due date is a day of the owner's: `timezone` is the IANA zone they are in. */
+export type TextObligationsConfig = TextRepliesConfig & { timezone: string }
 
 const LINK = /\bhttps?:\/\/\S+/giu
 /** Said for effect, not to be answered. */
@@ -372,7 +376,7 @@ const replyAction = (known: ChatPeople | undefined, handle: string): string =>
  */
 export async function syncTextObligations(
   now: Date,
-  cfg: TextRepliesConfig
+  cfg: TextObligationsConfig
 ): Promise<{ created: number; resolved: number; dismissed: number }> {
   const { db } = cfg
   if (db.isTransaction)
@@ -478,7 +482,7 @@ export async function syncTextObligations(
         people(chats.get(threadId)?.chat ?? ""),
         message.sender
       ),
-      dueAt: new Date(message.at + DAY_MS).toISOString().slice(0, 10),
+      dueAt: localParts(new Date(message.at + DAY_MS), cfg.timezone).date,
       status: "open",
       docId: message.sha256,
       span: { start: 0, end: message.body.length },

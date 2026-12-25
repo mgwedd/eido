@@ -122,6 +122,7 @@ describe("GET /replies/prepared", () => {
     await syncTextObligations(new Date("2030-03-01T12:00:00Z"), {
       db,
       ownerName: "",
+      timezone: "Etc/UTC",
       excludeSenders: [],
     })
     await prepare([

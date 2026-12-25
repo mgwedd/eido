@@ -22,7 +22,7 @@ A conversation owes a reply when a text in it meets all of these:
 
 One conversation has at most one open row, on the newest text that asks when the row was made. The owner's later message completes it. It is dismissed when the text is unsent, deleted or edited, when the conversation closes or the owner clears it, or when the 14 days are over. An edited text that still asks gets a new row, and so does one that comes back with its reopened conversation. A row the owner reopened, completed or dismissed is left as it is.
 
-The row is due the day after its text, and only while the text is at most 3 days old. After that the row stays open without a due date, so that its drafts are ready when the owner catches up. It is then in no overdue or due-soon list, raises no triage event, and no daily brief calls it new.
+The row is due the day after its text, in the time zone of the owner's profile, and only while the text is at most 3 days old. After that the row stays open without a due date, so that its drafts are ready when the owner catches up. It is then in no overdue or due-soon list, raises no triage event, and no daily brief calls it new.
 
 The action line names the person beside their number or address when the owner's contacts have a name for them. When the conversation closes, the row and the lines of the stored daily briefs keep neither the name nor the number: they say "Reply in a closed conversation".
 
@@ -145,4 +145,4 @@ For example:
 
 Core stores the parsed `List-Unsubscribe`, `Auto-Submitted`, `Precedence`, and Bcc facts when it ingests mail. Older stored messages do not have those facts and are skipped for owed-reply detection until they are reingested. No header is inferred from a sender name or body text.
 
-Reply due dates remain ledger calendar dates (`YYYY-MM-DD`): the message timestamp plus the configured whole-day delay is converted to its UTC calendar date.
+Reply due dates remain ledger calendar dates (`YYYY-MM-DD`): the message timestamp plus the configured whole-day delay is converted to the calendar date it falls on in the time zone of the owner's profile (UTC with none set).

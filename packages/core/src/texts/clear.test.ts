@@ -34,7 +34,12 @@ afterEach(() => {
   db.close()
 })
 
-const cfg = () => ({ db, ownerName: "Bram Oster", excludeSenders: [] })
+const cfg = () => ({
+  db,
+  ownerName: "Bram Oster",
+  timezone: "Etc/UTC",
+  excludeSenders: [],
+})
 const store = (
   messages: MessagesMessage[],
   conversations?: string[]

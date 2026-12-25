@@ -54,6 +54,8 @@ import { ask } from "./ask/ask"
 import { computeLeanings } from "./ask/capabilities"
 import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
+import { warmAsk } from "./ask/warm"
+import { createEarlyWork } from "./ask/early"
 import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
@@ -119,6 +121,7 @@ import { DEFAULT_DIGEST_IDLE_TTL_MINUTES } from "./conversation/digest"
 import type { DigestFailures } from "./conversation/digest"
 import { createProfileStore, readDefaultEntityId } from "./profile/store"
 import type { ProfileStore } from "./profile/store"
+import { ownersTimezone } from "./profile/timezone"
 import { createAccessAuditor } from "./access-audit/index"
 import type { AccessAuditor } from "./access-audit/index"
 import { abortable } from "./inference/abortable"
@@ -407,7 +410,7 @@ export type CoreApiConfig = {
   replies?: Omit<RepliesConfig, "db">
   /** Overrides of the proactive card budget (`EIDO_TRIAGE_CONFIG`). */
   triage?: TriageOverrides
-  /** The extraction backfill's switch and limits (`EIDO_EXTRACTION_BACKFILL_CONFIG`); off by default. */
+  /** The extraction backfill's pace, and whether it reads older documents (`EIDO_EXTRACTION_BACKFILL_CONFIG`). */
   extractionBackfill: ExtractionBackfillConfig
 }
 
@@ -768,6 +771,8 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
+  /** The same queue, whose jobs run on the local model whatever the routes say. */
+  getLocalQueue: () => Promise<InferenceQueue>
   /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
   tryAccess?: NonNullable<ApiDeps["tryAccess"]>
   /** The model-backed digest service; Ask reads thread digests through it. */
@@ -1518,8 +1523,14 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     if (!hasEvents) return
     try {
       const ownerName = (await profile.getProfile())?.displayName ?? ""
+      const timezone = await ownersTimezone(profile)
       const result = await writeQueueFor(db).run(() =>
-        syncTextObligations(new Date(), { db, ownerName, excludeSenders })
+        syncTextObligations(new Date(), {
+          db,
+          ownerName,
+          excludeSenders,
+          timezone,
+        })
       )
       if (result.created + result.resolved + result.dismissed > 0)
         log("text_obligations_synced", {
@@ -1537,8 +1548,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     repliesConfig: Omit<RepliesConfig, "db">
   ): Promise<void> => {
     try {
+      const timezone = await ownersTimezone(profile)
       const result = await writeQueueFor(db).run(() =>
-        syncReplyObligations(new Date(), { ...repliesConfig, db })
+        syncReplyObligations(new Date(), { ...repliesConfig, db, timezone })
       )
       if (result.created + result.resolved + result.dismissed > 0)
         log("reply_obligations_synced", {
@@ -1578,7 +1590,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       try {
         const cfg = triageConfigFrom(
           config.api.triage ?? {},
-          (await profile.getProfile())?.timezone ?? "Etc/UTC"
+          await ownersTimezone(profile)
         )
         const now = new Date()
         const { emitted } = await scanLedgerEvents(db, now, cfg)
@@ -1612,10 +1624,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     config.api.modelBaseUrl === undefined || !hasPreparations
       ? undefined
       : createReplyPreparer(async () => {
-          const [queue, modelId, owner] = await Promise.all([
+          const [queue, modelId, owner, timezone] = await Promise.all([
             model.getLocalQueue(),
             model.getModelId(),
             profile.getProfile(),
+            ownersTimezone(profile),
           ])
           return {
             db,
@@ -1623,6 +1636,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             modelId,
             contextTokens: model.getContextTokens(),
             ownerName: owner?.displayName ?? "",
+            timezone,
             excludeSenders: mailOwner().excludeSenders,
           }
         }, log)
@@ -1737,11 +1751,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       }
     })
   }
-  // The backfill (opt-in) extracts documents stored before extraction ran or whose extraction
-  // failed. A tick joins the same serial chain as ingest-time extraction, one is queued at a time,
-  // and its model calls take the background lane like theirs.
+  // The backfill extracts recent documents whose extraction failed or was cut off by a restart,
+  // and older ones when the owner opts in. A tick joins the same serial chain as ingest-time
+  // extraction, one is queued at a time, and its model calls take the background lane like theirs.
   const backfill =
-    hasExtractions && config.api.extractionBackfill.enabled
+    hasExtractions && config.api.modelBaseUrl !== undefined
       ? createExtractionBackfill(db, config.api.extractionBackfill, {
           onResult: logExtractionResult,
           onFailure: (docId, reason, failures) =>
@@ -1991,10 +2005,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     db,
     gate,
     config: async () =>
-      triageConfigFrom(
-        config.api.triage ?? {},
-        (await profile.getProfile())?.timezone ?? "Etc/UTC"
-      ),
+      triageConfigFrom(config.api.triage ?? {}, await ownersTimezone(profile)),
   })
   scheduleReplies()
   scheduleTriage()
@@ -2006,7 +2017,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     db,
     async () => ({
       ...DEFAULT_BRIEF_CONFIG,
-      timezone: (await profile.getProfile())?.timezone ?? "Etc/UTC",
+      timezone: await ownersTimezone(profile),
     }),
     {
       beforeBrief: () => things.freshen(THINGS_BRIEF_WAIT_MS),
@@ -2084,6 +2095,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
                   Math.floor(model.getContextTokens() / 2)
                 )
               ),
+              timezone: await ownersTimezone(profile),
             },
             { signal }
           )
@@ -2135,6 +2147,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     mailOwner,
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
+    getLocalQueue: model.getLocalQueue,
     ...(config.api.modelBaseUrl === undefined
       ? {}
       : {
@@ -2212,6 +2225,9 @@ export async function serveDataPlane(
   const conversation = plane.conversation
   const getQueue = plane.getInferenceQueue
   const getDigestService = plane.getDigestService
+  const early = createEarlyWork(async (signal) =>
+    warmAsk(abortable(await plane.getLocalQueue(), signal))
+  )
   const ask =
     modelBaseUrl === undefined
       ? undefined
@@ -2246,12 +2262,14 @@ export async function serveDataPlane(
                 posture,
               }),
           }
+          const timezone = await ownersTimezone(plane.profile)
           if (conversation === undefined) {
             if (question.trim() === "/compact") {
               return compactAskResult("Nothing to compact yet")
             }
             const freshened = startFreshen(plane)
             return askPipeline(question, plane.db, await getQueue(), {
+              timezone,
               freshened,
               digest: await getDigestService(),
               settings,
@@ -2259,6 +2277,7 @@ export async function serveDataPlane(
                 plane.settingsRoutes.inference,
                 {
                   leanings: NO_LEANINGS,
+                  timezone,
                   budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
                   ...onText,
                 },
@@ -2286,6 +2305,7 @@ export async function serveDataPlane(
           const command = await dispatchCommand(question, conversationId, {
             store: conversation,
             queue: stoppable,
+            timezone,
             options: compactOptions,
           })
           if (command.handled) {
@@ -2293,7 +2313,6 @@ export async function serveDataPlane(
           }
           const freshened = startFreshen(plane)
           const priorTurns = conversation.getTurns(conversationId)
-          const digest = conversation.getConversationDigest(conversationId)
           await conversation.appendTurn(conversationId, {
             id: randomUUID(),
             role: "user",
@@ -2306,6 +2325,7 @@ export async function serveDataPlane(
             compactOptions,
             {
               queue: stoppable,
+              timezone,
               stored: storedSummary(
                 conversation,
                 conversationId,
@@ -2313,9 +2333,12 @@ export async function serveDataPlane(
               ),
             }
           )
+          // Read now, so the question that wrote the summary is routed with it like the next one.
+          const digest = conversation.getConversationDigest(conversationId)
           // From here a stopped turn rejects: its question is stored, and no answer is.
           signal.throwIfAborted()
           const result = await askPipeline(question, plane.db, queue, {
+            timezone,
             freshened,
             digest: await getDigestService(),
             budgetTokens: askBudgetTokens,
@@ -2332,6 +2355,7 @@ export async function serveDataPlane(
                   conversation.leaningsResetAt()
                 ),
                 conversation: compacted.turns,
+                timezone,
                 budgetTokens: askBudgetTokens,
                 ...onText,
               },
@@ -2357,6 +2381,24 @@ export async function serveDataPlane(
             },
             result.citations.map((citation) => citation.documentId)
           )
+          // What the next question would summarize before anything else, from the same turns and
+          // options. Cut short, it stores nothing and that question does it itself.
+          early.start((signal) =>
+            compactConversation(
+              conversation.getTurns(conversationId),
+              compactOptions,
+              {
+                queue: abortable(queue, signal),
+                lane: "background",
+                timezone,
+                stored: storedSummary(
+                  conversation,
+                  conversationId,
+                  () => new Date()
+                ),
+              }
+            )
+          )
           return result
         }
   // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).
@@ -2374,6 +2416,7 @@ export async function serveDataPlane(
             freshened,
             db: plane.db,
             queue: await getQueue(),
+            timezone: await ownersTimezone(plane.profile),
             budgetTokens: Math.max(
               1,
               Math.min(
@@ -2413,6 +2456,7 @@ export async function serveDataPlane(
               )
             ),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
+          timezone: () => ownersTimezone(plane.profile),
         })
   const proposeFromText =
     modelBaseUrl === undefined
@@ -2433,6 +2477,7 @@ export async function serveDataPlane(
               )
             ),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
+          timezone: () => ownersTimezone(plane.profile),
           maxIntentsPerRequest: PROPOSAL_INTENTS_PER_REQUEST,
           emailConnectors: async () =>
             emailConnectorChoices(
@@ -2455,6 +2500,7 @@ export async function serveDataPlane(
     try {
       const result = await runDigestSweep(plane.conversation, {
         queue: await getQueue(),
+        timezone: await ownersTimezone(plane.profile),
         now: () => new Date(),
         failures: digestFailures,
         config: {
@@ -2495,15 +2541,20 @@ export async function serveDataPlane(
     fileFolders: plane.files,
     connectorAccounts: plane.connectorAccounts,
     connectorSyncStatus: plane.connectorSyncStatus,
-    ...(ask === undefined ? {} : { ask }),
-    ...(voiceTurn === undefined ? {} : { voiceTurn }),
-    ...(draftReply === undefined ? {} : { draftReply }),
+    ...(ask === undefined
+      ? {}
+      : { ask: early.first(ask), onOpened: early.opened }),
+    ...(voiceTurn === undefined ? {} : { voiceTurn: early.first(voiceTurn) }),
+    ...(draftReply === undefined
+      ? {}
+      : { draftReply: early.first(draftReply) }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
     texts: {
       db: plane.db,
       rules: async () => ({
         ownerName: (await plane.profile.getProfile())?.displayName ?? "",
         excludeSenders: plane.mailOwner().excludeSenders,
+        timezone: await ownersTimezone(plane.profile),
       }),
       prepares: config.modelBaseUrl !== undefined,
       gate: plane.gate,
@@ -2514,10 +2565,10 @@ export async function serveDataPlane(
       ? {}
       : {
           // The request box; Ask's own propose route waits for its turn's freshening.
-          proposeFromText: async (text, picks) => {
+          proposeFromText: early.first(async (text, picks) => {
             await plane.freshen()
             return proposeFromText(text, picks)
-          },
+          }),
         }),
     confirmCard: plane.confirmCard,
     propose: plane.gate.propose,
@@ -2539,6 +2590,7 @@ export async function serveDataPlane(
   const closeApi = api.close.bind(api)
   api.close = async () => {
     stopDigestTimer()
+    early.stop()
     await closeApi()
   }
   plane.log("listening", {
@@ -2569,28 +2621,29 @@ function askPipeline(
   question: string,
   db: DatabaseSync,
   queue: ReturnType<typeof createInferenceQueue>,
-  conversation: Partial<
-    Pick<
-      AskDeps,
-      | "budgetTokens"
-      | "conversation"
-      | "allocateSourceTag"
-      | "digest"
-      | "settings"
-      | "onText"
-      | "onFound"
-      | "signal"
-      | "freshened"
-      | "routing"
-      | "collectionId"
+  turn: Pick<AskDeps, "timezone"> &
+    Partial<
+      Pick<
+        AskDeps,
+        | "budgetTokens"
+        | "conversation"
+        | "allocateSourceTag"
+        | "digest"
+        | "settings"
+        | "onText"
+        | "onFound"
+        | "signal"
+        | "freshened"
+        | "routing"
+        | "collectionId"
+      >
     >
-  > = {}
 ) {
   return ask(question, {
     db,
     queue,
-    budgetTokens: conversation.budgetTokens ?? ASK_CONTEXT_BUDGET_TOKENS,
-    ...conversation,
+    budgetTokens: turn.budgetTokens ?? ASK_CONTEXT_BUDGET_TOKENS,
+    ...turn,
   })
 }
 
@@ -2611,6 +2664,7 @@ function askRouting(
   chat: {
     leanings: Leanings
     conversation?: readonly Turn[]
+    timezone: string
     budgetTokens: number
     onText?: (delta: string) => void
   },

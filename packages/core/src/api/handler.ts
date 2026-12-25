@@ -69,6 +69,7 @@ import { LedgerError } from "../ledger/errors"
 import { ProfileError } from "../profile/errors"
 import type { ProfileErrorCode } from "../profile/errors"
 import type { ProfileStore } from "../profile/store"
+import { ownersTimezone } from "../profile/timezone"
 import type { ConversationStore } from "../conversation/store"
 import {
   CONVERSATION_SEARCH_PATH,
@@ -258,6 +259,8 @@ export interface ApiDeps {
   texts?: TextsDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
+  /** Told that the app reads its conversations, which it does when it opens. */
+  onOpened?: () => void
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
   now?: () => Date
   /**
@@ -1087,7 +1090,10 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       if (method !== "GET") return notAllowed("GET", "POST")
       const result = conversationListRoute(deps.collections, url.searchParams)
-      if (result.ok) return json(result.body)
+      if (result.ok) {
+        deps.onOpened?.()
+        return json(result.body)
+      }
       return failure(result.code, result.message, { fields: result.fields })
     }
 
@@ -1178,7 +1184,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
     if (path === TODAY_EVENTS_PATH && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const timezone = await ownersTimezone(profile)
       // Health is context, not the answer: when the gate cannot report it the events still show.
       let connectors: GateConnectorHealth["connectors"] = []
       try {
@@ -1210,7 +1216,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
     if (path === MAIL_PATH && deps.mail !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const timezone = await ownersTimezone(profile)
       const result = await mailListRoute(
         deps.mail,
         url.searchParams,

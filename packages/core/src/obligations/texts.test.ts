@@ -45,8 +45,13 @@ const store = (
   messages: MessagesMessage[],
   conversations?: string[]
 ): Promise<void> => syncTexts(db, entityId, messages, conversations)
-const run = (now = NOW, excludeSenders: string[] = []) =>
-  syncTextObligations(now, { db, ownerName: "Bram Oster", excludeSenders })
+const run = (now = NOW, excludeSenders: string[] = [], timezone = "Etc/UTC") =>
+  syncTextObligations(now, {
+    db,
+    ownerName: "Bram Oster",
+    timezone,
+    excludeSenders,
+  })
 
 const briefLines = async (now: Date): Promise<string[]> => {
   const timezone = "Etc/UTC"
@@ -450,6 +455,12 @@ describe("an old question", () => {
       expect(await briefLines(day())).toEqual([])
     }
   )
+
+  test("a question of the evening is due the next day of the owner's", async () => {
+    await store([question({ sentAt: "2030-03-01T03:30:00Z" })])
+    await run(NOW, [], "America/New_York")
+    expect(dueAt()).toBe("2030-03-01")
+  })
 
   test("a question that grows old loses its date, and can still be answered", async () => {
     await store([question()])

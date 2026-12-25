@@ -942,12 +942,12 @@ Tunes triage.
 
 ### `EIDO_EXTRACTION_BACKFILL_CONFIG`
 
-Controls the extraction backfill (`infra/connectors.md`).
+Controls the extraction backfill (`infra/connectors.md`), which always reads the documents of the last 30 days that were not read when they came in.
 
-- Default: off.
-- Values: a JSON object with optional `enabled` (boolean, default false), `perTick` (1 to 100, default 5) and `maxAgeDays` (1 to 3650, default 30). Unknown keys are refused. A tick runs every five minutes, one document at a time; a failing document is skipped for 2^failures ticks, up to 96.
+- Default: unset, which leaves older documents alone.
+- Values: a JSON object with optional `enabled` (boolean, default false; true reads older documents too), `perTick` (1 to 100, default 5) and `maxAgeDays` (1 to 3650, default 30). Unknown keys are refused. A tick runs every five minutes, one document at a time; a failing document is skipped for 2^failures ticks, up to 96.
 - Change: `stack.env` (restart).
-- Risk: medium; backfill uses the local model and takes time.
+- Risk: medium; reading older documents uses the local model and takes time.
 
 ### `EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES`
 

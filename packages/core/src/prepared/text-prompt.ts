@@ -1,3 +1,4 @@
+import { shownTime } from "../context/owners-time"
 import { MATERIAL_RULES, fence, toMaterial } from "../inference/fence"
 import type {
   FencedBlock,
@@ -53,32 +54,32 @@ export interface TextPromptInput {
   related: readonly RelatedItem[]
   target: TextTarget
   ownerName: string
+  /** The owner's IANA zone, in which the model is shown when each message came. */
+  timezone: string
 }
 
-export const textBlock = (
-  text: ConversationText,
-  ref: string,
-  limit?: number
-): FencedBlock =>
-  fence(
-    toMaterial(limit === undefined ? text.body : text.body.slice(0, limit), {
-      source: "message",
-      ref,
-      from: writtenBy(text),
-      date: text.date,
-    })
-  )
+export const textBlock =
+  (timezone: string) =>
+  (text: ConversationText, ref: string, limit?: number): FencedBlock =>
+    fence(
+      toMaterial(limit === undefined ? text.body : text.body.slice(0, limit), {
+        source: "message",
+        ref,
+        from: writtenBy(text),
+        date: shownTime(text.date, timezone),
+      })
+    )
 
 /** The one request that prepares a text, with what is needed to check its answer. */
 export function buildTextPrompt(
   input: TextPromptInput,
   options: ReplyPromptOptions
 ): ReplyPrompt {
-  const { texts, target } = input
+  const { texts, target, timezone } = input
   const kept = newestThatFit(
     texts,
     Math.floor(options.budgetTokens * THREAD_SHARE),
-    textBlock
+    textBlock(timezone)
   )
   const blocks = kept.map(({ block }) => block)
   const parts: PromptPart[] = [
@@ -86,7 +87,10 @@ export function buildTextPrompt(
     ...blocks.flatMap((block) => ["\n\n", block]),
   ]
   const related = relatedBlocks(
-    input.related,
+    input.related.map((item) => ({
+      ...item,
+      date: item.date === null ? null : shownTime(item.date, timezone),
+    })),
     options.budgetTokens - tokensOf(parts),
     RELATED_SOURCES,
     true
