@@ -50,6 +50,15 @@ final class AccessibilityTests: XCTestCase {
         }
     }
 
+    func testOutsideQuestion() throws {
+        let demo = try DemoApp.launch(.light)
+        try demo.enter()
+        try demo.send("When is the workshop?")
+        try demo.expectOutsideQuestion()
+        try audit("the question about the outside AI", demo)
+        try demo.stayOnMac()
+    }
+
     /// The largest text there is: an email, whose foot is the tallest, and an event, which is drawn otherwise.
     func testLargestText() throws {
         let demo = try DemoApp.launch(.largest)

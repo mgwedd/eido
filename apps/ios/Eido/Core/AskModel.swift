@@ -91,6 +91,8 @@ final class AskModel {
     var draft = ""
 
     private let core: CoreClient
+    /// The AIs outside eido that the owner agreed to on this iPhone. Core asks no other.
+    private let agreed: @MainActor () -> [String]
     private let onRefused: () async -> Bool
     /// Called when a request may have put something in line.
     @ObservationIgnored var onProposed: (@MainActor () -> Void)?
@@ -106,8 +108,12 @@ final class AskModel {
 
     /// - Parameter onRefused: called when core answers 401 or 403. It checks the gate session; when
     ///   that has ended the app goes to the unlock screen. Returns true in that case.
-    init(core: CoreClient, lateAnswer: Duration = .seconds(3), onRefused: @escaping () async -> Bool) {
+    init(
+        core: CoreClient, lateAnswer: Duration = .seconds(3), agreed: @escaping @MainActor () -> [String] = { [] },
+        onRefused: @escaping () async -> Bool
+    ) {
         self.core = core
+        self.agreed = agreed
         self.lateAnswer = lateAnswer
         self.onRefused = onRefused
     }
@@ -272,6 +278,7 @@ final class AskModel {
     private func run(_ id: Entry.ID) {
         guard let entry = entries.first(where: { $0.id == id }) else { return }
         let threadId = threadId
+        let outside = agreed()
         tasks[id] = Task { [core] in
             defer {
                 tasks[id] = nil
@@ -281,6 +288,7 @@ final class AskModel {
             do {
                 let answer = try await core.ask(
                     entry.question, conversationId: threadId, spoken: entry.isSpoken, askId: entry.askId,
+                    outside: outside,
                     onText: { [weak self] text in self?.append(text, to: id) },
                     onFound: { [weak self] items in self?.show(items, for: id) })
                 state = .answered(answer)

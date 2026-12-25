@@ -82,8 +82,8 @@ struct LookCard: View {
 
     private var about: some View {
         ThingRows {
-            page("Privacy", "hand.raised", "https://github.com/mgwedd/eido/blob/main/docs/privacy.md")
-            page("Help and problems", "questionmark.circle", "https://github.com/mgwedd/eido/issues")
+            page("Privacy", "hand.raised", EidoPages.privacy)
+            page("Help and problems", "questionmark.circle", EidoPages.support)
             SettingRow(title: "Version", value: Self.version)
         }
     }

@@ -30,6 +30,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Eido
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_NSFaceIDUsageDescription: Eido uses Face ID to unlock and to approve what you ask it to do, for example to send an email.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Eido connects to your own Mac, for example when both are on the same Wi-Fi. It looks for nothing else there.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Eido listens when you tap Talk, for example to hear you ask what is on your calendar. Your voice stays on this iPhone.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Eido turns what you say into text on this iPhone, for example to ask when a bill is due. Your voice never leaves it.
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

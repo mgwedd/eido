@@ -85,6 +85,7 @@ When someone wrote a password down in a mail, a text or a note, My day says so i
 ## Local and remote models
 
 - Every request runs on the local model (llama-server under a LaunchAgent on the Mac) unless all of these hold: the task kind is on the remote-eligible list in code, you signed an assignment for it, and the request goes through the gate (`docs/adr/0012-remote-inference-buckets.md`, `docs/adr/0014-google-stays-on-rest.md` for the Google boundary).
+- The iPhone app names every AI outside eido that gets something (`GET /api/gate/access/outside`), and asks you once about each before a question typed there can reach it. What you agreed to on that iPhone goes with every question (`outside` in `POST /api/core/ask`), and core then asks no other one. It only takes away: what you signed still decides. A question sent without it, as the web app does, goes by what you signed alone.
 - With no signed assignment, every request runs locally. This is the shipped state.
 - This is about models that answer for eido. What Claude gets through the assistant connector is up to your access rules, above.
 - Mail, calendar, file, finance and message content, and any fenced material, never go to a remote model, whatever the assignment says, with one exception that you turn on yourself:

@@ -124,6 +124,7 @@ import type { ProfileStore } from "./profile/store"
 import { createAccessAuditor } from "./access-audit/index"
 import type { AccessAuditor } from "./access-audit/index"
 import { abortable } from "./inference/abortable"
+import { onlyAsking } from "./inference/agreed"
 import { localOnly } from "./inference/queue"
 import type { InferenceQueue } from "./inference/queue"
 import type { ModelClient } from "./inference/types"
@@ -2209,10 +2210,11 @@ export async function serveDataPlane(
             signal: AbortSignal
             conversationId: string
             spoken: boolean
+            outside?: readonly string[]
             askId?: string
           }
         ) => {
-          const { signal, onFound } = caller
+          const { signal, onFound, outside } = caller
           const propose: AskProposer | undefined =
             proposeFromText === undefined
               ? undefined
@@ -2250,12 +2252,14 @@ export async function serveDataPlane(
               return compactAskResult("Nothing to compact yet")
             }
             const freshened = startFreshen(plane)
-            return askPipeline(question, plane.db, await getQueue(), {
+            const queue = onlyAsking(await getQueue(), outside)
+            return askPipeline(question, plane.db, queue, {
               freshened,
               digest: await getDigestService(),
               settings,
               routing: askRouting(
                 plane.settingsRoutes.inference,
+                outside,
                 {
                   leanings: NO_LEANINGS,
                   budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
@@ -2266,7 +2270,7 @@ export async function serveDataPlane(
               ...turn,
             })
           }
-          const queue = await getQueue()
+          const queue = onlyAsking(await getQueue(), outside)
           const { conversationId, askId = randomUUID() } = caller
           const collectionId =
             conversation.getConversation(conversationId)?.collectionId ?? null
@@ -2328,6 +2332,7 @@ export async function serveDataPlane(
             settings,
             routing: askRouting(
               plane.settingsRoutes.inference,
+              outside,
               {
                 // The question was just stored, so the leanings count it.
                 leanings: computeLeanings(
@@ -2605,11 +2610,13 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
  * this Mac the router's own plan stands: a second local step would only add a wait. Failing to read the buckets counts
  * as no assignment: the router's plan is local. An owner's propose route goes to the proposer behind
  * POST /proposals (#1295), which only queues intents for approval.
- * `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
+ * `outside` names the vendors the owner agreed to for this question: one that is not among them
+ * counts as no assignment. `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
  * step never receives a prior turn.
  */
 function askRouting(
   inference: InferenceRoutesReader,
+  outside: readonly string[] | undefined,
   chat: {
     leanings: Leanings
     conversation?: readonly Turn[]
@@ -2623,10 +2630,15 @@ function askRouting(
     ...(history === undefined ? {} : { history }),
     chat: (question, _topic, client) => runChat(question, chat, client),
     ...(propose === undefined ? {} : { propose }),
-    planAssigned: async () =>
-      typeof (await inference.routes()).buckets.find((bucket) =>
+    planAssigned: async () => {
+      const provider = (await inference.routes()).buckets.find((bucket) =>
         bucket.kinds.includes("ask.plan")
-      )?.provider === "object",
+      )?.provider
+      return (
+        typeof provider === "object" &&
+        (outside === undefined || outside.includes(provider.vendor))
+      )
+    },
   }
 }
 

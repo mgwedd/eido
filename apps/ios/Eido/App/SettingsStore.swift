@@ -22,7 +22,8 @@ enum Appearance: String, CaseIterable, Sendable {
 }
 
 /// What the app remembers between launches. None of it is secret: the server address, whether
-/// this device is enrolled, why it is not, whether the owner locked the app, and how the app looks.
+/// this device is enrolled, why it is not, whether the owner locked the app, how the app looks, and which
+/// outside AIs they allowed.
 /// The key is in the Secure Enclave and the session cookies are in the system's cookie storage.
 protocol SettingsStore: AnyObject, Sendable {
     var origin: ServerOrigin? { get set }
@@ -33,6 +34,8 @@ protocol SettingsStore: AnyObject, Sendable {
     /// The owner locked the app, so only Face ID opens it again, whatever session is left.
     var isLockedByOwner: Bool { get set }
     var appearance: Appearance { get set }
+    /// The owner's yes or no to each AI outside eido, by its party (`OutsideModel`).
+    var outside: [String: Bool] { get set }
 }
 
 final class UserDefaultsSettings: SettingsStore, @unchecked Sendable {
@@ -68,5 +71,10 @@ final class UserDefaultsSettings: SettingsStore, @unchecked Sendable {
     var appearance: Appearance {
         get { defaults.string(forKey: "appearance").flatMap(Appearance.init(rawValue:)) ?? .system }
         set { defaults.set(newValue.rawValue, forKey: "appearance") }
+    }
+
+    var outside: [String: Bool] {
+        get { defaults.dictionary(forKey: "outside") as? [String: Bool] ?? [:] }
+        set { defaults.set(newValue, forKey: "outside") }
     }
 }

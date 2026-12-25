@@ -43,7 +43,7 @@ final class DemoServer: HTTPTransport, @unchecked Sendable {
         let parts: [(DemoRequest, inout DemoWorld) -> DemoReply?] = [
             DemoApprovals.answer, DemoDay.answer, DemoActivity.answer, DemoLibrary.answer,
             DemoClean.answer, DemoConnections.answer, DemoSettings.answer, DemoSetup.answer, DemoUpdate.answer,
-            DemoEditing.answer, DemoChat.answer,
+            DemoEditing.answer, DemoOutside.answer, DemoChat.answer,
         ]
         for part in parts {
             if let reply = part(request, &world) { return reply }

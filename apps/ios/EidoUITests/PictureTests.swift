@@ -85,7 +85,10 @@ final class PictureTests: XCTestCase {
         try keep("everything", demo)
         try demo.close()
 
-        try demo.ask("When is the workshop?")
+        try demo.send("When is the workshop?")
+        try demo.expectOutsideQuestion()
+        try keepAll("outside", demo)
+        try demo.stayOnMac()
         try keep("answer", demo)
     }
 

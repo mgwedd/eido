@@ -38,7 +38,10 @@ struct SetupActionView: View {
 
     @ViewBuilder
     private func link(_ label: String, _ address: String) -> some View {
-        if let page = SetupActionWords.page(address) {
+        if let page = SetupActionWords.page(address), session.isDemo {
+            DoneOnMac(
+                label: label, text: "With your own eido this opens \(page.host() ?? address) in the browser. The demo opens nothing.")
+        } else if let page = SetupActionWords.page(address) {
             VStack(alignment: .leading, spacing: 8) {
                 Button(label, systemImage: "arrow.up.right") { openURL(page) }
                     .buttonStyle(style)

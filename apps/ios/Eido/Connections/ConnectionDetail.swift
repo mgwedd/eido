@@ -156,7 +156,9 @@ struct ConnectionStepView: View {
                 }
                 .disabled(model.work != nil)
             }
-            Text("Opens Google's page in your browser, after \(Biometry.here.name).").modifier(Aside())
+            Text(model.isDemo
+                ? "With your own eido this opens Google's page in the browser. The demo skips it and opens nothing."
+                : "Opens Google's page in your browser, after \(Biometry.here.name).").modifier(Aside())
         }
     }
 

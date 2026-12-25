@@ -15,6 +15,7 @@ final class Session {
     let voice: VoiceLoop
     let waiting: WaitingList
     let chat: ChatModel
+    let outside: OutsideModel
     /// The text being cleaned: the card in the chat and the same card at full size show one text.
     var clean: CleanModel {
         if let cleaning { return cleaning }
@@ -45,6 +46,7 @@ final class Session {
     init(
         origin: ServerOrigin, transport: any HTTPTransport, signer: any DeviceSigner, isDemo: Bool,
         recognizer: any SpeechRecognizing, synthesizer: any SpeechSynthesizing,
+        outsideSaid: [String: Bool] = [:], keepOutside: @escaping @MainActor ([String: Bool]) -> Void = { _ in },
         refused: @escaping @MainActor () async -> Bool
     ) {
         let api = APIClient(origin: origin, transport: transport)
@@ -54,10 +56,14 @@ final class Session {
         gate = GateClient(api: api)
         core = CoreClient(api: api)
         self.signer = OwnerSigner(signer: signer, origin: origin)
-        ask = AskModel(core: core, onRefused: refused)
+        let outside = OutsideModel(
+            loader: Loader(onRefused: refused) { try await api.get("/api/gate/access/outside") },
+            said: outsideSaid, keep: keepOutside)
+        self.outside = outside
+        ask = AskModel(core: core, agreed: { outside.agreed }, onRefused: refused)
         voice = VoiceLoop(recognizer: recognizer, synthesizer: synthesizer, ask: ask)
         waiting = WaitingList(gate: gate, sessionRefused: { _ = await refused() })
-        chat = ChatModel(ask: ask)
+        chat = ChatModel(ask: ask, outside: outside)
         ask.onProposed = { [weak self] in self?.changed() }
     }
 

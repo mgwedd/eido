@@ -46,7 +46,9 @@ struct AskRestoreTests {
     /// What the last question sent, without the random name each question gets.
     private func askedBody(_ transport: FakeTransport) throws -> [String: String] {
         let post = try #require(transport.requests.last { $0.httpMethod == "POST" })
-        var body = try #require(post.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] })
+        var sent = try #require(post.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        #expect(sent.removeValue(forKey: "outside") as? [String] == [], "nothing was agreed to, and that is said")
+        var body = try #require(sent as? [String: String])
         let name = try #require(body.removeValue(forKey: "askId"))
         #expect(UUID(uuidString: name) != nil && name == name.lowercased())
         return body

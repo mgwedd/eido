@@ -221,6 +221,11 @@ export interface ApiDeps {
       conversationId: string
       /** The question was said aloud, so a change proposed from it waits for the owner. */
       spoken: boolean
+      /**
+       * The AIs outside eido that may be asked about it, of those the owner's rules allow. Unset, the
+       * rules alone decide.
+       */
+      outside?: readonly string[]
       /** The caller's id for the question, which its stored turn takes. */
       askId?: string
     }
@@ -735,7 +740,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           return failure("invalid_transition", "the collection is archived")
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
-      const { askId, spoken = false } = validation.value
+      const { askId, spoken = false, outside } = validation.value
       const asked = { role, conversationId, question }
       const earlier =
         askId === undefined ? undefined : once.earlier(askId, asked)
@@ -756,6 +761,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           conversationId,
           spoken,
           signal,
+          ...(outside === undefined ? {} : { outside }),
           ...(askId === undefined ? {} : { askId }),
           ...hears,
         }).finally(stopping.end)

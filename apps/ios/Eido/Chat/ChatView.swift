@@ -39,6 +39,8 @@ struct ChatView: View {
             .fullScreenCover(item: $chat.full, onDismiss: forgetGrown) { [grown] ref in
                 screen(ref, grows: ref == grown)
             }
+            .asksOutside(session)
+            .demoLinks(session.isDemo)
     }
 
     // MARK: - Full size

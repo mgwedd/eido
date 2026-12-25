@@ -885,13 +885,18 @@ struct AppModelTests {
     func forgetsDevice() async throws {
         let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
         t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        t.store.outside = ["anthropic": true]
         await model.start()
+        #expect(model.session?.outside.agreed == ["anthropic"])
+        model.session?.outside.say(false, about: "openai")
+        #expect(t.store.outside == ["anthropic": true, "openai": false])
         await model.forgetDevice()
         #expect(model.phase == .enrolment)
         #expect(model.loss == nil)
         #expect(!t.signer.hasKey())
         #expect(!t.store.isEnrolled)
         #expect(t.store.origin == nil)
+        #expect(t.store.outside.isEmpty)
         #expect(model.session == nil)
     }
 

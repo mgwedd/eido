@@ -22,6 +22,7 @@ struct WelcomeView: View {
             Button("Set up with your Mac") { go(.setup) }.buttonStyle(.primaryWide)
             Button("Try the demo", action: model.openDemo).buttonStyle(.outlineWide).disabled(model.isBusy)
             Button("Lost your devices? Recover") { go(.recovery) }.buttonStyle(.quiet)
+            HelpLinks()
         }
     }
 }
