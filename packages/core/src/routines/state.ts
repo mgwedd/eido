@@ -14,7 +14,7 @@ function stateOf(
 ): State {
   const { routine } = entry
   const { id, when, on } = routine
-  const runs = countRuns(db, id, new Date(entry.endsSince))
+  const runs = countRuns(db, entry)
   const { date } = localParts(now, timezone)
   const ended = endedByMail(db, entry)
     ? "mail"
@@ -31,7 +31,7 @@ function stateOf(
         endedBy(routine, { date: run.date, runs }) === undefined
       )
         next = run.at
-    } else if (when.type === "bill") next = nextBill(db, when, timezone, now)
+    } else if (when.type === "bill") next = nextBill(db, routine, timezone, now)
   return {
     id,
     ...(next === undefined ? {} : { next: next.toISOString() }),

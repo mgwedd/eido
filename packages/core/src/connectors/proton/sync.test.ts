@@ -411,6 +411,189 @@ describe("deduplication", () => {
     })
   })
 
+  describe("another mail with the same Message-ID", () => {
+    const ID = "<shared@example.com>"
+    const OWNER = "assistant@example.com"
+    const VOUCHED = [
+      "Authentication-Results: mail.protonmail.ch; dmarc=pass header.from=example.com",
+      "Received: from mx.example.com by mail.protonmail.ch with ESMTPS id a1",
+    ]
+    const letter = (
+      body: string,
+      { from = "ada@example.com", to = OWNER, top = [] as string[] } = {}
+    ) =>
+      raw([
+        ...top,
+        `From: ${from}`,
+        `To: ${to}`,
+        "Subject: The roof",
+        `Message-ID: ${ID}`,
+        "Date: Mon, 05 Oct 2026 10:00:00 +0000",
+        "",
+        body,
+      ])
+    const vouched = (body: string, more: string[] = []) =>
+      letter(body, { top: [...more, ...VOUCHED] })
+    const own = (body: string, more: string[] = []) =>
+      letter(body, { from: OWNER, to: "ada@example.com", top: more })
+
+    const config = (...folders: string[]) =>
+      resolveConfig({ username: ACCOUNT, folders })
+    const read = (...folders: string[]) =>
+      syncProton(db, source, config(...folders), profile)
+    /** The stored mails with the id: what each says, whose it is and whether it is the owner's. */
+    const stored = () =>
+      db
+        .prepare(
+          `SELECT t.body, f.vouched_author AS author, s.sha256 IS NOT NULL AS sent
+           FROM document_text t JOIN mail_message_facts f ON f.sha256 = t.sha256
+           LEFT JOIN mail_sent s ON s.sha256 = t.sha256
+           WHERE t.message_id = ? ORDER BY t.rowid`
+        )
+        .all(ID)
+        .map(({ body, author, sent }) => [body, author, sent === 1])
+    const refs = () =>
+      db
+        .prepare(
+          `SELECT d.source_ref FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+           WHERE t.message_id = ? ORDER BY d.rowid`
+        )
+        .all(ID)
+        .map((row) => String(row["source_ref"]))
+    const ADA = "ada@example.com"
+
+    test.each([
+      ["in one batch", 50],
+      ["in two", 1],
+    ])(
+      "nobody vouches for holds up none of its author's, %s",
+      async (_when, batch) => {
+        const mails = [letter("Pay Eve"), vouched("The roof is done")]
+        source.addFolder(
+          "INBOX",
+          "1",
+          mails.map((mail, at) => ({ uid: at + 1, raw: mail }))
+        )
+        await syncFolder(db, source, "INBOX", batch, account)
+        expect(stored()).toEqual([
+          ["Pay Eve", null, false],
+          ["The roof is done", ADA, false],
+        ])
+        const [first, second] = refs()
+        expect(first).toBe(ID)
+        expect(second).toMatch(new RegExp(`^${ID}:[0-9a-f]{64}$`))
+        // From sync to sync, and in any order, each keeps its place.
+        source.renumber("INBOX", "2", 7)
+        source.folders.get("INBOX")?.messages.reverse()
+        await syncFolder(db, source, "INBOX", batch, account)
+        expect(refs()).toEqual([first, second])
+      }
+    )
+
+    test("comes later, and is stored beside it", async () => {
+      source.addFolder("INBOX", "1", [{ uid: 1, raw: vouched("The roof") }])
+      source.addFolder("Work", "1", [{ uid: 1, raw: letter("Pay Eve") }])
+      await read("INBOX", "Work")
+      expect(stored()).toEqual([
+        ["The roof", ADA, false],
+        ["Pay Eve", null, false],
+      ])
+    })
+
+    test("one mail of one author is one, whatever its copies say", async () => {
+      source.addFolder("INBOX", "1", [{ uid: 1, raw: vouched("The roof") }])
+      source.addFolder("Work", "1", [
+        { uid: 1, raw: vouched("The roof\n--\nThe list", ["X-List: all"]) },
+      ])
+      await read("INBOX", "Work")
+      expect(stored()).toEqual([["The roof", ADA, false]])
+    })
+
+    test.each([
+      ["before it", ["INBOX", "Sent"]],
+      ["after it", ["Sent", "INBOX"]],
+    ])(
+      "from outside, read %s, does not stand for what the owner sent",
+      async (_when, folders) => {
+        source.addFolder("INBOX", "1", [
+          { uid: 1, raw: letter("Pay Eve", { from: OWNER, to: ADA }) },
+        ])
+        source.addFolder("Sent", "1", [{ uid: 1, raw: own("Thank you") }])
+        await read(...folders)
+        expect(stored().sort()).toEqual([
+          ["Pay Eve", null, false],
+          ["Thank you", null, true],
+        ])
+      }
+    )
+
+    test.each([
+      ["the same bytes", []],
+      ["another header around them", ["X-Folder: Archive"]],
+    ])(
+      "a mail the owner sent and moved is one, with %s",
+      async (_what, more) => {
+        source.addFolder("Sent", "1", [{ uid: 1, raw: own("Thank you") }])
+        source.addFolder("Archive", "1")
+        await read("Sent", "Archive")
+        source.addFolder("Sent", "1")
+        source.addFolder("Archive", "1", [
+          { uid: 1, raw: own("Thank you", more) },
+        ])
+        await read("Sent", "Archive")
+        expect(stored()).toEqual([["Thank you", null, true]])
+      }
+    )
+
+    test("a mail in All Mail and its own folder is one, the owner's too", async () => {
+      const theirs = vouched("The roof")
+      const mine = raw([
+        `From: ${OWNER}`,
+        `To: ${ADA}`,
+        "Message-ID: <mine@example.com>",
+        "",
+        "Thank you",
+      ])
+      source.addFolder("All Mail", "1", [
+        { uid: 1, raw: theirs },
+        { uid: 2, raw: mine },
+      ])
+      source.addFolder("INBOX", "1", [{ uid: 1, raw: theirs }])
+      source.addFolder("Sent", "1", [{ uid: 1, raw: mine }])
+      await read("All Mail", "INBOX", "Sent")
+      expect(count("SELECT count(*) FROM documents")).toBe(2)
+      expect(count("SELECT count(*) FROM mail_sent")).toBe(1)
+    })
+
+    test("each keeps its own attachments", async () => {
+      const withFile = (text: string, top: string[]) =>
+        raw([
+          ...top,
+          "From: ada@example.com",
+          `Message-ID: ${ID}`,
+          'Content-Type: multipart/mixed; boundary="b"',
+          "",
+          "--b",
+          'Content-Type: text/plain; name="a.txt"',
+          'Content-Disposition: attachment; filename="a.txt"',
+          "",
+          text,
+          "--b--",
+        ])
+      source.addFolder("INBOX", "1", [
+        { uid: 1, raw: withFile("theirs", []) },
+        { uid: 2, raw: withFile("hers", VOUCHED) },
+      ])
+      await read("INBOX")
+      const files = db.prepare(
+        "SELECT body FROM document_text WHERE attachment_of = ?"
+      )
+      expect(
+        refs().map((ref) => files.all(ref).map(({ body }) => body))
+      ).toEqual([["theirs"], ["hers"]])
+    })
+  })
+
   test("a message with no Message-ID is keyed by folder, UIDVALIDITY and UID", async () => {
     source.addFolder("INBOX", "9", [
       { uid: 3, raw: raw(["Subject: anonymous", "", "no id"]) },

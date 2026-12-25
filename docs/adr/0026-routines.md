@@ -50,7 +50,7 @@ The last date of a routine has no later one, so its run can still be made after 
 
 An alert is sent only for a run that these allow, apart from the end and the 20 runs. That steps did not run is also told of a run whose time has passed since, and of one that proposed something before the owner paused or changed the routine. That more came than a routine may run for is told once a day.
 
-The gate does not know the owner's time zone, so a date is refused only when it would be wrong in every one. It counts a routine's runs by what they proposed, from when the owner set the number they end after: a run that only looked something up is known to core alone. So is mail that ended a routine, which the gate cannot see.
+The gate does not know the owner's time zone, so a date is refused only when it would be wrong in every one. It counts a routine's runs by what they proposed, from when the owner set the number they end after. Core counts a run from when it was done, or while it is open, so one that began before the number was set and finished after it counts for both. A run that only looked something up is known to core alone. So is mail that ended a routine, which the gate cannot see.
 
 Core sends no text for an `email` or `todo` step, and the gate refuses any. So neither core nor anything it has read can change whom an email goes to or what it says.
 
@@ -60,12 +60,13 @@ A run is named by what it is for: its date in the owner's time zone, the mail, o
 
 - A time follows the owner's time zone, and a day has one run even when its hour comes twice.
 - A run missed while the Mac slept happens once after it wakes, or is left out, as the routine says. Only the last one missed counts.
+- A step where something went wrong in the gate is asked for again, up to 10 times. The gate knows it by its name, so it is proposed once.
 - A run written down while the clock was ahead holds up no date before its own, and its own date has no second one.
-- What is more than 20 in a day, or more than 5 from one sender, has no run yet. The owner is told once that day, and it runs on the next: a bill until it is due, a mail until it has run. Mail goes in the order it reached eido, whatever date it gives itself, and bills by how long their run has been due. When there is not room for all, whoever had the fewest runs that day goes first.
+- What is more than 20 in a day, or more than 5 from one company, has no run yet. A company is a domain that is somebody's own, with every name under it. At a mail provider each address counts for itself. The owner is told once that day, and it runs on the next: a bill until it is due, a mail until it has run. Mail goes in the order it reached eido, whatever date it gives itself, and bills by how long their run has been due. When there is not room for all, the owner's own files go first. Then come the senders, whoever had the fewest runs that day before the others, and for bills those that the owner has written to before those they have not.
 - Writing down what is due waits for nothing that a run does. Runs that need the model go one at a time, and those that do not go on beside them, so a slow model makes neither the brief nor another routine late.
-- A run that a later date has overtaken goes no further. The owner is told of the steps it is missing, as of any that did not run. A run that never began is skipped, and says why.
+- A run that a later date has overtaken goes no further. Core asks before every step, and before it hands over what the model wrote, since the Mac may have slept in between. The owner is told of the steps it is missing, as of any that did not run. A run that never began is skipped, and says why.
 - A mail ends a routine only if it came after the routine was given that end. When the owner gives another end to one that had ended, it goes on, and what came in between starts nothing.
-- What came by the end of a routine's last date starts it until the day after is over: eido may only find it then, because it came just before midnight or the Mac slept.
+- What came by the end of a routine's last date starts it until the day after is over: eido may only find it then, because it came just before midnight or the Mac slept. That holds also when the owner gives it another end on that day. The run of the last date itself is made up for, or left out, like any that was missed.
 - When a run makes a new proposal, what the last one still had waiting about the same thing lapses first, so there are never two to answer. What lapsed for any reason is put up again only while it is the newest and the routine still has the same steps.
 - A run that may have been made between a backup and its restore is known to nobody, and it may have done its steps. Its steps wait for the owner, however late they are asked for: those of a date that had come when the database was put back, those of a bill that was to start by then, and those of a mail for 14 days. The owner can change such a step like any other, and it goes on waiting.
 
@@ -80,11 +81,11 @@ Core starts or ends a routine only for mail whose sender the receiving host vouc
 
 Which headers are the host's own is told by where they stand. Gmail writes one: the topmost with its name, with only Google's own `Received` headers above it. Proton writes one for each check: those that stand one after the other right above the first `Received` header, when that one is Proton's.
 
-No verdict is no proof. Nothing is kept for a header that is not well formed, or a mail that does not name exactly one author, and mail from before this was kept starts nothing. A pass for a domain below the author's says nothing either: that may be someone else's, and telling needs the public suffix list. This is stricter than the access rules (ADR 0023), which go by checks that did not fail.
+No verdict is no proof. Nothing is kept for a header that is not well formed, or a mail that does not name exactly one author, and mail from before this was kept starts nothing. A domain is only what is written as one: letters, digits, hyphens and dots, with at least one dot. A check that names anything else says nothing, and an author's name has to be in plain ASCII. The address is kept with its domain in the ASCII form it is registered in. A pass for a domain below the author's says nothing either: that may be someone else's, and telling needs the public suffix list. This is stricter than the access rules (ADR 0023), which go by checks that did not fail.
 
 A mail answers the owner when it names one that they sent, and its author is somebody that mail went to, or has an address at the same domain. For a domain that is not somebody's own only the address counts.
 
-A message that was read from two mailboxes starts one run. It is the same when both its Message-ID and its author are, so nobody can hold a mail back by using its id. A mail that got no run on its day is found again until it has one.
+A message that was read from two mailboxes starts one run. It is the same when both its Message-ID and its author are, so nobody can hold a mail back by using its id. For the same reason Proton mail with the Message-ID of a stored one is stored beside it, unless it has the same author or, where nobody is vouched for, the same content. What lies in the sent folder is always stored as the owner's. A mail that got no run on its day is found again until it has one.
 
 A bill is an open obligation with a date and an amount, from a document with nothing in it that reads like instructions to a model. If it came by mail, on its own or attached, the sender is held to the same. The owner's uploads, folders and Drive files need no sender.
 

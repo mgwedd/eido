@@ -13,6 +13,7 @@ import type { ContextPack } from "../context/pack-store"
 import { MATERIAL_RULES } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { InferenceRequest } from "../inference/types"
+import { connectorMessageId } from "../connectors/reply-target"
 
 /** A pack member the model may name in an intent: the connector's message id and the raw message hash. */
 export interface ReferableMessage {
@@ -97,7 +98,10 @@ export function referableMessages(
     return [
       {
         tag: member.tag,
-        messageId: String(found["source_ref"]),
+        messageId: connectorMessageId(
+          String(found["source_ref"]),
+          member.sha256
+        ),
         messageSha256: member.sha256,
       },
     ]

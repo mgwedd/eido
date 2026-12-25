@@ -164,6 +164,33 @@ test("a bill gives the next time of a routine that waits for one", async () => {
   expect(stateOf({ when })?.next).toBe("2027-02-17T14:00:00.000Z")
 })
 
+test("the next bill is none that had its run, or whose time comes after the last date", async () => {
+  const when = { type: "bill" as const, daysBefore: 3, time: "09:00" }
+  const [docId = ""] = addDocs(db, [
+    {
+      sha256: sha("water"),
+      source: "upload",
+      sourceRef: "water",
+      mime: "application/pdf",
+      entityId,
+      body: "Amount due",
+    },
+  ])
+  const first = await owe(db, entityId, docId, "2027-02-20")
+  await owe(db, entityId, docId, "2027-02-25")
+  // It ran while the owner had it come a week before.
+  insertRun(db, {
+    routine: routine({ when: { ...when, daysBefore: 10 } }),
+    slot: `bill:${String(first)}:2027-02-20`,
+    at: NOW,
+    state: "done",
+  })
+  const next = (date: string) =>
+    stateOf({ when, ends: { type: "date", date } })?.next
+  expect(next("2027-02-22")).toBe("2027-02-22T14:00:00.000Z")
+  expect(next("2027-02-21")).toBeUndefined()
+})
+
 test("shows the last twelve runs", () => {
   for (let day = 1; day <= 14; day += 1) {
     const slot = `2027-02-${String(day).padStart(2, "0")}`

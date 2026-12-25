@@ -40,15 +40,15 @@ export class StepWaits extends Error {
   override readonly name = "StepWaits"
   readonly why: RoutineWhy
   readonly gate: boolean
-  constructor(why: RoutineWhy, gate = false) {
-    super(`the step waits: ${why}`)
+  constructor(why: RoutineWhy, gate = false, options?: ErrorOptions) {
+    super(`the step waits: ${why}`, options)
     this.why = why
     this.gate = gate
   }
 }
 
-/** The gate said no to a step, for a reason that another try of the model does not change. */
-class StepRefused extends Error {
+/** A step that will not go through, for a reason that another try of the model does not change. */
+export class StepRefused extends Error {
   override readonly name = "StepRefused"
   readonly why: RoutineWhy
   constructor(why: RoutineWhy) {
@@ -290,13 +290,19 @@ export const isDown = (error: unknown): boolean =>
   error instanceof GateUnavailableError ||
   (error instanceof GateRequestError && error.status === 503)
 
-/** What an error of the gate means for the step: a refusal with its reason, a wait, or itself. */
+/**
+ * What an error of the gate means for the step: a refusal with its reason, a wait, or itself. A step
+ * where something went wrong in the gate is asked for again, and is still proposed once: the gate
+ * knows it by its run.
+ */
 function gateError(error: unknown): unknown {
-  if (error instanceof GateRequestError) {
-    const why = validateRoutineWhy(error.code)
-    if (why.ok) return new StepRefused(why.value)
-  }
-  return isDown(error) ? new StepWaits("connection", true) : error
+  if (isDown(error)) return new StepWaits("connection", true)
+  if (!(error instanceof GateRequestError)) return error
+  const why = validateRoutineWhy(error.code)
+  if (why.ok) return new StepRefused(why.value)
+  return error.status >= 500
+    ? new StepWaits("failed", false, { cause: error })
+    : error
 }
 
 /** Why a step did not go through, in the words the owner is told. */

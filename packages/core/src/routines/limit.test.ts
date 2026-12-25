@@ -16,6 +16,9 @@ import type { FakeRoutineGate } from "./routines.test-support"
 
 // More mail in a day than a routine may run for.
 
+/** Six companies, whose mail counts as the landlord's does. */
+const DESKS = Array.from({ length: 6 }, (_, n) => `hill${String(n)}.example`)
+
 let db: DatabaseSync
 let entityId: string
 let gate: FakeRoutineGate
@@ -31,7 +34,7 @@ beforeEach(async () => {
         when: {
           type: "mail",
           answers: false,
-          people: { name: "Rowan Hill", match: ["hill.example"] },
+          people: { name: "The street", match: ["hill.example", ...DESKS] },
         },
         steps: [TODO],
       })
@@ -47,7 +50,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** So many mails from six people in turn, all read at 12:00 in New York on January 10. */
+/** So many mails from six companies in turn, all read at 12:00 in New York on January 10. */
 function arrive(count: number): void {
   receive(
     db,
@@ -55,7 +58,7 @@ function arrive(count: number): void {
     "2027-01-10T17:00:00.000Z",
     ...Array.from({ length: count }, (_, n) => ({
       id: `m${String(n + 1)}`,
-      from: `desk${String(n % 6)}@hill.example`,
+      from: `desk@hill${String(n % 6)}.example`,
       date: `2027-01-10T16:00:${String(n).padStart(2, "0")}.000Z`,
     }))
   )
@@ -81,36 +84,50 @@ test("what is too many for a day has no run then, and runs the next day, oldest 
   expect(h.errors).toEqual([])
 })
 
-test("one who writes 21 mails a day holds up no answer of another", async () => {
-  const h = scheduled(db, gate, "2027-01-10T16:59:00.000Z")
-  await h.settled()
-  // A minute later each day, so that the runs of the day before are a day old.
-  for (const [n, day] of ["10", "11", "12", "13"].entries()) {
-    receive(
-      db,
-      entityId,
-      `2027-01-${day}T17:00:00.000Z`,
-      ...Array.from({ length: 21 }, (_, at) => ({
-        id: `${day}-${String(at + 1)}`,
-        from: "news@hill.example",
-        date: `2027-01-${day}T16:00:00.000Z`,
-      }))
+test.each([
+  ["another company", "news@hill0.example"],
+  ["the same company, whose turn is next", "news@hill.example"],
+])(
+  "one who writes 21 mails a day holds up no answer of %s",
+  async (_who, from) => {
+    const h = scheduled(db, gate, "2027-01-10T16:59:00.000Z")
+    await h.settled()
+    // A minute later each day, so that the runs of the day before are a day old.
+    for (const [n, day] of ["10", "11", "12", "13"].entries()) {
+      receive(
+        db,
+        entityId,
+        `2027-01-${day}T17:00:00.000Z`,
+        ...Array.from({ length: 21 }, (_, at) => ({
+          id: `${day}-${String(at + 1)}`,
+          from,
+          date: `2027-01-${day}T16:00:00.000Z`,
+        }))
+      )
+      await h.at(`2027-01-${day}T17:0${String(n + 1)}:00.000Z`)
+    }
+    receive(db, entityId, "2027-01-13T17:04:30.000Z", {
+      id: "reply",
+      date: "2027-01-13T17:04:10.000Z",
+    })
+    await h.at("2027-01-13T17:05:00.000Z")
+    if (from === "news@hill.example") {
+      // It had its five that day, and takes the first of the next.
+      expect(slots()).toHaveLength(20)
+      await h.at("2027-01-14T17:06:00.000Z")
+      expect(slots()).toHaveLength(25)
+      expect(slots()).toContain(`mail:${sha("reply")}`)
+    } else {
+      expect(slots()).toHaveLength(21)
+      expect(slots().at(-1)).toBe(`mail:${sha("reply")}`)
+    }
+    expect(slots().slice(0, 6)).toEqual(
+      ["10-1", "10-2", "10-3", "10-4", "10-5", "10-6"].map(
+        (id) => `mail:${sha(id)}`
+      )
     )
-    await h.at(`2027-01-${day}T17:0${String(n + 1)}:00.000Z`)
   }
-  receive(db, entityId, "2027-01-13T17:04:30.000Z", {
-    id: "reply",
-    date: "2027-01-13T17:04:10.000Z",
-  })
-  await h.at("2027-01-13T17:05:00.000Z")
-  expect(slots()).toHaveLength(21)
-  expect(slots().at(-1)).toBe(`mail:${sha("reply")}`)
-  expect(slots().slice(0, 6)).toEqual(
-    ["10-1", "10-2", "10-3", "10-4", "10-5", "10-6"].map(
-      (id) => `mail:${sha(id)}`
-    )
-  )
-})
+)
 
 test("what ran while the clock was ahead uses up no day before it", async () => {
   arrive(21)
@@ -125,7 +142,7 @@ test("what ran while the clock was ahead uses up no day before it", async () => 
     "2027-01-10T18:00:00.000Z",
     ...Array.from({ length: 24 }, (_, n) => ({
       id: `n${String(n + 1)}`,
-      from: `desk${String(n % 6)}@hill.example`,
+      from: `desk@hill${String(n % 6)}.example`,
       date: "2027-01-10T17:59:00.000Z",
     }))
   )
@@ -149,7 +166,7 @@ test("the owner is told once that day, also when the gate cannot be reached at f
   const again = scheduled(db, gate, "2027-01-10T23:30:00.000Z")
   await again.settled()
   expect(gate.alerts).toEqual([
-    { routineId: "rent-note", slot: mails(21, 21)[0], about: "not_run" },
+    { routineId: "rent-note", slot: mails(21, 21)[0], about: "more" },
   ])
   expect(h.errors).toEqual([])
 })

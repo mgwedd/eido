@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { isDeepStrictEqual } from "node:util"
 import {
   parseSlot,
   stepInWords,
@@ -163,16 +164,34 @@ export function outOfDate(
   )
 }
 
-/** How often it has run since then: a skipped run is none. */
-export function countRuns(db: DatabaseSync, id: string, since: Date): number {
-  return Number(
-    db
-      .prepare(
-        `SELECT count(*) AS n FROM routine_runs
-         WHERE routine_id = ? AND at >= ? AND state <> 'skipped'`
-      )
-      .get(id, since.toISOString())?.["n"]
+/** Whether a routine still says when to run and what to do as it did. */
+export const sameWork = (a: GateRoutine, b: GateRoutine): boolean =>
+  isDeepStrictEqual([a.when, a.steps], [b.when, b.steps])
+
+/**
+ * How often it has run since its end was set: the runs still open, and those done since, whenever
+ * they began. The gate counts a run from when it proposed something. A skipped run is none, and
+ * neither is one that began before and that the change stopped.
+ */
+export function countRuns(
+  db: DatabaseSync,
+  { routine, endsSince }: GateRoutineInForce
+): number {
+  const since = new Date(endsSince)
+  const done = db
+    .prepare(
+      `SELECT count(*) AS n FROM routine_runs r
+       WHERE routine_id = ? AND state = 'done' AND coalesce(done_at, at) >= ?
+         AND (at >= ? OR NOT EXISTS (SELECT 1 FROM routine_run_steps s
+           WHERE s.routine_id = r.routine_id AND s.slot = r.slot AND s.why = 'stopped'))`
+    )
+    .get(routine.id, since.toISOString(), since.toISOString())
+  const open = openRuns(db).filter(
+    (run) =>
+      run.routine.id === routine.id &&
+      (run.at >= since || sameWork(run.routine, routine))
   )
+  return Number(done?.["n"]) + open.length
 }
 
 /**
@@ -353,12 +372,13 @@ export async function skipRun(
 
 /**
  * Puts an end to a run that a later date has overtaken. One that never began is skipped. Of one that
- * did, what is missing was not run, for the reason it still waited or because eido stopped in the
- * middle: then the answer is what became of every step, which the owner is still to be told.
+ * did, what is missing was not run, for the reason a step of it still waited or else for `why`: then
+ * the answer is what became of every step, which the owner is still to be told.
  */
 export function letGo(
   db: DatabaseSync,
-  { routine, slot, results }: Run
+  { routine, slot, results }: Run,
+  why: RoutineWhy
 ): Promise<Run["results"] | undefined> {
   const { id, steps } = routine
   return inTransaction(db, () => {
@@ -376,7 +396,7 @@ export function letGo(
     )
     const missed: StepResult = {
       outcome: "not_run",
-      why: waited.ok ? waited.value : "failed",
+      why: waited.ok ? waited.value : why,
     }
     for (const step of steps.keys())
       if (!results.has(step)) putResult(db, id, slot, step, missed)
@@ -389,7 +409,13 @@ export interface Watch {
   scanned: number
   /** When the routine was seen to have ended. */
   endedAt?: string
+  /** What came from the end of its last date until it got another end starts nothing. */
+  gap?: { from: string; to?: string }
 }
+
+/** Whether something came while the routine had ended by its date. */
+export const inGap = ({ gap }: Watch, at: Date): boolean =>
+  gap?.to !== undefined && at >= new Date(gap.from) && at < new Date(gap.to)
 
 /** How far the mail was looked through for a routine that counts from `since`. */
 export function readWatch(db: DatabaseSync, id: string, since: string): Watch {
@@ -398,9 +424,14 @@ export function readWatch(db: DatabaseSync, id: string, since: string): Watch {
     .get(id, since)
   if (row === undefined) return { scanned: 0 }
   const endedAt = string(row, "ended_at")
+  const from = string(row, "gap_from")
+  const to = string(row, "gap_to")
   return {
     scanned: Number(row["scanned"]),
     ...(endedAt === undefined ? {} : { endedAt }),
+    ...(from === undefined
+      ? {}
+      : { gap: { from, ...(to === undefined ? {} : { to }) } }),
   }
 }
 
@@ -409,13 +440,15 @@ export function writeWatch(
   db: DatabaseSync,
   id: string,
   since: string,
-  { scanned, endedAt }: Watch
+  { scanned, endedAt, gap }: Watch
 ): void {
   db.prepare(
-    `INSERT INTO routine_watch (routine_id, since, scanned, ended_at) VALUES (?, ?, ?, ?)
+    `INSERT INTO routine_watch (routine_id, since, scanned, ended_at, gap_from, gap_to)
+     VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (routine_id) DO UPDATE SET since = excluded.since,
-       scanned = excluded.scanned, ended_at = excluded.ended_at`
-  ).run(id, since, scanned, endedAt ?? null)
+       scanned = excluded.scanned, ended_at = excluded.ended_at,
+       gap_from = excluded.gap_from, gap_to = excluded.gap_to`
+  ).run(id, since, scanned, endedAt ?? null, gap?.from ?? null, gap?.to ?? null)
 }
 
 /** How a routine stands under the times it has now. */
@@ -424,29 +457,52 @@ export interface Standing extends Watch {
   begins: Date
 }
 
+/** How long after its last date a routine still runs for what came by then. */
+const FOUND_LATER_MS = 86_400_000
+
 /**
  * How a routine stands. Things start it from when it was turned on. When the owner gave it another
- * end after it had ended, they do from that change on: what came in between starts nothing. An end
- * from before the change is none any more.
+ * end after it had ended, they do from that change on: what came in between starts nothing. On the
+ * day after its last date, what came by then still does. An end from before the change is none any
+ * more.
  */
 export function standingOf(
   db: DatabaseSync,
   entry: GateRoutineInForce
 ): Standing {
   const row = db
-    .prepare("SELECT since, ended_at FROM routine_watch WHERE routine_id = ?")
+    .prepare("SELECT since FROM routine_watch WHERE routine_id = ?")
     .get(entry.routine.id)
   const since = new Date(entry.since)
   const begun = new Date(String(row?.["since"]))
   if (!(begun >= since)) return { begins: since, scanned: 0 }
+  const watch = readWatch(db, entry.routine.id, begun.toISOString())
+  const { scanned, endedAt, gap } = watch
   const changed = new Date(entry.endsSince)
-  const endedAt = row === undefined ? undefined : string(row, "ended_at")
-  return endedAt !== undefined && new Date(endedAt) < changed
-    ? { begins: changed, scanned: 0 }
-    : {
+  if (endedAt === undefined || new Date(endedAt) >= changed)
+    return { begins: begun, ...watch }
+  return gap !== undefined &&
+    changed.getTime() < Date.parse(gap.from) + FOUND_LATER_MS
+    ? {
         begins: begun,
-        ...readWatch(db, entry.routine.id, begun.toISOString()),
+        scanned,
+        gap: { from: gap.from, to: changed.toISOString() },
       }
+    : { begins: changed, scanned: 0 }
+}
+
+/** Writes down that a routine goes on after an end, so that no later change of it counts for this. */
+export async function noteGoesOn(
+  db: DatabaseSync,
+  entry: GateRoutineInForce
+): Promise<void> {
+  const { begins, ...watch } = standingOf(db, entry)
+  const since = begins.toISOString()
+  const ended = db
+    .prepare("SELECT ended_at FROM routine_watch WHERE routine_id = ?")
+    .get(entry.routine.id)?.["ended_at"]
+  if (typeof ended !== "string" || watch.endedAt !== undefined) return
+  await inTransaction(db, () => writeWatch(db, entry.routine.id, since, watch))
 }
 
 /** Whether a mail ended a routine. */

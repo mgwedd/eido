@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   EVENT_RUNS_A_DAY,
   addDays,
+  endedBy,
   fromPeople,
   localInstant,
   localParts,
@@ -11,12 +12,12 @@ import {
 } from "@eido/schemas"
 import type { GateRoutine, GateRoutinePeople } from "@eido/schemas"
 import { authorReader, bareId, vouchedReader } from "../access/senders"
-import { domainOf } from "../connectors/mail/auth-results"
+import { asciiAddress, domainOf } from "../connectors/mail/auth-results"
 import { MAIL_SOURCES } from "../connectors/mail/sent"
 import { sha256Hex } from "../digest/fingerprint"
 import { billAmounts } from "../ledger/looks-paid"
 import { parseAddress } from "../propose/draft-recipients"
-import { hasRun, readWatch } from "./store"
+import { hasRun, inGap, readWatch } from "./store"
 import type { Watch } from "./store"
 
 // What starts a routine that waits for mail or for a bill (ADR 0026). A mail counts only for who sent
@@ -34,8 +35,8 @@ type BillWhen = Extract<GateRoutine["when"], { type: "bill" }>
  */
 const LOOK_AGAIN_MS = 86_400_000
 
-/** How often a day one sender may start one routine. */
-const SENDER_RUNS_A_DAY = 5
+/** How often a day the mail of one company, or of one person at a mail provider, may start one routine. */
+const COMPANY_RUNS_A_DAY = 5
 
 /** A mail or a bill that starts a routine and has no run yet. */
 export interface RoutineEvent {
@@ -44,32 +45,73 @@ export interface RoutineEvent {
   at: Date
   /** Whose mail brought it, as an address. The owner's own files have no sender. */
   sender?: string
+  /** It is from somebody the owner never wrote to. */
+  stranger?: boolean
 }
 
 /**
- * Which of the events that wait, in the order they came, get their run now. `today` is who brought
- * those that ran in the last day. Senders take turns, whoever had the fewest runs first, so one who
- * writes a lot holds no other up.
+ * Who a sender counts as: a company, by its domain with every name under it, or the address without
+ * its tag where the domain is nobody's own. A domain in another script is taken for somebody's own.
+ */
+function companyOf(address: string): string {
+  const labels = domainOf(address).split(".")
+  const own = labels
+    .map((_label, from) => labels.slice(from).join("."))
+    .filter(
+      (domain) =>
+        domain.includes(".") &&
+        (domain.includes("xn--") || mailEntryProblem(domain) === undefined)
+    )
+  return own.at(-1) ?? address.replace(/\+.*@/, "@")
+}
+
+/** Counts how often each name came up, and answers with how often it had before. */
+function counter(): (name: string) => number {
+  const had = new Map<string, number>()
+  return (name) => {
+    const before = had.get(name) ?? 0
+    had.set(name, before + 1)
+    return before
+  }
+}
+
+/**
+ * Which of the events that wait, in the order they came, get their run now, at most `room` of them.
+ * `today` is who brought those that ran in the last day. The owner's own files go first, and
+ * strangers last. Companies take turns, whoever had the fewest runs first, and so do the senders of
+ * one company, so one who writes a lot holds no other up, from however many addresses.
  */
 export function takeTurns(
   waiting: readonly RoutineEvent[],
-  today: readonly (string | undefined)[]
+  today: readonly (string | undefined)[],
+  room = Infinity
 ): RoutineEvent[] {
-  const had = new Map<string, number>()
-  const turnOf = (sender: string | undefined): number => {
-    if (sender === undefined) return 0
-    const turn = had.get(sender) ?? 0
-    had.set(sender, turn + 1)
-    return turn
-  }
-  today.forEach(turnOf)
-  const taken = waiting
-    .map((event) => ({ event, turn: turnOf(event.sender) }))
-    .filter(({ turn }) => turn < SENDER_RUNS_A_DAY)
-    .sort((a, b) => a.turn - b.turn)
-    .slice(0, Math.max(0, EVENT_RUNS_A_DAY - today.length))
-    .map(({ event }) => event)
-  return waiting.filter((event) => taken.includes(event))
+  const ofSender = counter()
+  const ofCompany = counter()
+  for (const sender of today)
+    if (sender !== undefined) {
+      ofSender(sender)
+      ofCompany(companyOf(sender))
+    }
+  const taken = new Set(
+    waiting
+      .map((event) => ({
+        event,
+        turn: event.sender === undefined ? 0 : ofSender(event.sender),
+      }))
+      .sort((a, b) => a.turn - b.turn)
+      .flatMap(({ event }) => {
+        const { sender, stranger = false } = event
+        const turn = sender === undefined ? -1 : ofCompany(companyOf(sender))
+        return turn < COMPANY_RUNS_A_DAY
+          ? { event, turn, last: Number(stranger) }
+          : []
+      })
+      .sort((a, b) => a.last - b.last || a.turn - b.turn)
+      .slice(0, Math.max(0, Math.min(room, EVENT_RUNS_A_DAY - today.length)))
+      .map(({ event }) => event)
+  )
+  return waiting.filter((event) => taken.has(event))
 }
 
 const string = (row: Row, key: string): string | undefined =>
@@ -189,9 +231,10 @@ export function createMailReader(
       const ids = answered.flatMap((id) => [bareId(id), `<${bareId(id)}>`])
       const domain = domainOf(author)
       return wroteTo.all(JSON.stringify(ids)).some((row) => {
-        const address = parseAddress(String(row["address"]))
+        const written = parseAddress(String(row["address"]))
+        const address = written === null ? undefined : asciiAddress(written)
         return (
-          address !== null &&
+          address !== undefined &&
           !own().has(address) &&
           (address === author ||
             // A domain that a routine could listen to: anyone can have an address at another.
@@ -229,12 +272,16 @@ export function mailEvents(
   }: { routine: GateRoutine; since: Date; endsSince: Date },
   now: Date
 ): MailEvents {
-  const before = readWatch(db, routine.id, since.toISOString())
+  const { endedAt: ended, ...before } = readWatch(
+    db,
+    routine.id,
+    since.toISOString()
+  )
   const { when, ends } = routine
   const arrived = (from: Date): Mail[] =>
     reader.since(before.scanned, from).filter((mail) => !mail.old)
   const endedAt =
-    before.endedAt ??
+    ended ??
     (ends?.type === "mail" &&
     arrived(endsSince).some((mail) => reader.from(mail, ends.people))
       ? now.toISOString()
@@ -245,6 +292,7 @@ export function mailEvents(
       ? []
       : arrived(since).filter((mail) => {
           if (
+            inGap(before, mail.at) ||
             (when.people !== undefined && !reader.from(mail, when.people)) ||
             (when.answers && !reader.answersOwner(mail))
           )
@@ -269,6 +317,7 @@ export function mailEvents(
       sender: author,
     })),
     watch: {
+      ...before,
       scanned: Math.min(
         Number(settled?.["last"] ?? before.scanned),
         ...waiting.map(({ place }) => place - 1)
@@ -342,6 +391,24 @@ function openBills(
     })
 }
 
+/** Reads whether a sender is of a company, or is a person, that the owner never wrote to. */
+function strangerReader(db: DatabaseSync): (sender: string) => boolean {
+  const known = new Set(
+    db
+      .prepare(
+        `SELECT DISTINCT a.address FROM mail_addresses a JOIN mail_sent s ON s.sha256 = a.sha256
+         WHERE a.role IN ('to', 'cc', 'bcc')`
+      )
+      .all()
+      .flatMap((row) => {
+        const written = parseAddress(String(row["address"]))
+        const address = written === null ? undefined : asciiAddress(written)
+        return address === undefined ? [] : companyOf(address)
+      })
+  )
+  return (sender) => !known.has(companyOf(sender))
+}
+
 /**
  * The bills whose time has come and that have no run yet, the one whose time came first in front.
  * One that eido learnt of, or whose date changed, after its time comes at once, until the day it is
@@ -353,16 +420,24 @@ export function billEvents(
   timezone: string,
   now: Date
 ): RoutineEvent[] {
-  const { when } = routine
+  const { id, when } = routine
   if (when.type !== "bill") return []
-  return openBills(db, when, timezone, now)
-    .filter(({ slot, at }) => at <= now && !hasRun(db, routine.id, slot))
+  const watch = readWatch(db, id, since.toISOString())
+  const due = openBills(db, when, timezone, now)
+    .filter(({ slot, at }) => at <= now && !hasRun(db, id, slot))
     .map(({ learnt, at, ...bill }) => ({
       ...bill,
       at: learnt > at ? learnt : at,
     }))
-    .filter(({ at }) => at >= since)
+    .filter(({ at }) => at >= since && !inGap(watch, at))
     .sort((a, b) => a.at.getTime() - b.at.getTime())
+  if (due.length === 0) return []
+  const isStranger = strangerReader(db)
+  return due.map((bill) =>
+    bill.sender !== undefined && isStranger(bill.sender)
+      ? { ...bill, stranger: true }
+      : bill
+  )
 }
 
 /** Reads whose mail brought the mail or the bill of a run, as `RoutineEvent` has it. */
@@ -394,17 +469,26 @@ export const soonestBill = (
   now: Date
 ): string | undefined => openBills(db, when, timezone, now)[0]?.slot
 
-/** When the next bill that eido knows of starts a routine. */
+/** When the next bill that eido knows of starts a routine: none that had its run, or after its last date. */
 export function nextBill(
   db: DatabaseSync,
-  when: BillWhen,
+  routine: GateRoutine,
   timezone: string,
   now: Date
 ): Date | undefined {
-  const times = openBills(db, when, timezone, now)
-    .map(({ at }) => at.getTime())
-    .filter((at) => at > now.getTime())
-  return times.length === 0 ? undefined : new Date(Math.min(...times))
+  const { id, when } = routine
+  if (when.type !== "bill") return undefined
+  const [first] = openBills(db, when, timezone, now)
+    .filter(({ slot, at }) => {
+      const { date } = localParts(at, timezone)
+      return (
+        at > now &&
+        !hasRun(db, id, slot) &&
+        endedBy(routine, { date, runs: 0 }) === undefined
+      )
+    })
+    .sort((a, b) => a.at.getTime() - b.at.getTime())
+  return first?.at
 }
 
 /** What a run is about: its document, and one name for everything about the same thing. */

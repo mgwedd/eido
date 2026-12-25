@@ -1,6 +1,12 @@
 import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
-import { endedBy, lastRun, localParts, parseSlot } from "@eido/schemas"
+import {
+  addDays,
+  endedBy,
+  localInstant,
+  localParts,
+  parseSlot,
+} from "@eido/schemas"
 import type {
   GateRoutine,
   GateRoutineInForce,
@@ -15,7 +21,7 @@ import {
 } from "./events"
 import type { MailReader } from "./events"
 import { routinesInForce } from "./list"
-import { carryOn, laterToday, needsModel } from "./run"
+import { carryOn, dueRun, laterToday, needsModel } from "./run"
 import type { RunDeps } from "./run"
 import { isDown } from "./steps"
 import {
@@ -26,6 +32,7 @@ import {
   inTransaction,
   insertRun,
   letGo,
+  noteGoesOn,
   openRuns,
   outOfDate,
   skipRun,
@@ -62,7 +69,7 @@ export interface RoutineSchedulerDeps extends Omit<
    * without it a routine that reads runs as soon as it is due.
    */
   inputsReady?: (since: Date) => Promise<boolean>
-  /** Runs right before a routine that reads, to read what is quick to read again. */
+  /** Runs right before each run that reads, to read what is quick to read again. */
   beforeReading?: () => Promise<void>
   onError?: (error: unknown) => void
 }
@@ -109,11 +116,9 @@ async function startTimed(
   const { routine } = entry
   const { when } = routine
   if (when.type !== "time") return
-  const due = lastRun(when, timezone, now, standingOf(db, entry).begins)
+  const due = dueRun(db, entry, timezone, now)
   // By date and not by instant: neither a clock that is put back nor a trip west makes a second one.
   if (due === undefined || datePassed(db, routine.id, due.date, now)) return
-  const runs = countRuns(db, routine.id, new Date(entry.endsSince))
-  if (endedBy(routine, { date: due.date, runs }) !== undefined) return
   const late = now.getTime() - due.at.getTime() > LATE_MS
   const leftOut =
     late && when.missed === "skip"
@@ -151,14 +156,13 @@ async function startEvents(
   const { when, ends } = routine
   const { id } = routine
   /** Whether the routine had ended for what came then. */
-  const over = (at: Date): boolean => {
-    const { date } = localParts(at, timezone)
-    const runs = countRuns(db, id, new Date(entry.endsSince))
-    return endedBy(routine, { date, runs }) !== undefined
-  }
+  const over = (at: Date, runs: number): boolean =>
+    endedBy(routine, { date: localParts(at, timezone).date, runs }) !==
+    undefined
+  const ran = countRuns(db, entry)
   // The day after its last one is for what came before that was over and is only found now. What
   // comes later is not kept to look at again.
-  if (over(dayBefore(now))) return undefined
+  if (over(dayBefore(now), ran)) return undefined
   const { begins, ...before } = standingOf(db, entry)
   const looks = when.type === "mail" || ends?.type === "mail"
   const times = { routine, since: begins, endsSince: new Date(entry.endsSince) }
@@ -166,18 +170,20 @@ async function startEvents(
   const events = [
     ...(mail?.events ?? []),
     ...billEvents(db, times, timezone, now),
-  ].filter(({ at }) => !over(at))
+  ].filter(({ at }) => !over(at, ran))
   const { watch } = mail ?? {}
   const moved = watch !== undefined && !isDeepStrictEqual(watch, before)
   if (events.length === 0 && !moved) return undefined
   return inTransaction(db, () => {
     if (watch !== undefined) writeWatch(db, id, begins.toISOString(), watch)
     const today = busySlots(db, id, dayBefore(now), now).map(senderOf)
-    const taken = takeTurns(events, today)
-    for (const { slot, at } of taken)
-      if (!over(at)) insertRun(db, { routine, slot, at: now, state: "running" })
-    return events.find((event) => !taken.includes(event) && !over(event.at))
-      ?.slot
+    const room = ends?.type === "runs" ? ends.runs - ran : undefined
+    const taken = takeTurns(events, today, room)
+    for (const { slot } of taken)
+      insertRun(db, { routine, slot, at: now, state: "running" })
+    return taken.length === room
+      ? undefined
+      : events.find((event) => !taken.includes(event))?.slot
   })
 }
 
@@ -193,7 +199,7 @@ async function tellLimit(
   const { id } = entry.routine
   if (toldSince(db, id, dayBefore(now), now)) return
   try {
-    await gate.alert(id, { slot, about: "not_run" })
+    await gate.alert(id, { slot, about: "more" })
   } catch (error) {
     if (isDown(error)) return
     onError(error)
@@ -212,17 +218,23 @@ async function noteEnd(
   now: Date
 ): Promise<void> {
   const { routine } = entry
-  const { begins, scanned, endedAt } = standingOf(db, entry)
+  const { begins, scanned, endedAt, gap } = standingOf(db, entry)
   if (endedAt !== undefined) return
   const { date } = localParts(now, timezone)
-  const runs = countRuns(db, routine.id, new Date(entry.endsSince))
-  if (endedBy(routine, { date, runs }) === undefined) return
-  await inTransaction(db, () => {
-    writeWatch(db, routine.id, begins.toISOString(), {
+  const by = endedBy(routine, { date, runs: countRuns(db, entry) })
+  if (by === undefined) return
+  const { ends } = routine
+  const over =
+    by === "date" && ends?.type === "date"
+      ? localInstant(addDays(ends.date, 1), "00:00", timezone)
+      : undefined
+  await inTransaction(db, () =>
+    writeWatch(db, routine.id, gap?.to ?? begins.toISOString(), {
       scanned,
       endedAt: now.toISOString(),
+      ...(over === undefined ? {} : { gap: { from: over.toISOString() } }),
     })
-  })
+  )
 }
 
 /**
@@ -258,7 +270,21 @@ export function scheduleRoutines(
   /** The runs that are being worked on. Each has one worker. */
   const held = new Set<string>()
 
+  /** Sees that the Mac slept, or that its clock was put back, since it was last looked at. */
+  const look = (at: number): void => {
+    if (inputsReady !== undefined) {
+      // Counted from the longest gap a running Mac leaves, so a sync that ended just before the
+      // sleep is not taken for one after it.
+      if (at - lastTick > WAKE_GAP_MS)
+        waiting = { from: at, since: new Date(lastTick + WAKE_GAP_MS) }
+      else if (waiting !== undefined && at < waiting.from)
+        waiting = { from: at, since: new Date(at) }
+    }
+    lastTick = at
+  }
+
   const caughtUp = async (at: Date): Promise<boolean> => {
+    look(at.getTime())
     const wait = waiting
     if (wait === undefined || inputsReady === undefined) return true
     const waited = at.getTime() - wait.from
@@ -291,6 +317,7 @@ export function scheduleRoutines(
     at: Date
   ): Promise<void> => {
     if (!entry.routine.on || endedByMail(db, entry)) return
+    await noteGoesOn(db, entry)
     const tooMany = await startEvents(db, reader, senderOf, entry, timezone, at)
     if (tooMany !== undefined)
       await tellLimit(db, gate, entry, tooMany, at, onError)
@@ -322,8 +349,6 @@ export function scheduleRoutines(
   const goOn = (usesModel: boolean): (() => Promise<void>) =>
     oneAtATime(async () => {
       const tried = new Set<string>()
-      let ready: boolean | undefined
-      let refreshed = false
       const nameOf = ({ routine, slot }: Run): string => `${routine.id} ${slot}`
       // Looked up each time: the other lane and the clock went on meanwhile.
       const next = (): Run | undefined =>
@@ -347,26 +372,25 @@ export function scheduleRoutines(
         const left = stepsLeft(run)
         let { results } = run
         if (left.length > 0 && outOfDate(db, run, now())) {
-          const all = await letGo(db, run)
+          const why = waitsForModel(run) ? "model" : "passed"
+          const all = await letGo(db, run, why)
           if (all === undefined) return
           results = all
         } else if (left.length > 0) {
           const reading = left.some(reads)
           // It reads, or a mail that the syncs bring may have ended it.
-          if (reading || routine.ends?.type === "mail") {
-            ready ??= await caughtUp(now())
-            if (!ready) return
-          }
+          if (
+            (reading || routine.ends?.type === "mail") &&
+            !(await caughtUp(now()))
+          )
+            return
           // The mail that came with the wake may have ended the routine since this was written down.
           const entry = routines.find((one) => one.routine.id === routine.id)
           if (entry !== undefined && endedMeanwhile(db, entry, run)) {
             await skipRun(db, routine.id, slot, "ended")
             return
           }
-          if (reading && !refreshed) {
-            refreshed = true
-            await beforeReading?.()
-          }
+          if (reading) await beforeReading?.()
         }
         await carryOn(
           { ...run, results },
@@ -404,12 +428,7 @@ export function scheduleRoutines(
   const withModel = goOn(true)
 
   const run = (): void => {
-    const at = now().getTime()
-    // Counted from the longest gap a running Mac leaves, so a sync that ended just before the
-    // sleep is not taken for one after it.
-    if (inputsReady !== undefined && at - lastTick > WAKE_GAP_MS)
-      waiting = { from: at, since: new Date(lastTick + WAKE_GAP_MS) }
-    lastTick = at
+    look(now().getTime())
     const tick = writeDown().then(withoutModel).then(withModel)
     ticks.add(tick)
     void tick.then(() => ticks.delete(tick))

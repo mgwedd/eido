@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { asciiAddress } from "./auth-results"
 
 // What the sent streams (Gmail `SENT`, Proton `Sent`) tell the rest of core. Two facts are kept as
 // rows of the sync cursor table, beside the streams they come from: whether a connector's first
@@ -51,8 +52,7 @@ export const sentMailUnknown = (db: DatabaseSync): boolean =>
 
 /**
  * Records messages read from a sent stream, by the digest of what was read. A digest with no
- * document is left out: the stored copy of that Message-ID is another text, such as one that came
- * back from a list, and it must not be taken for the owner's. Run it inside the transaction that
+ * document is left out: the same mail was stored from another read. Run it inside the transaction that
  * stores the messages.
  */
 export function recordSentMail(
@@ -82,7 +82,10 @@ export function recordSentSenders(
         put(db, connector, `${SENDER_PREFIX}${address.trim().toLowerCase()}`)
 }
 
-/** The configured account addresses and every address sent mail was seen from, lowercased. */
+/**
+ * The configured account addresses and every address sent mail was seen from, lowercased. One whose
+ * domain is in another script is there in both of its forms.
+ */
 export function ownerAddresses(
   db: DatabaseSync,
   configured: readonly string[]
@@ -95,7 +98,7 @@ export function ownerAddresses(
     .all(`${SENDER_PREFIX}%`)
   for (const row of rows)
     own.add(String(row["stream"]).slice(SENDER_PREFIX.length))
-  return own
+  return new Set([...own].flatMap((one) => [one, asciiAddress(one) ?? one]))
 }
 
 /**

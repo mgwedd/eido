@@ -1,18 +1,36 @@
 import type { DatabaseSync } from "node:sqlite"
-import { isDeepStrictEqual } from "node:util"
-import { localParts, parseSlot, runsOn } from "@eido/schemas"
+import { endedBy, lastRun, localParts, parseSlot, runsOn } from "@eido/schemas"
 import type {
   GateProposeResult,
   GateRoutine,
+  GateRoutineInForce,
   GateRoutineStep,
+  RoutineRun,
 } from "@eido/schemas"
 import { DEFAULT_BRIEF_CONFIG, generateBrief } from "../brief/index"
 import { subjectOfBill, subjectOfMail } from "./events"
 import type { RunSubject } from "./events"
 import type { RoutinesInForce } from "./list"
-import { StepWaits, isDown, runAsk, runChange, runWrite } from "./steps"
+import {
+  StepRefused,
+  StepWaits,
+  isDown,
+  runAsk,
+  runChange,
+  runWrite,
+} from "./steps"
 import type { ModelStepDeps, StepSubject } from "./steps"
-import { beginStep, endRun, endStep, noteWait } from "./store"
+import {
+  beginStep,
+  countRuns,
+  endRun,
+  endStep,
+  letGo,
+  noteWait,
+  outOfDate,
+  sameWork,
+  standingOf,
+} from "./store"
 import type { Run, StepResult } from "./store"
 import type { RoutineGate } from "./types"
 
@@ -21,9 +39,9 @@ import type { RoutineGate } from "./types"
 // step, so a run that was cut off goes on and nothing of it happens twice.
 
 /**
- * How often a step is tried, a minute apart, when the model does not answer or something goes wrong:
- * a Mac that just woke is still loading its model. A gate that is down is waited for as long as it
- * takes, since it is also the one that tells the owner.
+ * How often a step is tried, a minute apart, when the model does not answer or something goes wrong
+ * here or in the gate: a Mac that just woke is still loading its model. A gate that is down is
+ * waited for as long as it takes, since it is also the one that tells the owner.
  */
 const STEP_TRIES = 10
 
@@ -41,19 +59,50 @@ export interface RunDeps extends Omit<ModelStepDeps, "store"> {
 export const needsModel = ({ do: what }: GateRoutineStep): boolean =>
   what === "ask" || what === "write"
 
-/** Whether a routine still says when to run and what to do as it did. */
-const sameWork = (a: GateRoutine, b: GateRoutine): boolean =>
-  isDeepStrictEqual([a.when, a.steps], [b.when, b.steps])
-
 /**
  * Whether the brief of a date is not worth making any more: the routine makes one later today, and
  * there is one brief a day, so an early one would keep that one from being made.
  */
 export const laterToday = (
-  { when }: GateRoutine,
+  { when, ends }: GateRoutine,
   date: string,
   today: string
-): boolean => when.type === "time" && date < today && runsOn(when, today)
+): boolean =>
+  when.type === "time" &&
+  date < today &&
+  runsOn(when, today) &&
+  endedBy({ ends }, { date: today, runs: 0 }) === undefined
+
+/** The last run of a routine with a time that has come by now and that it has not ended before. */
+export function dueRun(
+  db: DatabaseSync,
+  entry: GateRoutineInForce,
+  timezone: string,
+  now: Date
+): RoutineRun | undefined {
+  const { when, ends } = entry.routine
+  if (when.type !== "time") return undefined
+  const { begins, gap } = standingOf(db, entry)
+  const since = gap?.to === undefined ? begins : new Date(gap.to)
+  const until = ends?.type === "date" ? ends.date : undefined
+  const due = lastRun(when, timezone, now, since, until)
+  return due === undefined ||
+    endedBy(entry.routine, { date: due.date, runs: countRuns(db, entry) }) !==
+      undefined
+    ? undefined
+    : due
+}
+
+/** Whether a later date of the routine has come since a run, written down or not. */
+function overtaken(
+  run: Run,
+  entry: GateRoutineInForce,
+  { db, timezone, now }: RunDeps
+): boolean {
+  if (parseSlot(run.slot).type !== "time") return false
+  const later = dueRun(db, entry, timezone, now())?.date
+  return outOfDate(db, run, now()) || (later !== undefined && later > run.slot)
+}
 
 function subjectOf(db: DatabaseSync, slot: string): RunSubject | undefined {
   const parsed = parseSlot(slot)
@@ -90,6 +139,7 @@ async function perform(
   run: Run,
   place: number,
   step: GateRoutineStep,
+  entry: GateRoutineInForce,
   deps: RunDeps
 ): Promise<StepResult> {
   const { db, gate, signal, timezone } = deps
@@ -105,8 +155,11 @@ async function perform(
     ...ownDate(slot, deps.now(), timezone),
     ...(about === undefined ? {} : { subject: about.subject }),
   }
-  const propose = (change: object = {}): Promise<GateProposeResult> =>
-    gate.propose(routine.id, { ...request, ...change })
+  const propose = async (change: object = {}): Promise<GateProposeResult> => {
+    // The Mac may have slept while the model wrote.
+    if (overtaken(run, entry, deps)) throw new StepRefused("passed")
+    return gate.propose(routine.id, { ...request, ...change })
+  }
   switch (step.do) {
     case "brief": {
       const now = deps.now()
@@ -130,6 +183,7 @@ async function attempt(
   run: Run,
   place: number,
   step: GateRoutineStep,
+  entry: GateRoutineInForce,
   live: boolean,
   deps: RunDeps
 ): Promise<StepResult | undefined> {
@@ -139,11 +193,12 @@ async function attempt(
   try {
     // The model is not asked to write what cannot be handed over.
     if (!live && step.do === "write") throw new StepWaits("connection", true)
-    return await perform(run, place, step, deps)
+    return await perform(run, place, step, entry, deps)
   } catch (error) {
     if (signal.aborted) return undefined
     const waits = error instanceof StepWaits ? error : undefined
-    if (waits === undefined) onError(error)
+    const wrong = waits === undefined ? error : waits.cause
+    if (wrong !== undefined) onError(wrong)
     const why = waits?.why ?? "failed"
     const counts = waits?.gate !== true
     if (counts && tries >= STEP_TRIES) return { outcome: "not_run", why }
@@ -182,20 +237,28 @@ async function tell(
 export async function carryOn(run: Run, deps: RunDeps): Promise<void> {
   const { db, signal } = deps
   const { routine, slot } = run
-  const results = new Map(run.results)
+  let results = new Map(run.results)
   let told = routine
   for (const [place, step] of routine.steps.entries()) {
     if (results.has(place)) continue
     if (signal.aborted || (!deps.usesModel && needsModel(step))) return
-    // Asked before every step: the owner may have stopped the routine during the last one.
+    // Asked before every step: the owner may have stopped the routine during the last one, or the
+    // Mac slept through it until a later date.
     const { routines, live } = await deps.inForce()
-    const now = routines.find((one) => one.routine.id === routine.id)?.routine
-    const result: StepResult | undefined =
-      now?.on === true && sameWork(now, routine)
-        ? await attempt(run, place, step, live, deps)
-        : { outcome: "not_run", why: "stopped" }
+    const entry = routines.find((one) => one.routine.id === routine.id)
+    if (entry !== undefined) told = entry.routine
+    const goesOn =
+      entry?.routine.on === true && sameWork(entry.routine, routine)
+    if (goesOn && overtaken(run, entry, deps)) {
+      const all = await letGo(db, { ...run, results }, "passed")
+      if (all === undefined) return
+      results = new Map(all)
+      break
+    }
+    const result: StepResult | undefined = goesOn
+      ? await attempt(run, place, step, entry, live, deps)
+      : { outcome: "not_run", why: "stopped" }
     if (result === undefined) return
-    if (now !== undefined) told = now
     await endStep(db, routine.id, slot, place, result)
     results.set(place, result)
   }

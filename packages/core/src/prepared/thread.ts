@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { connectorMessageId } from "../connectors/reply-target"
 import { fingerprintThread, sha256Hex } from "../digest/fingerprint"
 import { loadThread, threadKeyOf, threadSubjectId } from "../digest/thread"
 import type { ThreadKey } from "../digest/thread"
@@ -25,7 +26,7 @@ export interface OwedThread {
 
 export interface ThreadMail {
   sha256: string
-  /** The connector's message id, which an `email.draft` replies to. */
+  /** What the mail is stored under: the connector's message id, as a rule (`connectorMessageId`). */
   sourceRef: string
   /** The Message-ID header, or the connector's id without one: what digest cites use. */
   messageId: string
@@ -150,7 +151,7 @@ export function replyTarget(
     subject: (/^re:/i.test(title) ? title : `Re: ${title}`)
       .slice(0, MAX_SUBJECT)
       .trim(),
-    inReplyToMessageId: newest.sourceRef,
+    inReplyToMessageId: connectorMessageId(newest.sourceRef, newest.sha256),
     sha256: newest.sha256,
   }
 }

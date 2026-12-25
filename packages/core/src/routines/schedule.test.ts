@@ -188,6 +188,40 @@ describe("a routine with a time", () => {
     expect(runsOf(db, "twice")).toHaveLength(2)
   })
 
+  test.each([
+    [
+      "is made up for",
+      "once" as const,
+      { state: "done", late: true, steps: ["proposed"] },
+    ],
+    [
+      "is written down as left out",
+      "skip" as const,
+      { state: "skipped", leftOut: "asleep", steps: [] },
+    ],
+  ])(
+    "its last date %s when the Mac wakes only after the next would have come",
+    async (_what, missed, run) => {
+      gate.routines = [
+        inForce(
+          routine({
+            when: { ...DAILY, missed },
+            ends: { type: "date", date: "2027-02-02" },
+          })
+        ),
+      ]
+      const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
+      await h.settled()
+      await h.at("2027-02-03T15:00:00.000Z")
+      await h.at("2027-02-04T15:00:00.000Z")
+      expect(runsOf(db)).toEqual([
+        { slot: "2027-02-02", ...run },
+        { slot: "2027-02-01", state: "done", steps: ["proposed"] },
+      ])
+      expect(h.errors).toEqual([])
+    }
+  )
+
   test("a run that was left out does not use up one of its runs", async () => {
     gate.routines = [
       inForce(
@@ -202,6 +236,64 @@ describe("a routine with a time", () => {
     await h.at("2027-02-02T14:00:00.000Z")
     await h.at("2027-02-03T14:00:00.000Z")
     expect(slots()).toEqual(["2027-02-02 0"])
+  })
+})
+
+describe("a number of runs", () => {
+  const once = (over: Partial<GateRoutine> = {}) =>
+    routine({
+      when: DAILY,
+      steps: [{ do: "ask", question: "What is new?" }, TODO],
+      ends: { type: "runs", runs: 1 },
+      ...over,
+    })
+  const FROM = "2027-02-01T00:00:00.000Z"
+  /** Set while the run of 9:00 waits for the model. */
+  const CHANGED = "2027-02-01T14:03:00.000Z"
+
+  /** Starts the run of 9:00, changes the routine at 9:03, and lets the run finish at 9:05. */
+  async function changed(after: GateRoutine) {
+    gate.routines = [
+      inForce(routine({ when: DAILY, steps: after.steps }), FROM),
+    ]
+    let ready = false
+    const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z", {
+      model: () =>
+        ready
+          ? reached(
+              fakeModel({
+                reply: () => JSON.stringify({ terms: ["roof"], wants: "find" }),
+              })
+            )()
+          : Promise.reject(new Error("still loading")),
+    })
+    await h.settled()
+    gate.routines = [inForce(after, FROM, CHANGED)]
+    ready = true
+    await h.at("2027-02-01T14:05:00.000Z")
+    return h
+  }
+
+  test("counts a run from when it was done, as the gate does", async () => {
+    const h = await changed(once())
+    expect(slots()).toEqual(["2027-02-01 1"])
+    await h.at("2027-02-02T14:00:00.000Z")
+    expect(runsOf(db)).toHaveLength(1)
+    expect(
+      routinesState(db, gate.routines, NEW_YORK, new Date(CHANGED)).routines[0]
+    ).toMatchObject({ runs: 1, ended: "runs" })
+  })
+
+  test("counts none that the same change stopped", async () => {
+    const h = await changed(once({ when: { ...DAILY, time: "11:00" } }))
+    expect(runsOf(db)[0]?.steps).toEqual([
+      "not_run: stopped",
+      "not_run: stopped",
+    ])
+    expect(slots()).toEqual([])
+    await h.at("2027-02-02T16:00:00.000Z")
+    await h.at("2027-02-03T16:00:00.000Z")
+    expect(slots()).toEqual(["2027-02-02 1"])
   })
 })
 
@@ -315,6 +407,7 @@ describe("a step that does not run", () => {
   test.each([
     ["account", "account"],
     ["connection", "connection"],
+    ["passed", "passed"],
     ["bad_request", "failed"],
   ])("refused as %s is %s", async (code, why) => {
     gate.refusal = refusalOf(code)
@@ -356,6 +449,31 @@ describe("a step that does not run", () => {
     gate.refusal = undefined
     await h.at("2027-02-01T14:01:00.000Z")
     expect(runsOf(db)[0]?.steps).toEqual(["proposed"])
+  })
+
+  test("because something went wrong in the gate is tried for ten minutes, and proposed once", async () => {
+    const { propose } = gate
+    // It holds the change by the time that it fails.
+    gate.propose = async (...args) => {
+      await propose(...args)
+      throw refusalOf("internal", 500)
+    }
+    gate.routines = [inForce(routine({ steps: [EMAIL, TODO] }))]
+    const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
+    await h.settled()
+    expect(runsOf(db)[0]).toMatchObject({ state: "running", steps: [] })
+    expect(h.errors).toEqual([refusalOf("internal", 500)])
+    gate.propose = propose
+    await h.at("2027-02-01T14:01:00.000Z")
+    expect(runsOf(db)[0]?.steps).toEqual(["proposed", "proposed"])
+    expect(slots()).toEqual(["2027-02-01 0", "2027-02-01 1"])
+
+    gate.propose = () => Promise.reject(refusalOf("internal", 500))
+    await h.at("2027-03-01T14:00:00.000Z")
+    await h.run("2027-03-01T14:00:00.000Z", "2027-03-01T14:08:00.000Z")
+    expect(runsOf(db)[0]?.state).toBe("running")
+    await h.at("2027-03-01T14:09:00.000Z")
+    expect(runsOf(db)[0]?.steps[0]).toBe("not_run: failed")
   })
 
   test("still waiting when the next time comes is let go, so runs do not pile up", async () => {
@@ -503,6 +621,205 @@ describe("alerts", () => {
     await h.settled()
     expect(runsOf(db)[0]?.state).toBe("done")
     expect(h.errors).toHaveLength(1)
+  })
+})
+
+describe("a run that a later date overtakes while the model works on it", () => {
+  const ASK = { do: "ask" as const, question: "What is new?" }
+  const WRITE = { do: "write" as const, request: "Add a to-do to call Rowan" }
+
+  /** Starts the run of February 1, and has the model answer on the 2nd, before any tick. */
+  async function slept(
+    steps: GateRoutine["steps"],
+    more: Partial<GateRoutine> = {}
+  ) {
+    gate.routines = [
+      inForce(
+        routine({ when: DAILY, steps, ...more }),
+        "2027-02-01T00:00:00.000Z"
+      ),
+    ]
+    let answer: (() => void) | undefined
+    const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z", {
+      model: reached(
+        fakeModel({
+          before: () =>
+            new Promise<void>((resolve) => {
+              if (answer === undefined) answer = resolve
+              else resolve()
+            }),
+          reply: ({ kind }) =>
+            JSON.stringify(
+              kind === "ask.plan"
+                ? { terms: ["roof"], wants: "find" }
+                : {
+                    result: "intents",
+                    intents: [
+                      {
+                        kind: "things.add_todo",
+                        args: { title: "Call Rowan" },
+                      },
+                    ],
+                  }
+            ),
+        })
+      ),
+    })
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    h.set("2027-02-02T14:30:00.000Z")
+    answer?.()
+    await h.settled()
+    return h
+  }
+
+  test("goes no further, and says of the rest that its time had passed", async () => {
+    const h = await slept([ASK, TODO, EMAIL])
+    expect(slots()).toEqual([])
+    expect(runsOf(db)).toEqual([
+      {
+        slot: "2027-02-01",
+        state: "done",
+        steps: ["nothing", "not_run: passed", "not_run: passed"],
+      },
+    ])
+    expect(gate.alerts).toEqual([
+      { routineId: "rent-note", slot: "2027-02-01", about: "not_run" },
+    ])
+    await h.at("2027-02-02T14:31:00.000Z")
+    expect(slots()).toEqual(["2027-02-02 1", "2027-02-02 2"])
+    expect(h.errors).toEqual([])
+  })
+
+  test("hands over nothing that the model wrote", async () => {
+    const h = await slept([WRITE, TODO])
+    expect(gate.asked).toBe(0)
+    expect(runsOf(db)[0]?.steps).toEqual(["not_run: passed", "not_run: passed"])
+    await h.at("2027-02-02T14:31:00.000Z")
+    expect(slots()).toEqual(["2027-02-02 0", "2027-02-02 1"])
+  })
+
+  test("goes on when the routine has no later date", async () => {
+    await slept([ASK, TODO], { ends: { type: "date", date: "2027-02-01" } })
+    expect(slots()).toEqual(["2027-02-01 1"])
+  })
+})
+
+test("a step that only waited for its turn with the model did not run for want of it", async () => {
+  const asks = (id: string) =>
+    inForce(
+      routine({
+        id,
+        when: DAILY,
+        steps: [TODO, { do: "ask", question: "What is new?" }],
+      }),
+      "2027-02-01T00:00:00.000Z"
+    )
+  gate.routines = [asks("first"), asks("second")]
+  const asked = vi.fn()
+  const h = scheduled(db, gate, "2027-02-01T13:59:00.000Z", {
+    model: reached(
+      fakeModel({
+        before: (_request, options) =>
+          new Promise((_resolve, reject) => {
+            asked()
+            options?.signal?.addEventListener("abort", () =>
+              reject(new Error("cut"))
+            )
+          }),
+      })
+    ),
+  })
+  await h.settled()
+  h.nudge("2027-02-01T14:00:00.000Z")
+  await vi.waitFor(() => expect(asked).toHaveBeenCalled())
+  h.nudge("2027-02-02T14:00:00.000Z")
+  await vi.waitFor(() => expect(runsOf(db, "second")).toHaveLength(2))
+  h.s.stop()
+  await h.settled()
+  const again = scheduled(db, gate, "2027-02-02T14:01:00.000Z", {
+    model: () => Promise.reject(new Error("still loading")),
+  })
+  await again.settled()
+  expect(runsOf(db, "second")[1]).toMatchObject({
+    slot: "2027-02-01",
+    steps: ["proposed", "not_run: model"],
+  })
+})
+
+describe("what a run reads", () => {
+  const ASK = { do: "ask" as const, question: "What is new?" }
+  const both = ["one", "two"].map((id) =>
+    inForce(
+      routine({ id, when: DAILY, steps: [ASK] }),
+      "2027-02-01T00:00:00.000Z"
+    )
+  )
+
+  test("is asked for and read again for each run, also when the Mac slept during the one before", async () => {
+    gate.routines = both
+    const log: string[] = []
+    let ready = true
+    let answer: (() => void) | undefined
+    const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z", {
+      inputsReady: (since) => {
+        log.push(`ready since ${since.toISOString()}`)
+        return Promise.resolve(ready)
+      },
+      beforeReading: () => {
+        log.push("read")
+        return Promise.resolve()
+      },
+      model: reached(
+        fakeModel({
+          before: () =>
+            new Promise<void>((resolve) => {
+              if (answer === undefined) answer = resolve
+              else resolve()
+            }),
+          reply: () => JSON.stringify({ terms: ["roof"], wants: "find" }),
+        })
+      ),
+    })
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    expect(log).toEqual(["ready since 2027-02-01T14:00:00.000Z", "read"])
+    // Two hours of sleep, and no tick yet when the model answers.
+    ready = false
+    h.set("2027-02-01T16:00:00.000Z")
+    answer?.()
+    await h.settled()
+    expect(runsOf(db, "one")[0]?.state).toBe("done")
+    expect(runsOf(db, "two")[0]?.state).toBe("running")
+    expect(log.slice(2)).toEqual(["ready since 2027-02-01T14:03:00.000Z"])
+    ready = true
+    await h.at("2027-02-01T16:01:00.000Z")
+    expect(runsOf(db, "two")[0]?.state).toBe("done")
+    expect(log.slice(3)).toEqual([
+      "ready since 2027-02-01T14:03:00.000Z",
+      "read",
+    ])
+  })
+
+  test("is waited for no longer when the clock is put back meanwhile", async () => {
+    gate.routines = both.slice(0, 1)
+    const since: string[] = []
+    const h = scheduled(db, gate, "2027-02-01T20:00:00.000Z", {
+      model: reached(
+        fakeModel({
+          reply: () => JSON.stringify({ terms: ["roof"], wants: "find" }),
+        })
+      ),
+      inputsReady: (from) => {
+        since.push(from.toISOString())
+        return Promise.resolve(false)
+      },
+    })
+    await h.settled()
+    await h.at("2027-02-01T20:05:00.000Z")
+    await h.run("2027-02-01T14:59:00.000Z", "2027-02-01T15:09:00.000Z")
+    expect(runsOf(db, "one")[0]?.state).toBe("running")
+    expect(since.at(-1)).toBe("2027-02-01T15:00:00.000Z")
+    await h.at("2027-02-01T15:10:00.000Z")
+    expect(runsOf(db, "one")[0]?.state).toBe("done")
   })
 })
 

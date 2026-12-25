@@ -13,9 +13,11 @@ import {
   parseMessage,
   attachmentText,
 } from "../mail/parse"
+import type { ParsedMessage } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
-import { extractAddresses } from "../reply-target"
+import { extractAddresses, sharedRef, storedAddresses } from "../reply-target"
+import type { StoredAddress } from "../reply-target"
 import { vouchedAuthor } from "../mail/auth-results"
 import { computeMailSignals } from "../mail/phishing"
 import {
@@ -94,33 +96,159 @@ function skippedDocument(
   }
 }
 
-async function toDocuments(
+/** What tells a stored mail from another one with its Message-ID. */
+interface Copy {
+  sha256: string
+  sourceRef: string
+  /** Read from the mailbox that is being synced. */
+  here: boolean
+  /** Read from the owner's sent folder. */
+  sent: boolean
+  author?: string
+  /** What it says, whatever the hosts on its way wrote around that. */
+  content: string
+}
+
+const contentOf = (
+  mail: { title: string; body: string; date: string | null },
+  addresses: readonly StoredAddress[],
+  attachments: readonly { title: string; mime: string; body: string }[]
+): string =>
+  JSON.stringify([
+    mail.title,
+    mail.body,
+    mail.date,
+    addresses.map(({ role, address }) => `${role}:${address}`).sort(),
+    // The text of any other file comes from a parser, which may not have read it yet.
+    attachments
+      .map(({ title, mime, body }) =>
+        JSON.stringify([title, mime, isTextMime(mime) ? body : ""])
+      )
+      .sort(),
+  ])
+
+/**
+ * Whether a mail that was read is the one that is stored. Anyone can put the Message-ID of another
+ * mail on theirs, so it takes the same author that a host vouched for, or the same content. Only
+ * what lies in the sent folder is the owner's: a copy from elsewhere never stands for it.
+ */
+function sameMail(read: Copy, stored: Copy): boolean {
+  if (read.sha256 === stored.sha256) return true
+  if (read.author !== stored.author) return false
+  return read.content === stored.content
+    ? stored.sent || !read.sent
+    : read.author !== undefined && read.sent === stored.sent
+}
+
+/** Reads the stored mails with a Message-ID. */
+function copyReader(
+  db: DatabaseSync,
+  mailboxId: string
+): (messageId: string) => Copy[] {
+  const mails = db.prepare(
+    `SELECT d.sha256, d.source_ref, t.title, t.body, t.occurred_at, f.vouched_author,
+       EXISTS (SELECT 1 FROM mail_sent s WHERE s.sha256 = d.sha256) AS sent,
+       EXISTS (SELECT 1 FROM mail_message_mailboxes m
+         WHERE m.sha256 = d.sha256 AND m.mailbox_id = ?) AS here
+     FROM document_text t JOIN documents d ON d.sha256 = t.sha256
+     LEFT JOIN mail_message_facts f ON f.sha256 = d.sha256
+     WHERE t.message_id = ? AND d.source = ?`
+  )
+  const attachments = db.prepare(
+    `SELECT t.title, t.body, d.mime FROM document_text t JOIN documents d ON d.sha256 = t.sha256
+     WHERE t.attachment_of = ? AND d.source = ?`
+  )
+  const mailbox = mailboxId.trim().toLowerCase()
+  const text = (value: unknown): string =>
+    typeof value === "string" ? value : ""
+  return (messageId) =>
+    mails.all(mailbox, messageId, CONNECTOR).map((row) => {
+      const digest = String(row["sha256"])
+      const sourceRef = String(row["source_ref"])
+      const author = text(row["vouched_author"])
+      const date = text(row["occurred_at"])
+      return {
+        sha256: digest,
+        sourceRef,
+        here: row["here"] === 1,
+        sent: row["sent"] === 1,
+        ...(author === "" ? {} : { author }),
+        content: contentOf(
+          {
+            title: text(row["title"]),
+            body: text(row["body"]),
+            date: date === "" ? null : date,
+          },
+          storedAddresses(db, digest),
+          attachments.all(sourceRef, CONNECTOR).map((file) => ({
+            title: text(file["title"]),
+            mime: String(file["mime"]),
+            body: text(file["body"]),
+          }))
+        ),
+      }
+    })
+}
+
+/** One mail as it was read, before it is known whether it is stored already. */
+interface ReadMail {
+  raw: Uint8Array
+  parsed: ParsedMessage
+  copy: Copy
+}
+
+async function readMail(
   raw: Uint8Array,
   folder: string,
-  uidValidity: string,
-  uid: number,
+  fallbackRef: string
+): Promise<ReadMail> {
+  const parsed = await parseMessage(raw)
+  const author = vouchedAuthor(parsed, "proton")
+  return {
+    raw,
+    parsed,
+    copy: {
+      sha256: sha256(raw),
+      // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
+      sourceRef: parsed.messageId ?? fallbackRef,
+      here: true,
+      sent: folder === PROTON_SENT_FOLDER,
+      ...(author === undefined ? {} : { author }),
+      content: contentOf(
+        {
+          title: parsed.subject,
+          body: parsed.text,
+          date: parsed.date ?? null,
+        },
+        extractAddresses(parsed),
+        parsed.attachments.map((file) => ({
+          title: file.filename,
+          mime: file.mime,
+          body: attachmentText(file) ?? "",
+        }))
+      ),
+    },
+  }
+}
+
+/** The documents of a mail, stored under `sourceRef`. */
+async function toDocuments(
+  { raw, parsed, copy }: ReadMail,
+  sourceRef: string,
   entityId: string,
   mailboxId: string,
   knownDomains: ReadonlySet<string>,
-  parserFor: (messageId: string | undefined) => Parser | undefined
+  parser: Parser | undefined
 ): Promise<IndexedDocument[]> {
-  const parsed = await parseMessage(raw)
-  // Chosen once the Message-ID is known, so a message the sync skips never costs a PDF parse.
-  const parser = parserFor(parsed.messageId)
   // The owner's own mail is not checked: a reply quoting a phishing mail would be flagged as one.
-  const mailSignals =
-    folder === PROTON_SENT_FOLDER
-      ? []
-      : computeMailSignals(parsed, { knownDomains })
-  const vouched = vouchedAuthor(parsed, "proton")
-  const contentHash = sha256(raw)
-  // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
-  const key = parsed.messageId ?? `proton:${folder}:${uidValidity}:${uid}`
-  const thread = parsed.references[0] ?? parsed.inReplyTo ?? key
+  const mailSignals = copy.sent
+    ? []
+    : computeMailSignals(parsed, { knownDomains })
+  const thread = parsed.references[0] ?? parsed.inReplyTo ?? copy.sourceRef
   const message: IndexedDocument = {
-    sha256: contentHash,
+    sha256: copy.sha256,
     source: CONNECTOR,
-    sourceRef: key,
+    sourceRef,
     mime: "message/rfc822",
     entityId,
     body: parsed.text,
@@ -161,7 +289,7 @@ async function toDocuments(
       ...(parsed.precedence === undefined
         ? {}
         : { precedence: parsed.precedence }),
-      ...(vouched === undefined ? {} : { vouchedAuthor: vouched }),
+      ...(copy.author === undefined ? {} : { vouchedAuthor: copy.author }),
     },
     content: raw,
   }
@@ -176,9 +304,9 @@ async function toDocuments(
         ? await pdfAttachmentText(parser, attachment)
         : null
     attachments.push({
-      sha256: sha256(`${contentHash}:${index}`),
+      sha256: sha256(`${copy.sha256}:${index}`),
       source: CONNECTOR,
-      sourceRef: `${key}#${index}`,
+      sourceRef: `${sourceRef}#${index}`,
       mime: attachment.mime,
       entityId,
       title: attachment.filename,
@@ -186,7 +314,7 @@ async function toDocuments(
         pdf?.text ??
         (isTextMime(attachment.mime) ? (attachmentText(attachment) ?? "") : ""),
       ...(pdf === null ? {} : { pages: pdf.pages }),
-      headers: { attachmentOf: key },
+      headers: { attachmentOf: sourceRef },
     })
   }
   return [message, ...attachments]
@@ -196,7 +324,8 @@ async function toDocuments(
  * Brings one folder up to date in bounded UID batches. The cursor (last UID processed) and the
  * batch's documents commit together, so a sync stopped anywhere resumes from the stored cursor.
  * Dedupe is by content hash (the index) and by Message-ID (here), so a message that appears in two
- * folders, or again after a UIDVALIDITY reset, is stored once.
+ * folders, or again after a UIDVALIDITY reset, is stored once. Another mail with the same Message-ID
+ * is stored too (`sharedRef`).
  *
  * Every document is stored with the account's entity (its assignment, else the default entity).
  * With neither, it throws EntityRequiredError before reading the folder: nothing is stored and the
@@ -226,11 +355,7 @@ export async function syncFolder(
     })
   }
   let covered = resynced || stored === null ? 0 : Number(stored.cursor)
-  const known = db.prepare(
-    `SELECT 1 FROM document_text t JOIN documents d ON d.sha256 = t.sha256
-     JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
-     WHERE t.message_id = ? AND d.source = ? AND m.mailbox_id = ? LIMIT 1`
-  )
+  const storedCopies = copyReader(db, account.accountRef)
   // A message with a PDF attachment that has no text was indexed before PDF parsing: it has no
   // pages, or pages stored by an earlier reparse that could not fill the body. Pages that are all
   // empty give a reparse nothing to fill.
@@ -261,49 +386,55 @@ export async function syncFolder(
       covered = state.uidNext - 1
       break
     }
-    const seen = new Set<string>()
+    /** The mails of this batch, which are not stored yet, by their Message-ID. */
+    const taken = new Map<string, Copy[]>()
     const documents: IndexedDocument[] = []
     const read: string[] = []
     let duplicates = 0
     const knownDomains = correspondentDomains(db)
     for (const message of fetched) {
-      const decision: { action: "new" | "reparse" | "skip" } = { action: "new" }
-      const docs = await toDocuments(
+      const mail = await readMail(
         message.raw,
         folder,
-        state.uidValidity,
-        message.uid,
-        entityId,
-        account.accountRef,
-        knownDomains,
-        (id) => {
-          if (id === undefined) return options.parser
-          if (seen.has(id)) decision.action = "skip"
-          else if (
-            known.get(
-              id,
-              CONNECTOR,
-              account.accountRef.trim().toLowerCase()
-            ) !== undefined
-          )
-            decision.action =
-              reparseBudget > 0 && legacyPdf.get(CONNECTOR, id) !== undefined
-                ? "reparse"
-                : "skip"
-          return decision.action === "skip" ? undefined : options.parser
-        }
+        `proton:${folder}:${state.uidValidity}:${message.uid}`
       )
-      read.push(...docs.slice(0, 1).map((doc) => doc.sha256))
-      if (decision.action === "skip") {
-        duplicates++
-        continue
+      const { copy, parsed } = mail
+      const id = parsed.messageId
+      read.push(copy.sha256)
+      const batch = id === undefined ? [] : (taken.get(id) ?? [])
+      const stored = id === undefined ? [] : storedCopies(id)
+      const known = stored.filter(({ here }) => here)
+      const itself = stored.find(({ sha256: digest }) => digest === copy.sha256)
+      const sourceRef =
+        itself?.sourceRef ??
+        (known.length + batch.length === 0
+          ? copy.sourceRef
+          : sharedRef(copy.sourceRef, copy.sha256))
+      if ([...batch, ...known].some((other) => sameMail(copy, other))) {
+        // The index keeps a message that is read again and its attachments as stored, adds the
+        // pages, and fills a PDF's empty body once.
+        const reparse =
+          reparseBudget > 0 &&
+          itself !== undefined &&
+          batch.length === 0 &&
+          legacyPdf.get(CONNECTOR, sourceRef) !== undefined
+        if (!reparse) {
+          duplicates++
+          continue
+        }
+        reparseBudget--
       }
-      // The index keeps a reparsed message and its attachments as stored, adds the pages, and fills
-      // a PDF's empty body once.
-      if (decision.action === "reparse") reparseBudget--
-      const id = docs[0]?.headers?.messageId
-      if (id !== undefined) seen.add(id)
-      documents.push(...docs)
+      if (id !== undefined) taken.set(id, [...batch, { ...copy, sourceRef }])
+      documents.push(
+        ...(await toDocuments(
+          mail,
+          sourceRef,
+          entityId,
+          account.accountRef,
+          knownDomains,
+          options.parser
+        ))
+      )
     }
     for (const uid of skippedUids)
       documents.push(skippedDocument(folder, state.uidValidity, uid, entityId))
@@ -380,7 +511,7 @@ export async function syncProton(
       await writeQueueFor(db).run(() => markSentComplete(db, CONNECTOR))
   }
   await refreshInboxState(db, CONNECTOR, account.accountRef, (now) =>
-    readProtonInboxState(source, now)
+    readProtonInboxState(db, source, now)
   )
   return results
 }
