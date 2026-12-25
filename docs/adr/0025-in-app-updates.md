@@ -38,6 +38,12 @@ Installing code is the largest authority there is here. What is installed become
 11. **A cut anywhere is finished.** The journal says what is about to happen. An update whose end is written but whose journal is still there is tidied by the supervisor within a minute, and before a new one starts. While eido is stopped for an update the login agent is loaded, and its supervisor waits: it starts nothing before its turn, and it goes on with the update when the updater's processes are gone. It is unloaded only for the seconds in which eido is stopped and in which `current` changes. An updater whose process dies is started again by its parent, and after five times it leaves the rest to the login agent. Without a login agent, or while launchd does not take it back, the updater goes on itself, once a minute at most. Then, or in those seconds, a kill of all its processes at once leaves the rest to the next login or to `pnpm stack:update`.
 12. **A stop counts.** `stack:stop` while the new version is being made ready ends the update: nothing is changed and eido stays stopped. Installing it would have to start eido on the owner's databases against that word. From the moment eido is replaced a stop is refused until that is over, and so is every command that starts or reloads eido. A start that was under way by then starts nothing more.
 13. **What the owner sees.** The card says what changes in plain words, whether the Mac needs a step afterwards and which tests did not run, and it says how the update ended. The gate writes the ending to the audit log once, from the supervisor's answer, after a live start.
+14. **The relay is updated with eido once it is part of eido, and not before.** The relay is the connector on the Mac through which a remote assistant reaches eido (ADR 0018). Today it has its own repository and its own update command, so an update in the app leaves it alone: the passkey signs one commit of eido and nothing else.
+    Once the relay's code lives in this repository, the commit that is signed holds both, and one approval updates both. These rules hold then:
+    - The card says that the relay changes too, before the owner signs.
+    - The relay runs through a link of its own, which names the version it runs. It does not run straight from `app/current`: it would take up new code at its next restart by itself, before anyone had tried that code or named it to the owner.
+    - Its link moves and it restarts last, once the new eido is healthy.
+    - When the relay does not come back, only the relay returns to its earlier version. eido stays on the new one, and the doctor says so. While a link names a version, that version is not removed.
 
 ## Who could try to start one
 
@@ -71,4 +77,5 @@ Code that already runs as the owner's user on the Mac can change eido without an
 - Updates without an approval, at night or otherwise.
 - Signed releases and a build made elsewhere. The Mac builds from source, from the lockfile.
 - The plane split, Windows and Linux without a login agent: the terminal command.
+- Updating the relay while it has its own repository (decision 14).
 - Updating the native app, the model, or the helpers that macOS has to trust again. The card names those as steps.
