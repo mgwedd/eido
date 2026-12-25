@@ -118,7 +118,7 @@ function beforeTheUpdate(): void {
     DROP TABLE approved_access_rules; DROP TABLE tap_approvals;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
     DROP TRIGGER altered_resends_decided;
-    DROP TABLE request_keys; DROP TABLE assistant_bookmarks; DROP TABLE assistant_shown;
+    DROP TABLE request_keys; DROP INDEX intents_edited_from; DROP TABLE assistant_bookmarks; DROP TABLE assistant_shown;
     DROP TABLE assistant_change_key; DROP TABLE outages; DROP TABLE gate_awake; ALTER TABLE intents DROP COLUMN event_start;
     ALTER TABLE intents DROP COLUMN party; PRAGMA user_version = 32;`)
   db.close()

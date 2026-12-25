@@ -215,6 +215,16 @@ describe("what waits, and when eido was last away", { timeout: 30_000 }, () => {
     expect(named(answer, "gmail")).toMatchObject({ lastSyncedAt: SYNCED })
   })
 
+  it("does not say how many wait where the owner had switched that off", async () => {
+    made()
+    const { access } = context
+    context = {
+      ...context,
+      access: () => ({ ...access(), off: new Set(["approvals_waiting"]) }),
+    }
+    expect(await health()).not.toHaveProperty("waiting")
+  })
+
   it("names the last outage and nothing before the first", async () => {
     const { db } = made()
     expect(await health()).not.toHaveProperty("lastOutage")

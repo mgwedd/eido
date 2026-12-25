@@ -1343,7 +1343,9 @@ async function status(
   const times = await sourceTimes(context.work)
   let waiting: number | undefined
   try {
-    waiting = countOf(waitingFor(context))
+    // As approvals_waiting says it, so not where the owner had switched that off.
+    if (context.access().off?.has("approvals_waiting") !== true)
+      waiting = countOf(waitingFor(context))
   } catch {
     // Rules that cannot be read say what is open to nobody, and the rest still helps.
   }
