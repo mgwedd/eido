@@ -292,6 +292,22 @@ test("what the person left for later is not brought up as broken", () => {
   expect(broken(later("calendar"))).toHaveLength(1)
 })
 
+test("what an update changed is gone through by itself, and the rest once the person goes on", () => {
+  const value = {
+    ...fresh,
+    features: [
+      ...fresh.features,
+      feature("claude", "on", [step("may", { state: "changed", version: 2 })]),
+    ],
+    forYou: [...fresh.forYou, "claude/may"],
+  }
+  const at = startAt(value)
+  expect(at.key).toBe("claude/may")
+  expect(progress(value, at).steps).toHaveLength(1)
+  expect(goOn(value, at, "done").key).toBeNull()
+  expect(progress(fresh, startAt(fresh)).steps).toHaveLength(4)
+})
+
 test("of a feature that is finished, the list says so once", () => {
   const at = startAt(changed)
   expect(goOn(changed, at, "later").finished).toBeNull()
