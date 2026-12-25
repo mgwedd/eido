@@ -10,6 +10,7 @@
     "ask.route",
     "ask.chat",
     "choice.resolve",
+    "clean.names",
     "conversation.compact",
     "digest.summarize",
     "extraction.fields",
