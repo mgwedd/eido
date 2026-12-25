@@ -62,6 +62,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
         run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
+      - name: Name the suites of the copy that ran
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: grep -E "Suite Pocket|Test \"the system's SQLite|Test run" build/unit.log
       - name: Keep the pictures and the logs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
