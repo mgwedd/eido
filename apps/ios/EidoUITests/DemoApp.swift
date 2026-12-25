@@ -175,8 +175,11 @@ struct DemoApp {
 
     /// Holds at the end of the drag, so the page stops where it was let go.
     private func scroll(_ surface: XCUIElement) {
-        let from = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-        let to = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        // The chat runs on under its dock, and a drag that starts there does not move it.
+        let covered = app.navigationBars.firstMatch.exists ? 0 : max(surface.frame.maxY - visiblePage.maxY, 0)
+        let free = 1 - min(covered / max(surface.frame.height, 1), 0.6)
+        let from = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8 * free))
+        let to = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25 * free))
         from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.1)
     }
 
