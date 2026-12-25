@@ -162,7 +162,7 @@ export function claimsOwnerData(text: string): boolean {
 
 // A chat reply saves and deletes no memory: only code does, and it says so itself.
 const ADVERBS =
-  "(?:\\s+(?:now|just|already|also|always|then|definitely|certainly|gladly|(?:be|make)\\s+sure\\s+(?:to|I)))*\\s+"
+  "(?:\\s+(?:now|just|already|also|always|then|definitely|certainly|gladly|successfully|gone\\s+ahead\\s+and|(?:be|make)\\s+sure\\s+(?:to|I)))*\\s+"
 const WILL = `\\b(?:I(?:['’]ll|\\s+will|\\s+shall|(?:['’]m|\\s+am)\\s+going\\s+to)|let\\s+me)${ADVERBS}`
 const HAVE = `\\bI(?:['’]ve|\\s+have|['’]m|\\s+am)?${ADVERBS}`
 /** How a reply starts before it says what it did: "Got it, noted." */
@@ -170,7 +170,7 @@ const OPENS =
   "^(?:(?:ok(?:ay)?|got\\s+it|sure(?:\\s+thing)?|great|perfect|thanks|thank\\s+you|all?\\s*right|understood|done|will\\s+do|of\\s+course|absolutely|certainly|yes|nice|good|and|consider\\s+(?:it|that|this)|duly|all)\\b[\\s,.:;!—–-]*)*"
 const IT = "(?:that|this|it|them|these|those|everything|your)"
 const MEMORY =
-  "(?:(?:my|your|the|that|this|all)\\s+){1,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|notes|preferences?|profile)"
+  "(?:(?:my|your|the|that|this|those|these|all|both|an?|new|one|two|three|\\d+)\\s+){1,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|notes|preferences?|profile)"
 /** "that.", "that preference", "you like tea" and "it from my memory", but not "that Oslo is a city". */
 const WHAT = `(?:(?:\\s+${IT}(?:\\s+\\w+)?)?(?=\\s*(?:[.,;:!—–-]|$)|\\s+(?:that\\s+)?you(?!\\s+(?:a|some|the|time)\\b)|\\s+(?:down|for|as|now|too)\\b)|(?:\\s+\\w+){0,6}?\\s+${MEMORY}\\b)`
 
@@ -184,11 +184,13 @@ const claimOf = (does: string, done: string): RegExp =>
 /** "Got it, noted." and "That is saved now.", which nearly any answer can say of something else. */
 const doneOf = (done: string): RegExp[] => [
   new RegExp(
-    `(?:[,;:—–-]|\\bgot\\s+${IT})\\s*(?:and\\s+)?(?:${done})\\s*[.!]?$`,
+    `^(?:[^.!?,;:]{0,30}[,;:—–-]|.*\\bgot\\s+${IT})\\s*(?:${done})\\s*[.!]*$`,
     "i"
   ),
+  // "Saved: you prefer tea."
+  new RegExp(`^(?:${done})\\s*:`, "i"),
   new RegExp(
-    `\\b(?:${IT}(?:\\s+\\w+)?|${MEMORY}(?:\\s+(?:about|that|of)(?:\\s+[\\w'’]+){1,8}?)?)(?:['’]s|\\s+(?:is|are|was|were|has|have))(?:\\s+(?:now|been|all|already))*\\s+(?:${done})(?=\\s*(?:[.,!]|$)|\\s+(?:now|for\\s+(?:you|next|later)|(?:from|in|to)\\s+${MEMORY})\\b)`,
+    `\\b(?:(?!your)${IT}|${MEMORY}(?:\\s+(?:about|that|of)(?:\\s+[\\w'’]+){1,8}?)?)(?:['’]s|\\s+(?:is|are|was|were|has|have))(?:\\s+(?:now|been|all|already))*\\s+(?:${done})(?=\\s*(?:[.,!]|$)|\\s+(?:now|for\\s+(?:you|next|later)|(?:from|in|to)\\s+${MEMORY})\\b)`,
     "i"
   ),
 ]
@@ -199,7 +201,7 @@ const LASTING =
 /** "Memory updated!", "Your preference about tea has been changed." and "Removed from memory." */
 const recordOf = (done: string): RegExp =>
   new RegExp(
-    `${OPENS}(?:(?:(?:your|my|that|this|the|all)\\s+){0,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|preferences?)(?:\\s+(?:about|for|of|on)(?:\\s+[\\w'’]+){1,8}?)?(?:\\s+(?:is|are|was|were|has|have|been|now|all)){0,3}\\s+(?:${done})(?:\\s+now)?|(?:${done})\\s+(?:\\w+\\s+){0,3}?(?:from|in|to)\\s+(?:(?:my|your)\\s+)?(?:memor(?:y|ies)|preferences?))\\s*[.!]*$`,
+    `${OPENS}(?:(?:(?:your|my|that|this|the|all)\\s+){0,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|preferences?)(?:\\s+(?:about|for|of|on)(?:\\s+[\\w'’]+){1,8}?)?(?:\\s+(?:is|are|was|were|has|have|been|now|all)){0,3}\\s+(?:now\\s+|successfully\\s+){0,2}(?:${done})(?:\\s+now|\\s+to\\s+[^.!?]{1,40})?|(?:${done})\\s+(?:\\w+\\s+){0,3}?(?:from|in|to)\\s+(?:(?:my|your)\\s+)?(?:memor(?:y|ies)|preferences?))\\s*(?:[.!]*$|:)`,
     "i"
   )
 
@@ -209,11 +211,11 @@ const KEPT = [
   claimOf("note|save|store|record|log|memori[sz]e", KEEPING),
   // "I'll remember", "I'll keep that in mind", "I'll make a note"
   new RegExp(
-    `(?:${WILL}|${OPENS}will\\s+)(?:remember|(?:not|never)\\s+forget|(?:keep|bear)\\s+(?:\\w+\\s+){1,4}in\\s+mind|(?:make|take)\\s+(?:a\\s+)?note|(?:add|update|change)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
+    `(?:${WILL}|${OPENS}will\\s+)(?:remember|(?:not|never)\\s+forget|(?:keep|bear)\\s+(?:\\w+\\s+){0,4}in\\s+mind|(?:make|take)\\s+(?:a\\s+)?note|(?:add|update|change)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
     "i"
   ),
   new RegExp(
-    `(?:${HAVE}|${OPENS})(?:(?:kept|keeping)\\s+(?:\\w+\\s+){1,4}in\\s+mind|(?:made|making|taken|took|taking)\\s+(?:a\\s+)?note|(?:add|updat|chang)(?:ed|ing)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
+    `(?:${HAVE}|${OPENS})(?:(?:kept|keeping)\\s+(?:\\w+\\s+){0,4}in\\s+mind|(?:made|making|taken|took|taking)\\s+(?:a\\s+)?note|(?:add|updat|chang|creat)(?:ed|ing)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
     "i"
   ),
   /\bI\s+won['’]t\s+forget\b/i,
@@ -255,9 +257,21 @@ const HOW_TO =
 /** In an answer about something else, "the notes" are most often those of a meeting. */
 const OF_MEMORY = /\b(?:memor(?:y|ies)|preferences?)\b/i
 
+/** What somebody else said: "Kai wrote: I'll remember the keys". */
+const QUOTED =
+  /["“«][^"“«”»\n]*["”»]|(?<!\byou )\b(?:wrote|writes|said|says|asked)[ \t]*:[^\n]*|\b(?:message|e?mail|text|reply|note)\b[^.!?:\n]{0,40}:[^\n]*/giu
+
+/** The sentences that eido says itself, without what a model decorates them with. */
+const ownSentences = (text: string): string[] =>
+  text
+    .replace(QUOTED, " ")
+    .replace(/[*_`]|\p{Extended_Pictographic}\uFE0F?/gu, "")
+    .split(/(?<=[.!?])\s+|\n/)
+    .map((sentence) => sentence.trim())
+
 const says = (own: readonly RegExp[], anyone: readonly RegExp[]) => {
   return (text: string, asked: boolean): boolean =>
-    text.split(/(?<=[.!?])\s+|\n/).some((sentence) => {
+    ownSentences(text).some((sentence) => {
       const explained = sentence.search(HOW_TO)
       const claims =
         asked || OF_MEMORY.test(sentence) ? [...own, ...anyone] : own

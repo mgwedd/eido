@@ -12,7 +12,7 @@ const FILLER = new Set(
   ).split(" ")
 )
 
-export const singular = (word: string): string =>
+const singular = (word: string): string =>
   word.length > 3 && word.endsWith("s") && !word.endsWith("ss")
     ? word.slice(0, -1)
     : word
@@ -109,7 +109,7 @@ export const readable = (text: string): string =>
     .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
     .replace(/[^\P{Nd}0-9]/gu, plainDigit)
 
-export const NUMBER_WORDS = new Map<string, number>([
+const NUMBER_WORDS = new Map<string, number>([
   ...(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen " +
     "fifteen sixteen seventeen eighteen nineteen"
@@ -196,15 +196,9 @@ const CALENDAR =
   "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december".split(
     " "
   )
-export const DAYS = new Set([
-  ...CALENDAR,
-  "weekend",
-  "today",
-  "tomorrow",
-  "tonight",
-])
+const DAYS = new Set([...CALENDAR, "weekend", "today", "tomorrow", "tonight"])
 /** "Fri" and "Sept" by their whole names. */
-export const SHORT_DAYS = new Map(
+const SHORT_DAYS = new Map(
   CALENDAR.flatMap((name) =>
     [3, 4, 5].map((length): [string, string] => [name.slice(0, length), name])
   )

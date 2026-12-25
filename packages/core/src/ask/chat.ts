@@ -54,9 +54,15 @@ export const CHAT_SYSTEM = [
 export const CHAT_SEARCH_OFFER =
   "I haven't searched your data for that. Ask me to look it up and I'll search."
 
-/** What replaces a chat reply that claimed to have kept or deleted a memory. */
+/** What a chat reply comes to that claimed to have kept or deleted a memory. */
 export const CHAT_MEMORY_UNCHANGED =
   "I haven’t changed what I remember. You can do that in Memories (/?open=memories)."
+
+/** A longer reply says something else as well. */
+const MOST_CLAIM_CHARS = 160
+/** The owner wants a text written, and "I'll remember that" may be a line of it. */
+const WANTS_TEXT =
+  /\b(?:write|draft|compose|translate|rephrase|rewrite|proofread|correct|repl(?:y|ies)|story|poem|dialogue|apology)\b/iu
 
 /** The coverage label of a chat reply: nothing was searched or read. */
 export const CHAT_COVERAGE_LABEL = "nothing searched"
@@ -171,8 +177,9 @@ const refused = (reason: string, possiblyTruncated = false): AskResult =>
  * inference queue and pass that job's client; a voice turn passes its relabelled client, so its
  * call carries `voice.turn` and stays local too. The result carries `route: "chat"`, no
  * citations, no figures and an empty coverage. A reply that states anything about the owner's
- * data or claims something never happened is replaced by `CHAT_SEARCH_OFFER`, and one that claims to
- * have kept or deleted a memory, when the turn did not, by `CHAT_MEMORY_UNCHANGED`.
+ * data or claims something never happened is replaced by `CHAT_SEARCH_OFFER`. One that claims to have
+ * kept or deleted a memory, when the turn did not, is replaced by `CHAT_MEMORY_UNCHANGED`, or
+ * followed by it when it holds more than that.
  */
 export async function runChat(
   question: string,
@@ -238,14 +245,21 @@ export async function runChat(
     claimsForgotten(stated, asked) ||
     (deps.memory?.kept !== true && claimsKept(stated, asked))
   const claimsData = claimsAbsence(stated) || claimsOwnerData(stated)
-  return chatResult({
+  const result = chatResult({
     status: "answered",
-    answer: claimsMemory
-      ? CHAT_MEMORY_UNCHANGED
-      : claimsData
-        ? CHAT_SEARCH_OFFER
-        : checked.text,
+    answer: claimsData ? CHAT_SEARCH_OFFER : checked.text,
     droppedTags: checked.dropped,
     possiblyTruncated: replied.truncationSuspected,
   })
+  if (!claimsMemory) return result
+  const saysMore =
+    !claimsData &&
+    (checked.text.length > MOST_CLAIM_CHARS || WANTS_TEXT.test(question))
+  return saysMore
+    ? {
+        ...result,
+        answer: `${checked.text}\n\n${CHAT_MEMORY_UNCHANGED}`,
+        memoryNote: CHAT_MEMORY_UNCHANGED,
+      }
+    : { ...result, answer: CHAT_MEMORY_UNCHANGED }
 }

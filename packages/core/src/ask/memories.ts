@@ -31,7 +31,7 @@ const RULE_HINT =
 // lost. When in doubt the turn goes on, and `claimsForgotten` keeps its reply honest.
 
 const LEAD =
-  /^(?:(?:please|eido|hey|ok|okay|so|and|can you|could you|you can|will you|would you|tell me|remind me)[\s,]+)*/iu
+  /^(?:(?:please|eido|hey|ok|okay|so|and|actually|no|oh|never mind|i want you to|i['’]d like you to|can you|could you|you can|will you|would you|tell me|remind me)[\s,]+)*/iu
 
 /** A longer message holds something else. */
 const MOST_CHARS = 300
@@ -63,7 +63,7 @@ const PART =
   /\s*(?:[,;:–—]|\s-\s)\s*(?:(?:and|or) )?|\s+(?:and|or|but|then)\s+/iu
 
 const FORGETS =
-  /^(?:forget (?:(?:that |what |about how |how )?(?:i|i['’]m|my|we|everything|all)\b|that$)|stop remembering\b|(?:forget|delete|remove|erase|clear) (?:(?:that|this|my|the|all|your) ){0,3}memor(?:y|ies)(?:$| (?:about|that|of|saying|where)\b))/iu
+  /^(?:forget (?:(?:that |what |about how |how )?(?:i|i['’]m|my|we|everything|all)\b|that$)|stop remembering\b|(?:forget|delete|remove|erase|clear|wipe|reset) (?:(?:that|this|it|everything) from your memory$|(?:my|the|that|this|all|your) (?:\S+ ){0,3}preferences?$)|(?:forget|delete|remove|erase|clear|wipe|reset) (?:(?:that|this|my|the|all|your) ){0,3}memor(?:y|ies)(?:$| (?:about|that|of|saying|where)\b))/iu
 /** "Forget tea" and "forget about my allergy" count when a memory says each of these words. */
 const FORGETS_THING = /^forget (?:about )?(?!what|that|about)\S.{0,60}$/iu
 const POLITE = /\b(?:can|could|will|would) you\b/iu
@@ -75,7 +75,7 @@ const stemsIn = (text: string): Set<string> =>
 
 /** What a wish to forget is said with, whatever it is about. */
 const ABOUT_ANY = stemsIn(
-  "memory forget delete remove erase clear stop remembering tell told like dislike preference habit taste"
+  "memory forget delete remove erase clear wipe reset stop remembering tell told like dislike preference habit taste"
 )
 
 const aboutIn = (text: string): string[] =>
@@ -213,22 +213,17 @@ export function withCapture(result: AskResult, captured: Captured): AskResult {
   return { ...result, ...said, memoryNote, ...saved(captured) }
 }
 
-/** What somebody else said: "Kai wrote: I'll remember the keys". */
-const QUOTED =
-  /["“«][^"“«”»\n]*["”»]|(?<!\byou )\b(?:wrote|writes|said|says|asked)[ \t]*:[^\n]*/giu
-
 /**
  * `result`, and when it says it kept or deleted something, that it did not: what an answer was
  * found in may tell the model to say so. `kept`: this turn did keep something. A chat reply is
- * replaced instead (`runChat`).
+ * held to it by `runChat`.
  */
 export function withoutClaims(result: AskResult, kept: boolean): AskResult {
   const { answer, route, status } = result
   if (status !== "answered" || route === "chat") return result
-  const own = answer.replace(QUOTED, " ")
-  const note = claimsForgotten(own, false)
+  const note = claimsForgotten(answer, false)
     ? FORGET_ANSWER
-    : !kept && claimsKept(own, false)
+    : !kept && claimsKept(answer, false)
       ? CHAT_MEMORY_UNCHANGED
       : undefined
   return note === undefined

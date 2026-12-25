@@ -438,6 +438,16 @@ describe("what a chat reply says it kept", () => {
     expect(result.answer).toBe(UNCHANGED)
   })
 
+  test("is followed by the truth when the reply holds more", async () => {
+    const reply = "Thanks for the advice, Cleo. I'll keep that in mind."
+    const model = chatting(reply)
+    const { result } = await turn("Write a short thank you to a friend", {
+      model,
+    })
+    expect(result.answer).toBe(`${reply}\n\n${UNCHANGED}`)
+    expect(result.memoryNote).toBe(UNCHANGED)
+  })
+
   test("is replaced beside the reason when it was refused", async () => {
     const model = chatting("Noted.")
     const { result } = await turn(

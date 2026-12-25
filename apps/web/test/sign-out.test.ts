@@ -94,7 +94,7 @@ describe("signing out in another tab", () => {
   const elsewhere = (key: string, newValue: string | null) =>
     window.dispatchEvent(new StorageEvent("storage", { key, newValue }))
   beforeEach(() => {
-    saveTextDraft("ask", "half a question")
+    saveTextDraft("ask", { text: "half a question", typed: true })
     stop = followSignOut()
   })
   afterEach(() => {
@@ -111,7 +111,7 @@ describe("signing out in another tab", () => {
     await performSignOut()
     const key = Object.keys(window.localStorage)[0]
     if (key === undefined) throw new Error("The other tabs are not told")
-    saveTextDraft("ask", "half a question")
+    saveTextDraft("ask", { text: "half a question", typed: true })
     location.href = ""
     return [key, window.localStorage.getItem(key)]
   }
