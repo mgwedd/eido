@@ -77,7 +77,7 @@ describe("connectorRow", () => {
         NOW
       )
     ).toEqual({
-      name: "Drive",
+      name: "Google Drive",
       mark: "past",
       status: "Paused",
       detail: `eido got no answer from Google Drive just now. It tries again by itself. Next try ${formatTime("2026-10-18T12:05:00.000Z")}.`,

@@ -680,11 +680,19 @@ export function AskView() {
     anyIs(proposals, "proposing") ||
     anyIs(settings, "signing")
 
-  /** Puts a card at the end of the conversation, or over it at full size. */
+  /**
+   * Puts a card at the end of the conversation, or over it at full size. What waits is counted
+   * again, unless it was `counted` just now, as when the chat itself opens.
+   */
   function open(
     kind: ThingKind,
     params: ThingParams = {},
-    options: { full?: boolean; said?: string; unasked?: boolean } = {}
+    options: {
+      full?: boolean
+      said?: string
+      unasked?: boolean
+      counted?: boolean
+    } = {}
   ) {
     if (!canOpen(kind, devPanel)) return
     dispatch({
@@ -697,7 +705,7 @@ export function AskView() {
       unasked: options.unasked,
       elsewhere: inCard.current,
     })
-    recount()
+    if (options.counted !== true) recount()
   }
 
   // The browser's history follows the full-size card: a new entry when one opens, so Back closes it.
@@ -739,7 +747,7 @@ export function AskView() {
   /** Unless the owner opened or asked something while the Mac was answering. */
   const openFirst = React.useEffectEvent((kind: ThingKind) => {
     if (log.entries.length === 0 && log.thread === MAIN_THREAD_ID)
-      open(kind, {}, { unasked: true })
+      open(kind, {}, { unasked: true, counted: true })
   })
   const readChatAddress = React.useEffectEvent(() => {
     const first = !started.current
