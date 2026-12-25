@@ -20,9 +20,14 @@ struct RootView: View {
             }
         }
         .tint(Palette.ink)
-        .background(PrivacyCover(isUp: Self.isCovered(
-            model.phase, scene: scenePhase, isSigning: model.session?.signer.isSigning == true)))
+        .background(PrivacyCover(
+            isUp: awaitsGate || Self.isCovered(
+                model.phase, scene: scenePhase, isSigning: model.session?.signer.isSigning == true),
+            isWaiting: awaitsGate && scenePhase == .active))
     }
+
+    /// Back from the background, and the gate has not said yet that the session still runs.
+    private var awaitsGate: Bool { model.session?.awaitsGate == true }
 
     /// The app switcher keeps a picture of the screen, so an open session, a recovery key and the codes
     /// typed at setup are covered while the app is not in front. Face ID and a question for permission

@@ -5,10 +5,16 @@ import UIKit
 /// its own, because a sheet or a full-screen card would sit above a cover drawn in the chat.
 struct PrivacyCover: UIViewRepresentable {
     let isUp: Bool
+    /// The app is in front and waits for the gate's word. The cover then takes every touch, and says
+    /// what it waits for when that takes a while.
+    let isWaiting: Bool
 
     func makeUIView(context: Context) -> CoverAnchor { CoverAnchor() }
 
-    func updateUIView(_ view: CoverAnchor, context: Context) { view.isUp = isUp }
+    func updateUIView(_ view: CoverAnchor, context: Context) {
+        view.isWaiting = isWaiting
+        view.isUp = isUp
+    }
 
     static func dismantleUIView(_ view: CoverAnchor, coordinator: ()) { view.isUp = false }
 }
@@ -21,6 +27,10 @@ final class CoverAnchor: UIView {
 
     var isUp = false {
         didSet { if isUp != oldValue { update() } }
+    }
+
+    var isWaiting = false {
+        didSet { if isWaiting != oldValue { showWaiting() } }
     }
 
     override func didMoveToWindow() {
@@ -39,22 +49,57 @@ final class CoverAnchor: UIView {
         let cover = UIWindow(windowScene: scene)
         // Above sheets, full-screen cards and alerts.
         cover.windowLevel = .alert + 1
-        cover.isUserInteractionEnabled = false
-        cover.rootViewController = UIHostingController(rootView: CoverView())
-        cover.isHidden = false
+        // The look that was chosen in the app, which a window of its own does not take over.
+        cover.overrideUserInterfaceStyle = traitCollection.userInterfaceStyle
         self.cover = cover
+        showWaiting()
+        cover.isHidden = false
+    }
+
+    private func showWaiting() {
+        guard let cover else { return }
+        cover.isUserInteractionEnabled = isWaiting
+        // What is under the cover is not read out either.
+        cover.accessibilityViewIsModal = isWaiting
+        if let hosting = cover.rootViewController as? UIHostingController<CoverView> {
+            hosting.rootView = CoverView(isWaiting: isWaiting)
+        } else {
+            cover.rootViewController = UIHostingController(rootView: CoverView(isWaiting: isWaiting))
+        }
     }
 
     /// Whether the cover is on screen.
     var isCovering: Bool { cover?.isHidden == false }
+    /// Whether what is under the cover can be touched.
+    var letsTouchesThrough: Bool { cover?.isUserInteractionEnabled != true }
 }
 
 private struct CoverView: View {
+    let isWaiting: Bool
+    @State private var isSlow = false
+
+    static let waiting = "Waiting for your Mac. Check that Tailscale is connected."
+
     var body: some View {
         ZStack {
             Palette.background.ignoresSafeArea()
             Circle().strokeBorder(Palette.ink, lineWidth: 6).frame(width: 44, height: 44)
+                .accessibilityHidden(true)
+            if isSlow {
+                Text(verbatim: Self.waiting)
+                    .foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
         }
-        .accessibilityHidden(true)
+        .task(id: isWaiting) {
+            isSlow = false
+            guard isWaiting else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            isSlow = true
+            AccessibilityNotification.Announcement(Self.waiting).post()
+        }
     }
 }

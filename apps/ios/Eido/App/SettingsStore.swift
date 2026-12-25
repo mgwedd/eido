@@ -4,8 +4,9 @@ import Foundation
 enum EnrolmentLoss: String, Equatable, Sendable {
     /// The gate refused this device's key: it was revoked on the Mac, or the key is not known.
     case revoked
-    /// The key is gone from the Secure Enclave, because Face ID was re-enrolled or the app was
-    /// reinstalled.
+    /// The key is gone from the Secure Enclave: Face ID was re-enrolled, the passcode was turned off, or
+    /// the app came to this iPhone from a backup of another. Deleting the app usually leaves the key,
+    /// which only this app can use, with Face ID; setting the app up again replaces it.
     case keyLost
 }
 

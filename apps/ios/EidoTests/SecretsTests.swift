@@ -65,5 +65,18 @@ struct SecretsTests {
         #expect(anchor.isCovering)
         anchor.isUp = false
         #expect(!anchor.isCovering)
+        // While it waits for the gate's word with the app in front, nothing under it can be tapped.
+        anchor.isWaiting = true
+        anchor.isUp = true
+        #expect(!anchor.letsTouchesThrough)
+        anchor.isWaiting = false
+        #expect(anchor.isCovering)
+        #expect(anchor.letsTouchesThrough)
+        anchor.isUp = false
+    }
+
+    @Test("only the system's own keyboards take what is typed in the app")
+    func keyboards() {
+        #expect(!PushAppDelegate().application(.shared, shouldAllowExtensionPointIdentifier: .keyboard))
     }
 }
