@@ -162,7 +162,7 @@ export interface UnitReader {
    * and after it in the same conversation. They are for hiding them in other items, and go nowhere
    * else.
    */
-  passwordsOf: (unit: StoredUnit) => readonly string[]
+  passwordsOf: (unit: Pick<StoredUnit, "ref">) => readonly string[]
   /**
    * Where the newest items are, a few more than `limit`. With `about`, only those whose own words
    * or names hold one of its words. That is said of each item by itself: what any other item holds

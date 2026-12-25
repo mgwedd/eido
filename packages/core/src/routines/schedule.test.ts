@@ -910,6 +910,7 @@ test("uses the real clock and timer by default", async () => {
   const s = scheduleRoutines(db, {
     gate,
     targets: {},
+    passwordsOf: () => [],
     timezone: () => Promise.resolve("Etc/UTC"),
     own: () => new Set(),
   })

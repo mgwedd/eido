@@ -25,7 +25,7 @@ export type Routines = RoutineScheduler & {
 
 /** Runs the owner's routines and answers what the app asks about them. */
 export function createRoutines(db: DatabaseSync, deps: RoutinesDeps): Routines {
-  const { gate, model, own, ownerName, targets, timezone } = deps
+  const { gate, model, own, ownerName, passwordsOf, targets, timezone } = deps
   const now = deps.now ?? ((): Date => new Date())
   const addressesOf = createAddressBook(db, own)
   const draft: Routines["draft"] =
@@ -62,6 +62,7 @@ export function createRoutines(db: DatabaseSync, deps: RoutinesDeps): Routines {
             db,
             gate,
             targets,
+            passwordsOf,
             own,
             now,
             timezone: await timezone(),

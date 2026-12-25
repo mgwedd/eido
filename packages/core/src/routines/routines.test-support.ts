@@ -28,6 +28,7 @@ import type {
 import { vi } from "vitest"
 import { fakeModel } from "../access/access.test-support"
 import type { FakeModel } from "../access/access.test-support"
+import { createUnitReader } from "../access/units"
 import { markSentComplete, recordSentMail } from "../connectors/mail/sent"
 import { sha } from "../context/context.test-support"
 import type { IndexedDocument } from "../index/ingest"
@@ -271,6 +272,18 @@ export const reached =
     Promise.resolve({ queue: model.queue, budgetTokens: 3_000 })
 
 /** The scheduler on a clock the test moves, and the fake gate with it. */
+/** The passwords that a stored document and its thread give away. */
+export function passwordsIn(
+  db: DatabaseSync
+): RoutineSchedulerDeps["passwordsOf"] {
+  const reader = createUnitReader(
+    db,
+    () => new Set([OWNER]),
+    () => undefined
+  )
+  return (sha256) => reader.passwordsOf({ ref: { kind: "document", sha256 } })
+}
+
 export function scheduled(
   db: DatabaseSync,
   gate: RoutineGate,
@@ -285,6 +298,7 @@ export function scheduled(
   const s = scheduleRoutines(db, {
     gate,
     targets: {},
+    passwordsOf: passwordsIn(db),
     timezone: () => Promise.resolve(NEW_YORK),
     own: () => new Set([OWNER]),
     now: () => current,

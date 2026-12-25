@@ -145,6 +145,19 @@ describe("looking something up", () => {
     expect(using.prompts.join("\n")).not.toContain("hunter2")
   })
 
+  test("nor one that another mail of its thread gives away", async () => {
+    mail("m1", "The password is tango-blue-77.", { threadId: "t" })
+    mail("m2", "tango-blue-77 works, thanks! The roof is fine.", {
+      threadId: "t",
+    })
+    const using = model("It works with tango-blue-77 [M1].")
+    const [step] = (await ran(using)) ?? []
+    expect(step?.answer).toContain("It works with")
+    expect(step?.answer).not.toContain("tango-blue")
+    expect(using.prompts.join("\n")).toContain("The roof is fine")
+    expect(using.prompts.join("\n")).not.toContain("tango-blue")
+  })
+
   test("is given the mail that started it first, whatever the search finds", async () => {
     gate.routines = [
       inForce(

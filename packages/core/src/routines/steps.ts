@@ -10,9 +10,9 @@ import type {
   RoutineWhy,
 } from "@eido/schemas"
 import { sourcesOf } from "../access/areas"
-import { itemWithoutSecrets, withoutSecrets } from "../access/text"
+import { breathe, itemWithoutSecrets, withoutSecrets } from "../access/text"
 import { ask } from "../ask/ask"
-import type { AskAccess } from "../ask/types"
+import type { AskAccess, SourceView } from "../ask/types"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { prepareSearch } from "../index/search"
 import { abortable } from "../inference/abortable"
@@ -78,6 +78,8 @@ export interface ModelStepDeps {
   /** Absent when no model is configured. */
   model?: () => Promise<RoutineModel>
   targets: WriteTargets
+  /** The passwords that a document gives away, with the rest of the thread it is in. */
+  passwordsOf: (sha256: string) => readonly string[]
   now: () => Date
   /** False for a try: nothing is written. */
   store: boolean
@@ -115,50 +117,74 @@ async function withModel(
   }
 }
 
+/** What a question may draw on, and the passwords that what was found gives away. */
+interface Material {
+  access: AskAccess
+  passwords: () => readonly string[]
+}
+
 /**
  * Everything the owner has, without the passwords and sign-in codes in it. The document the step is
  * about comes first, whatever the search finds.
  */
 function withoutPasswords(
-  db: DatabaseSync,
+  { db, passwordsOf }: Pick<ModelStepDeps, "db" | "passwordsOf">,
   about: string | undefined
-): AskAccess {
-  const live = db.prepare(
-    `SELECT 1 FROM documents d WHERE d.sha256 = ? AND ${LIVE_DOCUMENT_PREDICATE}`
+): Material {
+  const stored = db.prepare(
+    `SELECT t.title, t.body FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+     WHERE d.sha256 = ? AND ${LIVE_DOCUMENT_PREDICATE}`
   )
-  return {
+  const passwords = new Set<string>()
+  let given: readonly string[] = []
+  /** One document with nothing in it that it, or any other that was found, gives away. */
+  function viewOf(sha256: string): SourceView {
+    const row = stored.get(sha256)
+    const kept = {
+      title: String(row?.["title"] ?? ""),
+      text: String(row?.["body"] ?? ""),
+    }
+    const shown = itemWithoutSecrets(kept, undefined, given)
+    return {
+      item: (whole) =>
+        whole.title === kept.title && whole.text === kept.text
+          ? shown
+          : itemWithoutSecrets(whole, undefined, given),
+      person: (who) => who,
+      when: true,
+    }
+  }
+  const access: AskAccess = {
     sources: ACCESS_AREAS.flatMap(sourcesOf),
     ...(about === undefined ? {} : { about }),
-    search({ terms, after, before }, enough) {
+    async search({ terms, after, before }, enough) {
       const found = prepareSearch(db, {
         text: terms.join(" "),
         ...(after === undefined ? {} : { after }),
         ...(before === undefined ? {} : { before }),
       })
       const first =
-        about === undefined || live.get(about) === undefined
+        about === undefined || stored.get(about) === undefined
           ? []
           : [{ sha256: about, score: 0 }]
       const hits = [
         ...first,
         ...found.ranked(enough).filter(({ sha256 }) => sha256 !== about),
       ].slice(0, enough)
-      return Promise.resolve({
-        hits,
-        views: new Map(
-          hits.map(({ sha256 }) => [
-            sha256,
-            {
-              item: (whole) => itemWithoutSecrets(whole),
-              person: (who) => who,
-              when: true,
-            },
-          ])
-        ),
-        spelled: found.terms,
-      })
+      for (const { sha256 } of hits) {
+        await breathe()
+        for (const word of passwordsOf(sha256)) passwords.add(word)
+      }
+      given = [...passwords]
+      const views = new Map<string, SourceView>()
+      for (const { sha256 } of hits) {
+        await breathe()
+        views.set(sha256, viewOf(sha256))
+      }
+      return { hits, views, spelled: found.terms }
     },
   }
+  return { access, passwords: () => given }
 }
 
 /** The answer with its citations numbered in the order of the documents it names. */
@@ -177,13 +203,14 @@ export function runAsk(
   signal: AbortSignal
 ): Promise<StepResult> {
   return withModel(deps, signal, async ({ queue, budgetTokens }) => {
+    const { access, passwords } = withoutPasswords(deps, document)
     const result = await ask(fillBlanks(step.question, facts), {
       db: deps.db,
       queue,
       budgetTokens,
       now: deps.now,
       signal,
-      access: withoutPasswords(deps.db, document),
+      access,
       store: deps.store,
     })
     if (result.status === "refused") return notRun("failed")
@@ -191,7 +218,8 @@ export function runAsk(
       numbered(
         result.answer,
         result.citations.map(({ tag }) => tag)
-      )
+      ),
+      { given: passwords() }
     )
       .slice(0, ANSWER_CHARS)
       .trim()

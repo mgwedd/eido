@@ -206,6 +206,8 @@ async function buildFocusedPack(
   const widestTag = `[M${String(docs.size)}]`
   const chosen = new Map<string, Chosen>()
   let used = estimateTokens(COMPACTION_LEGEND, charsPerToken)
+  /** What the best one that does not fit would have come to. */
+  let tooLarge: number | undefined
   for (const { unit, doc } of [...first, ...units]) {
     const previous = chosen.get(unit.sha256)
     const passages =
@@ -219,18 +221,20 @@ async function buildFocusedPack(
         : entryTokens(excerptEntry(doc, passages, widestTag), charsPerToken)
     const added = tokens - (previous?.tokens ?? 0)
     if (used + added > budgetTokens) {
-      if (chosen.size === 0)
-        return {
-          refused: true,
-          reason: "seed_too_large",
-          seedTokens: used + added,
-          budgetTokens,
-        }
+      tooLarge ??= used + added
       continue
     }
     used += added
     chosen.set(unit.sha256, { doc, passages, tokens })
   }
+  // One long document leaves out only itself.
+  if (chosen.size === 0 && tooLarge !== undefined)
+    return {
+      refused: true,
+      reason: "seed_too_large",
+      seedTokens: tooLarge,
+      budgetTokens,
+    }
 
   const blocks: PackBlock[] = []
   const members: PackMember[] = []

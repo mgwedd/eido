@@ -2035,6 +2035,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           things: thingsClient,
           ...(apple === undefined ? {} : { apple }),
         },
+        passwordsOf: (sha256) =>
+          accessItems.passwordsOf({ ref: { kind: "document", sha256 } }),
         beforeReading: () => things.freshen(THINGS_ROUTINE_WAIT_MS),
         // Calendar events are not in a brief, so their sync is not waited for.
         inputsReady: briefInputsReady({

@@ -20,8 +20,9 @@ import {
   contents,
   fakeRoutineGate,
   inForce,
-  reached,
   owe,
+  passwordsIn,
+  reached,
   receive,
   refusalOf,
   routine,
@@ -75,6 +76,7 @@ async function routines(
     own: () => new Set([OWNER]),
     now: () => new Date(NOW),
     setTicker: () => () => undefined,
+    passwordsOf: passwordsIn(db),
     targets: {
       emailConnectors: () =>
         Promise.resolve([{ connector: "gmail", label: "Gmail" }]),
