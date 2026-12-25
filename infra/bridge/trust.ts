@@ -3,7 +3,8 @@
 // and a new one after it is installed again; nobody else vouches for it. So it is taken once, from
 // the program that holds the mail port, and only when macOS says that this program carries Proton's
 // signature, asked before the certificate is read and again after. A name or a path proves nothing:
-// a program chooses its own.
+// a program chooses its own. That stops a mistake and a program of another account. It does not stop
+// one that runs as the owner and means to get through, such as by lending Bridge its own socket.
 import { createHash, X509Certificate } from "node:crypto"
 import { connect as connectTcp } from "node:net"
 import { connect as connectTls } from "node:tls"
@@ -124,10 +125,15 @@ export async function trust(deps: TrustDeps): Promise<number> {
   const digest = createHash("sha256").update(raw).digest("hex")
   const old = env["EIDO_BRIDGE_CERT_SHA256"] ?? ""
   const known = old === digest
-  if (!known && old !== "")
+  if (!known && old !== "") {
     out(
       `Bridge has a new certificate since eido last trusted it: ${old.slice(0, 16)} before, ${digest.slice(0, 16)} now. Bridge makes one when it is installed again or the old one runs out.`
     )
+    // The gate gives a password only to the Bridge it was typed for (`reconcileBridgePin`).
+    out(
+      "With a new certificate eido deletes the Bridge password it has. Enter it again in the app afterwards: Proton Mail, Enter the Bridge password. Bridge shows it when you type info."
+    )
+  }
   deps.write(deps.certificatePath, new X509Certificate(raw).toString())
   deps.saveSettings({
     EIDO_BRIDGE_HOST: "127.0.0.1",

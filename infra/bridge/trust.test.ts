@@ -93,6 +93,7 @@ describe("trust", () => {
       ["reload"],
     ])
     expect(t.out[0]).toContain(digest.slice(0, 16))
+    expect(t.out.join("\n")).not.toContain("password")
   })
 
   it("can be run again, and passes on that eido did not come back", async () => {
@@ -105,6 +106,7 @@ describe("trust", () => {
     })
     expect(await trust(t.deps)).toBe(1)
     expect(t.out[0]).toBe("ok: eido trusts this Bridge already")
+    expect(t.out.join("\n")).not.toContain("password")
   })
 
   it("asks macOS for Proton's signature on that process, before the certificate and after", async () => {
@@ -115,8 +117,12 @@ describe("trust", () => {
     expect(t.asked).toEqual([question, question])
   })
 
-  it("says that an earlier certificate is replaced", async () => {
+  it("says that an earlier certificate is replaced and its password goes, before anything is changed", async () => {
+    let toldFirst: string[] = []
     const t = setup({
+      write: () => {
+        toldFirst = [...t.out]
+      },
       env: {
         EIDO_BRIDGE_IMAP_PORT: "1143",
         EIDO_BRIDGE_CERT_SHA256: "ab".repeat(32),
@@ -125,6 +131,9 @@ describe("trust", () => {
     expect(await trust(t.deps)).toBe(0)
     expect(t.out[0]).toContain(
       `abababababababab before, ${digest.slice(0, 16)} now`
+    )
+    expect(toldFirst.join("\n")).toContain(
+      "eido deletes the Bridge password it has. Enter it again"
     )
   })
 
