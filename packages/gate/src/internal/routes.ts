@@ -44,6 +44,7 @@ import {
   intentHistory,
   intentSummary,
   lapsedIntent,
+  pendingCount,
   pendingIntents,
   propose,
 } from "./intents"
@@ -486,6 +487,7 @@ function readRoute(request: GateRequest, gate: GateState): Reply | undefined {
     expireAllLapsed(gate.db, Date.now())
     const list: GatePendingIntentList = {
       intents: pendingIntents(gate.db),
+      total: pendingCount(gate.db),
     }
     return { status: 200, body: list }
   }

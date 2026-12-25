@@ -1,16 +1,16 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { AccessConfirm, GateLapseReason, Intent } from "@eido/schemas"
+import type { GateLapseReason, Intent } from "@eido/schemas"
 import { ControlStateError, requireControlState } from "../control-checkpoint"
 import { letGoByEmailRule } from "../email-rule-mark"
 import {
   AGAIN_REASON,
   askedAgain,
   CLOSED_REASON,
+  confirmOf,
   lapsedBy,
   partyOf,
-  putUpAgain,
 } from "../intents"
-import { confirmStored, decideStep, unaskedKind } from "./places"
+import { decideStep, unaskedKind } from "./places"
 import { stepRules } from "./step-rules"
 
 // The last word before a write runs (ADR 0023). A step may have waited for minutes or days, so
@@ -39,28 +39,25 @@ function signed(db: DatabaseSync, step: StoredStep): boolean {
   )
 }
 
-/** How a stored step is confirmed: as its kind is, except that what was altered is always signed. */
-export function confirmStep(
-  db: DatabaseSync,
-  step: Pick<StoredStep, "id" | "injectionJson">,
-  kind: unknown
-): AccessConfirm {
-  return putUpAgain(db, step.id)
-    ? "passkey"
-    : confirmStored(kind, step.injectionJson)
-}
-
 /** Whether the owner tapped this exact step, and it is one a tap is enough for. */
 function tapped(
   db: DatabaseSync,
   step: StoredStep,
   kind: Intent["kind"]
 ): boolean {
+  const row = db
+    .prepare(
+      `SELECT t.payload_hash, i.edited_from FROM tap_approvals t
+       JOIN intents i ON i.id = t.intent_id WHERE t.intent_id = ?`
+    )
+    .get(step.id)
   return (
-    confirmStep(db, step, kind) === "tap" &&
-    db
-      .prepare("SELECT payload_hash FROM tap_approvals WHERE intent_id = ?")
-      .get(step.id)?.["payload_hash"] === step.hash
+    row?.["payload_hash"] === step.hash &&
+    confirmOf(db, step.id, {
+      kind,
+      injection_reasons_json: step.injectionJson,
+      edited_from: row["edited_from"],
+    }) === "tap"
   )
 }
 

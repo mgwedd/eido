@@ -170,7 +170,7 @@ describe("Queue shortcuts", () => {
       intentId: "intent-a",
       payloadHash: HASH,
     })
-    expect(document.body.textContent).toContain("Cancelled. Nothing was sent.")
+    expect(document.body.textContent).toContain("Cancelled. Nothing was done.")
   })
 
   test("typed ahead while the card came up by itself, no key decides or opens anything", async () => {

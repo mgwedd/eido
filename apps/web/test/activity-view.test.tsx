@@ -621,7 +621,7 @@ test("a change that lapsed says so and why, not that it was turned down", async 
     (li) => li.textContent
   )
   expect(items[0]).toMatch(/You asked for it again$/)
-  expect(items[1]).toMatch(/^LapsedBy eido's gate, .*\. It waited too long$/)
+  expect(items[1]).toMatch(/^LapsedBy eido, .*\. It waited too long$/)
 })
 
 test("a change that still waits says that it waits for the owner", async () => {

@@ -42,7 +42,12 @@ import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
-import { prepareApproval, strengthOf, TAP_EFFECT } from "@/lib/approval/sign"
+import {
+  prepareApproval,
+  strengthOf,
+  strengthOnceEdited,
+  TAP_EFFECT,
+} from "@/lib/approval/sign"
 import { confirmStep } from "@/lib/approval/confirm"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { enrolUrl } from "@/lib/enrol"
@@ -165,7 +170,7 @@ function useSwipe({
 }) {
   const [dx, setDx] = React.useState(0)
   const [dragging, setDragging] = React.useState(false)
-  const start = React.useRef<number | null>(null)
+  const start = React.useRef<{ x: number; pointer: number } | null>(null)
   const reducedMotion = useReducedMotion()
   const stop = () => {
     start.current = null
@@ -180,14 +185,17 @@ function useSwipe({
     props: {
       style: swipeStyle(off ? 0 : dx, dragging, reducedMotion),
       onPointerDown: (event: React.PointerEvent) => {
-        if (event.pointerType === "mouse" || !isMine(event)) return
-        start.current = event.clientX
+        // A second finger is a pinch or a slip, never a decision.
+        if (start.current !== null) return stop()
+        if (event.pointerType === "mouse" || !event.isPrimary || !isMine(event))
+          return
+        start.current = { x: event.clientX, pointer: event.pointerId }
       },
       onPointerMove: (event: React.PointerEvent) => {
-        if (start.current === null) return
+        if (start.current?.pointer !== event.pointerId) return
         // Released outside the card before it became a swipe, so no pointerup arrived here.
         if (event.buttons === 0 || !isMine(event)) return stop()
-        const moved = event.clientX - start.current
+        const moved = event.clientX - start.current.x
         if (!dragging) {
           if (Math.abs(moved) < SWIPE_START_PX) return
           // Only a swipe takes the pointer: a captured press never clicks the button under it.
@@ -197,8 +205,8 @@ function useSwipe({
         setDx(moved)
       },
       onPointerUp: (event: React.PointerEvent) => {
-        const outcome =
-          start.current !== null && isMine(event) ? swipeOutcome(dx) : "none"
+        if (start.current?.pointer !== event.pointerId) return
+        const outcome = isMine(event) ? swipeOutcome(dx) : "none"
         stop()
         if (outcome === "approve") onRight()
         if (outcome === "reject") onLeft()
@@ -370,6 +378,8 @@ export function ApprovalCard({
     readable &&
     !busy &&
     !offline &&
+    // Without a passkey, an edit that needs one would leave a change nobody here can approve.
+    (passkeyEnrolled || strengthOnceEdited(prepared) === "tap") &&
     editableFields(prepared.payload).length > 0
 
   const approve = async () => {
@@ -404,8 +414,8 @@ export function ApprovalCard({
       status: "refused",
       message:
         strength === "tap"
-          ? "This one takes your passkey. Nothing was done."
-          : "Signature refused. The gate logged this. Nothing was sent.",
+          ? "This one needs your passkey. Nothing was done yet."
+          : "Your passkey wasn’t accepted. Nothing was done.",
     })
   }
 
@@ -622,7 +632,7 @@ export function ApprovalCard({
       {card.status === "mismatch" ? (
         <div className="flex flex-col items-start gap-2">
           <OutcomeLine role="alert">
-            This is not what the gate stored. Nothing was signed or sent.
+            This does not match what Eido stored. Nothing was done.
           </OutcomeLine>
           <Button variant="outline" className="min-h-11" onClick={reload}>
             Read it again
@@ -681,7 +691,7 @@ export function ApprovalCard({
         ) : null}
         {action.status === "cancelled" ? (
           <OutcomeLine role="status" icon={<CircleSlash />}>
-            Cancelled. Nothing was sent.
+            Cancelled. Nothing was done.
           </OutcomeLine>
         ) : null}
         {action.status === "error" ? (
@@ -794,7 +804,7 @@ export function ApprovalCard({
           intentId={intent.id}
           kind={intent.kind}
           payload={prepared.payload}
-          strength={strength}
+          strength={strengthOnceEdited(prepared)}
           busy={busy}
           refusal={editError}
           onSubmit={(values) => void submitEdit(values)}

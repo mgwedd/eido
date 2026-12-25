@@ -29,12 +29,13 @@ export type ApnsCategory =
   | "recovery_started"
   | "execution_not_run"
   | "connector_stopped"
+  | "many_changes"
 
 /**
  * The only wire payload. `aps` carries a localisation key the app resolves to its own text, so
  * the alert shows no content; `v`, `category` and `id` are the only other keys. `id` is the
- * waiting approval's opaque id for `approval_waiting` (#1199), so a tap opens that approval, and
- * a fresh id for the other events. Callers cannot pass an intent, a count or any text.
+ * waiting approval's opaque id for `approval_waiting` (#1199), so a tap opens that approval, the
+ * run's for `many_changes`, and a fresh id for the other events. Callers cannot pass an intent, a count or any text.
  */
 export function apnsPayload(category: ApnsCategory, id: string): string {
   if (id.length === 0 || id.length > 64) throw new Error("invalid event id")

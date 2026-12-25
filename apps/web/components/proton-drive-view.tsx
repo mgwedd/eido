@@ -258,6 +258,9 @@ function AddFolder({
             </FieldLabel>
             <Input ref={password} id={`${id}-password`} {...secret} />
           </Field>
+          <p className="text-sm text-muted-foreground">
+            Its files join what eido searches on this Mac.
+          </p>
           <ConfirmButton
             type="submit"
             strength="passkey"

@@ -1,4 +1,5 @@
 import {
+  ACCESS_AREAS,
   ACCESS_PARTIES,
   decide,
   groupsOf,
@@ -15,6 +16,7 @@ import type {
   GateAccessRules,
   MaskOptions,
 } from "@eido/schemas"
+import type { SummariesOpen } from "./cache"
 import { TOPIC_LINE, hideKey, summaryLength } from "./summary"
 import type { SummaryWanted } from "./summary"
 import { SENSITIVE_TOPIC } from "./topics"
@@ -34,7 +36,16 @@ export interface AccessRules {
   terms: MaskOptions["terms"]
 }
 
-type Placed = Pick<AccessUnit, "area" | "id" | "addresses" | "senderKinds">
+/** What makes a title sensitive without a model: the owner's words and patterns. */
+export interface SensitiveWords {
+  terms: MaskOptions["terms"]
+  patterns: readonly string[]
+}
+
+type Placed = Pick<
+  AccessUnit,
+  "area" | "id" | "addresses" | "others" | "senderKinds"
+> & { within?: Pick<AccessUnit, "id"> }
 
 /** The topics the rules look for in an area. */
 export function topicsIn(
@@ -62,13 +73,38 @@ export function readersIn(layers: AccessLayers): string[] {
   ].filter((party) => !inside.has(party))
 }
 
+/** The most anyone outside the Mac could get of anything in an area. */
+const mostIn = (layers: AccessLayers, area: AccessArea): number =>
+  Math.max(
+    0,
+    ...readersIn(layers).map((party) => widest(layers, area, party).see)
+  )
+
 /** Whether the rules give anyone outside the Mac anything at all in an area. */
 export const opensArea = (layers: AccessLayers, area: AccessArea): boolean =>
-  readersIn(layers).some((party) => widest(layers, area, party).see > 0)
+  mostIn(layers, area) > 0
+
+/** Which summaries of its items the rules could give to someone, in each area. */
+export const summariesOpen = (
+  layers: AccessLayers
+): ReadonlyMap<AccessArea, SummariesOpen> =>
+  new Map(
+    ACCESS_AREAS.map((area) => {
+      const zone = seeZone(mostIn(layers, area))
+      return [
+        area,
+        zone === "summary" || zone === "every"
+          ? "all"
+          : zone === "about"
+            ? "topic line"
+            : "none",
+      ]
+    })
+  )
 
 const groupsOn = (
   layers: AccessLayers,
-  { area, addresses, senderKinds }: Placed,
+  { area, addresses, others, senderKinds }: Placed,
   matches?: AccessTopicMatches
 ): AccessMatch[] =>
   groupsOf(
@@ -76,6 +112,7 @@ const groupsOn = (
     {
       // A phone number counts only where it is who a text is with, never in a mail's header.
       ...(area === "texts" ? { handles: addresses } : { addresses }),
+      others,
       ...(senderKinds === undefined ? {} : { senderKinds }),
     },
     matches
@@ -93,6 +130,7 @@ export const accessTo = (
       area: unit.area,
       groups: groupsOn(layers, unit, matches),
       item: unit.id,
+      ...(unit.within === undefined ? {} : { partOf: unit.within.id }),
     },
     party
   )

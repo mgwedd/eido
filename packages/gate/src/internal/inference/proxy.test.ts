@@ -671,8 +671,9 @@ const SECRET_QUESTIONS: [
   ],
   [
     "a code with characters nobody sees in it",
-    [{ role: "user", content: "the sign\u200B-in code is 48\u200B2913" }],
-    "2913",
+    [{ role: "user", content: "the sign\u200B-in code: QK\u200B7PZW" }],
+    // No hash or time in the log can hold this by chance.
+    "7PZW",
   ],
 ]
 

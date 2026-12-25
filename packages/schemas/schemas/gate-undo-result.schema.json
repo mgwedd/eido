@@ -5,7 +5,14 @@
   "type": "object",
   "properties": {
     "id": { "type": "string", "minLength": 1, "maxLength": 64 },
-    "undone": { "const": true }
+    "undone": { "const": true },
+    "notPutBack": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "description": "What the undo left as it is. Absent when everything is back.",
+      "items": { "$ref": "gate-not-put-back.schema.json" }
+    }
   },
   "required": ["id", "undone"],
   "additionalProperties": false

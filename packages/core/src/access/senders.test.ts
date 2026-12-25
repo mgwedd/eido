@@ -21,7 +21,7 @@ import type { SenderReader, UnaskedMail } from "./senders"
 import { createUnitReader } from "./units"
 
 const OWNER = "owner@example.net"
-const YARD = "desk@yard.example.com"
+const GREENHOUSE = "desk@greenhouse.example.com"
 const EVE = "eve@evil.example.org"
 let db: DatabaseSync
 let entityId: string
@@ -55,7 +55,7 @@ interface Letter {
 }
 
 function letter(spec: Letter): IndexedDocument {
-  const { id, from = YARD, facts = { listUnsubscribe: false } } = spec
+  const { id, from = GREENHOUSE, facts = { listUnsubscribe: false } } = spec
   const role = (
     name: "from" | "to" | "cc" | "bcc" | "reply_to",
     list: string[]
@@ -66,7 +66,7 @@ function letter(spec: Letter): IndexedDocument {
     sourceRef: id,
     mime: "message/rfc822",
     entityId,
-    title: "Boat",
+    title: "Plot",
     body: `Letter ${id}`,
     occurredAt: "2030-01-05T08:00:00.000Z",
     headers: {
@@ -115,8 +115,8 @@ describe("someone the owner wrote to", () => {
   beforeEach(readAll)
 
   it("is known by a mail to them, and a business unless it is a mail provider", () => {
-    sent({ id: "s1", to: [YARD, "Cleo@Gmail.com"] })
-    expect(kindsOf(YARD)).toEqual(["written", "written-business"])
+    sent({ id: "s1", to: [GREENHOUSE, "Cleo@Gmail.com"] })
+    expect(kindsOf(GREENHOUSE)).toEqual(["written", "written-business"])
     expect(kindsOf("cleo@gmail.com")).toEqual(["written"])
   })
 
@@ -124,16 +124,24 @@ describe("someone the owner wrote to", () => {
     ["who only mailed first", [{ id: "r1", from: EVE }], []],
     [
       "who says they are a business the owner knows",
-      [{ id: "r1", from: `"Yard Desk ${YARD}" <${EVE}>` }],
-      [{ id: "s1", to: [YARD] }],
+      [{ id: "r1", from: `"Greenhouse Desk ${GREENHOUSE}" <${EVE}>` }],
+      [{ id: "s1", to: [GREENHOUSE] }],
     ],
     [
       "whom a mail with a forged From says the owner wrote to",
       [{ id: "r1", from: OWNER, to: [EVE], bcc: [OWNER] }],
       [],
     ],
-    ["the owner only copied in", [], [{ id: "s1", to: [YARD], cc: [EVE] }]],
-    ["the owner only blind-copied", [], [{ id: "s1", to: [YARD], bcc: [EVE] }]],
+    [
+      "the owner only copied in",
+      [],
+      [{ id: "s1", to: [GREENHOUSE], cc: [EVE] }],
+    ],
+    [
+      "the owner only blind-copied",
+      [],
+      [{ id: "s1", to: [GREENHOUSE], bcc: [EVE] }],
+    ],
     [
       "who got an automatic answer",
       [],
@@ -152,31 +160,43 @@ describe("someone the owner wrote to", () => {
     ],
     [
       "who was on a mail the owner answered to all",
-      [{ id: "r1", from: YARD, to: [OWNER, EVE] }],
-      [{ id: "s1", to: [YARD, EVE], inReplyTo: "<r1@example.invalid>" }],
+      [{ id: "r1", from: GREENHOUSE, to: [OWNER, EVE] }],
+      [{ id: "s1", to: [GREENHOUSE, EVE], inReplyTo: "<r1@example.invalid>" }],
     ],
     [
       "who put themselves in Cc of one the owner answered to all",
-      [{ id: "r1", from: YARD, cc: [EVE] }],
-      [{ id: "s1", to: [YARD, EVE], references: ["<r1@example.invalid>"] }],
+      [{ id: "r1", from: GREENHOUSE, cc: [EVE] }],
+      [
+        {
+          id: "s1",
+          to: [GREENHOUSE, EVE],
+          references: ["<r1@example.invalid>"],
+        },
+      ],
     ],
     [
       "who is one of several addresses to answer to",
-      [{ id: "r1", from: YARD, replyTo: [YARD, EVE] }],
-      [{ id: "s1", to: [YARD, EVE], inReplyTo: "<r1@example.invalid>" }],
+      [{ id: "r1", from: GREENHOUSE, replyTo: [GREENHOUSE, EVE] }],
+      [{ id: "s1", to: [GREENHOUSE, EVE], inReplyTo: "<r1@example.invalid>" }],
     ],
     [
       "on an answer to several people whose first mail is not here",
       [],
-      [{ id: "s1", to: [YARD, EVE], inReplyTo: "<gone@example.invalid>" }],
+      [
+        {
+          id: "s1",
+          to: [GREENHOUSE, EVE],
+          inReplyTo: "<gone@example.invalid>",
+        },
+      ],
     ],
     [
       "who sent a second mail under the same Message-ID to look like its sender",
       [
-        { id: "r1", from: YARD, to: [OWNER, EVE], messageId: "<x@y>" },
+        { id: "r1", from: GREENHOUSE, to: [OWNER, EVE], messageId: "<x@y>" },
         { id: "r2", from: EVE, messageId: "<x@y>" },
       ],
-      [{ id: "s1", to: [YARD, EVE], inReplyTo: "<x@y>" }],
+      [{ id: "s1", to: [GREENHOUSE, EVE], inReplyTo: "<x@y>" }],
     ],
   ])("invariant: does not count one %s", (_, inbox, outbox) => {
     received(...inbox)
@@ -187,18 +207,18 @@ describe("someone the owner wrote to", () => {
   it.each<[string, Letter[], Letter]>([
     [
       "the one an answer to all was to",
-      [{ id: "r1", from: EVE, to: [OWNER, YARD] }],
-      { id: "s1", to: [EVE, YARD], inReplyTo: "<r1@example.invalid>" },
+      [{ id: "r1", from: EVE, to: [OWNER, GREENHOUSE] }],
+      { id: "s1", to: [EVE, GREENHOUSE], inReplyTo: "<r1@example.invalid>" },
     ],
     [
       "the one address a mail asked to be answered at",
-      [{ id: "r1", from: YARD, replyTo: [EVE] }],
-      { id: "s1", to: [EVE, YARD], inReplyTo: "<r1@example.invalid>" },
+      [{ id: "r1", from: GREENHOUSE, replyTo: [EVE] }],
+      { id: "s1", to: [EVE, GREENHOUSE], inReplyTo: "<r1@example.invalid>" },
     ],
     [
       "someone the owner added to an answer by hand",
-      [{ id: "r1", from: YARD }],
-      { id: "s1", to: [YARD, EVE], inReplyTo: "<r1@example.invalid>" },
+      [{ id: "r1", from: GREENHOUSE }],
+      { id: "s1", to: [GREENHOUSE, EVE], inReplyTo: "<r1@example.invalid>" },
     ],
     [
       "the only one an answer went to",
@@ -285,7 +305,7 @@ describe("a mail eido sent without asking the owner", () => {
 describe("a mail whose sender is not certain", () => {
   beforeEach(() => {
     readAll()
-    sent({ id: "s1", to: [YARD] })
+    sent({ id: "s1", to: [GREENHOUSE] })
   })
 
   it.each<MailSignalKind>(["spf_fail", "dkim_fail", "dmarc_fail"])(
@@ -302,7 +322,7 @@ describe("a mail whose sender is not certain", () => {
   })
 
   it.each<[string, Partial<Letter>]>([
-    ["it names two senders", { from: [YARD, EVE] }],
+    ["it names two senders", { from: [GREENHOUSE, EVE] }],
     ["it names none", { from: [] }],
     ["its sender is no address", { from: "undisclosed" }],
     ["it says the owner sent it", { from: OWNER }],
@@ -319,8 +339,8 @@ describe("a mail whose sender is not certain", () => {
 
 describe("mail that was not all read yet", () => {
   it("says who was written to, but of nobody that they were not", () => {
-    sent({ id: "s1", to: [YARD] })
-    expect(kindsOf(YARD)).toContain("written")
+    sent({ id: "s1", to: [GREENHOUSE] })
+    expect(kindsOf(GREENHOUSE)).toContain("written")
     expect(kindsOf(EVE)).toBeUndefined()
     readAll()
     expect(kindsOf(EVE)).toEqual(["new"])
@@ -353,10 +373,10 @@ describe("newsletters and automatic mail", () => {
   })
 
   it("is all mail of a sender the owner marked, also one they wrote to", async () => {
-    sent({ id: "s1", to: [YARD] })
-    received({ id: "r1", from: `Desk <${YARD.toUpperCase()}>` })
+    sent({ id: "s1", to: [GREENHOUSE] })
+    received({ id: "r1", from: `Desk <${GREENHOUSE.toUpperCase()}>` })
     expect(senders.ofMail(sha("r1"))).not.toContain("bulk")
-    await setSenderMark(db, YARD, true, new Date())
+    await setSenderMark(db, GREENHOUSE, true, new Date())
     expect(senders.ofMail(sha("r1"))).toEqual([
       "written",
       "written-business",
@@ -396,9 +416,9 @@ describe("a text conversation", () => {
 describe("the item an access rule reads", () => {
   it("carries the kinds of its mail, an attachment those of the mail it came with", () => {
     readAll()
-    sent({ id: "s1", to: [YARD] })
+    sent({ id: "s1", to: [GREENHOUSE] })
     received({ id: "r1" })
-    addDocs(db, [{ ...attachment("a1", "r1", "Hull report"), entityId }])
+    addDocs(db, [{ ...attachment("a1", "r1", "Shed report"), entityId }])
     const reader = createUnitReader(db, () => new Set([OWNER]), nothingUnasked)
     for (const id of ["r1", "a1"])
       expect(reader.ofDocument(sha(id))?.senderKinds).toEqual([
@@ -411,7 +431,7 @@ describe("the item an access rule reads", () => {
 describe("someone typed into the test bench", () => {
   beforeEach(async () => {
     readAll()
-    sent({ id: "s1", to: [YARD] })
+    sent({ id: "s1", to: [GREENHOUSE] })
     await syncTexts(db, entityId, [
       ownText("t1", "2030-01-05T09:00:00.000Z", "Hi"),
       // The same person on another service, where the owner never answered.
@@ -422,12 +442,16 @@ describe("someone typed into the test bench", () => {
   })
 
   it.each<[string, Parameters<SenderReader["ofTyped"]>, unknown]>([
-    ["mail from them", ["email", [YARD]], ["written", "written-business"]],
+    [
+      "mail from them",
+      ["email", [GREENHOUSE]],
+      ["written", "written-business"],
+    ],
     ["mail from a stranger", ["email", [EVE]], ["new"]],
     ["mail from the owner", ["email", [OWNER]], []],
     ["mail from nobody named", ["email", []], undefined],
-    ["mail from two people", ["email", [YARD, EVE]], undefined],
-    ["something that is no address", ["email", ["yard"]], undefined],
+    ["mail from two people", ["email", [GREENHOUSE, EVE]], undefined],
+    ["something that is no address", ["email", ["greenhouse"]], undefined],
     [
       "a text, however the number is written",
       ["texts", ["(555) 555-0123"]],
@@ -435,7 +459,6 @@ describe("someone typed into the test bench", () => {
     ],
     ["a text from a stranger", ["texts", [TOBIN]], ["new"]],
     ["a text from no number", ["texts", ["Mira"]], undefined],
-    ["a file, which has no sender", ["docs", [YARD]], []],
   ])("is told for %s", (_, [area, addresses], kinds) => {
     expect(senders.ofTyped(area, addresses)).toEqual(kinds)
   })

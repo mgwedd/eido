@@ -4,6 +4,7 @@ import * as React from "react"
 
 import {
   accessOffers,
+  hideInWords,
   takeOffers,
   type AccessConfirm,
   type GateAccessValue,
@@ -19,18 +20,14 @@ import {
 } from "@/components/access/access-bar"
 import { AccessCarried } from "@/components/access/access-carried"
 import type { AccessSave } from "@/lib/access/api"
-import {
-  changesOf,
-  dialNameOf,
-  partiesOf,
-  saveStrength,
-} from "@/lib/access/draft"
-import { offerWords } from "@/lib/access/sentence"
+import { changesOf, partiesOf, saveStrength } from "@/lib/access/draft"
+import { hiddenInAll, leavesMac, offerRow } from "@/lib/access/changes"
+import { offWords } from "@/lib/access/extra"
 
 /**
- * The one list of what eido's newest defaults would open (ADR 0023). Every line says what the
- * party would get and what it gets today, on the screen and never in a tooltip, because one
- * passkey signs all of them. What is left out stays as it is.
+ * The one list of what eido's newest defaults would open (ADR 0023). Every line says only what
+ * would be different from now, on the screen and never in a tooltip, because one passkey signs all
+ * of them. What is left out stays as it is.
  */
 export function AccessReview({
   view,
@@ -44,8 +41,8 @@ export function AccessReview({
     value: GateAccessValue,
     strength: AccessConfirm
   ) => Promise<AccessSave>
-  /** The owner answered: these rules are in force. */
-  onDone: (view: GateAccessView) => void
+  /** The owner answered: these rules are in force, with something new or as they were. */
+  onDone: (view: GateAccessView, what: "open" | "keep") => void
   /** The rules changed somewhere else, so the list is made again from these. */
   onStale: (view: GateAccessView) => void
   /** Goes to the rules without answering. */
@@ -71,6 +68,14 @@ export function AccessReview({
     takeOffers(rules, chosen, parties, new Set(ids))
   const opened = taken(picked.map((offer) => offer.id))
 
+  function settle(outcome: AccessSave, what: "open" | "keep") {
+    setBusy(null)
+    if (outcome.status === "saved") return onDone(outcome.view, what)
+    if (outcome.status === "stale") onStale(outcome.view)
+    if (outcome.status === "opens") setSigned(true)
+    setNotice(noticeOf(outcome, (next) => settle(next, what)))
+  }
+
   async function save(what: "open" | "keep") {
     setBusy(what)
     setNotice(null)
@@ -78,35 +83,33 @@ export function AccessReview({
     const strength = signed
       ? "passkey"
       : saveStrength(view, changesOf(rules, next))
-    const outcome = await onSave({ rules: next, replaces: view.hash }, strength)
-    setBusy(null)
-    if (outcome.status === "saved") return onDone(outcome.view)
-    if (outcome.status === "stale") onStale(outcome.view)
-    if (outcome.status === "opens") setSigned(true)
-    setNotice(noticeOf(outcome))
+    settle(await onSave({ rules: next, replaces: view.hash }, strength), what)
   }
 
+  const hidden = hiddenInAll(picked)
+  const off = offWords(view, opened)
+  const names = partiesOf(rules)
+    .filter((party) => offers.some((offer) => offer.party === party.id))
+    .map((party) => party.name)
+    .join(" and ")
   return (
     <section
       aria-labelledby={`${id}-title`}
       className="flex flex-col gap-3 px-4 py-4"
     >
       <h2 id={`${id}-title`} className="text-base font-semibold">
-        {offers.length === 1
-          ? "One new default would open this"
-          : "The new defaults would open these"}
+        Let {names} have this?
       </h2>
-      <ul className="flex flex-col divide-y">
+      <ul className="flex flex-col">
         {offers.map((offer) => {
-          const { would, today } = offerWords(offer)
+          const { name, text } = offerRow(offer)
           return (
             <li key={offer.id}>
-              <label className="flex min-h-11 cursor-pointer items-start gap-3 py-3 text-sm">
+              <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2.5 text-sm">
                 <Checkbox
                   className="mt-0.5"
                   checked={!left.has(offer.id)}
                   disabled={busy !== null}
-                  aria-describedby={`${id}-${offer.party}-${offer.area}`}
                   onCheckedChange={(on) => {
                     const next = new Set(left)
                     if (on) next.delete(offer.id)
@@ -114,43 +117,37 @@ export function AccessReview({
                     setLeft(next)
                   }}
                 />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span>{would}</span>
-                  <span
-                    id={`${id}-${offer.party}-${offer.area}`}
-                    className="text-muted-foreground"
-                  >
-                    {today}
-                  </span>
+                <span className="min-w-0">
+                  <span className="font-medium">{name}:</span> {text}
                 </span>
               </label>
             </li>
           )
         })}
       </ul>
-      {opened.dial === rules.dial || picked.length === 0 ? null : (
-        <p className="text-sm">
-          The main dial goes from {dialNameOf(rules)} to {dialNameOf(opened)}.
-        </p>
+      {hidden.length === 0 ? null : (
+        <p className="text-sm">Always hidden: {hideInWords(hidden)}.</p>
       )}
       <AccessCarried
         view={view}
         ends={
           signed
-            ? "Either answer below takes your passkey and ends this. Then your to-do rule decides."
-            : "This ends if you open any of these. Then your to-do rule decides. It goes on if you keep things as they are."
+            ? "Either answer takes your passkey and ends this."
+            : "Allowing any of this ends it."
         }
         onSave={onSave}
         onEnded={onStale}
         onStale={onStale}
       />
+      {off === undefined ? null : <p className="text-sm">{off}</p>}
+      <p className="text-sm">{leavesMac(names)}</p>
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">
         <ConfirmButton
           strength={
             signed ? "passkey" : saveStrength(view, changesOf(rules, opened))
           }
-          action={`Open ${String(picked.length)}`}
+          action="Allow"
           className="min-h-11"
           busy={busy === "open"}
           disabled={busy !== null || picked.length === 0}
@@ -161,8 +158,8 @@ export function AccessReview({
           // Rules signed with the passkey end what still runs from before, so not all is kept then.
           action={
             signed && (view.carried ?? []).length > 0
-              ? "Open nothing"
-              : "Keep things as they are"
+              ? "Allow nothing"
+              : "Keep as is"
           }
           variant="outline"
           className="min-h-11"
@@ -176,7 +173,7 @@ export function AccessReview({
           disabled={busy !== null}
           onClick={onSkip}
         >
-          See the rules first
+          See rules
         </Button>
       </div>
     </section>

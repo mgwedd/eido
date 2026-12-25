@@ -31,6 +31,7 @@ import { InMemoryVault } from "../vault/vault"
 import { confirmedDomains, EMAILS_UNASKED_PER_DAY } from "./email-rules"
 import { createAssistantServer } from "./mcp"
 import { offeredTools } from "./tools"
+import { NOT_FOR_YOU } from "./types"
 
 // `propose_email` from the remote client's call to Gmail's door, with a fake Gmail behind fetch:
 // nothing here reaches a network, and every address is synthetic.
@@ -584,7 +585,7 @@ describe("the email rules", () => {
       const m = await made(1, { allow: ["example.com"] })
       m.beforeSenders = () => m.sign(act)
       if (act === 0) {
-        await expect(m.email()).rejects.toThrow("eido refused this email")
+        await expect(m.email()).rejects.toThrow(NOT_FOR_YOU.message)
         expect(m.s.db.prepare("SELECT 1 FROM intents").get()).toBeUndefined()
       } else expect((await m.email()).state).toBe("pending")
       expect(m.gmail.sent).toEqual([])
@@ -602,7 +603,7 @@ describe("the email rules", () => {
       ],
     })
     await expect(m.email({ bcc: ["Bea+x@example.com"] })).rejects.toThrow(
-      "eido refused this email"
+      NOT_FOR_YOU.message
     )
     expect(m.s.db.prepare("SELECT 1 FROM intents").get()).toBeUndefined()
   })
