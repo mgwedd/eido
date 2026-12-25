@@ -38,9 +38,9 @@
 //              commit, says how to update it and exits 1.
 // `pnpm stack:bootstrap` (#648): the whole first run as one command, safe to rerun. The script runs
 //   `pnpm install` first, since this file cannot load without it. Then this installs the pinned
-//   llama-server build (no model: that is a step in the app), runs setup, starts the prod stack, registers the login agent (macOS) and ends with one line: the
-//   address to open on the phone and the code to type there. Once a passkey exists it issues no
-//   code. The rest of the setup is in the app.
+//   llama-server build (no model: that is a step in the app), runs setup, starts the prod stack,
+//   registers the login agent (macOS) and ends with one line: the address to open on the phone and
+//   the code to type there. Once a passkey exists it issues no code. The rest is in the app.
 // Split mode (#779): `EIDO_STACK_PLANE=split` in stack.env, for a host where the plane split (#70,
 // infra/plane-split.md) runs the gate and core as LaunchDaemons. The stack then starts web alone;
 // status and doctor report the plane's gate, core and parser daemons, and stop leaves them running.
@@ -1580,12 +1580,12 @@ async function replaceAll(deps: Deps): Promise<boolean> {
 
 /**
  * What the login agent runs every minute after `boot` (supervisor-main.ts). A pid file whose
- * process is gone is a crash: every deliberate stop, `stack:stop` and a part turned off in the health card,
- * removes the pid file. Then it starts what crashed again. A try that fails is owed (`heal.json`)
- * and made again, after a wait that grows with each try. Tries are counted until the stack has
- * stayed up for `HEAL_STEADY_MS`, so a process that keeps crashing soon after it starts waits
- * longer each time too. Split mode's daemons are launchd's to restart. `asked` is a person who
- * pressed the button: it is tried now, whatever the wait.
+ * process is gone is a crash: every deliberate stop, `stack:stop` and a part turned off in the
+ * health card, removes the pid file. Then it starts what crashed again. A try that fails is owed
+ * (`heal.json`) and made again, after a wait that grows with each try. Tries are counted until the
+ * stack has stayed up for `HEAL_STEADY_MS`, so a process that keeps crashing soon after it starts
+ * waits longer each time too. Split mode's daemons are launchd's to restart. `asked` is a person
+ * who pressed the button: it is tried now, whatever the wait.
  */
 async function heal(
   deps: Deps,
