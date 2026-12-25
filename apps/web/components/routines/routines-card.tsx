@@ -6,6 +6,7 @@ import { ChevronLeft } from "lucide-react"
 import type { GateRoutineSuggestion } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { ListNote } from "@/components/list-parts"
 import type { Write } from "@/components/routines/routine-body"
 import { RoutineList } from "@/components/routines/routine-list"
 import {
@@ -22,6 +23,7 @@ import { useThingTitle, type ThingProps } from "@/components/things/context"
 import { useNow } from "@/hooks/use-now"
 import { useRoutines, type Routines } from "@/hooks/use-routines"
 import { momentInWords } from "@/lib/routines/dates"
+import { sameRoutine } from "@/lib/routines/edit"
 
 type View =
   { at: "list" } | { at: "one" | "suggested"; id: string } | { at: "new" }
@@ -119,6 +121,10 @@ function Ready({
   const [drafts, setDrafts] = React.useState<ReadonlyMap<string, Write>>(
     new Map()
   )
+  /** The link was to one that is no longer there, which the list says until the owner moves on. */
+  const [gone, setGone] = React.useState(
+    at.at === "list" && Object.keys(params).length > 0
+  )
   const root = React.useRef<HTMLDivElement>(null)
   const { view } = routines
 
@@ -162,13 +168,18 @@ function Ready({
 
   const go = (to: View) => {
     saver.say(null)
+    setGone(false)
     setFrom("id" in at ? at.id : undefined)
     setAt(to)
   }
   useThingTitle(
     held?.routine.name ??
-      suggestion?.routine.name ??
-      (at.at === "new" ? "New routine" : null)
+      // Its own name stands over its sentence, where it can be changed.
+      (suggestion !== undefined
+        ? "Suggested by Claude"
+        : at.at === "new"
+          ? "New routine"
+          : null)
   )
   const back = (
     <Button
@@ -197,7 +208,15 @@ function Ready({
           saver={saver}
           now={now}
           back={back}
-          onDraft={(next) => setDraft(held.routine.id, next)}
+          // One that says what is in force is no draft: it would undo a change made elsewhere.
+          onDraft={(next) =>
+            setDraft(
+              held.routine.id,
+              next === undefined || sameRoutine(next.routine, held.routine)
+                ? undefined
+                : next
+            )
+          }
           onDeleted={() => {
             setDraft(held.routine.id, undefined)
             setAt({ at: "list" })
@@ -263,6 +282,7 @@ function Ready({
     return (
       <>
         <Unverified view={view} />
+        {gone ? <ListNote>That routine is no longer here.</ListNote> : null}
         <RoutineList
           routines={routines}
           saver={saver}

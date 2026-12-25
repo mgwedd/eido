@@ -14,10 +14,10 @@ import {
 import { emptyWhen, type When } from "@/lib/routines/edit"
 
 const KINDS = [
-  { value: "week", label: "Days of the week" },
-  { value: "month", label: "Day of the month" },
+  { value: "week", label: "Weekly" },
+  { value: "month", label: "Monthly" },
   { value: "mail", label: "When mail arrives" },
-  { value: "bill", label: "Before a bill is due" },
+  { value: "bill", label: "Before a bill" },
 ] as const
 
 type Kind = (typeof KINDS)[number]["value"]

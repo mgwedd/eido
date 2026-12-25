@@ -16,6 +16,15 @@ import { thingHref, type ThingKind, type ThingParams } from "@/lib/things"
 
 // What one step of a routine came to, the same for a run and for a try.
 
+/** A mark in a column of its own, so what stands beside any of them lines up. */
+export function MarkColumn({ mark }: { mark: Mark }) {
+  return (
+    <span className="flex h-6 w-3.5 shrink-0 items-center justify-center">
+      <Dot mark={mark} />
+    </span>
+  )
+}
+
 /** One line under a routine: its mark, what it says, and more under that. */
 export function MarkedLine({
   mark,
@@ -28,9 +37,7 @@ export function MarkedLine({
 }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="flex h-6 w-3.5 shrink-0 items-center justify-center">
-        <Dot mark={mark} />
-      </span>
+      <MarkColumn mark={mark} />
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
         <div className="max-w-full font-medium break-words">{title}</div>
         {children}

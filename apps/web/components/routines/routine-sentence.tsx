@@ -24,10 +24,14 @@ export const PLACE_NAMES: Readonly<Record<RoutineBlank | "name", string>> = {
 export const placeKey = ({ blank, step }: Place): string =>
   step === undefined ? blank : `${blank} ${String(step)}`
 
+/** The punctuation a text between two blanks begins with. */
+const STOP = /^[,.]/
+
 /** One blank: a button that opens what it can be. Dashed while it still has to be filled in. */
 export function Blank({
   place,
   text,
+  after = "",
   gap,
   open,
   panelId,
@@ -35,6 +39,8 @@ export function Blank({
 }: {
   place: Place
   text: string
+  /** The comma or full stop after it, which must not start a line of its own. */
+  after?: string
   gap: boolean
   open: boolean
   /** What it shows its choices in while it is open. */
@@ -48,15 +54,20 @@ export function Blank({
       aria-label={`${PLACE_NAMES[place.blank]}: ${text}${gap ? ", to fill in" : ""}`}
       aria-expanded={open}
       aria-controls={open ? panelId : undefined}
-      className={cn(
-        "inline max-w-full rounded-md px-0.5 py-1 text-left leading-normal font-medium break-words underline decoration-2 underline-offset-4 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted pointer-coarse:py-2.5",
-        gap
-          ? "text-wait decoration-wait decoration-dashed"
-          : "decoration-muted-foreground"
-      )}
+      className="inline max-w-full rounded-md px-0.5 py-1 text-left leading-normal break-words outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted pointer-coarse:py-2.5"
       onClick={() => onOpen(place)}
     >
-      {text}
+      <span
+        className={cn(
+          "font-medium underline decoration-2 underline-offset-4",
+          gap
+            ? "text-wait decoration-wait decoration-dashed"
+            : "decoration-muted-foreground"
+        )}
+      >
+        {text}
+      </span>
+      {after}
     </button>
   )
 }
@@ -78,16 +89,18 @@ export function RoutineSentence({
   panelId: string
   onOpen: (place: Place) => void
 }) {
-  const blank = (place: Place, text: string) => (
+  const blank = (place: Place, text: string, after?: string) => (
     <Blank
       place={place}
       text={text}
+      {...(after === undefined ? {} : { after })}
       gap={gaps.some((one) => samePlace(one.place, place))}
       open={samePlace(open, place)}
       panelId={panelId}
       onOpen={onOpen}
     />
   )
+  const parts = routineSentence(shownRoutine(routine))
   return (
     <div className="flex flex-col gap-1">
       {named ? (
@@ -99,19 +112,27 @@ export function RoutineSentence({
         </p>
       ) : null}
       <p className="text-lg leading-loose text-pretty" data-sentence>
-        {routineSentence(shownRoutine(routine)).map((part, at) => (
-          <React.Fragment key={at}>
-            {"blank" in part
-              ? blank(
-                  {
-                    blank: part.blank,
-                    ...(part.step === undefined ? {} : { step: part.step }),
-                  },
-                  part.text
-                )
-              : part.text}
-          </React.Fragment>
-        ))}
+        {parts.map((part, at) => {
+          if (!("blank" in part))
+            return (
+              <React.Fragment key={at}>
+                {part.text.replace(STOP, "")}
+              </React.Fragment>
+            )
+          const next = parts[at + 1]
+          return (
+            <React.Fragment key={at}>
+              {blank(
+                {
+                  blank: part.blank,
+                  ...(part.step === undefined ? {} : { step: part.step }),
+                },
+                part.text,
+                next === undefined ? undefined : STOP.exec(next.text)?.[0]
+              )}
+            </React.Fragment>
+          )
+        })}
       </p>
     </div>
   )

@@ -48,7 +48,7 @@ export function Unverified({ view }: Pick<Routines, "view">) {
   if (view.verified) return null
   return (
     <p role="alert" className="text-sm text-destructive">
-      eido could not read your saved routines, so only the morning brief runs.
+      Eido could not read your saved routines, so only the morning brief runs.
       Saving one here starts a new list.
     </p>
   )

@@ -11,21 +11,37 @@ import {
 import { Answer, MarkedLine, NotRun } from "@/components/routines/step-result"
 import { ApprovalBody } from "@/components/queue-bodies"
 import type { Mark } from "@/components/things/marks"
+import { SaveNotice, type BarNotice } from "@/components/access/access-bar"
 import { RunningLine } from "@/components/trace-lines"
 import { tryRoutine } from "@/lib/routines/api"
 import { capital } from "@/lib/routines/shown"
-import { signedOut } from "@/hooks/use-read"
 
 type TryStep = CoreApiRoutineTry["steps"][number]
 
 export type Trial =
   | { status: "running"; routine: GateRoutine }
-  | { status: "failed"; message: string }
+  | { status: "failed"; notice: BarNotice }
   | {
       status: "done"
       routine: GateRoutine
       steps: readonly TryStep[]
     }
+
+const FAILED: Readonly<Record<"busy" | "expired" | "error", BarNotice>> = {
+  busy: {
+    role: "alert",
+    text: "The model on your Mac is not ready. Nothing was sent.",
+  },
+  expired: {
+    role: "alert",
+    text: "Your session ended. Nothing was sent.",
+    signIn: true,
+  },
+  error: {
+    role: "alert",
+    text: "It could not be tried now. Nothing was sent.",
+  },
+}
 
 /** Tries a routine once. A new try, or leaving the card, stops the last one. */
 export function useTrial(): {
@@ -50,17 +66,10 @@ export function useTrial(): {
       setTrial({ status: "running", routine })
       const answer = await tryRoutine(routine, controller.signal)
       if (controller.signal.aborted) return
-      if (answer.status === "expired") return signedOut()
       setTrial(
         answer.status === "ready"
           ? { status: "done", routine, steps: answer.value.steps }
-          : {
-              status: "failed",
-              message:
-                answer.status === "busy"
-                  ? "The model on your Mac is not ready. Nothing was sent."
-                  : "It could not be tried now. Nothing was sent.",
-            }
+          : { status: "failed", notice: FAILED[answer.status] }
       )
     },
   }
@@ -128,20 +137,10 @@ export function TrialResult({ trial }: { trial: Trial }) {
   const heading = React.useRef<HTMLParagraphElement>(null)
   const { status } = trial
   React.useEffect(() => {
-    if (status !== "running") heading.current?.focus()
+    if (status === "done") heading.current?.focus()
   }, [status])
   if (trial.status === "running") return <RunningLine label="Trying it…" />
-  if (trial.status === "failed")
-    return (
-      <p
-        ref={heading}
-        role="alert"
-        tabIndex={-1}
-        className="text-sm text-destructive outline-none"
-      >
-        {trial.message}
-      </p>
-    )
+  if (trial.status === "failed") return <SaveNotice notice={trial.notice} />
   return (
     <section
       aria-label="What the try came to"

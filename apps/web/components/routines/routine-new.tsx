@@ -6,10 +6,10 @@ import { localParts, type GateRoutine } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Textarea } from "@eido/ui/components/textarea"
+import { SaveNotice, type BarNotice } from "@/components/access/access-bar"
 import { RoutineBody, type Write } from "@/components/routines/routine-body"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
 import { RunningLine } from "@/components/trace-lines"
-import { signedOut } from "@/hooks/use-read"
 import type { Routines } from "@/hooks/use-routines"
 import { draftRoutine } from "@/lib/routines/api"
 import {
@@ -89,7 +89,25 @@ type Asked =
   | { status: "idle" }
   | { status: "writing" }
   /** The model gave nothing to start from; the blanks can still be filled in by hand. */
-  | { status: "failed"; message: string }
+  | { status: "failed"; notice: BarNotice }
+
+const NOT_WRITTEN: Readonly<
+  Record<"ready" | "busy" | "expired" | "error", BarNotice>
+> = {
+  ready: {
+    role: "alert",
+    text: "That does not say what to do and when to do it again. Say it another way, or fill in the blanks yourself.",
+  },
+  busy: {
+    role: "alert",
+    text: "The model on your Mac is not ready. Try again, or fill in the blanks yourself.",
+  },
+  expired: { role: "alert", text: "Your session ended.", signIn: true },
+  error: {
+    role: "alert",
+    text: "Your Mac did not answer. Try again, or fill in the blanks yourself.",
+  },
+}
 
 /** The owner's own sentence, which the model on the Mac turns into a routine to check. */
 export function RoutineSentenceForm({
@@ -110,16 +128,9 @@ export function RoutineSentenceForm({
     setAsked({ status: "writing" })
     const answer = await draftRoutine(text, controller.signal)
     if (controller.signal.aborted) return
-    if (answer.status === "expired") return signedOut()
     if (answer.status === "ready" && answer.value.routine !== undefined)
       return onStart(startOf(answer.value))
-    setAsked({
-      status: "failed",
-      message:
-        answer.status === "ready"
-          ? "That does not say what to do and when to do it again. Say it another way, or fill in the blanks yourself."
-          : "The model on your Mac did not answer. Try again, or fill in the blanks yourself.",
-    })
+    setAsked({ status: "failed", notice: NOT_WRITTEN[answer.status] })
   }
 
   return (
@@ -143,11 +154,7 @@ export function RoutineSentenceForm({
         />
       </Field>
       {writing ? <RunningLine label="Writing it…" /> : null}
-      {asked.status === "failed" ? (
-        <p role="alert" className="text-sm text-destructive">
-          {asked.message}
-        </p>
-      ) : null}
+      <SaveNotice notice={asked.status === "failed" ? asked.notice : null} />
       <div className="flex flex-wrap gap-2">
         <Button
           type="submit"

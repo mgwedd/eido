@@ -99,8 +99,12 @@ function Cells({
             <span className="border-b-2 border-transparent group-aria-pressed/run:border-foreground">
               {date}
             </span>
-            <span className="sr-only">, </span>
-            <span className="mt-1 block">{label}</span>
+            {label === "" ? null : (
+              <>
+                <span className="sr-only">, </span>
+                <span className="mt-1 block">{label}</span>
+              </>
+            )}
           </span>
         </button>
       ))}

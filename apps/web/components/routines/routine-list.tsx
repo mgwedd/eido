@@ -12,8 +12,9 @@ import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { SaveNotice } from "@/components/access/access-bar"
 import { ListNote, LoadFailed } from "@/components/list-parts"
+import { MarkColumn } from "@/components/routines/step-result"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
-import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import type { Routines } from "@/hooks/use-routines"
 import { nextInWords } from "@/lib/routines/dates"
 import { MAX_ROUTINES } from "@/lib/routines/edit"
@@ -38,11 +39,7 @@ function Row({
   return (
     <li className="relative">
       <ThingRow
-        mark={
-          <span className="flex w-3.5 shrink-0 justify-center">
-            <Dot mark={mark} />
-          </span>
-        }
+        mark={<MarkColumn mark={mark} />}
         title={
           <button
             type="button"

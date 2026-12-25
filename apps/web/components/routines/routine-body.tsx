@@ -14,8 +14,8 @@ import {
   RoutineSentence,
 } from "@/components/routines/routine-sentence"
 import { TrialResult, useTrial } from "@/components/routines/routine-try"
+import { MarkColumn } from "@/components/routines/step-result"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
-import { Dot } from "@/components/things/marks"
 import type { Routines } from "@/hooks/use-routines"
 import {
   samePlace,
@@ -33,7 +33,7 @@ function Notes({ routine }: { routine: GateRoutine }) {
     <ul className="flex flex-col gap-1.5">
       {does.has("email") ? (
         <li className="flex items-center gap-3">
-          <Dot mark="waits" />
+          <MarkColumn mark="waits" />
           <span className="min-w-0">Each email waits for your passkey.</span>
           <InfoTip label="Why a tap saves this routine">
             A tap saves this routine, because it sends nothing by itself. Each
@@ -43,13 +43,13 @@ function Notes({ routine }: { routine: GateRoutine }) {
       ) : null}
       {does.has("write") ? (
         <li className="flex items-center gap-3">
-          <Dot mark="waits" />
+          <MarkColumn mark="waits" />
           <span className="min-w-0">What the model writes waits for you.</span>
         </li>
       ) : null}
       {does.has("todo") ? (
         <li className="flex items-center gap-3">
-          <Dot mark="so" />
+          <MarkColumn mark="so" />
           <span className="min-w-0">Your rules decide each to-do.</span>
           <InfoTip label="What a routine may do">
             A tap saves this routine, because it has no access of its own.
@@ -59,7 +59,7 @@ function Notes({ routine }: { routine: GateRoutine }) {
       ) : null}
       {waits || does.has("todo") ? null : (
         <li className="flex items-center gap-3">
-          <Dot mark="so" />
+          <MarkColumn mark="so" />
           <span className="min-w-0">It only reads, and changes nothing.</span>
         </li>
       )}
@@ -219,6 +219,8 @@ export function RoutineBody({
       <Notes routine={routine} />
       {routine.steps.map((step, at) =>
         step.do !== "email" ||
+        // A try shows them as the gate would hold them.
+        trial?.status === "done" ||
         samePlace(place, { blank: "do", step: at }) ? null : (
           <RoutinePaper key={at} step={step} facts={facts} />
         )

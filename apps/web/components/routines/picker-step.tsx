@@ -15,10 +15,10 @@ import { emptyStep, NO_ACCOUNT, type Step } from "@/lib/routines/edit"
 import type { MailAccount } from "@/lib/routines/api"
 
 const KINDS = [
-  { value: "email", label: "Email someone" },
-  { value: "todo", label: "Add a to-do" },
+  { value: "email", label: "Email" },
+  { value: "todo", label: "To-do" },
   { value: "ask", label: "Look something up" },
-  { value: "write", label: "Write something new" },
+  { value: "write", label: "Write something" },
   { value: "brief", label: "Morning brief" },
 ] as const satisfies readonly { value: GateRoutineStep["do"]; label: string }[]
 

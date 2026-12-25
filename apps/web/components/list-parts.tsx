@@ -34,7 +34,7 @@ export function FilterPills({
         const [chosen] = next
         if (chosen !== undefined) onChange(chosen)
       }}
-      className="flex-wrap"
+      className="max-w-full flex-wrap"
     >
       {options.map((option) => (
         <ToggleGroupItem
