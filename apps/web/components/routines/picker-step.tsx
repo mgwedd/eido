@@ -35,7 +35,7 @@ function AccountField({
   const known = accounts?.some(({ connector }) => connector === account)
   if (accounts === null || accounts.length === 0)
     return (
-      <div className="flex flex-wrap items-center gap-x-2 text-sm">
+      <div className="flex flex-wrap items-center gap-x-5 text-sm [&>button]:-ml-3">
         <p>
           {accounts === null
             ? "Your email accounts could not be read."

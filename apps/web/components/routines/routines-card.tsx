@@ -19,7 +19,11 @@ import {
   useRoutineSave,
   type RoutineSaver,
 } from "@/components/routines/use-routine-save"
-import { useThingTitle, type ThingProps } from "@/components/things/context"
+import {
+  useThingTitle,
+  useUnsavedWork,
+  type ThingProps,
+} from "@/components/things/context"
 import { useNow } from "@/hooks/use-now"
 import { useRoutines, type Routines } from "@/hooks/use-routines"
 import { momentInWords } from "@/lib/routines/dates"
@@ -145,6 +149,7 @@ function Ready({
     const change = carriedOver(draft, now)
     return same(change.routine, now) ? undefined : { ...draft, ...change }
   }
+  useUnsavedWork([...drafts.keys()].some((id) => draftOf(id) !== undefined))
   // A suggestion that was turned on elsewhere is a routine like any other.
   const held = "id" in at ? heldAs(at.id) : undefined
   const suggestion =
@@ -188,7 +193,9 @@ function Ready({
     setAt(to)
   }
   useThingTitle(
-    held?.routine.name ??
+    // The name as the owner is writing it, while there is one.
+    (held && draft?.routine.name.trim()) ||
+      held?.routine.name ||
       // Its own name stands over its sentence, where it can be changed.
       (suggestion !== undefined
         ? "Suggested by Claude"

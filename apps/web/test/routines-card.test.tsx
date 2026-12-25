@@ -963,6 +963,7 @@ describe("saving", () => {
       await waitUntil(() => page.alert() !== null, "nothing was said")
       expect(page.alert()).toBe(CHANGED)
       expect(inForce()).toEqual([theirs, plants])
+      expect(page.title()).toBe("Rent for Rowan")
       expect(sentence()).toContain("show it quietly")
       await page.press("Save")
       expect(inForce()).toEqual([

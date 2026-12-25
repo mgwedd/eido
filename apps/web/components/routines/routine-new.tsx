@@ -9,6 +9,7 @@ import { Textarea } from "@eido/ui/components/textarea"
 import { SaveNotice, type BarNotice } from "@/components/access/access-bar"
 import { RoutineBody, type Write } from "@/components/routines/routine-body"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
+import { useUnsavedWork } from "@/components/things/context"
 import { RunningLine } from "@/components/trace-lines"
 import type { Routines } from "@/hooks/use-routines"
 import { draftRoutine } from "@/lib/routines/api"
@@ -121,6 +122,7 @@ export function RoutineSentenceForm({
   const running = React.useRef<AbortController>(null)
   React.useEffect(() => () => running.current?.abort(), [])
   const writing = asked.status === "writing"
+  useUnsavedWork(text.trim() !== "")
 
   const submit = async () => {
     const controller = new AbortController()

@@ -51,7 +51,10 @@ function Notes({ routine }: { routine: GateRoutine }) {
       {does.has("todo") ? (
         <li className="flex items-center gap-3">
           <MarkColumn mark="so" />
-          <span className="min-w-0">Your rules decide each to-do.</span>
+          <span className="min-w-0">
+            Your rules decide each{" "}
+            <span className="whitespace-nowrap">to-do</span>.
+          </span>
           <InfoTip label="What a routine may do">
             A tap saves this routine, because it has no access of its own.
             Change your rules and it follows them the next time.

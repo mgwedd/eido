@@ -50,7 +50,7 @@ function Row({
           <button
             type="button"
             data-routine={id}
-            className="text-left break-words outline-none after:absolute after:inset-x-0 after:inset-y-0.5 after:rounded-lg hover:underline hover:underline-offset-4 focus-visible:after:ring-2 focus-visible:after:ring-ring"
+            className="text-left [overflow-wrap:anywhere] outline-none after:absolute after:inset-x-0 after:inset-y-0.5 after:rounded-lg hover:underline hover:underline-offset-4 focus-visible:after:ring-2 focus-visible:after:ring-ring"
             onClick={onOpen}
           >
             <Exact>{name}</Exact>
