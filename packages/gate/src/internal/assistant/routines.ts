@@ -3,10 +3,11 @@ import { decideStep } from "../decisions/places"
 import { stepRules } from "../decisions/step-rules"
 import {
   checkedContent,
+  MOST_DECLINED,
   MOST_SUGGESTED,
   suggest,
 } from "../routines/suggestions"
-import type { RoutineContent } from "../routines/suggestions"
+import type { RoutineContent, Suggested } from "../routines/suggestions"
 import { emailOf, todoOf } from "../routines/words"
 import { ArgumentError, isRecord, onlyKeys } from "./args"
 import type { Args } from "./args"
@@ -35,7 +36,8 @@ const PEOPLE = {
       minItems: 1,
       maxItems: 20,
       items: { type: "string" },
-      description: "Mail addresses, or a company's own domain",
+      description:
+        "Bare mail addresses, or a company's own domain, in small letters",
     },
   },
   required: ["name", "match"],
@@ -254,6 +256,15 @@ function allowed(
 const WAITS =
   "It waits in eido for the owner, who can change it before they turn it on. It does nothing until then, and it is no proposal, so proposal_status does not know it."
 
+const NOT_KEPT: Readonly<
+  Record<Extract<Suggested, { ok: false }>["why"], string>
+> = {
+  full: `${String(MOST_SUGGESTED)} suggested routines already wait for the owner; ask them to look at those in eido first`,
+  declined:
+    "the owner turned this same routine down; ask them before you suggest it again",
+  tired: `the owner turned down ${String(MOST_DECLINED)} suggested routines in the last 24 hours, so eido takes no more for now; do not suggest another before tomorrow`,
+}
+
 /** Keeps the routine as a suggestion for the owner to turn on. */
 export async function proposeRoutine(
   args: Args,
@@ -278,14 +289,7 @@ export async function proposeRoutine(
     checked.content,
     context.now()
   )
-  if (!kept.ok)
-    return {
-      outcome: "refused",
-      message:
-        kept.why === "full"
-          ? `${String(MOST_SUGGESTED)} suggested routines already wait for the owner; ask them to look at those in eido first`
-          : "the owner turned this same routine down; ask them before you suggest it again",
-    }
+  if (!kept.ok) return { outcome: "refused", message: NOT_KEPT[kept.why] }
   return {
     outcome: "ok",
     value: {

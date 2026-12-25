@@ -15,12 +15,17 @@ export const MOST_SUGGESTED = 5
 /** How long the same suggestion is not taken again after the owner turned it down. */
 const DECLINED_MS = 30 * 86_400_000
 
+/** After this many declined suggestions in a day a party may make none until one is a day old. */
+export const MOST_DECLINED = 3
+const DAY_MS = 86_400_000
+
 /** What a routine says, whatever it is called inside eido. */
 export type RoutineContent = Omit<GateRoutine, "id" | "on">
 
 export type Suggested =
   /** `again` when the same one waited already. */
-  { ok: true; again: boolean } | { ok: false; why: "full" | "declined" }
+  | { ok: true; again: boolean }
+  | { ok: false; why: "full" | "declined" | "tired" }
 
 export const contentOf = ({
   name,
@@ -36,8 +41,21 @@ export const contentOf = ({
   ...(ends === undefined ? {} : { ends }),
 })
 
-const contentHash = (party: string, content: RoutineContent) =>
-  payloadHash({ party, content })
+/** What makes a suggestion the same one: when it runs, what it does and when it ends, however it is called. */
+const contentHash = (
+  party: string,
+  { when, steps, ends }: RoutineContent
+): string => payloadHash({ party, when, steps, ends: ends ?? null })
+
+/** Whether the owner turned down so many of a party's suggestions that it should leave them alone. */
+const declinedOften = (db: DatabaseSync, party: string, now: number): boolean =>
+  Number(
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM routine_suggestions WHERE party = ? AND answer = 'declined' AND answered_at > ?"
+      )
+      .get(party, new Date(now - DAY_MS).toISOString())?.["n"]
+  ) >= MOST_DECLINED
 
 /**
  * Checks what an assistant wrote as strictly as what the owner signs, and answers with the content
@@ -79,6 +97,7 @@ export function suggest(
       Date.parse(String(same["answered_at"])) > now - DECLINED_MS
     )
       return { ok: false, why: "declined" }
+    if (declinedOften(db, party, now)) return { ok: false, why: "tired" }
     if (suggestedRoutines(db).length >= MOST_SUGGESTED)
       return { ok: false, why: "full" }
     const id = randomUUID()

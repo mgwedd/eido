@@ -11,7 +11,6 @@ import type {
   GateRoutineList,
   GateRoutinesView,
 } from "@eido/schemas"
-import { ControlStateError, requireControlState } from "../control-checkpoint"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { invalid, jsonBody } from "../phone/shared"
@@ -24,7 +23,9 @@ import {
   RoutinesInvalid,
   RoutinesStale,
   routinesState,
+  RoutinesUnverified,
   saveRoutines,
+  verifiedRoutines,
 } from "./table"
 import { wordsProblem } from "./words"
 
@@ -93,21 +94,6 @@ export async function declineRoutineRoute(
 
 const STEP_PATH = /^\/routines\/([a-z0-9][a-z0-9-]{0,39})\/(propose|alert)$/
 
-/**
- * Whether the routines are only out of reach, not lost: with the Keychain locked nobody can say
- * what the owner signed, so core goes on with the list it had.
- */
-function lockedAway(db: DatabaseSync): boolean {
-  try {
-    requireControlState(db)
-    return false
-  } catch (error) {
-    return (
-      error instanceof ControlStateError && error.reason === "keychain_locked"
-    )
-  }
-}
-
 function runRefusal(refusal: Refused | BadIntent): Reply {
   if ("errors" in refusal) {
     const body: GateProposeRefusal = {
@@ -123,8 +109,26 @@ function runRefusal(refusal: Refused | BadIntent): Reply {
   return apiError(why === "rules" ? 403 : 409, why, message)
 }
 
-/** The data plane's routine routes, or undefined when the request is not one of them. */
+/**
+ * The data plane's routine routes, or undefined when the request is not one of them. While nobody
+ * can say what the owner saved, the Keychain locked or the stored list changed, all of them answer
+ * that they are unavailable.
+ */
 export async function routineDataRoute(
+  request: GateRequest,
+  state: RoutineRunState,
+  execute?: (id: string) => Promise<unknown>
+): Promise<Reply | undefined> {
+  try {
+    return await dataReply(request, state, execute)
+  } catch (error) {
+    if (error instanceof RoutinesUnverified)
+      return apiError(503, "unavailable", error.message)
+    throw error
+  }
+}
+
+async function dataReply(
   request: GateRequest,
   state: RoutineRunState,
   execute?: (id: string) => Promise<unknown>
@@ -134,12 +138,9 @@ export async function routineDataRoute(
   const checks = method === "POST" && path === "/routines/check"
   const step = method === "POST" ? STEP_PATH.exec(path) : null
   if (!reads && !checks && step === null) return undefined
-  if (lockedAway(state.db))
-    return apiError(503, "unavailable", "the Mac’s keychain is locked")
+  const routines = verifiedRoutines(state.db)
   if (reads) {
-    const body: GateRoutineList = {
-      routines: [...routinesState(state.db).routines],
-    }
+    const body: GateRoutineList = { routines: [...routines] }
     return { status: 200, body }
   }
   const parsed = await jsonBody(request)

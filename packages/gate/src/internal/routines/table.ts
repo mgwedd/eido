@@ -1,15 +1,19 @@
 import type { DatabaseSync } from "node:sqlite"
+import { isDeepStrictEqual } from "node:util"
 import {
   FIRST_ROUTINES,
   routinesProblem,
+  validateGateRoutineList,
   validateGateRoutinesValue,
 } from "@eido/schemas"
 import type {
   GateRoutine,
   GateRoutineInForce,
+  GateRoutineList,
   GateRoutinesValue,
+  ValidationResult,
 } from "@eido/schemas"
-import { canonicalize, payloadHash } from "../canonical"
+import { payloadHash } from "../canonical"
 import {
   ControlStateError,
   controlTransaction,
@@ -24,11 +28,12 @@ import { letGoChanged } from "./record"
 import { takeSuggested } from "./suggestions"
 import { unsendable, wordsProblem } from "./words"
 
-// The owner's routines as the gate holds them (ADR 0026): the whole list, in one row the protected
-// record covers. Only the owner's session stores one, and it takes a tap: a routine has no access
-// of its own, the rules the owner signed decide each step when it runs, and each email waits for
-// the passkey whatever they say (run.ts). Until the owner saves a list, and while a stored one does
-// not verify, eido's own first routines are in force and nothing else.
+// The owner's routines as the gate holds them (ADR 0026): the whole list and since when each counts,
+// in one row the protected record covers. Only the owner's session stores one, and it takes a tap: a
+// routine has no access of its own, the rules the owner signed decide each step when it runs, and
+// each email waits for the passkey whatever they say (run.ts). Until the owner saves a list, eido's
+// own first routines are in force. A stored one that does not verify counts for nothing: the owner
+// sees the first routines in its place, and core is given none.
 
 const TARGET = "routines"
 
@@ -48,6 +53,14 @@ export class RoutinesInvalid extends Error {
   }
 }
 
+/** The stored routines are not the ones the owner saved, or nobody can say now whether they are. */
+export class RoutinesUnverified extends Error {
+  constructor() {
+    super("the routines cannot be verified now")
+    this.name = "RoutinesUnverified"
+  }
+}
+
 /** Long before any eido ran, so an update on a day still makes that day's brief. */
 const FIRST_SINCE = "2020-01-01T00:00:00.000Z"
 
@@ -60,37 +73,34 @@ export type RoutinesState = {
 const FIRST: readonly GateRoutineInForce[] = FIRST_ROUTINES.map((routine) => ({
   routine,
   since: FIRST_SINCE,
+  endsSince: FIRST_SINCE,
 }))
 
-function checked(value: unknown): GateRoutinesValue {
-  const parsed = validateGateRoutinesValue(value)
+function shaped<T>(parsed: ValidationResult<T>): T {
   if (!parsed.ok)
     throw new RoutinesInvalid(parsed.errors.slice(0, 3).join("; "))
-  const { routines } = parsed.value
+  return parsed.value
+}
+
+function requireSound(routines: readonly GateRoutine[]): void {
   const problem =
     routinesProblem(routines) ??
     routines.map(wordsProblem).find((found) => found !== undefined)
   if (problem !== undefined) throw new RoutinesInvalid(problem)
-  return parsed.value
 }
 
-/** When each routine in force began to count. */
-function sinceOf(db: DatabaseSync): (id: string) => string {
-  const kept = new Map(
-    db
-      .prepare("SELECT routine_id, since FROM routine_since")
-      .all()
-      .map((row) => [String(row["routine_id"]), String(row["since"])])
-  )
-  // A row that went missing must not let anything from before the last change start a routine.
-  const saved = String(
-    db
-      .prepare(
-        "SELECT ts FROM audit_log WHERE seq = (SELECT audit_seq FROM control_narrowed WHERE target = ?)"
-      )
-      .get(TARGET)?.["ts"]
-  )
-  return (id) => kept.get(id) ?? saved
+/** A list as it is stored. */
+function storedList(value: unknown): GateRoutineList {
+  const list = shaped(validateGateRoutineList(value))
+  requireSound(list.routines.map(({ routine }) => routine))
+  return list
+}
+
+/** A list as the owner sends it. */
+function sentList(value: unknown): GateRoutinesValue {
+  const list = shaped(validateGateRoutinesValue(value))
+  requireSound(list.routines)
+  return list
 }
 
 /** The routines in force. Never throws for a list that does not verify: that one counts for nothing. */
@@ -99,15 +109,7 @@ export function routinesState(db: DatabaseSync): RoutinesState {
     return withControlView(db, () => {
       const stored = storedNarrowing(db, TARGET)
       if (stored === undefined) return { verified: true, routines: FIRST }
-      const { routines } = checked(stored)
-      const since = sinceOf(db)
-      return {
-        verified: true,
-        routines: routines.map((routine) => ({
-          routine,
-          since: since(routine.id),
-        })),
-      }
+      return { verified: true, routines: storedList(stored).routines }
     })
   } catch (error) {
     if (
@@ -120,38 +122,49 @@ export function routinesState(db: DatabaseSync): RoutinesState {
   }
 }
 
+/**
+ * The routines that core may run. A list that does not verify is no list to core, which goes on with
+ * the one it had: its open runs wait, where one that no longer names their routine would end them.
+ */
+export function verifiedRoutines(
+  db: DatabaseSync
+): readonly GateRoutineInForce[] {
+  const { verified, routines } = routinesState(db)
+  if (!verified) throw new RoutinesUnverified()
+  return routines
+}
+
 /** What a change names as the routines it replaces. */
 export const routinesHash = (routines: readonly GateRoutineInForce[]): string =>
   payloadHash(routines.map(({ routine }) => routine))
 
 /**
- * What changes with the list, in the transaction that stores it. A routine that is new, turned on
- * again or has another time or event counts from now, so nothing from before starts it. What waits
- * from one that is gone or does something else is let go, and a suggestion the owner turned on is
- * no longer one.
+ * The list with the times from which each routine counts. One that is new, turned on again or has
+ * another time or event counts from now, and so does its end: nothing from before starts or ends
+ * it. Another end alone counts from now and leaves the rest as it was.
  */
-function settle(
-  db: DatabaseSync,
+function withTimes(
   before: readonly GateRoutineInForce[],
-  after: readonly GateRoutine[]
-): void {
-  const now = new Date().toISOString()
+  after: readonly GateRoutine[],
+  now: string
+): GateRoutineInForce[] {
   const known = new Map(before.map((held) => [held.routine.id, held]))
-  const goesOn = (routine: GateRoutine): string => {
+  return after.map((routine) => {
     const old = known.get(routine.id)
-    return old !== undefined &&
+    const goesOn =
+      old !== undefined &&
       (old.routine.on || !routine.on) &&
-      canonicalize(old.routine.when) === canonicalize(routine.when)
-      ? old.since
-      : now
-  }
-  db.prepare("DELETE FROM routine_since").run()
-  const insert = db.prepare(
-    "INSERT INTO routine_since (routine_id, since) VALUES (?, ?)"
-  )
-  for (const routine of after) insert.run(routine.id, goesOn(routine))
-  letGoChanged(db, after)
-  takeSuggested(db, after, now)
+      isDeepStrictEqual(old.routine.when, routine.when)
+    if (!goesOn) return { routine, since: now, endsSince: now }
+    const { since } = old
+    return {
+      routine,
+      since,
+      endsSince: isDeepStrictEqual(old.routine.ends, routine.ends)
+        ? old.endsSince
+        : now,
+    }
+  })
 }
 
 /** Stores the owner's whole list in place of the one it was made from. */
@@ -159,7 +172,7 @@ export async function saveRoutines(
   db: DatabaseSync,
   value: unknown
 ): Promise<void> {
-  const next = checked(value)
+  const next = sentList(value)
   const garbled = await unsendable(next.routines)
   if (garbled !== undefined)
     throw new RoutinesInvalid(
@@ -168,7 +181,14 @@ export async function saveRoutines(
   controlTransaction(db, "narrowing", () => {
     const { routines: before } = routinesState(db)
     if (next.replaces !== routinesHash(before)) throw new RoutinesStale()
-    storeNarrowing(db, TARGET, next)
-    settle(db, before, next.routines)
+    const now = new Date().toISOString()
+    const list: GateRoutineList = {
+      routines: withTimes(before, next.routines, now),
+    }
+    storeNarrowing(db, TARGET, list)
+    // What waits from a routine that is gone or does something else no longer stands, and a
+    // suggestion the owner turned on is no longer one.
+    letGoChanged(db, next.routines)
+    takeSuggested(db, next.routines, now)
   })
 }

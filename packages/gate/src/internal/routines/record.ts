@@ -24,17 +24,19 @@ export const routineRequestKey = ({ routineId, slot, step }: RoutineStepKey) =>
 export const stepsHash = (routine: GateRoutine): string =>
   payloadHash(routine.steps)
 
-/** The intent this step of this run proposed, or undefined. */
+/** The intent this step of this run proposed, with the hash of the steps it came from, or undefined. */
 export function proposedFor(
   db: DatabaseSync,
   { routineId, slot, step }: RoutineStepKey
-): string | undefined {
-  const id = db
+): { id: string; stepsHash: string } | undefined {
+  const row = db
     .prepare(
-      "SELECT intent_id FROM routine_intents WHERE routine_id = ? AND slot = ? AND step = ?"
+      "SELECT intent_id, steps_hash FROM routine_intents WHERE routine_id = ? AND slot = ? AND step = ?"
     )
-    .get(routineId, slot, step)?.["intent_id"]
-  return typeof id === "string" ? id : undefined
+    .get(routineId, slot, step)
+  return row === undefined
+    ? undefined
+    : { id: String(row["intent_id"]), stepsHash: String(row["steps_hash"]) }
 }
 
 /** Records what a step of a run proposed. The caller holds the transaction that stored the intent. */
@@ -67,16 +69,20 @@ export function recordProposed(
   })
 }
 
-/** The latest local date this routine proposed anything for, or undefined. */
+/**
+ * The latest local date that this routine proposed anything for by now, or undefined. What is from
+ * later than now was proposed while the clock was ahead, and holds no date before its own up.
+ */
 export function newestDate(
   db: DatabaseSync,
-  routineId: string
+  routineId: string,
+  now: Date
 ): string | undefined {
   const slot = db
     .prepare(
-      "SELECT MAX(slot) AS slot FROM routine_intents WHERE routine_id = ? AND slot NOT LIKE '%:%'"
+      "SELECT MAX(slot) AS slot FROM routine_intents WHERE routine_id = ? AND slot NOT LIKE '%:%' AND at <= ?"
     )
-    .get(routineId)?.["slot"]
+    .get(routineId, now.toISOString())?.["slot"]
   return typeof slot === "string" ? slot : undefined
 }
 
@@ -90,7 +96,7 @@ export function otherRunsSince(
   return Number(
     db
       .prepare(
-        "SELECT COUNT(DISTINCT slot) AS runs FROM routine_intents WHERE routine_id = ? AND slot <> ? AND at > ?"
+        "SELECT COUNT(DISTINCT slot) AS runs FROM routine_intents WHERE routine_id = ? AND slot <> ? AND at >= ?"
       )
       .get(routineId, slot, since.toISOString())?.["runs"]
   )
@@ -199,7 +205,11 @@ function carriedOut(db: DatabaseSync, intentId: string): string | undefined {
   return typeof at === "string" ? at : undefined
 }
 
-/** The routine behind an intent, also when it is an edit of what the routine proposed. */
+/**
+ * The routine behind an intent, also when it is an edit of what the routine proposed. When the last
+ * one was carried out is told only of one that the same steps made: "last on the 1st" reads as
+ * "this, again". Of one from before the owner changed the steps, only that they did.
+ */
 export function routineOf(
   db: DatabaseSync,
   intentId: string
@@ -207,16 +217,21 @@ export function routineOf(
   const proposed = proposedBehind(db, intentId)
   if (proposed === undefined) return undefined
   const { routineId, name, step, place } = proposed
-  let last: string | undefined
+  const routine = { id: routineId, name }
+  let changed = false
   for (const earlier of db
     .prepare(
-      "SELECT intent_id FROM routine_intents WHERE routine_id = ? AND step = ? AND rowid < ? ORDER BY rowid DESC"
+      "SELECT intent_id, steps_hash FROM routine_intents WHERE routine_id = ? AND step = ? AND rowid < ? ORDER BY rowid DESC"
     )
     .iterate(routineId, step, place)) {
-    last = carriedOut(db, newestOf(db, String(earlier["intent_id"])).id)
-    if (last !== undefined) break
+    const same = earlier["steps_hash"] === proposed.stepsHash
+    if (changed && !same) continue
+    const at = carriedOut(db, newestOf(db, String(earlier["intent_id"])).id)
+    if (at === undefined) continue
+    if (same) return { ...routine, last: at }
+    changed = true
   }
-  return { id: routineId, name, ...(last === undefined ? {} : { last }) }
+  return changed ? { ...routine, changed } : routine
 }
 
 /** The most changes the routines view carries; the newest win. */

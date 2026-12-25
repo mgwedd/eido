@@ -38,9 +38,16 @@ afterEach(() => {
 
 const at = (iso: string) => vi.setSystemTime(Date.parse(iso))
 const state = () => routinesState(gate.db)
-const inForce = () => state().routines.map((held) => held.routine)
-const sinceOf = (id: string) =>
-  state().routines.find((held) => held.routine.id === id)?.since
+const inForce = () => state().routines.map(({ routine: own }) => own)
+const held = (id: string) =>
+  state().routines.find(({ routine: own }) => own.id === id)
+const sinceOf = (id: string) => held(id)?.since
+const FROM_THE_START = "2020-01-01T00:00:00.000Z"
+const BRIEF_HELD = {
+  routine: BRIEF_ROUTINE,
+  since: FROM_THE_START,
+  endsSince: FROM_THE_START,
+}
 const replacing = (routines: readonly GateRoutine[]) => ({
   routines,
   replaces: routinesHash(state().routines),
@@ -58,7 +65,7 @@ describe("the routines in force", () => {
   it("are the morning brief alone until the owner saves some", () => {
     expect(state()).toEqual({
       verified: true,
-      routines: [{ routine: BRIEF_ROUTINE, since: "2020-01-01T00:00:00.000Z" }],
+      routines: [BRIEF_HELD],
     })
   })
 
@@ -67,8 +74,8 @@ describe("the routines in force", () => {
     expect(state()).toEqual({
       verified: true,
       routines: [
-        { routine: BRIEF_ROUTINE, since: "2020-01-01T00:00:00.000Z" },
-        { routine: rentNote(), since: NOW },
+        BRIEF_HELD,
+        { routine: rentNote(), since: NOW, endsSince: NOW },
       ],
     })
     expect(auditRows(gate.db).at(-1)).toMatchObject({
@@ -100,10 +107,28 @@ describe("the routines in force", () => {
     expect(sinceOf("rent-note")).toBe("2027-02-12T08:00:00.000Z")
   })
 
-  it("count from the last change when the gate's own note of it is gone", async () => {
-    await gate.save([{ ...BRIEF_ROUTINE, when: daily }])
-    gate.db.exec("DELETE FROM routine_since")
-    expect(sinceOf("morning-brief")).toBe(NOW)
+  it("have an end that counts from when it was set, and changes nothing else", async () => {
+    const until = { type: "runs", runs: 3 } as const
+    await gate.save([rentNote({ ends: until })])
+    const times = () => [held("rent-note")?.since, held("rent-note")?.endsSince]
+    const LATER = "2027-02-10T08:00:00.000Z"
+    at(LATER)
+    await gate.save([rentNote({ ends: until, name: "Rent" })])
+    expect(times()).toEqual([NOW, NOW])
+    await gate.save([rentNote({ ends: { ...until, runs: 4 } })])
+    expect(times()).toEqual([NOW, LATER])
+
+    at("2027-02-11T08:00:00.000Z")
+    await gate.save([rentNote()])
+    expect(times()).toEqual([NOW, "2027-02-11T08:00:00.000Z"])
+
+    // One that begins to count again has an end that does too.
+    at("2027-02-12T08:00:00.000Z")
+    await gate.save([rentNote({ when: monthly(2) })])
+    expect(times()).toEqual([
+      "2027-02-12T08:00:00.000Z",
+      "2027-02-12T08:00:00.000Z",
+    ])
   })
 })
 
@@ -152,17 +177,22 @@ describe("saving the routines", () => {
 
 describe("invariant: a list changed behind the gate counts for nothing", () => {
   const evil = {
-    routines: [rentNote({ name: "Planted", id: "planted" })],
-    replaces: "0".repeat(64),
+    routines: [
+      {
+        routine: rentNote({ name: "Planted", id: "planted" }),
+        since: NOW,
+        endsSince: NOW,
+      },
+    ],
   }
   const FIRST = { verified: false, routines: FIRST_ROUTINES }
   const now = () => ({ verified: state().verified, routines: inForce() })
-  const rewrite = (db: DatabaseSync) =>
+  const rewrite = (db: DatabaseSync, value: object = evil) =>
     db
       .prepare(
         "UPDATE control_narrowed SET payload_json = ?, payload_hash = ? WHERE target = 'routines'"
       )
-      .run(canonicalize(evil), payloadHash(evil))
+      .run(canonicalize(value), payloadHash(value))
   beforeEach(async () => {
     await gate.save([rentNote()])
   })
@@ -170,6 +200,21 @@ describe("invariant: a list changed behind the gate counts for nothing", () => {
   it.each<[string, () => void]>([
     ["a rewritten list with a matching hash", () => rewrite(gate.db)],
     ["a deleted one", () => gate.db.exec("DELETE FROM control_narrowed")],
+    [
+      "the time from which one counts",
+      () => {
+        const earlier = {
+          routines: [
+            {
+              routine: rentNote(),
+              since: FROM_THE_START,
+              endsSince: FROM_THE_START,
+            },
+          ],
+        }
+        rewrite(gate.db, earlier)
+      },
+    ],
     [
       "a planted one with its own row in the log",
       () => {
@@ -192,6 +237,16 @@ describe("invariant: a list changed behind the gate counts for nothing", () => {
     // The protected record no longer matches, so nothing is stored over it either.
     await expect(gate.save([])).rejects.toThrow()
   })
+
+  it.each(["not json", "", "[", '{"routines":[]}'])(
+    "text that is no list, %j, and the owner can save one again",
+    async (text) => {
+      gate.db.prepare("UPDATE control_narrowed SET payload_json = ?").run(text)
+      expect(now()).toEqual(FIRST)
+      await gate.save([rentNote()])
+      expect(now()).toEqual({ verified: true, routines: [rentNote()] })
+    }
+  )
 
   it("the same without the protected record, as in a development gate", async () => {
     gate.stop()
@@ -255,8 +310,8 @@ describe("the update that brings routines", () => {
   function beforeTheUpdate(): void {
     gate.stop()
     const db = new DatabaseSync(gate.dbPath)
-    db.exec(`DROP TABLE routine_since; DROP TABLE routine_intents;
-      DROP TABLE routine_alerts; DROP TABLE routine_suggestions; DROP INDEX intents_edited_from;
+    db.exec(`DROP TABLE routine_intents; DROP TABLE routine_alerts;
+      DROP TABLE routine_suggestions; DROP INDEX intents_edited_from;
       PRAGMA user_version = 36;`)
     db.close()
   }
@@ -274,7 +329,7 @@ describe("the update that brings routines", () => {
     expect(gate.store.value).toBe(record)
     expect(state()).toEqual({
       verified: true,
-      routines: [{ routine: BRIEF_ROUTINE, since: "2020-01-01T00:00:00.000Z" }],
+      routines: [BRIEF_HELD],
     })
     expect(intentStatus(gate.db, waiting.intentId)?.state).toBe("pending")
     expect(routineOf(gate.db, waiting.intentId)).toBe(undefined)

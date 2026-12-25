@@ -447,18 +447,13 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TRIGGER altered_resends_decided AFTER UPDATE OF state ON intents WHEN NEW.state IN ('approved', 'rejected') BEGIN DELETE FROM approved_payloads WHERE intent_id IN (SELECT original_id FROM altered_resends WHERE intent_id = NEW.id); END;
    CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
    CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
-  // What the gate keeps beside the routines (ADR 0026), which are a row of control_narrowed.
-  // routine_since says from when a routine
-  // counts: nothing from before then starts it. routine_intents names the one intent each step of
-  // a run proposed, with the routine's name as it was then and the hash of its steps; its key is
-  // what makes a step propose once only. subject is what a mail or a bill was about, NULL for a
-  // time. routine_alerts holds each alert a run sent, by its kind. routine_suggestions holds what
-  // a remote assistant proposed: nothing reads it to run anything.
-  `CREATE TABLE routine_since (
-     routine_id TEXT PRIMARY KEY,
-     since      TEXT NOT NULL
-   ) STRICT;
-   CREATE TABLE routine_intents (
+  // What the gate keeps beside the routines (ADR 0026), which are a row of control_narrowed with the
+  // times from which they count. routine_intents names the one intent each step of a run proposed,
+  // with the routine's name as it was then and the hash of its steps; its key is what makes a step
+  // propose once only. subject is what a mail or a bill was about, NULL for a time. routine_alerts
+  // holds each alert a run sent, by its kind. routine_suggestions holds what a remote assistant
+  // proposed: nothing reads it to run anything.
+  `CREATE TABLE routine_intents (
      intent_id  TEXT PRIMARY KEY REFERENCES intents (id),
      routine_id TEXT NOT NULL,
      name       TEXT NOT NULL,

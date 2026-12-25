@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   addDays,
   confirmFor,
+  datesOnEarth,
+  dueEverywhere,
   endedBy,
   isCalendarDate,
   localParts,
@@ -39,8 +41,9 @@ import {
   otherRunsSince,
   proposedFor,
   recordProposed,
+  stepsHash,
 } from "./record"
-import { routinesState } from "./table"
+import { verifiedRoutines } from "./table"
 import { emailOf, todoOf } from "./words"
 
 // One step of one run of a routine (ADR 0026). Core says which routine, which run and which step,
@@ -49,7 +52,6 @@ import { emailOf, todoOf } from "./words"
 // eido's own: a routine has no access of its own.
 
 const DAY_MS = 86_400_000
-const HOUR_MS = 3_600_000
 /** The most runs of one routine that mail or a bill can start in a day. */
 export const EVENT_RUNS_PER_DAY = 20
 
@@ -81,10 +83,6 @@ const refused = (why: Refused["why"], message: string): Refused => ({
 
 type ChangeStep = Extract<GateRoutineStep, { do: "email" | "todo" | "write" }>
 
-/** The date it is somewhere on earth, this many hours off UTC. */
-const dateAt = (now: Date, hours: number): string =>
-  new Date(now.getTime() + hours * HOUR_MS).toISOString().slice(0, 10)
-
 /** The date on this Mac. */
 const today = (now: Date): string =>
   localParts(now, Intl.DateTimeFormat().resolvedOptions().timeZone).date
@@ -101,8 +99,8 @@ function factsOf(
 ): BlankFacts | undefined {
   const run = parseSlot(slot)
   if (run.type === "time") return { date: run.date }
-  if (date !== undefined && (date < dateAt(now, -12) || date > dateAt(now, 14)))
-    return undefined
+  const { earliest, latest } = datesOnEarth(now)
+  if (date !== undefined && (date < earliest || date > latest)) return undefined
   return {
     date: date ?? today(now),
     ...(run.type === "bill" ? { due: run.due } : {}),
@@ -139,14 +137,30 @@ function dateProblem(
 ): Refused | undefined {
   if (!runsOn(when, date))
     return refused("stopped", "the routine does not run on this date")
-  if (date > dateAt(now, 14))
+  if (date > datesOnEarth(now).latest)
     return refused("invalid", "this date has not come anywhere yet")
   // `since` is an instant, and the owner may have been a day behind or ahead of UTC then.
   if (date < addDays(since.slice(0, 10), -1))
     return refused("stopped", "the routine was turned on after this date")
-  const newest = newestDate(db, routine.id)
-  return newest !== undefined && date < newest
-    ? refused("stopped", "the routine has run for a later date since")
+  const passed = [
+    newestDate(db, routine.id, now),
+    dueEverywhere(when, now),
+  ].some((later) => later !== undefined && date < later)
+  return passed
+    ? refused("stopped", "a later date of the routine has come since")
+    : undefined
+}
+
+/** Why a bill that is due then is not one to run for now, or undefined. */
+function billProblem(
+  { daysBefore }: Extract<GateRoutineWhen, { type: "bill" }>,
+  due: string,
+  now: Date
+): Refused | undefined {
+  const { earliest, latest } = datesOnEarth(now)
+  if (due < earliest) return refused("stopped", "the bill is past due")
+  return due > addDays(latest, daysBefore)
+    ? refused("invalid", "it is too early for this bill everywhere")
     : undefined
 }
 
@@ -157,26 +171,35 @@ function planOf(
   { slot, step: at }: Pick<GateRoutineProposeRequest, "slot" | "step">,
   now: Date
 ): { ok: true; routine: GateRoutine; step: ChangeStep } | Refused {
-  const held = routinesState(db).routines.find(
+  const held = verifiedRoutines(db).find(
     ({ routine }) => routine.id === routineId
   )
   if (held === undefined)
     return refused("stopped", "no such routine is turned on")
-  const { routine } = held
+  const { routine, since } = held
+  const { when } = routine
   if (!routine.on) return refused("stopped", "the routine is paused")
   const run = parseSlot(slot)
   // An event has no date, so its routine has ended once the last date is past everywhere.
-  const date = run.type === "time" ? run.date : dateAt(now, -12)
-  if (endedBy(routine, { date, runs: 0 }) !== undefined)
+  const date = run.type === "time" ? run.date : datesOnEarth(now).earliest
+  // Only runs that proposed something are known here. Core counts them all, and it alone knows
+  // when a mail ended the routine.
+  const runs = otherRunsSince(db, routineId, slot, new Date(since))
+  if (endedBy(routine, { date, runs }) !== undefined)
     return refused("stopped", "the routine has ended")
   const found = stepOf(routine, slot, at)
   if (!found.ok) return found
-  if (routine.when.type === "time") {
-    const problem = dateProblem(db, held, routine.when, date, now)
-    if (problem !== undefined) return problem
-  } else if (
+  const problem =
+    when.type === "time"
+      ? dateProblem(db, held, when, date, now)
+      : when.type === "bill" && run.type === "bill"
+        ? billProblem(when, run.due, now)
+        : undefined
+  if (problem !== undefined) return problem
+  if (
+    when.type !== "time" &&
     otherRunsSince(db, routineId, slot, new Date(now.getTime() - DAY_MS)) >=
-    EVENT_RUNS_PER_DAY
+      EVENT_RUNS_PER_DAY
   )
     return refused(
       "limit",
@@ -285,7 +308,7 @@ const subjectOf = ({
   return subject ?? (run.type === "bill" ? `bill:${run.obligation}` : slot)
 }
 
-type Stored = { id: string; created: boolean }
+type Stored = { id: string; stepsHash: string; created: boolean }
 
 /**
  * Proposes one step of one run, or answers with what it proposed before. The routine is looked up
@@ -302,7 +325,7 @@ async function storeStep(
   const { slot, step } = request
   const key = { routineId, slot, step }
   const before = proposedFor(db, key)
-  if (before !== undefined) return { ok: true, id: before, created: false }
+  if (before !== undefined) return { ok: true, ...before, created: false }
   const first = planOf(db, routineId, request, now)
   if (!first.ok) return first
   const change = await inputOf(gate, routineId, first.step, request, now)
@@ -310,7 +333,7 @@ async function storeStep(
   return atomically(db, () => {
     const meanwhile = proposedFor(db, key)
     if (meanwhile !== undefined)
-      return { ok: true, id: meanwhile, created: false }
+      return { ok: true, ...meanwhile, created: false }
     const plan = planOf(db, routineId, request, now)
     if (!plan.ok) return plan
     if (payloadHash(plan.step) !== payloadHash(first.step))
@@ -338,7 +361,12 @@ async function storeStep(
       { slot, step, subject, intentId: result.intentId },
       now
     )
-    return { ok: true, id: result.intentId, created: true }
+    return {
+      ok: true,
+      id: result.intentId,
+      stepsHash: stepsHash(plan.routine),
+      created: true,
+    }
   })
 }
 
@@ -353,6 +381,18 @@ function notStarted(db: DatabaseSync, id: string): boolean {
       .prepare("SELECT 1 FROM execution_attempts WHERE intent_id = ?")
       .get(id) === undefined
   )
+}
+
+/** Whether the routine would propose this step of this run now, from the steps that made it. */
+function stillMeant(
+  db: DatabaseSync,
+  routineId: string,
+  request: GateRoutineProposeRequest,
+  { stepsHash: from }: Stored,
+  now: Date
+): boolean {
+  const plan = planOf(db, routineId, request, now)
+  return plan.ok && stepsHash(plan.routine) === from
 }
 
 /** `POST /routines/:id/propose`, once its body is checked. */
@@ -380,11 +420,11 @@ export async function proposeStep(
     return stored
   }
   // Asked for again after a stop between storing and running it, it runs now if the routine would
-  // still have it, and still only once: the executor claims each write.
+  // still have it, word for word, and still only once: the executor claims each write.
   if (
     execute !== undefined &&
     notStarted(db, stored.id) &&
-    (stored.created || planOf(db, routineId, request, now).ok)
+    (stored.created || stillMeant(db, routineId, request, stored, now))
   )
     await execute(stored.id)
   // The owner may have changed it since, and theirs is the one that counts.
@@ -456,7 +496,7 @@ export function alertRun(
 ): { ok: true } | Refused {
   const { db } = gate
   const sends = atomically(db, () => {
-    const held = routinesState(db).routines.find(
+    const held = verifiedRoutines(db).find(
       ({ routine }) => routine.id === routineId
     )
     if (held === undefined)

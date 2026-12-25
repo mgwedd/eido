@@ -70,6 +70,15 @@ export function storeNarrowing(
   })
 }
 
+/** What a stored text holds, or undefined when it is no JSON, which no value of the gate's is. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * What the owner closed on a setting since they signed it, or undefined. Throws when the row is
  * not the newest one the gate wrote for this signature, a deleted row included: ignoring it would
@@ -96,7 +105,8 @@ export function storedNarrowing(db: DatabaseSync, target: string): unknown {
   )
     throw new NarrowingUnverified(target)
   const text = String(row["payload_json"])
-  const value: unknown = JSON.parse(text)
+  const value = parsed(text)
+  if (value === undefined) throw new NarrowingUnverified(target)
   const hash = payloadHash(value)
   if (
     canonicalize(value) !== text ||

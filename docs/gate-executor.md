@@ -81,18 +81,21 @@ A routine (ADR 0026) is a list of steps the owner saved. Core says when one runs
 
 | Data-plane route             | What it does                                                                                                                                                        |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /routines`              | The routines in force, each with the time from which it counts. 503 `unavailable` while the Keychain is locked, and core goes on with the list it had               |
+| `GET /routines`              | The routines in force, each with the times from which it and its end count                                                                                          |
 | `POST /routines/check`       | What would become of a step: `runs`, `waits` (for a tap or the passkey) or `not_run` with why, and the change as it would be. Stores nothing, not even an audit row |
 | `POST /routines/:id/propose` | Proposes one step of one run. 201 when it is new, 200 with the same intent when it was asked for before                                                             |
 | `POST /routines/:id/alert`   | One push for each run and kind: something to show (`result`, only when the owner asked for alerts) or a step that did not run (`not_run`)                           |
 
+All four answer 503 `unavailable` while nobody can say what the owner saved: the Keychain is locked, or the stored list does not verify. Core then goes on with the list it had, and its open runs wait.
+
 - **Whose words.** An `email` or `todo` step is filled in by the gate from the stored list and the date of the run. A request that brings any text for one is refused. A `write` step brings the change the local model wrote; it is stored with `waits`, so no rule lets it run unasked. An email of either kind takes the passkey every time, whatever the rules say.
-- **Which runs.** The routine is in force and on, has not ended, and has the step. A date is one it runs on, not before it was turned on (with a day of leeway for time zones), not later than today anywhere on earth, and not older than the last date it proposed for. A mail or a bill fits only a routine that listens for one, and starts at most 20 runs a day. The routine is looked up again in the transaction that stores the intent.
-- **Once.** `routine_intents` holds one row for each routine, run and step, and its key refuses a second. It is append-only.
+- **Which runs.** The routine is in force and on, has not ended, and has the step. A date is one it runs on, not before it was turned on (with a day of leeway for time zones), not later than today anywhere on earth, not older than the last date it proposed for, and not older than one whose time has come everywhere. A bill is not past due everywhere, and not due later than the days the routine says from today. A mail or a bill fits only a routine that listens for one, and starts at most 20 runs a day. The routine is looked up again in the transaction that stores the intent.
+- **Its end.** The last date and the number of runs are checked here too. The gate counts the other runs that proposed something since the routine began to count, so it may let through more than core does. It cannot see that a mail ended a routine: only core knows that.
+- **Once.** `routine_intents` holds one row for each routine, run and step, and its key refuses a second. It is append-only. A change that was let go and never started, because the gate stopped in between, runs when core asks again, unless the routine is no longer in force or has other steps now. A row from later than now, written while the clock was ahead, is not counted as the last date.
 - **Never two to answer.** Before a new change is stored, what earlier runs of the same step still have waiting about the same thing ends as `rejected` with the reason `lapsed`, an edit of it too. When a routine is deleted or its steps change, what it has waiting ends as `routine_changed`. Pausing keeps it.
 - **Refusals** answer 403 `rules`, or 409 `connection`, `account`, `stopped`, `limit` or `failed`, store no intent, and leave a `routine.refused.<why>` audit row. A change that is not a valid one answers 422 like `POST /intents`.
 
-`GET /api/gate/approvals` and the prepared approval name the routine behind a change, with when its last one was carried out, from the gate's own rows.
+`GET /api/gate/approvals` and the prepared approval name the routine behind a change, from the gate's own rows: with when the last one of the same steps was carried out (`last`), or, when only one with other steps was, that the owner changed them since (`changed`).
 
 ## Proactive intents
 

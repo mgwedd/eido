@@ -1,4 +1,8 @@
-import { ACCESS_AREAS, validateGateRoutineCheck } from "@eido/schemas"
+import {
+  ACCESS_AREAS,
+  BRIEF_ROUTINE,
+  validateGateRoutineCheck,
+} from "@eido/schemas"
 import type {
   GateAccessRules,
   GateRoutineCheckRequest,
@@ -20,6 +24,7 @@ import { controlTransaction } from "../control-checkpoint"
 import { routineOf, routineProposals } from "./record"
 import {
   daily,
+  GMAIL,
   mailFromRowan,
   monthly,
   refusedAs,
@@ -92,6 +97,7 @@ describe("GET /routines on the data plane", () => {
           {
             routine: rentNote({ on: false }),
             since: "2027-01-20T14:00:00.000Z",
+            endsSince: "2027-01-20T14:00:00.000Z",
           },
         ],
       },
@@ -510,6 +516,30 @@ describe("a step asked for twice", () => {
   })
 })
 
+describe("invariant: a step that was stored and never started runs only as its routine is now", () => {
+  it("does not run words the owner has changed since", async () => {
+    await gate.save([routine([TODO])])
+    at("2027-02-01T14:00:00.000Z")
+    const { id } = resultOf(
+      await gate.propose("rent-note", { slot: FEB, step: 0 })
+    )
+    // As after a stop between storing and running it.
+    gate.db
+      .prepare("UPDATE intents SET state = 'approved' WHERE id = ?")
+      .run(id)
+    await gate.save([routine([{ ...TODO, title: "Pay Rowan" }])])
+    const again = resultOf(
+      await gate.propose("rent-note", { slot: FEB, step: 0 })
+    )
+    expect([again.id, again.state]).toEqual([id, "approved"])
+    expect(gate.ran).toEqual([id])
+
+    await gate.save([routine([TODO], { name: "Rent" })])
+    resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 }))
+    expect(gate.ran).toEqual([id, id])
+  })
+})
+
 describe("what the last run still has waiting", () => {
   it("is gone before the next one's exists, with the reason, for a time", async () => {
     await gate.save([rentNote()])
@@ -614,11 +644,43 @@ describe("invariant: a data-plane call can neither store, change nor start a rou
     expect(await nothingStored("rent-note", FEB)).toEqual([409, "stopped"])
   })
 
-  it("refuses a saved one while the stored list does not verify", async () => {
+  it.each([
+    "DELETE FROM control_narrowed",
+    "UPDATE control_narrowed SET payload_json = 'x'",
+  ])(
+    "answers nobody while the stored list does not verify, after %s",
+    async (change) => {
+      await gate.save([rentNote(), BRIEF_ROUTINE])
+      at("2027-02-01T14:00:00.000Z")
+      gate.db.exec(change)
+      const unavailable = [503, "unavailable"]
+      expect(await nothingStored("rent-note", FEB)).toEqual(unavailable)
+      expect(await nothingStored("morning-brief", FEB)).toEqual(unavailable)
+      for (const reply of [
+        await gate.ask("GET", "/routines"),
+        await gate.ask("POST", "/routines/check", {
+          routine: rentNote(),
+          slot: FEB,
+          step: 0,
+        }),
+        await gate.ask("POST", "/routines/rent-note/alert", {
+          slot: FEB,
+          about: "not_run",
+        }),
+      ])
+        expect(refusedAs(reply)).toEqual(unavailable)
+      expect(counted("routine_alerts")).toBe(0)
+    }
+  )
+
+  it("answers nobody either when the list stops verifying during a request", async () => {
     await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
-    gate.db.exec("DELETE FROM control_narrowed")
-    expect(await nothingStored("rent-note", FEB)).toEqual([409, "stopped"])
+    gate.state.mailSenders = () => {
+      gate.db.exec("DELETE FROM control_narrowed")
+      return Promise.resolve([GMAIL])
+    }
+    expect(await nothingStored("rent-note", FEB)).toEqual([503, "unavailable"])
   })
 
   it.each([
@@ -677,6 +739,94 @@ describe("the runs a routine has", () => {
     await gate.save([rentNote()])
     expect(await refusal("2027-01-22")).toEqual([409, "stopped"])
     expect(await refusal("2027-02-30")).toEqual([400, "invalid_request"])
+  })
+
+  it("are for the newest date that is due, wherever the owner is", async () => {
+    await gate.save([routine([TODO, TODO], { when: daily })])
+    // 9:00 on the 22nd has come everywhere at 21:00 UTC, and until then not in the last zone.
+    at("2027-01-22T20:59:00.000Z")
+    resultOf(await gate.propose("rent-note", { slot: "2027-01-21", step: 0 }))
+    at("2027-01-22T21:00:00.000Z")
+    expect(await refusal("2027-01-21", 1)).toEqual([409, "stopped"])
+    resultOf(await gate.propose("rent-note", { slot: "2027-01-22", step: 0 }))
+  })
+
+  it("are for the last month until the next one is due", async () => {
+    await gate.save([routine([TODO])])
+    at("2027-02-28T14:00:00.000Z")
+    resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 }))
+    at("2027-03-05T14:00:00.000Z")
+    await gate.save([routine([TODO, TODO])])
+    expect(await refusal(FEB, 1)).toEqual([409, "stopped"])
+  })
+
+  it("go on after a day when the clock was ahead, and not twice for one date", async () => {
+    await gate.save([routine([TODO], { when: daily })])
+    at("2027-03-10T14:00:00.000Z")
+    const ahead = resultOf(
+      await gate.propose("rent-note", { slot: "2027-03-10", step: 0 })
+    ).id
+    at("2027-01-21T14:00:00.000Z")
+    resultOf(await gate.propose("rent-note", { slot: "2027-01-21", step: 0 }))
+    expect(await refusal("2027-01-20")).toEqual([409, "stopped"])
+    // The day before its own, too, when it is that date already somewhere.
+    at("2027-03-09T14:00:00.000Z")
+    resultOf(await gate.propose("rent-note", { slot: "2027-03-09", step: 0 }))
+    at("2027-03-10T15:00:00.000Z")
+    const before = counted("intents")
+    expect(
+      resultOf(await gate.propose("rent-note", { slot: "2027-03-10", step: 0 }))
+        .id
+    ).toBe(ahead)
+    expect(counted("intents")).toBe(before)
+  })
+
+  it("are for a bill that is not past due and whose time has come", async () => {
+    await gate.save([
+      routine([TODO], { when: { type: "bill", daysBefore: 3, time: "09:00" } }),
+    ])
+    const due = (n: number, date: string) => `bill:${String(n)}:${date}`
+    // January 20, 14:00 UTC: it is the 20th in the last zone and the 21st in the first.
+    expect(await refusal(due(1, "2027-01-19"))).toEqual([409, "stopped"])
+    expect(await refusal(due(2, "2027-01-25"))).toEqual([
+      400,
+      "invalid_request",
+    ])
+    for (const [n, date] of ["2027-01-20", "2027-01-24"].entries())
+      resultOf(
+        await gate.propose("rent-note", { slot: due(n + 3, date), step: 0 })
+      )
+    at("2027-01-21T11:59:00.000Z")
+    resultOf(
+      await gate.propose("rent-note", { slot: due(5, "2027-01-20"), step: 0 })
+    )
+  })
+
+  it("end after so many, which the gate counts by what they proposed", async () => {
+    const ends = { type: "runs", runs: 2 } as const
+    await gate.save([routine([TODO, TODO], { when: mailFromRowan, ends })])
+    const run = (n: number, step = 0) =>
+      gate.propose("rent-note", { slot: mail(n), step })
+    resultOf(await run(1))
+    resultOf(await run(2))
+    // The second may still finish, and a third may not begin.
+    resultOf(await run(2, 1))
+    expect(await refusal(mail(3))).toEqual([409, "stopped"])
+
+    at("2027-01-21T14:00:00.000Z")
+    const more = { ...ends, runs: 3 }
+    await gate.save([
+      routine([TODO, TODO], { when: mailFromRowan, ends: more }),
+    ])
+    resultOf(await run(3))
+    expect(await refusal(mail(4))).toEqual([409, "stopped"])
+
+    // One that is resumed counts from then.
+    at("2027-01-22T14:00:00.000Z")
+    const again = { when: mailFromRowan, ends }
+    await gate.save([routine([TODO, TODO], { ...again, on: false })])
+    await gate.save([routine([TODO, TODO], again)])
+    resultOf(await run(5))
   })
 
   it("end with its last date", async () => {
@@ -762,23 +912,26 @@ describe("why a step was not proposed", () => {
 
   it("is that Gmail would not send it as it is", async () => {
     // As a list saved before eido knew this about Gmail.
-    const { routines } = routinesState(gate.db)
+    const since = "2027-01-01T00:00:00.000Z"
     controlTransaction(gate.db, "narrowing", () => {
       storeNarrowing(gate.db, "routines", {
-        replaces: routinesHash(routines),
         routines: [
-          routine(
-            [
-              {
-                do: "email",
-                account: "gmail",
-                to: ["rowan@hill.example"],
-                subject: "=?utf-8?q?Rent?=",
-                body: "Hello",
-              },
-            ],
-            { when: daily }
-          ),
+          {
+            routine: routine(
+              [
+                {
+                  do: "email",
+                  account: "gmail",
+                  to: ["rowan@hill.example"],
+                  subject: "=?utf-8?q?Rent?=",
+                  body: "Hello",
+                },
+              ],
+              { when: daily }
+            ),
+            since,
+            endsSince: since,
+          },
         ],
       })
     })
@@ -993,6 +1146,35 @@ describe("the routine behind a change", () => {
         state: "executed",
       }),
     ])
+  })
+})
+
+it("says when the same was last done, or that the owner changed what is done since", async () => {
+  await gate.save([routine([TODO], { when: daily })])
+  const run = async (day: string) => {
+    at(`${day}T14:00:00.000Z`)
+    const { id } = resultOf(
+      await gate.propose("rent-note", { slot: day, step: 0 })
+    )
+    return routineOf(gate.db, id)
+  }
+  const named = { id: "rent-note", name: "Note to the landlord" }
+  expect(await run("2027-01-21")).toEqual(named)
+  expect(await run("2027-01-22")).toEqual({
+    ...named,
+    last: "2027-01-21T14:00:00.000Z",
+  })
+  await gate.save([routine([{ ...TODO, title: "Pay Rowan" }], { when: daily })])
+  expect(await run("2027-01-23")).toEqual({ ...named, changed: true })
+  expect(await run("2027-01-24")).toEqual({
+    ...named,
+    last: "2027-01-23T14:00:00.000Z",
+  })
+  // Back as it was: the last time that this was done is still known.
+  await gate.save([routine([TODO], { when: daily })])
+  expect(await run("2027-01-25")).toEqual({
+    ...named,
+    last: "2027-01-22T14:00:00.000Z",
   })
 })
 

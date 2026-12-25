@@ -28,14 +28,12 @@ import { ASSISTANT_TOOLS, offeredTools } from "./tools"
 // A suggestion as the remote assistant makes it, through the server that answers it.
 
 let gate: RoutineGate
-let notified: number
 beforeEach(() => {
   vi.useFakeTimers({
     toFake: ["Date"],
     now: Date.parse("2027-01-20T14:00:00.000Z"),
   })
   gate = routineGate()
-  notified = 0
   ceiling = undefined
   open({ email: 1, todos: 1 })
 })
@@ -72,9 +70,6 @@ let ceiling: readonly AssistantSurface[] | undefined
 const context = () =>
   contextOf(gate, {
     ...(ceiling === undefined ? {} : { surfaces: ceiling }),
-    notifyPending: () => {
-      notified += 1
-    },
     ...(gate.state.mailSenders === undefined
       ? {}
       : { mailSenders: gate.state.mailSenders }),
@@ -116,6 +111,12 @@ const email = (more: object = {}) => ({
   body: "Hello Rowan",
   ...more,
 })
+/** Another routine than `suggestion()`, by what it does. */
+const other = (name: string) =>
+  suggestion({ name, steps: [{ do: "todo", title: `Call ${name}` }] })
+const decline = () => {
+  expect(declineSuggested(gate.db, waiting()[0]?.id ?? "")).toBe(true)
+}
 const waiting = () => suggestedRoutines(gate.db).map(({ routine: own }) => own)
 
 describe("propose_routine", () => {
@@ -128,7 +129,6 @@ describe("propose_routine", () => {
     const [own] = waiting()
     expect(own).toEqual({ ...rentNote(), id: own?.id })
     expect(validateGateRoutine(own).ok).toBe(true)
-    expect(notified).toBe(1)
     expect(
       auditRows(gate.db)
         .slice(-2)
@@ -189,12 +189,21 @@ describe("propose_routine", () => {
       }),
       "anyone can have an address at gmail.com, so name the whole address",
     ],
+    [
+      "an end by mail from someone with more than an address",
+      suggestion({
+        ends: {
+          type: "mail",
+          people: { name: "Rowan", match: ["Rowan <rowan@hill.example>"] },
+        },
+      }),
+      "write whose mail it is as a bare address such as name@example.com, or a domain, in plain small letters",
+    ],
   ])("refuses %s", async (_what, args, message) => {
     const answer = await call(args)
     expect(answer.isError).toBe(true)
     expect(answer.text).toContain(message)
     expect(waiting()).toEqual([])
-    expect(notified).toBe(0)
   })
 
   it("keeps the same suggestion once, and at most five", async () => {
@@ -203,9 +212,13 @@ describe("propose_routine", () => {
       state: "suggested",
       duplicate: true,
     })
-    expect(notified).toBe(1)
-    for (const name of ["2", "3", "4", "5"]) await call(suggestion({ name }))
-    const full = await call(suggestion({ name: "6" }))
+    // It is the same one under another name, or with an alert.
+    for (const more of [{ name: "Rent" }, { alert: true }])
+      expect(JSON.parse((await call(suggestion(more))).text)).toMatchObject({
+        duplicate: true,
+      })
+    for (const name of ["2", "3", "4", "5"]) await call(other(name))
+    const full = await call(other("6"))
     expect([full.isError, full.text]).toEqual([
       true,
       "5 suggested routines already wait for the owner; ask them to look at those in eido first",
@@ -221,15 +234,33 @@ describe("propose_routine", () => {
 
   it("does not ask again for a month what the owner turned down", async () => {
     await call(suggestion())
-    const [own] = waiting()
-    expect(declineSuggested(gate.db, own?.id ?? "")).toBe(true)
-    expect((await call(suggestion())).text).toContain(
-      "turned this same routine"
-    )
+    decline()
+    for (const more of [{}, { name: "Rent" }, { alert: true }])
+      expect((await call(suggestion(more))).text).toContain(
+        "turned this same routine"
+      )
     expect(waiting()).toEqual([])
     vi.setSystemTime(Date.parse("2027-02-20T14:00:00.000Z"))
     await call(suggestion())
     expect(waiting()).toHaveLength(1)
+  })
+
+  it("suggests nothing for a day after the owner turned down three", async () => {
+    const at = (iso: string) => vi.setSystemTime(Date.parse(iso))
+    for (const [hour, name] of ["14", "15", "16"].entries()) {
+      at(`2027-01-20T${name}:00:00.000Z`)
+      expect((await call(other(String(hour)))).isError).toBe(false)
+      decline()
+    }
+    at("2027-01-21T13:59:00.000Z")
+    const refused = await call(other("4"))
+    expect([refused.isError, refused.text]).toEqual([
+      true,
+      "the owner turned down 3 suggested routines in the last 24 hours, so eido takes no more for now; do not suggest another before tomorrow",
+    ])
+    expect(waiting()).toEqual([])
+    at("2027-01-21T14:00:00.000Z")
+    expect((await call(other("4"))).isError).toBe(false)
   })
 })
 
@@ -321,7 +352,13 @@ describe("invariant: a remote assistant's suggestion is never in force", () => {
       409
     )
     expect((await gate.ask("GET", "/routines")).body).toEqual({
-      routines: [{ routine: BRIEF_ROUTINE, since: "2020-01-01T00:00:00.000Z" }],
+      routines: [
+        {
+          routine: BRIEF_ROUTINE,
+          since: "2020-01-01T00:00:00.000Z",
+          endsSince: "2020-01-01T00:00:00.000Z",
+        },
+      ],
     })
     expect(gate.ran).toEqual([])
     // Only the owner's signature does it.

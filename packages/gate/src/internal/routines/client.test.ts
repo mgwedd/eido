@@ -73,7 +73,11 @@ it(
   "lists, checks, proposes the same step once, and alerts",
   async () => {
     expect(await client.list()).toEqual([
-      { routine: BRIEF_ROUTINE, since: "2020-01-01T00:00:00.000Z" },
+      {
+        routine: BRIEF_ROUTINE,
+        since: "2020-01-01T00:00:00.000Z",
+        endsSince: "2020-01-01T00:00:00.000Z",
+      },
     ])
     await gate.save([rentNote({ alert: true })])
     const step = { slot: "2027-02-01", step: 0 }
