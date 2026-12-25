@@ -343,6 +343,7 @@ describe("what lapsed, below what waits", () => {
     await show()
     expect(page.title()).toBe("Nothing is waiting")
     expect(fold()?.textContent).toBe("1 lapsed")
+    forgetQueue()
     serve({})
     forgetQueue()
     await show({ params: { intent: "x" } })

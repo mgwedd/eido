@@ -623,6 +623,7 @@ test("a change that lapsed says so and why, not that it was turned down", async 
   expect(items[0]).toMatch(/You asked for it again$/)
   expect(items[1]).toMatch(/^LapsedBy eido, .*\. It waited too long$/)
 })
+
 test.each([
   ["eido", ["intent.proposed"]],
   ["Claude", ["intent.remote_proposed", "intent.proposed"]],
