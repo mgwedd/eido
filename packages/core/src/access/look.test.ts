@@ -16,6 +16,8 @@ import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { cachedText, fakeModel, nothingUnasked } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
+import { insertObligation } from "../ledger/store"
+import { owe } from "../prepared/prepared.test-support"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import { createLook } from "./look"
 import type { LookDeps } from "./look"
@@ -660,5 +662,89 @@ describe("look_texts", () => {
       for (const said of [facts, answer, model.prompts, cachedText(db)])
         expect(JSON.stringify(said)).not.toMatch(/Maple7Lantern|482913/)
     }
+  })
+})
+
+describe("look, for what is owed a reply", () => {
+  const MARCH = Date.parse("2030-03-01T12:00:00.000Z")
+  const march = () => setUp(fakeModel(), { now: () => MARCH })
+  const owedIds = async (
+    over: Parameters<typeof ask>[0] = {}
+  ): Promise<string[]> => {
+    const { items } = await march().look(ask({ owed: true, ...over }), never)
+    return items.map(({ id }) => id)
+  }
+
+  it("gives the mail of each thread that somebody waits on, newest first", async () => {
+    await owe(db, {
+      thread: "lease",
+      entityId,
+      mails: [{ body: "Hello." }, { body: "Can we renew the lease?" }],
+    })
+    await owe(db, {
+      thread: "boat",
+      entityId,
+      mails: [
+        {
+          subject: "Boat",
+          body: "Is the boat sold?",
+          date: "2030-02-20T08:00:00.000Z",
+        },
+      ],
+    })
+    await owe(db, {
+      thread: "answered",
+      entityId,
+      status: "done",
+      mails: [{ body: "Did you get this?" }],
+    })
+    await owe(db, {
+      thread: "asked",
+      entityId,
+      direction: "waiting",
+      mails: [{ body: "Could you call?" }],
+    })
+    expect(await owedIds()).toEqual([sha("boat-1"), sha("lease-2")])
+    // Without it, the look gives every mail.
+    expect(await owedIds({ owed: false })).toHaveLength(5)
+    expect(await owedIds({ days: 10 })).toEqual([sha("boat-1")])
+    expect(await owedIds({ about: "the lease" })).toEqual([sha("lease-2")])
+    const cut = await march().look(ask({ owed: true, limit: 1 }), never)
+    expect(cut).toMatchObject({ more: true, items: [{ id: sha("boat-1") }] })
+  })
+
+  it("gives no mail until the sent mail is in, when an answered thread still looks owed", async () => {
+    await owe(db, { thread: "lease", entityId, mails: [{ body: "Renew?" }] })
+    db.exec("DELETE FROM cursors WHERE stream = 'sent-complete'")
+    expect(await owedIds()).toEqual([])
+  })
+
+  it("gives the day of texts with the question in it, and no mail beside it", async () => {
+    await owe(db, { thread: "lease", entityId, mails: [{ body: "Renew?" }] })
+    await syncTexts(db, entityId, [
+      text("t1", "2030-02-26T09:00:00Z", "I am off."),
+      text("t2", "2030-02-27T09:00:00Z", "Can you call me?"),
+      text("t3", "2030-02-27T09:05:00Z", "It is about the boat."),
+    ])
+    const question = db
+      .prepare("SELECT sha256 FROM message_facts WHERE guid = 't2'")
+      .get()?.["sha256"]
+    await insertObligation(db, {
+      entityId,
+      action: `Reply to ${MIRA}`,
+      status: "open",
+      docId: String(question),
+      span: { start: 0, end: 3 },
+      direction: "owed",
+      threadId: "texts",
+      anchorMessageId: String(question),
+    })
+    const { items } = await march().look(
+      ask({ area: "texts", owed: true }),
+      never
+    )
+    expect(items).toMatchObject([{ id: question, addresses: [MIRA] }])
+    expect(await owedIds()).toEqual([sha("lease-1")])
+    expect(await owedIds({ area: "docs" })).toEqual([])
   })
 })

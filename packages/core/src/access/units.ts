@@ -99,6 +99,8 @@ export interface UnitQuery {
   about?: string
   /** Items at the start to pass over, for the next page. */
   skip?: number
+  /** Only the items at these places, in this order. `since` then does not count. */
+  among?: readonly UnitRef[]
 }
 
 /** An item by where it is stored, without its text. */
@@ -563,7 +565,7 @@ export function createUnitReader(
       const most = skip + query.limit
       const words = searchWords(query.about)
       const units = new Map<string, AccessUnit>()
-      for (const ref of refs({ ...query, limit: MOST_PLACES })) {
+      for (const ref of query.among ?? refs({ ...query, limit: MOST_PLACES })) {
         const unit = read(ref)
         if (unit === undefined) continue
         // The index holds the passwords and codes that `read` took out.

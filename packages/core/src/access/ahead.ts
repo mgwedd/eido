@@ -4,7 +4,9 @@ import { ACCESS_AREAS } from "@eido/schemas"
 import type { AccessArea } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
+import { writeQueueFor } from "../db/write-queue"
 import { dropSummaries, pruneAccess, readSummary } from "./cache"
+import { awaitedItems, keyOf, placeOf, settleItem } from "./feed"
 import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import {
@@ -93,6 +95,8 @@ export function createAhead(deps: AheadDeps): Ahead {
   const abort = new AbortController()
   const { signal } = abort
   const wanted = new Map<string, Wanted>()
+  /** What was asked of an item and the model gave nothing for: tried again when it is due. */
+  const lacking = new Map<string, Wanted>()
   const failing = new Map<string, { failures: number; retryAt: number }>()
   /** Files and mails with everything ready under these rules. Only who their sender is changes. */
   const done = new Set<string>()
@@ -183,6 +187,13 @@ export function createAhead(deps: AheadDeps): Ahead {
     return dropping
   }
 
+  /** A caller that was given the item as it was gets it again with what was made. */
+  async function settle(unit: AccessUnit): Promise<void> {
+    const { area } = unit
+    if (area !== "calendar")
+      await writeQueueFor(db).run(() => settleItem(db, area, keyOf(unit), true))
+  }
+
   async function run(): Promise<void> {
     // Again before each run: one may have been written while the rules changed.
     if (layers !== undefined) await dropClosed(layers)
@@ -195,9 +206,14 @@ export function createAhead(deps: AheadDeps): Ahead {
     doneBy = by
     let asked = 0
     /** Prepares what is at a place. False once this run has asked the model often enough. */
-    const next = async (ref: UnitRef, first?: Wanted): Promise<boolean> => {
+    const next = async (
+      ref: UnitRef,
+      first?: Wanted,
+      awaited = false
+    ): Promise<boolean> => {
       if (
         first === undefined &&
+        !awaited &&
         ref.kind === "document" &&
         done.has(ref.sha256)
       )
@@ -205,12 +221,18 @@ export function createAhead(deps: AheadDeps): Ahead {
       await breathe()
       signal.throwIfAborted()
       const unit = reader.read(ref)
+      if (unit === undefined) return true
       await breathe()
-      const result =
-        unit === undefined ? undefined : await prepare(unit, first, model)
-      if (result?.asked === true) asked += 1
-      if (ref.kind === "document" && result?.whole === true)
-        done.add(ref.sha256)
+      const key = unitKey(unit)
+      const wants = first ?? lacking.get(key)
+      const { asked: used, whole } = await prepare(unit, wants, model)
+      if (used) asked += 1
+      if (whole) {
+        lacking.delete(key)
+        await settle(unit)
+        if (ref.kind === "document") done.add(ref.sha256)
+      } else if (wants !== undefined && lacking.size < MAX_WANTED)
+        lacking.set(key, wants)
       return asked < ITEMS_PER_RUN
     }
     for (const [key, first] of [...wanted]) {
@@ -218,6 +240,14 @@ export function createAhead(deps: AheadDeps): Ahead {
       // Closed since somebody asked for it.
       if (rules === undefined || !opensArea(rules, first.area)) continue
       if (!(await next(first.ref, first))) break
+    }
+    // What an earlier core promised too: a caller still waits for these.
+    for (const { area, key } of awaitedItems(db)) {
+      if (asked >= ITEMS_PER_RUN) break
+      const ref = placeOf(db, area, key)
+      if (ref !== undefined && reader.read(ref) !== undefined)
+        await next(ref, undefined, true)
+      else await writeQueueFor(db).run(() => settleItem(db, area, key, false))
     }
     if (rules !== undefined) {
       // An area closed to everyone is not looked in at all.

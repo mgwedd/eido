@@ -28,6 +28,7 @@ import { readProtonInboxState } from "./inbox-state"
 import { callSource } from "./source"
 import type { ProtonMailSource } from "./source"
 import { healthAwareSyncRunner } from "../health-aware-sync"
+import { recordedSync, syncBehind, syncOff } from "../sync-runs"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 
 export const CONNECTOR = "proton"
@@ -213,6 +214,7 @@ export async function syncFolder(
   const resynced =
     stored?.uidvalidity !== undefined &&
     stored.uidvalidity !== state.uidValidity
+  if (resynced || stored === null) await syncBehind(db, CONNECTOR_NAME)
   if (resynced) {
     // The server renumbered the folder: the old UID cursor means nothing. Start again from UID 1.
     await writeQueueFor(db).run(() => {
@@ -391,7 +393,12 @@ export async function syncProtonWithHealth(
   entities: IngestEntities,
   options: SyncOptions = {}
 ) {
-  return healthAwareSyncRunner(gate)(CONNECTOR_NAME, () =>
-    syncProton(db, source, config, entities, options)
+  return healthAwareSyncRunner(gate)(
+    CONNECTOR_NAME,
+    () =>
+      recordedSync(db, CONNECTOR_NAME, () =>
+        syncProton(db, source, config, entities, options)
+      ),
+    () => syncOff(db, CONNECTOR_NAME)
   )
 }

@@ -1,7 +1,4 @@
-import type { DatabaseSync } from "node:sqlite"
 import type {
-  AccessArea,
-  AccessTopicMatches,
   GateAssistantLookFacts,
   GateAssistantLookFound,
   GateAssistantLookTexts,
@@ -14,19 +11,26 @@ import {
   viewHolds,
   viewItem,
 } from "@eido/schemas"
-import { queuedModelClient } from "../extraction/ingest"
-import type { WantedUnit } from "./ahead"
 import { readSummary, readTopics } from "./cache"
-import { factsOf } from "./facts"
-import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
+import {
+  DAY_MS,
+  LOOK_DEADLINE_MS,
+  MAX_ANSWER_BYTES,
+  asking,
+  bytes,
+  createFacts,
+  orNothing,
+  within,
+} from "./facts"
+import type { Facts, FactsDeps } from "./facts"
+import { summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
-import type { AccessRules } from "./rules"
+import { owedPlaces } from "./owed"
 import { TOPIC_LINE, summaryLength } from "./summary"
 import type { SummaryWanted } from "./summary"
 import { breathe, cutToWords } from "./text"
-import { SENSITIVE_TOPIC, isSensitive, matchesOf } from "./topics"
-import type { AccessTopic, Sure } from "./topics"
-import type { AccessUnit, UnitReader, UnitRef } from "./units"
+import { SENSITIVE_TOPIC, isSensitive } from "./topics"
+import type { AccessUnit } from "./units"
 
 // Core's answers to the gate's `look` and `look_texts` jobs (ADR 0023). The first says which items
 // a remote agent's request matches, as facts and never content; the gate decides on each, and the
@@ -42,39 +46,13 @@ type LookTextsJob = Extract<Job, { kind: "look_texts" }>
 type Fact = GateAssistantLookFacts["items"][number]
 type Text = GateAssistantLookTexts["items"][number]
 
-/** How long either job may take, just inside the gate's own wait for a quick job (10 s). */
-export const LOOK_DEADLINE_MS = 8_000
-/** How long the gate has to ask for the texts of what a look reported. */
-const REPORTED_MS = 2 * 60_000
-/** The gate refuses an answer over 64 KiB; this leaves room for its envelope. */
-export const MAX_ANSWER_BYTES = 60 * 1024
 const MAX_TEXT_CHARS = 40_000
-const DAY_MS = 86_400_000
 /** Summaries one search has written later, for items it could match by nothing else. */
 const MOST_WANTED = 10
 /** How long the list of threads waits to hear which model there is. */
 const MODEL_WAIT_MS = 2_000
 
-export interface LookDeps {
-  db: DatabaseSync
-  reader: UnitReader
-  /** The model on the Mac; rejects when there is none or it is away. */
-  model: () => Promise<AccessModel>
-  /** Whether the owner's rules, as last heard, give anyone anything in an area. */
-  opensArea: (area: AccessArea) => boolean
-  /** Whether the owner's rules could give anyone something of this item. */
-  worthJudging: (unit: AccessUnit) => boolean
-  /** Items somebody just asked for whose judgement or summary was not ready. */
-  wanted: (
-    unit: WantedUnit,
-    topics: readonly AccessTopic[],
-    summary?: SummaryWanted
-  ) => void
-  /** The owner's words for sensitive subjects. */
-  terms: () => AccessRules["terms"]
-  now?: () => number
-  deadlineMs?: number
-}
+export type LookDeps = FactsDeps
 
 export interface Look {
   /**
@@ -93,109 +71,19 @@ export interface Look {
   ) => Promise<GateAssistantLookTexts>
 }
 
-/** What a look reported of an item, so its texts are those of the version that was judged. */
-interface Reported {
-  ref: UnitRef
-  version: string
-  at: number
-  /** Another look saw another version meanwhile, so nobody can say which one was decided on. */
-  changed: boolean
-}
-
-const bytes = (value: unknown): number =>
-  Buffer.byteLength(JSON.stringify(value))
-
-/** Runs `work` with a signal that aborts at the deadline, or when `signal` does. */
-async function within<T>(
-  ms: number,
-  signal: AbortSignal,
-  work: (signal: AbortSignal) => Promise<T>
-): Promise<T> {
-  const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), ms)
-  try {
-    return await work(AbortSignal.any([signal, timeout.signal]))
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/** `work`, or undefined once `signal` aborts or when it fails: the answer then goes without it. */
-function orNothing<T>(
-  work: Promise<T>,
-  signal: AbortSignal
-): Promise<T | undefined> {
-  return new Promise((resolve) => {
-    const stop = (): void => resolve(undefined)
-    if (signal.aborted) stop()
-    signal.addEventListener("abort", stop, { once: true })
-    work.then(resolve, stop)
-  })
-}
-
-export function createLook(deps: LookDeps): Look {
+export function createLook(
+  deps: LookDeps,
+  /** Shared with the job that reports changes, whose texts are asked for here too. */
+  facts: Facts = createFacts(deps)
+): Look {
   const { db, reader } = deps
   const now = deps.now ?? Date.now
   const deadlineMs = deps.deadlineMs ?? LOOK_DEADLINE_MS
-  const reported = new Map<string, Reported>()
-
-  function report(unit: AccessUnit): void {
-    const before = reported.get(unit.id)
-    reported.set(unit.id, {
-      ref: unit.ref,
-      version: unit.version,
-      at: now(),
-      changed:
-        before !== undefined &&
-        (before.changed || before.version !== unit.version),
-    })
-  }
-
-  function forget(): void {
-    for (const [id, { at }] of reported)
-      if (now() - at > REPORTED_MS) reported.delete(id)
-  }
-
-  /** Behind the owner's own questions, and ahead of the work nobody waits for. */
-  const asking = (model: AccessModel, signal: AbortSignal) => ({
-    db,
-    client: queuedModelClient(model.queue, "assistant"),
-    model,
-    signal,
-  })
-
-  /** What the model says of a unit: from the cache, or asked now while there is time. */
-  async function judge(
-    unit: AccessUnit,
-    topics: readonly AccessTopic[],
-    model: AccessModel | undefined,
-    signal: AbortSignal
-  ): Promise<{ matches: AccessTopicMatches; sensitive: boolean }> {
-    const asked = [SENSITIVE_TOPIC, ...topics]
-    if (model === undefined) {
-      if (deps.worthJudging(unit)) deps.wanted(unit, asked)
-      return matchesOf(topics, new Map())
-    }
-    let judged: ReadonlyMap<string, Sure> = judgedUnit(
-      db,
-      unit,
-      asked,
-      model.modelId
-    )
-    if (judged.size < asked.length && deps.worthJudging(unit)) {
-      judged =
-        (await orNothing(
-          judgeUnit(asking(model, signal), unit, asked),
-          signal
-        )) ?? judged
-      if (judged.size < asked.length) deps.wanted(unit, asked)
-    }
-    return matchesOf(topics, judged)
-  }
 
   async function summary(
     unit: AccessUnit,
     wanted: SummaryWanted,
+    followed: boolean,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<string | undefined> {
@@ -212,10 +100,10 @@ export function createLook(deps: LookDeps): Look {
       model === undefined
         ? undefined
         : await orNothing(
-            summarizeUnit(asking(model, signal), unit, length, hidden),
+            summarizeUnit(asking(db, model, signal), unit, length, hidden),
             signal
           )
-    if (made === undefined) deps.wanted(unit, [], wanted)
+    if (made === undefined) await facts.want(unit, [], followed, wanted)
     // A shorter one is within what the reader may have, and better than none.
     return made ?? stored?.text
   }
@@ -223,12 +111,13 @@ export function createLook(deps: LookDeps): Look {
   async function textOf(
     asked: LookTextsJob["items"][number],
     unit: AccessUnit,
+    followed: boolean,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<Text> {
     const { part, cap, hide } = asked
     const text: Text = {
-      id: unit.id,
+      id: asked.id,
       names: [...unit.names],
       ...(unit.who === undefined ? {} : { who: unit.who }),
       ...(unit.when === undefined ? {} : { when: unit.when.slice(0, 40) }),
@@ -240,6 +129,7 @@ export function createLook(deps: LookDeps): Look {
       const line = await summary(
         unit,
         { length: TOPIC_LINE, hide },
+        followed,
         model,
         signal
       )
@@ -252,7 +142,7 @@ export function createLook(deps: LookDeps): Look {
       return { ...text, text: cutToWords(unit.text, MAX_TEXT_CHARS) }
     const length = summaryLength(cap)
     if (length === 0 || unit.text === "") return text
-    const made = await summary(unit, { length, hide }, model, signal)
+    const made = await summary(unit, { length, hide }, followed, model, signal)
     return made === undefined
       ? { ...text, later: true }
       : { ...text, summary: made }
@@ -357,15 +247,19 @@ export function createLook(deps: LookDeps): Look {
     },
     look: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {
-        forget()
+        facts.forget()
         // The gate asks only about what is open. A mistake there must not get the owner's texts.
         if (!deps.opensArea(job.area)) return { items: [], more: false }
+        const since = new Date(now() - job.days * DAY_MS)
         const { units, more } = reader.list({
           area: job.area,
-          since: new Date(now() - job.days * DAY_MS),
+          since,
           limit: job.limit,
           ...(job.skip === undefined ? {} : { skip: job.skip }),
           ...(job.about === undefined ? {} : { about: job.about }),
+          ...(job.owed === true
+            ? { among: owedPlaces(db, job.area, since, new Date(now())) }
+            : {}),
         })
         const model =
           units.length === 0
@@ -375,36 +269,25 @@ export function createLook(deps: LookDeps): Look {
         let size = 0
         for (const unit of units) {
           await breathe()
-          const { matches, sensitive } = await judge(
-            unit,
-            job.topics,
-            model,
-            deadline
-          )
-          const fact: Fact = {
-            ...factsOf(unit),
-            matches,
-            sensitive,
-            length: unit.length,
-          }
+          const fact = await facts.factOf(unit, job.topics, model, deadline)
           size += bytes(fact) + 1
           if (size > MAX_ANSWER_BYTES) return { items, more: true }
           items.push(fact)
-          report(unit)
+          facts.report(unit)
         }
         signal.throwIfAborted()
         return { items, more }
       }),
     find: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {
-        forget()
+        facts.forget()
         const words = searchWords(job.about)
         const model = await orNothing(deps.model(), deadline)
         const items: GateAssistantLookFound["items"] = []
         let wanted = 0
         for (const asked of job.items) {
           await breathe()
-          const known = reported.get(asked.id)
+          const known = facts.known(asked.id)
           const unit = known === undefined ? undefined : reader.read(known.ref)
           if (known === undefined || unit === undefined) continue
           if (!deps.opensArea(unit.area) || known.changed) continue
@@ -419,7 +302,7 @@ export function createLook(deps: LookDeps): Look {
       }),
     texts: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {
-        forget()
+        facts.forget()
         const model = job.items.some(
           ({ part }) => part === "summary" || part === "about"
         )
@@ -428,9 +311,8 @@ export function createLook(deps: LookDeps): Look {
         const items: Text[] = []
         for (const asked of job.items) {
           await breathe()
-          const known = reported.get(asked.id)
+          const known = facts.take(asked.id)
           const unit = known === undefined ? undefined : reader.read(known.ref)
-          reported.delete(asked.id)
           // Not reported, or gone since: there is nothing to say about it.
           if (known === undefined || unit === undefined) continue
           // Closed since it was reported.
@@ -440,7 +322,7 @@ export function createLook(deps: LookDeps): Look {
             items.push({ id: asked.id, later: true })
             continue
           }
-          items.push(await textOf(asked, unit, model, deadline))
+          items.push(await textOf(asked, unit, known.followed, model, deadline))
         }
         signal.throwIfAborted()
         return { items: fitted(items) }
