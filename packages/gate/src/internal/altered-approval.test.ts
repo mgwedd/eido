@@ -32,7 +32,13 @@ import { createExecutor } from "./executor"
 import type { UpstreamWriter, WriteRequest } from "./executor"
 import type { FileHelper } from "./files/file-helper"
 import type { Handler, Reply } from "./http"
-import { propose, remoteIntentStatus, intentHistory } from "./intents"
+import {
+  propose,
+  remoteIntentStatus,
+  intentHistory,
+  recentRemoteTwin,
+  decidePending,
+} from "./intents"
 import type { ProposeInput } from "./intents"
 import { phoneHandler } from "./phone-routes"
 import type { PhoneState } from "./phone-routes"
@@ -1042,6 +1048,18 @@ describe("never a second send", () => {
         party: "claude",
       })
     ).toMatchObject({ duplicate: true, intentId: id })
+  })
+
+  it("finds the one that was put up again and sent when the same is asked for once more", async () => {
+    openRules(s.db, 1)
+    const id = await altered(undefined, { party: "claude" })
+    const { intentId } = await resent(id)
+    decidePending(s.db, intentId, "approved", "approver")
+    expect(copyOf(id)).toBe(EMPTY)
+    const twin = (intent: Intent) =>
+      recentRemoteTwin(s.db, intent, "claude", new Date(0).toISOString())?.id
+    expect(twin(email())).toBe(intentId)
+    expect(twin(email(ALTERED))).toBeUndefined()
   })
 
   it("invariant: warns of the approved email again when it is put up again, and not in the altered row's words", async () => {

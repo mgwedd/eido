@@ -1014,11 +1014,13 @@ function firstAlike(
   intentId: string,
   same: (row: Record<string, unknown>) => boolean
 ): boolean {
-  // One that was altered is told by the copy that was approved, which stays while it waits again.
+  // What was altered holds other words since. The one put up again in its place has those approved.
   const first = db
     .prepare(
-      `SELECT COALESCE(s.payload_json, i.payload_json) AS payload_json
-       FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id WHERE i.id = ?`
+      `WITH RECURSIVE again (id) AS (
+         SELECT ? UNION SELECT r.intent_id FROM again a JOIN altered_resends r ON r.original_id = a.id)
+       SELECT i.payload_json FROM again a JOIN intents i ON i.id = a.id
+       WHERE NOT EXISTS (SELECT 1 FROM altered_resends r WHERE r.original_id = a.id)`
     )
     .get(chainOf(db, intentId).first)
   return first !== undefined && same(first)

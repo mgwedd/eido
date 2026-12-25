@@ -18,7 +18,10 @@ export function settleRestored(db: DatabaseSync): number | undefined {
   )
     return undefined
   const count = atomically(db, () => {
-    endUntold(db, Date.now(), () => RESTORED_REASON)
+    // By the last that is known: what was still in time then may have run since.
+    const last = db.prepare("SELECT MAX(ts) AS ts FROM audit_log").get()
+    const then = Date.parse(String(last?.["ts"]))
+    if (!Number.isNaN(then)) endUntold(db, then, () => RESTORED_REASON)
     const gone = unfinished(db).filter((id) => letGo(db, id, RESTORED_REASON))
     db.prepare("DELETE FROM sessions").run()
     append(db, {

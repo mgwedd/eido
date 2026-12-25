@@ -422,27 +422,25 @@ describe("invariant: a status never says when an event begins that the owner may
   )
 
   it.each([
-    ["restored", "calendar.delete", 5, 29 * DAY],
-    ["without a writer", "calendar.delete", 5, 29 * DAY],
-    ["closed", "calendar.delete", 5, 29 * DAY],
+    ["restored", { state: "rejected", reason: "restored" }],
+    ["without a writer", { state: "lapsed" }],
+    ["closed", { state: "lapsed" }],
   ] as const)(
     "tells no more of one that was over before everything was %s",
-    (how, kind, hours, later) => {
+    (how, told) => {
       openRules(s.db, 1, { hide: ["when"] })
-      const [over, live] = [hours, 60 * 24].map((at) =>
-        waiting(sample(kind, { eventUid: `e${String(at)}` }), {
+      const [over, live] = [5, 60 * 24].map((at) =>
+        waiting(sample("calendar.delete", { eventUid: `e${String(at)}` }), {
           party: "claude",
           eventStart: from(at * HOUR),
         })
       ) as [string, string]
-      wait(hours * HOUR + HOUR)
+      wait(6 * HOUR)
       expireAllLapsed(s.db, Date.now())
-      wait(later)
+      wait(29 * DAY)
       endAll(how)
-      expect(remoteIntentStatus(s.db, live, "claude")).toEqual({ state: "lapsed" })
-      expect(remoteIntentStatus(s.db, over, "claude")).toEqual(
-        remoteIntentStatus(s.db, live, "claude")
-      )
+      expect(remoteIntentStatus(s.db, live, "claude")).toEqual(told)
+      expect(remoteIntentStatus(s.db, over, "claude")).toEqual(told)
     }
   )
 
