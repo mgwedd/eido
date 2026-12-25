@@ -60,7 +60,7 @@ const waitingToGo = {
       state: "pending",
       origin: "reactive",
       createdAt: "2026-10-18T10:00:00Z",
-      title: "Move to Eido Trash: boat/Slip 22 lease.pdf",
+      title: "Move to eido trash: boat/Slip 22 lease.pdf",
       subtitle: "docs/boat/Slip 22 lease.pdf",
     },
   ],
@@ -157,7 +157,7 @@ describe("the documents card", () => {
   test("a file that waits to be moved says so", async () => {
     core(undefined, waitingToGo)
     await page.show(<DocumentsView size="card" />)
-    expect(rows()[0]).toContain("Move to Eido Trash waits for you")
+    expect(rows()[0]).toContain("Move to eido trash waits for you")
     expect(rows()[1]).not.toContain("Waiting for you")
   })
 })
