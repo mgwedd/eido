@@ -20,6 +20,7 @@ import { Note, Said } from "@/components/replies/parts"
 import { usePrepared } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
 import { FlowLine, ThingRow, ThingRows } from "@/components/things/marks"
+import { useSecondPressOver, useStillFirst } from "@/hooks/use-second-press"
 import { tapEffect } from "@/lib/approval/sign"
 import { enrolUrl } from "@/lib/enrol"
 import { recipients, type Held } from "@/lib/replies/approve"
@@ -158,6 +159,7 @@ function WriteReply({
   full,
   from,
   namesFrom,
+  cameUp,
   done,
 }: {
   waiter: Waiter
@@ -168,6 +170,7 @@ function WriteReply({
   full: boolean
   from: string | null
   namesFrom: boolean
+  cameUp: boolean
   done: React.ReactNode
 }) {
   const box = React.useRef<HTMLTextAreaElement>(null)
@@ -184,6 +187,11 @@ function WriteReply({
   const gaps = gapsIn(text)
   const notReady = working || isUnfinished(text)
   const note = prepared === null ? null : preparedNote(prepared)
+  // Not the text in the box: that changes only by the owner's own hand.
+  const pressable = useSecondPressOver(
+    JSON.stringify([to, from, options.map(({ body }) => body)]),
+    cameUp
+  )
   // eido can be asked for a draft again only where it could write one.
   const canDraft =
     waiter.channel === "mail" &&
@@ -273,7 +281,7 @@ function WriteReply({
             )}
             signing={signing}
             returnTo={returnTo(waiter)}
-            disabled={notReady || to === null}
+            disabled={notReady || to === null || !pressable}
             onConfirm={() => {
               if (to !== null) replies.send(waiter, to, text, from)
             }}
@@ -283,7 +291,7 @@ function WriteReply({
           <Button
             variant="outline"
             className={ACTION}
-            disabled={notReady || to === null || signing.offline}
+            disabled={notReady || to === null || signing.offline || !pressable}
             onClick={() => replies.save(waiter, text)}
           >
             Save as draft
@@ -311,6 +319,7 @@ function HeldReply({
   held,
   note,
   signing,
+  cameUp,
   onApprove,
   onDiscard,
 }: {
@@ -318,11 +327,13 @@ function HeldReply({
   held: Held
   note: React.ReactNode
   signing: Signing
+  cameUp: boolean
   /** Both absent while one of them is on its way. */
   onApprove?: () => void
   onDiscard?: () => void
 }) {
   const { message, injection } = held
+  const pressable = useSecondPressOver(JSON.stringify(held), cameUp)
   return (
     <Folds>
       <InjectionFlag injection={injection} />
@@ -354,7 +365,7 @@ function HeldReply({
           strength={held.strength}
           signing={signing}
           returnTo={returnTo(waiter)}
-          disabled={onApprove === undefined}
+          disabled={onApprove === undefined || !pressable}
           onConfirm={onApprove}
         />
         <Button
@@ -496,6 +507,7 @@ export function ReplyBox({
   full,
   from,
   namesFrom,
+  cameUp,
   done,
   now,
   children,
@@ -508,6 +520,8 @@ export function ReplyBox({
   from: string | null
   /** The owner has more than one, so it is said. */
   namesFrom: boolean
+  /** The conversation opened by itself. */
+  cameUp: boolean
   /** The button that closes this without an answer. */
   done: React.ReactNode
   now: Date
@@ -520,6 +534,13 @@ export function ReplyBox({
   const phase = replies.phaseOf(waiter)
   /** False for a reply that had gone before this opened. */
   const [waited] = React.useState(() => markOf(phase) === "waits")
+  // Once a press changed what stands here, whatever comes after it came up by itself too.
+  const step =
+    phase.step !== "working" ? phase.step : phase.held ? "held" : "write"
+  const opened = useStillFirst(
+    prepared.status === "loading" ? undefined : `${step} ${prepared.status}`
+  )
+  const comesUp = cameUp || !opened
   const reply = React.useRef<HTMLDivElement>(null)
   const before = React.useRef(phase.step)
   React.useEffect(() => {
@@ -560,6 +581,7 @@ export function ReplyBox({
             held={phase.held}
             note={<Note>{phase.label}</Note>}
             signing={signing}
+            cameUp={comesUp}
           />
         ) : phase.step === "write" || phase.step === "working" ? (
           prepared.status === "loading" ? (
@@ -581,6 +603,7 @@ export function ReplyBox({
                 full={full}
                 from={from}
                 namesFrom={namesFrom}
+                cameUp={comesUp}
                 done={done}
               />
             </>
@@ -599,6 +622,7 @@ export function ReplyBox({
                 phase.note === null ? null : <Note alert>{phase.note}</Note>
               }
               signing={signing}
+              cameUp={comesUp}
               onApprove={() => {
                 if (phase.held !== null)
                   replies.approve(waiter, phase.intentId, phase.held)

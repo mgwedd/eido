@@ -2,7 +2,6 @@ import type {
   CoreApiMailList,
   CoreApiMailLiveIntent,
   CoreApiMailRow,
-  CoreApiMailSender,
 } from "@eido/schemas"
 import { daysTo } from "@/lib/bill-line"
 import type { ObligationItem } from "@/lib/ledger"
@@ -168,21 +167,8 @@ export const answerBy = (day: string, now: Date): string =>
 export const count = (n: number, one: string, many = `${one}s`): string =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`
 
-/** The most messages one archive takes: core's cap and the gate's. */
-const ARCHIVE_MOST = 50
-
-/** How many messages one archive of this sender takes: what the owner approves. */
-export const archiveCount = ({
-  archivable,
-}: Pick<CoreApiMailSender, "archivable">): number =>
-  Math.min(archivable, ARCHIVE_MOST)
-
 /** Always the exact number, and out of how many when one archive cannot take them all. */
-export const archiveLabel = (
-  sender: Pick<CoreApiMailSender, "archivable">
-): string => {
-  const taken = archiveCount(sender)
-  return taken === sender.archivable
+export const archiveLabel = (taken: number, inInbox: number): string =>
+  taken === inInbox
     ? `Archive ${String(taken)}`
-    : `Archive ${String(taken)} of ${sender.archivable.toLocaleString("en-US")}`
-}
+    : `Archive ${String(taken)} of ${inInbox.toLocaleString("en-US")}`
