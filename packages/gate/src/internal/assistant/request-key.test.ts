@@ -71,7 +71,12 @@ const idOf = (reply: { structuredContent: Record<string, unknown> }) =>
 describe("what a client is told", () => {
   it("asks every proposing tool for a key, and says when to use it again", async () => {
     const tools = await connect().list()
-    const proposing = tools.filter(({ name }) => name.startsWith("propose_"))
+    const group = tools.find(({ name }) => name === "propose_group")
+    expect(group?.annotations["idempotentHint"]).toBe(true)
+    expect(JSON.stringify(group?.inputSchema)).toContain('"request_key"')
+    const proposing = tools.filter(
+      ({ name }) => name.startsWith("propose_") && name !== "propose_group"
+    )
     expect(proposing.length).toBeGreaterThan(3)
     for (const { inputSchema, annotations } of proposing) {
       expect(inputSchema.required).toContain("request_key")
@@ -225,6 +230,15 @@ describe("a key", () => {
     expect(auditRows(s.db).at(-1)?.action).toBe(
       "assistant.tool_call.invalid_arguments"
     )
+    expect(count()).toBe(0)
+  })
+
+  it("counts as a call without a usable key too, so no client can fill the log", async () => {
+    const client = connect()
+    const bad = () => client.call("propose_things_todo", { title: "Buy rope" })
+    for (let i = 0; i < CALL_LIMIT; i += 1) await bad()
+    const last = await bad()
+    expect(last.content[0].text).toMatch(/^Too many calls/)
     expect(count()).toBe(0)
   })
 

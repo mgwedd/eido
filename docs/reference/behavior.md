@@ -121,6 +121,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).
 - My day and Connections say why a connector is not working and the one step that fixes it, from the same rule (`apps/web/lib/connector-problem.ts`). My day names one that needs you in a line above the day; the rest of the connectors are at the end of the page.
 - A connector the gate has not pinned is skipped, not queued.
+- The gate writes down each minute that it is awake. A gap of more than three minutes is an outage: eido was stopped, the Mac restarted, eido stopped unexpectedly, the Mac slept, or the relay to Claude was out of reach. Each is one row in What eido did, and `connector_health` tells Claude when the last one was and why. The last 100 are kept.
 - Core logs `connector_health_changed` to its log when a connector's health differs from the last projection it read from the gate: one record with `connector`, `from`, `to` (`healthy`, `degraded`, `open`, `unavailable` or `unknown`) and `reason` (the gate's last error code through the log redactor, or `recovered`; warn level, info on recovery). A poll that changes nothing logs nothing. A connector first seen healthy logs nothing; one first seen unhealthy logs `from: unknown`.
 - Reply tracking is described in `docs/reply-tracking.md`; mobile push in `docs/push-reliability.md`.
 

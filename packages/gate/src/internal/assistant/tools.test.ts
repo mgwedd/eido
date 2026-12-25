@@ -214,6 +214,7 @@ describe("offeredTools", () => {
       "propose_reminder_complete",
       "propose_calendar_event",
       "propose_calendar_event_update",
+      "propose_group",
     ])
   })
 
@@ -336,6 +337,7 @@ describe("offeredTools", () => {
       "proposal_status",
       "propose_calendar_event",
       "propose_calendar_event_update",
+      "propose_group",
     ])
   })
 

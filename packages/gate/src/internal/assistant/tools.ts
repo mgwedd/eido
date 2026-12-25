@@ -40,6 +40,7 @@ import {
   propose,
   remoteIntentStatus,
 } from "../intents"
+import { lastOutage } from "../outages"
 import { THINGS_CONNECTOR } from "../things/things-routes"
 import {
   ArgumentError,
@@ -63,6 +64,7 @@ import {
 } from "./changes"
 import type { LiveRead, View } from "./changes"
 import { EMAIL_INPUT_SCHEMA, EMAIL_PER_HOUR, proposeEmail } from "./email"
+import { GROUP_DESCRIPTION, GROUP_INPUT_SCHEMA, proposeGroup } from "./group"
 import { LOOK_AREAS, LOOK_INPUT_SCHEMA, LOOK_PER_HOUR, look } from "./look"
 import { REPLY_TRACKING_MAX_LIMIT, replyTracking } from "./replies"
 import {
@@ -77,6 +79,8 @@ import {
 import type { Shown } from "./shown"
 import { repeatedAnswer } from "./request-key"
 import { NOT_FOR_YOU } from "./types"
+import { sourceTimes } from "./status"
+import type { SourceTimes } from "./status"
 import type { AccessNow, AssistantContext, ToolResult } from "./types"
 import { MAX_PENDING_ASKS } from "./work"
 
@@ -120,6 +124,11 @@ export type AssistantTool = {
   gathers?: readonly string[]
   /** The kind of change it proposes. */
   proposes?: Intent["kind"]
+  /**
+   * It only makes calls of tools that propose. It is offered while one of them is, whatever its
+   * surface, and its calls are held to all that holds them one by one.
+   */
+  groups?: true
   title: string
   description: string
   inputSchema: Record<string, unknown>
@@ -147,7 +156,7 @@ export type ConnectorState = {
   enabled: boolean
   health: "healthy" | "degraded" | "stopped" | "not_set_up"
   reason?: string
-}
+} & Partial<SourceTimes>
 
 const HEALTH_WORDS: Readonly<Record<string, ConnectorState["health"]>> = {
   healthy: "healthy",
@@ -1011,7 +1020,10 @@ async function proposal(
     }
   }
   // The owner's rules let this run without asking.
-  const finished = await withinRunWait(context.execute(result.intentId))
+  const finished = await withinRunWait(
+    context.execute(result.intentId),
+    context
+  )
   const state = intentStatus(context.db, result.intentId)?.state ?? result.state
   return {
     outcome: "ok",
@@ -1036,13 +1048,21 @@ function undoable(db: DatabaseSync, intentId: string): boolean {
 }
 
 /**
- * Whether `running` ended within RUN_WAIT_MS. It keeps running if not; a failure after that
- * is recorded by the executor on the intent, which proposal_status reads.
+ * Whether `running` ended within RUN_WAIT_MS, or within what the calls before it in a group left
+ * of that. It keeps running if not; a failure after that is recorded by the executor on the
+ * intent, which proposal_status reads.
  */
-async function withinRunWait(running: Promise<unknown>): Promise<boolean> {
+async function withinRunWait(
+  running: Promise<unknown>,
+  { now, waitUntil }: Pick<AssistantContext, "now" | "waitUntil">
+): Promise<boolean> {
+  const left = waitUntil === undefined ? RUN_WAIT_MS : waitUntil - now()
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<false>((resolve) => {
-    timer = setTimeout(() => resolve(false), RUN_WAIT_MS)
+    timer = setTimeout(
+      () => resolve(false),
+      Math.max(0, Math.min(RUN_WAIT_MS, left))
+    )
   })
   try {
     return await Promise.race([running.then(() => true as const), late])
@@ -1303,6 +1323,44 @@ const openAreas = (
     )
   })
 
+/** What waits for the owner, in the parts of eido that are open to the party. */
+function waitingFor(context: AssistantContext) {
+  expireAllLapsed(context.db, context.now())
+  const open = openAreas(context.access(), context.party)
+  return pendingByKind(context.db).filter(({ kind }) =>
+    open.includes(areaOfKind(kind))
+  )
+}
+
+const countOf = (waiting: ReturnType<typeof waitingFor>): number =>
+  waiting.reduce((all, { count }) => all + count, 0)
+
+async function status(
+  args: Args,
+  context: AssistantContext
+): Promise<ToolResult> {
+  onlyKeys(args, [])
+  const times = await sourceTimes(context.work)
+  let waiting: number | undefined
+  try {
+    waiting = countOf(waitingFor(context))
+  } catch {
+    // Rules that cannot be read say what is open to nobody, and the rest still helps.
+  }
+  const outage = lastOutage(context.db)
+  return {
+    outcome: "ok",
+    value: {
+      connectors: connectorStates(context.db, context.now()).map(
+        (connector) => ({ ...connector, ...times?.get(connector.name) })
+      ),
+      ...(times === undefined ? { core: "away" } : {}),
+      ...(waiting === undefined ? {} : { waiting }),
+      ...(outage === undefined ? {} : { lastOutage: outage }),
+    },
+  }
+}
+
 export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "approvals_waiting",
@@ -1315,15 +1373,11 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     readOnly: true,
     run: (args, context) => {
       onlyKeys(args, [])
-      expireAllLapsed(context.db, context.now())
-      const open = openAreas(context.access(), context.party)
-      const pending = pendingByKind(context.db).filter(({ kind }) =>
-        open.includes(areaOfKind(kind))
-      )
+      const pending = waitingFor(context)
       return Promise.resolve({
         outcome: "ok",
         value: {
-          waiting: pending.reduce((all, { count }) => all + count, 0),
+          waiting: countOf(pending),
           byKind: Object.fromEntries(
             pending.map(({ kind, count }) => [kind, count])
           ),
@@ -1382,16 +1436,10 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     areas: "status",
     title: "Connector health",
     description:
-      "Whether each of eido's connectors is on, and its health: healthy, degraded (some calls fail), stopped (eido stopped calling it after errors or refused access) or not_set_up. One that is not healthy has a reason such as access_refused, timeout or mac_session_unavailable. Tools that use a connector are offered only while it is on. No content.",
+      "How eido is doing, in one answer; ask this first after a while away. Whether each of its connectors is on, and its health: healthy, degraded (some calls fail), stopped (eido stopped calling it after errors or refused access) or not_set_up. One that is not healthy has a reason such as access_refused, timeout or mac_session_unavailable. Tools that use a connector are offered only while it is on. lastSyncedAt says when eido last read all that is new there, and syncing that it is still catching up, so what changed since may be missing; core: away means that eido cannot say now. waiting is how many changes wait for the owner. lastOutage says when eido was last away for more than three minutes and why: stopped (it was shut down), mac_restarted, crashed, mac_asleep or relay_unreachable (its link to you was down). No content.",
     inputSchema: NO_ARGS,
     readOnly: true,
-    run: (args, context) => {
-      onlyKeys(args, [])
-      return Promise.resolve({
-        outcome: "ok",
-        value: { connectors: connectorStates(context.db, context.now()) },
-      })
-    },
+    run: status,
   },
   {
     name: "reply_tracking",
@@ -1749,7 +1797,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     run: (args, context) =>
       proposeEmail(args, context, {
         rationale: proposedBy(context.party),
-        finishes: withinRunWait,
+        finishes: (running) => withinRunWait(running, context),
       }),
   },
   {
@@ -2116,6 +2164,17 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     readOnly: false,
     run: proposeEventUpdate,
   },
+  {
+    name: "propose_group",
+    surface: "proposals",
+    areas: ACCESS_AREAS,
+    groups: true,
+    title: "Propose several changes",
+    description: GROUP_DESCRIPTION,
+    inputSchema: GROUP_INPUT_SCHEMA,
+    readOnly: false,
+    run: proposeGroup,
+  },
 ]
 
 /** One tool on offer, and whether what it proposes may run without asking. */
@@ -2178,7 +2237,8 @@ export function offeredTools(
     levels(tool)
       .filter((level) => level.see >= (tool.sees ?? 1))
       .map(({ area }) => area)
-  return tools.flatMap((tool): AssistantOffer[] => {
+  const offers = tools.flatMap((tool): AssistantOffer[] => {
+    if (tool.groups === true) return [{ tool, unasked: undefined }]
     if (!available(tool)) return []
     if (tool.gathers !== undefined) {
       const parts = tools.filter(
@@ -2226,4 +2286,7 @@ export function offeredTools(
       { tool, unasked: undefined, ...(tool.namesAreas === true && { areas }) },
     ]
   })
+  return offers.some(({ tool }) => tool.proposes !== undefined)
+    ? offers
+    : offers.filter(({ tool }) => tool.groups !== true)
 }

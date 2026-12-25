@@ -23,12 +23,15 @@ export class WorkUnavailable extends Error {
   }
 }
 
+type AskOptions = { timeoutMs?: number; unlessAway?: true }
+
 export type AssistantWork = {
   /**
    * Queues a job for core and resolves with core's answer body, unchecked. `timeoutMs` replaces
    * the channel's answer timeout for this job (a local-model answer takes longer than a count).
+   * `unlessAway` fails the job at once when core has not asked for work lately.
    */
-  ask: (job: WorkJob, options?: { timeoutMs?: number }) => Promise<unknown>
+  ask: (job: WorkJob, options?: AskOptions) => Promise<unknown>
   /** The data-plane routes; `undefined` for any other path. */
   route: (request: GateRequest) => Promise<Reply> | Reply | undefined
   /** Fails every pending job and answers every waiting poll; later jobs fail at once. */
@@ -46,6 +49,12 @@ export type WorkOptions = {
   /** How long a job waits for core's answer. */
   answerTimeoutMs?: number
 }
+
+/**
+ * Core asks for work again as soon as a poll is answered, and within five seconds when one failed.
+ * One that has not for this long is not running.
+ */
+export const AWAY_AFTER_MS = 10_000
 
 /**
  * Jobs waiting at once; a remote client cannot queue more than this. It leaves room for what the
@@ -149,6 +158,8 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
   /** The rules each poller last heard, as text. */
   const heard = new Map<string, string>()
   let stopped = false
+  /** When core last asked for work, or this channel opened. */
+  let heardAt = Date.now()
 
   function wake(): void {
     for (const waiter of [...waiters]) waiter()
@@ -191,12 +202,14 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     return entry
   }
 
-  function ask(
-    job: WorkJob,
-    jobOptions: { timeoutMs?: number } = {}
-  ): Promise<unknown> {
+  const away = (): boolean =>
+    waiters.size === 0 && Date.now() - heardAt > AWAY_AFTER_MS
+
+  function ask(job: WorkJob, jobOptions: AskOptions = {}): Promise<unknown> {
     if (stopped)
       return Promise.reject(new WorkUnavailable("the gate is stopping"))
+    if (jobOptions.unlessAway === true && away())
+      return Promise.reject(new WorkUnavailable("core is away"))
     if (pending.size >= MAX_PENDING)
       return Promise.reject(new WorkUnavailable("too many requests wait"))
     const [most, tooMany] = MOST_WAITING[job.kind] ?? [MAX_PENDING, ""]
@@ -219,6 +232,7 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     // A function, so the check after the wait reads the state then, not the narrowed one.
     const over = (): boolean => stopped || closed?.aborted === true
     if (over()) return NO_JOBS
+    heardAt = Date.now()
     const access = accessNow()
     const ready = take(poller)
     // A core that just started, or that rules changed for, hears them now and not after the wait.
@@ -228,6 +242,7 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
       const done = (): void => {
         clearTimeout(timer)
         waiters.delete(done)
+        heardAt = Date.now()
         closed?.removeEventListener("abort", done)
         resolve()
       }

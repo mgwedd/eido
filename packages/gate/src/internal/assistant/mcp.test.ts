@@ -644,4 +644,21 @@ describe("the server instructions", () => {
     expect(instructions).toContain("proposal_status")
     expect(instructions).toContain("connector_health")
   })
+
+  it("say how to catch up after an outage, in order, with a group that may be sent again", async () => {
+    const { server: s } = server(["proposals"])
+    const instructions = String(
+      result(await s.handle(request(1, "initialize")))["instructions"]
+    )
+    expect(instructions).toMatch(
+      /catch up in this order: connector_health .*; changes_since .*; then propose_group /
+    )
+    const tools = result(await s.handle(request(2, "tools/list")))["tools"]
+    if (!Array.isArray(tools)) throw new Error("no tools")
+    expect(
+      tools.find((tool: { name: unknown }) => tool.name === "propose_group")
+    ).toMatchObject({
+      annotations: { readOnlyHint: false, idempotentHint: true },
+    })
+  })
 })
