@@ -9,6 +9,7 @@ import {
 import type {
   GateAccessDrops,
   GateAccessPrepared,
+  GateAccessSwitchedOn,
   GateAccessView,
   GateControlNarrow,
 } from "@eido/schemas"
@@ -19,7 +20,7 @@ import type { GateRequest, Reply } from "../http"
 import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
 import { OpensAccess, OwnerTableInvalid } from "../owner-table"
-import { offeredTools } from "../assistant/tools"
+import { allowedTools, offeredTools } from "../assistant/tools"
 import { REMOTE_ASSISTANT } from "../decisions/places"
 import { expireAllClosed, waitingSteps } from "../intents"
 import { settleTokens } from "../pass/routes"
@@ -152,6 +153,36 @@ export async function prepareAccessRoute(
       nonce: prepared.nonce,
       challenge: prepared.challenge,
       value: checked.value,
+    }
+    return { status: 200, body }
+  } catch (error) {
+    return refusal(error)
+  }
+}
+
+/**
+ * `POST /access/prepare/tools`: the tools the owner had switched off before there were rules, and
+ * that signing exactly these would give the assistant again. Changes nothing. The rules answer as
+ * they do for what is on offer, so an app that is not connected yet counts too: its tools would come
+ * with it later, with no other question asked.
+ */
+export async function switchedOnRoute(
+  request: GateRequest,
+  state: AccessRouteState
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  const checked = validateGateAccessValue(parsed.value)
+  if (!checked.ok) return invalid("access rules", checked.errors)
+  const { rules } = checked.value
+  try {
+    checkNewRules(state.db, checked.value)
+    const { off } = accessState(state.db)
+    const body: GateAccessSwitchedOn = {
+      tools: allowedTools({
+        party: REMOTE_ASSISTANT,
+        access: () => ({ layers: [rules] }),
+      }).flatMap(({ tool }) => (off?.has(tool.name) === true ? tool.name : [])),
     }
     return { status: 200, body }
   } catch (error) {

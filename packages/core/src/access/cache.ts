@@ -1,9 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { AccessArea } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { TOPIC_LINE, hideKey, summaryMaker } from "./summary"
-import type { HiddenFrom } from "./summary"
+import type { HiddenFrom, SummaryReader } from "./summary"
 import { topicKey } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
 import { memoryVersion, unitKey } from "./units"
@@ -179,23 +178,47 @@ export function writeSummary(
   })
 }
 
-/** The summaries that some party could still be given of an area's items. */
-export type SummariesOpen = "all" | "topic line" | "none"
-
-/** Drops the summaries that the rules open to nobody any more, area by area. */
-export function dropSummaries(
-  db: DatabaseSync,
-  open: ReadonlyMap<AccessArea, SummariesOpen>
-): Promise<void> {
-  return writeQueueFor(db).run(() => {
-    const drop = db.prepare(
-      "DELETE FROM access_summaries WHERE substr(item, 1, ?) = ? AND cap <> ?"
+/** The items a summary is kept of: the version it was made from, and a document behind each. */
+export const summarized = (
+  db: DatabaseSync
+): { item: string; version: string; sha256: string }[] =>
+  db
+    .prepare(
+      `SELECT i.item, i.version, min(s.sha256) AS sha256
+       FROM access_items i JOIN access_sources s ON s.item = i.item
+       WHERE i.item IN (SELECT item FROM access_summaries) GROUP BY i.item`
     )
-    for (const [area, kept] of open) {
-      if (kept === "all") continue
-      const key = `${area}:`
-      drop.run(key.length, key, kept === "none" ? 0 : TOPIC_LINE)
-    }
+    .all()
+    .map((row) => ({
+      item: String(row["item"]),
+      version: String(row["version"]),
+      sha256: String(row["sha256"]),
+    }))
+
+/** Drops the summaries of an item that none of these readers may be given. */
+export async function dropSummaries(
+  db: DatabaseSync,
+  item: string,
+  readers: readonly SummaryReader[]
+): Promise<void> {
+  const closed = db
+    .prepare("SELECT cap, hide FROM access_summaries WHERE item = ?")
+    .all(item)
+    .map((row) => ({ cap: Number(row["cap"]), hide: String(row["hide"]) }))
+    .filter(
+      ({ cap, hide }) =>
+        !readers.some(
+          (reader) =>
+            (!reader.line || cap === TOPIC_LINE) &&
+            reader.hide.every((kind) => hide.split(" ").includes(kind))
+        )
+    )
+  if (closed.length === 0) return
+  await writeQueueFor(db).run(() => {
+    const drop = db.prepare(
+      "DELETE FROM access_summaries WHERE item = ? AND cap = ? AND hide = ?"
+    )
+    for (const { cap, hide } of closed) drop.run(item, cap, hide)
   })
 }
 

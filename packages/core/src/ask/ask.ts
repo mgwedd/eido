@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { isDateTime } from "@eido/schemas"
 import { COLLECTION_MEMBER_CONDITION, prepareSearch } from "../index/search"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import type { PreparedSearch, RankedHit, SearchQuery } from "../index/search"
+import type { SearchQuery } from "../index/search"
 import { packParts } from "../context/pack-store"
 import type { PackMember } from "../context/pack-store"
 import { PromptTooLargeError } from "../inference/errors"
@@ -53,7 +53,6 @@ import {
   routeRequestContent,
 } from "./route"
 import type {
-  AskAccess,
   AskChatHandler,
   AskCitation,
   AskDeps,
@@ -64,7 +63,6 @@ import type {
   ChatMemories,
   ChatTopic,
   SearchPlan,
-  SourceView,
 } from "./types"
 import { askSettings, isSettingsQuestion, secretTurn } from "./settings"
 import type { Leanings } from "./capabilities"
@@ -376,27 +374,6 @@ function whenFresh(deps: AskDeps): Promise<void> {
   return untilAborted(deps.freshened?.() ?? Promise.resolve(), deps.signal)
 }
 
-/** Hits looked at for each one wanted: the best ones may all be closed to this reader. */
-const HITS_PER_OPEN = 3
-
-/** The best hits this reader may draw on, with how each may be read. */
-async function openHits(
-  prepared: PreparedSearch,
-  words: string,
-  limit: number,
-  access: AskAccess,
-  client: ModelClient
-): Promise<{ hits: RankedHit[]; views: ReadonlyMap<string, SourceView> }> {
-  const found = prepared.ranked(limit * HITS_PER_OPEN)
-  const views = await access.open(
-    found.map((hit) => hit.sha256),
-    [words],
-    limit,
-    client
-  )
-  return { hits: found.filter((hit) => views.has(hit.sha256)), views }
-}
-
 async function run(
   question: string,
   deps: AskDeps,
@@ -428,17 +405,13 @@ async function run(
     ...(plan.after === undefined ? {} : { after: plan.after }),
     ...(plan.before === undefined ? {} : { before: plan.before }),
     ...(collectionId === undefined ? {} : { collectionId }),
-    ...(access === undefined ? {} : { sources: access.sources }),
   }
   const limit = deps.searchLimit ?? DEFAULT_SEARCH_LIMIT
-  const prepared = prepareSearch(db, query)
-  const opened =
-    access === undefined
-      ? undefined
-      : await openHits(prepared, query.text, limit, access, client)
+  const opened = await access?.search(plan, limit)
+  const prepared = opened === undefined ? prepareSearch(db, query) : undefined
   // A count over everything would tell a reader about what it is not given.
   const searched = opened?.hits.length ?? countSearched(db, plan, collectionId)
-  const matchCount = opened?.hits.length ?? prepared.count()
+  const matchCount = opened?.hits.length ?? prepared?.count() ?? 0
 
   if (matchCount === 0) {
     return {
@@ -465,8 +438,9 @@ async function run(
     }
   }
 
-  const hits = opened?.hits ?? prepared.ranked(limit)
-  if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, hits))
+  const ranked = prepared?.ranked(limit) ?? []
+  if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, ranked))
+  const hits = opened?.hits ?? ranked
   let historyParts = conversationParts(deps.conversation?.())
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
@@ -509,7 +483,7 @@ async function run(
       truncatedPlan
     )
   }
-  const { terms } = prepared
+  const terms = opened?.spelled ?? prepared?.terms ?? new Set<string>()
   const zoomed =
     zoomable && deps.digest !== undefined && hits[0] !== undefined
       ? await buildZoomedAsk(db, {

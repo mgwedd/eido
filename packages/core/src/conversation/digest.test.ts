@@ -9,7 +9,9 @@ import {
   words,
 } from "./conversation.test-support"
 import type { StoreFixture } from "./conversation.test-support"
+import { InferenceError } from "../inference/errors"
 import { runDigestSweep } from "./digest"
+import type { DigestFailures } from "./digest"
 import { deriveDigestFingerprint } from "./fingerprint"
 
 let fixture: StoreFixture
@@ -33,11 +35,13 @@ async function seed(): Promise<void> {
 const sweep = (
   model: { queue: ReturnType<typeof summarizingModel>["queue"] },
   at: Date,
-  ttl?: number
+  ttl?: number,
+  failures: DigestFailures = new Map()
 ) =>
   runDigestSweep(fixture.store, {
     queue: model.queue,
     now: () => at,
+    failures,
     ...(ttl === undefined ? {} : { config: { digestIdleTtlMinutes: ttl } }),
   })
 
@@ -84,7 +88,11 @@ describe("the idle digest job", () => {
         return model.queue.run(lane, job)
       },
     } as typeof model.queue
-    await runDigestSweep(fixture.store, { queue, now: () => minutes(90) })
+    await runDigestSweep(fixture.store, {
+      queue,
+      now: () => minutes(90),
+      failures: new Map(),
+    })
     expect(lanes).toEqual(["background"])
     expect(contentOf(model.requests[0])).toContain("walrus")
     expect(contentOf(model.requests[0])).toContain("Yes, see [M1].")
@@ -100,6 +108,7 @@ describe("the idle digest job", () => {
       queueFor: (turns) =>
         turns.some(({ id }) => id === "t1") ? onMac.queue : anywhere.queue,
       now: () => minutes(61),
+      failures: new Map(),
     })
     expect(onMac.requests.map((r) => contentOf(r).includes("walrus"))).toEqual([
       true,
@@ -151,6 +160,67 @@ describe("the idle digest job", () => {
     ])
     expect(digestRows()).toHaveLength(0)
   })
+
+  it("leaves a conversation the model cannot summarize alone for longer each time, up to a week", async () => {
+    await seed()
+    const model = stubModel(() => "not json")
+    const failures: DigestFailures = new Map()
+    const tries: number[] = []
+    // A sweep every minute, as the timer does, for the first day; then every hour for a month.
+    for (let at = 60; at < 31 * 24 * 60; at += at < 24 * 60 ? 1 : 60) {
+      const before = model.requests.length
+      await sweep(model, minutes(at), undefined, failures)
+      if (model.requests.length > before) tries.push(at)
+    }
+    const waits = tries.slice(1).map((at, i) => at - (tries[i] ?? 0))
+    expect(waits.slice(0, 4)).toEqual([60, 120, 240, 480])
+    expect(Math.max(...waits)).toBe(7 * 24 * 60)
+    expect(tries.length).toBeLessThan(15)
+  })
+
+  it("tries a failed conversation again at once when its turns changed", async () => {
+    await seed()
+    const failures: DigestFailures = new Map()
+    await sweep(
+      stubModel(() => "not json"),
+      minutes(60),
+      undefined,
+      failures
+    )
+    await fixture.store.appendTurn("c1", rawTurn(3, "And the lease?"))
+    const model = summarizingModel("S")
+    expect(
+      (await sweep(model, minutes(61), undefined, failures)).built
+    ).toEqual(["c1"])
+    expect(failures.size).toBe(0)
+  })
+
+  it.each([
+    ["does not answer", new InferenceError("unreachable", null, "away")],
+    ["is loading", new InferenceError("http", 503, "loading model")],
+  ])(
+    "asks once a sweep while the model %s, and again as soon as it is back",
+    async (_, error) => {
+      await seed()
+      await fixture.store.appendTurn("c2", rawTurn(7, "second thread"))
+      const failures: DigestFailures = new Map()
+      const away = stubModel(() => {
+        throw error
+      })
+      const swept = await sweep(away, minutes(60), undefined, failures)
+      expect(swept.failed).toMatchObject([
+        { conversationId: "c1", error: { kind: "model_away" } },
+      ])
+      expect(away.requests).toHaveLength(1)
+      const back = await sweep(
+        summarizingModel("S"),
+        minutes(61),
+        undefined,
+        failures
+      )
+      expect(back.built).toEqual(["c1", "c2"])
+    }
+  )
 
   it("stores nothing for a compaction that is given no place to keep it", async () => {
     await seed()

@@ -6,6 +6,7 @@ import {
   strengthOf,
   strengthOnceEdited,
   tapApproval,
+  tapEffect,
 } from "@/lib/approval/sign"
 import { json, stubOwnerGate } from "./owner-gate"
 
@@ -30,6 +31,23 @@ const approved = (intentId: string) =>
   json(200, { intentId, state: "approved", nudge: false })
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe("what a tap is said to do", () => {
+  test("a draft is never said to be undone, and everything else is", () => {
+    expect(tapEffect(["things.add_todo", "email.label"])).toBe(
+      "Takes effect at once. You can undo it after."
+    )
+    expect(tapEffect(["email.draft"])).toBe(
+      "Takes effect at once. The draft stays until you delete it in your mail."
+    )
+    expect(tapEffect(["email.draft", "email.draft"])).toBe(
+      "Takes effect at once. Drafts stay until you delete them in your mail."
+    )
+    expect(tapEffect(["email.draft", "email.label"])).toBe(
+      "Takes effect at once. You can undo it after. The draft stays until you delete it in your mail."
+    )
+  })
+})
 
 describe("how a step is confirmed", () => {
   test("invariant: what others see, or cannot be taken back, is never a tap", () => {

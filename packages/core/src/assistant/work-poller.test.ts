@@ -4,6 +4,7 @@ import type {
   AssistantWorkClient,
   AssistantWorkJob,
 } from "@eido/gate"
+import { CLOSED_RULES } from "@eido/schemas"
 import type { LogFields, LogLevel } from "@eido/schemas"
 import { afterEach, describe, expect, test } from "vitest"
 import { startAssistantWork } from "./work-poller"
@@ -17,7 +18,7 @@ const TRACKING: AssistantWorkAnswer = {
 
 const job = (id: string): AssistantWorkJob => ({
   id,
-  job: { kind: "reply_tracking" },
+  job: { kind: "reply_tracking", party: "claude", layers: [CLOSED_RULES] },
 })
 
 type Step = AssistantWorkJob[] | Error

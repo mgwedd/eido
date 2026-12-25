@@ -13,6 +13,7 @@ import { ListNote, LoadingRows, OpenButton } from "@/components/list-parts"
 import { RuleLink } from "@/components/memories/rule-link"
 import { useUnsavedWork, type ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useNow } from "@/hooks/use-now"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
@@ -287,11 +288,7 @@ function MemoryRow({
               <RuleLink className="-my-3" />
             </span>
           ) : null}
-          {failed ? (
-            <span role="alert" className="block text-destructive">
-              Not deleted. Try again.
-            </span>
-          ) : null}
+          {failed ? <ProblemLine>Not deleted. Try again.</ProblemLine> : null}
         </>
       }
     >
@@ -361,11 +358,7 @@ function HoleRow({
           {label}
         </Button>
       </div>
-      {problem === null ? null : (
-        <p role="alert" className="text-destructive">
-          {problem}
-        </p>
-      )}
+      {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
     </div>
   )
 }

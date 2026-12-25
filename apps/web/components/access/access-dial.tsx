@@ -8,12 +8,7 @@ import { Slider } from "@eido/ui/components/slider"
 import { cn } from "@eido/ui/lib/utils"
 import type { EditRules } from "@/components/access/access-controls"
 import { ruleName } from "@/lib/access/changes"
-import {
-  besideDial,
-  dialOf,
-  removeLine,
-  type AccessPair,
-} from "@/lib/access/draft"
+import { besideDial, dialOf, type AccessPair } from "@/lib/access/draft"
 
 const NAMED = 3
 
@@ -22,14 +17,12 @@ function Beside({
   label,
   pairs,
   draft,
-  onEdit,
   onSelect,
   onMore,
 }: {
-  label: string
+  label: "less" | "more"
   pairs: readonly AccessPair[]
   draft: GateAccessRules
-  onEdit: EditRules
   onSelect: (pair: AccessPair) => void
   onMore: () => void
 }) {
@@ -38,38 +31,20 @@ function Beside({
   return (
     <div className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground @2xl/access:col-span-2">
       <span>
-        {label} by {pairs.length === 1 ? "its own rule" : "their own rules"}:
+        Your {pairs.length === 1 ? "rule allows" : "rules allow"} {label}:
       </span>
       {pairs.slice(0, NAMED).map((pair) => {
         const name = ruleName(draft, pair, undefined, false)
         return (
-          <span
+          <Button
             key={`${pair.thing} ${pair.party}`}
-            className="inline-flex flex-wrap items-center"
+            variant="link"
+            size="sm"
+            className="min-h-11 px-1.5"
+            onClick={() => onSelect(pair)}
           >
-            <Button
-              variant="link"
-              size="sm"
-              className="min-h-11 px-1.5"
-              onClick={() => onSelect(pair)}
-            >
-              {name}
-            </Button>
-            {pair.thing.startsWith("area:") ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="min-h-11 px-2"
-                aria-label={`Let the dial decide ${name}`}
-                onClick={() => {
-                  onEdit(removeLine(draft, pair), undefined, pair)
-                  onSelect(pair)
-                }}
-              >
-                Let the dial decide
-              </Button>
-            ) : null}
-          </span>
+            {name}
+          </Button>
         )
       })}
       {more > 0 ? (
@@ -113,7 +88,7 @@ export function AccessDial({
   const turn = (to: number, hold?: string) =>
     onEdit({ ...draft, dial: to }, hold)
   const { held, further } = React.useMemo(() => besideDial(draft), [draft])
-  const beside = { draft, onEdit, onSelect, onMore }
+  const beside = { draft, onSelect, onMore }
   return (
     <section
       aria-labelledby={id}
@@ -175,8 +150,8 @@ export function AccessDial({
       </div>
       {compact ? null : (
         <>
-          <Beside label="Held back" pairs={held} {...beside} />
-          <Beside label="Goes further" pairs={further} {...beside} />
+          <Beside label="less" pairs={held} {...beside} />
+          <Beside label="more" pairs={further} {...beside} />
         </>
       )}
     </section>

@@ -7,6 +7,7 @@ import {
 } from "../inference/fence"
 import type { InjectionReason } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
+import { InferenceError } from "../inference/errors"
 import type { InferenceQueue, Lane } from "../inference/queue"
 import { collectReferences, withPreservedReferences } from "./references"
 import type {
@@ -136,6 +137,11 @@ function unchanged(turns: Turn[], error?: CompactError): CompactResult {
   }
 }
 
+/** 503 is llama-server loading its model. */
+const isAway = (error: unknown): boolean =>
+  error instanceof InferenceError &&
+  (error.kind === "unreachable" || error.status === 503)
+
 function parseSummary(text: string): string | undefined {
   let parsed: unknown
   try {
@@ -242,7 +248,7 @@ export async function summarizeTurns(
       return {
         ok: false,
         error: {
-          kind: "model_failed",
+          kind: isAway(error) ? "model_away" : "model_failed",
           message: `the summary call failed: ${error instanceof Error ? error.message : "unknown error"}`,
         },
       }

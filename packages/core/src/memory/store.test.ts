@@ -82,7 +82,11 @@ const indexed = () =>
     .map((row) => String(row["id"]))
 const sweep = (model = summarizingModel("They planned a garden.")) => {
   clock = new Date(clock.getTime() + 2 * 3_600_000)
-  return runDigestSweep(conversations, { queue: model.queue, now: () => clock })
+  return runDigestSweep(conversations, {
+    queue: model.queue,
+    now: () => clock,
+    failures: new Map(),
+  })
 }
 
 describe("the migration", () => {

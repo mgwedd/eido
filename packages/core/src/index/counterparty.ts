@@ -50,7 +50,10 @@ function counterparty(
     const runs = nameRuns(names, role)
     if (runs.length !== held.length) return null
     const name = runs[index]?.trim() ?? ""
-    return name === "" || containsAddress(name) ? null : name.slice(0, MAX_NAME)
+    // Nor is there one that is too long: half of a number in it would no longer read as one.
+    return name === "" || name.length > MAX_NAME || containsAddress(name)
+      ? null
+      : name
   }
   return null
 }

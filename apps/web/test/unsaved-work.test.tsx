@@ -63,6 +63,7 @@ test("an edited proposal, until it is as it was", async () => {
   await show(
     <QueueEditForm
       intentId="i-1"
+      kind="things.add_todo"
       payload={JSON.stringify({
         kind: "things.add_todo",
         args: { title: "Pay rent" },
@@ -91,6 +92,7 @@ test("changed access rules, until the editor is gone", async () => {
       onSave={() => Promise.resolve({ status: "cancelled" })}
       onDecline={() => Promise.resolve(undefined)}
       onTry={() => Promise.reject(new Error("nothing is tested here"))}
+      onSwitchedOn={() => Promise.resolve({ status: "ready", tools: [] })}
     />
   )
   expect(unsaved.size).toBe(0)

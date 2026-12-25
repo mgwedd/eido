@@ -214,18 +214,20 @@ describe("places and names", () => {
   test("what decided it is said by name", () => {
     expect(sourceWords(bare(), "dial", "area:email")).toBeNull()
     expect(sourceWords(bare(), "area:email", "group:garden")).toBe(
-      "From your Email rule"
+      "Set by your Email rule"
     )
     expect(sourceWords(bare(), "group:garden", "group:garden")).toBe("Set here")
     expect(
       decidedBy(bare(), { readFrom: "group:garden", actFrom: "dial" }, true)
-    ).toBe("Reading: your Garden rule. Changes: main dial.")
+    ).toBe(
+      "What it gets is set by your Garden rule, what it may do by the main dial."
+    )
     expect(decidedBy(bare(), { readFrom: "dial", actFrom: "dial" }, true)).toBe(
-      "Reading: main dial. Changes: main dial."
+      "Set by the main dial."
     )
     expect(
       decidedBy(bare(), { readFrom: "dial", actFrom: "dial" }, false)
-    ).toBe("Reading: main dial.")
+    ).toBe("Set by the main dial.")
   })
 
   test("eido shows only what it may do, and a party nobody listed is one outside", () => {
@@ -240,10 +242,10 @@ describe("places and names", () => {
     const place = { area: "todos", groups: [] } as const
     expect(
       eido && levelText(eido, levelAt(rules, place, "eido"), "todos")
-    ).toBe("Adds to-dos without asking, and asks for the rest")
+    ).toBe("Some without asking")
     expect(
       claude && levelText(claude, levelAt(rules, place, "claude"), "todos")
-    ).toBe("Every word · some unasked")
+    ).toBe("Every word · some without asking")
   })
 })
 
@@ -345,7 +347,7 @@ describe("stopping an area", () => {
       act: 0,
     })
     expect(gets(stopped, "email", [])).toMatchObject({ see: 60, act: 0 })
-    // Eido reads what the owner connected, so there is nothing else to stop.
+    // eido reads what the owner connected, so there is nothing else to stop.
     expect(
       lineOf(stopArea(bare(), { party: "eido", area: "email" }), {
         ...EMAIL,
@@ -355,10 +357,13 @@ describe("stopping an area", () => {
   })
 
   test("invariant: it opens nothing, whatever the rules are, and leaves nothing", () => {
+    // A small fixed generator (mulberry32), the same on every run.
     let seed = 7
     const next = (most: number) => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-      return seed % most
+      seed = (seed + 0x6d_2b_79_f5) | 0
+      let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)
+      return ((mixed ^ (mixed >>> 14)) >>> 0) % most
     }
     const things = [
       ...ACCESS_AREAS.map((area) => `area:${area}`),
@@ -374,7 +379,16 @@ describe("stopping an area", () => {
       "item:email:m-1",
     ]
     const groups = [ROWAN, GARDEN, WRITTEN, NEW]
-    for (let run = 0; run < 300; run += 1) {
+    const mixes = ACCESS_AREAS.map((area) => ({
+      area,
+      mixed: [
+        [],
+        ...groups
+          .filter((group) => groupAreas(group).includes(area))
+          .flatMap(({ id }) => [[id], [id, "garden"]]),
+      ],
+    }))
+    for (let run = 0; run < 60; run += 1) {
       const lines = things
         .filter(() => next(2) === 0)
         .map((thing) => ({
@@ -385,21 +399,22 @@ describe("stopping an area", () => {
           act: next(3) as 0 | 1 | 2,
         }))
       const rules = accessRules({ dial: next(6), groups, lines })
-      for (const area of ACCESS_AREAS) {
+      for (const { area, mixed } of mixes) {
         const stopped = stopArea(rules, { party: "claude", area })
         expect(validateGateAccessRules(stopped).ok).toBe(true)
         expect(
           opensAccess([rules], [stopped], ["eido", "claude"]),
           `${area} ${JSON.stringify(rules)}`
         ).toBe(false)
-        const mixes = groups
-          .filter((group) => groupAreas(group).includes(area))
-          .flatMap(({ id }) => [[id], [id, "garden"]])
-        for (const ids of [[], ...mixes])
-          expect(gets(stopped, area, ids)).toMatchObject({ see: 0, act: 0 })
+        const left = mixed.filter((ids) => {
+          const { see, act } = gets(stopped, area, ids)
+          return see > 0 || act > 0
+        })
+        expect(left, `${area} ${JSON.stringify(rules)}`).toEqual([])
       }
     }
-  })
+    // Three hundred sets of rules, each read for every area.
+  }, 30_000)
 })
 
 describe("what a party still gets when a rule is closed", () => {

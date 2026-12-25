@@ -7,6 +7,7 @@ import type { AskRemembered } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { TraceIcon, TraceLine, TraceTitle } from "@eido/ui/components/trace"
 import { RuleLink } from "@/components/memories/rule-link"
+import { ProblemLine } from "@/components/trace-lines"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { takeBack } from "@/lib/memories"
 import { thingHref } from "@/lib/things"
@@ -80,7 +81,7 @@ function RememberedLine({
         </Button>
       </div>
       {state === "failed" && (
-        <p role="alert" className="pb-2 pl-6 text-destructive">
+        <ProblemLine className="pb-2">
           {stays ? (
             <>
               You changed it since, so it stays as it is now.{" "}
@@ -94,7 +95,7 @@ function RememberedLine({
           ) : (
             "Could not undo. Try again."
           )}
-        </p>
+        </ProblemLine>
       )}
       {item.suggestsRule && (
         <RuleLink className="-mt-2 self-start pl-6 text-muted-foreground" />

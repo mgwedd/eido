@@ -18,6 +18,7 @@ import {
 } from "@/lib/admin/inference"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import { useUnsavedForm } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 
 /** What the key card last did: a line for the owner, and whether it is a failure. */
 export type KeyNotice = { role: "status" | "alert"; text: string }
@@ -95,9 +96,9 @@ function KeyForm({
         </Button>
       </div>
       {invalid ? (
-        <p role="alert" className="text-sm text-destructive">
+        <ProblemLine>
           A key is 8–512 printable characters with no spaces.
-        </p>
+        </ProblemLine>
       ) : null}
     </form>
   )
@@ -214,9 +215,7 @@ function VendorKeys({
           {notice?.role === "status" ? notice.text : ""}
         </p>
         {notice?.role === "alert" ? (
-          <p role="alert" className="text-sm text-destructive">
-            {notice.text}
-          </p>
+          <ProblemLine>{notice.text}</ProblemLine>
         ) : null}
       </CardContent>
     </Card>

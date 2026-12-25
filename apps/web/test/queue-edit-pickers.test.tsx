@@ -56,6 +56,7 @@ async function render(payload: string) {
     root.render(
       <QueueEditForm
         intentId="intent-a"
+        kind="email.send"
         payload={payload}
         strength="passkey"
         busy={false}

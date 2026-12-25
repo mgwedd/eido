@@ -5,6 +5,7 @@ import type { CoreApiMailList } from "@eido/schemas"
 import { ReachabilityProvider } from "../components/reachability"
 import { RepliesView } from "../components/replies-view"
 import RepliesThing from "../components/things/replies"
+import { SECOND_PRESS_MS } from "../hooks/use-second-press"
 import { clearTextDrafts, saveTextDraft } from "../lib/text-draft"
 import { gmail } from "./fixtures/connectors"
 import { NOW, PROPERTY } from "./fixtures/ledger"
@@ -390,6 +391,9 @@ describe(SEND, () => {
       nonce: "N".repeat(43),
     })
     expect(line()).toBe("so")
+    expect(
+      page.el().querySelector(".motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(row("Kai Mercer").textContent).toContain("sent")
     expect(page.title()).toBe("2 people wait for a reply")
     expect(page.find(SEND)).toHaveLength(0)
@@ -715,7 +719,7 @@ describe(SEND, () => {
     })
     await openRow("Kai Mercer")
     expect(page.find(SEND)).toHaveLength(0)
-    expect(page.href("Enroll this device")).toBe(
+    expect(page.href("Set up this device")).toBe(
       `/enroll?next=${encodeURIComponent(`/?open=replies&doc=${DOCS.kai}`)}`
     )
   })
@@ -1009,6 +1013,16 @@ describe("full size", () => {
     expect(isOpen("Kai Mercer")).toBe("false")
   })
 
+  test("the next one comes up after Done, and a second press does not close it too", async () => {
+    await fullSize()
+    await waitUntil(() => !isOff("Done"), "Done never worked")
+    await page.press("Done")
+    await page.settle()
+    expect(isOpen("Harbor Marina")).toBe("true")
+    expect(isOff("Done")).toBe(true)
+    await waitUntil(() => !isOff("Done"), "Done never worked")
+  })
+
   test("saves the text as a draft, which no list calls sent", async () => {
     const server = await fullSize({
       [PROPOSE]: proposed({ kind: "email.draft", state: "approved" }),
@@ -1031,9 +1045,13 @@ describe("full size", () => {
     })
     await page.press("Save as draft")
     await shows("Not saved yet: it waits for you.")
+    // eido cannot take a draft out of the mailbox, so it does not offer to.
+    expect(page.text()).toContain(
+      "Takes effect at once. The draft stays until you delete it in your mail."
+    )
     await page.press("Save as draft")
     await shows("Saved as a draft in your mailbox.")
-    // eido can undo a draft and nobody is told, so a tap is enough.
+    // Nobody is told of a draft, so a tap is enough.
     expect(passkey).not.toHaveBeenCalled()
   })
 
@@ -1420,6 +1438,17 @@ describe("keys", () => {
     expect(
       asked.filter(({ method }) => method === "POST").map(({ path }) => path)
     ).toEqual(["/api/core/obligations/21/resolve"])
+  })
+
+  test("a second m leaves the row alone that the keyboard went on to", async () => {
+    const { asked } = await card()
+    const changes = () => asked.filter(({ method }) => method === "POST")
+    act(() => row("Harbor Marina").focus())
+    await page.key("m")
+    expect(changes()).toEqual([])
+    await act(() => new Promise((done) => setTimeout(done, SECOND_PRESS_MS)))
+    await page.key("m")
+    expect(changes()).toHaveLength(1)
   })
 
   test("only the card the keys are for answers", async () => {

@@ -7,6 +7,7 @@ import type {
   GateAccessRules,
 } from "@eido/schemas"
 import { accessHash, accessState, closeAccess } from "../access/layers"
+import { sensitiveWords } from "../sensitivity"
 import { auditRows, loggedText, setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ArgumentError } from "./args"
@@ -18,7 +19,7 @@ import {
   TEXT_MOST,
   TEXTS_TIMEOUT_MS,
 } from "./look"
-import { contextOf, lookAnswer, workOf } from "./rules.test-support"
+import { contextOf, lookAnswer, reported, workOf } from "./rules.test-support"
 import type { CoreItem } from "./rules.test-support"
 import type { ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
@@ -99,7 +100,9 @@ function made(
   const work = workOf((job) => {
     jobs.push(job)
     if (job.kind === "look_texts") between?.(s)
-    return Promise.resolve(lookAnswer(items, job, s.policy.sensitivity.terms))
+    return Promise.resolve(
+      lookAnswer(items, job, sensitiveWords(s.policy.sensitivity))
+    )
   })
   return { s, jobs, context: contextOf(s, { work }) }
 }
@@ -152,26 +155,31 @@ describe("what core is asked", () => {
     )
   })
 
-  it("names no more topics than one job may, and the rest only close", async () => {
-    const topics = Array.from({ length: 300 }, (_, at) =>
-      group({ id: `t${String(at)}`, kind: "topic", match: [], about: "a" })
-    )
-    const { s, jobs, context } = made({ ...mail(100), groups: topics }, [
-      item("m1"),
-    ])
-    const closed = {
+  it("gets the rules in force and who is asking, so it leaves out what they never get", async () => {
+    const { s, jobs, context } = made(mail(100), [item("m1")])
+    const narrower = {
       edition: 1,
       dial: 0,
-      groups: [group({ id: "last", kind: "topic", match: [], about: "a" })],
-      lines: [line("area:email", 100), line("group:email/last", 0)],
+      groups: [group({ kind: "topic", match: [], about: "a" })],
+      lines: [line("area:email", 100), line("group:email/g", 0)],
     }
     closeAccess(s.db, {
       replaces: accessHash(accessState(s.db).layers),
-      rules: closed,
+      rules: narrower,
     })
+    // Core did not judge the topic, which only closes.
     expect(value(await look({ area: "email" }, context))["items"]).toEqual([])
-    const [job] = jobs
-    expect(job?.kind === "look" ? job.topics : []).toHaveLength(300)
+    expect(jobs).toEqual([
+      {
+        kind: "look",
+        area: "email",
+        days: 30,
+        limit: 30,
+        party: "claude",
+        layers: accessState(s.db).layers,
+      },
+    ])
+    expect(accessState(s.db).layers.at(-1)).toMatchObject(narrower)
   })
 })
 
@@ -201,18 +209,18 @@ describe("look along the scale", () => {
     }
     expect(await parts(10)).toEqual([])
     expect(await parts(20)).toEqual([
-      { id: "m1", part: "who", cap: 0, hide: [] },
+      { id: "m1", version: "m1 now", part: "who", cap: 0, hide: [] },
     ])
     expect(await parts(29)).toEqual([
-      { id: "m1", part: "about", cap: 0, hide: [] },
+      { id: "m1", version: "m1 now", part: "about", cap: 0, hide: [] },
     ])
     expect(await parts(60)).toEqual([
-      { id: "m1", part: "summary", cap: 450, hide: [] },
+      { id: "m1", version: "m1 now", part: "summary", cap: 450, hide: [] },
     ])
     // What core has to take out before the model reads it.
     expect(await parts(60, ["amounts"])).toMatchObject([{ hide: ["amounts"] }])
     expect(await parts(100)).toEqual([
-      { id: "m1", part: "every", cap: 0, hide: [] },
+      { id: "m1", version: "m1 now", part: "every", cap: 0, hide: [] },
     ])
   })
 
@@ -250,7 +258,8 @@ describe("look along the scale", () => {
       text: string
       cut: true
     }[]
-    expect(whole?.text.length).toBe(TEXT_MOST)
+    // Between words, so a mark for something hidden is never cut in two either.
+    expect(whole?.text).toBe("b ".repeat(TEXT_MOST / 2).trimEnd())
     expect(whole?.cut).toBe(true)
   })
 })
@@ -314,32 +323,6 @@ describe("what the owner closed or hides", () => {
     expect(await seen(100, 0, 60)).toBe(0)
     expect(await seen(100, 0)).toBe(0)
     expect(await seen(100, 0, 10)).toBe(1)
-  })
-
-  it("asks core to judge each topic of that area once, as the signed rules define it", async () => {
-    const topic = group({
-      kind: "topic",
-      match: [],
-      name: "Garden",
-      about: "the plot",
-    })
-    const { jobs, context } = made(
-      {
-        groups: [topic, group({ ...topic, id: "docs", areas: ["docs"] })],
-        lines: [line("area:email", 50)],
-      },
-      []
-    )
-    await look({ area: "email" }, context)
-    expect(jobs).toEqual([
-      {
-        kind: "look",
-        area: "email",
-        days: 30,
-        limit: 30,
-        topics: [{ id: "g", name: "Garden", about: "the plot" }],
-      },
-    ])
   })
 
   it("withholds an item on a private subject whole", async () => {
@@ -475,14 +458,23 @@ describe("looking for something", () => {
       { about: "The beans and the peas" },
       { about: "The beans" },
     ])
-    expect(jobs[0]).toMatchObject({ about: "beans or peas", days: 7 })
-    expect(jobs[1]).toMatchObject({
-      kind: "look_find",
-      items: [
-        { id: "one", see: 100, hide: [] },
-        { id: "both", see: 100, hide: [] },
-      ],
-    })
+    expect(jobs).toMatchObject([
+      { kind: "look", about: "beans or peas", days: 7 },
+      { kind: "look_texts", items: [{ id: "both" }, { id: "one" }] },
+    ])
+  })
+
+  it("invariant: is the same one job for core whatever it finds or leaves out", async () => {
+    const closed = Array.from({ length: 400 }, (_, i) => item(`c${String(i)}`))
+    const asked = async (items: CoreItem[], see: number) => {
+      const { jobs, context } = made(mail(see), items)
+      await look({ area: "email", about: "shed" }, context)
+      return jobs.map((job) => (job.kind === "look" ? job.limit : job.kind))
+    }
+    expect(await asked([], 60)).toEqual([50])
+    // The word stands in each text, past the summary they are given.
+    expect(await asked(closed, 60)).toEqual([50])
+    expect(await asked(closed, 100)).toEqual([50, "look_texts"])
   })
 
   it("takes words that ask for nothing in particular as no search", async () => {
@@ -498,9 +490,9 @@ describe("looking for something", () => {
     const { s } = made(mail(100, ["people"]), [])
     const work = workOf((job) =>
       Promise.resolve(
-        job.kind === "look_find"
-          ? { items: [{ id: "m1", words: 8 }] }
-          : lookAnswer([one], { ...job, about: undefined } as WorkJob)
+        job.kind === "look"
+          ? { items: [{ ...reported(one), words: 8 }], more: false }
+          : lookAnswer([one], job)
       )
     )
     const ask = async (about: string) =>
@@ -513,18 +505,126 @@ describe("looking for something", () => {
     expect(await ask("shed")).toHaveLength(1)
   })
 
-  it("fails when core cannot say what holds the words", async () => {
-    const { s } = made(mail(100), [])
-    const work = workOf((job) =>
-      Promise.resolve(
-        job.kind === "look_find"
-          ? { failed: true }
-          : lookAnswer([item("m1")], job)
+  it.each([
+    ["does not say that it holds the words", {}, 100, []],
+    ["says is private", { words: 8, sensitive: true }, 100, ["sensitive"]],
+    ["may only be counted", { words: 8 }, 10, []],
+  ] as const)(
+    "invariant: leaves out what core %s, though core names it",
+    async (_, fact, see, hide) => {
+      const one = item("m1", {}, fact)
+      const { s } = made(mail(see, [...hide]), [])
+      const work = workOf((job) =>
+        Promise.resolve(
+          job.kind === "look"
+            ? { items: [reported(one)], more: false }
+            : lookAnswer([one], job)
+        )
       )
-    )
+      expect(
+        value(
+          await look({ area: "email", about: "shed" }, contextOf(s, { work }))
+        )
+      ).toEqual({ area: "email", items: [] })
+    }
+  )
+
+  it("fails when core does not answer", async () => {
+    const { s } = made(mail(100), [])
+    const work = workOf(() => Promise.resolve({ failed: true }))
     expect(
       await look({ area: "email", about: "shed" }, contextOf(s, { work }))
     ).toMatchObject({ outcome: "failed" })
+  })
+
+  it("invariant: hides a password that another item of the answer gives away", async () => {
+    const { items } = await looked(mail(100), [
+      item("m1", { text: "The wifi password is velvetharbor." }),
+      item("m2", { about: "At home", text: "Use velvetharbor there." }),
+    ])
+    expect(items).toMatchObject([
+      { text: "The wifi password is [hidden]." },
+      { about: "At home", text: "Use [hidden] there." },
+    ])
+  })
+
+  /** Core hides a password it reads in one item of a job in all of that job, and nowhere else. */
+  const hiding =
+    (items: CoreItem[], word: string, gone: string) => (job: WorkJob) => {
+      if (job.kind === "look") return lookAnswer(items, job)
+      if (job.kind !== "look_texts") throw new Error(job.kind)
+      const told = job.items.some(({ id }) => id === "tells")
+      return {
+        items: items
+          .filter(
+            ({ fact: { id } }) =>
+              id !== gone && job.items.some((asked) => asked.id === id)
+          )
+          .map(({ fact: { id }, text }) => ({
+            id,
+            about: "At home",
+            text: told ? text.text?.replaceAll(word, "[hidden]") : text.text,
+          })),
+      }
+    }
+  const home = [
+    item("says", { text: "We say velvetharbor at the door." }),
+    item("gone", { text: "The door is green." }),
+    item("tells", { text: "The door password is velvetharbor." }),
+    item("last", { text: "The door is blue." }),
+  ]
+
+  it.each([{}, { about: "door" }])(
+    "invariant: hides it as well where that item took the place of one that went (%j)",
+    async (search) => {
+      const { s } = made(mail(100), [])
+      const work = workOf((job) =>
+        Promise.resolve(hiding(home, "velvetharbor", "gone")(job))
+      )
+      const answer = value(
+        await look(
+          { area: "email", limit: 2, ...search },
+          contextOf(s, { work })
+        )
+      )
+      expect(answer).toEqual({
+        area: "email",
+        items: [
+          { about: "At home", text: "We say [hidden] at the door." },
+          { about: "At home", text: "The door password is [hidden]." },
+        ],
+        more: true,
+      })
+    }
+  )
+
+  it("invariant: an item found only by such a password is left out, and the next takes its place", async () => {
+    const { s } = made(mail(100), [])
+    const found = home.map((one) => ({
+      ...one,
+      // By itself, each of them holds one of the words.
+      fact: { ...one.fact, words: 1, length: 10 },
+    }))
+    const work = workOf((job) =>
+      Promise.resolve(
+        job.kind === "look"
+          ? { items: found.map(reported), more: false }
+          : hiding(
+              home.map((one) =>
+                one.fact.id === "says"
+                  ? item("says", { text: "We say velvetharbor." })
+                  : one
+              ),
+              "velvetharbor",
+              "gone"
+            )(job)
+      )
+    )
+    const args = { area: "email", about: "velvetharbor door", limit: 2 }
+    expect(value(await look(args, contextOf(s, { work })))["items"]).toEqual([
+      { about: "At home", text: "The door password is [hidden]." },
+      { about: "At home", text: "The door is blue." },
+    ])
   })
 
   it.each([
@@ -564,20 +664,29 @@ describe("what is left out", () => {
   it.each([{}, { about: "roof" }])(
     "invariant: a closed newer item changes nothing in the answer, at any limit (%j)",
     async (search) => {
+      // One gate with its rules signed once, and other mail in core for each look.
+      const { s } = made(closing, [])
+      const looks = async (items: CoreItem[], limit: number) => {
+        const work = workOf((job) =>
+          Promise.resolve(
+            lookAnswer(items, job, sensitiveWords(s.policy.sensitivity))
+          )
+        )
+        const args = { area: "email", limit, ...search }
+        return value(await look(args, contextOf(s, { work })))
+      }
       const theirs = many(6, open, "o")
       for (const limit of [1, 2, 3, 6, 7, LOOK_MOST]) {
-        const without = await looked(closing, theirs, { limit, ...search })
+        const without = await looks(theirs, limit)
         expect(without["items"]).toHaveLength(Math.min(limit, 6))
         for (const closed of [1, 4, 29, 30, 75])
           expect(
-            await looked(closing, [...many(closed, shut, "c"), ...theirs], {
-              limit,
-              ...search,
-            }),
+            await looks([...many(closed, shut, "c"), ...theirs], limit),
             `${String(closed)} closed, limit ${String(limit)}`
           ).toEqual(without)
       }
-    }
+    },
+    30_000
   )
 
   it("asks core for the same first page whatever is closed, and for more only when that ran short", async () => {
@@ -771,7 +880,7 @@ describe("limits, and core's answers", () => {
     }
     const { s } = made(mail(100), [])
     expect(await look({ area: "email" }, contextOf(s))).toEqual(failed)
-    const facts = { items: [item("m1").fact], more: false }
+    const facts = { items: [reported(item("m1"))], more: false }
     for (const reply of [
       () => Promise.reject(new WorkUnavailable("late")),
       () => Promise.resolve({ items: [{ id: "m1", text: "x" }], more: false }),
@@ -794,7 +903,7 @@ describe("limits, and core's answers", () => {
     const work = workOf((job) =>
       Promise.resolve(
         job.kind === "look"
-          ? { items: [item("m1").fact], more: false }
+          ? { items: [reported(item("m1"))], more: false }
           : { items: [{ id: "m9", text: "Not asked for" }] }
       )
     )

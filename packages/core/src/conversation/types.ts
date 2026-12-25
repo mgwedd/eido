@@ -57,6 +57,8 @@ export type CompactErrorKind =
   | "model_failed"
   /** A turn was left out while the summary of it was written, so there is none. */
   | "left_out"
+  /** The model server gave no answer, or is still loading. This says nothing about the turns. */
+  | "model_away"
 
 export type CompactError = { kind: CompactErrorKind; message: string }
 

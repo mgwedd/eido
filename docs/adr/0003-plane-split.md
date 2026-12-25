@@ -106,7 +106,8 @@ The fake Bridge cannot prove that Bridge itself behaves the same way. Run this o
 2. STARTTLS: start the gate and run core's Proton sync. INBOX must sync without a gate error. Then point `EIDO_BRIDGE_CERT_PATH` and `EIDO_BRIDGE_CERT_SHA256` at a different certificate and its digest (for example one made with `openssl req -x509` for `example.invalid`): the sync must fail with `handshake_failed`. Restore the real pin.
 3. APPEND: approve an `email.draft` addressed to the assistant's own address. It must appear in Drafts in Proton's web client with the draft flag.
 4. UID MOVE: approve an `email.trash` for that draft, or send it with `email.send` and its `draftId`. The draft must leave Drafts and appear in Trash, not be deleted. The gate refuses the move with `unsupported` when Bridge does not advertise `MOVE`, rather than emulate it with a delete; record that outcome if it happens.
-5. Record anything Bridge does differently from the fake (capability names, folder names for Drafts and Trash, error text) in the issue, with a test for it in `packages/gate/src/internal/bridge/`.
+5. Sender checks: open the source of a mail from outside and of one from another Proton account. The first must start its results with `Authentication-Results: mail.protonmail.ch` (or another `protonmail.ch` host) and its first `Received` line must say `by` such a host. The second must have `X-Pm-Origin: internal`, no results, and the one line `Received: from mail.protonmail.ch by mail.protonmail.ch`. With other headers the access rules open no Proton mail by its sender (ADR 0023).
+6. Record anything Bridge does differently from the fake (capability names, folder names for Drafts and Trash, error text) in the issue, with a test for it in `packages/gate/src/internal/bridge/`.
 
 ## What is not decided here
 

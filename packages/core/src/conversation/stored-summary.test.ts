@@ -108,7 +108,11 @@ describe("a turn left out while the conversation is summed up", () => {
       return JSON.stringify({ summary: "S" })
     })
     const sweep = () =>
-      runDigestSweep(fixture.store, { queue: model.queue, now: () => NOW })
+      runDigestSweep(fixture.store, {
+        queue: model.queue,
+        now: () => NOW,
+        failures: new Map(),
+      })
     expect(await sweep()).toEqual({ built: [], failed: [] })
     expect(model.requests).toHaveLength(1)
     expect(await sweep()).toEqual({ built: ["c1"], failed: [] })
@@ -218,6 +222,7 @@ describe("a long conversation's stored summary", () => {
     const idle = summarizingModel("all of it")
     const swept = await runDigestSweep(fixture.store, {
       queue: idle.queue,
+      failures: new Map(),
       now: () => new Date(fixture.clock.now.getTime() + 61 * 60_000),
     })
     expect(swept.built).toEqual(["c1"])

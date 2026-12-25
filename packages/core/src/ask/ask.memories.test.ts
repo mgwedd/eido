@@ -702,7 +702,12 @@ describe("where memories go", () => {
       {
         access: {
           sources: ["gmail"],
-          open: () => Promise.resolve(new Map()),
+          search: () =>
+            Promise.resolve({
+              hits: [],
+              views: new Map(),
+              spelled: new Set<string>(),
+            }),
         },
       },
       "owner",

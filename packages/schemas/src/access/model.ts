@@ -118,7 +118,7 @@ export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
     },
     {
       name: "Guarded",
-      says: "Who, when and what about. You approve each change.",
+      says: "Who, when and what it’s about. You approve each change.",
       parties: {
         claude: {
           email: level(25, most, 1),
@@ -132,7 +132,7 @@ export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
     },
     {
       name: "Balanced",
-      says: "Short summaries, private details out.",
+      says: "Short summaries, private details hidden. To-dos change without asking.",
       parties: {
         claude: {
           email: level(45, most, 1),
@@ -160,7 +160,7 @@ export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
     },
     {
       name: "Relay",
-      says: "Word for word. Codes stay hidden.",
+      says: "Every word but passwords, codes and account numbers.",
       parties: {
         claude: {
           email: level(100, few, 2),
@@ -313,7 +313,7 @@ export function mostAct(party: string, area: AccessArea): AccessAct {
 
 /**
  * Whether a tap is still enough for a step whose words came from the owner's session and not from
- * what was proposed. Only for what nobody but the owner sees and eido can undo: their own to-dos,
+ * what was proposed. Only for what nobody but the owner sees and they can take back: their own to-dos,
  * and a draft in their own mail. Otherwise a stolen session could turn any waiting step into one of
  * its own and approve that.
  */

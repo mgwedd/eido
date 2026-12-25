@@ -158,7 +158,10 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     list = () => new Promise((resolve) => (answer = resolve))
     await comeBack()
     expect(openCard()).toBe("card-reminder-2")
-    await step(skip)
+    await waitUntil(() => {
+      skip()
+      return openCard() === "card-mail-3"
+    }, "the skip key never went on")
     const older = { ...todo, id: "todo-0" }
     await step(() =>
       answer(Response.json({ intents: [older, todo, reminder, mail] }))

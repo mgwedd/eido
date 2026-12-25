@@ -80,15 +80,15 @@ describe("signed out on the Mac", () => {
         filesUnavailable,
       ])
     ).toBe(
-      "Things, Apple Calendar & Reminders and Local folders come back when you sign in on the Mac."
+      "Things, Apple Calendar and Folders come back when you sign in on the Mac."
     )
     expect(sessionNotice([appleUnavailable, filesUnavailable])).toBe(
-      "Apple Calendar & Reminders and Local folders come back when you sign in on the Mac."
+      "Apple Calendar and Folders come back when you sign in on the Mac."
     )
   })
   test("one connector takes the singular", () => {
     expect(sessionNotice([filesUnavailable])).toBe(
-      "Local folders comes back when you sign in on the Mac."
+      "Folders comes back when you sign in on the Mac."
     )
   })
   test("no notice without an unavailable enabled connector", () => {
@@ -183,12 +183,12 @@ describe("catalogRows", () => {
     expect(catalogRows([]).map((row) => row.name)).toEqual([
       "Gmail",
       "Google Drive",
-      "Proton Mail (Bridge)",
-      "Proton Calendar (invitations via Bridge)",
-      "SimpleFIN",
-      "Local folders",
+      "Proton Mail",
+      "Proton Calendar",
+      "Bank",
+      "Folders",
       "Things",
-      "Apple Calendar & Reminders",
+      "Apple Calendar",
       "Messages",
     ])
   })
