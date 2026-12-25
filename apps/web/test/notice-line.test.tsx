@@ -70,9 +70,7 @@ describe("the line at the chat's start", () => {
     expect(card.box().innerHTML).toBe("")
     answer(Response.json(setup({ problems: [problem()] })))
     await card.until(() => card.region("notice") !== undefined, "no line came")
-    expect(card.region("notice")).toBe(
-      "The bridge is not running."
-    )
+    expect(card.region("notice")).toBe("The bridge is not running.")
   })
 
   test("a part that is away for a restart is no news; one that stays away is", async () => {
@@ -101,9 +99,7 @@ describe("the line at the chat's start", () => {
     expect(card.region("notice")).toBe("eido is updating")
     table["/update"] = json(update())
     await card.pass(5_000)
-    expect(card.region("notice")).toBe(
-      "The bridge is not running."
-    )
+    expect(card.region("notice")).toBe("The bridge is not running.")
     table["/setup"] = json(settled)
     await card.pass(60_000)
     expect(card.box().innerHTML).toBe("")
