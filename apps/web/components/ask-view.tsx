@@ -4,6 +4,7 @@ import * as React from "react"
 import { flushSync } from "react-dom"
 import { useSearchParams } from "next/navigation"
 import {
+  ArrowDown,
   ArrowUp,
   ChevronLeft,
   Folder,
@@ -56,10 +57,12 @@ import {
   useOpenLegend,
 } from "@/components/shortcuts-provider"
 import { FoldedCard, ThingCard } from "@/components/thing-card"
+import { LeaveUnsaved } from "@/components/leave-unsaved"
 import { OpenThingProvider } from "@/components/things/context"
 import { Dot } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
 import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   actionableFollowUps,
   loadAnswer,
@@ -88,18 +91,21 @@ import {
 import { goToUnlock } from "@/lib/auth/unlock"
 import {
   activeCard,
+  announcedCard,
   chatLog,
   emptyLog,
   keptCards,
   latestTurn,
   newId,
+  placeHref,
   shownEntries,
+  type CardEntry,
   type ChatEntry,
   type ChatLog,
   type TurnState,
 } from "@/lib/chat-log"
 import { chatAddress, hashTarget } from "@/lib/old-addresses"
-import { readOpenCards, saveOpenCards } from "@/lib/open-cards"
+import { readOpenCards, saveOpenCards, setChatPlace } from "@/lib/open-cards"
 import { REQUEST_MAX_LENGTH } from "@/lib/proposals"
 import { badgeText, type QueueCount } from "@/lib/queue/badge"
 import { serviceWorkers } from "@/lib/service-worker"
@@ -264,6 +270,32 @@ function ScrollToShown({ show }: { show: ChatLog["show"] }) {
   return null
 }
 
+/** Says that a card opened further down, and leads to it. The page itself stays where it is. */
+function Announced({
+  card,
+  onGo,
+}: {
+  card: CardEntry | undefined
+  onGo: () => void
+}) {
+  return (
+    <div role="status" className="flex justify-center empty:hidden">
+      {card === undefined ? null : (
+        <Button
+          variant="outline"
+          className="mt-2 min-h-11 rounded-full md:min-h-9"
+          onClick={onGo}
+        >
+          <Dot mark="waits" />
+          {thingOf(card.kind).title}
+          <span className="sr-only">, further down</span>
+          <ArrowDown aria-hidden className="text-muted-foreground" />
+        </Button>
+      )}
+    </div>
+  )
+}
+
 type AskScreenProps = {
   log: ChatLog
   thread: Thread
@@ -288,6 +320,9 @@ type AskScreenProps = {
   onFull: (id: string) => void
   onCloseFull: () => void
   onTouch: (id: string) => void
+  onUnsaved: (id: string, unsaved: boolean) => void
+  /** Goes to the card that opened by itself. */
+  onGo: () => void
   onLeaveThread: () => void
 }
 
@@ -312,6 +347,8 @@ export function AskScreen({
   onFull,
   onCloseFull,
   onTouch,
+  onUnsaved,
+  onGo,
   onLeaveThread,
 }: AskScreenProps) {
   const queue = useQueueCount()
@@ -345,7 +382,11 @@ export function AskScreen({
             key={entry.id}
             messageId={entry.id}
             // Its own words above it are what the conversation scrolls to.
-            scrollAnchor={!entry.folded && entries[index - 1]?.type !== "said"}
+            scrollAnchor={
+              !entry.folded &&
+              entry.quiet !== true &&
+              entries[index - 1]?.type !== "said"
+            }
           >
             {entry.folded && log.full !== entry.id ? (
               <FoldedCard
@@ -357,10 +398,12 @@ export function AskScreen({
                 card={entry}
                 full={log.full === entry.id}
                 active={active === entry.id}
-                autoFocus={() => !typing() && log.show?.focus === entry.id}
+                asked={log.show?.focus === entry.id ? log.show : null}
+                mayFocus={() => !typing()}
                 onFull={() => onFull(entry.id)}
                 onClose={onCloseFull}
                 onTouch={() => onTouch(entry.id)}
+                onUnsaved={(unsaved) => onUnsaved(entry.id, unsaved)}
               />
             )}
           </MessageScrollerItem>
@@ -422,7 +465,7 @@ export function AskScreen({
         )}
         <MessageScrollerProvider
           key={thread.id}
-          autoScroll
+          autoScroll={!log.still}
           defaultScrollPosition="last-anchor"
         >
           <ScrollToShown show={log.show} />
@@ -445,6 +488,7 @@ export function AskScreen({
       </main>
       <footer className="shrink-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-5">
         <div className="mx-auto max-w-[720px]">
+          <Announced card={announcedCard(log)} onGo={onGo} />
           <Chips queue={queue} onOpen={onOpen} />
           {thread.id !== MAIN_THREAD_ID && (
             <ScopeLine thread={thread} onLeave={onLeaveThread} />
@@ -586,6 +630,7 @@ export function AskView() {
   const { devPanel } = useServerFacts()
   const queue = useQueueCount()
   const recount = useRefreshQueueCount()
+  const workChanged = useWorkChanged()
   const { text: input, setText: setInput } = useTextDraft("ask")
   const typed = React.useRef(input)
   React.useEffect(() => {
@@ -618,8 +663,14 @@ export function AskView() {
   // The thread list: undefined until core answers. A failed list leaves the main chat alone.
   const [threadList, setThreadList] = React.useState<readonly Thread[]>()
   const [listAttempt, setListAttempt] = React.useState(0)
-  // A conversation asked for by address, opened once the list has it.
-  const wantedThread = React.useRef<string>(undefined)
+  // A conversation asked for by address, opened once the list has it, and the card to open there.
+  const wantedThread = React.useRef<{ id: string; thing: OpenThing | null }>(
+    undefined
+  )
+  /** What the owner touched or went to last is in a card, and not the box or an answer. */
+  const inCard = React.useRef(false)
+  /** The conversation to go to once the owner lets go of what is not saved in this one. */
+  const [leavingFor, setLeavingFor] = React.useState<string | null>(null)
   // What core stored for the open thread, with the thread and attempt it answers. Any other
   // attempt reads as loading, so a switch or a retry shows the skeleton without a state reset.
   const [stored, setStored] = React.useState<{
@@ -654,6 +705,7 @@ export function AskView() {
       full: options.full === true,
       said: options.said,
       unasked: options.unasked,
+      elsewhere: inCard.current,
     })
     recount()
   }
@@ -712,15 +764,30 @@ export function AskView() {
     }
     if (window.location.search !== "" || window.location.hash !== "")
       cleanAddress()
-    if (wanted !== null) openThread(wanted)
-    if (thing !== null) open(thing.kind, thing.params, { full: thing.full })
+    if (wanted !== null) openThread(wanted, thing)
+    else if (thing !== null)
+      open(thing.kind, thing.params, { full: thing.full })
   })
   React.useEffect(() => {
     readChatAddress()
   }, [search])
   React.useEffect(() => {
-    if (started.current) saveOpenCards(keptCards(log, MAIN_THREAD_ID))
+    if (!started.current) return
+    saveOpenCards(keptCards(log, MAIN_THREAD_ID))
+    setChatPlace(placeHref(log, MAIN_THREAD_ID))
   }, [log])
+
+  const unsaved = log.entries.filter(
+    (entry): entry is CardEntry =>
+      entry.type === "card" && entry.unsaved === true
+  )
+  const anyUnsaved = unsaved.length > 0
+  React.useEffect(() => {
+    if (!anyUnsaved) return
+    const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener("beforeunload", beforeUnload)
+    return () => window.removeEventListener("beforeunload", beforeUnload)
+  }, [anyUnsaved])
 
   const openAlert = React.useEffectEvent(({ kind, params }: OpenThing) => {
     leaveFull()
@@ -736,6 +803,11 @@ export function AskView() {
     worker.addEventListener("message", onMessage)
     return () => worker.removeEventListener("message", onMessage)
   }, [])
+
+  function noticePlace({ target }: React.SyntheticEvent) {
+    inCard.current =
+      target instanceof Element && target.closest("[data-thing]") !== null
+  }
 
   /** A link to a thing opens its card here instead of loading the page again. */
   function onLinkClick(event: React.MouseEvent) {
@@ -802,8 +874,10 @@ export function AskView() {
   const openWanted = React.useEffectEvent((list: readonly Thread[]) => {
     const wanted = wantedThread.current
     wantedThread.current = undefined
-    if (wanted !== undefined && list.some(({ id }) => id === wanted))
-      selectThread(wanted)
+    if (wanted === undefined) return
+    if (list.some(({ id }) => id === wanted.id)) selectThread(wanted.id)
+    const { thing } = wanted
+    if (thing !== null) open(thing.kind, thing.params, { full: thing.full })
   })
   React.useEffect(() => {
     const controller = new AbortController()
@@ -944,6 +1018,8 @@ export function AskView() {
       const { proposalResult } = loaded.value
       if (proposalResult !== undefined) settle.current(asked, proposalResult)
     } else if (loaded.reason === "unauthenticated") {
+      // Back in the box after signing in, before anything typed since.
+      saveTextDraft("ask", [asked, typed.current].filter(Boolean).join("\n"))
       goToUnlock()
     } else if (loaded.reason === "network") {
       // Kept for a reload until core is known to have it; the box itself stays empty.
@@ -957,7 +1033,7 @@ export function AskView() {
    * refused whole is followed by the question why, with a way to propose it again.
    */
   const onProposed: OnProposed = (request, response) => {
-    recount()
+    workChanged()
     const waiting = response.intents.find(({ state }) => state === "pending")
     // It comes when the answer does, maybe under a key already on its way down.
     if (waiting !== undefined)
@@ -990,7 +1066,8 @@ export function AskView() {
   }
 
   /**
-   * Stops the turn in flight and puts its question back in the box, so nothing typed is lost. Its
+   * Stops the turn in flight and puts its question back in the box, so nothing typed is lost. What
+   * was already written of its answer stays, as a stopped one. Its
    * answer is still heard for a moment: a change that had reached the gate is shown, not repeated.
    */
   function cancel() {
@@ -1006,27 +1083,44 @@ export function AskView() {
     }
     running.current = undefined
     lock.current = undefined
-    setInput(latest.turn.question)
-    dispatch({ type: "drop-turn", id: latest.id })
+    const { question, text, found } = latest.turn
+    setInput(question)
+    dispatch(
+      text === undefined || text === ""
+        ? { type: "drop-turn", id: latest.id }
+        : {
+            type: "turn",
+            id: latest.id,
+            turn: { status: "stopped", question, text, found },
+          }
+    )
   }
-  /** Opens another thread: the turn in flight stops, and the session starts over on that thread. */
+  /** Opens another thread, once the owner lets go of what is not saved in this one. */
   function selectThread(id: string) {
     leaveFull()
     if (id === threadId) return
+    if (anyUnsaved) setLeavingFor(id)
+    else goToThread(id)
+  }
+  /** The turn in flight stops, and the session starts over on that thread. */
+  function goToThread(id: string) {
+    setLeavingFor(null)
     for (const controller of controllers.current) controller.abort()
     controllers.current.clear()
     running.current = undefined
     lock.current = undefined
     setProposals({})
     setSettings({})
-    setInput("")
     dispatch({ type: "thread", id })
   }
   /** Opens a thread by id, asking core for the list again when it is not known yet. */
-  function openThread(id: string) {
-    if (threadList?.some((known) => known.id === id) === true)
-      return selectThread(id)
-    wantedThread.current = id
+  function openThread(id: string, thing: OpenThing | null = null) {
+    if (threadList?.some((known) => known.id === id) === true) {
+      selectThread(id)
+      if (thing !== null) open(thing.kind, thing.params, { full: thing.full })
+      return
+    }
+    wantedThread.current = { id, thing }
     if (threadList !== undefined) reloadThreads()
   }
   async function propose(index: number) {
@@ -1050,7 +1144,7 @@ export function AskView() {
     if (controller.signal.aborted) return
     lock.current = undefined
     setProposals((states) => withCard(states, id, index, loaded))
-    recount()
+    workChanged()
   }
   async function sign(index: number, strength: AccessConfirm) {
     if (lock.current !== undefined || latest?.turn.status !== "ready") return
@@ -1071,6 +1165,8 @@ export function AskView() {
     // The chat may have moved to another conversation meanwhile, with a question of its own.
     if (lock.current === signing) lock.current = undefined
     setSettings((states) => withCard(states, id, index, outcome))
+    // Closing access lets go of what waited under it.
+    if (outcome.status === "closed") workChanged()
   }
 
   const chat: Chat = {
@@ -1091,7 +1187,12 @@ export function AskView() {
     >
       <OpenThingProvider value={open}>
         <ChatProvider value={chat}>
-          <div className="contents" onClickCapture={onLinkClick}>
+          <div
+            className="contents"
+            onClickCapture={onLinkClick}
+            onFocusCapture={noticePlace}
+            onPointerDownCapture={noticePlace}
+          >
             <div
               inert={full !== null}
               className="flex h-dvh flex-col overflow-hidden"
@@ -1142,10 +1243,21 @@ export function AskView() {
                 onFull={(id) => dispatch({ type: "full", id })}
                 onCloseFull={closeFull}
                 onTouch={(id) => dispatch({ type: "touch", id })}
+                onUnsaved={(id, on) =>
+                  dispatch({ type: "unsaved", id, unsaved: on })
+                }
+                onGo={() => dispatch({ type: "go" })}
                 onLeaveThread={() => selectThread(MAIN_THREAD_ID)}
               />
             </div>
           </div>
+          <LeaveUnsaved
+            cards={leavingFor === null ? [] : unsaved}
+            onStay={() => setLeavingFor(null)}
+            onLeave={() => {
+              if (leavingFor !== null) goToThread(leavingFor)
+            }}
+          />
           <Everything
             queue={queue}
             open={everything}
@@ -1153,6 +1265,7 @@ export function AskView() {
             onOpen={open}
             onAsk={(question) => {
               leaveFull()
+              inCard.current = false
               // A question already in flight keeps its turn: the words wait in the box.
               if (busy || offline || thread.archived) setInput(question)
               else void submit(question)

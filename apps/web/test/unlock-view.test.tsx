@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { UnlockView } from "@/components/unlock-view"
+import { clearTextDrafts, readTextDraft, saveTextDraft } from "@/lib/text-draft"
 import { TRANSACTIONS_CACHE_KEY } from "@/lib/transactions"
 import { IPHONE_UA, MAC_UA } from "./platform"
 
@@ -274,6 +275,31 @@ describe("UnlockView", () => {
     await render()
     expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
   })
+
+  it.each([
+    ["a session that ran out in this tab", true, {}, "Half a question"],
+    ["any other sign-in", false, {}, ""],
+    ["a passkey that was revoked", true, { revoked: true }, ""],
+    ["a device that is no longer known", true, { enrolled: false }, ""],
+  ])(
+    "after %s what was typed is kept or gone",
+    async (_why, expired, over, left) => {
+      window.localStorage.setItem(TRANSACTIONS_CACHE_KEY, "{}")
+      saveTextDraft("ask", "Half a question")
+      setup({
+        status: {
+          enrolled: true,
+          revoked: false,
+          sessionExpiresAt: null,
+          ...over,
+        },
+      })
+      await render("/", expired)
+      expect(readTextDraft("ask")).toBe(left)
+      expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
+      clearTextDrafts()
+    }
+  )
 
   it("keeps cached user data while the session is live and the user is sent on", async () => {
     window.localStorage.setItem(TRANSACTIONS_CACHE_KEY, "{}")

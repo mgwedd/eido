@@ -51,6 +51,8 @@ export function AskScreenAt({
       onFull={() => {}}
       onCloseFull={() => {}}
       onTouch={() => {}}
+      onUnsaved={() => {}}
+      onGo={() => {}}
       onLeaveThread={() => {}}
       {...rest}
     />

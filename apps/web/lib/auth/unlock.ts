@@ -9,7 +9,7 @@ import {
 import { allowedCredentials, fromBase64url } from "@/lib/approval/challenge"
 import { toAssertion } from "@/lib/approval/sign"
 import { getPasskey } from "@/lib/auth/passkey"
-import { openCardHref } from "@/lib/open-cards"
+import { chatPlace } from "@/lib/open-cards"
 
 const GATE_URL = "/api/gate"
 const SAFE_NEXT_ORIGIN = "http://eido.invalid"
@@ -50,10 +50,10 @@ export function safeNext(next: string | undefined): string {
 
 /**
  * The unlock page for a session that ended on `from` (a path and query on this origin). The chat
- * keeps its address clean, so its newest open card is what to come back to.
+ * keeps its address clean and says itself which conversation and card to come back to.
  */
 export function expiredUnlockUrl(from: string): string {
-  const next = from === "/" ? openCardHref() : safeNext(from)
+  const next = safeNext(from === "/" ? chatPlace() : from)
   return `/unlock?next=${encodeURIComponent(next)}&expired=1`
 }
 

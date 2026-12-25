@@ -2,8 +2,10 @@ import type { AskState } from "@/lib/ask"
 import type { KeptCard } from "@/lib/open-cards"
 import {
   lastingParams,
+  thingHref,
   thingKey,
   thingOf,
+  threadHref,
   type ThingKind,
   type ThingParams,
 } from "@/lib/things"
@@ -15,6 +17,10 @@ export type CardEntry = KeptCard & {
   type: "card"
   /** The conversation it was opened in; the others do not show it. */
   thread: string
+  /** It opened by itself while the owner was in another card, so nothing scrolled to it. */
+  quiet?: true
+  /** The owner has not saved something in it: no other card folds it or takes its place. */
+  unsaved?: boolean
 }
 
 /** What this session added under the stored conversation, in the order it happened. */
@@ -35,6 +41,10 @@ export type ChatLog = {
   full: string | null
   /** What to bring into view, a new object each time something opens. `focus`: it takes the keyboard. */
   show: { id: string; focus?: string } | null
+  /** The last card that opened quietly, until the owner goes to it. */
+  announced: string | null
+  /** The end is not followed: a card came in under the owner's hands, and nothing was shown since. */
+  still: boolean
 }
 
 // Seeded with the time, so an id in the browser's history never names a card of an earlier load.
@@ -45,7 +55,15 @@ export function newId(): string {
 }
 
 export function emptyLog(thread: string): ChatLog {
-  return { entries: [], thread, active: null, full: null, show: null }
+  return {
+    entries: [],
+    thread,
+    active: null,
+    full: null,
+    show: null,
+    announced: null,
+    still: false,
+  }
 }
 
 export type ChatAction =
@@ -60,7 +78,12 @@ export type ChatAction =
       said?: string
       /** The chat opened it by itself, so the keyboard and what is full size stay where they are. */
       unasked?: boolean
+      /** The owner is in another card, so one that opens by itself is only announced. */
+      elsewhere?: boolean
     }
+  /** The owner goes to the card that was announced. */
+  | { type: "go" }
+  | { type: "unsaved"; id: string; unsaved: boolean }
   | { type: "touch"; id: string }
   | { type: "full"; id: string | null }
   | { type: "turn"; id: string; turn: TurnState }
@@ -93,6 +116,37 @@ export function latestTurn(
   return log.entries.filter((entry) => entry.type === "turn").at(-1)
 }
 
+/** The card to tell the owner about, while it is still there to go to. */
+export function announcedCard(log: ChatLog): CardEntry | undefined {
+  return shownEntries(log)
+    .filter(isCard)
+    .find((card) => card.id === log.announced && !card.folded)
+}
+
+/** Where the owner is, as an address: the conversation when it is not `main`, and the card. */
+export function placeHref(log: ChatLog, main: string): string {
+  const card = activeCard(log)
+  const at =
+    card &&
+    thingHref(card.kind, lastingParams(card.kind, card.params), {
+      full: log.full !== null,
+    })
+  if (log.thread === main) return at ?? "/"
+  const thread = threadHref(log.thread)
+  return at === undefined ? thread : `${thread}&${at.slice("/?".length)}`
+}
+
+function foldOf({ type, thread, id, kind, params }: CardEntry): CardEntry {
+  return {
+    type,
+    thread,
+    id,
+    kind,
+    params: lastingParams(kind, params),
+    folded: true,
+  }
+}
+
 function sameParams(a: ThingParams, b: ThingParams): boolean {
   const names = Object.keys(a)
   return (
@@ -104,7 +158,8 @@ function sameParams(a: ThingParams, b: ThingParams): boolean {
 /**
  * Appends a card after everything else. The same thing opened before folds into one line where it
  * stood; one it would only repeat, the last entry or an older fold, goes away. So do the steps
- * that led to a signature, once it is given.
+ * that led to a signature, once it is given. A card with something not saved is never folded, and
+ * asking for it again brings that very card to the end.
  */
 function openCard(
   log: ChatLog,
@@ -121,30 +176,43 @@ function openCard(
       (card) =>
         !card.folded &&
         thingKey(card.kind, card.params) === key &&
-        sameParams(card.params, params)
+        (sameParams(card.params, params) ||
+          (card.unsaved === true && Object.keys(params).length === 0))
     )
+  const words: ChatEntry[] =
+    said === undefined ? [] : [{ type: "said", id: newId(), text: said }]
   // "All of it", pressed in the card itself: the card grows, with what was typed in it.
   if (full && same !== undefined)
     return { ...log, active: same.id, full: same.id }
+  if (!unasked && same?.unsaved === true)
+    return {
+      ...log,
+      entries: [
+        ...log.entries.filter((entry) => entry !== same),
+        ...words,
+        same,
+      ],
+      active: same.id,
+      show: { id: words[0]?.id ?? same.id, focus: same.id },
+      still: false,
+    }
+  // Nothing on screen moves while the owner is in another card.
+  const quiet = unasked && (action.elsewhere === true || log.full !== null)
   const last = shownEntries(log).at(-1)?.id
   const over = params["saved"] === undefined ? [] : (thingOf(kind).ends ?? [])
   const before = log.entries.flatMap((entry): ChatEntry[] => {
     if (!isCard(entry) || entry.thread !== log.thread) return [entry]
     if (over.includes(entry.kind)) return []
     if (thingKey(entry.kind, entry.params) !== key) return [entry]
-    const fold = {
-      ...entry,
-      params: lastingParams(entry.kind, entry.params),
-      folded: true,
-    }
+    if (entry.unsaved === true && !entry.folded) return [entry]
+    const fold = foldOf(entry)
     // The one the owner has full size stays there, and is a fold once they close it.
     if (unasked && entry.id === log.full) return [fold]
+    if (quiet) return [entry]
     // Nor does what opens by itself take a card from the owner while they are in it.
     if (unasked && entry.id === log.active && !entry.folded) return [entry]
     return entry.folded || entry.id === last ? [] : [fold]
   })
-  const words: ChatEntry[] =
-    said === undefined ? [] : [{ type: "said", id: newId(), text: said }]
   const card: CardEntry = {
     type: "card",
     thread: log.thread,
@@ -152,13 +220,43 @@ function openCard(
     kind,
     params,
     folded: false,
+    ...(quiet ? { quiet } : {}),
   }
   return {
     ...log,
     entries: [...before, ...words, card],
     active: unasked ? log.active : id,
     full: full ? id : unasked ? log.full : null,
-    show: { id: words[0]?.id ?? id, ...(unasked ? {} : { focus: id }) },
+    show: quiet
+      ? log.show
+      : { id: words[0]?.id ?? id, ...(unasked ? {} : { focus: id }) },
+    announced: quiet ? id : log.announced,
+    still: quiet,
+  }
+}
+
+/** Shows the announced card, and folds the earlier ones of its kind that were left open for it. */
+function goToAnnounced(log: ChatLog): ChatLog {
+  const card = announcedCard(log)
+  if (card === undefined) return { ...log, announced: null }
+  const key = thingKey(card.kind, card.params)
+  return {
+    ...log,
+    entries: log.entries.flatMap((entry): ChatEntry[] =>
+      !isCard(entry) ||
+      entry === card ||
+      entry.thread !== log.thread ||
+      thingKey(entry.kind, entry.params) !== key ||
+      (entry.unsaved === true && !entry.folded)
+        ? [entry]
+        : entry.folded
+          ? []
+          : [foldOf(entry)]
+    ),
+    active: card.id,
+    show: { id: card.id, focus: card.id },
+    announced: null,
+    still: false,
   }
 }
 
@@ -176,6 +274,7 @@ function withTurn(log: ChatLog, id: string, turn: TurnState): ChatLog {
   )
   return {
     ...log,
+    still: log.still && turn.status !== "running",
     entries:
       asked === -1
         ? [...log.entries, said]
@@ -203,8 +302,25 @@ export function chatLog(log: ChatLog, action: ChatAction): ChatLog {
     }
     case "open":
       return openCard(log, action)
+    case "go":
+      return goToAnnounced(log)
     case "touch":
-      return log.active === action.id ? log : { ...log, active: action.id }
+      return log.active === action.id && log.announced !== action.id
+        ? log
+        : {
+            ...log,
+            active: action.id,
+            announced: log.announced === action.id ? null : log.announced,
+          }
+    case "unsaved":
+      return {
+        ...log,
+        entries: log.entries.map((entry) =>
+          isCard(entry) && entry.id === action.id
+            ? { ...entry, unsaved: action.unsaved }
+            : entry
+        ),
+      }
     case "full":
       return {
         ...log,

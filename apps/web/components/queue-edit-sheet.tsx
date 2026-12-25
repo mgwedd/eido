@@ -24,6 +24,7 @@ import {
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { TAP_EFFECT } from "@/lib/approval/sign"
 import { QueueEditField } from "@/components/queue-edit-fields"
+import { useUnsavedWork } from "@/components/things/context"
 import { type ChoiceLoad, loadChoices } from "@/lib/queue/edit-choices"
 import { describeKind } from "@/lib/today"
 
@@ -80,6 +81,7 @@ export function QueueEditForm({
     Object.fromEntries(fields.map((field) => [field.key, field.initial]))
   )
   const changed = hasEdits(payload, values)
+  useUnsavedWork(changed)
   const locked = refusal?.locked === true
   const renderField = (field: EditField) => (
     <QueueEditField

@@ -20,13 +20,20 @@ import { isInjectionSuspected } from "@/lib/injection"
 /** Why a question or a request got no answer when core said the model failed, and where to look. */
 export const MODEL_DOWN_TEXT = "The AI model is not answering. Check the Mac."
 
-/** A turn in flight, one that failed, or one whose connection dropped. */
+/** A turn in flight, one that was stopped or failed, or one whose connection dropped. */
 export type PendingAsk =
   | {
       status: "running"
       question: string
       text?: string
       /** What the search found, shown before the words. */
+      found?: readonly FoundItem[]
+    }
+  /** The owner stopped it after some of its answer was on screen. */
+  | {
+      status: "stopped"
+      question: string
+      text: string
       found?: readonly FoundItem[]
     }
   | { status: "error"; question: string; reason: "busy" | "other" }

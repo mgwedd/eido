@@ -17,6 +17,7 @@ import {
   type KeyReader,
 } from "@/lib/admin/inference"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
+import { useUnsavedForm } from "@/components/things/context"
 
 /** What the key card last did: a line for the owner, and whether it is a failure. */
 export type KeyNotice = { role: "status" | "alert"; text: string }
@@ -41,6 +42,7 @@ function KeyForm({
   const input = React.useRef<HTMLInputElement>(null)
   const [invalid, setInvalid] = React.useState(false)
   const read = React.useCallback(() => input.current?.value ?? "", [])
+  const unsaved = useUnsavedForm()
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -54,12 +56,14 @@ function KeyForm({
       await onSign(read)
     } finally {
       if (input.current) input.current.value = ""
+      unsaved.clear()
     }
   }
 
   return (
     <form
       className="flex flex-col gap-3 rounded-xl border p-3"
+      onChange={unsaved.onChange}
       onSubmit={(event) => void submit(event)}
     >
       <Field data-invalid={invalid || undefined}>

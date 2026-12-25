@@ -29,6 +29,7 @@ import {
   UNREACHABLE,
   type Notice,
 } from "@/components/settings-parts"
+import { useUnsavedForm } from "@/components/things/context"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   closeSetting,
@@ -177,6 +178,7 @@ function AddFolder({
   const password = React.useRef<HTMLInputElement>(null)
   const [name, setName] = React.useState("")
   const [problem, setProblem] = React.useState<string | null>(null)
+  const unsaved = useUnsavedForm()
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -203,6 +205,7 @@ function AddFolder({
     } finally {
       if (link.current) link.current.value = ""
       if (password.current) password.current.value = ""
+      unsaved.clear()
     }
   }
 
@@ -217,6 +220,7 @@ function AddFolder({
       <CardContent>
         <form
           className="flex flex-col gap-4"
+          onChange={unsaved.onChange}
           onSubmit={(event) => void submit(event)}
         >
           <Field>

@@ -465,6 +465,20 @@ export function TurnReply({
   switch (turn.status) {
     case "running":
       return <Running text={turn.text} found={turn.found} onCancel={onCancel} />
+    case "stopped":
+      return (
+        <Message>
+          <MessageContent>
+            {turn.found !== undefined && <Found items={turn.found} />}
+            <p className="text-base leading-relaxed whitespace-pre-wrap text-muted-foreground">
+              {turn.text}
+            </p>
+            <p role="status" className="text-sm">
+              Stopped before it was finished.
+            </p>
+          </MessageContent>
+        </Message>
+      )
     case "error":
       return (
         <Message>

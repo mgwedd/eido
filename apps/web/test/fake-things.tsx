@@ -3,6 +3,7 @@ import { useKeydown } from "@/hooks/use-keydown"
 import {
   useOpenThing,
   useThingTitle,
+  useUnsavedWork,
   type ThingProps,
 } from "@/components/things/context"
 import { isShortcutEvent } from "@/lib/shortcuts"
@@ -19,6 +20,8 @@ function fake(kind: ThingKind): React.ComponentType<ThingProps> {
     const open = useOpenThing()
     const [title, setTitle] = React.useState<string | null>(null)
     const [broken, setBroken] = React.useState(false)
+    const [edited, setEdited] = React.useState(false)
+    useUnsavedWork(edited)
     useThingTitle(title)
     useKeydown((event) => {
       if (isShortcutEvent(event)) heard.push(`${kind} ${event.key}`)
@@ -30,6 +33,9 @@ function fake(kind: ThingKind): React.ComponentType<ThingProps> {
         <input aria-label={`${kind} field`} />
         <button onClick={() => setTitle("3 of them")}>{kind} title</button>
         <button onClick={() => setBroken(true)}>{kind} break</button>
+        <button onClick={() => setEdited(!edited)}>
+          {kind} {edited ? "save" : "edit"}
+        </button>
         <button onClick={() => open(kind, params, { full: true })}>
           {kind} all
         </button>

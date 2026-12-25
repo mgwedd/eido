@@ -30,6 +30,7 @@ import {
   UNREACHABLE,
   type Notice,
 } from "@/components/settings-parts"
+import { useUnsavedForm, useUnsavedWork } from "@/components/things/context"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
@@ -92,6 +93,7 @@ function TokenCard({
   const [expiresOn, setExpiresOn] = React.useState("")
   const [problem, setProblem] = React.useState<string | null>(null)
   const read = React.useCallback(() => input.current?.value ?? "", [])
+  const unsaved = useUnsavedForm()
   const words = MANAGERS[manager]
   const expiry = expiryNote(manager, signedExpiry, now)
 
@@ -113,6 +115,7 @@ function TokenCard({
       await onSave(read, expiresOn)
     } finally {
       if (input.current) input.current.value = ""
+      unsaved.clear()
     }
   }
 
@@ -127,6 +130,7 @@ function TokenCard({
       <CardContent>
         <form
           className="flex flex-col gap-4"
+          onChange={unsaved.onChange}
           onSubmit={(event) => void submit(event)}
         >
           {tokenSet ? (
@@ -614,6 +618,7 @@ function usePasswordManager() {
   const settings: GatePassSettings =
     load.status === "ready" ? load.view.settings : { token: "keep", keys: [] }
   const next = keepToken(settings, draft)
+  useUnsavedWork(load.status === "ready" && draftChanged(settings, draft))
   const keysStrength = opened
     ? "passkey"
     : changeStrength("proton-pass", settings, next)
