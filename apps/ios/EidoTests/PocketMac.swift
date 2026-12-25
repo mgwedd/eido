@@ -131,7 +131,7 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
     /// The same for the key this iPhone asked with.
     @discardableResult
     func allow() throws -> Copy {
-        turnOn(point: try #require(independentBase64URLDecode(try #require(lock.withLock { asked }))))
+        turnOn(point: try #require(lock.withLock { asked }.flatMap(independentBase64URLDecode)))
     }
 
     func turnOff() { lock.withLock { for place in copies.indices { copies[place].isOn = false } } }
