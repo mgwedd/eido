@@ -279,8 +279,13 @@ describe("UnlockView", () => {
   it.each([
     ["a session that ran out in this tab", true, {}, "Half a question"],
     ["any other sign-in", false, {}, ""],
-    ["a passkey that was revoked", true, { revoked: true }, ""],
-    ["a device that is no longer known", true, { enrolled: false }, ""],
+    [
+      "its own passkey was revoked, though others stand",
+      true,
+      { cookieKeyStands: false },
+      "",
+    ],
+    ["a gate that does not say", true, { cookieKeyStands: undefined }, ""],
   ])(
     "after %s what was typed is kept or gone",
     async (_why, expired, over, left) => {
@@ -291,6 +296,7 @@ describe("UnlockView", () => {
           enrolled: true,
           revoked: false,
           sessionExpiresAt: null,
+          cookieKeyStands: true,
           ...over,
         },
       })
