@@ -134,7 +134,8 @@ these are checked here only (#1181).
    Pass: only Face ID opens it.
 3. **Approve.** Have a test email to yourself wait, and approve it. Pass: Face ID
    names who gets it, and it arrives once with the text that was shown. Then
-   approve an email draft. Pass: a tap is enough.
+   approve an email draft. Pass: a tap is enough. Go back to the chat. Pass: the
+   iPhone asks once whether eido may send notifications, and not before. Allow it.
 4. **Cover.** Go to the app switcher from the chat, from a card at full size and
    from an approval. Pass: a plain cover shows in place of each, and Face ID
    while approving does not hide the approval. Come back to the app. Pass: the
@@ -142,9 +143,11 @@ these are checked here only (#1181).
    Pass: the cover stays and says that it waits for your Mac. It goes by itself
    once Tailscale is on, and a tap on it does nothing to what is under it.
 5. **Talk.** Tap Talk, ask a question and speak over the answer. Pass: the answer
-   stops, and your words become the next question. A phone call ends it.
+   stops, and your words become the next question. A phone call ends it. Tap Talk
+   during a call. Pass: it says that the microphone isn't available.
 6. **Push.** Lock the iPhone and let a draft be made. Pass: a notification with no
-   content arrives, and a tap opens that approval after the unlock.
+   content arrives, and a tap opens that approval after the unlock. Tap one too
+   while the app is open in the background, and with the app closed.
 7. **Face ID changed.** Reset Face ID in the iPhone's settings and set it up
    again. Pass: the app says so and asks for a new code.
 8. **Siri.** With the app open once, say "Ask Eido" and a question. Pass: Siri
