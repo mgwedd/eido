@@ -57,8 +57,11 @@ A run is named by what it is for: its date in the owner's time zone, the mail, o
 - A time follows the owner's time zone, and a day has one run even when its hour comes twice.
 - A run missed while the Mac slept happens once after it wakes, or is left out, as the routine says. Only the last one missed counts.
 - A run written down while the clock was ahead holds up no date before its own, and its own date has no second one.
-- What is more than 20 in a day has no run yet. The owner is told once that day, and it runs on the next, oldest first: a bill until it is due, a mail until it has run.
+- What is more than 20 in a day, or more than 5 from one sender, has no run yet. The owner is told once that day, and it runs on the next: a bill until it is due, a mail until it has run. Mail goes in the order it reached eido, whatever date it gives itself, and bills by how long their run has been due. When there is not room for all, whoever had the fewest runs that day goes first.
+- Writing down what is due waits for nothing that a run does. Runs that need the model go one at a time, and those that do not go on beside them, so a slow model makes neither the brief nor another routine late.
+- A run that a later date has overtaken goes no further. The owner is told of the steps it is missing, as of any that did not run. A run that never began is skipped, and says why.
 - A mail ends a routine only if it came after the routine was given that end. When the owner gives another end to one that had ended, it goes on, and what came in between starts nothing.
+- What came by the end of a routine's last date starts it until the day after is over: eido may only find it then, because it came just before midnight or the Mac slept.
 - When a run makes a new proposal, what the last one still had waiting about the same thing lapses first, so there are never two to answer.
 
 ### 6. Mail can start one, and nothing more
@@ -73,6 +76,8 @@ Core starts or ends a routine only for mail whose sender the receiving host vouc
 Which headers are the host's own is told by where they stand. Gmail writes one: the topmost with its name, with only Google's own `Received` headers above it. Proton writes one for each check: those that stand one after the other right above the first `Received` header, when that one is Proton's.
 
 No verdict is no proof. Nothing is kept for a header that is not well formed, or a mail that does not name exactly one author, and mail from before this was kept starts nothing. A pass for a domain below the author's says nothing either: that may be someone else's, and telling needs the public suffix list. This is stricter than the access rules (ADR 0023), which go by checks that did not fail.
+
+A mail answers the owner when it names one that they sent, and its author is somebody that mail went to, or has an address at the same domain. For a domain that is not somebody's own only the address counts.
 
 A message that was read from two mailboxes starts one run. It is the same when both its Message-ID and its author are, so nobody can hold a mail back by using its id. A mail that got no run on its day is found again until it has one.
 
