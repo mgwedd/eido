@@ -12,16 +12,16 @@ final class PictureTests: XCTestCase {
 
     // Each part is short enough to end on the slow Macs of CI, and keeps its own pictures. The light walk
     // keeps the dark look too: turning the look over takes seconds, and a walk takes many minutes.
-    func testLightStart() throws { try walk(.light, "start", start) }
-    func testLightWaiting() throws { try walk(.light, "waiting", waiting) }
-    func testLightCards() throws { try walk(.light, "cards", cards) }
-    func testLightFull() throws { try walk(.light, "full", full) }
-    func testLargeStart() throws { try walk(.large, "start", start) }
-    func testLargeWaiting() throws { try walk(.large, "waiting", waiting) }
-    func testLargeCards() throws { try walk(.large, "cards", cards) }
-    func testLargeFull() throws { try walk(.large, "full", full) }
+    func testLightStart() throws { try walk(.light, "start") { try start($0) } }
+    func testLightWaiting() throws { try walk(.light, "waiting") { try waiting($0) } }
+    func testLightCards() throws { try walk(.light, "cards") { try cards($0) } }
+    func testLightFull() throws { try walk(.light, "full") { try full($0) } }
+    func testLargeStart() throws { try walk(.large, "start") { try start($0) } }
+    func testLargeWaiting() throws { try walk(.large, "waiting") { try waiting($0) } }
+    func testLargeCards() throws { try walk(.large, "cards") { try cards($0) } }
+    func testLargeFull() throws { try walk(.large, "full") { try full($0) } }
 
-    private func walk(_ look: DemoApp.Look, _ part: String, _ screens: @MainActor (DemoApp) throws -> Void) throws {
+    private func walk(_ look: DemoApp.Look, _ part: String, _ screens: (DemoApp) throws -> Void) throws {
         self.look = look
         self.part = part
         do {

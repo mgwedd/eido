@@ -144,7 +144,7 @@ enum ProposalWords {
     /// Why nothing was proposed. Nil when something was, or core asks something first.
     static func nothing(_ result: ProposalResult) -> String? {
         guard result.intents.isEmpty else { return nil }
-        switch result.status {
+        return switch result.status {
         case "proposed": nil
         case "empty": "Nothing to do. eido found no action in that request."
         case "rejected": "eido couldn't turn that into an action. Try other words."
