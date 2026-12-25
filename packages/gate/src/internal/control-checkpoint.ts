@@ -170,13 +170,19 @@ const CONTROL_ACTIONS = [
   "control.epoch_established",
 ] as const
 
+const newestControlRow = (log: string) =>
+  `SELECT seq FROM ${log} WHERE action IN (${CONTROL_ACTIONS.map(
+    (action) => `'${action}'`
+  ).join(", ")}) ORDER BY seq DESC LIMIT 1`
+
 /**
  * The newest row of those. The actions are written out, not bound: only then can SQLite answer from
  * the index `audit_log_control` instead of reading the log back to that row.
  */
-export const NEWEST_CONTROL_ROW = `SELECT seq FROM audit_log WHERE action IN (${CONTROL_ACTIONS.map(
-  (action) => `'${action}'`
-).join(", ")}) ORDER BY seq DESC LIMIT 1`
+export const NEWEST_CONTROL_ROW = newestControlRow("audit_log")
+
+/** The same read from the log itself, so a file whose index was tampered with admits nothing. */
+const NEWEST_CONTROL_ROW_IN_LOG = newestControlRow("audit_log NOT INDEXED")
 
 type ApprovalBinding = {
   id: string
@@ -266,7 +272,10 @@ function bindingFor(db: DatabaseSync, id: string): ApprovalBinding | undefined {
 }
 
 /** Recomputes the canonical control snapshot from the database. */
-export function computeSnapshot(db: DatabaseSync): Snapshot {
+export function computeSnapshot(
+  db: DatabaseSync,
+  newestRow = NEWEST_CONTROL_ROW
+): Snapshot {
   const approvalIds = new Set<string>()
   const connectors = db
     .prepare(
@@ -318,7 +327,7 @@ export function computeSnapshot(db: DatabaseSync): Snapshot {
   const approvals = [...approvalIds]
     .sort()
     .flatMap((id) => bindingFor(db, id) ?? [])
-  const last = db.prepare(NEWEST_CONTROL_ROW).get()
+  const last = db.prepare(newestRow).get()
   const headSeq = typeof last?.["seq"] === "number" ? last["seq"] : undefined
   const headHash = headSeq === undefined ? undefined : auditRowHash(db, headSeq)
   const narrowed = db
@@ -769,7 +778,7 @@ function loadAndVerify(db: DatabaseSync, state: State): void {
     )
     return
   }
-  const snapshot = computeSnapshot(db)
+  const snapshot = computeSnapshot(db, NEWEST_CONTROL_ROW_IN_LOG)
   if (raw === undefined) {
     // An emptied store after this gate held a record is a rollback, not a new installation.
     if (state.held !== undefined) {
