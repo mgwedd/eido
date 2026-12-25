@@ -87,6 +87,23 @@ export async function recordedSync<T>(
   return result
 }
 
+/**
+ * For each source that was ever read, also one that is off now, the last change when its first read
+ * ended; undefined while that goes on.
+ */
+export const firstReads = (
+  db: DatabaseSync
+): { connector: string; firstSeq?: number }[] =>
+  db
+    .prepare("SELECT connector, first_seq FROM sync_runs")
+    .all()
+    .map((row) => ({
+      connector: String(row["connector"]),
+      ...(row["first_seq"] === null
+        ? {}
+        : { firstSeq: Number(row["first_seq"]) }),
+    }))
+
 /** The sources that have been read at least in part and are not off. */
 export function syncRuns(db: DatabaseSync): SyncRun[] {
   return db

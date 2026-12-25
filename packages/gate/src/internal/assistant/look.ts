@@ -260,6 +260,7 @@ async function holding(
           about,
           items: asked.slice(at, at + LARGE_PAGE).map(({ fact, level }) => ({
             id: fact.id,
+            version: fact.version,
             see: level.see,
             hide: [...level.hide],
           })),
@@ -376,6 +377,7 @@ export async function textsOf(
           const zone = seeZone(level.see)
           return {
             id: fact.id,
+            version: fact.version,
             part:
               zone === "nothing" || zone === "count" ? PARTS.who : PARTS[zone],
             cap: summaryCap(level.see, fact.length),

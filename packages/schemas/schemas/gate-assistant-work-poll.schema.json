@@ -127,6 +127,11 @@
                           "minLength": 1,
                           "maxLength": 200
                         },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
                         "part": {
                           "type": "string",
                           "enum": ["who", "about", "summary", "every"]
@@ -145,7 +150,7 @@
                           "description": "What the owner hides from this party in the item. Core takes it out before the model reads the item for a summary; the gate hides it again in every part."
                         }
                       },
-                      "required": ["id", "part", "cap", "hide"],
+                      "required": ["id", "version", "part", "cap", "hide"],
                       "additionalProperties": false
                     }
                   }
@@ -250,6 +255,11 @@
                           "minLength": 1,
                           "maxLength": 200
                         },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
                         "see": {
                           "type": "integer",
                           "minimum": 11,
@@ -264,7 +274,7 @@
                           }
                         }
                       },
-                      "required": ["id", "see", "hide"],
+                      "required": ["id", "version", "see", "hide"],
                       "additionalProperties": false
                     }
                   }

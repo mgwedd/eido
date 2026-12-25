@@ -1,4 +1,4 @@
-import { validateGateThingsTodoItem } from "@eido/schemas"
+import { sensitiveText, validateGateThingsTodoItem } from "@eido/schemas"
 import type {
   AccessArea,
   GateAssistantChanges,
@@ -7,7 +7,7 @@ import type {
   GateAssistantWorkPoll,
   GateThingsTodoItem,
 } from "@eido/schemas"
-import { syncRuns } from "../connectors/sync-runs"
+import { firstReads, syncRuns } from "../connectors/sync-runs"
 import { writeQueueFor } from "../db/write-queue"
 import { sha256Hex } from "../digest/fingerprint"
 import { renewFeed } from "../index/schema"
@@ -66,7 +66,7 @@ const SOURCE_NAMES: Readonly<Record<string, string | undefined>> = {
 
 export interface ChangesDeps extends Pick<
   FactsDeps,
-  "db" | "reader" | "model" | "opensArea" | "now" | "deadlineMs"
+  "db" | "reader" | "model" | "opensArea" | "terms" | "now" | "deadlineMs"
 > {
   facts: Facts
   /** How often core reads each source it is set up to read, by the gate's connector name. */
@@ -140,35 +140,35 @@ const isFrom = (when: string | null, since: string): boolean =>
     ? when >= since.slice(0, 10)
     : Date.parse(when) >= Date.parse(since))
 
-/** The most characters of a to-do's name, area, project and tags (gate-things-todo-item). */
-const NAME_MOST = 500
-const FILED_MOST = 200
-const TAG_MOST = 100
+/** The longest notes that go to the gate, in bytes: an answer holds at least one item. */
+const NOTES_MOST = 30_000
 
 /**
  * The to-do as the gate reads it, or undefined for one stored in an older shape: the next read of
- * Things stores it anew, and it counts as changed then. Its notes stay in core, since a caller is
- * never given them here. They can say that a word in its name is a password, so that is taken out
- * before.
+ * Things stores it anew, and it counts as changed then. The gate gives its notes to nobody here. It
+ * reads them, as it does for its lists, since they can say that a word in the name is a password.
+ * Too long for that, they are looked through here and stay.
  */
 function todoOf(stored: unknown): GateThingsTodoItem | undefined {
   const item = validateGateThingsTodoItem(stored)
   if (!item.ok) return undefined
   const { name, notes, area, project, tags } = item.value
+  if (bytes(notes) <= NOTES_MOST) return item.value
   const under = `${project ?? ""}\n${area ?? ""}`
   const whole = [
     { text: name, under },
     { text: notes, under: `${under}\n${name}` },
     ...[project ?? "", area ?? "", ...tags].map((text) => ({ text })),
   ]
-  const safe = (text: string, most: number, title = "") =>
-    withoutSecrets(text, { under: title, item: whole }).slice(0, most)
+  // What stands for a password can be longer than it was, and each name has a longest length.
+  const safe = (text: string, title = "") =>
+    withoutSecrets(text, { under: title, item: whole }).slice(0, text.length)
   return {
     ...item.value,
-    name: safe(name, NAME_MOST, under),
-    project: project === null ? null : safe(project, FILED_MOST),
-    area: area === null ? null : safe(area, FILED_MOST),
-    tags: tags.map((tag) => safe(tag, TAG_MOST)),
+    name: safe(name, under),
+    project: project === null ? null : safe(project),
+    area: area === null ? null : safe(area),
+    tags: tags.map((tag) => safe(tag)),
     notes: "",
   }
 }
@@ -215,16 +215,14 @@ export function createChanges(deps: ChangesDeps): Changes {
    * that read goes on. What a mailbox held before it was connected is no news, however late it came
    * in; what another one brings meanwhile is.
    */
-  function firstReads(
+  function readFirst(
     area: ChangeArea,
     after: number,
     last: number
   ): Backlog["sources"] {
-    return syncRuns(db)
+    return firstReads(db)
       .filter(
-        ({ connector }) =>
-          CONNECTOR_AREAS[connector]?.includes(area) === true &&
-          deps.sources().has(connector)
+        ({ connector }) => CONNECTOR_AREAS[connector]?.includes(area) === true
       )
       .map(({ connector, firstSeq = last }) => ({
         source: SOURCE_NAMES[connector] ?? connector,
@@ -236,15 +234,16 @@ export function createChanges(deps: ChangesDeps): Changes {
   /** What became of one item, or undefined when there is nothing to say about it. */
   async function changeOf(
     area: ChangeArea,
-    { seq, key, backlog }: ChangeRow,
+    { seq, key, old, again }: ChangeRow,
     recent: string,
     job: ChangesJob,
     model: () => Promise<AccessModel | undefined>,
     signal: AbortSignal
   ): Promise<{ change: Change; report?: () => void } | undefined> {
     const id = idOf(area, key)
-    const since = backlog ? recent : undefined
-    const old = backlog ? { backlog } : {}
+    const since = old ? recent : undefined
+    const backlog = old || again
+    const mark = backlog ? { backlog } : {}
     if (area === "todos") {
       const stored = todoNow(db, key)
       if (stored === undefined) return { change: { seq, id, gone: true } }
@@ -253,7 +252,7 @@ export function createChanges(deps: ChangesDeps): Changes {
       const when = todo.modificationDate ?? todo.creationDate
       return since !== undefined && !isFrom(when, since)
         ? undefined
-        : { change: { seq, id, todo, ...old } }
+        : { change: { seq, id, todo, ...mark } }
     }
     const place = placeOf(db, area, key)
     if (place === undefined) return { change: { seq, id, gone: true } }
@@ -264,14 +263,25 @@ export function createChanges(deps: ChangesDeps): Changes {
       (since !== undefined && !isFrom(unit.when ?? null, since))
     )
       return undefined
+    const followed = backlog ? "backlog" : "news"
+    const fact = await facts.factOf(
+      unit,
+      job.topics,
+      await model(),
+      signal,
+      followed
+    )
+    // The gate leaves out one from before that it may only call private, since when that ends would
+    // tell its date. So it has to know now, and not from the text, when the page is full.
+    const sensitive =
+      fact.sensitive ||
+      (backlog &&
+        [unit.who, unit.about].some(
+          (text) => text !== undefined && sensitiveText(text, deps.terms())
+        ))
     return {
-      change: {
-        seq,
-        id,
-        fact: await facts.factOf(unit, job.topics, await model(), signal, true),
-        ...old,
-      },
-      report: () => facts.report(unit, true),
+      change: { seq, id, fact: { ...fact, sensitive }, ...mark },
+      report: () => facts.report(unit, followed),
     }
   }
 
@@ -287,7 +297,7 @@ export function createChanges(deps: ChangesDeps): Changes {
     const window: Window | undefined = starts
       ? { upTo: last, since }
       : from.window
-    const first = firstReads(area, after, last)
+    const first = readFirst(area, after, last)
     const backlog: Backlog | undefined =
       window === undefined && first.length === 0
         ? undefined

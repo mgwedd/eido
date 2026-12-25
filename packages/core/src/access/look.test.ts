@@ -14,7 +14,12 @@ import {
 import { attachment, mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
-import { cachedText, fakeModel, nothingUnasked } from "./access.test-support"
+import {
+  asGate,
+  cachedText,
+  fakeModel,
+  nothingUnasked,
+} from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
 import { insertObligation } from "../ledger/store"
 import { owe } from "../prepared/prepared.test-support"
@@ -52,17 +57,19 @@ const letters = (...specs: (Partial<MailSpec> & { id: string })[]): string[] =>
 
 function setUp(model: FakeModel, over: Partial<LookDeps> = {}) {
   const wanted: { unit: WantedUnit; length?: number }[] = []
-  const look = createLook({
-    db,
-    reader: createUnitReader(db, () => new Set(), nothingUnasked),
-    model: () => Promise.resolve(model),
-    opensArea: () => true,
-    worthJudging: () => true,
-    wanted: (unit, _topics, summary) => wanted.push({ unit, ...summary }),
-    terms: () => SENSITIVE_TERMS,
-    now: () => NOW,
-    ...over,
-  })
+  const look = asGate(
+    createLook({
+      db,
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      model: () => Promise.resolve(model),
+      opensArea: () => true,
+      worthJudging: () => true,
+      wanted: (unit, _topics, summary) => wanted.push({ unit, ...summary }),
+      terms: () => SENSITIVE_TERMS,
+      now: () => NOW,
+      ...over,
+    })
+  )
   return { ...look, wanted }
 }
 
@@ -79,6 +86,7 @@ const ask = (
 const texts = (
   ...items: {
     id: string
+    version?: string
     part: "who" | "about" | "summary" | "every"
     cap?: number
     hide?: AccessHide[]
@@ -124,6 +132,7 @@ describe("look", () => {
       items: [
         {
           id: a,
+          version: expect.any(String) as string,
           addresses: ["ada.quill@example.invalid"],
           others: ["cleo.varn@example.invalid"],
           matches: { topics: [{ group: "garden", sure: 92 }], unjudged: [] },
@@ -132,6 +141,7 @@ describe("look", () => {
         },
         {
           id: b,
+          version: expect.any(String) as string,
           addresses: ["ada.quill@example.invalid"],
           others: ["bram.oster@example.invalid"],
           matches: { topics: [{ group: "garden", sure: 3 }], unjudged: [] },
@@ -499,7 +509,7 @@ describe("look_texts", () => {
     expect(slow.wanted.at(-1)?.length).toBe(900)
   })
 
-  it("answers only for what a look reported, and once", async () => {
+  it("answers only for what a look reported", async () => {
     const [a = ""] = letters({ id: "a" })
     const { look, texts: read } = setUp(fakeModel())
     const job = texts({ id: a, part: "every" })
@@ -507,10 +517,7 @@ describe("look_texts", () => {
       items: [{ id: a, unknown: true }],
     })
     await look(ask(), never)
-    expect((await read(job, never)).items).toHaveLength(1)
-    expect(await read(job, never)).toEqual({
-      items: [{ id: a, unknown: true }],
-    })
+    expect((await read(job, never)).items[0]?.text).toBeDefined()
   })
 
   it("invariant: never gives a text that came in after the look was decided on", async () => {
@@ -528,43 +535,25 @@ describe("look_texts", () => {
     })
   })
 
-  it("invariant: says later when two looks saw two versions of one item", async () => {
+  it("invariant: gives each of two looks only the version it saw", async () => {
     await syncTexts(db, entityId, [
       text("t1", "2030-01-09T09:00:00.000Z", "Lunch?"),
     ])
     const { look, texts: read } = setUp(fakeModel())
-    await look(ask({ area: "texts" }), never)
+    const [before] = (await look(ask({ area: "texts" }), never)).items
     await syncTexts(db, entityId, [
       text("t2", "2030-01-09T09:01:00.000Z", "The biopsy is back"),
     ])
-    const { items } = await look(ask({ area: "texts" }), never)
-    const job = texts({ id: items[0]?.id ?? "", part: "every" })
-    expect((await read(job, never)).items).toEqual([
-      { id: items[0]?.id, later: true },
-    ])
-    // The other look asks as well, and then nobody is left who saw the first version.
-    expect((await read(job, never)).items).toHaveLength(1)
-    await look(ask({ area: "texts" }), never)
-    expect((await read(job, never)).items[0]?.text).toContain("biopsy")
-  })
-
-  it("forgets the older version after a while, though somebody looks all the time", async () => {
-    let now = NOW
-    const { look, texts: read } = setUp(fakeModel(), { now: () => now })
-    await syncTexts(db, entityId, [
-      text("t1", "2030-01-09T09:00:00.000Z", "Lunch?"),
-    ])
-    await look(ask({ area: "texts" }), never)
-    await syncTexts(db, entityId, [
-      text("t2", "2030-01-09T09:01:00.000Z", "At noon"),
-    ])
-    for (let i = 0; i < 4; i += 1) {
-      now += 60_000
-      await look(ask({ area: "texts" }), never)
+    const [after] = (await look(ask({ area: "texts" }), never)).items
+    if (before === undefined || after === undefined) throw new Error("no day")
+    expect(after.id).toBe(before.id)
+    const asked = async ({ id, version }: typeof after) =>
+      (await read(texts({ id, version, part: "every" }), never)).items[0]
+    // In any order, and as often as they ask.
+    for (let i = 0; i < 2; i += 1) {
+      expect((await asked(after))?.text).toContain("biopsy")
+      expect(await asked(before)).toEqual({ id: before.id, later: true })
     }
-    const { items } = await look(ask({ area: "texts" }), never)
-    const job = texts({ id: items[0]?.id ?? "", part: "every" })
-    expect((await read(job, never)).items[0]?.text).toContain("At noon")
   })
 
   it("says what a conversation is about in one line, since it has no subject", async () => {

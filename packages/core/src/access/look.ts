@@ -22,7 +22,7 @@ import {
   orNothing,
   within,
 } from "./facts"
-import type { Facts, FactsDeps } from "./facts"
+import type { Facts, FactsDeps, Followed } from "./facts"
 import { summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import { owedPlaces } from "./owed"
@@ -83,7 +83,7 @@ export function createLook(
   async function summary(
     unit: AccessUnit,
     wanted: SummaryWanted,
-    followed: boolean,
+    followed: Followed | undefined,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<string | undefined> {
@@ -111,7 +111,7 @@ export function createLook(
   async function textOf(
     asked: LookTextsJob["items"][number],
     unit: AccessUnit,
-    followed: boolean,
+    followed: Followed | undefined,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<Text> {
@@ -290,8 +290,8 @@ export function createLook(
           const known = facts.known(asked.id)
           const unit = known === undefined ? undefined : reader.read(known.ref)
           if (known === undefined || unit === undefined) continue
-          if (!deps.opensArea(unit.area) || known.changed) continue
-          if (unit.version !== known.version) continue
+          if (!deps.opensArea(unit.area)) continue
+          if (unit.version !== asked.version) continue
           const { held, unwritten } = wordsIn(unit, asked, words, model)
           if (held > 0) items.push({ id: unit.id, words: held })
           else if (unwritten !== undefined && wanted++ < MOST_WANTED)
@@ -311,7 +311,7 @@ export function createLook(
         const items: Text[] = []
         for (const asked of job.items) {
           await breathe()
-          const known = facts.take(asked.id)
+          const known = facts.known(asked.id)
           if (known === undefined) {
             items.push({ id: asked.id, unknown: true })
             continue
@@ -323,8 +323,9 @@ export function createLook(
           if (!deps.opensArea(unit.area)) continue
           // Something else than what the gate decided on. The next look judges it as it is now, and
           // for one that asked what changed it changes once more, since it asks for an item once.
-          if (known.changed || unit.version !== known.version) {
-            if (known.followed) await facts.again(unit)
+          if (unit.version !== asked.version) {
+            if (known.followed !== undefined)
+              await facts.again(unit, known.followed)
             items.push({ id: asked.id, later: true })
             continue
           }

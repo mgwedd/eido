@@ -608,6 +608,7 @@ CREATE TABLE item_changes (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   area TEXT NOT NULL CHECK (area IN ('email', 'texts', 'money', 'docs', 'todos')),
   key TEXT NOT NULL CHECK (length(key) > 0),
+  backlog INTEGER NOT NULL DEFAULT 0 CHECK (backlog IN (0, 1)),
   UNIQUE (area, key)
 );
 INSERT INTO item_changes (area, key)
@@ -722,6 +723,7 @@ BEGIN INSERT INTO item_changes (area, key) VALUES ('todos', NEW.todo_id); END;
 CREATE TABLE changes_awaited (
   area TEXT NOT NULL,
   key TEXT NOT NULL,
+  backlog INTEGER NOT NULL CHECK (backlog IN (0, 1)),
   PRIMARY KEY (area, key)
 );
 CREATE TABLE change_feed (

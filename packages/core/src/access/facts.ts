@@ -48,14 +48,16 @@ export interface FactsDeps {
   deadlineMs?: number
 }
 
-/** What was reported of an item, so its texts are those of the version that was judged. */
+/**
+ * Whether an item was reported as changed, so that it is reported again once what it lacks is
+ * ready: as news, or as one from before that counts only because it is recent.
+ */
+export type Followed = "news" | "backlog"
+
+/** Where an item is that was reported. */
 export interface Reported {
   ref: UnitRef
-  version: string
-  /** Another job was told of another version just before, so nobody can say which was decided on. */
-  changed: boolean
-  /** It was reported as changed, so it is reported again once what it lacks is ready. */
-  followed: boolean
+  followed?: Followed
 }
 
 export interface Facts {
@@ -67,20 +69,18 @@ export interface Facts {
     topics: readonly AccessTopic[],
     model: AccessModel | undefined,
     signal: AbortSignal,
-    followed?: boolean
+    followed?: Followed
   ) => Promise<GateAssistantLookFact>
-  report: (unit: AccessUnit, followed?: boolean) => void
+  report: (unit: AccessUnit, followed?: Followed) => void
   /** What was reported under this id. */
   known: (id: string) => Reported | undefined
-  /** The same, given out as often as it was reported: two jobs can be about one item at a time. */
-  take: (id: string) => Reported | undefined
   /** Has an item that could not be given count as changed once more. */
-  again: (unit: AccessUnit) => Promise<void>
-  /** Asks for what an item lacks; `followed` as in `Reported`. */
+  again: (unit: AccessUnit, followed: Followed) => Promise<void>
+  /** Asks for what an item lacks. */
   want: (
     unit: AccessUnit,
     topics: readonly AccessTopic[],
-    followed: boolean,
+    followed: Followed | undefined,
     summary?: SummaryWanted
   ) => Promise<void>
 }
@@ -151,30 +151,14 @@ export function createFacts(
 ): Facts {
   const { db } = deps
   const now = deps.now ?? Date.now
-  const reported = new Map<
-    string,
-    Omit<Reported, "changed"> & {
-      /** When each job was told of it that has not asked for its texts, oldest first. */
-      at: number[]
-      /** When a job was last told of another version. */
-      otherAt: number | undefined
-    }
-  >()
-
-  /** Drops the jobs that were told of it too long ago to ask, and the item with the last one. */
-  const current = (id: string) => {
-    const found = reported.get(id)
-    if (found === undefined) return undefined
-    found.at = found.at.filter((at) => now() - at <= REPORTED_MS)
-    if (found.at.length > 0) return found
-    reported.delete(id)
-    return undefined
-  }
+  const reported = new Map<string, Reported & { at: number }>()
 
   const want: Facts["want"] = async (unit, topics, followed, summary) => {
     const { area } = unit
-    if (followed && area !== "calendar")
-      await writeQueueFor(db).run(() => awaitItem(db, area, keyOf(unit)))
+    if (followed !== undefined && area !== "calendar")
+      await writeQueueFor(db).run(() =>
+        awaitItem(db, area, keyOf(unit), followed === "backlog")
+      )
     deps.wanted(unit, topics, summary)
   }
 
@@ -184,7 +168,7 @@ export function createFacts(
     topics: readonly AccessTopic[],
     model: AccessModel | undefined,
     signal: AbortSignal,
-    followed: boolean
+    followed: Followed | undefined
   ): Promise<{ matches: AccessTopicMatches; sensitive: boolean }> {
     const asked = [SENSITIVE_TOPIC, ...topics]
     if (model === undefined) {
@@ -208,32 +192,21 @@ export function createFacts(
     return matchesOf(topics, judged)
   }
 
-  const known: Facts["known"] = (id) => {
-    const found = current(id)
-    if (found === undefined) return undefined
-    const { ref, version, followed, otherAt } = found
-    return {
-      ref,
-      version,
-      followed,
-      changed: otherAt !== undefined && now() - otherAt <= REPORTED_MS,
-    }
-  }
-
   return {
     want,
-    async again(unit) {
+    async again(unit, followed) {
       const { area } = unit
       if (area === "calendar") return
       await writeQueueFor(db).run(() => {
-        awaitItem(db, area, keyOf(unit))
+        awaitItem(db, area, keyOf(unit), followed === "backlog")
         settleItem(db, area, keyOf(unit), true)
       })
     },
     forget() {
-      for (const id of [...reported.keys()]) current(id)
+      for (const [id, { at }] of reported)
+        if (now() - at > REPORTED_MS) reported.delete(id)
     },
-    async factOf(unit, topics, model, signal, followed = false) {
+    async factOf(unit, topics, model, signal, followed) {
       const { matches, sensitive } = await judge(
         unit,
         topics,
@@ -243,32 +216,21 @@ export function createFacts(
       )
       return {
         ...factsOf(unit),
+        version: unit.version,
         matches,
         sensitive,
         length: unit.length,
       }
     },
-    report(unit, followed = false) {
-      const before = current(unit.id)
+    report(unit, followed) {
+      const before = reported.get(unit.id)?.followed
+      const as = followed === "news" ? followed : (before ?? followed)
       reported.set(unit.id, {
         ref: unit.ref,
-        version: unit.version,
-        at: [...(before?.at ?? []), now()],
-        otherAt:
-          before === undefined || before.version === unit.version
-            ? before?.otherAt
-            : before.at.at(-1),
-        followed: followed || before?.followed === true,
+        at: now(),
+        ...(as === undefined ? {} : { followed: as }),
       })
     },
-    known,
-    take(id) {
-      const taken = known(id)
-      const found = reported.get(id)
-      // Which of the jobs asks is not known. The newest goes, so one that never asks ends in time.
-      found?.at.pop()
-      if (found?.at.length === 0) reported.delete(id)
-      return taken
-    },
+    known: (id) => reported.get(id),
   }
 }

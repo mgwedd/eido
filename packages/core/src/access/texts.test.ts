@@ -10,6 +10,7 @@ import {
 } from "../connectors/messages/messages.test-support"
 import { ledgerFixture } from "../ledger/ledger.test-support"
 import {
+  asGate,
   fakeModel,
   layer,
   line,
@@ -90,16 +91,18 @@ async function byAsking(rules: GateAccessRules, using: FakeModel) {
 async function byLooking(rules: GateAccessRules, using: FakeModel) {
   ahead = createAhead({ db, reader, log: () => undefined, now: () => NOW })
   ahead.learn({ layers: [rules] })
-  const { look, texts } = createLook({
-    db,
-    reader,
-    model: () => Promise.resolve(using),
-    opensArea: ahead.opensArea,
-    worthJudging: ahead.worthJudging,
-    wanted: ahead.want,
-    terms: ahead.terms,
-    now: () => NOW,
-  })
+  const { look, texts } = asGate(
+    createLook({
+      db,
+      reader,
+      model: () => Promise.resolve(using),
+      opensArea: ahead.opensArea,
+      worthJudging: ahead.worthJudging,
+      wanted: ahead.want,
+      terms: ahead.terms,
+      now: () => NOW,
+    })
+  )
   const facts = await look(
     { kind: "look", area: "texts", days: 30, limit: 10, topics: [] },
     never
@@ -175,16 +178,18 @@ describe("invariant: texts nobody opened", () => {
 
   it("reach nobody through a look that they were closed after", async () => {
     const facts = { open: true }
-    const { look, texts } = createLook({
-      db,
-      reader,
-      model: () => Promise.resolve(model()),
-      opensArea: () => facts.open,
-      worthJudging: () => true,
-      wanted: () => undefined,
-      terms: () => SENSITIVE_TERMS,
-      now: () => NOW,
-    })
+    const { look, texts } = asGate(
+      createLook({
+        db,
+        reader,
+        model: () => Promise.resolve(model()),
+        opensArea: () => facts.open,
+        worthJudging: () => true,
+        wanted: () => undefined,
+        terms: () => SENSITIVE_TERMS,
+        now: () => NOW,
+      })
+    )
     const { items } = await look(
       { kind: "look", area: "texts", days: 30, limit: 10, topics: [] },
       never

@@ -212,7 +212,7 @@ describe("the size of an answer", () => {
     }
     await answered({
       kind: "look_texts",
-      items: [{ id: "m1", part: "every", cap: 0, hide: [] }],
+      items: [{ id: "m1", version: "v1", part: "every", cap: 0, hide: [] }],
     })
     await answered({ kind: "reply_tracking" })
     await answered(CHANGES)

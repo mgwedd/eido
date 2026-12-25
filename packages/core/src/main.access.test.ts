@@ -211,7 +211,11 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
       },
     ],
   })
-  expect(await run.gate.answer(jobId(1))).toMatchObject({
+  const looked = (await run.gate.answer(jobId(1))) as {
+    items: { version: string }[]
+  }
+  const version = looked.items[0]?.version ?? ""
+  expect(looked).toMatchObject({
     items: [
       {
         id: sha("a"),
@@ -227,7 +231,13 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
         job: {
           kind: "look_texts",
           items: [
-            { id: sha("a"), part: "summary", cap: 80, hide: ["sensitive"] },
+            {
+              id: sha("a"),
+              version,
+              part: "summary",
+              cap: 80,
+              hide: ["sensitive"],
+            },
           ],
         },
       },
@@ -275,7 +285,15 @@ it("answers changes from its own list, their texts, and how far the sources are"
   expect(
     await ask({
       kind: "look_texts",
-      items: [{ id: sha("a"), part: "every", cap: 0, hide: [] }],
+      items: [
+        {
+          id: sha("a"),
+          version: first.items[0]?.fact?.version ?? "",
+          part: "every",
+          cap: 0,
+          hide: [],
+        },
+      ],
     })
   ).toMatchObject({ items: [{ id: sha("a"), text: BODY }] })
   const second = await changes({ feed: first.feed, after: first.upTo })

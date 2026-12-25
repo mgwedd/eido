@@ -275,6 +275,7 @@ const work = (answer: string) =>
         ? {
             items: [...MAIL, REPEATED].map((_, i) => ({
               id: `m${String(i)}`,
+              version: "v1",
               addresses: ["ada@example.com"],
               matches: { topics: [], unjudged: [] },
               sensitive: false,
@@ -304,6 +305,7 @@ const work = (answer: string) =>
                           id: `m${String(i)}`,
                           fact: {
                             id: `m${String(i)}`,
+                            version: "v1",
                             addresses: ["ada@example.com"],
                             matches: { topics: [], unjudged: [] },
                             sensitive: false,

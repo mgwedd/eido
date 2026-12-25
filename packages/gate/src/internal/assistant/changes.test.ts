@@ -234,6 +234,7 @@ function mac(rules: Partial<GateAccessRules>) {
               ...backlog,
               fact: {
                 id: row.factId ?? id,
+                version: String(at),
                 addresses: [row.from],
                 matches: { topics: [], unjudged: [] },
                 sensitive: row.sensitive,
@@ -724,6 +725,28 @@ describe("what the owner closed", () => {
     expect(second).toMatchObject({ items: [], onlyCounted: 1 })
     m.remove("email", "m1")
     expect(value(await run(second.bookmark)).items).toEqual([])
+  })
+
+  it("does not say so either when that came with a read that started over", async () => {
+    const { m, run } = mac({
+      groups: [person("bea", "bea@example.org")],
+      lines: [line("area:email", 100), line("group:bea", 10)],
+    })
+    m.change("email", "m1")
+    await run()
+    m.change("email", "m1", { from: "bea@example.org" })
+    const { bookmark } = value(await run())
+    m.remove("email", "m1")
+    expect(value(await run(bookmark)).items).toEqual([])
+  })
+
+  it("invariant: calls a to-do private by its own words, though its notes call them a password", async () => {
+    const { m, run } = mac({ lines: [line("area:todos", 100, ["sensitive"])] })
+    const { bookmark } = value(await run())
+    m.todo("t1", "Reset therapy", { notes: "The wifi password is therapy" })
+    expect(value(await run(bookmark)).items).toMatchObject([
+      { id: "t1", withheld: true },
+    ])
   })
 
   it("keeps the place of an area while it is closed, and starts one afresh that is opened", async () => {

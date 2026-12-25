@@ -9,6 +9,12 @@
       "minLength": 1,
       "maxLength": 200
     },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Which version of the item this is about. The gate names it again when it asks for the texts, so it never gets those of one it did not decide on."
+    },
     "addresses": {
       "type": "array",
       "maxItems": 60,
@@ -57,6 +63,6 @@
       "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
     }
   },
-  "required": ["id", "addresses", "matches", "sensitive", "length"],
+  "required": ["id", "version", "addresses", "matches", "sensitive", "length"],
   "additionalProperties": false
 }

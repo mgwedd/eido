@@ -36,6 +36,7 @@ const item = (
 ): CoreItem => ({
   fact: {
     id,
+    version: `${id}-v1`,
     addresses: ["ada@example.com"],
     matches: { topics: [], unjudged: [] },
     sensitive: false,
@@ -188,18 +189,18 @@ describe("look along the scale", () => {
     }
     expect(await parts(10)).toEqual([])
     expect(await parts(20)).toEqual([
-      { id: "m1", part: "who", cap: 0, hide: [] },
+      { id: "m1", version: "m1-v1", part: "who", cap: 0, hide: [] },
     ])
     expect(await parts(29)).toEqual([
-      { id: "m1", part: "about", cap: 0, hide: [] },
+      { id: "m1", version: "m1-v1", part: "about", cap: 0, hide: [] },
     ])
     expect(await parts(60)).toEqual([
-      { id: "m1", part: "summary", cap: 450, hide: [] },
+      { id: "m1", version: "m1-v1", part: "summary", cap: 450, hide: [] },
     ])
     // What core has to take out before the model reads it.
     expect(await parts(60, ["amounts"])).toMatchObject([{ hide: ["amounts"] }])
     expect(await parts(100)).toEqual([
-      { id: "m1", part: "every", cap: 0, hide: [] },
+      { id: "m1", version: "m1-v1", part: "every", cap: 0, hide: [] },
     ])
   })
 

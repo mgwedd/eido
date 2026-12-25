@@ -10,8 +10,10 @@ export type ChangeArea = GateAssistantChanges["areas"][number]["area"]
 export interface ChangeRow {
   seq: number
   key: string
-  /** It is in the backlog, so it counts only when it is recent. */
-  backlog: boolean
+  /** It is no news, so it counts only when it is recent. */
+  old: boolean
+  /** It was no news when it was given, and is listed again for what was made of it since. */
+  again: boolean
 }
 
 /**
@@ -115,7 +117,7 @@ export function changesAfter(
   // The + keeps SQLite on the numbers: they are the order, and the limit ends the search.
   return db
     .prepare(
-      `SELECT c.seq, c.key, ${old} AS backlog
+      `SELECT c.seq, c.key, c.backlog, ${old} AS old
        FROM item_changes c ${backlog === undefined ? "" : join}
        WHERE +c.area = ? AND c.seq > ? AND c.seq <= ?
          ${backlog === undefined ? "" : `AND (NOT ${old} OR ${date} IS NULL OR substr(${date}, 1, ${String(DAY)}) >= ?)`}
@@ -132,7 +134,8 @@ export function changesAfter(
     .map((row) => ({
       seq: Number(row["seq"]),
       key: String(row["key"]),
-      backlog: row["backlog"] === 1,
+      old: row["old"] === 1,
+      again: row["backlog"] === 1,
     }))
 }
 
@@ -184,15 +187,20 @@ export function todoNow(db: DatabaseSync, id: string): unknown {
   return row === undefined ? undefined : JSON.parse(String(row["item_json"]))
 }
 
-/** Notes that a caller was given the item before the model was done with it. */
+/**
+ * Notes that a caller was given the item before the model was done with it. `backlog` when it was
+ * no news to them; it is news once it was that to anyone.
+ */
 export function awaitItem(
   db: DatabaseSync,
   area: ChangeArea,
-  key: string
+  key: string,
+  backlog = false
 ): void {
   db.prepare(
-    "INSERT OR IGNORE INTO changes_awaited (area, key) VALUES (?, ?)"
-  ).run(area, key)
+    `INSERT INTO changes_awaited (area, key, backlog) VALUES (?, ?, ?)
+     ON CONFLICT DO UPDATE SET backlog = min(backlog, excluded.backlog)`
+  ).run(area, key, backlog ? 1 : 0)
 }
 
 export function awaitedItems(
@@ -222,12 +230,13 @@ export function settleItem(
   key: string,
   ready: boolean
 ): void {
-  const { changes } = db
-    .prepare("DELETE FROM changes_awaited WHERE area = ? AND key = ?")
-    .run(area, key)
-  if (ready && Number(changes) > 0)
-    db.prepare("INSERT INTO item_changes (area, key) VALUES (?, ?)").run(
-      area,
-      key
+  const awaited = db
+    .prepare(
+      "DELETE FROM changes_awaited WHERE area = ? AND key = ? RETURNING backlog"
     )
+    .get(area, key)
+  if (ready && awaited !== undefined)
+    db.prepare(
+      "INSERT INTO item_changes (area, key, backlog) VALUES (?, ?, ?)"
+    ).run(area, key, Number(awaited["backlog"]))
 }

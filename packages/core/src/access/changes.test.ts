@@ -18,6 +18,8 @@ import { ingestBatch } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import {
+  asGate,
+  lastSeen,
   fakeModel,
   layer,
   line,
@@ -168,6 +170,7 @@ function setUp(
     ...over,
   }
   const facts = createFacts(deps)
+  const seen = lastSeen()
   const { changes, sources } = createChanges({
     ...deps,
     facts,
@@ -189,9 +192,10 @@ function setUp(
     )
     const checked = validateGateAssistantChanges(answer)
     if (!checked.ok) throw new Error(checked.errors.join("; "))
+    seen.see(answer.areas.flatMap((area) => area.items.map(({ fact }) => fact)))
     return answer
   }
-  return { run, sources, clock, deps, ...createLook(deps, facts) }
+  return { run, sources, clock, deps, ...asGate(createLook(deps, facts), seen) }
 }
 
 const page = (answer: GateAssistantChanges, index = 0) => {
@@ -256,12 +260,12 @@ describe("changes", () => {
     expect(page(first, 2).items[0]?.fact?.length).toBeGreaterThan(20)
     expect(page(first, 3).items).toHaveLength(1)
     expect(page(first, 4).items).toMatchObject([
-      { id: "t1", todo: { status: "completed", notes: "" } },
+      { id: "t1", todo: { status: "completed" } },
       { id: "t2", gone: true },
     ])
     // What identifies a chat, what is in a text and what was paid stay in core.
     expect(JSON.stringify(first.areas.slice(2))).not.toMatch(
-      /Hello|Mira|under the mat|Cafe|;-;/u
+      /Hello|Mira|Cafe|;-;/u
     )
     expect(first.areas.every(({ more }) => !more)).toBe(true)
     expect(first.areas.map(({ upTo }) => upTo)).toEqual(
@@ -357,83 +361,22 @@ describe("changes", () => {
     ])
   })
 
-  it("gives the texts to a look and to a call for changes that are about one item at a time", async () => {
-    const [a = ""] = letters({ id: "a" })
-    const { run, look, texts } = setUp()
-    const job = {
-      kind: "look_texts" as const,
-      items: [{ id: a, part: "every" as const, cap: 0, hide: [] }],
-    }
-    await look(
-      { kind: "look", area: "email", days: 30, limit: 10, topics: [boats] },
-      never
-    )
-    await run({})
-    const asked = async () => (await texts(job, never)).items[0]
-    expect((await asked())?.text).toBeDefined()
-    expect((await asked())?.text).toBeDefined()
-    expect(await asked()).toEqual({ id: a, unknown: true })
-  })
-
-  it("gives an item again that changed between a look and the call for changes", async () => {
-    await syncTexts(db, entityId, [
-      text("g1", "2030-01-09T09:00:00Z", "Are you there?"),
-    ])
-    const { run, look, texts } = setUp()
-    const looked = await look(
-      { kind: "look", area: "texts", days: 30, limit: 10, topics: [boats] },
-      never
-    )
-    await syncTexts(db, entityId, [
-      text("g2", "2030-01-09T09:05:00Z", "Hello?"),
-    ])
-    const id = looked.items[0]?.id ?? ""
+  it("gives an item again that changed before its texts were asked for", async () => {
+    pay("t1", -450)
+    const { run, texts } = setUp()
+    const first = await run({ areas: [{ area: "money" }] })
+    const id = page(first).items[0]?.fact?.id ?? ""
     const job = {
       kind: "look_texts" as const,
       items: [{ id, part: "every" as const, cap: 0, hide: [] }],
     }
-    const first = await run({ areas: [{ area: "texts" }] })
-    expect((await texts(job, never)).items).toEqual([{ id, later: true }])
+    // The name of its account is in its text, and is no change of the payment on the list.
+    db.exec("UPDATE accounts SET name = 'Household'")
     expect((await texts(job, never)).items).toEqual([{ id, later: true }])
     const second = await run({ areas: next(first) })
     expect(ids(second)).toEqual(ids(first))
-    expect((await texts(job, never)).items[0]?.text).toContain("Hello?")
+    expect((await texts(job, never)).items[0]?.text).toContain("Household")
     expect(ids(await run({ areas: next(second) }))).toEqual([])
-  })
-
-  it("gives a chat that goes on all the time, though a look before never asked for it", async () => {
-    const { run, look, texts, clock } = setUp()
-    const say = (i: number) =>
-      syncTexts(db, entityId, [
-        text(
-          `g${String(i)}`,
-          `2030-01-09T09:0${String(i)}:00Z`,
-          `Word ${String(i)}`
-        ),
-      ])
-    await say(0)
-    await look(
-      { kind: "look", area: "texts", days: 30, limit: 10, topics: [boats] },
-      never
-    )
-    let places: ChangesJob["areas"] = [{ area: "texts" }]
-    const later: boolean[] = []
-    for (let i = 1; i < 6; i += 1) {
-      clock.now += 60_000
-      await say(i)
-      const answer = await run({ areas: places })
-      places = next(answer)
-      const id = page(answer).items[0]?.fact?.id ?? ""
-      const { items } = await texts(
-        {
-          kind: "look_texts",
-          items: [{ id, part: "every", cap: 0, hide: [] }],
-        },
-        never
-      )
-      later.push(items[0]?.later === true)
-    }
-    expect(later).toEqual([true, true, false, false, false])
   })
 
   it("starts over with the last days when the list is another one, whatever places were named", async () => {
@@ -497,18 +440,19 @@ describe("changes", () => {
     ])
   })
 
-  it("invariant: takes a password out of a to-do's names that only its notes call one", async () => {
-    putTodo(
-      todo("t1", {
-        name: "Tell Ada about bluewhale77",
-        notes: "The guest password is bluewhale77 for the whole cabin.",
-        project: "Cabin bluewhale77",
-        tags: ["bluewhale77"],
-      })
-    )
+  it("invariant: gives the gate the notes of a to-do to go by, or what it needs of long ones", async () => {
+    const said = {
+      name: "Tell Ada about bluewhale77",
+      project: "Cabin bluewhale77",
+      tags: ["bluewhale77"],
+    }
+    const notes = "The guest password is bluewhale77 for the whole cabin."
+    putTodo(todo("t1", { ...said, notes }))
+    putTodo(todo("t2", { ...said, notes: `${notes} ${"鯨".repeat(12_000)}` }))
     const { run } = setUp()
     const answer = await run({ areas: [{ area: "todos" }] })
     expect(page(answer).items).toMatchObject([
+      { todo: { ...said, notes } },
       {
         todo: {
           name: "Tell Ada about [hidden]",
@@ -518,7 +462,17 @@ describe("changes", () => {
         },
       },
     ])
-    expect(JSON.stringify(answer)).not.toContain("bluewhale")
+  })
+
+  it("says at once that an item from before is private by the owner's words, not one that is news", async () => {
+    letters({ id: "a", subject: "Your therapy session" }, { id: "b" })
+    const { run } = setUp()
+    const first = await run({})
+    const sensitive = (answer: GateAssistantChanges) =>
+      page(answer).items.map(({ fact }) => fact?.sensitive)
+    expect(sensitive(first)).toEqual([true, false])
+    letters({ id: "c", subject: "Your therapy session" })
+    expect(sensitive(await run({ areas: next(first) }))).toEqual([false])
   })
 
   it("dates a to-do by its day, down to the time for the rest", async () => {
@@ -750,6 +704,36 @@ describe("an item that was not ready", () => {
     expect(ids(await run({ areas: next(second) }))).toEqual([])
   })
 
+  it("invariant: is no news when it comes again and was none before, unless it was that to another", async () => {
+    letters({ id: "a", date: "2029-12-20T08:00:00.000Z" })
+    const model = fakeModel()
+    const at = { now: NOW }
+    const { run, ahead, away, clock } = together(model, at)
+    const start = await run({})
+    letters({ id: "b", date: "2029-12-20T08:00:00.000Z" })
+    const marks = (answer: GateAssistantChanges) =>
+      page(answer).items.map(({ id, backlog }) => [id, backlog])
+    const first = await run({})
+    expect(marks(first)).toEqual([
+      [sha("a"), true],
+      [sha("b"), true],
+    ])
+    // To this one b is news, as it had asked before.
+    expect(marks(await run({ areas: next(start) }))).toEqual([
+      [sha("b"), undefined],
+    ])
+    away.model = false
+    // By now neither is from the last days, and a caller that has them is told all the same.
+    at.now += 40 * 24 * 60 * MINUTE
+    clock.now = at.now
+    ahead.schedule()
+    await settled(model)
+    expect(marks(await run({ areas: next(first) }))).toEqual([
+      [sha("a"), true],
+      [sha("b"), undefined],
+    ])
+  })
+
   it("comes again after core starts anew before it was ready", async () => {
     const [a] = letters({ id: "a" })
     const model = fakeModel()
@@ -917,12 +901,15 @@ describe("a source that is read for the first time", () => {
     expect(ids(second)).toEqual([sha("n2"), sha("n3")])
   })
 
-  it("holds nothing back once core is not set up to read it any more", async () => {
+  it("holds that back for good, also once core does not read the source any more", async () => {
     const { run } = setUp()
     const start = await run({})
     await syncBegan(db, "gmail")
     letters({ id: "old", date: "2029-11-20T08:00:00.000Z" })
-    expect(ids(await run({ areas: next(start) }))).toEqual([sha("old")])
+    await syncEnded(db, "gmail")
+    await syncOff(db, "gmail")
+    letters({ id: "moved", date: "2029-11-20T08:00:00.000Z" })
+    expect(ids(await run({ areas: next(start) }))).toEqual([sha("moved")])
   })
 })
 

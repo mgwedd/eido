@@ -152,8 +152,6 @@ type ListRead = { items: readonly LiveItem[]; gone: readonly string[] }
 /** What one entry gives the party, before its text is read. */
 type Sight =
   | "nothing"
-  /** From before the call and without a date the party may see. */
-  | "passed"
   | "count"
   | { given: Record<string, unknown>; dated: boolean }
   | Decided
@@ -259,9 +257,7 @@ export async function changesSince(
         typeof seen === "object" &&
         ("given" in seen ? seen.dated : datesGiven(seen))
       // How far back a read goes would tell a date: one that is hidden drops out of it on its day.
-      return entry.backlog === true && !dated && seen !== "nothing"
-        ? "passed"
-        : seen
+      return entry.backlog === true && !dated ? "nothing" : seen
     }
   }
   await readFurther(context, core, left, sights)
@@ -349,7 +345,6 @@ export async function changesSince(
         if (entry.gone !== true) closed.add(ref)
         continue
       }
-      if (seen === "passed") continue
       if (seen === "count") {
         closed.add(ref)
         onlyCounted += 1
@@ -372,11 +367,14 @@ export async function changesSince(
             : undefined
         if (view === undefined) continue
       }
-      // The owner's words for private subjects are looked for only in the text.
+      // What the model wrote can hold one of the owner's words for private subjects.
       const dated =
         view["withheld"] !== true &&
         ("given" in seen ? seen.dated : datesGiven(seen))
-      if (entry.backlog === true && !dated) continue
+      if (entry.backlog === true && !dated) {
+        closed.add(ref)
+        continue
+      }
       if (!give(read.area, ref, view, dated)) {
         after = entry.seq - 1
         break
