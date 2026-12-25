@@ -62,6 +62,42 @@ struct SettingsYouTests {
         #expect(t.sent.isEmpty)
     }
 
+    @Test("email is sent from each mail connection that is on and signed in", arguments: [
+        (#"{"name":"gmail","enabled":true,"accountEmail":"sam@example.com"}"#, "true",
+         ["sam@example.com: Sends your email with Gmail"]),
+        (#"{"name":"gmail","enabled":true,"accountEmail":"sam@example.com"}"#, "false", []),
+        (#"{"name":"proton-mail","enabled":true,"update":{"manifestHash":"h","added":[],"removed":[]}}"#, "false",
+         ["Proton Mail: Proton Mail waits for you before it can send"]),
+        (#"{"name":"proton-mail","enabled":false},{"name":"drive","enabled":true}"#, "true", []),
+    ])
+    func sendsFrom(rows: String, googleIsSignedIn: String, lines: [String]) async throws {
+        let t = try Self()
+        t.reads()
+        let connectors = rows.replacingOccurrences(of: #""enabled""#, with: #""health":"healthy","enabled""#)
+        t.gate.answers("GET /api/gate/connector-settings", """
+        {"connectors":[\(connectors)],"googleTargets":{"gmail":{"clientIdConfigured":true,"credentialStored":\(googleIsSignedIn)}}}
+        """)
+        await t.model.loader.refresh()
+        #expect(t.model.loader.value?.sendsFrom?.map { "\($0.title): \($0.detail)" } == lines)
+    }
+
+    @Test("a card whose connections can't be read still shows the rest")
+    func connectionsUnread() async throws {
+        let t = try Self()
+        t.reads()
+        t.gate.answers("GET /api/gate/connector-settings", 503, #"{"code":"unavailable","message":"No."}"#)
+        await t.model.loader.refresh()
+        #expect(t.model.loader.value?.profile?.displayName == "Sam")
+        #expect(t.model.loader.value?.sendsFrom == nil)
+    }
+
+    /// Core answers what the card can't do without.
+    private func reads() {
+        gate.answers("GET /api/core/profile", #"{"profile":\#(Self.saved)}"#)
+        gate.answers("GET /api/core/entities", #"{"entities":[]}"#)
+        gate.answers("GET /api/core/entity-assignments", #"{"assignments":[]}"#)
+    }
+
     @Test("changing one address keeps the others and its label")
     func changesAddress() async throws {
         let t = try Self()
@@ -77,7 +113,7 @@ struct SettingsYouTests {
         let t = try Self()
         let loose = OwnedAccount(connector: "gmail", accountRef: "sam+a@example.com", label: "Gmail", businessId: nil)
         let page = OwnerPage(
-            profile: nil, businesses: [], accounts: [loose], accountsAreKnown: true, defaultBusiness: nil, sendFrom: nil)
+            profile: nil, businesses: [], accounts: [loose], accountsAreKnown: true, defaultBusiness: nil, sendsFrom: nil)
         t.gate.answers("POST /api/core/entities", 201, #"{"id":"new-id","kind":"company","name":"Studio","tag":"St","createdAt":"x"}"#)
         t.gate.answers("PUT /api/core/entity-assignments", 500, #"{"error":{"code":"internal","message":"No."}}"#)
         var draft = YouModel.BusinessDraft(kind: .company, name: " Studio ", tag: "St", accounts: [loose.id])
@@ -102,7 +138,7 @@ struct SettingsYouTests {
         let t = try Self()
         let account = OwnedAccount(connector: "gmail", accountRef: "sam+a&b@example.com", label: "Gmail", businessId: "home-id")
         let page = OwnerPage(
-            profile: nil, businesses: [Self.home], accounts: [account], accountsAreKnown: true, defaultBusiness: nil, sendFrom: nil)
+            profile: nil, businesses: [Self.home], accounts: [account], accountsAreKnown: true, defaultBusiness: nil, sendsFrom: nil)
         // It was taken off elsewhere meanwhile, which is what was wanted.
         t.gate.answers("DELETE /api/core/entity-assignments", 404, #"{"error":{"code":"not_found","message":"No."}}"#)
         let draft = YouModel.BusinessDraft(id: "home-id", name: "Home", tag: "Home")
@@ -131,7 +167,7 @@ struct SettingsYouTests {
     func coreRefuses() async throws {
         let t = try Self()
         t.gate.answers("POST /api/core/entities", 409, #"{"error":{"code":"duplicate_tag","message":"No."}}"#)
-        let page = OwnerPage(profile: nil, businesses: [], accounts: [], accountsAreKnown: true, defaultBusiness: nil, sendFrom: nil)
+        let page = OwnerPage(profile: nil, businesses: [], accounts: [], accountsAreKnown: true, defaultBusiness: nil, sendsFrom: nil)
         let draft = YouModel.BusinessDraft(name: "Studio", tag: "St")
         #expect(await !t.model.save(draft, on: page, created: { _ in }))
         #expect(t.model.problems == [.tag: "Another business uses this tag."])

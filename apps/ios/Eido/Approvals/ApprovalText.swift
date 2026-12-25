@@ -115,6 +115,40 @@ enum ApprovalText {
         return String(out)
     }
 
+    // MARK: Text in a box, which can't write it out
+
+    /// The text without what a person can't see in it.
+    static func withoutUnseen(_ text: String) -> String {
+        let scalars = Array(
+            text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{2028}", with: "\n")
+                .replacingOccurrences(of: "\u{2029}", with: "\n").unicodeScalars)
+        var out = String.UnicodeScalarView()
+        var index = 0
+        while index < scalars.count {
+            let end = emojiEnd(scalars, index) ?? index + 1
+            if isBlank(scalars[index], isLine: false) || !isUnseen(scalars[index]) || joinsLetters(scalars, index) {
+                out.append(contentsOf: scalars[index..<end])
+            }
+            index = end
+        }
+        return String(out)
+    }
+
+    /// The lines that hold something a person can't see, with it written out. Nil when none does.
+    static func unseenLines(_ text: String) -> String? {
+        let found = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            .filter { withoutUnseen($0) != $0 }
+        return found.isEmpty ? nil : found.map(visible).joined(separator: "\n")
+    }
+
+    /// Persian, Hindi and other scripts past Latin, Greek and Cyrillic are spelled with joiners.
+    private static func joinsLetters(_ scalars: [Unicode.Scalar], _ index: Int) -> Bool {
+        guard [0x200C, 0x200D].contains(scalars[index].value), index > 0 else { return false }
+        let before = scalars[index - 1]
+        return before.value >= 0x590 && !(0x1D00...0x1FFF).contains(before.value)
+            && (before.properties.isAlphabetic || isMark(before))
+    }
+
     // MARK: Emoji
 
     /// Where the emoji that starts at `index` ends, or nil when none does. Only inside one may a

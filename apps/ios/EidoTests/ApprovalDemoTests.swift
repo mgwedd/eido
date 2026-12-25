@@ -22,6 +22,7 @@ struct ApprovalDemoTests {
         let t = Self()
         let items = try await t.gate.waitingApprovals()
         #expect(items.map(\.id).sorted() == ["demo-confirm", "demo-email", "demo-event", "demo-long", "demo-todo", "demo-todo-2"])
+        #expect(items.first { $0.id == "demo-email" }?.title == "Email to ada@example.com")
         for item in items {
             let approval = try await t.approver.prepare(item.id)
             #expect(approval.kind == item.kind)
@@ -117,6 +118,15 @@ struct ApprovalDemoTests {
         }
         let left = try await t.gate.waitingApprovals()
         #expect(left.count == 6)
+    }
+
+    @Test("a question that is stopped gets no answer")
+    func stopped() async throws {
+        let t = Self()
+        let asking = Task { try await t.core.ask("When is the workshop?", askId: "q-2", onText: { _ in }) }
+        try await Task.sleep(for: .milliseconds(100))
+        await t.core.stopAsk("q-2")
+        await #expect(throws: (any Error).self) { try await asking.value }
     }
 
     @Test("a to-do asked for in the chat is proposed, and waits")

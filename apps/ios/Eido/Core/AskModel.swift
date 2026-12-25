@@ -94,15 +94,21 @@ final class AskModel {
     private let onRefused: () async -> Bool
     /// Called when a request may have put something in line.
     @ObservationIgnored var onProposed: (@MainActor () -> Void)?
-    private var task: Task<Void, Never>?
+    /// The answers still being read, by question.
+    @ObservationIgnored private var tasks: [Entry.ID: Task<Void, Never>] = [:]
+    /// Who waits for what became of a spoken question.
+    @ObservationIgnored private var waiters: [Entry.ID: CheckedContinuation<Void, Never>] = [:]
+    /// How long the answer to a stopped question is still heard, for a change that got through.
+    private let lateAnswer: Duration
     /// The restored thread, which later questions continue. Nil: core's default thread.
     private var threadId: String?
     private var restoreStarted = false
 
     /// - Parameter onRefused: called when core answers 401 or 403. It checks the gate session; when
     ///   that has ended the app goes to the unlock screen. Returns true in that case.
-    init(core: CoreClient, onRefused: @escaping () async -> Bool) {
+    init(core: CoreClient, lateAnswer: Duration = .seconds(3), onRefused: @escaping () async -> Bool) {
         self.core = core
+        self.lateAnswer = lateAnswer
         self.onRefused = onRefused
     }
 
@@ -188,7 +194,7 @@ final class AskModel {
         let entry = Entry(question: question, state: .pending, isSpoken: true)
         entries.append(entry)
         run(entry.id)
-        await task?.value
+        await withCheckedContinuation { waiters[entry.id] = $0 }
         return entries.first { $0.id == entry.id }?.state
     }
 
@@ -228,28 +234,32 @@ final class AskModel {
     }
 
     /// Stops the pending question, here and on the Mac. It stays in the thread, because a change it
-    /// asked for may have been made before the stop arrived.
+    /// asked for may have been made before the stop arrived. When one was, the Mac still sends its
+    /// answer, so that is heard for a moment longer.
     func cancel() {
         guard let index = entries.firstIndex(where: { $0.state.isWorking }) else { return }
-        task?.cancel()
-        task = nil
         entries[index].state = .stopped
         entries[index].found = []
+        let id = entries[index].id
         let askId = entries[index].askId
+        waiters.removeValue(forKey: id)?.resume()
         Task { [core, weak self] in
             await core.stopAsk(askId)
             self?.onProposed?()
+        }
+        Task { [lateAnswer, weak self] in
+            try? await Task.sleep(for: lateAnswer)
+            self?.tasks[id]?.cancel()
         }
     }
 
     /// The session is over. The question goes on at the Mac, where its answer is kept.
     func drop() {
-        task?.cancel()
-        task = nil
+        for task in tasks.values { task.cancel() }
     }
 
     /// Adds streamed text to the entry that is still waiting. A late piece for an entry that was
-    /// cancelled or answered is dropped.
+    /// stopped or answered is dropped.
     private func append(_ text: String, to id: Entry.ID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         switch entries[index].state {
@@ -262,7 +272,11 @@ final class AskModel {
     private func run(_ id: Entry.ID) {
         guard let entry = entries.first(where: { $0.id == id }) else { return }
         let threadId = threadId
-        task = Task { [core] in
+        tasks[id] = Task { [core] in
+            defer {
+                tasks[id] = nil
+                waiters.removeValue(forKey: id)?.resume()
+            }
             let state: State
             do {
                 let answer = try await core.ask(
@@ -285,6 +299,8 @@ final class AskModel {
                 state = .failed(.modelUnavailable)
             }
             guard !Task.isCancelled, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+            // A stopped question changes only when what came of it is known.
+            if entries[index].state == .stopped { guard case .answered = state else { return } }
             entries[index].state = state
             entries[index].found = []
             if case .answered(let answer) = state, let result = answer.proposalResult {

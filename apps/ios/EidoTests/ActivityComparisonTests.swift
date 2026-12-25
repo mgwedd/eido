@@ -197,7 +197,9 @@ struct ActivityComparisonTests {
     }
 
     @Test("what can be done follows what the Mac says about putting it up again", arguments: [
-        ("available", nil as String?, true, false), ("resent", "pending", true, false), ("resent", "rejected", false, true),
+        ("available", nil as String?, true, false), ("resent", "pending", true, false), ("resent", "approved", false, true),
+        // Turned down, it can still be discarded.
+        ("resent", "rejected", false, false),
         ("already_again", nil, false, false), ("may_have_run", nil, false, false), ("a_new_word", nil, false, false),
     ])
     func resend(word: String, next: String?, canResend: Bool, isSettled: Bool) {

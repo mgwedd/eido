@@ -53,7 +53,7 @@ enum DemoActivity {
         /// A change eido made on its own, which can be undone.
         private mutating func alone(_ id: String, _ description: String, title: String? = nil, at: Date) {
             suggest(id, title: title, at: at)
-            step(id, from: "proposed", to: "approved", "policy", "auto", "Allowed by your permission settings", title: title, at: at)
+            step(id, from: "proposed", to: "approved", "policy", "auto", "Allowed by your rules", title: title, at: at)
             step(id, from: "approved", to: "executed", "executor", "auto", description, title: title, at: at, undo: "available")
         }
 
@@ -154,6 +154,9 @@ enum DemoActivity {
             write("session.created", "demo-iphone", "gate", "gate", at: ago(200))
             alone("demo-camera", "Added a to-do in Things", title: "Charge the camera", at: ago(190))
             rejected("demo-labels", title: "Print desk labels", reason: "not_needed", at: ago(170))
+            stop(Stopped(
+                id: "demo-closed", kind: "things.cancel_todo", connector: "things", title: "Sell the old sails",
+                outcome: "failed", code: "closed", at: ago(165)))
             stop(Stopped(
                 id: "demo-unsure", kind: "email.reply", connector: "gmail", title: nil, outcome: "unknown",
                 code: "outcome_unknown", at: ago(160)))
@@ -279,11 +282,11 @@ enum DemoActivity {
     // MARK: The altered email
 
     /// What did not run and is not settled. An altered change is settled once what was approved of it
-    /// was put up again and decided.
+    /// was put up again and approved.
     private static func open(_ world: DemoWorld) -> [State.Stopped] {
         world.activity.stopped.filter { item in
             guard let next = world.activity.resends[item.id] else { return true }
-            return world.approvals.waiting.contains { $0.id == next }
+            return !world.approvals.decided.contains { $0.proposal.id == next && $0.isApproved }
         }
     }
 
@@ -300,8 +303,11 @@ enum DemoActivity {
             "became": ["payload": .string(marinaEmail(price: "$912.80")), "cut": false], "resend": "available",
         ]
         if let next = world.activity.resends[id] {
+            let isWaiting = world.approvals.waiting.contains { $0.id == next }
             reply["resend"] = "resent"
-            reply["next"] = ["id": .string(next), "state": "pending"]
+            reply["next"] = ["id": .string(next), "state": isWaiting ? "pending" : "rejected"]
+            // The copy is kept only until it is decided.
+            if !isWaiting { reply["approved"] = nil }
         }
         return .ok(.object(reply))
     }
@@ -309,7 +315,10 @@ enum DemoActivity {
     /// What was approved, up for a new approval. Asking again answers with the same proposal.
     private static func resend(_ id: String, _ world: inout DemoWorld) -> DemoReply {
         guard let item = stoppedAsAltered(id, world) else { return .refuse(409, "already_decided") }
-        if let next = world.activity.resends[id], let waits = world.approvals.waiting.first(where: { $0.id == next }) {
+        if let next = world.activity.resends[id] {
+            guard let waits = world.approvals.waiting.first(where: { $0.id == next }) else {
+                return .refuse(409, "already_decided")
+            }
             return .ok(DemoApprovals.prepare(waits, &world))
         }
         let made = propose("\(id)-again", kind: item.kind, payload: marinaEmail(price: "$412.80"), signed: true, &world)

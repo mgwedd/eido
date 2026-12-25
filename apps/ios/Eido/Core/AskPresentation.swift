@@ -106,7 +106,7 @@ enum AskPresentation {
     /// A citation's one-line label: its title, else where it came from.
     static func label(for citation: AskAnswer.Citation) -> String {
         if let title = citation.title, !title.isEmpty { return title }
-        return citation.source
+        return DocumentText.place(citation.source)
     }
 
     // MARK: Search snippets

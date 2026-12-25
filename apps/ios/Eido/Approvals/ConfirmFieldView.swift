@@ -139,6 +139,7 @@ private struct ConfirmFieldCard: View {
                     .foregroundStyle(Palette.ink)
                     .editBox()
                     .accessibilityLabel("What it should be")
+                UnseenNote(text: model.text)
             }
         }
     }

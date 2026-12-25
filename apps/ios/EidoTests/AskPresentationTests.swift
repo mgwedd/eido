@@ -56,12 +56,12 @@ struct AskPresentationTests {
     @Test("a citation is labelled by its title, else its source")
     func citationLabel() {
         func citation(_ title: String?) -> AskAnswer.Citation {
-            .init(tag: "M1", documentId: "d", source: "mail", sourceRef: "r", title: title,
+            .init(tag: "M1", documentId: "d", source: "proton-mail", sourceRef: "r", title: title,
                   occurredAt: nil, injectionSuspected: false)
         }
         #expect(AskPresentation.label(for: citation("Invoice 42")) == "Invoice 42")
-        #expect(AskPresentation.label(for: citation("")) == "mail")
-        #expect(AskPresentation.label(for: citation(nil)) == "mail")
+        #expect(AskPresentation.label(for: citation("")) == "Proton Mail")
+        #expect(AskPresentation.label(for: citation(nil)) == "Proton Mail")
     }
 
     @Test("match markers become bold runs and never show")

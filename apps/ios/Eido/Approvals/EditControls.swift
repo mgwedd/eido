@@ -14,8 +14,18 @@ struct EditFieldView: View {
             } else {
                 EditLabel(title: model.label(field), isChanged: model.isChanged(field))
                 control
+                UnseenNote(text: typed)
             }
             if let problem = model.problem(field) { ProblemNote(text: problem) }
+        }
+    }
+
+    /// The words typed here, as they would be sent.
+    private var typed: String {
+        switch field.kind {
+        case .text, .fileName, .block: model.value(field).text
+        case .checklist: (model.rows[field.key] ?? []).map(\.text).joined(separator: "\n")
+        default: ""
         }
     }
 
@@ -41,6 +51,24 @@ struct EditFieldView: View {
 
     private var flag: Binding<Bool> {
         Binding(get: { model.value(field).flag }, set: { model.set(field, to: .flag($0)) })
+    }
+}
+
+/// Under a box that the owner types in, which can't show them: the lines that hold characters nobody
+/// can see, with each written out.
+struct UnseenNote: View {
+    let text: String
+
+    var body: some View {
+        if let lines = ApprovalText.unseenLines(text) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Holds characters you can't see, marked here:").foregroundStyle(Palette.stopped)
+                Text(verbatim: lines).foregroundStyle(Palette.ink)
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 
