@@ -7,7 +7,9 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { createHash } from "node:crypto"
@@ -93,7 +95,8 @@ class RecordingVault extends InMemoryVault {
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "eido-trial-"))
+  // The gate runs no helper through a link, and the Mac's temporary directory is behind one.
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "eido-trial-")))
   dataDir = join(dir, "gate")
   dbPath = join(dataDir, CONTROL_DB_FILE)
   store = new CountingStore()
@@ -498,6 +501,16 @@ describe("what a trial refuses", () => {
       await failsAs(env("0".repeat(64)), "helper")
       chmodSync(helper, 0o777)
       await failsAs(env(pinned), "helper")
+      chmodSync(helper, 0o755)
+      const link = join(dir, "link")
+      symlinkSync(dir, link)
+      const linked = {
+        ...env(pinned),
+        EIDO_FILE_HELPER_PATH: join(link, "eido-files"),
+      }
+      await failsAs(linked, "helper")
+      // As a live start does: an update is never held back by a helper that eido runs today.
+      await expect(live(linked)).rejects.toThrow("owner-controlled")
     }
   )
 
