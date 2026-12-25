@@ -173,6 +173,39 @@ export function levelWords(
     .join(" · ")
 }
 
+/**
+ * The same for a small node, whose line already draws how much gets through and the stop where it
+ * asks. What runs unasked comes first, so that it is not what a narrow node cuts off.
+ */
+export function shortLevelWords(level: {
+  see: number
+  act: AccessAct
+}): string {
+  const see = ((): string => {
+    switch (seeZone(level.see)) {
+      case "nothing":
+        return "Nothing"
+      case "count":
+        return "Count"
+      case "who":
+        return "Who and when"
+      case "about":
+        return "Who, when, what"
+      case "summary":
+        return level.see < 55
+          ? "Short summary"
+          : level.see < 80
+            ? "Summary"
+            : "Most"
+      case "every":
+        return "Every word"
+    }
+  })()
+  if (level.see <= 0)
+    return ["Nothing", "Asks", "Some unasked"][level.act] ?? see
+  return level.act === 2 ? `Some unasked · ${see.toLowerCase()}` : see
+}
+
 /** The areas a group can count in at all: for a topic, every one it could be looked for in. */
 export const possibleAreas = (
   group: Pick<GateAccessGroup, "kind" | "match">

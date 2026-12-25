@@ -9,6 +9,7 @@ import {
   hideWords,
   levelWords,
   ruleSentence,
+  shortLevelWords,
   seeWords,
   sentenceText,
 } from "./words"
@@ -220,10 +221,29 @@ describe("short words", () => {
     )
   })
 
-  it("says a level and what is hidden in a few words", () => {
+  it("says a level in a few words", () => {
     expect(levelWords({ see: 45, act: 1 })).toBe("A short summary · asks")
     expect(levelWords({ see: 0, act: 2 })).toBe("Some unasked")
     expect(levelWords({ see: 0, act: 0 })).toBe("Nothing")
+  })
+
+  it.each([
+    [0, 0, "Nothing"],
+    [0, 1, "Asks"],
+    [0, 2, "Some unasked"],
+    [5, 0, "Count"],
+    [15, 1, "Who and when"],
+    [25, 1, "Who, when, what"],
+    [45, 1, "Short summary"],
+    [60, 0, "Summary"],
+    [85, 1, "Most"],
+    [100, 1, "Every word"],
+    [100, 2, "Some unasked · every word"],
+  ] as const)("says see %i and act %i on a small node", (see, act, words) => {
+    expect(shortLevelWords({ see, act })).toBe(words)
+  })
+
+  it("says what is hidden in a few words", () => {
     expect(hideWords([])).toBe("Nothing")
     expect(hideWords(["numbers"])).toBe("Account numbers")
     expect(hideWords(["numbers", "people"])).toBe("2 kinds")

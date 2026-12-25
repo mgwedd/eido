@@ -1255,7 +1255,7 @@ describe("the graph's question and its room", () => {
     expect(all('[aria-label="People"] li')).toHaveLength(300)
   })
 
-  describe("on a phone the parties stand over one column of things", () => {
+  describe("on the narrowest phones the parties stand over one column of things", () => {
     const stage = () => document.querySelector('[aria-label="Access graph"]')
     const lines = () =>
       all("[data-line]").map((one) => one.getAttribute("data-line"))
@@ -1275,7 +1275,7 @@ describe("the graph's question and its room", () => {
       expect(at("area:todos")[0]).toBe(left)
       expect(left + width).toBeLessThanOrEqual(320)
       expect(Math.min(height, partyHeight)).toBeGreaterThanOrEqual(44)
-      expect(node("area:email").textContent).toBe("EmailOnly a count")
+      expect(node("area:email").textContent).toBe("EmailCount")
       expect(node("area:money").textContent).toBe("MoneyNothing")
       expect(lines().slice(0, 3)).toEqual(["open", "closed", "closed"])
     })
@@ -1306,7 +1306,7 @@ describe("the graph's question and its room", () => {
       await click(node("area:docs"))
       expect(caption()).toBe("Who gets Documents?")
       expect(lines()).toHaveLength(ACCESS_PARTIES.length)
-      expect(node("claude").textContent).toBe("ClaudeA short summary")
+      expect(node("claude").textContent).toBe("ClaudeShort summary")
     })
 
     test("what the draft changes waits, dashed", () => {
@@ -1321,6 +1321,30 @@ describe("the graph's question and its room", () => {
       expect(dashes()).toBe(1)
       expect(node("claude").getAttribute("aria-label")).toMatch(/changed$/)
     })
+  })
+
+  test("on a phone the card keeps the two sides, with short words that its label says in full", async () => {
+    narrow(356)
+    render(undefined, { size: "card" })
+    const { left, width } = node("claude").style
+    const email = node("area:email")
+    const end = parseFloat(email.style.left) + parseFloat(email.style.width)
+    expect(parseFloat(left) - end).toBeGreaterThanOrEqual(88)
+    expect(parseFloat(left) + parseFloat(width)).toBeLessThanOrEqual(356)
+    expect(email.textContent).toBe("EmailShort summary")
+    expect(email.getAttribute("aria-label")).toBe(
+      "Email, A short summary · asks"
+    )
+    expect(email.title).toBe("Email, A short summary · asks")
+    // What runs without asking is never what the narrow node cuts off.
+    expect(node("area:todos").textContent).toBe(
+      "To-dosSome unasked · every word"
+    )
+    await click(node("area:todos"))
+    expect(node("eido").textContent).toBe("EidoSome unasked")
+    expect(node("eido").title).toBe(
+      "Eido, Adds to-dos without asking, and asks for the rest"
+    )
   })
 
   test("on a narrow screen the rule and its way out come before the graph", () => {

@@ -374,10 +374,20 @@ test("a card draws fewer groups than the full size", async () => {
   }))
   openGate(accessView({ rules: accessRules({ groups, lines: [] }) }))
   await show({}, "card")
-  expect(button("19 more, and every control")).toBeDefined()
+  expect(button("19 more")).toBeDefined()
   act(() => root.render(null))
   await show({}, "full")
   expect(button("15 more")).toBeDefined()
+})
+
+test("a card that draws every group has only the header's way to full size", async () => {
+  openGate(accessView({ rules: accessRules({ groups: [], lines: [] }) }))
+  await show({}, "card")
+  expect(
+    [...container.querySelectorAll("button")].filter((one) =>
+      /more$|control/i.test(one.textContent)
+    )
+  ).toEqual([])
 })
 
 describe("in a card", () => {
@@ -422,7 +432,7 @@ describe("in a card", () => {
     // A change made in the card is still waiting at full size.
     await press("Change it")
     expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
-    await press("2 more, and every control")
+    await press("2 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     await draw("full")
     expect(button("Stop all email for Claude")).toBeDefined()
@@ -510,7 +520,7 @@ describe("in a card", () => {
       return settle()
     }
     await draw("card")
-    await press("3 more, and every control")
+    await press("3 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     const people = () =>
       container.querySelectorAll('[data-node^="group:person"]').length
