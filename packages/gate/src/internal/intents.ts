@@ -757,12 +757,15 @@ const createsEvent = (kind: string): boolean =>
   kind === "calendar.create" || kind === "apple.event_create"
 
 const DAY_MS = 86_400_000
-const LAPSED_AS_IT_HAPPENED = "('lapsed_event_began', 'lapsed_moved_on')"
+const LAPSED_AS_IT_HAPPENED =
+  "('lapsed_event_began', 'lapsed_moved_on', 'lapsed_waited')"
 
 /**
  * What a party that is not shown when things happen is told of an intent that lapsed as something
  * did: that it stands as it did before, until its days are over, and only then that it lapsed. Its
- * end would tell the time otherwise. An event can be further off than the days last, so they are
+ * end would tell the time otherwise. A change to an event is said to stand for twice its days,
+ * whether the event began or eido could not say when it does: the events a party is shown are nearer
+ * than that, so the end is the same for all of them. For one that is further off the days are
  * counted again until they reach past it. Undefined for one that did not lapse so, and, with `own`,
  * for one whose time the party gave itself.
  */
@@ -779,15 +782,16 @@ function lapseUntold(
          AND e.audit_seq = (SELECT MAX(audit_seq) FROM intent_events WHERE intent_id = i.id)`
     )
     .get(intentId)
-  if (row === undefined || (own && row["reason"] === "lapsed_event_began"))
-    return undefined
+  if (row === undefined) return undefined
+  const event = hasEventTime(String(row["kind"]))
+  if (row["reason"] !== "lapsed_moved_on" && (own || !event)) return undefined
   const state = toState(row["from_state"])
   const made = Date.parse(String(row["created_at"]))
   const lasts = (LIFETIMES[String(row["kind"])]?.days ?? 1) * DAY_MS
   const times = Math.ceil((Date.parse(String(row["ts"])) - made) / lasts)
   const waited = {
     state,
-    until: made + Math.max(1, times) * lasts,
+    until: made + Math.max(event ? 2 : 1, times) * lasts,
     reason: "lapsed_waited" as const,
   }
   if (state !== "approved" || row["tier"] !== "approval") return waited
@@ -832,12 +836,19 @@ export function remoteIntentStatus(
   expireLapsed(db, id, now)
   const intent = stored(db, id)
   if (intent === undefined) return undefined
+  const payload = storedPayload(db, id)
+  const when = payload !== undefined && dated(payload)
   // When an event begins is told by the tools that read it, as far as the owner opened it. So of a
   // change to one, or of a time the owner chose, neither the time nor the reason is said here.
   const ownTime =
     !hasEventTime(intent.kind) || (createsEvent(intent.kind) && !edited)
+  // One that answers a conversation would show by a later time that it was put up again.
   const lapse =
-    intent.state === "pending" && ownTime ? lapseFor(db, id) : undefined
+    intent.state === "pending" &&
+    ownTime &&
+    (when || LIFETIMES[intent.kind]?.conversation !== true)
+      ? lapseFor(db, id)
+      : undefined
   const last = db
     .prepare(
       "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
@@ -845,17 +856,11 @@ export function remoteIntentStatus(
     .get(id)
   const stated = optionalText(last?.["reason"])
   const untold = lapseUntold(db, id, ownTime)
-  const payload = untold === undefined ? undefined : storedPayload(db, id)
-  if (untold !== undefined && (payload === undefined || !dated(payload))) {
+  if (untold !== undefined && !when) {
     const { state, until, reason } = untold
     return {
       ...(now < until
-        ? {
-            state,
-            ...(ownTime && state === "pending"
-              ? { lapsesAt: new Date(until).toISOString() }
-              : {}),
-          }
+        ? { state }
         : { state: "lapsed", ...(ownTime ? { reason } : {}) }),
       ...(edited ? { edited: true as const } : {}),
     }
@@ -914,6 +919,27 @@ const isSameProposal = (intent: Intent) => {
   return (row: Record<string, unknown>) => same(row["payload_json"])
 }
 
+/** The intent this one came from, by the owner's edits and what they put up again, and whether any was an edit. */
+function chainOf(
+  db: DatabaseSync,
+  intentId: string
+): { first: string; edited: boolean } {
+  const row = db
+    .prepare(
+      `WITH RECURSIVE before (id, edited_from) AS (
+         SELECT id, edited_from FROM intents WHERE id = ?
+         UNION SELECT i.id, i.edited_from FROM intents i JOIN before b ON i.id = b.edited_from)
+       SELECT (SELECT id FROM before WHERE edited_from IS NULL) AS first,
+         EXISTS (SELECT 1 FROM before b JOIN intent_events e ON e.intent_id = b.id
+           WHERE e.from_state IS NULL AND e.reason = '${EDITED}') AS edited`
+    )
+    .get(intentId)
+  return {
+    first: String(row?.["first"] ?? intentId),
+    edited: row?.["edited"] === 1,
+  }
+}
+
 /**
  * Whether what the party first proposed, before any edit of the owner's, is this same proposal. An
  * edit holds the owner's words, and nobody is told them, not even that a guess at them was right.
@@ -924,14 +950,8 @@ function firstAlike(
   same: (row: Record<string, unknown>) => boolean
 ): boolean {
   const first = db
-    .prepare(
-      `WITH RECURSIVE before (id, edited_from, payload_json) AS (
-         SELECT id, edited_from, payload_json FROM intents WHERE id = ?
-         UNION SELECT i.id, i.edited_from, i.payload_json
-           FROM intents i JOIN before b ON i.id = b.edited_from)
-       SELECT payload_json FROM before WHERE edited_from IS NULL`
-    )
-    .get(intentId)
+    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .get(chainOf(db, intentId).first)
   return first !== undefined && same(first)
 }
 
@@ -970,7 +990,9 @@ function pendingDuplicate(
       const untold = dated ? undefined : lapseUntold(db, candidate, own)
       return untold !== undefined && now < untold.until
     })
-  return id === undefined ? undefined : stored(db, id)
+  if (id === undefined) return undefined
+  // By the id the party has: another would say that the owner changed it or put it up again.
+  return stored(db, chainOf(db, id).first)
 }
 
 // Written once for each step a connector proposed that ran without asking, so Activity says so.
@@ -2232,7 +2254,7 @@ export function pendingByKind(
   const found = new Map<string, { count: number; oldestAt: string | null }>()
   for (const row of db
     .prepare(
-      `SELECT id, state, created_at, edited_from FROM intents
+      `SELECT id, state, created_at FROM intents
        WHERE state = 'pending' OR (${ENDED_AS_IT_HAPPENED}) ORDER BY created_at`
     )
     .all()) {
@@ -2245,8 +2267,8 @@ export function pendingByKind(
     if (row["state"] !== "pending") {
       const own =
         proposer === party &&
-        row["edited_from"] === null &&
-        createsEvent(intent.kind)
+        createsEvent(intent.kind) &&
+        !chainOf(db, id).edited
       const untold = when ? undefined : lapseUntold(db, id, own)
       if (untold === undefined || now >= untold.until) continue
     }

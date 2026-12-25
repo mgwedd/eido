@@ -31,6 +31,7 @@ import {
   pendingByKind,
   pendingIntents,
   propose,
+  renewIntent,
   remoteIntentStatus,
 } from "./intents"
 import type { ProposeInput } from "./intents"
@@ -322,27 +323,42 @@ describe("invariant: a status never says when an event begins that the owner may
     ).toEqual({ state: "lapsed" })
     // As if it still waited, until the days of one whose event had begun before are over.
     expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
-    wait(14 * DAY - 5 * HOUR - 1)
+    wait(28 * DAY - 5 * HOUR - 1)
     expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
     wait(1)
     expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
   })
 
-  it("says the same of a change to an event that is further off than its days last", () => {
-    openRules(s.db, 1)
-    const id = waiting(sample("calendar.delete"), {
-      party: "claude",
-      eventStart: from(20 * DAY),
-    })
-    for (const [days, state] of [
-      [19, "pending"],
-      [1, "pending"],
-      [7, "pending"],
-      [1, "lapsed"],
-    ] as const) {
-      wait(days * DAY)
-      expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state })
+  it.each([[3], [13], [17.3], [21], [undefined]])(
+    "says the same of a change to an event whenever it begins, %s days on",
+    (days) => {
+      openRules(s.db, 1)
+      const id = waiting(sample("calendar.delete"), {
+        party: "claude",
+        ...(days === undefined ? {} : { eventStart: from(days * DAY) }),
+      })
+      for (let half = 0; half < 60; half += 1) {
+        expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
+          state: half < 56 ? "pending" : "lapsed",
+        })
+        wait(DAY / 2)
+      }
     }
+  )
+
+  it("names one that was put up again by the first id, and says no new time for it", () => {
+    openRules(s.db, 1, { hide: ["when"] })
+    const intent = sample("email.reply")
+    const ask = () => waiting(intent, { party: "claude" })
+    const id = ask()
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
+    wait(HOUR)
+    decidePending(s.db, id, "rejected", "system", { reason: "lapsed_moved_on" })
+    const again = renewIntent(s.db, s.policy, id, Date.now())
+    if (!again.ok) throw new Error(again.code)
+    expect(again.intentId).not.toBe(id)
+    expect(ask()).toBe(id)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
   })
 
   it("says that one the owner approved goes on, for as long as their yes would have counted", () => {
@@ -388,7 +404,7 @@ describe("invariant: a status never says when an event begins that the owner may
       duplicate: true,
       state: "pending",
     })
-    wait(14 * DAY - 5 * HOUR)
+    wait(28 * DAY - 5 * HOUR)
     expect(count(false)).toEqual([])
     expect(ask()).not.toHaveProperty("duplicate")
   })
