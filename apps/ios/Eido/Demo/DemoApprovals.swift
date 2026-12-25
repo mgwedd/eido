@@ -74,9 +74,7 @@ enum DemoApprovals {
         }
         if request.matches("GET", "/api/core/things/todos") { return todos(request) }
         if request.matches("GET", "/api/core/documents"), let ids = request.query["ids"] { return documents(ids, world) }
-        if request.matches("POST", "/api/core/extractions/*/confirm") {
-            return .ok(["ok": true, "confirmedAt": demoStamp(Date()), "extractionConfirmed": true])
-        }
+        if request.matches("POST", "/api/core/extractions/*/confirm") { return confirmValue(request, world) }
         return nil
     }
 
@@ -462,6 +460,20 @@ enum DemoApprovals {
         }
         settle(proposal, isApproved: true, reason: nil, &world)
         return .ok(["intentId": .string(proposal.id), "state": "approved", "nudge": false, "execution": "executed"])
+    }
+
+    /// What core says to a value: the owner's own is taken, and the one shown only while it is the one
+    /// the card has.
+    private static func confirmValue(_ request: DemoRequest, _ world: DemoWorld) -> DemoReply {
+        let cards = world.approvals.waiting.compactMap { (try? StrictJSON.parse($0.payload))?["args"] }
+        guard let card = cards.first(where: {
+            $0["extractionId"]?.string == request.path[3] && $0["field"] == request.body["field"]
+        }) else { return .refuse(404, "not_found") }
+        if request.body["value"] == nil {
+            guard let shown = request.body["shown"] else { return .refuse(422, "invalid") }
+            guard shown == card["value"] else { return .refuse(409, "value_changed") }
+        }
+        return .ok(["ok": true, "confirmedAt": demoStamp(Date()), "extractionConfirmed": true])
     }
 
     private static func decideBatch(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply {

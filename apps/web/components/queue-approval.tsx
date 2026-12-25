@@ -463,8 +463,7 @@ export function ApprovalCard({
     setAction({ status: "signing" })
     const result = await confirmFieldIntent(
       intent.id,
-      confirmData.extractionId,
-      confirmData.field,
+      confirmData,
       correction ?? undefined
     )
     if (result.ok)

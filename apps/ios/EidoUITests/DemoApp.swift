@@ -95,11 +95,15 @@ struct DemoApp {
         try reach(row, "row \(index + 1) of what waits", in: app.scrollViews.firstMatch)
         row.tap()
         try expect(app.buttons["Close"], "the approval in row \(index + 1)")
+        try expectMark("the approval in row \(index + 1)")
         // Approving stays off for a moment after it opens, and a button that is off is drawn faint.
         try settle("the buttons of the approval in row \(index + 1)") { scene in
             scene.buttons.allSatisfy(\.isEnabled)
         }
     }
+
+    /// What opens over the chat at full size says that it is the demo.
+    func expectMark(_ screen: String) throws { try expect(app.staticTexts["Demo"], "the demo mark on \(screen)") }
 
     /// Asks a question and waits for the answer to be written out.
     func ask(_ question: String) throws {

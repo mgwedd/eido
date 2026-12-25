@@ -106,13 +106,26 @@ struct ChatView: View {
 
 /// Says, for as long as the demo is open, that nothing in it is real.
 struct DemoNote: View {
+    var text = "Demo with made-up data. Nothing is sent."
+
     var body: some View {
-        Text("Demo with made-up data. Nothing is sent.")
+        Text(verbatim: text)
             .font(.footnote)
             .foregroundStyle(Palette.muted)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            .background(Palette.well)
+            // Under a title bar its colour would run on behind the title.
+            .background(Palette.well, ignoresSafeAreaEdges: .horizontal)
+    }
+}
+
+extension View {
+    /// One quiet word at the top of a screen that covers the chat, and with it the chat's own note, so
+    /// nobody takes an approval in the demo for a real one.
+    func demoMark(_ isDemo: Bool) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            if isDemo { DemoNote(text: "Demo") }
+        }
     }
 }
 

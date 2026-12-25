@@ -34,6 +34,7 @@ struct ApprovalEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Palette.background)
+            .demoMark(session.isDemo)
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

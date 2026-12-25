@@ -6,6 +6,7 @@ import {
   validateGateIntentHistory,
   validateGatePendingIntentList,
   validateGatePrepareApproval,
+  type CoreApiConfirmExtractionRequest,
   type GateDecisionRequest,
   type GateDecisionResult,
   type GateEditRequest,
@@ -14,6 +15,7 @@ import {
   type GateRejectReason,
 } from "@eido/schemas"
 import type { ApprovalResult } from "@/lib/approval/sign"
+import type { ConfirmFieldCardData } from "@/lib/queue/card"
 import type { PendingIntent } from "@/lib/today"
 
 const APPROVALS_URL = "/api/gate/approvals"
@@ -227,23 +229,28 @@ export async function editIntent(
   }
 }
 
+/**
+ * Confirms the value that was on screen, or saves the owner's correction of it, then closes the
+ * card. Core refuses when it holds another value by now.
+ */
 export async function confirmFieldIntent(
   intentId: string,
-  extractionId: string | number,
-  field: string,
-  value?: unknown
+  { extractionId, field, value }: ConfirmFieldCardData,
+  correction?: string
 ): Promise<{ ok: true; state: string } | { ok: false; message: string }> {
   try {
     const coreRes = await tracedFetch(
-      `/api/core/extractions/${encodeURIComponent(String(extractionId))}/confirm`,
+      `/api/core/extractions/${encodeURIComponent(extractionId)}/confirm`,
       {
         method: "POST",
         cache: "no-store",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           field,
-          ...(value !== undefined ? { value } : {}),
-        }),
+          ...(correction === undefined
+            ? { shown: value }
+            : { value: correction }),
+        } satisfies CoreApiConfirmExtractionRequest),
       }
     )
     if (!coreRes.ok) {

@@ -116,6 +116,7 @@ struct ThingScreen: View {
             ThingView(ref: ref, session: session, size: .full)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Palette.background)
+                .demoMark(session.isDemo)
                 .onPreferenceChange(ThingTitleKey.self) { [$title] value in $title.wrappedValue = value }
                 .navigationTitle(title ?? Thing.of(ref.kind)?.title ?? "Document")
                 .navigationBarTitleDisplayMode(.inline)

@@ -96,6 +96,7 @@ private struct ApprovalPane: View {
                 isTurningDown = false
                 Task { await model.turnDown(reason) }
             }
+            .demoMark(session.isDemo)
         }
         .sheet(isPresented: $isEditing) { editor }
     }

@@ -65,6 +65,9 @@ final class EditServer: @unchecked Sendable {
                 "editedFrom": "edit-1",
             ])
         case "confirm":
+            guard body["value"] != nil || body["shown"] != nil else {
+                return try reply(422, ["error": ["code": "invalid", "message": "No."]])
+            }
             return try reply(200, ["ok": true, "confirmedAt": "2026-11-01T09:00:00.000Z", "extractionConfirmed": true])
         case "decision":
             let id = body["intentId"] as? String ?? ""

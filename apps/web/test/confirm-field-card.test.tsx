@@ -159,7 +159,7 @@ describe("confirmFieldIntent API", () => {
         Promise.resolve(new Response("<html>Error</html>", { status: 502 }))
       )
     )
-    const res = await confirmFieldIntent("i1", 1, "f1")
+    const res = await confirmFieldIntent("i1", CONFIRM_ARGS)
     expect(res).toEqual({
       ok: false,
       message: "Eido could not save this (502).",
@@ -171,7 +171,7 @@ describe("confirmFieldIntent API", () => {
       "fetch",
       vi.fn(() => Promise.reject(new Error("network error")))
     )
-    const res = await confirmFieldIntent("i1", 1, "f1")
+    const res = await confirmFieldIntent("i1", CONFIRM_ARGS)
     expect(res).toEqual({
       ok: false,
       message: "No connection to your Mac.",
@@ -188,7 +188,7 @@ describe("confirmFieldIntent API", () => {
         return Promise.resolve(new Response(null, { status: 500 }))
       })
     )
-    const res = await confirmFieldIntent("i1", 1, "f1")
+    const res = await confirmFieldIntent("i1", CONFIRM_ARGS)
     expect(res).toEqual({
       ok: false,
       message: "Eido could not do this (500).",
@@ -205,7 +205,7 @@ describe("confirmFieldIntent API", () => {
         return Promise.reject(new Error("gate down"))
       })
     )
-    const res = await confirmFieldIntent("i1", 1, "f1")
+    const res = await confirmFieldIntent("i1", CONFIRM_ARGS)
     expect(res).toEqual({
       ok: false,
       message: "No connection to your Mac.",
@@ -351,7 +351,7 @@ describe("ConfirmField Card in Queue", () => {
     expect(buttons.some((b) => b?.includes("Skip"))).toBe(true)
   })
 
-  test("clicking Confirm executes Core confirm and Gate decision without biometric prompt", async () => {
+  test("clicking Confirm sends what was shown and executes Core confirm and Gate decision without biometric prompt", async () => {
     const { fetchCalls } = setupMocks()
     const view = await renderQueue()
 
@@ -371,7 +371,13 @@ describe("ConfirmField Card in Queue", () => {
     )
     expect(coreCall).toBeDefined()
     expect(coreCall?.method).toBe("POST")
-    expect(JSON.parse(coreCall?.body ?? "{}")).toEqual({ field: "amount" })
+    expect(JSON.parse(coreCall?.body ?? "{}")).toEqual({
+      field: "amount",
+      shown: {
+        raw: "CHF 1200.-",
+        typed: { amount_minor: 120000, currency: "CHF" },
+      },
+    })
 
     // Verified Gate decision was called with approved
     const gateCall = fetchCalls.find((c) =>
