@@ -327,23 +327,21 @@ export function sortProblems(setup: GateSetup): {
   }
 }
 
-/** What a person does for a step or a fix, whatever the button says. */
-const actOf = (action: SetupActionView): string =>
-  JSON.stringify({ ...action, label: "" })
-
 /**
  * What is wrong, without what is only not set up yet: while the next step of a problem is a step
- * that waits in the setup, the setup asks for it, and nobody is told twice. What stops eido always
- * counts.
+ * that waits in the setup, or that the person left for later, the setup tells it, and nobody is
+ * told twice. The button has to say the same too: a card can be opened for a step, and for a
+ * warning that must not be missed. What stops eido always counts.
  */
 export function broken(setup: GateSetup): SetupProblem[] {
-  const waiting = new Set(
-    forPerson(setup)
-      .filter(({ step }) => step.state === "todo")
-      .map(({ step }) => actOf(step.action))
+  const told = new Set(
+    [
+      ...forPerson(setup).filter(({ step }) => step.state === "todo"),
+      ...leftForLater(setup),
+    ].map(({ step }) => JSON.stringify(step.action))
   )
   return sortProblems(setup).wrong.filter(
     ({ level, fix }) =>
-      level === "stop" || fix === undefined || !waiting.has(actOf(fix))
+      level === "stop" || fix === undefined || !told.has(JSON.stringify(fix))
   )
 }

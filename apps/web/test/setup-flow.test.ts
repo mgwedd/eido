@@ -262,3 +262,26 @@ test("a problem whose next step waits in the setup is the setup's to tell", () =
   // Once nothing is left to set up, it counts.
   expect(broken({ ...value, forYou: [] })).toHaveLength(3)
 })
+
+test("a warning is not left out for a step that opens the same card for something else", () => {
+  const open = { kind: "open", thing: "recovery" } as const
+  const keep = step("key", { action: { ...open, label: "How it works" } })
+  const value = setup({
+    features: [feature("passkeys", "part", [keep], { needed: true })],
+    forYou: ["passkeys/key"],
+    problems: [problem({ fix: { ...open, label: "See the recovery" } })],
+  })
+  expect(broken(value)).toHaveLength(1)
+})
+
+test("what eido needs and the person left for later is not brought up as broken", () => {
+  const download = step("download", { state: "skipped" })
+  const value = (needed: boolean) =>
+    setup({
+      features: [feature("model", "off", [download], { needed })],
+      problems: [problem({ fix: download.action })],
+    })
+  expect(broken(value(true))).toEqual([])
+  // Nothing tells of a step that was only offered, so its problem still counts.
+  expect(broken(value(false))).toHaveLength(1)
+})

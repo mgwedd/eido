@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { EnrollView } from "@/components/enroll-view"
+import { feature, setup as gateSetup, step } from "./fixtures/setup"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -29,6 +30,8 @@ function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })
 }
 
+/** Answers what the enrolment itself does not ask, where a test needs that. */
+let extra: ((url: string, init?: RequestInit) => Promise<Response>) | undefined
 let container: HTMLElement
 let root: Root
 
@@ -56,7 +59,8 @@ function setup(opts: {
   }
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/setup") && extra !== undefined) return extra(url, init)
       if (url.endsWith("/passkey/status"))
         return json(
           200,
@@ -132,6 +136,7 @@ const alertText = () =>
 
 beforeEach(() => {
   replace.mockClear()
+  extra = undefined
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -261,6 +266,62 @@ describe("EnrollView recovery key", () => {
     expect(replace).toHaveBeenCalledWith("/queue")
     expect(setItem).not.toHaveBeenCalled()
     setItem.mockRestore()
+  })
+
+  afterEach(() => vi.useRealTimers())
+
+  const goOn = async (first: () => void = () => undefined) => {
+    setup({ enrol: withKey })
+    await render("/")
+    await type("ABCD-EFGH")
+    await submit()
+    await act(async () => {
+      ;[...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
+    })
+    first()
+    await act(async () => {
+      ;[...container.querySelectorAll("button")]
+        .find((b) => b.textContent === "Continue")
+        ?.click()
+    })
+  }
+
+  it("tells the setup that the key is safe, before the setup opens", async () => {
+    const calls: string[] = []
+    const stub = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/setup"))
+        return json(
+          200,
+          gateSetup({
+            features: [
+              feature("passkeys", "part", [
+                step("recovery-key", { version: 3, ticks: true }),
+              ]),
+            ],
+          })
+        )
+      calls.push(`${url} ${String(init?.body)}`)
+      expect(replace).not.toHaveBeenCalled()
+      return json(200, {})
+    })
+    extra = stub
+    await goOn()
+    expect(calls).toEqual([
+      '/api/gate/setup/records {"step":"passkeys/recovery-key","version":3,"state":"done"}',
+    ])
+    expect(replace).toHaveBeenCalledWith("/")
+  })
+
+  it("goes on all the same when the setup does not answer", async () => {
+    extra = vi.fn(() => new Promise<Response>(() => undefined))
+    await goOn(() => vi.useFakeTimers({ toFake: ["setTimeout"] }))
+    expect(replace).not.toHaveBeenCalled()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000)
+    })
+    expect(replace).toHaveBeenCalledWith("/")
   })
 
   it("goes straight on when the gate sends no key", async () => {

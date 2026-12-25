@@ -180,7 +180,7 @@ function StepView({
         </p>
       ) : null}
       {/* Each button keeps its place from step to step, so a second tap never lands on another. */}
-      <div className="flex items-center gap-2 border-t pt-3">
+      <div className="flex flex-wrap items-center gap-2 border-t pt-3">
         <Button
           variant="ghost"
           onClick={onBack}

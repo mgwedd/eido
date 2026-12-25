@@ -22,7 +22,7 @@ function Fold({
         render={
           <Button
             variant="ghost"
-            className="group/fold -mx-3 h-11 px-3 text-muted-foreground"
+            className="group/fold -mx-3 h-auto min-h-11 max-w-none shrink px-3 py-2 text-left whitespace-normal text-muted-foreground"
           />
         }
       >
