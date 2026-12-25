@@ -161,6 +161,10 @@ struct ApprovalBar: View {
     @ViewBuilder
     private func gone(_ problem: ApprovalProblem) -> some View {
         EndingNote(text: problem.message, state: .stopped, isLast: left == 0)
+        if problem == .closed, let approval = model.approval,
+           let rule = ActivityIssue.rule(kind: approval.kind, party: approval.prepared.party) {
+            ActivityRuleLink(session: session, rule: rule)
+        }
         if let edited = session.waiting.items.first(where: { $0.editedFrom == model.intentId }) {
             Button("Open the edited one") { open(edited.id) }.buttonStyle(.primaryWide)
             onward(.outline)

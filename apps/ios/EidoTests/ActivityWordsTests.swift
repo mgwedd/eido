@@ -31,11 +31,12 @@ struct ActivityWordsTests {
     }
 
     private func item(
-        _ outcome: String, _ code: String, kind: String = "email.send", connector: String? = "gmail",
+        _ outcome: String, _ code: String, kind: String = "email.send", party: String = "eido", connector: String? = "gmail",
         at: String = "2026-05-01T10:00:00.000Z"
     ) -> ActivityNotRun {
         ActivityNotRun(
-            id: "a", kind: kind, connector: connector, title: nil, thingsTodoId: nil, outcome: outcome, code: code, at: at)
+            id: "a", kind: kind, party: party, connector: connector, title: nil, thingsTodoId: nil, outcome: outcome,
+            code: code, at: at)
     }
 
     @Test("how a change ended decides the one thing that can be done", arguments: [
@@ -67,25 +68,26 @@ struct ActivityWordsTests {
         #expect(ActivityIssue(item("refused", "root_not_allowed", kind: "file.move", connector: nil)).connection == "files")
         #expect(ActivityIssue(item("refused", "session_unavailable")).connection == nil)
         #expect(ActivityIssue(item("failed", "old_text_not_kept", kind: "things.update_todo", connector: "things")).text
-            == "eido could not keep what stood there, so it changed nothing. Make this change yourself in Things.")
+            == "eido could not save what the to-do says now, so an undo would have lost it. Nothing changed. Change it yourself in Things.")
         #expect(ActivityIssue(item("failed", "item_changed", connector: "things")).text
             == "The item changed in Things after you approved this, so eido left it alone. Ask for the change again.")
     }
 
     @Test("a change that a rule stopped leads to that rule, and no other does", arguments: [
-        ("closed", "email.send", "email claude"),
-        ("asks_now", "email.archive", "email eido"),
-        ("closed", "things.add_todo", "todos claude"),
-        ("closed", "calendar.create", "calendar eido"),
-        ("closed", "apple.event_update", "calendar claude"),
-        ("closed", "messages.send", "texts eido"),
-        ("closed", "file.move", "docs eido"),
+        ("closed", "email.send", "area:email"),
+        ("asks_now", "email.archive", "area:email"),
+        ("closed", "things.add_todo", "area:todos"),
+        ("closed", "calendar.create", "area:calendar"),
+        ("closed", "apple.event_update", "area:calendar"),
+        ("closed", "messages.send", "area:texts"),
+        ("closed", "file.move", "area:docs"),
         ("closed", "kite.fly", nil), ("hash_mismatch", "email.send", nil), ("event_changed", "calendar.edit", nil),
     ] as [(String, String, String?)])
-    func rules(code: String, kind: String, rule: String?) {
-        let found = ActivityIssue.rule(item("failed", code, kind: kind))
-        let words = rule.map { $0.split(separator: " ").map(String.init) }
-        #expect(found == words.map { ThingRef(.access, ["thing": "area:\($0[0])", "party": $0[1]]) })
+    func rules(code: String, kind: String, thing: String?) {
+        for party in ["eido", "claude"] {
+            let found = ActivityIssue.rule(item("failed", code, kind: kind, party: party))
+            #expect(found == thing.map { ThingRef(.access, ["thing": $0, "party": party]) })
+        }
     }
 
     @Test("the steps say what the rules did, and what was asked for again", arguments: [

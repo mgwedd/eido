@@ -15,6 +15,7 @@ enum DemoApprovals {
         var title: String?
         var documentIds: [String] = []
         var rationale: String?
+        /// Claude asked for it, so the gate writes the rationale.
         var isFromGate = false
         var editedFrom: String?
         var todoId: String?
@@ -132,10 +133,10 @@ enum DemoApprovals {
         return Proposal(
             id: "demo-email", kind: "email.send", payload: canonical(payload), createdAt: days.ago(minutes: 190),
             documentIds: ["demo-mail-workshop", "demo-doc-room"],
-            rationale: "\(asked) \(firstEmail)", isFromGate: true)
+            isFromGate: true)
     }
 
-    /// What the gate writes on everything a remote assistant proposes, and on this email.
+    /// What the gate writes on everything a remote assistant proposes.
     private static let asked = "Proposed by Claude through the eido connector. Approve only if you asked for it."
     private static let firstEmail =
         "You haven't approved a new email to someone it goes to before. Once this one is sent, later emails to the business addresses in To may go without asking."
@@ -224,9 +225,10 @@ enum DemoApprovals {
         ]
         return Proposal(
             id: "demo-alike", kind: "email.send", payload: canonical(payload), createdAt: days.ago(minutes: 10),
-            rationale: asked, isFromGate: true)
+            isFromGate: true)
     }
 
+    private static let alikeWarning = "Someone it goes to has a domain that looks like another one you know."
     private static let alikeDomain = "harborrnarina.example.com"
 
     private static func confirm(_ days: Days) -> Proposal {
@@ -310,13 +312,20 @@ enum DemoApprovals {
             world.approvals.waiting[index].nonce = nonce
         }
         var prepared: [String: JSONValue] = [
-            "intentId": .string(proposal.id), "kind": .string(proposal.kind), "origin": "reactive", "state": "pending",
+            "intentId": .string(proposal.id), "kind": .string(proposal.kind),
+            "party": proposal.isFromGate ? "claude" : "eido", "origin": "reactive", "state": "pending",
             "payload": .string(proposal.payload), "payloadHash": .string(proposal.hash), "nonce": .string(nonce),
             "documentIds": .array(proposal.documentIds.map(JSONValue.string)),
         ]
         prepared["editedFrom"] = proposal.editedFrom.map(JSONValue.string)
-        prepared["rationale"] = proposal.rationale.map(JSONValue.string)
-        if proposal.isFromGate { prepared["rationaleFrom"] = "gate" }
+        if proposal.isFromGate {
+            let warning = caution(proposal)
+            prepared["rationaleFrom"] = "gate"
+            prepared["rationale"] = .string([asked, warning].compactMap { $0 }.joined(separator: " "))
+            prepared["warning"] = warning.map(JSONValue.string)
+        } else {
+            prepared["rationale"] = proposal.rationale.map(JSONValue.string)
+        }
         prepared["confirm"] = proposal.needsFace ? "passkey" : "tap"
         if var said = about(proposal, &world) {
             said["version"] = 1
@@ -326,6 +335,13 @@ enum DemoApprovals {
     }
 
     // MARK: - What the gate says beside the payload
+
+    /// What the gate warns of in an email that Claude asked for. Sam wrote to the marina before.
+    private static func caution(_ proposal: Proposal) -> String? {
+        let to = (try? StrictJSON.parse(proposal.payload))?["args"]?["to"]?.strings ?? []
+        if to.contains(where: { $0.hasSuffix("@\(alikeDomain)") }) { return alikeWarning }
+        return to.allSatisfy { $0.hasSuffix("@harbormarina.example.com") } ? nil : firstEmail
+    }
 
     /// What an id in the payload names, and the gate's own sentences, worked out again each time.
     private static func about(_ proposal: Proposal, _ world: inout DemoWorld) -> [String: JSONValue]? {
@@ -373,7 +389,8 @@ enum DemoApprovals {
                 let words = "\(alikeDomain) looks like harbormarina.example.com, which you know, but it is another address."
                 return ["notes": [note(words, warns: true)]]
             }
-            return proposal.isFromGate ? ["notes": [note(firstEmail)]] : nil
+            guard proposal.isFromGate, let words = caution(proposal) else { return nil }
+            return ["notes": [note(words, warns: true)]]
         default: return nil
         }
     }

@@ -58,9 +58,7 @@ struct AccessVectorTests {
             let party = try #require(one["party"]?.string)
             let area = try #require(one["area"]?.string.flatMap(AccessArea.init(rawValue:)))
             #expect(AccessKinds.mostAct(party, area) == one["act"]?.whole, "\(party) \(area)")
-            // The web calls the list of changes Activity, and this app What eido did.
-            let tip = Self.own(one["tip"]?.string)?.replacingOccurrences(of: "Activity shows", with: "What eido did shows")
-            #expect(AccessWords.limits(party, area) ?? "" == tip, "\(party) \(area)")
+            #expect(AccessWords.limits(party, area) ?? "" == Self.own(one["tip"]?.string), "\(party) \(area)")
         }
     }
 

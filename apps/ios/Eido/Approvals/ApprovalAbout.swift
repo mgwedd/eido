@@ -125,8 +125,8 @@ struct ApprovalFacts: Equatable, Sendable {
             held = prepared.kind == "email.trash"
                 ? "eido can't say which email this is." : "eido can't say which event this is."
         }
+        warnings = Self.warnings(prepared).map(ApprovalText.line)
         guard let about else { return }
-        warnings = about.notes.filter(\.warns).map { ApprovalText.line($0.text) }
         notes = about.notes.filter { !$0.warns }.map { ApprovalText.line($0.text) }
         if let event = about.event { take(event, clock) }
         take(about.emails, clock)
@@ -151,11 +151,18 @@ struct ApprovalFacts: Equatable, Sendable {
         return "Emails \(first)" + (guests.count > 1 ? " and \(guests.count - 1) more" : "")
     }
 
+    /// The sentences that warn: what the gate says of it now, or else the one in its rationale.
+    private static func warnings(_ prepared: PreparedApproval) -> [String] {
+        let now = (prepared.about?.notes ?? []).filter(\.warns).map(\.text)
+        return now.isEmpty ? [prepared.warning].compactMap { $0 } : now
+    }
+
     /// `rationale` without the sentences that already stand beside the buttons.
     static func rationale(_ prepared: PreparedApproval) -> String? {
         guard let rationale = prepared.rationale else { return nil }
-        let rest = (prepared.about?.notes ?? []).reduce(rationale) { text, note in
-            text.replacingOccurrences(of: note.text, with: "")
+        let said = warnings(prepared) + (prepared.about?.notes ?? []).map(\.text)
+        let rest = said.reduce(rationale) { text, sentence in
+            text.replacingOccurrences(of: sentence, with: "")
         }
         // Only a text that something was taken out of is put together again.
         guard rest != rationale else { return rationale }

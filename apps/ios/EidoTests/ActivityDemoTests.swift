@@ -29,7 +29,8 @@ struct ActivityDemoTests {
         #expect(log.issues.map(\.id) == ["demo-failed", "demo-altered", "demo-unsure", "demo-closed"])
         await log.readNames()
         #expect(log.issues.map { log.name($0) } == [
-            "Renew the slip 22 lease", "Email to office@harbormarina.example.com", nil, "Sell the old sails",
+            "Renew the slip 22 lease", "Email to office@harbormarina.example.com",
+            "Reply to office@harbormarina.example.com", "Sell the old sails",
         ])
         while log.cursor != nil { await log.showEarlier() }
         #expect(log.days.flatMap(\.deeds).contains { $0.entry.target == "demo-archive-14" })

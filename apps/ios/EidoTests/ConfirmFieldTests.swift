@@ -110,7 +110,7 @@ struct ConfirmFieldTests {
         let signer = SoftwareSigner(hasKey: true)
         let text = payload("amount", amountRead)
         let approval = try CheckedApproval(PreparedApproval(
-            intentId: "edit-1", kind: "confirm.field", origin: "task", payload: text, payloadHash: editHash(text),
+            intentId: "edit-1", kind: "confirm.field", party: "eido", origin: "task", payload: text, payloadHash: editHash(text),
             nonce: "n", documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil,
             injection: isFlagged ? InjectionFlag(reasons: ["fence-tag"]) : nil, confirm: nil))
         let model = ConfirmFieldModel(

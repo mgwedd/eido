@@ -10,6 +10,8 @@ struct InjectionFlag: Decodable, Equatable, Sendable {
 struct PreparedApproval: Decodable, Equatable, Sendable {
     let intentId: String
     let kind: String
+    /// Who asked for it: `eido`, or a party of the access rules.
+    let party: String
     let origin: String
     let payload: String
     let payloadHash: String
@@ -17,9 +19,11 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     let documentIds: [String]
     let editedFrom: String?
     let rationale: String?
-    /// `gate` when a remote assistant proposed it: the gate then wrote the rationale, which says why
-    /// it waits. Absent when the model wrote it.
+    /// `gate` when another party asked for it: the gate then wrote the rationale, which says why it
+    /// waits. Absent when the model wrote it.
     let rationaleFrom: String?
+    /// The sentence of the gate's rationale that warns the owner, as it stands there.
+    var warning: String?
     let injection: InjectionFlag?
     /// `tap` when the gate takes the owner's tap for this one: eido can undo it and nobody else is
     /// told. Anything else, or nothing, is signed.
@@ -80,7 +84,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
     case unreadable
     case alreadyDecided
     case notFound
-    /// The owner's rules no longer let eido do this, so the gate let it go.
+    /// The owner's rules no longer let this be done, so the gate let it go.
     case closed
     /// An edit that would need another kind of approval, so the gate did not keep it.
     case tierChanged
@@ -131,7 +135,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
         case .unreadable: "eido can't show all of this, so it can't be approved here. You can still turn it down."
         case .alreadyDecided: "This was already decided."
         case .notFound: "This is no longer waiting."
-        case .closed: "Your rules no longer let eido do this, so it was let go."
+        case .closed: "Your rules no longer let this be done, so it was let go."
         case .tierChanged: "This change needs a different kind of approval, so it was not saved. Turn it down and ask again."
         case .invalid: "eido could not accept these changes."
         case .cancelled: "Nothing was approved."

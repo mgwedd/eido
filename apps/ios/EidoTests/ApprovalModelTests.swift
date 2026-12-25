@@ -82,7 +82,7 @@ final class ApprovalScriptGate: @unchecked Sendable {
         guard let item = prepared[parts[3]] else { return (404, Data(#"{"code":"not_found","message":"No."}"#.utf8)) }
         _nonces += 1
         var body: [String: Any] = [
-            "intentId": item.id, "kind": item.kind, "origin": "task", "state": "pending", "payload": item.payload,
+            "intentId": item.id, "kind": item.kind, "party": "eido", "origin": "task", "state": "pending", "payload": item.payload,
             "payloadHash": ApprovalFixture.hash(item.payload), "nonce": "nonce-\(_nonces)", "documentIds": [String](),
         ]
         if item.injected { body["injection"] = ["reasons": ["hidden-characters"]] }

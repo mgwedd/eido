@@ -16,14 +16,15 @@ struct ApprovalFactsTests {
     """#
 
     private static func prepared(
-        _ kind: String, args: String = "{}", about: String?, rationale: String? = nil
+        _ kind: String, args: String = "{}", about: String?, rationale: String? = nil, warning: String? = nil
     ) throws -> PreparedApproval {
         let payload = #"{"args":\#(args),"kind":"\#(kind)"}"#
         var body: [String: Any] = [
-            "intentId": "i-1", "kind": kind, "origin": "task", "payload": payload,
+            "intentId": "i-1", "kind": kind, "party": "claude", "origin": "task", "payload": payload,
             "payloadHash": ApprovalFixture.hash(payload), "nonce": "n", "documentIds": [String](),
         ]
         if let rationale { body["rationale"] = rationale }
+        if let warning { body["warning"] = warning }
         if let about { body["about"] = try JSONSerialization.jsonObject(with: Data(about.utf8)) }
         return try JSONDecoder().decode(PreparedApproval.self, from: JSONSerialization.data(withJSONObject: body))
     }
@@ -103,5 +104,20 @@ struct ApprovalFactsTests {
         #expect(ApprovalFacts.rationale(one) == "Proposed by Claude.")
         let other = try Self.prepared("email.send", about: about, rationale: "Two\n  lines")
         #expect(ApprovalFacts.rationale(other) == "Two\n  lines")
+    }
+
+    @Test("a warning in the gate's note stands beside the buttons, once", arguments: [
+        (nil, ["Sent before."], "Proposed by Claude."),
+        (#"{"version":1,"notes":[{"text":"Sent before.","warns":true}]}"#, ["Sent before."], "Proposed by Claude."),
+        // What the gate says of it now comes first, and the note keeps its own words.
+        (#"{"version":1,"notes":[{"text":"It looks like another.","warns":true}]}"#, ["It looks like another."],
+         "Proposed by Claude. Sent before."),
+        (#"{"version":1,"notes":[{"text":"It has a link in it.","warns":false}]}"#, ["Sent before."], "Proposed by Claude."),
+    ] as [(String?, [String], String)])
+    func warning(about: String?, warnings: [String], rationale: String) throws {
+        let one = try Self.prepared(
+            "email.send", about: about, rationale: "Proposed by Claude. Sent before.", warning: "Sent before.")
+        #expect(ApprovalFacts(one, clock: ApprovalFixture.clock).warnings == warnings)
+        #expect(ApprovalFacts.rationale(one) == rationale)
     }
 }

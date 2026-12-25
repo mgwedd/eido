@@ -67,6 +67,8 @@ enum ActivityOutcome: Equatable, Sendable { case refused, failed, unknown }
 struct ActivityNotRun: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let kind: String
+    /// Who asked for it: `eido`, or a party of the access rules.
+    let party: String
     let connector: String?
     let title: String?
     let thingsTodoId: String?

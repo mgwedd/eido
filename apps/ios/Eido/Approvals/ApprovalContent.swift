@@ -244,7 +244,7 @@ struct ApprovalContent: Equatable, Sendable {
         case "email.draft": return with("Draft", to, " to ")
         case "email.reply": return with("Reply", to, " to ")
         case "email.forward": return with("Forward", to, " to ")
-        case "messages.send": return with("Message", to, " to ")
+        case "messages.send": return with("Text", to, " to ")
         case "email.label": return "Change labels on \(messages(args))"
         case "email.archive": return "Archive \(messages(args))"
         case "email.trash": return "Move \(messages(args)) to trash"

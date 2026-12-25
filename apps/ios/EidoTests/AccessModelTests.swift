@@ -68,7 +68,7 @@ struct AccessModelTests {
         #expect(plan.needsFace)
         #expect(plan.dial == "Balanced to Open")
         #expect(plan.outside == "Claude")
-        #expect(plan.opens.contains { $0.name == "Email for Claude" && $0.text.hasPrefix("most, now a short summary") })
+        #expect(plan.opens.contains { $0.name == "Email for Claude" && $0.text.hasPrefix("a short summary \u{2192} most") })
         #expect(plan.opens.allSatisfy { $0.pair.thing != "area:money" }, "its own rule holds money back")
         #expect(await t.model.save())
         #expect(t.gate.accepted == ["access-rules"])

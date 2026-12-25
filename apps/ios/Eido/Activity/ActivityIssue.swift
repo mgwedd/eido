@@ -48,13 +48,13 @@ struct ActivityIssue: Equatable, Sendable {
 
     /// The rule that stopped it, for a change that a rule stopped.
     static func rule(_ item: ActivityNotRun) -> ThingRef? {
-        guard ["closed", "asks_now"].contains(item.code), !item.isAltered, let area = accessArea(item.kind)
-        else { return nil }
-        // Only for these can Claude have asked, and it can have for each.
-        let isClaudes = item.kind.hasPrefix("things.")
-            || ["email.send", "apple.event_create", "apple.event_update", "apple.reminder_create",
-                "apple.reminder_complete"].contains(item.kind)
-        return ThingRef(.access, ["thing": "area:\(area)", "party": isClaudes ? "claude" : "eido"])
+        guard ["closed", "asks_now"].contains(item.code), !item.isAltered else { return nil }
+        return rule(kind: item.kind, party: item.party)
+    }
+
+    /// The rule about a kind of change that `party` asks for. Nil for a kind this version does not know.
+    static func rule(kind: String, party: String) -> ThingRef? {
+        accessArea(kind).map { ThingRef(.access, ["thing": "area:\($0)", "party": party]) }
     }
 
     /// The part of the rules that decides about a kind of change.
@@ -178,7 +178,7 @@ struct ActivityIssue: Equatable, Sendable {
         case "item_changed":
             Reason(text: "The item changed in \(place) after you approved this, so eido left it alone. Ask for the change again.")
         case "old_text_not_kept":
-            Reason(text: "eido could not keep what stood there, so it changed nothing. Make this change yourself in \(place).")
+            Reason(text: "eido could not save what the to-do says now, so an undo would have lost it. Nothing changed. Change it yourself in \(place).")
         case "event_changed":
             Reason(text: "The event changed after you approved this, so eido left it alone. Ask for the change again.")
         case "automation_denied":

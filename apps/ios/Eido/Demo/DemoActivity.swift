@@ -29,8 +29,9 @@ enum DemoActivity {
         fileprivate struct Stopped {
             let id: String
             let kind: String
+            let party: String
             let connector: String
-            let title: String?
+            let title: String
             let outcome: String
             let code: String
             let at: Date
@@ -185,19 +186,19 @@ enum DemoActivity {
             alone("demo-camera", "Added a to-do in Things", title: "Charge the camera", at: ago(190))
             rejected("demo-labels", title: "Print desk labels", reason: "not_needed", at: ago(170))
             stop(Stopped(
-                id: "demo-closed", kind: "things.cancel_todo", connector: "things", title: "Sell the old sails",
+                id: "demo-closed", kind: "things.cancel_todo", party: "claude", connector: "things", title: "Sell the old sails",
                 outcome: "failed", code: "closed", at: ago(165)))
             stop(Stopped(
-                id: "demo-unsure", kind: "email.reply", connector: "gmail", title: nil, outcome: "unknown",
-                code: "outcome_unknown", at: ago(160)))
+                id: "demo-unsure", kind: "email.reply", party: "eido", connector: "gmail",
+                title: "Reply to office@harbormarina.example.com", outcome: "unknown", code: "outcome_unknown", at: ago(160)))
             stop(Stopped(
-                id: "demo-altered", kind: "email.send", connector: "gmail", title: nil, outcome: "failed",
-                code: "hash_mismatch", at: ago(140)))
+                id: "demo-altered", kind: "email.send", party: "eido", connector: "gmail",
+                title: "Email to office@harbormarina.example.com", outcome: "failed", code: "hash_mismatch", at: ago(140)))
             write("things.read.items", "things", "data-plane", "auto", at: ago(130))
             write("apple.read.list_events", "apple-eventkit", "data-plane", "auto", at: ago(129))
             alone("demo-marked", "Marked 3 messages read in Gmail", at: ago(110))
             stop(Stopped(
-                id: "demo-failed", kind: "things.add_todo", connector: "things", title: "Renew the slip 22 lease",
+                id: "demo-failed", kind: "things.add_todo", party: "eido", connector: "things", title: "Renew the slip 22 lease",
                 outcome: "refused", code: "session_unavailable", at: ago(90)))
             ask("demo-books", title: "Return the library books", at: ago(70))
             step(
@@ -296,12 +297,11 @@ enum DemoActivity {
     }
 
     private static func item(_ stopped: State.Stopped) -> JSONValue {
-        var item: [String: JSONValue] = [
-            "id": .string(stopped.id), "kind": .string(stopped.kind), "connector": .string(stopped.connector),
+        [
+            "id": .string(stopped.id), "kind": .string(stopped.kind), "party": .string(stopped.party),
+            "connector": .string(stopped.connector), "title": .string(stopped.title),
             "outcome": .string(stopped.outcome), "code": .string(stopped.code), "at": demoStamp(stopped.at),
         ]
-        if let title = stopped.title { item["title"] = .string(title) }
-        return .object(item)
     }
 
     private static func history(_ id: String, _ state: State) -> DemoReply {

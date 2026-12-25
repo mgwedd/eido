@@ -90,6 +90,8 @@ struct AccessPlanView: View {
                         ThingRow(title: row.name, detail: AccessWords.capital(row.text)) {
                             Image(systemName: symbol).foregroundStyle(Palette.ink).accessibilityHidden(true)
                         }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(row.name), \(AccessRows.aloud(row.text))")
                     }
                 }
             }
@@ -180,7 +182,7 @@ struct AccessDefaults: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.name), \(row.text)")
+        .accessibilityLabel("\(row.name), \(AccessRows.aloud(row.text))")
         .accessibilityAddTraits(isTaken ? [.isButton, .isSelected] : .isButton)
     }
 }

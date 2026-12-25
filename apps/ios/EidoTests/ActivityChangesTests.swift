@@ -43,7 +43,7 @@ struct ActivityChangesTests {
 
     private static let gone = #"{"items":[]}"#
     private static let listed =
-        #"{"items":[{"id":"a","kind":"email.send","outcome":"unknown","code":"outcome_unknown","at":"2026-05-01T10:00:00.000Z"}]}"#
+        #"{"items":[{"id":"a","kind":"email.send","party":"eido","outcome":"unknown","code":"outcome_unknown","at":"2026-05-01T10:00:00.000Z"}]}"#
 
     @Test("undo is sent once for that change, and everything reads again")
     func undo() async throws {
@@ -122,7 +122,7 @@ struct ActivityChangesTests {
     private static func prepared(_ payload: String) throws -> String {
         let quoted = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
         return """
-            {"intentId":"b","kind":"email.send","origin":"reactive","state":"pending","payload":\(quoted),
+            {"intentId":"b","kind":"email.send","party":"eido","origin":"reactive","state":"pending","payload":\(quoted),
             "payloadHash":"\(ApprovalChallenge.hash(of: payload))","nonce":"n","documentIds":[],"confirm":"passkey"}
             """
     }
@@ -264,7 +264,7 @@ struct ActivityChangesTests {
         t.gate.set("executions/a/altered", status, body)
         let story = try await t.story(
             Self.step("failed", reason: "hash_mismatch"),
-            notRun: #"{"items":[{"id":"a","kind":"email.send","outcome":"failed","code":"hash_mismatch","at":"2026-05-01T10:00:00.000Z"}]}"#)
+            notRun: #"{"items":[{"id":"a","kind":"email.send","party":"eido","outcome":"failed","code":"hash_mismatch","at":"2026-05-01T10:00:00.000Z"}]}"#)
         #expect(story.ending == .altered)
         #expect(story.copy == nil)
     }
@@ -272,7 +272,7 @@ struct ActivityChangesTests {
     @Test("an altered change is named by what was approved, and never by what it became")
     func alteredName() async throws {
         let stopped =
-            #"{"items":[{"id":"a","kind":"email.send","outcome":"failed","code":"hash_mismatch","at":"2026-05-01T10:00:00.000Z"}]}"#
+            #"{"items":[{"id":"a","kind":"email.send","party":"eido","outcome":"failed","code":"hash_mismatch","at":"2026-05-01T10:00:00.000Z"}]}"#
         let became = String(decoding: try JSONEncoder().encode(Self.otherEmail), as: UTF8.self)
         let approved = String(decoding: try JSONEncoder().encode(Self.email), as: UTF8.self)
         let rest = #""id":"a","kind":"email.send","stoppedAt":"2026-05-01T10:00:00.000Z","became":{"payload":\#(became),"cut":false}"#

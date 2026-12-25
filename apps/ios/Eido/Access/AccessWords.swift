@@ -278,6 +278,14 @@ struct AccessRow: Equatable, Sendable {
 
 /// What a change of the rules does (`apps/web/lib/access/changes.ts`).
 enum AccessRows {
+    private static let arrow = " \u{2192} "
+
+    /// What is so now and what a change makes it: "nothing → a short summary".
+    static func fromTo(_ was: String, _ now: String) -> String { "\(was)\(arrow)\(now)" }
+
+    /// The words of a change as VoiceOver reads them, which has no good word for an arrow.
+    static func aloud(_ text: String) -> String { text.replacingOccurrences(of: arrow, with: " to ") }
+
     private struct Key: Hashable {
         let party: String
         let thing: String
@@ -345,7 +353,7 @@ enum AccessRows {
             after: withAct(after, min(after.act, most)), reads: reads)
     }
 
-    /// Only what is different: "a short summary, now nothing; names no longer hidden".
+    /// Only what is different: "nothing → a short summary; names no longer hidden".
     static func difference(
         party: String, area: AccessArea, isNamed: Bool = false, before: AccessLevel, after: AccessLevel, reads: Bool
     ) -> String {
@@ -353,7 +361,7 @@ enum AccessRows {
         if reads {
             let now = AccessWords.see(after.see, area), was = AccessWords.see(before.see, area)
             if now != was {
-                words.append("\(now), now \(was)")
+                words.append(AccessRows.fromTo(was, now))
             } else if after.see != before.see {
                 words.append(after.see > before.see ? "a longer summary" : "a shorter one")
             }
@@ -437,7 +445,7 @@ enum AccessLeftovers {
     }
 
     private static let tools: [String: (words: String, area: AccessArea?)] = [
-        "approvals_waiting": ("what waits in the Queue", nil), "proposal_status": ("how a change ended", nil),
+        "approvals_waiting": ("what waits for you", nil), "proposal_status": ("how a change ended", nil),
         "connector_health": ("which apps work", nil), "reply_tracking": ("who is owed a reply", .email),
         "ask_local": ("questions to eido", nil), "look": ("looking things up", nil),
         "things_list": ("to-do lists", .todos), "things_due": ("to-dos that are due", .todos),

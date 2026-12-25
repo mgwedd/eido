@@ -214,8 +214,9 @@ struct ApprovalOrigin: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isOpen) {
             VStack(alignment: .leading, spacing: 16) {
-                if approval.prepared.rationaleFrom == "gate" {
-                    Text("Claude asked for this").foregroundStyle(Palette.secondary)
+                if approval.prepared.party != "eido" {
+                    Text(verbatim: "\(ActivityRunWords.party(approval.prepared.party)) asked for this")
+                        .foregroundStyle(Palette.secondary)
                 }
                 if let rationale = ApprovalFacts.rationale(approval.prepared) { note(rationale) }
                 if !ids.isEmpty { madeFrom }

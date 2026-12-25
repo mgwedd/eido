@@ -157,7 +157,7 @@ struct ApprovalDemoTests {
         #expect(try await t.facts("demo-cancel").guests == ["ada@example.com", "kai@example.org"])
         #expect(try await t.facts("demo-reminder").name == "Ask about the bilge pump")
         #expect(try await t.facts("demo-alike").warnings.count == 1)
-        #expect(try await t.facts("demo-email").notes.count == 1)
+        #expect(try await t.facts("demo-email").warnings.count == 1)
 
         // The mailbox does not answer the first time.
         #expect(try await t.facts("demo-trash").held != nil)

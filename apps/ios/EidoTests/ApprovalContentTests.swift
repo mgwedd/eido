@@ -14,7 +14,7 @@ enum ApprovalFixture {
         _ kind: String, _ payload: String, id: String = "intent-1", nonce: String = "nonce-1", injection: InjectionFlag? = nil
     ) throws -> CheckedApproval {
         try CheckedApproval(PreparedApproval(
-            intentId: id, kind: kind, origin: "task", payload: payload, payloadHash: hash(payload), nonce: nonce,
+            intentId: id, kind: kind, party: "eido", origin: "task", payload: payload, payloadHash: hash(payload), nonce: nonce,
             documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil, injection: injection))
     }
 
@@ -288,7 +288,7 @@ struct ApprovalContentTests {
         ("email.archive", #"{"messageIds":["1","2","3"]}"#, "Archive 3 messages"),
         ("email.markRead", #"{"messageIds":["1"],"read":false}"#, "Mark 1 message unread"),
         ("calendar.create", #"{"allDay":false,"end":"2027-01-07T16:00:00Z","entity":"p","start":"2027-01-07T15:00:00Z","title":"Lunch"}"#, "Create event: Lunch"),
-        ("messages.send", #"{"conversation":"c","service":"SMS","text":"Hi","to":"+15550100"}"#, "Message to +15550100"),
+        ("messages.send", #"{"conversation":"c","service":"SMS","text":"Hi","to":"+15550100"}"#, "Text to +15550100"),
         ("things.complete_todo", #"{"id":"td-1"}"#, "Complete a to-do"),
         ("things.add_todo", #"{"title":"Order rope"}"#, "Order rope"),
     ])
