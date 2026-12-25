@@ -11,8 +11,9 @@ import {
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { SaveNotice } from "@/components/access/access-bar"
+import { ReadProblem } from "@/components/day-section"
 import { Exact } from "@/components/exact"
-import { ListNote, LoadFailed } from "@/components/list-parts"
+import { ListNote } from "@/components/list-parts"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
 import {
   MarkColumn,
@@ -124,8 +125,8 @@ export function RoutineList({
     <>
       <SaveNotice notice={saver.notice} />
       {runs === null ? (
-        <LoadFailed
-          message="When they run could not be read."
+        <ReadProblem
+          text="When they run could not be read."
           onRetry={refresh}
         />
       ) : null}

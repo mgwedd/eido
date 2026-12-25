@@ -334,7 +334,7 @@ function EscalationChain({
         disabled={full}
         title={
           full
-            ? `A bucket takes at most ${capabilities.maxEscalationSteps} steps.`
+            ? `A route takes at most ${capabilities.maxEscalationSteps} steps.`
             : undefined
         }
         onClick={() => {
@@ -383,7 +383,7 @@ function KeyMissing({
   )
 }
 
-/** The editor for one bucket. It edits a working copy; Apply to list is what commits it. */
+/** The editor for one bucket. It edits a working copy; Apply is what commits it. */
 function BucketEditor({
   bucket,
   position,
@@ -435,10 +435,10 @@ function BucketEditor({
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-3">
         <h3 className="font-medium">
-          {bucket.name === "" ? "New bucket" : bucket.name}
+          {bucket.name === "" ? "New route" : bucket.name}
         </h3>
         <Badge variant="outline" className="tabular-nums">
-          Bucket {position} of {total}
+          Route {position} of {total}
         </Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -461,8 +461,8 @@ function BucketEditor({
         <Field>
           <Labelled>
             <FieldLabel>Kinds of work</FieldLabel>
-            <InfoTip label="When a kind is in several buckets">
-              The first bucket whose input limit fits the request takes it.
+            <InfoTip label="When a kind is in several routes">
+              The first route whose input limit fits the request takes it.
             </InfoTip>
           </Labelled>
           <ToggleGroup
@@ -526,8 +526,8 @@ function BucketEditor({
             <InfoTip label="What the input limit does">
               {bucket.provider === "apple-on-device" &&
               bucket.maxInputTokens.trim() === ""
-                ? "A larger request skips to the next bucket. With no limit set, one too long for Apple on-device goes to the next step."
-                : "A larger request skips to the next bucket. Leave it empty for no limit."}
+                ? "A larger request skips to the next route. With no limit set, one too long for Apple on-device goes to the next step."
+                : "A larger request skips to the next route. Leave it empty for no limit."}
             </InfoTip>
           </Labelled>
           <Input
@@ -595,7 +595,7 @@ function BucketEditor({
               className="min-h-11"
               onClick={onDelete}
             >
-              Delete bucket
+              Delete route
             </Button>
           )}
           <span className="flex-1" />
@@ -608,7 +608,7 @@ function BucketEditor({
             Discard
           </Button>
           <Button type="button" className="min-h-11" onClick={onApply}>
-            Apply to list
+            Apply
           </Button>
         </div>
       </CardContent>

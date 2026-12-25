@@ -191,7 +191,7 @@ describe("the routine routes", () => {
 
 describe("the suggestions on the routes", () => {
   const suggested = async () => {
-    suggest(gate.db, "claude", contentOf(rentNote()), Date.now())
+    suggest(gate.db, "claude", contentOf(rentNote()), Date.now(), new Set())
     const [first] = (await view()).suggested
     if (first === undefined) throw new Error("nothing suggested")
     return first

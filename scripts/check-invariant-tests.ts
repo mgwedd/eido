@@ -294,7 +294,7 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   ],
   [
     "packages/gate/src/internal/policy.test.ts",
-    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not",
+    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not, at $name",
   ],
   [
     "packages/gate/src/internal/decisions/places.test.ts",
@@ -371,6 +371,10 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/inference/masking-before.test.ts",
     "invariant: masking never leaves readable what it hid before",
+  ],
+  [
+    "packages/gate/src/internal/inference/masking-before.test.ts",
+    "invariant: nor what the masking of #1489 hid, asked to hide %j",
   ],
   [
     "packages/gate/src/internal/phone-routes.test.ts",

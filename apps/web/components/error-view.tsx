@@ -4,7 +4,7 @@ import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { cn } from "@eido/ui/lib/utils"
 
-/** The frame the error pages share: the Eido name over one card, whose title says what is wrong. */
+/** The frame the error pages share: the eido name over one card, whose title says what is wrong. */
 function Frame({
   role,
   title,
@@ -17,7 +17,7 @@ function Frame({
 }) {
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-4 text-foreground">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <div role={role}>
@@ -72,7 +72,7 @@ function ErrorView({
           className="h-12 rounded-xl"
           onClick={onRetry}
         >
-          Try again
+          Retry
         </Button>
         <HomeLink />
       </div>

@@ -116,7 +116,7 @@ test("the routine is named before the change is read, and by the gate's newest w
     ...preparedOf(note, sha256),
     routine: { id: "note-to-the-landlord", name: "Rent note" },
   }
-  await settled(() => press(container, "Try again"))
+  await settled(() => press(container, "Retry"))
   await waitUntil(
     () => linksOf(card("note-1"))[0]?.[0] === "Rent note",
     "the name did not follow"

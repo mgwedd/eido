@@ -71,7 +71,11 @@ const idOf = (reply: { structuredContent: Record<string, unknown> }) =>
 describe("what a client is told", () => {
   it("asks every proposing tool for a key, and says when to use it again", async () => {
     const tools = await connect().list()
-    const proposing = tools.filter(({ name }) => name.startsWith("propose_"))
+    // A suggested routine is no proposal, and the same one is never kept twice.
+    const proposing = tools.filter(
+      ({ name }) => name.startsWith("propose_") && name !== "propose_routine"
+    )
+    const names = proposing.map(({ name }) => name)
     expect(proposing.length).toBeGreaterThan(3)
     for (const { inputSchema, annotations } of proposing) {
       expect(inputSchema.required).toContain("request_key")
@@ -83,7 +87,7 @@ describe("what a client is told", () => {
       expect(annotations["readOnlyHint"]).toBe(false)
     }
     for (const { name, inputSchema } of tools)
-      if (!name.startsWith("propose_"))
+      if (!names.includes(name))
         expect(inputSchema.properties ?? {}).not.toHaveProperty("request_key")
     expect(REQUEST_KEY_SCHEMA.description).toMatch(
       /answer is lost, send the very same call with the same key/

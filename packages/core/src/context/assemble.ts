@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { TitledText } from "../access/text"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { fence, plainContent, toMaterial } from "../inference/fence"
@@ -208,10 +209,8 @@ function addresses(db: DatabaseSync, sha256: string, role: string): string[] {
 
 /** What a reader outside the Mac may have of a document (ADR 0023). */
 export interface EntryView {
-  /** The text or title without what is hidden from this reader. */
-  text: (text: string) => string
-  /** The body as this reader may have it, where that is less than `text` of it. */
-  body?: string
+  /** The title and the text as this reader may have them. */
+  item: (item: TitledText) => TitledText
   /** Whether the reader may know who it is from, and when. */
   people: boolean
   when: boolean
@@ -321,14 +320,15 @@ export function packEntry(
     .get(sha256)
   if (row === undefined) throw new Error("a pack entry is not in the index")
   const doc = toDoc(row)
+  const shown = view?.item({ title: doc.title, text: doc.body })
   const entry = entryFor(
     db,
-    view === undefined
+    view === undefined || shown === undefined
       ? doc
       : {
           ...doc,
-          title: view.text(doc.title),
-          body: view.body ?? view.text(doc.body),
+          title: shown.title,
+          body: shown.text,
           occurredAt: view.when ? doc.occurredAt : "",
         },
     tag,

@@ -1219,7 +1219,7 @@ describe("alerts that wait for a phone out of reach", () => {
         steps: [{ do: "todo", title: "Call" }],
         alert: false,
       } satisfies RoutineContent
-      suggest(r.s.db, "claude", content, r.clock.time)
+      suggest(r.s.db, "claude", content, r.clock.time, new Set())
       r.notifier.notifyPending()
       r.clock.time += 60_000
       await r.notifier.flushDue()

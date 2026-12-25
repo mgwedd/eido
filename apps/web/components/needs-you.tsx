@@ -30,10 +30,10 @@ import { Dot, ThingRows } from "@/components/things/marks"
 import { TodayEvents } from "@/components/today-events-card"
 import { useNotPaid } from "@/hooks/use-looks-paid"
 import { useNow } from "@/hooks/use-now"
-import { useQueueChange } from "@/hooks/use-queue-change"
 import { useRead } from "@/hooks/use-read"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadConnectors } from "@/lib/connectors"
 import { notRunSummary } from "@/lib/exec-outcome"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
@@ -112,11 +112,11 @@ function Chip({
       href={href}
       className={cn(
         buttonVariants({ variant: "outline" }),
-        "h-auto min-h-11 max-w-full shrink rounded-[1.375rem] px-3.5 py-1.5 text-left whitespace-normal [&_svg]:text-muted-foreground"
+        "h-auto min-h-11 max-w-full shrink rounded-3xl px-3.5 py-1.5 text-left whitespace-normal [&_svg]:text-muted-foreground"
       )}
     >
       {icon}
-      <span className="min-w-0 break-words">{children}</span>
+      <span className="line-clamp-2 min-w-0 break-words">{children}</span>
     </Link>
   )
 }
@@ -360,8 +360,11 @@ export function TodayView({
   const filter = useEntityFilter(entity)
   const intents = needs.state.status === "ready" ? needs.state.intents : NONE
   const todos = useThingsTodos(size === "full" ? intents : NONE)
-  useQueueChange(needs.refresh)
   useSettingsChanged(routines.refresh)
+  // What was approved can be an event, and what was paid is in the brief's count.
+  const changed = useWorkChanged(() => {
+    for (const read of [needs, events, due, brief]) read.refresh()
+  })
 
   // The day is the owner's, by their profile: abroad, this device can be a day ahead of it.
   const ownersDay = due.state.status === "ready" ? due.state.today : undefined
@@ -464,7 +467,10 @@ export function TodayView({
             activeEntity={filter.active}
             onSelectEntity={filter.select}
             onRetry={due.retry}
-            onChanged={brief.refresh}
+            onChanged={() => {
+              brief.refresh()
+              changed()
+            }}
           />
           <DoneAutomatically />
           <ConnectorsSection

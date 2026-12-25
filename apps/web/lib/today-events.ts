@@ -209,7 +209,7 @@ export function unavailableMessage(cause: UnavailableCause): string {
     case "degraded":
       return "Apple Calendar isn't responding right now."
     case "open":
-      return "Apple Calendar isn't responding. Eido has paused reading it after repeated failures."
+      return "Apple Calendar isn't responding. eido has paused reading it after repeated failures."
   }
 }
 

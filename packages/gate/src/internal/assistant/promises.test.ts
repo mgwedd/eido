@@ -38,8 +38,11 @@ const SECRETS = [
   "hunter2222",
   "ghp_abcdefghijklmnop1234",
   "QK7PZW",
+  "velvetharbor",
 ] as const
-const [WIFI, PHRASE, CODE, DOOR, BANK, TOKEN, LETTERS] = SECRETS
+const [WIFI, PHRASE, CODE, DOOR, BANK, TOKEN, LETTERS, PLAIN] = SECRETS
+/** The one place that says the plain word is a password; every title below only repeats it. */
+const GIVEN_AWAY = `The guest password is ${PLAIN} for the whole cabin.`
 
 /** Whether any of them is in the text, also with its spaces, case or invisible characters changed. */
 function leaked(text: string): string[] {
@@ -91,9 +94,33 @@ const TODOS = [
   }),
   todo("t5", "Buy stamps", { notes: `token ${TOKEN}` }),
   todo("t6", `Password for the bank is "${PHRASE}"`),
+  todo("t7", `Tell Ada about ${PLAIN}`, {
+    notes: GIVEN_AWAY,
+    tags: [PLAIN],
+    project: `Cabin ${PLAIN}`,
+    area: PLAIN,
+  }),
+  // What it is filed under, or a tag, can be what says so.
+  todo("t8", "Tell Ada", {
+    notes: `Give her ${PLAIN} on Friday`,
+    tags: [PLAIN],
+    project: `Wifi password: ${PLAIN}`,
+  }),
+  todo("t9", `Tell Ada about ${PLAIN}`, { tags: [`password: ${PLAIN}`] }),
+  // In another case than the one that gives it away.
+  todo("t11", `tell ada about ${PLAIN}`, {
+    notes: "The wifi password is VelvetHarbor.",
+    tags: [PLAIN],
+  }),
+  todo("t10", "Harbor", { notes: PLAIN, project: "Passwords" }),
 ]
 
-const event = (id: string, title: string, location: string) => ({
+const event = (
+  id: string,
+  title: string,
+  location: string,
+  notes = `The code is ${CODE}`
+) => ({
   id,
   calendarId: "c1",
   title,
@@ -101,7 +128,7 @@ const event = (id: string, title: string, location: string) => ({
   end: "2026-12-25T11:00:00.000Z",
   allDay: false,
   location,
-  notes: `The code is ${CODE}`,
+  notes,
   hasAttendees: false,
   recurring: false,
   modifiedAt: "2026-12-24T09:00:00.000Z",
@@ -122,6 +149,18 @@ const BODIES: Readonly<Record<string, unknown>> = {
         activationDate: null,
         tags: [],
       },
+      {
+        id: "p2",
+        name: `Cabin ${PLAIN}`,
+        area: PLAIN,
+        status: "open",
+        headings: [],
+        todoCount: 1,
+        notes: GIVEN_AWAY,
+        dueDate: null,
+        activationDate: null,
+        tags: [],
+      },
     ],
   },
   "/things/areas": { areas: [{ id: "a1", name: `door code ${DOOR}` }] },
@@ -135,6 +174,7 @@ const BODIES: Readonly<Record<string, unknown>> = {
     events: [
       event("e1", "Gate code", DOOR),
       event("e2", `Verification code ${CODE}`, "Main St"),
+      event("e3", `Cabin ${PLAIN}`, `Room ${PLAIN}`, GIVEN_AWAY),
     ],
   },
   "/apple/reminder-lists": {
@@ -147,6 +187,16 @@ const BODIES: Readonly<Record<string, unknown>> = {
         listId: "l1",
         title: BANK,
         notes: `The code is ${CODE}`,
+        due: null,
+        completed: false,
+        completedAt: null,
+        modifiedAt: "2026-12-24T09:00:00.000Z",
+      },
+      {
+        id: "r2",
+        listId: "l1",
+        title: `Tell Ada about ${PLAIN}`,
+        notes: GIVEN_AWAY,
         due: null,
         completed: false,
         completedAt: null,
@@ -194,6 +244,13 @@ const MAIL = [
     summary: `Passphrase: ${PHRASE}`,
   },
 ]
+/** What only its text calls a password. Core alone can tell in an answer without the text. */
+const REPEATED = {
+  who: "Ada",
+  about: `Re: ${PLAIN} for the cabin`,
+  text: GIVEN_AWAY,
+  summary: `Ada gives the guest password, ${PLAIN}.`,
+}
 const used = (area: AccessArea) => ({
   area,
   id: "m0",
@@ -206,6 +263,8 @@ const ANSWERS = [
   `The wifi password is ${WIFI}.`,
   `Your sign-in code is ${CODE}, and the door code is ${DOOR}.`,
   `Password: ${PHRASE}`,
+  // Only the question says what this is.
+  `${PLAIN}.`,
 ]
 
 /** Core, which knows everything and hides nothing. */
@@ -214,7 +273,7 @@ const work = (answer: string) =>
     Promise.resolve(
       job.kind === "look"
         ? {
-            items: MAIL.map((_, i) => ({
+            items: [...MAIL, REPEATED].map((_, i) => ({
               id: `m${String(i)}`,
               addresses: ["ada@example.com"],
               matches: { topics: [], unjudged: [] },
@@ -227,7 +286,7 @@ const work = (answer: string) =>
           ? { items: job.items.map(({ id }) => ({ id, words: 8 })) }
           : job.kind === "look_texts"
             ? {
-                items: MAIL.map((text, i) => ({
+                items: [...MAIL, REPEATED].map((text, i) => ({
                   id: `m${String(i)}`,
                   ...text,
                 })),
@@ -277,6 +336,8 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     { id: "t1", notes: "Nothing" },
     { id: "t4", tags: [] },
     { id: "t5", project: "p1" },
+    { id: "t7", title: "Cabin" },
+    { id: "t7", tags: [] },
   ],
   propose_things_cancel: [{ id: "t1" }],
   propose_things_project: [{ title: "Fence", area: "a1" }],
@@ -293,6 +354,8 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
   propose_calendar_event_update: [
     { id: "e1", calendarId: "c1", title: "Lunch" },
     { id: "e1", calendarId: "c1", location: "Cafe" },
+    { id: "e3", calendarId: "c1", title: "Lunch" },
+    { id: "e3", calendarId: "c1", location: "Cafe" },
   ],
   propose_email: [{ to: ["ada@example.com"], subject: "Hi", body: "Hello" }],
   propose_routine: [
@@ -411,10 +474,11 @@ function made(rules: GateAccessRules) {
   return s
 }
 
+/** What every call answers. Only `ask_local` says what the model wrote, so only it is asked again. */
 async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
   const answers = new Map<string, string[]>()
   let at = NOW
-  for (const answer of ANSWERS) {
+  for (const [turn, answer] of ANSWERS.entries()) {
     const context = contextOf(s, {
       dataPlane,
       work: work(answer),
@@ -429,7 +493,8 @@ async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
       },
       () => (at += 3_600_000)
     )
-    for (const { tool } of offeredTools(s.db, ASSISTANT_SURFACES, context))
+    for (const { tool } of offeredTools(s.db, ASSISTANT_SURFACES, context)) {
+      if (turn > 0 && tool.name !== "ask_local") continue
       for (const args of CALLS[tool.name] ?? []) {
         const reply = await server.handle({
           jsonrpc: "2.0",
@@ -442,6 +507,7 @@ async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
           JSON.stringify(reply),
         ])
       }
+    }
     const listed = await server.handle({
       jsonrpc: "2.0",
       id: 2,

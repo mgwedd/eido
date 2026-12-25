@@ -56,7 +56,7 @@ const states: StateCase[] = [
     settle: shows("[role=alert]"),
     role: "alert",
     message:
-      "Eido on your Mac did not answer. Check that Tailscale is connected.",
+      "eido on your Mac did not answer. Check that Tailscale is connected.",
   },
   {
     state: "an answer that is no list",

@@ -7,12 +7,12 @@ import { ChevronDown, ChevronRight, CircleAlert } from "lucide-react"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { goToUnlock } from "@/components/approval-parts"
+import { ReadProblem } from "@/components/day-section"
 import { Exact } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import { ApprovalCard, type Decision } from "@/components/queue-approval"
 import { QueueBatch } from "@/components/queue-batch"
-import { useRefreshQueueCount } from "@/components/queue-count"
 import {
   LapsedFold,
   ProposeAgain,
@@ -32,10 +32,11 @@ import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
-import { formatDayTime, loadAudit } from "@/lib/activity"
+import { loadAudit } from "@/lib/activity"
 import { queueBanner } from "@/lib/exec-outcome"
-import { whoAsked } from "@/lib/queue/acts"
+import { askedAt, askedText } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
 import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import type { Waiting } from "@/lib/queue/batch-stop"
@@ -46,11 +47,11 @@ import {
   type LapsedIntent,
 } from "@/lib/queue/lapsed"
 import { fromRoutine } from "@/lib/queue/routine"
-import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
+import type { ThingsTodos } from "@/lib/queue/todos"
 import {
   describeKind,
   kindAction,
-  pendingLabel,
+  pendingWords,
   type PendingIntent,
 } from "@/lib/today"
 
@@ -59,18 +60,23 @@ type ListState =
   | { status: "unreachable" }
   | ({ status: "ready" } & Waiting)
 
-/** The waiting list. A decision that starts (`held`) drops a read on its way, which predates it. */
+/**
+ * The waiting list. A decision that starts (`held`) drops a read on its way, which predates it; it
+ * is made again once that is over.
+ */
 function useQueue(held: boolean) {
   const [state, setState] = React.useState<ListState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
   /** When the list on screen was read: "Today" is counted from it, and the offline notice names it. */
   const [loadedAt, setLoadedAt] = React.useState(() => new Date())
   const reading = React.useRef<AbortController>(null)
+  const dropped = React.useRef(false)
   React.useEffect(() => {
     const controller = new AbortController()
     reading.current = controller
     void loadQueue(controller.signal).then((result) => {
       if (controller.signal.aborted) return
+      reading.current = null
       if (!result.ok && result.status === 401) return goToUnlock()
       if (result.ok) setLoadedAt(new Date())
       setState(
@@ -95,7 +101,13 @@ function useQueue(held: boolean) {
     setAttempt((n) => n + 1)
   }, [])
   React.useEffect(() => {
-    if (held) reading.current?.abort()
+    if (held) {
+      dropped.current = reading.current !== null
+      reading.current?.abort()
+    } else if (dropped.current) {
+      dropped.current = false
+      setAttempt((n) => n + 1)
+    }
   }, [held])
   return {
     state,
@@ -163,6 +175,7 @@ function outcomeOf({ intent, decision, at }: Decided): {
 
 /** Undo for a write that just ran, when the gate says there is one. */
 function UndoDone({ intentId, name }: { intentId: string; name: string }) {
+  const changed = useWorkChanged()
   const [projection, setProjection] = React.useState<
     "available" | "done" | "none"
   >("none")
@@ -179,7 +192,10 @@ function UndoDone({ intentId, name }: { intentId: string; name: string }) {
     })
     return () => controller.abort()
   }, [intentId, reads])
-  const settled = React.useCallback(() => setReads((n) => n + 1), [])
+  const settled = React.useCallback(() => {
+    setReads((n) => n + 1)
+    changed()
+  }, [changed])
   return (
     <UndoControl
       executionId={intentId}
@@ -197,11 +213,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
   const { intent, decision } = item
   const rule =
     decision.kind === "let-go"
-      ? ruleOf({
-          kind: intent.kind,
-          // The gate writes the note only on what another party asked for.
-          ...(intent.rationaleFrom === "gate" ? { party: "claude" } : {}),
-        })
+      ? ruleOf({ kind: intent.kind, party: decision.party })
       : undefined
   return (
     <div data-decided={intent.id} className="flex flex-col gap-2 py-1.5">
@@ -315,49 +327,33 @@ const CARD_ROWS = 5
 /** How many of the latest decisions stay in the list, so it does not grow with the work done. */
 const DECIDED_ROWS = 3
 
-/** Kinds whose title from the payload says what is done, not only to what: "Rename a.pdf". */
-const SAYS_ACTION = /^(?:email|file|messages|confirm)\./
-
-/** "9:12 AM" today, "Yesterday, 9:12 AM" before. */
-const askedAt = (iso: string, now: Date) =>
-  formatDayTime(iso, now).replace(/^Today, /, "")
-
-/** The gate's title, or the name Things has, or once it is open what its payload calls it. */
+/**
+ * Its title, and under it the rest with who asked and when. Once it is open, the approval under it
+ * says who asked and shows the address whole.
+ */
 function rowWords(
   intent: PendingIntent,
   now: Date,
   todos: ThingsTodos,
   read: ReadonlyMap<string, string>,
-  /** It stands open, and says there who asked. */
   open = false
 ): { title: string; detail: string; asked: string } {
-  const action = describeKind(intent.kind)
-  const listed = pendingLabel(intent, now, todos).title
-  const title = listed === action ? (read.get(intent.id) ?? listed) : listed
-  const at = askedAt(intent.createdAt, now)
-  const asked = `${whoAsked(intent)}, ${at}`
-  const todo =
-    intent.thingsTodoId === undefined
-      ? undefined
-      : todos.get(intent.thingsTodoId)
-  return {
-    title,
-    asked,
-    detail: [
-      intent.subtitle ??
-        (title === action || SAYS_ACTION.test(intent.kind)
-          ? undefined
-          : action),
-      settledNote(todo),
-      open
-        ? undefined
-        : intent.routine === undefined
+  const { title, address, about } = pendingWords(
+    intent,
+    todos,
+    read.get(intent.id)
+  )
+  const asked = askedText(intent, now)
+  const detail = open
+    ? about
+    : [
+        ...(address === undefined ? [] : [address]),
+        ...about,
+        intent.routine === undefined
           ? asked
-          : `${fromRoutine(intent.routine)}, ${at}`,
-    ]
-      .filter((part) => part !== undefined)
-      .join(" · "),
-  }
+          : `${fromRoutine(intent.routine)}, ${askedAt(intent.createdAt, now)}`,
+      ]
+  return { title, asked, detail: detail.join(" · ") }
 }
 
 const NONE: readonly PendingIntent[] = []
@@ -378,7 +374,6 @@ export function QueueView({
   const [batching, setBatching] = React.useState(false)
   const held = deciding || batching
   const { state, loadedAt: now, reload, refresh, show, remove } = useQueue(held)
-  const refreshCount = useRefreshQueueCount()
   const openThing = useOpenThing()
   const passkeyEnrolled = usePasskeyEnrolled()
   const offline = useReachability() === "unreachable"
@@ -398,7 +393,13 @@ export function QueueView({
   /** The one shown next takes the focus, because the open one goes away with it. */
   const refocus = React.useRef(false)
 
-  const intents = state.status === "ready" ? state.intents : NONE
+  // A list the gate made before it took a decision still has that one.
+  const intents =
+    state.status === "ready"
+      ? state.intents.filter(
+          ({ id }) => !decided.some(({ intent }) => intent.id === id)
+        )
+      : NONE
   const allLapsed =
     (state.status === "ready" ? state.lapsed : undefined) ?? NONE_LAPSED
   const todos = useThingsTodos(intents, held)
@@ -432,15 +433,19 @@ export function QueueView({
     selectedId === null || (named !== undefined && !full)
       ? undefined
       : (intents.find((intent) => intent.id === selectedId) ?? intents[0])
+  const readAgain = () => {
+    if (selected !== undefined) setSelectedId(selected.id)
+    refresh()
+  }
   useRefreshOnReturn(
     () => {
-      if (selected !== undefined) setSelectedId(selected.id)
       setDecided([])
       setLapsedOpen((open) => open || undefined)
-      refresh()
+      readAgain()
     },
     { paused: held }
   )
+  const changed = useWorkChanged(readAgain, { paused: held })
 
   const isKey = (event: KeyboardEvent) =>
     !batching && isKeyForCard(event, root.current)
@@ -520,7 +525,7 @@ export function QueueView({
       { intent, decision: { ...decision, title }, at: new Date() },
     ])
     remove(intent.id)
-    refreshCount()
+    changed()
     setSelectedId(nextAfter(intent.id))
   }
 
@@ -529,6 +534,7 @@ export function QueueView({
     setNotice(text)
     setSelectedId(id)
     reload()
+    changed()
   }
 
   /** What a lapsed one leaves behind here goes, since another proposal took its place. */
@@ -542,7 +548,6 @@ export function QueueView({
     onProposed: (intentId) => {
       forget(id)
       replaced(intentId, "Proposed again.")
-      refreshCount()
     },
     onOver: (why) => {
       forget(id)
@@ -564,8 +569,9 @@ export function QueueView({
     setSelectedId(undefined)
     setNotice(null)
     setDecided([])
+    refocus.current = true
     reload()
-    refreshCount()
+    changed()
   }
 
   // One that lapsed just now stands where it waited, not in the fold too.
@@ -603,7 +609,8 @@ export function QueueView({
     <div
       ref={root}
       {...keys}
-      className="@container flex min-w-0 flex-col gap-3"
+      tabIndex={-1}
+      className="@container flex min-w-0 flex-col gap-3 outline-none"
     >
       {state.status === "loading" ? (
         <>
@@ -615,14 +622,10 @@ export function QueueView({
         </>
       ) : null}
       {state.status === "unreachable" ? (
-        <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">
-            Couldn&apos;t load what waits for you.
-          </OutcomeLine>
-          <Button variant="outline" className="min-h-11" onClick={reload}>
-            Try again
-          </Button>
-        </div>
+        <ReadProblem
+          text="Couldn't load what waits for you."
+          onRetry={reload}
+        />
       ) : null}
       {notice !== null ? (
         <OutcomeLine role="status" icon={<CircleAlert />}>
@@ -659,11 +662,11 @@ export function QueueView({
           onSettled={(approved) => {
             for (const id of approved) remove(id)
             if (approved.length === 0) refresh()
-            refreshCount()
+            changed()
           }}
           onWaiting={(waiting) => {
             show(waiting)
-            refreshCount()
+            changed()
           }}
           onClose={closeBatch}
           onUnauthenticated={goToUnlock}

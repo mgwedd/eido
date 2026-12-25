@@ -119,13 +119,13 @@ describe("obligationStatusChip", () => {
     ).toEqual({ label: "Draft ready", variant: "draft-ready" })
   })
 
-  test("open obligation with direction waiting shows Tracking", () => {
+  test("open obligation with direction waiting shows Waiting on them", () => {
     expect(
       obligationStatusChip({
         status: "open",
         direction: "waiting",
       })
-    ).toEqual({ label: "Tracking", variant: "tracking" })
+    ).toEqual({ label: "Waiting on them", variant: "tracking" })
   })
 
   test("open obligation with owed or null direction shows Open", () => {

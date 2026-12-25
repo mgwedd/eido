@@ -176,7 +176,7 @@ describe("the list", () => {
     serve(routinesView([BRIEF_ROUTINE], { verified: false }))
     await show()
     expect(page.alert()).toBe(
-      "Eido could not read your saved routines, so only the morning brief runs. Saving one here starts a new list."
+      "eido could not read your saved routines, so only the morning brief runs. Saving one here starts a new list."
     )
   })
 

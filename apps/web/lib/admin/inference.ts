@@ -300,7 +300,7 @@ export function bucketProblems(
     problems.name =
       "Use 1–64 characters: letters, digits, spaces, . _ -, starting with a letter or digit."
   else if (others.some((other) => other.name === bucket.name))
-    problems.name = "Another bucket already has this name."
+    problems.name = "Another route already has this name."
 
   if (bucket.kinds.length === 0)
     problems.kinds = "Pick at least one kind of work."
@@ -343,7 +343,7 @@ export function listProblem(
   capabilities: GateInferenceCapabilities
 ): string | undefined {
   if (draft.length > capabilities.maxBuckets)
-    return `A list holds at most ${capabilities.maxBuckets} buckets.`
+    return `There is room for ${capabilities.maxBuckets} routes.`
   const bad = draft.find((bucket) =>
     hasProblems(
       bucketProblems(
@@ -353,9 +353,7 @@ export function listProblem(
       )
     )
   )
-  return bad === undefined
-    ? undefined
-    : `${bad.name || "A bucket"} needs a fix.`
+  return bad === undefined ? undefined : `${bad.name || "A route"} needs a fix.`
 }
 
 /** Missing keys on the vendors a bucket names, as the card's flag line, or undefined. */
@@ -617,20 +615,20 @@ function reasonOf(
 ): string {
   switch (outcome.kind) {
     case "unreachable":
-      return "the gate could not be reached"
+      return "no answer from your Mac"
     case "expired":
       return "the sign-in ended"
     case "step-up":
-      return "the gate asked for your passkey again"
+      return "it needs your passkey again"
     case "invalid":
-      return "the gate's answer was not understood"
+      return "eido's answer could not be read"
     case "mismatch":
-      return `the gate prepared a different ${subject} than asked, so nothing was signed`
+      return `eido prepared another ${subject}, so nothing was signed`
     case "refused":
       if (outcome.code === "verification_failed")
-        return "the passkey signature was refused"
+        return "your passkey was not accepted"
       return outcome.message === undefined
-        ? `the gate refused it (${outcome.code})`
+        ? `eido refused it (${outcome.code})`
         : inPlainKinds(outcome.message)
   }
 }
@@ -690,7 +688,7 @@ export async function saveRoutes(
     return { kind: "refused", reason: reasonOf({ kind: "mismatch" }, "list") }
   const outcome = await signed(
     {
-      action: `Replace the routing list with ${draft.length} ${draft.length === 1 ? "bucket" : "buckets"}`,
+      action: `Save ${draft.length} ${draft.length === 1 ? "route" : "routes"}`,
       fields,
       payloadHash: prepared.value.payloadHash,
     },
@@ -780,7 +778,7 @@ export async function removeKey(
         action: `Remove the ${VENDOR_LABELS[vendor]} key`,
         fields: [
           ["Vendor", VENDOR_LABELS[vendor]],
-          ["Effect", "Deletes it from the gate's vault"],
+          ["Effect", "Deletes it from your Mac"],
         ],
       },
       () =>
@@ -800,5 +798,5 @@ function keyResult(outcome: SubmitOutcome<unknown>): SaveResult {
 
 /** The line shown when a signed save did not go through. */
 export function notSaved(reason: string): string {
-  return `Not saved: ${reason.replace(/\.$/, "")}. The list is unchanged.`
+  return `Not saved: ${reason.replace(/\.$/, "")}. Nothing changed.`
 }

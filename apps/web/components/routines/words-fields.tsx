@@ -71,7 +71,7 @@ export function WordsFields({
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <span aria-hidden>Put in a date</span>
           <InfoTip label="What the dates in a text stand for">
-            Eido fills these in each time it runs, from the date alone. Change
+            eido fills these in each time it runs, from the date alone. Change
             the 5 or the 7 to any day you need.
           </InfoTip>
         </div>

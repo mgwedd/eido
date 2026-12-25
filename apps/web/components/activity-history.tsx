@@ -3,7 +3,6 @@
 import * as React from "react"
 import Link from "next/link"
 
-import { isLapseReason } from "@eido/schemas"
 import { ReadProblem } from "@/components/day-section"
 import { DeedRow } from "@/components/deed-row"
 import {
@@ -12,9 +11,10 @@ import {
 } from "@/components/exec-outcome-section"
 import { HistoryRowsSkeleton } from "@/components/skeletons"
 import { useThingTitle } from "@/components/things/context"
-import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   entryName,
   entryTitle,
@@ -27,60 +27,24 @@ import {
   type HistoryEntry,
   type HistoryLoad,
 } from "@/lib/activity"
-import { lapseStepText } from "@/lib/queue/lapsed"
+import { stepOf } from "@/lib/activity-steps"
 import { thingHref } from "@/lib/things"
 
 type HistoryState =
   { status: "loading" } | Exclude<HistoryLoad, { status: "unauthenticated" }>
 
-const STEP: Readonly<Record<HistoryEntry["to"], { text: string; mark: Mark }>> =
-  {
-    proposed: { text: "Asked for", mark: "so" },
-    pending: { text: "Waited for you", mark: "so" },
-    approved: { text: "Approved", mark: "so" },
-    rejected: { text: "Turned down", mark: "past" },
-    executed: { text: "Done", mark: "so" },
-    failed: { text: "Did not go through", mark: "stopped" },
-  }
-
-/** Nobody turned it down: its time was up. */
-const LAPSED = { text: "Lapsed", mark: "past" } as const
-
-/** Who took a step, in words; the gate's own name for them stays in the record. */
-const BY: Readonly<Record<HistoryEntry["actor"], string>> = {
-  "data-plane": "eido",
-  policy: "your rules",
-  approver: "you",
-  owner: "you",
-  executor: "eido",
-  system: "eido",
-  gate: "eido",
-}
-
-/** What a code in a change's history means; any other reason is already words. */
-const REASONS: Readonly<Record<string, string>> = {
-  closed: "You closed this while it waited",
-  asks_now: "Your rule now asks you first",
-  needs_passkey: "It needs your passkey",
-}
-
 function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
-  const { text, mark } =
-    entry.to === "rejected" && isLapseReason(entry.reason)
-      ? LAPSED
-      : STEP[entry.to]
+  const { text, mark, by, why } = stepOf(entry, last)
   return (
     <li>
       <ThingRow
-        mark={<Dot mark={last && entry.to === "pending" ? "waits" : mark} />}
-        title={last && entry.to === "pending" ? "Waits for you" : text}
+        mark={<Dot mark={mark} />}
+        title={text}
         detail={
           <>
-            {`By ${BY[entry.actor]}, `}
+            {by === undefined ? null : `By ${by}, `}
             <time dateTime={entry.at}>{formatTimestamp(entry.at)}</time>
-            {entry.reason
-              ? `. ${lapseStepText(entry.reason) ?? REASONS[entry.reason] ?? `Reason: ${entry.reason}`}`
-              : ""}
+            {why === undefined ? null : `. ${why}`}
           </>
         }
       />
@@ -163,10 +127,15 @@ function ActivityHistory({ intentId }: { intentId: string }) {
       : NONE
   const { refresh: readSteps } = history
   const { refresh: readRecord } = recent
-  const settled = React.useCallback(() => {
+  const read = React.useCallback(() => {
     readSteps()
     readRecord()
   }, [readSteps, readRecord])
+  const changed = useWorkChanged(read)
+  const settled = React.useCallback(() => {
+    read()
+    changed()
+  }, [read, changed])
   const notRun = useNotRun(settled)
   const deed = (["you", "auto", "gate"] as const).flatMap((actor) =>
     latestDeeds(
@@ -195,9 +164,6 @@ function ActivityHistory({ intentId }: { intentId: string }) {
         </ThingRows>
       )}
       <HistoryBody state={history.state} onRetry={history.retry} />
-      <p className="font-mono text-xs break-all text-muted-foreground">
-        {intentId}
-      </p>
       <Link
         href={thingHref("done")}
         className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"

@@ -191,15 +191,15 @@ describe("isCacheableResponse", () => {
 describe("push notification routing", () => {
   test("shows only fixed generic copy and the pending count", () => {
     expect(notificationForPush('{"v":1,"pending":2}')).toEqual({
-      title: "Eido approval queue",
-      body: "2 approvals are waiting for your review.",
+      title: "Waiting for you",
+      body: "2 approvals",
       url: "/?open=waiting",
       tag: "eido-queue",
       badge: 2,
     })
     expect(notificationForPush('{"v":1,"pending":1}')).toEqual({
-      title: "Eido approval queue",
-      body: "1 approval is waiting for your review.",
+      title: "Waiting for you",
+      body: "1 approval",
       url: "/?open=waiting",
       tag: "eido-queue",
       badge: 1,
@@ -219,7 +219,7 @@ describe("push notification routing", () => {
 
   test("shows the recovery alert with a fixed title, no body and the sign-in page", () => {
     expect(notificationForPush('{"v":1,"recovery":"started"}')).toEqual({
-      title: "Eido recovery started",
+      title: "eido recovery started",
       body: undefined,
       url: "/unlock",
       tag: "eido-recovery",
@@ -252,7 +252,7 @@ describe("push notification routing", () => {
     "shows the %s execution alert with its own copy and what eido did",
     (outcome, body) => {
       expect(notificationForPush(`{"v":1,"execution":"${outcome}"}`)).toEqual({
-        title: "Eido",
+        title: "eido",
         body,
         url: "/?open=done",
         tag: "eido-execution",
@@ -277,8 +277,8 @@ describe("push notification routing", () => {
 
   test("shows the stopped connector alert, without saying which, and the connections", () => {
     expect(notificationForPush('{"v":1,"connector":"stopped"}')).toEqual({
-      title: "Eido",
-      body: "A connector stopped and needs you. Tap to fix it.",
+      title: "eido",
+      body: "A connection stopped. Tap to fix it.",
       url: "/?open=connections",
       tag: "eido-connector",
     })
@@ -292,13 +292,13 @@ describe("push notification routing", () => {
 
   test("shows a routine's alert, without saying which, and the routines", () => {
     expect(notificationForPush('{"v":1,"routine":"result"}')).toEqual({
-      title: "Eido",
+      title: "eido",
       body: "A routine has something to show you.",
       url: "/?open=routines",
       tag: "eido-routine-result",
     })
     expect(notificationForPush('{"v":1,"routine":"not_run"}')).toEqual({
-      title: "Eido",
+      title: "eido",
       body: "A routine could not do a step. Tap to see why.",
       url: "/?open=routines",
       tag: "eido-routine-not-run",
@@ -321,13 +321,13 @@ describe("push notification routing", () => {
         JSON.stringify({ v: 1, changes: 100, party: "claude", run, ...over })
       )
     expect(alert({ area: "todos" })).toEqual({
-      title: "Eido",
+      title: "eido",
       body: "Claude changed 100 to-dos in the last 10 minutes.",
       url: thingHref("done", { run }),
       tag: "eido-changes",
     })
     expect(alert({ party: "eido" })?.body).toBe(
-      "Eido made 100 changes in the last 10 minutes."
+      "eido made 100 changes in the last 10 minutes."
     )
     for (const over of [
       { v: 2 },
@@ -564,7 +564,7 @@ const PROBE =
 describe("push probe notification (#40)", () => {
   test("shows a fixed line with no id, body or count, opening what waits", () => {
     expect(notificationForPush(PROBE)).toEqual({
-      title: "Eido push check",
+      title: "eido alert check",
       body: undefined,
       url: "/?open=waiting",
       tag: "eido-probe",
@@ -818,7 +818,7 @@ describe("service worker probe handling (#40)", () => {
     await w.push(PROBE)
     expect(w.shown).toEqual([
       {
-        title: "Eido push check",
+        title: "eido alert check",
         options: {
           body: undefined,
           tag: "eido-probe",

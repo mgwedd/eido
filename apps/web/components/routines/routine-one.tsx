@@ -10,7 +10,7 @@ import {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
-import { LoadFailed } from "@/components/list-parts"
+import { ReadProblem } from "@/components/day-section"
 import { RoutineBody, type Write } from "@/components/routines/routine-body"
 import { RoutineRuns, startRun } from "@/components/routines/routine-runs"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
@@ -263,10 +263,7 @@ export function RoutineOne({
       </div>
       {children}
       {runs === null ? (
-        <LoadFailed
-          message="When it ran could not be read."
-          onRetry={refresh}
-        />
+        <ReadProblem text="When it ran could not be read." onRetry={refresh} />
       ) : null}
       <RoutineRuns
         routine={routine}

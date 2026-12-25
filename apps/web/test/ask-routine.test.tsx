@@ -90,7 +90,7 @@ test("a sentence that comes to a routine is answered with its card, and nothing 
   await send(SENTENCE)
   await shown()
   expect(
-    container.querySelector('[aria-label="Eido\'s answer"]')?.textContent
+    container.querySelector('[aria-label="eido\'s answer"]')?.textContent
   ).toBe(ANSWER)
   expect(name()?.value).toBe("Note to the landlord")
   expect(container.querySelector('[aria-label="Sources"]')).toBeNull()

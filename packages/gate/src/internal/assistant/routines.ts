@@ -8,6 +8,7 @@ import {
   suggest,
 } from "../routines/suggestions"
 import type { RoutineContent, Suggested } from "../routines/suggestions"
+import { routinesState } from "../routines/table"
 import { emailOf, todoOf } from "../routines/words"
 import { ArgumentError, isRecord, onlyKeys } from "./args"
 import type { Args } from "./args"
@@ -260,6 +261,7 @@ const NOT_KEPT: Readonly<
   Record<Extract<Suggested, { ok: false }>["why"], string>
 > = {
   full: `${String(MOST_SUGGESTED)} suggested routines already wait for the owner; ask them to look at those in eido first`,
+  on: "the owner turned this same routine on already, so there is nothing to suggest",
   declined:
     "the owner turned this same routine down; ask them before you suggest it again",
   tired: `the owner turned down ${String(MOST_DECLINED)} suggested routines in the last 24 hours, so eido takes no more for now; do not suggest another before tomorrow`,
@@ -287,7 +289,8 @@ export async function proposeRoutine(
     context.db,
     context.party,
     checked.content,
-    context.now()
+    context.now(),
+    new Set(routinesState(context.db).routines.map(({ routine }) => routine.id))
   )
   if (!kept.ok) return { outcome: "refused", message: NOT_KEPT[kept.why] }
   return {

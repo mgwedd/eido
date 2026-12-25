@@ -245,6 +245,20 @@ describe("propose_routine", () => {
     expect(waiting()).toHaveLength(1)
   })
 
+  it("does not suggest again what the owner turned on, for as long as they have it", async () => {
+    await call(suggestion())
+    await gate.save(waiting())
+    const again = await call(suggestion())
+    expect([again.isError, again.text]).toEqual([
+      true,
+      "the owner turned this same routine on already, so there is nothing to suggest",
+    ])
+    expect(waiting()).toEqual([])
+    await gate.save([])
+    await call(suggestion())
+    expect(waiting()).toHaveLength(1)
+  })
+
   it("suggests nothing for a day after the owner turned down three", async () => {
     const at = (iso: string) => vi.setSystemTime(Date.parse(iso))
     for (const [hour, name] of ["14", "15", "16"].entries()) {

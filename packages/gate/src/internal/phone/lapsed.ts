@@ -2,16 +2,12 @@ import { LAPSE_REASONS } from "@eido/schemas"
 import type { GateLapseReason, GatePendingIntentList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { letGoMoved } from "../conversation"
+import { EIDO } from "../decisions/places"
 import { apiError } from "../http"
 import type { Reply } from "../http"
-import {
-  expireLapsed,
-  isRemoteIntent,
-  lapsedIntent,
-  renewable,
-} from "../intents"
+import { expireLapsed, lapsedIntent, partyOf, renewable } from "../intents"
 import type { Clock } from "../sessions"
-import { displayOf, reachIn } from "./pending"
+import { namedIn } from "./pending"
 import type { PhoneState } from "./types"
 
 // What the owner sees of a proposal whose time was up (#1476).
@@ -74,9 +70,10 @@ export function lapsedIntents(
         {
           id,
           kind,
-          ...displayOf(kind, payload),
-          ...reachIn(payload),
-          ...(isRemoteIntent(db, id) ? { rationaleFrom: "gate" as const } : {}),
+          ...namedIn(kind, payload),
+          ...(partyOf(db, id) !== EIDO
+            ? { rationaleFrom: "gate" as const }
+            : {}),
           createdAt: String(row["created_at"]),
           lapsedAt: lapsed.at,
           reason: lapsed.reason,

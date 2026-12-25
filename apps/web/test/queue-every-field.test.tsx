@@ -121,6 +121,7 @@ async function openCard(kind: string, payload: string) {
             ? Response.json({
                 intentId: "intent-a",
                 kind,
+                party: "eido",
                 origin: "reactive",
                 state: "pending",
                 payload,

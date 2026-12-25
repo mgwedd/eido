@@ -5,9 +5,9 @@ import {
   isLapseReason,
   type GatePendingIntentList,
 } from "@eido/schemas"
-import { formatDayTime } from "@/lib/activity"
+import { dayTimeWithin } from "@/lib/activity"
 import type { ApprovalFailure } from "@/lib/approval/sign"
-import { daysUntil } from "@/lib/today-due-soon"
+import { daysTo } from "@/lib/bill-line"
 import { clockTime, dayIn, weekdayOf } from "@/lib/today-events"
 
 export type LapsedIntent = NonNullable<GatePendingIntentList["lapsed"]>[number]
@@ -17,21 +17,14 @@ export function lapsesText(lapsesAt: string, now: Date): string {
   const at = new Date(lapsesAt)
   const { timeZone } = new Intl.DateTimeFormat().resolvedOptions()
   const day = dayIn(at, timeZone)
-  const days = daysUntil(day, now)
-  if (days < 1 || days > 6)
-    return `Lapses ${formatDayTime(lapsesAt, now).replace(/^Today/, "today")}`
+  const days = daysTo(day, now)
+  if (days < 1 || days > 6) return `Lapses ${dayTimeWithin(lapsesAt, now)}`
   return `Lapses ${days === 1 ? "tomorrow" : weekdayOf(day)}, ${clockTime(at, timeZone)}`
 }
 
 /** "Lapsed. It waited too long. Nothing was done.", from the gate's sentence or its reason. */
 export const lapsedText = (why: string): string =>
   `Lapsed. ${why.replace(/\.$/, "")}. Nothing was done.`
-
-/** What the gate's reason for a step in a change's history means, when it is one about a lapse. */
-export function lapseStepText(reason: string | undefined): string | undefined {
-  if (reason === "renewed") return "You asked for it again"
-  return isLapseReason(reason) ? LAPSE_REASONS[reason] : undefined
-}
 
 /** Whether one that lapsed can be put up again, by the gate's sentence for why it did. */
 export const canProposeAgain = (why: string): boolean =>

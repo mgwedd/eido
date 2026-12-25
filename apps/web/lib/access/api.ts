@@ -137,7 +137,7 @@ async function openAccess(value: GateAccessValue): Promise<AccessSave> {
     { target: "access-rules", settings: value }
   )
   if (!same)
-    return failed("Eido prepared another change, so nothing was signed.")
+    return failed("eido prepared another change, so nothing was signed.")
   const saved = await submitControl(
     prepared.value,
     `${ACCESS_PATH}/complete`,

@@ -44,7 +44,7 @@ describe("connectorProblem", () => {
 
   test("a refused Google sign-in asks for a new one, not for a re-pin", () => {
     expect(connectorProblem(refused("gmail"), NOW)).toEqual({
-      why: "Google refused Eido's access.",
+      why: "Google refused eido's access.",
       step: "Sign in again.",
       href: "/?open=connections&connector=gmail",
       linkLabel: "Reconnect",
@@ -58,7 +58,7 @@ describe("connectorProblem", () => {
       return [problem?.why, problem?.step, problem?.href]
     }
     expect(told("simplefin")).toEqual([
-      "SimpleFIN refused Eido's access.",
+      "SimpleFIN refused eido's access.",
       "Add a new setup token.",
       "/?open=connections&connector=simplefin",
     ])
@@ -68,12 +68,12 @@ describe("connectorProblem", () => {
       "/?open=connections&connector=proton-mail",
     ])
     expect(told("things")).toEqual([
-      "The Mac does not let Eido use Things.",
-      "On the Mac, open System Settings > Privacy & Security > Automation and turn on Things under “node”, the program that runs Eido. Then reconnect.",
+      "The Mac does not let eido use Things.",
+      "On the Mac, open System Settings > Privacy & Security > Automation and turn on Things under “node”, the program that runs eido. Then reconnect.",
       "/?open=connections&connector=things",
     ])
     expect(told("apple-eventkit")).toEqual([
-      "The Mac does not let Eido read Calendar and Reminders.",
+      "The Mac does not let eido read Calendar and Reminders.",
       "Allow Eido Helper in Privacy & Security on the Mac, then reconnect.",
       "/?open=connections&connector=apple-eventkit",
     ])
@@ -107,12 +107,12 @@ describe("connectorProblem", () => {
         }),
         NOW
       )?.why
-    ).toBe("An Eido update changed how it reads SimpleFIN.")
+    ).toBe("An eido update changed how it reads SimpleFIN.")
   })
 
   test("a connector turned off for no reason the gate gives offers no step it cannot take", () => {
     expect(connectorProblem(driveDisabled, NOW)).toEqual({
-      why: "Eido turned Drive off.",
+      why: "eido turned Drive off.",
       step: "It stays off until its access is approved again.",
       needsOwner: false,
     })
@@ -121,7 +121,7 @@ describe("connectorProblem", () => {
   test("a timeout is Eido's to retry, and says when", () => {
     expect(connectorProblem(failing("simplefin", "timeout"), NOW)).toEqual({
       why: "SimpleFIN did not answer.",
-      step: `Eido tries again at ${formatTime(SOON)}.`,
+      step: `eido tries again at ${formatTime(SOON)}.`,
       needsOwner: false,
     })
   })
@@ -139,9 +139,9 @@ describe("connectorProblem", () => {
     }
     expect(step("2026-10-21T12:00:00.000Z")).toMatch(/ on Oct 21 at /)
     expect(step("2026-10-18T10:14:00.000Z")).toBe(
-      "Eido tries again on its next check."
+      "eido tries again on its next check."
     )
-    expect(step(undefined)).toBe("Eido tries again by itself.")
+    expect(step(undefined)).toBe("eido tries again by itself.")
   })
 
   test("a payment due needs the owner; the daily limit does not", () => {
@@ -149,11 +149,11 @@ describe("connectorProblem", () => {
       connectorProblem(failing("simplefin", "payment_required"), NOW)
     ).toEqual({
       why: "SimpleFIN needs a payment before it answers.",
-      step: `Check your SimpleFIN account. Eido tries again at ${formatTime(SOON)}.`,
+      step: `Check your SimpleFIN account. eido tries again at ${formatTime(SOON)}.`,
       needsOwner: true,
     })
     expect(connectorProblem(failing("simplefin", "Daily limit"), NOW)).toEqual({
-      why: "Eido used up today's SimpleFIN reads.",
+      why: "eido used up today's SimpleFIN reads.",
       step: "It reads again after midnight.",
       needsOwner: false,
     })
@@ -162,7 +162,7 @@ describe("connectorProblem", () => {
   test("a service the Mac could not reach is not blamed for it", () => {
     expect(connectorProblem(failing("gmail", "unreachable"), NOW)).toEqual({
       why: "The Mac could not reach Google.",
-      step: `If this lasts, check the Mac's internet connection. Eido tries again at ${formatTime(SOON)}.`,
+      step: `If this lasts, check the Mac's internet connection. eido tries again at ${formatTime(SOON)}.`,
       needsOwner: false,
     })
   })
@@ -170,7 +170,7 @@ describe("connectorProblem", () => {
   test("Bridge needs the owner only once it keeps not answering", () => {
     expect(connectorProblem(protonMailOpen, NOW)).toMatchObject({
       why: "Proton Bridge is not answering.",
-      step: "Open Proton Mail Bridge on the Mac. Eido connects again within about a minute.",
+      step: "Open Proton Mail Bridge on the Mac. eido connects again within about a minute.",
       needsOwner: true,
     })
     // Bridge answered with an error: it is open, and the gate waits longer.
@@ -178,7 +178,7 @@ describe("connectorProblem", () => {
       connectorProblem({ ...protonMailOpen, lastError: "unavailable" }, NOW)
         ?.step
     ).toBe(
-      "Check that Proton Mail Bridge is running on the Mac. Eido tries again on its next check."
+      "Check that Proton Mail Bridge is running on the Mac. eido tries again on its next check."
     )
     expect(
       connectorProblem(failing("proton-mail", "handshake_failed"), NOW)
@@ -189,7 +189,7 @@ describe("connectorProblem", () => {
     const slow = { ...failing("things", "timeout"), lastSuccessAt: SOON }
     expect(connectorProblem(slow, NOW)).toEqual({
       why: "Things took too long to answer.",
-      step: `That can happen with long lists. Eido tries again at ${formatTime(SOON)}.`,
+      step: `That can happen with long lists. eido tries again at ${formatTime(SOON)}.`,
       needsOwner: false,
     })
   })
@@ -197,7 +197,7 @@ describe("connectorProblem", () => {
   test("Things that keeps not answering, or never has, sends the owner to the Mac's screen", () => {
     const stuck = {
       why: "Things is not answering.",
-      step: `Look at the Mac's screen. If macOS asks whether “node” may control Things, allow it. If Things is showing a message, close it. Eido tries again at ${formatTime(SOON)}.`,
+      step: `Look at the Mac's screen. If macOS asks whether “node” may control Things, allow it. If Things is showing a message, close it. eido tries again at ${formatTime(SOON)}.`,
       needsOwner: true,
     }
     const never = failing("things", "timeout")
@@ -210,7 +210,7 @@ describe("connectorProblem", () => {
     const closed = failing("things", "not_open")
     expect(connectorProblem(closed, NOW)).toEqual({
       why: "Things is not open on the Mac.",
-      step: `Open it there. Eido tries again at ${formatTime(SOON)}.`,
+      step: `Open it there. eido tries again at ${formatTime(SOON)}.`,
       needsOwner: false,
     })
     expect(
@@ -236,7 +236,7 @@ describe("connectorProblem", () => {
 describe("failureWhy", () => {
   test("no code reaches the owner as it is", () => {
     expect(failureWhy("drive", "rate_limited")).toBe(
-      "Google asked Eido to slow down."
+      "Google asked eido to slow down."
     )
     expect(failureWhy("files", "unavailable")).toBe(
       "The folder reader is not working right now."
@@ -245,7 +245,7 @@ describe("failureWhy", () => {
       "future-thing did not answer."
     )
     expect(failureWhy("things", "auth_failed")).toBe(
-      "The Mac does not let Eido use Things."
+      "The Mac does not let eido use Things."
     )
   })
 })

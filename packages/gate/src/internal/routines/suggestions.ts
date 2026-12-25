@@ -25,7 +25,7 @@ export type RoutineContent = Omit<GateRoutine, "id" | "on">
 export type Suggested =
   /** `again` when the same one waited already. */
   | { ok: true; again: boolean }
-  | { ok: false; why: "full" | "declined" | "tired" }
+  | { ok: false; why: "full" | "on" | "declined" | "tired" }
 
 export const contentOf = ({
   name,
@@ -76,22 +76,25 @@ export function checkedContent(
   return { ok: true, content: contentOf(parsed.value) }
 }
 
-/** Keeps a suggestion for the owner, once. */
+/** Keeps a suggestion for the owner, once. `inForce` holds the ids of the routines they have. */
 export function suggest(
   db: DatabaseSync,
   party: string,
   content: RoutineContent,
-  now: number
+  now: number,
+  inForce: ReadonlySet<string>
 ): Suggested {
   const hash = contentHash(party, content)
   return atomically(db, () => {
     const same = db
       .prepare(
-        "SELECT answer, answered_at FROM routine_suggestions WHERE content_hash = ? ORDER BY rowid DESC LIMIT 1"
+        "SELECT id, answer, answered_at FROM routine_suggestions WHERE content_hash = ? ORDER BY rowid DESC LIMIT 1"
       )
       .get(hash)
     if (same !== undefined && same["answer"] === null)
       return { ok: true, again: true }
+    if (same?.["answer"] === "on" && inForce.has(String(same["id"])))
+      return { ok: false, why: "on" }
     if (
       same?.["answer"] === "declined" &&
       Date.parse(String(same["answered_at"])) > now - DECLINED_MS

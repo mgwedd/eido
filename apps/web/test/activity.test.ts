@@ -175,11 +175,11 @@ describe("refresh", () => {
 describe("chain message", () => {
   test("names the seq, or says the check failed when there is none", () => {
     expect(chainBrokenMessage({ ...chainBroken, ok: false } as never)).toBe(
-      "Audit chain broken at entry 1207. Log entries after this point cannot be trusted."
+      "The record is broken at entry 1207. What comes after it can't be trusted."
     )
     expect(
       chainBrokenMessage({ ok: false, brokenAtSeq: 0, reason: "head_mismatch" })
-    ).toBe("Audit chain failed verification.")
+    ).toBe("The record failed its check, so it can't be trusted.")
   })
 })
 

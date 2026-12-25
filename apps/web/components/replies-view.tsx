@@ -7,11 +7,11 @@ import type {
   CoreApiMailRow,
   CoreApiMailSender,
 } from "@eido/schemas"
+import { ReadProblem } from "@/components/day-section"
 import {
   BusinessFilter,
   CardFoot,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
 } from "@/components/list-parts"
@@ -34,6 +34,7 @@ import { useCardKeys } from "@/hooks/use-card-keys"
 import { usePages } from "@/hooks/use-pages"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadConnectors, type Connector } from "@/lib/connectors"
 import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
 import {
@@ -317,8 +318,9 @@ export function RepliesView({
   )
   const page = state.status === "ready" ? state.page : null
   const waiters = page?.rows ?? []
-  const replies = useReplies(waiters)
-  const closing = useClosing()
+  const changed = useWorkChanged(reload)
+  const replies = useReplies(waiters, changed)
+  const closing = useClosing(changed)
 
   const waits = (waiter: Waiter) =>
     !isAnswered(replies.phaseOf(waiter)) &&
@@ -441,6 +443,7 @@ export function RepliesView({
                 if (found !== undefined) setOpened({ key: found.key })
               }
         }
+        onChanged={changed}
         onSaid={(next) => {
           setSaid(next)
           reload()
@@ -525,7 +528,7 @@ export function RepliesView({
       {state.status === "loading" ? (
         <LoadingRows label="Loading replies…" rows={full ? 6 : 3} />
       ) : page === null ? (
-        <LoadFailed message="Couldn't load your replies." onRetry={retry} />
+        <ReadProblem text="Couldn't load your replies." onRetry={retry} />
       ) : (
         <>
           {paused === null ? null : <ListNote>{paused}</ListNote>}
@@ -534,13 +537,14 @@ export function RepliesView({
               {detailOf({ group: "doc", doc: loose })}
             </OpenPane>
           )}
-          {listed.length === 0 ? (
-            <ListNote>
-              {filtered
-                ? "No reply you owe matches."
-                : "Nobody is waiting to hear from you."}
-            </ListNote>
-          ) : null}
+          {listed.length > 0 ? null : filtered ? (
+            <ListNote>No reply you owe matches.</ListNote>
+          ) : (
+            // The title says it.
+            <p role="status" className="sr-only">
+              {waitingTitle([])}
+            </p>
+          )}
           <div
             {...(full ? { "data-full": "" } : {})}
             className="flex flex-col @3xl:data-full:grid @3xl:data-full:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] @3xl:data-full:gap-x-6"
@@ -577,13 +581,13 @@ export function RepliesView({
               Only the newest messages are listed. Search for older ones.
             </ListNote>
           ) : null}
-          {!full && (hidden > 0 || owing > 0) ? (
+          {!full && (hidden > 0 || owing > 0 || listed.length === 0) ? (
             <CardFoot>
               <OpenButton kind="replies" params={business ? { entity } : {}}>
                 {[
                   ...(hidden > 0 ? [`${String(hidden)} more`] : []),
                   ...(owing > 0 ? [`${String(owing)} owed to you`] : []),
-                ].join(", ")}
+                ].join(", ") || "All conversations"}
               </OpenButton>
             </CardFoot>
           ) : null}

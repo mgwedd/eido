@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { CircleSlash } from "lucide-react"
 
 import type { GateBatchDecisionResult } from "@eido/schemas"
@@ -130,7 +131,7 @@ function QueueBatch({
     if (before.current === at) return
     before.current = at
     if (mayTakeFocus(root.current))
-      root.current?.querySelector<HTMLElement>("[data-batch-focus]")?.focus()
+      root.current?.querySelector<HTMLElement>(`[${NEXT_FOCUS}]`)?.focus()
   }, [phase.step, focusOn])
 
   // Queue order, and only changes that are still waiting and may still go with others.
@@ -173,10 +174,10 @@ function QueueBatch({
           code === "network"
             ? NO_CONNECTION
             : code === "payload_changed"
-              ? `${name} does not match what Eido stored. Nothing was approved.`
+              ? `${name} does not match what eido stored. Nothing was approved.`
               : gone
                 ? stopText(name, "gone")
-                : `${name} could not be loaded. Nothing was approved.`,
+                : `${name} couldn't be loaded. Nothing was approved.`,
       })
     }
     const items: Reviewed[] = []
@@ -185,7 +186,7 @@ function QueueBatch({
       if (read === undefined)
         return setPhase({
           step: "selecting",
-          problem: `${describeKind(item.kind)} could not be read. Nothing was approved.`,
+          problem: `${describeKind(item.kind)} couldn't be read. Nothing was approved.`,
         })
       items.push(read)
     }
@@ -389,16 +390,23 @@ function QueueBatch({
             </RoomProvider>
           </QueueFactsProvider>
           {busy ? (
-            <RunningLine
-              label={
-                // Only a look at the one that stopped them keeps saying so.
-                stop !== undefined
-                  ? "Loading…"
-                  : strength === "tap"
-                    ? "Approving…"
-                    : "Waiting for your passkey"
+            // The button says that it waits for the passkey; this is for a screen reader then.
+            <div
+              className={
+                stop === undefined && strength === "passkey" ? "sr-only" : ""
               }
-            />
+            >
+              <RunningLine
+                label={
+                  // Only a look at the one that stopped them keeps saying so.
+                  stop !== undefined
+                    ? "Loading…"
+                    : strength === "tap"
+                      ? "Approving…"
+                      : "Waiting for your passkey"
+                }
+              />
+            </div>
           ) : null}
           <div
             {...(said ? BATCH_FOCUS : {})}
@@ -516,7 +524,9 @@ function QueueBatch({
           disabled={preparing || offline || chosenIds.length < BATCH_MIN}
           onClick={() => void review()}
         >
-          Review {chosenIds.length} selected
+          {chosenIds.length < BATCH_MIN
+            ? "Review"
+            : `Review ${String(chosenIds.length)}`}
         </Button>
         <Button variant="outline" className="min-h-11 px-4" onClick={onClose}>
           Cancel

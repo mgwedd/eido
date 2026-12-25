@@ -145,7 +145,7 @@ describe("transactions, full size", () => {
     up = false
     await page.press("Load more")
     expect(rows()).toHaveLength(1)
-    expect(page.alert()).toBe("Could not load more.")
+    expect(page.alert()).toBe("Couldn't load more.")
   })
 
   test("Retry reads again after an error", async () => {
@@ -172,7 +172,9 @@ describe("with the Mac away", () => {
     saveCachedTransactions(sent([groceries, rent], 50), NOW)
     answerFetch(() => NETWORK_DOWN)
     await page.show(<TransactionsView now={NOW} />)
-    expect(page.text()).toMatch(/Offline\. Kept Oct 18, 2026, 12:00\sPM\./)
+    expect(page.text()).toMatch(
+      /Offline\. This is from Oct 18, 2026, 12:00\sPM\./
+    )
     expect(rows()).toHaveLength(2)
     // The rest is on the Mac.
     expect(page.find("Load more")).toHaveLength(0)

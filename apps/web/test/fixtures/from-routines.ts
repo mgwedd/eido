@@ -84,6 +84,7 @@ export function preparedOf(
   return {
     intentId: id,
     kind,
+    party: "eido",
     origin: "task",
     state: "pending",
     payload,

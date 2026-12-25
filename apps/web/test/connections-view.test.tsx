@@ -225,7 +225,7 @@ describe("the graph", () => {
     await render()
     expect(chosen()).toBe("Google Drive Stopped")
     expect(panel().textContent).toContain(
-      "Google refused Eido's access. Sign in again."
+      "Google refused eido's access. Sign in again."
     )
     await click(nodes().find((text) => text?.startsWith("Gmail")) ?? "")
     expect(panel().getAttribute("aria-label")).toBe("Gmail")
@@ -277,10 +277,10 @@ describe("reading", () => {
     delete answers[SETTINGS]
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The Mac did not answer, so the connections cannot be shown."
+      "No answer from your Mac. Check that Tailscale is connected."
     )
     answers[SETTINGS] = settings
-    await click("Try again")
+    await click("Retry")
     expect(panel().textContent).toContain("Gmail is working")
   })
 
@@ -288,7 +288,7 @@ describe("reading", () => {
     serve([], { [SETTINGS]: { connectors: [{ name: "gmail" }] } })
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not read the connections from the gate."
+      "The connections could not be read."
     )
     expect(nodes()).toEqual([])
   })
@@ -555,8 +555,8 @@ describe("the things that open from here", () => {
     await show(<FoldersCard params={{}} size="full" />)
     expect(container.textContent).toContain("No folders yet.")
     await show(<MessagesCard params={{ saved: "1" }} size="full" />)
-    expect(container.textContent).toContain("Allowed conversations updated.")
-    expect(container.textContent).toContain("1 of 1 conversations allowed")
+    expect(container.textContent).toContain("Saved.")
+    expect(container.textContent).toContain("1 of 1 allowed")
     await show(<PassCard params={{}} size="full" />)
     expect(button("Save token with passkey")).toBeTruthy()
     await show(<DriveCard params={{}} size="full" />)
@@ -564,14 +564,14 @@ describe("the things that open from here", () => {
     await show(<MessagesReviewCard />)
     expect(container.textContent).toContain("There is no change to review.")
     await show(<FoldersReviewCard params={{}} size="full" />)
-    expect(container.textContent).toContain("No allowed folders are signed.")
+    expect(container.textContent).toContain("No folders are allowed yet.")
     await show(<FoldersReviewCard params={{ list: "edited" }} size="full" />)
     expect(container.textContent).toContain("There is no change to review.")
   })
 })
 
 describe("re-pin", () => {
-  const review = async (name = "Re-pin with passkey") => {
+  const review = async (name = "Approve with passkey") => {
     act(() => button(name).click())
     await settle()
   }
@@ -591,7 +591,7 @@ describe("re-pin", () => {
     await settle()
     expect(repin).toHaveBeenCalledWith("drive", driveDrifted.drift)
     expect(panel().textContent).toContain("Google Drive is working")
-    expect(() => button("Re-pin with passkey")).toThrow()
+    expect(() => button("Approve with passkey")).toThrow()
   })
 
   test("a newer setup is signed as exactly what it lists", async () => {
@@ -623,7 +623,7 @@ describe("re-pin", () => {
     ])
     await render({ connector: "drive" })
     expect(panel().textContent).toContain(
-      "Eido turned Drive off. It stays off until its access is approved again."
+      "eido turned Drive off. It stays off until its access is approved again."
     )
     expect(panel().querySelector("section")).toBeNull()
   })
@@ -632,14 +632,14 @@ describe("re-pin", () => {
     serve([driveDrifted])
     repin.mockResolvedValueOnce({
       ok: false,
-      message: "The gate refused the signature. The old pin is unchanged.",
+      message: "eido did not take the approval. Nothing was changed.",
     })
     await render()
     await review()
     expect(panel().querySelector('[role="alert"]')?.textContent).toContain(
-      "The gate refused the signature. The old pin is unchanged."
+      "eido did not take the approval. Nothing was changed."
     )
-    expect(button("Re-pin with passkey").disabled).toBe(false)
+    expect(button("Approve with passkey").disabled).toBe(false)
   })
 
   test.each([
@@ -651,7 +651,7 @@ describe("re-pin", () => {
     repin.mockReturnValueOnce(new Promise(() => undefined))
     await render()
     await review(
-      what === "the passkey" ? "Re-pin with passkey" : "Re-pin with Face ID"
+      what === "the passkey" ? "Approve with passkey" : "Approve with Face ID"
     )
     expect(
       [...panel().querySelectorAll('[role="status"]')].map((p) => p.textContent)
@@ -743,7 +743,7 @@ describe("what the accounts count as", () => {
     expect(
       question()?.querySelector('[data-slot="entity-question-error"]')
         ?.textContent
-    ).toBe("Not saved. Retry.")
+    ).toBe("Not saved. Try again.")
     expect(picked()).toBe("Choose")
   })
 

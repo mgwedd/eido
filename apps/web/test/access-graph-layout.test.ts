@@ -6,8 +6,11 @@ import {
   lineGaps,
   linePath,
   lineWidth,
+  fitsStacked,
   LIST_WIDTH,
   PORT,
+  STACKED_WIDTH,
+  stackedLines,
   type Box,
 } from "../lib/access/graph"
 
@@ -21,14 +24,14 @@ const parties = [
 const overlap = (a: Box, b: Box) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
-// Under LIST_WIDTH there is no graph; with text twice as large, that is twice as wide.
+// Under STACKED_WIDTH there are no two sides; with text twice as large, that is twice as wide.
 describe.each([
-  [LIST_WIDTH, 1],
+  [STACKED_WIDTH, 1],
   [559, 1],
   [640, 1],
   [760, 1],
   [1200, 1],
-  [LIST_WIDTH * 2, 2],
+  [STACKED_WIDTH * 2, 2],
   [1200, 2],
 ])("at %i px wide, with text %i times as large", (width, scale) => {
   const layout = graphLayout({ width, scale, areas, groups, parties })
@@ -109,7 +112,7 @@ test("lines leave one node apart and meet the others in the middle", () => {
 
 test("in a card every row is still a finger high, and the graph is lower", () => {
   const input = {
-    width: 340,
+    width: 440,
     areas: ["a", "b", "c", "d", "e", "f"],
     groups: ["g", "more"],
     parties: [{ id: "claude", zone: "outside" as const }],
@@ -118,4 +121,90 @@ test("in a card every row is still a finger high, and the graph is lower", () =>
   const card = graphLayout({ ...input, compact: true })
   expect([full.height, card.height]).toEqual([490, 454])
   expect(Math.min(...[...card.boxes.values()].map(({ h }) => h))).toBe(44)
+})
+
+describe.each([
+  [LIST_WIDTH, 1],
+  [288, 1],
+  [343, 1],
+  [STACKED_WIDTH - 1, 1],
+  [LIST_WIDTH * 1.5, 1.5],
+])("stacked, at %i px wide with text %f times as large", (width, scale) => {
+  const layout = graphLayout({ width, scale, areas, groups, parties })
+  const box = (id: string) => {
+    const found = layout.boxes.get(id)
+    if (found === undefined) throw new Error(`no ${id}`)
+    return found
+  }
+
+  test("no node covers another or leaves the stage, and each is a finger high", () => {
+    expect(layout.stacked).toBe(true)
+    expect(fitsStacked(width, scale, parties.length)).toBe(true)
+    const boxes = [...layout.boxes.values()]
+    boxes.forEach((one, i) => {
+      expect(boxes.slice(i + 1).some((other) => overlap(one, other))).toBe(
+        false
+      )
+      expect(one.x).toBeGreaterThanOrEqual(0)
+      expect(one.x + one.w).toBeLessThanOrEqual(width)
+      expect(one.y + one.h).toBeLessThanOrEqual(layout.height)
+      expect(one.h).toBeGreaterThanOrEqual(44 * scale)
+    })
+  })
+
+  test("even with every word of everything, the lines stay beside the column", () => {
+    const drawn = stackedLines(
+      [...areas, ...groups].map((id) => ({
+        thing: box(id),
+        party: box("claude"),
+        see: 100,
+        open: true,
+      })),
+      "thing"
+    )
+    const lanes = drawn.map(({ pipe }) => {
+      const [, x, y] =
+        /^M([\d.]+) ([\d.]+)a/.exec(pipe?.path ?? "")?.map(Number) ?? []
+      return { x: x ?? 0, y: y ?? 0, width: pipe?.width ?? 0 }
+    })
+    lanes.forEach(({ x, y, width: wide }, i) => {
+      // Each turns off to the right of those that go on below it.
+      const next = lanes[i + 1]
+      if (next !== undefined)
+        expect(x - wide / 2).toBeGreaterThanOrEqual(next.x + next.width / 2)
+      expect(x + wide / 2).toBeLessThanOrEqual(box("a1").x - 20)
+      expect(x - wide / 2).toBeGreaterThanOrEqual(0)
+      expect(y).toBeGreaterThanOrEqual(box("claude").y + box("claude").h)
+    })
+    expect(drawn.map(({ end }) => end.at[1])).toEqual(
+      [...areas, ...groups].map((id) => box(id).y + box(id).h / 2)
+    )
+  })
+})
+
+test("stacked, a thing nobody gets has no line, only its cut end", () => {
+  const layout = graphLayout({ width: 320, areas, groups, parties })
+  const [thing, eido, claude] = ["a1", "eido", "claude"].map((id) =>
+    layout.boxes.get(id)
+  )
+  if (thing === undefined || eido === undefined || claude === undefined)
+    throw new Error("not placed")
+  const [shut, open] = stackedLines(
+    [
+      { thing, party: eido, see: 0, open: false },
+      { thing, party: claude, see: 5, open: true },
+    ],
+    "party"
+  )
+  expect(shut).toEqual({
+    end: { at: [eido.x + eido.w / 2, eido.y + eido.h], down: true },
+  })
+  expect(open?.pipe?.path).toMatch(/^M237 48V/)
+  expect(open?.pipe?.trunk).toBeUndefined()
+})
+
+test("more parties than a row holds are a list", () => {
+  expect(fitsStacked(320, 1, 3)).toBe(true)
+  expect(fitsStacked(320, 1, 4)).toBe(false)
+  expect(fitsStacked(320, 1.5, 2)).toBe(false)
 })

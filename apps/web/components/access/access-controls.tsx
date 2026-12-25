@@ -115,10 +115,7 @@ export function AccessControls({
     level.act,
     isNamed(partsOf(draft, selection.thing) ?? {})
   )
-  const value = cn(
-    "text-right font-medium",
-    changed && "text-confirm-foreground"
-  )
+  const value = cn("text-right font-medium", changed && "text-wait")
   return (
     <div className="flex flex-col gap-1">
       {party.reads ? (
@@ -164,8 +161,8 @@ export function AccessControls({
                 <span id={`${id}-hides`}>Hides</span>
                 {place.area === "calendar" || place.area === "todos" ? (
                   <InfoTip label="About sensitive subjects here">
-                    In the calendar and to-dos, sensitive subjects go by your
-                    word list.
+                    In the calendar and to-dos, sensitive subjects go by a fixed
+                    list of words.
                   </InfoTip>
                 ) : null}
               </span>

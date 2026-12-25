@@ -166,7 +166,7 @@ export type ManyChanges = {
  * The alert about many changes in one run: who made them, how many, in which area if it is one, and
  * the run's opaque id, which the page it opens looks up. Never what was changed.
  */
-export function manyChangesPayload({ party, area, run }: ManyChanges): string {
+function manyChangesPayload({ party, area, run }: ManyChanges): string {
   return JSON.stringify({
     v: 1,
     changes: MANY,

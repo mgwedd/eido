@@ -10,7 +10,7 @@ import type {
   RoutineWhy,
 } from "@eido/schemas"
 import { sourcesOf } from "../access/areas"
-import { withoutSecrets } from "../access/text"
+import { itemWithoutSecrets, withoutSecrets } from "../access/text"
 import { ask } from "../ask/ask"
 import type { AskAccess } from "../ask/types"
 import { abortable } from "../inference/abortable"
@@ -125,7 +125,7 @@ function withoutPasswords(about: string | undefined): AskAccess {
             .slice(0, enough)
             .map((sha256) => [
               sha256,
-              { text: withoutSecrets, people: true, when: true },
+              { item: itemWithoutSecrets, people: true, when: true },
             ])
         )
       ),

@@ -5,7 +5,6 @@ import { reject } from "./approvals"
 import { append } from "./audit"
 import { hashCanonicalString, payloadHash } from "./canonical"
 import {
-  ALTERED_DISCARDED,
   CLAIM_RELEASED,
   endedBeforeRestore,
   intentSummary,
@@ -16,6 +15,7 @@ import {
 } from "./intents"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import type { Policy } from "./policy"
+import { ALTERED_DISCARDED } from "./settled-reasons"
 import { atomically } from "./transaction"
 
 // What the owner can do about a write the executor stopped because the stored intent no longer

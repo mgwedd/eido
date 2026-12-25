@@ -68,6 +68,7 @@ function stubGate(waiting: unknown[]) {
           Response.json({
             intentId: url.split("/").at(-2),
             kind: "email.reply",
+            party: "eido",
             origin: "reactive",
             state: "pending",
             payload: PAYLOAD,

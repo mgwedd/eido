@@ -7,11 +7,11 @@ import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Button } from "@eido/ui/components/button"
 import { useAdmin } from "@/components/admin-step-up"
+import { ReadProblem } from "@/components/day-section"
 import { day, PasskeyManager } from "@/components/passkey-manager"
 import {
   Group,
   LoadingRows,
-  LoadProblem,
   OpenFull,
   UNREACHABLE,
 } from "@/components/settings-parts"
@@ -251,11 +251,11 @@ function Keys({
 }) {
   if (load.status !== "ready")
     return (
-      <LoadProblem
-        message={
+      <ReadProblem
+        text={
           load.status === "offline"
             ? UNREACHABLE
-            : "Could not read your passkeys from the gate."
+            : "Your passkeys could not be read."
         }
         onRetry={onRetry}
       />
