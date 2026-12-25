@@ -108,7 +108,7 @@ export function OpenFull({
     <Button
       variant="ghost"
       onClick={() => open(kind, {}, { full: true })}
-      className="min-h-11 self-start px-0 text-muted-foreground hover:bg-transparent dark:hover:bg-transparent"
+      className="h-auto min-h-11 max-w-full shrink self-start px-0 py-2 text-left whitespace-normal text-muted-foreground hover:bg-transparent dark:hover:bg-transparent"
     >
       {children}
       <ChevronRight aria-hidden />

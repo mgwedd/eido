@@ -75,7 +75,10 @@ export function ThingRows(props: React.ComponentProps<"ul">) {
   return <ul {...props} className="flex flex-col divide-y [&>li]:min-w-0" />
 }
 
-/** One row: a mark or icon, a title, one line of detail, and what can be done on the right. */
+/**
+ * One row: a mark or icon, a title, one line of detail, and what can be done on the right. With large
+ * text that goes on a line of its own, so no word of the title is cut in two.
+ */
 export function ThingRow({
   mark,
   title,
@@ -88,15 +91,17 @@ export function ThingRow({
   children?: React.ReactNode
 }) {
   return (
-    <div className="flex min-h-12 items-center gap-3 py-1.5">
-      {mark}
-      <div className="min-w-0 flex-1">
-        <div className="font-medium break-words">{title}</div>
-        {detail !== undefined && (
-          <div className="text-sm break-words text-muted-foreground">
-            {detail}
-          </div>
-        )}
+    <div className="flex min-h-12 flex-wrap items-center justify-end gap-x-3 gap-y-1 py-1.5">
+      <div className="flex min-w-0 flex-1 basis-28 items-center gap-3">
+        {mark}
+        <div className="min-w-0 flex-1">
+          <div className="font-medium break-words">{title}</div>
+          {detail !== undefined && (
+            <div className="text-sm break-words text-muted-foreground">
+              {detail}
+            </div>
+          )}
+        </div>
       </div>
       {children}
     </div>
