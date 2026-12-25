@@ -135,6 +135,24 @@ describe("start", () => {
     expect(w.tailscaleCalls).toEqual(["status --json", "status --json"])
   })
 
+  it("says that eido runs already, and what to do when only a part does", async () => {
+    const w = world()
+    expect(await main(["prod", "--background"], w.deps)).toBe(0)
+    const { length } = w.procs
+    expect(await main(["prod", "--background"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: eido is running already. To start it again, pnpm stack:reload; to stop it, pnpm stack:stop.",
+    ])
+    const web = w.procs.find((p) => p.spec.name === "web")
+    if (web === undefined) throw new Error("no web")
+    web.exit(null)
+    w.err.length = 0
+    expect(await main(["prod", "--background"], w.deps)).toBe(1)
+    expect(w.err.at(0)).toMatch(/^FAIL: port 8791 \(gate\) is in use/)
+    expect(w.err.at(-1)).toBe("Next: pnpm stack:doctor --fix")
+    expect(w.procs).toHaveLength(length)
+  })
+
   it("stops before anything starts when the gate's read egress port is in use (#936)", async () => {
     const w = world({
       env: {

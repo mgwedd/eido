@@ -1006,8 +1006,20 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
 
   const busy = await busyPorts(deps.exec, portsOf(config), deps.platform)
   if (busy.length > 0) {
+    const down: ProcessName[] = []
+    for (const { name } of config.processes)
+      if (!(await isRunning(deps, config, name))) down.push(name)
+    if (down.length === 0) {
+      deps.err(
+        "FAIL: eido is running already. To start it again, pnpm stack:reload; to stop it, pnpm stack:stop."
+      )
+      return 1
+    }
     for (const message of busy) deps.err(`FAIL: ${message}`)
     deps.err("Nothing was started.")
+    // The ports of its own parts are not in anybody's way.
+    if (down.length < config.processes.length)
+      deps.err("Next: pnpm stack:doctor --fix")
     return 1
   }
 
