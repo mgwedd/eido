@@ -116,7 +116,10 @@ struct DevicesCard: View {
             .task(id: code.code) { await model.expire(code) }
         } else {
             HStack(spacing: 2) {
-                WorkButton(title: "Add a device", isWorking: model.work == .makingCode, style: .outline, symbol: "faceid") {
+                WorkButton(
+                    title: "Add a device", isWorking: model.work == .makingCode, style: .outline,
+                    symbol: Biometry.here.symbol
+                ) {
                     Task { await model.makeCode() }
                 }
                 .disabled(model.work != nil)

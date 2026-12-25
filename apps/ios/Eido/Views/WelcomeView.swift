@@ -6,14 +6,14 @@ struct WelcomeView: View {
     let go: (EnrolmentView.Step) -> Void
 
     var body: some View {
-        OpeningPage(anchor: .center) {
+        FootedPage(anchor: .center) {
             VStack(spacing: 12) {
                 RingMark().padding(.bottom, 8)
                 Text(verbatim: "eido")
                     .font(.largeTitle.weight(.semibold))
                     .foregroundStyle(Palette.ink)
                     .accessibilityAddTraits(.isHeader)
-                Text("A private assistant that runs on your own Mac. Ask, see your day and approve with Face ID from here.")
+                Text("A private assistant that runs on your own Mac. Ask, see your day and approve with \(Biometry.here.name) from here.")
                     .foregroundStyle(Palette.secondary)
                     .frame(maxWidth: 340)
             }
@@ -22,6 +22,7 @@ struct WelcomeView: View {
             Button("Set up with your Mac") { go(.setup) }.buttonStyle(.primaryWide)
             Button("Try the demo", action: model.openDemo).buttonStyle(.outlineWide).disabled(model.isBusy)
             Button("Lost your devices? Recover") { go(.recovery) }.buttonStyle(.quiet)
+            HelpLinks()
         }
     }
 }

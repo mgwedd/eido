@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
 import {
   AddressDialog,
@@ -20,12 +21,7 @@ import {
   YouDialog,
   type AddressTarget,
 } from "@/components/profile-dialogs"
-import {
-  Group,
-  LoadingRows,
-  LoadProblem,
-  OpenFull,
-} from "@/components/settings-parts"
+import { Group, LoadingRows, OpenFull } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
@@ -406,7 +402,6 @@ function Businesses({
   return (
     <Group
       title="Businesses"
-      tip="The tag starts every calendar invitation and title for that business."
       action={
         <Button
           variant="outline"
@@ -663,10 +658,7 @@ function ProfileBody({
   if (state.status === "unreachable")
     return (
       <>
-        <LoadProblem
-          message="Could not reach the data store."
-          onRetry={onRetry}
-        />
+        <ReadProblem text="Could not reach the data store." onRetry={onRetry} />
         <div>
           <SignOut />
         </div>

@@ -115,7 +115,7 @@ struct SetupButton: View {
     let title: String
     let isWorking: Bool
     var isMain = true
-    var symbol: String? = "faceid"
+    var symbol: String? = Biometry.here.symbol
     let model: AppModel
     let action: () -> Void
 
@@ -140,7 +140,7 @@ struct SetupCheck: View {
     static let notSetUp = "The answer was lost, and your Mac does not know this iPhone. It was not set up, so start again."
 
     var body: some View {
-        SetupButton(title: "Check again with Face ID", isWorking: isChecking, model: model) {
+        SetupButton(title: "Check again with \(Biometry.here.name)", isWorking: isChecking, model: model) {
             Task {
                 isChecking = true
                 await model.checkSetup()

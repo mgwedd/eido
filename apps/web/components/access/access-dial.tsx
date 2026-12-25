@@ -131,7 +131,7 @@ export function AccessDial({
         <p
           className={cn(
             "text-lg leading-tight font-semibold tracking-tight",
-            draft.dial !== saved.dial && "text-confirm-foreground"
+            draft.dial !== saved.dial && "text-wait"
           )}
         >
           {name}

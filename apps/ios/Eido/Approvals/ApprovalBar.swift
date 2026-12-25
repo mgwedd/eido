@@ -56,7 +56,12 @@ struct ApprovalBar: View {
 
     @ViewBuilder
     private var ready: some View {
-        ApprovalReach(text: model.content?.reach)
+        if let facts = model.facts, let content = model.content {
+            ApprovalNotesView(facts: facts)
+            if facts.held != nil, !model.isSpent { lookAgain }
+            ApprovalReach(text: facts.name)
+            ApprovalReach(text: facts.reach(content))
+        }
         if model.waitsForOriginal, !model.isSpent { original }
         if model.isSpent, model.work == nil {
             if model.isSlow { LoadingNote(isSlow: true) }
@@ -71,6 +76,13 @@ struct ApprovalBar: View {
                 approveButton
             }
         }
+    }
+
+    /// The gate looks once more for what this is about. Turning it down needs no wait.
+    private var lookAgain: some View {
+        Button("Try again") { Task { await model.reload() } }
+            .buttonStyle(.outlineWide)
+            .disabled(model.work != nil)
     }
 
     /// A forward can't go before the email it passes on was on screen. Turning it down needs no wait.
@@ -93,14 +105,14 @@ struct ApprovalBar: View {
                 if model.work == .approving {
                     ProgressView()
                 } else if model.needsFace {
-                    Image(systemName: "faceid").accessibilityHidden(true)
+                    Image(systemName: Biometry.here.symbol).accessibilityHidden(true)
                 }
                 Text(verbatim: model.content?.button ?? "Approve")
             }
         }
         .buttonStyle(EidoButtonStyle(weight: turnDownFirst ? .outline : .primary, wide: true))
         .disabled(!model.canApprove)
-        .accessibilityHint(model.needsFace ? "Asks for Face ID" : "")
+        .accessibilityHint(model.needsFace ? "Asks for \(Biometry.here.name)" : "")
     }
 
     private var editButton: some View {
@@ -149,6 +161,10 @@ struct ApprovalBar: View {
     @ViewBuilder
     private func gone(_ problem: ApprovalProblem) -> some View {
         EndingNote(text: problem.message, state: .stopped, isLast: left == 0)
+        if problem == .closed, let approval = model.approval,
+           let rule = ActivityIssue.rule(kind: approval.kind, party: approval.prepared.party) {
+            ActivityRuleLink(session: session, rule: rule)
+        }
         if let edited = session.waiting.items.first(where: { $0.editedFrom == model.intentId }) {
             Button("Open the edited one") { open(edited.id) }.buttonStyle(.primaryWide)
             onward(.outline)

@@ -15,6 +15,7 @@ final class Session {
     let voice: VoiceLoop
     let waiting: WaitingList
     let chat: ChatModel
+    let outside: OutsideModel
     /// The text being cleaned: the card in the chat and the same card at full size show one text.
     var clean: CleanModel {
         if let cleaning { return cleaning }
@@ -29,6 +30,14 @@ final class Session {
     let isDemo: Bool
     /// Bumped when something changed, so every card on screen reads again.
     private(set) var revision = 0
+    /// The app was in the background, and the gate has not said yet that the session still runs. Until
+    /// it does the session stays covered and its cards read nothing.
+    private(set) var awaitsGate = false
+
+    /// The owner approved or turned down something in this session.
+    private(set) var hasDecided = false
+    /// Back in the chat after a decision, when it is plain what an alert would have been for.
+    var isBackFromDeciding: Bool { hasDecided && chat.full == nil }
 
     /// Asks the gate whether the session still holds, after a request was turned away. True when it
     /// has ended and the app is back at the unlock screen.
@@ -37,6 +46,7 @@ final class Session {
     init(
         origin: ServerOrigin, transport: any HTTPTransport, signer: any DeviceSigner, isDemo: Bool,
         recognizer: any SpeechRecognizing, synthesizer: any SpeechSynthesizing,
+        outsideSaid: [String: Bool] = [:], keepOutside: @escaping @MainActor ([String: Bool]) -> Void = { _ in },
         refused: @escaping @MainActor () async -> Bool
     ) {
         let api = APIClient(origin: origin, transport: transport)
@@ -46,10 +56,14 @@ final class Session {
         gate = GateClient(api: api)
         core = CoreClient(api: api)
         self.signer = OwnerSigner(signer: signer, origin: origin)
-        ask = AskModel(core: core, onRefused: refused)
+        let outside = OutsideModel(
+            loader: Loader(onRefused: refused) { try await api.get("/api/gate/access/outside") },
+            said: outsideSaid, keep: keepOutside)
+        self.outside = outside
+        ask = AskModel(core: core, agreed: { outside.agreed }, onRefused: refused)
         voice = VoiceLoop(recognizer: recognizer, synthesizer: synthesizer, ask: ask)
         waiting = WaitingList(gate: gate, sessionRefused: { _ = await refused() })
-        chat = ChatModel(ask: ask)
+        chat = ChatModel(ask: ask, outside: outside)
         ask.onProposed = { [weak self] in self?.changed() }
     }
 
@@ -71,8 +85,21 @@ final class Session {
         UpdateModel(api: gate.api, signer: signer, refused: refused, changed: { [weak self] in self?.changed() })
     }
 
-    /// Something was decided, undone or changed: what waits and every card on screen read again.
+    /// The app left the screen.
+    func hold() {
+        if !isDemo { awaitsGate = true }
+    }
+
+    /// The gate said that the session still runs.
+    func confirmed() { awaitsGate = false }
+
+    /// The owner approved or turned down what waited.
+    func decided() { hasDecided = true }
+
+    /// Something was decided, undone or changed: what waits and every card on screen read again. While
+    /// the gate's word is awaited they don't: they all read once it is there.
     func changed() {
+        guard !awaitsGate else { return }
         revision += 1
         Task { await waiting.refresh() }
     }

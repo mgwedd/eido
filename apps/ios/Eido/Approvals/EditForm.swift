@@ -5,9 +5,13 @@ import Foundation
 /// its exact value, and what the form does not show is kept as it was. The one difference is an
 /// all-day event, whose dates are never moved to another clock, an invitation's included.
 enum EditForm {
-    /// True when the kind has a form and the payload holds something the form can change.
+    /// True when the kind has a form, the payload holds something the form can change, and its boxes can
+    /// hold what they start with.
     static func canEdit(_ approval: CheckedApproval) -> Bool {
-        !fields(of: approval.payload, in: .current).isEmpty
+        let shown = fields(of: approval.payload, in: .current)
+        return !shown.isEmpty && shown.allSatisfy { field in
+            ApprovalText.fitsBox(field.initial.text) && field.initial.list.allSatisfy(ApprovalText.fitsBox)
+        }
     }
 
     /// The kind's fields that the payload carries, and its optional ones even when it does not.

@@ -131,6 +131,9 @@ describe("a run in Activity", () => {
     await settle()
     expect(line?.textContent).toContain("Buy stamps")
     expect(line?.textContent).toContain("Water the ferns")
+    // Each row says who made it, as the line over them does.
+    expect(line?.textContent).toContain("Claude on its own, ")
+    expect(line?.textContent).not.toContain("eido on its own")
     expect(
       line?.querySelector('button[aria-label="Undo: Buy stamps"]')
     ).not.toBeNull()
@@ -243,6 +246,7 @@ describe("a run in Activity", () => {
       "Claude made 3 changes"
     )
     expect(text()).toContain("Buy stamps")
+    expect(text()).toContain("Claude on its own, ")
     expect(text()).toContain("Stop")
     act(() => button("Undo 2 changes by Claude").click())
     await settle()
@@ -568,6 +572,8 @@ describe("undoing a run", () => {
     expect(text()).toBe("All undone")
     show(run({ undoIds: ["a", "b", "c"], cannotUndo: [] }))
     expect(text()).toBe("Undo all 3")
+    show(run({ changes: 1, undoIds: ["c1"], cannotUndo: [], undone: 0 }))
+    expect(text()).toBe("Undo")
   })
 })
 

@@ -902,6 +902,8 @@ describe("escalation across provider steps", () => {
       Promise.reject(new GateRequestError(502, "vendor_error", "down"))
     const stepsSent = (sent: GateInferenceRemoteRequest[]) =>
       sent.map((req) => req.step)
+    const vendorsSent = (sent: GateInferenceRemoteRequest[]) =>
+      sent.map((req) => req.vendor)
 
     test("is reached when the bucket's provider is Apple, by naming step 1", async () => {
       const behindApple = bucket(["ask.plan"], {
@@ -949,6 +951,7 @@ describe("escalation across provider steps", () => {
       )
       expect((await client.complete(planRequest())).text).toBe(GOOD)
       expect(stepsSent(gate.sent)).toEqual([undefined, 1, 2])
+      expect(vendorsSent(gate.sent)).toEqual(["anthropic", "openai", "gemini"])
     })
 
     test("a chain whose last step is local keeps each vendor's own index", async () => {
@@ -1067,3 +1070,26 @@ export function requestWithoutKind(): InferenceRequest {
   // @ts-expect-error kind is required on every InferenceRequest (ADR 0012)
   return { system: "S", messages: [] }
 }
+
+describe("a call that names the vendors it may go to", () => {
+  const chain = bucket(["ask.plan"], {
+    escalateTo: [{ vendor: "openai", model: "model-b" }],
+  })
+  const ask = request("ask.plan")
+
+  test("skips a vendor that is not named, and asks the next one that is", async () => {
+    const { client, local, gate } = setup([chain])
+    const reply = await client.complete(ask, { outside: ["openai"] })
+    expect(reply.text).toBe("remote text")
+    expect(gate.sent.map((sent) => sent.step)).toEqual([1])
+    expect(local.requests).toEqual([])
+  })
+
+  test("stays on the Mac when it names none, and names no vendor into the list", async () => {
+    for (const outside of [[], ["gemini"]]) {
+      const { client, gate } = setup([chain])
+      expect((await client.complete(ask, { outside })).text).toBe("local text")
+      expect(gate.sent).toEqual([])
+    }
+  })
+})

@@ -62,12 +62,12 @@ struct ConnectorProblem: Equatable, Sendable {
     }
 
     private static func changed(_ name: String, _ drift: Connector.Drift) -> ConnectorProblem {
-        // Rules older than eido's own copy are recorded as an empty list: an address or a limit moved.
+        // Rules older than eido's own copy are recorded as an empty list: what a tool may do, an address or a limit changed.
         let updated = drift.added.isEmpty && drift.removed.isEmpty
         let shown = KnownConnector.of(name).name
         return ConnectorProblem(
             why: updated
-                ? "An eido update changed how it reads \(shown)."
+                ? "An eido update changed its rules for \(shown), so eido paused it."
                 : "What \(shown) can do changed since you approved it, so eido paused it.",
             step: "Review the change to turn it back on.", needsOwner: true)
     }

@@ -14,15 +14,19 @@ import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import {
+  ArrowText,
   noticeOf,
   SaveNotice,
   type BarNotice,
 } from "@/components/access/access-bar"
+import { GroupRows } from "@/components/access/access-holdings"
 import { AccessCarried } from "@/components/access/access-carried"
+import { useUnsavedWork } from "@/components/things/context"
 import type { AccessSave } from "@/lib/access/api"
-import { changesOf, partiesOf, saveStrength } from "@/lib/access/draft"
+import { partiesOf, saveStrength } from "@/lib/access/draft"
 import { hiddenInAll, leavesMac, offerRow } from "@/lib/access/changes"
 import { offWords } from "@/lib/access/extra"
+import { signedGroupChanges } from "@/lib/access/holdings"
 
 /**
  * The one list of what eido's newest defaults would open (ADR 0023). Every line says only what
@@ -59,6 +63,7 @@ export function AccessReview({
     [rules, chosen, parties]
   )
   const [left, setLeft] = React.useState<ReadonlySet<string>>(new Set())
+  useUnsavedWork(left.size > 0)
   const [busy, setBusy] = React.useState<"open" | "keep" | null>(null)
   const [notice, setNotice] = React.useState<BarNotice | null>(null)
   /** The gate wants the passkey even for keeping everything as it is. */
@@ -80,14 +85,13 @@ export function AccessReview({
     setBusy(what)
     setNotice(null)
     const next = what === "open" ? opened : taken([])
-    const strength = signed
-      ? "passkey"
-      : saveStrength(view, changesOf(rules, next))
+    const strength = signed ? "passkey" : saveStrength(view, next)
     settle(await onSave({ rules: next, replaces: view.hash }, strength), what)
   }
 
   const hidden = hiddenInAll(picked)
   const off = offWords(view, opened)
+  const groups = signedGroupChanges(view, opened)
   const names = partiesOf(rules)
     .filter((party) => offers.some((offer) => offer.party === party.id))
     .map((party) => party.name)
@@ -118,7 +122,8 @@ export function AccessReview({
                   }}
                 />
                 <span className="min-w-0">
-                  <span className="font-medium">{name}:</span> {text}
+                  <span className="font-medium">{name}:</span>{" "}
+                  <ArrowText text={text} />
                 </span>
               </label>
             </li>
@@ -127,6 +132,12 @@ export function AccessReview({
       </ul>
       {hidden.length === 0 ? null : (
         <p className="text-sm">Always hidden: {hideInWords(hidden)}.</p>
+      )}
+      {groups.length === 0 ? null : (
+        <div className="flex flex-col gap-1 text-sm">
+          <p>Allowing any of this also signs these:</p>
+          <GroupRows changes={groups} />
+        </div>
       )}
       <AccessCarried
         view={view}
@@ -144,9 +155,7 @@ export function AccessReview({
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">
         <ConfirmButton
-          strength={
-            signed ? "passkey" : saveStrength(view, changesOf(rules, opened))
-          }
+          strength={signed ? "passkey" : saveStrength(view, opened)}
           action="Allow"
           className="min-h-11"
           busy={busy === "open"}

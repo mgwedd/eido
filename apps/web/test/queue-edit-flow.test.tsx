@@ -52,6 +52,7 @@ const EDITED_PAYLOAD = JSON.stringify({
 const editedPrepared = {
   intentId: "intent-b",
   kind: "email.send",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload: EDITED_PAYLOAD,
@@ -61,6 +62,10 @@ const editedPrepared = {
 }
 
 type Edit = { status: number; body: unknown } | "unreachable"
+const LOOKALIKE =
+  "Someone it goes to has a domain that looks like another one you know."
+/** What the gate adds to the card it prepares. */
+let stubbed: object = {}
 const requests: { url: string; body: unknown }[] = []
 const roots: Root[] = []
 
@@ -86,6 +91,7 @@ function stubGate(edit: Edit) {
           Response.json({
             intentId: url.split("/").at(-2),
             kind: "email.send",
+            party: "eido",
             origin: "reactive",
             state: "pending",
             payload: url.includes("intent-b") ? EDITED_PAYLOAD : PAYLOAD,
@@ -94,6 +100,7 @@ function stubGate(edit: Edit) {
               : HASH,
             nonce: "n".repeat(43),
             documentIds: [],
+            ...stubbed,
           })
         )
       if (url.endsWith("/history"))
@@ -187,6 +194,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   vi.unstubAllGlobals()
   signApproval.mockReset()
+  stubbed = {}
   document.body.innerHTML = ""
 })
 
@@ -221,6 +229,28 @@ describe("Edit before approving", () => {
     expect(fieldValue("Message")).toBe("Hello there")
   })
 
+  test("an edited email is read again before it is signed when the gate says something new of it", async () => {
+    const note = "examp1e.com looks like example.com, which you know."
+    await render({
+      status: 200,
+      body: {
+        ...editedPrepared,
+        about: { version: 1, notes: [{ text: note, warns: true }] },
+      },
+    })
+    act(() => {
+      editButton()?.click()
+    })
+    await settle()
+    await type("Subject", "Quote 2")
+    await submit()
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
+    expect(document.body.textContent).toContain(
+      "Edit saved. Read it again before you approve."
+    )
+  })
+
   test("a kind with no designed form has no Edit button", async () => {
     const trash = JSON.stringify({
       args: { messageIds: ["m-1"] },
@@ -241,6 +271,7 @@ describe("Edit before approving", () => {
               kind: "email.trash",
               payload: trash,
               payloadHash: createHash("sha256").update(trash).digest("hex"),
+              about: { version: 1, emails: [{ id: "m-1", subject: "Hi" }] },
             })
           )
         if (url.endsWith("/history"))
@@ -355,6 +386,56 @@ describe("Edit before approving", () => {
     expect(dialog()?.textContent).not.toContain("Why?")
   })
 
+  test("names the action by the card's own verb", async () => {
+    await render(OK)
+    const onCard = document.querySelector(
+      'article button[aria-keyshortcuts="a"]'
+    )?.textContent
+    await press("e")
+    expect(onCard).toBe("Send with passkey")
+    expect(submitButton()?.textContent).toBe(onCard)
+  })
+
+  test("signs no edit the gate has a new warning about, and shows the warning", async () => {
+    const warned = {
+      ...editedPrepared,
+      rationale: `Proposed. ${LOOKALIKE}`,
+      rationaleFrom: "gate",
+      warning: LOOKALIKE,
+    }
+    await render({ status: 200, body: warned })
+    await press("e")
+    await type("Subject", "Quote 2")
+    await submit()
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
+    expect(document.body.textContent).toContain(
+      "Edit saved. It has a warning now, so it still waits."
+    )
+    expect(document.activeElement?.id).toBe("card-intent-b")
+  })
+
+  test("signs an edit that keeps the warning the card showed, which stands in the sheet too", async () => {
+    signApproval.mockResolvedValue({
+      ok: true,
+      value: { intentId: "intent-b", state: "approved" },
+    })
+    const warned = {
+      rationale: `Proposed. ${LOOKALIKE}`,
+      rationaleFrom: "gate",
+      warning: LOOKALIKE,
+    }
+    stubbed = warned
+    await render({ status: 200, body: { ...editedPrepared, ...warned } })
+    await press("e")
+    expect(dialog()?.querySelector("[data-slot=warning]")?.textContent).toBe(
+      `Warning: ${LOOKALIKE}`
+    )
+    await type("Subject", "Quote 2")
+    await submit()
+    expect(signApproval).toHaveBeenCalledTimes(1)
+  })
+
   test("Approve stays off until a value changes", async () => {
     await render(OK)
     await press("e")
@@ -445,7 +526,7 @@ describe("Edit before approving", () => {
     expect(signApproval).not.toHaveBeenCalled()
     const alert = dialog()?.querySelector('[role="alert"]')
     expect(alert?.querySelector('[data-slot="alert-title"]')?.textContent).toBe(
-      "Eido could not accept this edit."
+      "eido could not accept this edit."
     )
     expect(
       alert?.querySelector('[data-slot="alert-description"]')?.textContent
@@ -552,6 +633,7 @@ describe("Edit before approving", () => {
             Response.json({
               intentId: url.split("/").at(-2),
               kind: url.includes("intent-c") ? "calendar.event" : "email.send",
+              party: "eido",
               origin: "reactive",
               state: "pending",
               payload: PAYLOAD,

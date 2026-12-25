@@ -12,7 +12,7 @@ import {
 } from "@/lib/authenticator"
 
 /** What a confirm button says: it names the passkey exactly when pressing it asks for one. */
-export function confirmLabel(
+function confirmLabel(
   action: string,
   strength: AccessConfirm,
   authenticator: AuthenticatorLabel

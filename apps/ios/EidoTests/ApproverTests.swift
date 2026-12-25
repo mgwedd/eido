@@ -95,7 +95,7 @@ final class FakeApprovalGate: @unchecked Sendable {
 
     private func prepared() -> [String: Any] {
         var fields: [String: Any] = [
-            "intentId": Self.intent, "kind": kind, "origin": "task", "state": "pending", "payload": shown,
+            "intentId": Self.intent, "kind": kind, "party": "eido", "origin": "task", "state": "pending", "payload": shown,
             "payloadHash": hash(stored), "nonce": currentNonce, "documentIds": [String](),
         ]
         fields["confirm"] = said

@@ -120,7 +120,7 @@ struct ApprovalContent: Equatable, Sendable {
         message = parts.takeMessage()
         event = parts.takeEvent()
         move = parts.takeMove()
-        aside = Self.aside(kind, args)
+        aside = Self.aside(kind, args, isNamed: approval.prepared.about?.event?.now != nil)
         let reached = Self.reached(kind, args)
         reach = reached?.line
         faceReason = [question.replacingOccurrences(of: "?", with: ""), reached?.reason]
@@ -199,7 +199,8 @@ struct ApprovalContent: Equatable, Sendable {
         }
     }
 
-    private static let everyone: (line: String, reason: String) = (
+    /// Said when the payload does not name the guests an email goes to. `ApprovalFacts` may know them.
+    static let everyone: (line: String, reason: String) = (
         line: "Emails everyone already on this event", reason: "and email everyone already on it")
 
     /// "ada@example.com and 2 more"
@@ -209,10 +210,13 @@ struct ApprovalContent: Equatable, Sendable {
     }
 
     /// The gate emails every guest of a changed or cancelled event, and the proposal does not name
-    /// them. A change that lists guests sets the whole list, and only those get the email.
-    private static func aside(_ kind: String, _ args: [String: JSONValue]) -> String? {
+    /// them. A change that lists guests sets the whole list, and only those get the email. Where the
+    /// gate says what the event is, `isNamed`, its guests are shown and this says no more of them.
+    private static func aside(_ kind: String, _ args: [String: JSONValue], isNamed: Bool) -> String? {
         let toAll = "An email goes to everyone already on this event. eido can't show who."
         switch kind {
+        case "calendar.delete" where isNamed: return nil
+        case "calendar.edit" where isNamed: return "Only what is listed here changes."
         case "calendar.delete": return toAll
         case "calendar.edit":
             let email = switch args["guests"]?.items?.isEmpty {
@@ -240,7 +244,7 @@ struct ApprovalContent: Equatable, Sendable {
         case "email.draft": return with("Draft", to, " to ")
         case "email.reply": return with("Reply", to, " to ")
         case "email.forward": return with("Forward", to, " to ")
-        case "messages.send": return with("Message", to, " to ")
+        case "messages.send": return with("Text", to, " to ")
         case "email.label": return "Change labels on \(messages(args))"
         case "email.archive": return "Archive \(messages(args))"
         case "email.trash": return "Move \(messages(args)) to trash"
@@ -485,12 +489,10 @@ struct ApprovalContent: Equatable, Sendable {
             let value: String
             if allDay {
                 guard let first = allDayText("start", start), let last = allDayText("end", end) else { return nil }
-                value = first == last ? "\(first), all day" : "\(first) to \(last), all day"
+                value = ApprovalClock.allDay(first, last)
             } else {
                 guard let from = ISODate.parse(start), let to = ISODate.parse(end) else { return nil }
-                value = clock.dayKey(from) == clock.dayKey(to)
-                    ? "\(clock.day(from)), \(clock.time(from)) to \(clock.zonedTime(to))"
-                    : "\(clock.moment(from)) to \(clock.moment(to))"
+                value = clock.span(from, to)
             }
             for key in ["start", "end", "allDay"] { args[key] = nil }
             return ApprovalField(id: "when", label: "When", value: value)
@@ -545,9 +547,11 @@ struct ApprovalContent: Equatable, Sendable {
             }
         }
 
-        /// What a time comes to if the event lasts all day, and that a day is over: approving still
-        /// does what it says.
+        /// What the value does beyond what it says: tags and a draft take something away, a time may
+        /// count only as its day, and a day that is over is still used.
         private func remark(_ key: String, _ value: JSONValue) -> String? {
+            if kind == "things.update_todo", key == "tags" { return "This replaces all the tags the to-do has now" }
+            if kind == "email.send", key == "draftId" { return "Sending uses up this draft, so it leaves your drafts" }
             if mayBeAllDay, key == "start" || key == "end" {
                 return value.string.flatMap { allDayText(key, $0) }.map { "If this event lasts all day, only the day counts: \($0)" }
             }

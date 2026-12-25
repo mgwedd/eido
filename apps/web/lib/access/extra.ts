@@ -25,7 +25,7 @@ export function stoppedWords({
   stopped = [],
 }: Pick<GateAccessView, "stopped">): string | undefined {
   const parts = [
-    stopped.includes("questions") ? "ask Eido questions" : "",
+    stopped.includes("questions") ? "ask eido questions" : "",
     stopped.includes("replies") ? "see who is owed a reply" : "",
   ].filter((part) => part !== "")
   return parts.length === 0
@@ -61,11 +61,11 @@ export const putBack = (
 
 /** What the owner could switch off before there were rules, in words, with the area it is about. */
 const TOOLS: Readonly<Record<string, { words: string; area?: AccessArea }>> = {
-  approvals_waiting: { words: "what waits in the Queue" },
+  approvals_waiting: { words: "what waits for you" },
   proposal_status: { words: "how a change ended" },
   connector_health: { words: "which apps work" },
   reply_tracking: { words: "who is owed a reply", area: "email" },
-  ask_local: { words: "questions to Eido" },
+  ask_local: { words: "questions to eido" },
   look: { words: "looking things up" },
   things_list: { words: "to-do lists", area: "todos" },
   things_due: { words: "to-dos that are due", area: "todos" },

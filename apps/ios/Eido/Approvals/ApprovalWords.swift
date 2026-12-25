@@ -143,13 +143,13 @@ enum ApprovalWords {
     static func outcome(_ execution: DecisionResult.Execution, kind: String) -> String {
         switch execution {
         case .executed: isEmailSend(kind) || kind == "messages.send" ? "Sent." : "Done."
-        case .refused: isSend(kind) ? "Eido refused it. Nothing was sent." : "Eido refused it. Nothing was changed."
+        case .refused: isSend(kind) ? "eido refused it. Nothing was sent." : "eido refused it. Nothing was changed."
         case .running: "Approved and still running. If it does not finish, What eido did says so."
         case .failed: "It did not go through. What eido did says why and what to do."
         case .unknown:
             isEmailSend(kind)
                 ? "Approved, but eido can't tell whether the email was sent. Look in Sent before you try again."
-                : "Eido can't tell whether this went through. Check where it was going. Eido won't do it again."
+                : "eido can't tell whether this went through. Check where it was going. eido won't do it again."
         }
     }
 }

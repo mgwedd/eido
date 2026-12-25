@@ -7,16 +7,13 @@ import {
   BillFailure,
   BillStatus,
 } from "@/components/bill-row"
-import {
-  Facts,
-  ListNote,
-  LoadFailed,
-  LoadingRows,
-} from "@/components/list-parts"
+import { ReadProblem } from "@/components/day-section"
+import { Facts, ListNote, LoadingRows } from "@/components/list-parts"
 import { LooksPaid } from "@/components/looks-paid"
 import { useThingTitle } from "@/components/things/context"
 import { useLooksPaid } from "@/hooks/use-looks-paid"
 import { usePages } from "@/hooks/use-pages"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
 import { thingHref } from "@/lib/things"
 import { documentParams } from "@/lib/viewer-url"
@@ -32,7 +29,7 @@ export function BillDetail({
   asTitle: boolean
   now: Date
 }) {
-  const { state, retry } = usePages<ObligationItem, undefined>(
+  const { state, retry, reload } = usePages<ObligationItem, undefined>(
     String(id),
     async (_offset, signal) => {
       if (id === null)
@@ -53,15 +50,15 @@ export function BillDetail({
         : result
     }
   )
-  const actions = useLooksPaid()
+  const actions = useLooksPaid(useWorkChanged(reload))
   const row = state.status === "ready" ? state.page.rows[0] : undefined
   useThingTitle(asTitle ? (row?.action ?? null) : null)
 
   if (state.status === "loading")
     return <LoadingRows label="Loading…" rows={2} />
   if (state.status !== "ready")
-    return <LoadFailed message="Couldn't load this bill." onRetry={retry} />
-  if (row === undefined) return <ListNote>This one is not there.</ListNote>
+    return <ReadProblem text="Couldn't load this bill." onRetry={retry} />
+  if (row === undefined) return <ListNote>This bill is gone.</ListNote>
 
   const amount = amountOf(row)
   return (

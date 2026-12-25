@@ -209,7 +209,7 @@ private struct UpdateStanding: View {
     private func approve(_ offer: EidoUpdate.Offer) -> some View {
         WorkButton(
             title: "Install \(UpdateWords.short(offer.commit))", isWorking: model.work == .approving, style: .primaryWide,
-            symbol: "faceid"
+            symbol: Biometry.here.symbol
         ) {
             Task { await model.approve(offer) }
         }

@@ -4,7 +4,7 @@ import Foundation
 /// the web app's (`gate-audit-actions.ts`), so a row reads the same on both.
 enum ActivityWords {
     /// What a row says happened: the gate's own sentence when it sent one, else the action's label.
-    static func title(_ entry: ActivityEntry) -> String { entry.description ?? label(entry.action) }
+    static func title(_ entry: ActivityEntry) -> String { entry.description.map(ApprovalText.line) ?? label(entry.action) }
 
     /// An action this version has no words for, which only a newer gate writes, is read out as words.
     static func label(_ action: String) -> String {
@@ -39,7 +39,10 @@ enum ActivityWords {
     }
 
     /// A connector by the name people know it by. Any other name is shown as sent.
-    static func place(_ connector: String) -> String { places[connector] ?? connector }
+    static func place(_ connector: String) -> String { places[connector] ?? ApprovalText.line(connector) }
+
+    /// What a change or a to-do is called, on screen. Nil when it has no name.
+    static func name(_ title: String?) -> String? { title.flatMap { $0.isEmpty ? nil : ApprovalText.line($0) } }
 
     private static let places: [String: String] = [
         "gmail": "Gmail",
@@ -242,12 +245,12 @@ enum ActivityWords {
         "inference.routes.changed": "You changed which AI models are used",
         "inference.key.set": "You saved an AI model key",
         "inference.key.remove": "You removed an AI model key",
-        "settings.tools.changed": "You changed what Ask may do in Settings",
-        "settings.tool_call.ok": "Ask used a settings tool",
-        "settings.tool_call.proposed": "Ask suggested a settings change",
-        "settings.tool_call.refused": "Ask was refused a settings tool",
-        "settings.tool_call.invalid": "Ask used a settings tool wrongly",
-        "settings.tool_call.error": "A settings tool did not work for Ask",
+        "settings.tools.changed": "You changed what the chat may do to your settings",
+        "settings.tool_call.ok": "The chat used a settings tool",
+        "settings.tool_call.proposed": "The chat suggested a settings change",
+        "settings.tool_call.refused": "The chat was refused a settings tool",
+        "settings.tool_call.invalid": "The chat used a settings tool wrongly",
+        "settings.tool_call.error": "A settings tool did not work for the chat",
         "setup.setting.changed": "You changed a setting of eido",
         "setup.repair": "You had eido repair itself",
         "assistant.access.changed": "You changed what Claude can do",
@@ -353,8 +356,10 @@ enum ActivityWords {
         "connector_open": "waiting before trying again after errors",
         "connector_unavailable": "the connector is turned off or not set up",
         "item_changed": "the item changed in Things since eido changed it",
+        "item_unreadable": "eido could not read the item in Things",
         "missing_approval": "it was not approved",
         "no_full_disk_access": "the Mac does not allow it",
+        "old_text_not_kept": "what stood there could not be kept for Undo",
         "outcome_unresolved": "an earlier try may have gone through",
         "permission_denied": "the Mac does not allow it",
         "session_unavailable": "the Mac was signed out or its helper was not running",

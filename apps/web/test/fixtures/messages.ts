@@ -122,12 +122,6 @@ function preparedFor(
   }
 }
 
-/** The first eight bytes of a base64url challenge as grouped hex, computed with Buffer. */
-function challengeHex(challenge: string): string {
-  const hex = Buffer.from(challenge, "base64url").subarray(0, 8).toString("hex")
-  return `${hex.slice(0, 4)} ${hex.slice(4, 8)} ${hex.slice(8, 12)} ${hex.slice(12, 16)}`
-}
-
 /** A checked, ready-to-sign list for `list`. */
 function preparedAllowlist(list: GateMessagesAllowlist): PreparedAllowlist {
   const prepared = preparedFor(list)
@@ -138,7 +132,6 @@ function preparedAllowlist(list: GateMessagesAllowlist): PreparedAllowlist {
 }
 
 export {
-  challengeHex,
   CONTROL_ID,
   direct,
   email,

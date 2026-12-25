@@ -14,7 +14,7 @@ enum ApprovalFixture {
         _ kind: String, _ payload: String, id: String = "intent-1", nonce: String = "nonce-1", injection: InjectionFlag? = nil
     ) throws -> CheckedApproval {
         try CheckedApproval(PreparedApproval(
-            intentId: id, kind: kind, origin: "task", payload: payload, payloadHash: hash(payload), nonce: nonce,
+            intentId: id, kind: kind, party: "eido", origin: "task", payload: payload, payloadHash: hash(payload), nonce: nonce,
             documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil, injection: injection))
     }
 
@@ -59,7 +59,7 @@ struct ApprovalContentTests {
              args: #"{"bcc":["d@example.com"],"body":"Hello there","cc":["c@example.org"],"draftId":"draft-7","subject":"Slides","to":["a@example.com","b@example.com"]}"#,
              beside: #","connector":"gmail","from":"sam@example.com","recipientDomains":[{"domain":"example.com","kind":"business"},{"domain":"example.org","kind":"provider"}],"sensitivity":"sensitive""#,
              seen: ["a@example.com", "b@example.com", "c@example.org", "d@example.com", "Hello there", "Slides",
-                    "draft-7", "Gmail", "sam@example.com", "To, Business", "Cc, Personal", "Bcc, hidden from the others, Business",
+                    "draft-7", "Sending uses up this draft, so it leaves your drafts", "Gmail", "sam@example.com", "To, Business", "Cc, Personal", "Bcc, hidden from the others, Business",
                     "Sensitive"]),
         Case(kind: "email.draft",
              args: #"{"body":"Words","inReplyToMessageId":"m-9","subject":"","to":["a@example.com"]}"#,
@@ -125,6 +125,19 @@ struct ApprovalContentTests {
         for words in item.seen {
             #expect(shown.contains { $0.contains(words) }, "\(words) is missing from \(shown)")
         }
+    }
+
+    @Test("new tags of a to-do say that they replace the ones it has, and those of a new to-do do not", arguments: [
+        (#"["Boat"]"#, "Boat"), ("[]", "None"),
+    ])
+    func tagsReplace(tags: String, shown: String) throws {
+        let change = try #require(try ApprovalFixture.content("things.update_todo", args: #"{"id":"td-1","tags":\#(tags)}"#))
+        let field = try #require(change.fields.first { $0.id == "tags" })
+        #expect(field.value == shown)
+        #expect(field.remark == "This replaces all the tags the to-do has now")
+        let new = try #require(try ApprovalFixture.content("things.add_todo", args: #"{"tags":\#(tags),"title":"Order rope"}"#))
+        #expect(new.fields.first { $0.id == "tags" }?.value == shown)
+        #expect(new.fields.allSatisfy { $0.remark == nil })
     }
 
     @Test("a field this app does not know is shown by its own name, for every kind", arguments: ApprovalContentTests.cases)
@@ -275,7 +288,7 @@ struct ApprovalContentTests {
         ("email.archive", #"{"messageIds":["1","2","3"]}"#, "Archive 3 messages"),
         ("email.markRead", #"{"messageIds":["1"],"read":false}"#, "Mark 1 message unread"),
         ("calendar.create", #"{"allDay":false,"end":"2027-01-07T16:00:00Z","entity":"p","start":"2027-01-07T15:00:00Z","title":"Lunch"}"#, "Create event: Lunch"),
-        ("messages.send", #"{"conversation":"c","service":"SMS","text":"Hi","to":"+15550100"}"#, "Message to +15550100"),
+        ("messages.send", #"{"conversation":"c","service":"SMS","text":"Hi","to":"+15550100"}"#, "Text to +15550100"),
         ("things.complete_todo", #"{"id":"td-1"}"#, "Complete a to-do"),
         ("things.add_todo", #"{"title":"Order rope"}"#, "Order rope"),
     ])
@@ -374,9 +387,13 @@ struct ApprovalTextTests {
         #expect(ApprovalText.line("a" + String(repeating: " ", count: 30) + "b") == "a[30 spaces]b")
     }
 
-    @Test("two hundred thousand characters take a moment, whatever they are", arguments: [
-        "\u{200C}", " \n", "\u{0301}", "\u{1F469}\u{200D}", "x", "x ",
-    ])
+    /// Each makes one character of any length to Swift, or a run that has to be written out.
+    static let slowUnits = [
+        "\u{200C}", " \n", "\r\n\u{0301}", "\u{0301}", "\u{0301}\u{0323}", "\u{1F469}\u{200D}", "\u{1F3FB}", "\u{1100}",
+        "\u{0915}\u{094D}", "\u{FF9E}", "\u{1F1EB}", "x", "x ",
+    ]
+
+    @Test("two hundred thousand characters take a moment, whatever they are", arguments: ApprovalTextTests.slowUnits)
     func long(unit: String) {
         let text = String(repeating: unit, count: 200_000 / unit.unicodeScalars.count)
         var pieces: [String] = []
@@ -387,6 +404,71 @@ struct ApprovalTextTests {
         }
         #expect(!pieces.isEmpty)
         #expect(took < .seconds(20))
+        // Small enough to draw, and each with places to break a line.
+        #expect(pieces.allSatisfy { $0.unicodeScalars.count <= 1500 })
+        #expect(pieces.allSatisfy { piece in piece.allSatisfy { character in character.unicodeScalars.count <= 12 } })
+    }
+
+    @Test("a character of too many parts shows the first ones and names the rest")
+    func longCharacter() {
+        let jamo = String(repeating: "\u{1100}", count: 15)
+        #expect(ApprovalText.visible(jamo) == String(repeating: "\u{1100}", count: 12) + "[U+1100][U+1100][U+1100]")
+        let four = Array(repeating: "\u{1F469}", count: 4).joined(separator: "\u{200D}")
+        let shown = ApprovalText.visible(four + "\u{200D}\u{1F469}")
+        #expect(Array(shown.unicodeScalars) == Array((four + "[U+200D]\u{1F469}").unicodeScalars))
+    }
+
+    @Test("a box gets no more marks on one character than can be told apart, and says which it left out")
+    func marksInABox() {
+        let hostile = "e" + String(repeating: "\u{0301}", count: 5) + "f"
+        #expect(Array(ApprovalText.withoutUnseen(hostile).unicodeScalars) == Array("e\u{0301}\u{0301}\u{0301}f".unicodeScalars))
+        let shown = ApprovalText.unseenLines("fine\n" + hostile)
+        #expect(shown.map { Array($0.unicodeScalars) } == Array("e\u{0301}\u{0301}\u{0301}[U+0301][U+0301]f".unicodeScalars))
+        // A joiner between the marks does not start the count again.
+        let joined = "\u{628}" + String(repeating: "\u{64B}\u{200D}", count: 1000)
+        #expect(ApprovalText.withoutUnseen(joined).unicodeScalars.count <= 8)
+    }
+
+    @Test("a proposal whose text would hold up the form can't be edited here, and any other can", arguments: [
+        ("Hello \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}", true),
+        ("e" + String(repeating: "\u{0301}", count: 5000), false),
+    ])
+    func editable(text: String, canEdit: Bool) throws {
+        let approval = try ApprovalFixture.checked(
+            "things.add_todo", #"{"args":{"notes":"\#(text)","title":"Order rope"},"kind":"things.add_todo"}"#)
+        #expect(EditForm.canEdit(approval) == canEdit)
+        #expect(ApprovalContent(approval, clock: ApprovalFixture.clock) != nil)
+    }
+
+    @Test("a text cut in pieces parts a character only when it is longer than a piece")
+    func piecesOfOneCharacter() {
+        let whole = "a" + String(repeating: "\u{0301}", count: 4000)
+        let pieces = ApprovalText.pieces("bb\n" + whole)
+        #expect(pieces.map { $0.unicodeScalars.count } == [2, 1500, 1500, 1001])
+        #expect(pieces.dropFirst().flatMap { Array($0.unicodeScalars) } == Array(whole.unicodeScalars))
+    }
+
+    @Test("two hundred thousand characters are cleared for a box in a moment too", arguments: ApprovalTextTests.slowUnits)
+    func longInABox(unit: String) {
+        let text = String(repeating: unit, count: 200_000 / unit.unicodeScalars.count)
+        var kept = ""
+        let took = ContinuousClock().measure {
+            kept = ApprovalText.withoutUnseen(text)
+            _ = ApprovalText.unseenLines(text)
+        }
+        switch unit {
+        case "\u{200C}": #expect(kept.isEmpty)
+        case "x", "x ": #expect(kept.unicodeScalars.count == 200_000)
+        default: #expect(!kept.isEmpty)
+        }
+        #expect(took < .seconds(20))
+    }
+
+    @Test("a long run of marks is written out in full")
+    func manyMarks() {
+        let shown = ApprovalText.visible("e" + String(repeating: "\u{0301}", count: 1000))
+        #expect(shown.unicodeScalars.count == 4 + 997 * 8)
+        #expect(shown.hasSuffix("[U+0301][U+0301]"))
     }
 
     @Test("a text that hides its length is not shown whole", arguments: [
@@ -395,18 +477,37 @@ struct ApprovalTextTests {
         String(repeating: "\u{1F469}\u{200D}", count: 1000) + "\u{1F469}",
     ])
     func hiddenLength(text: String) throws {
-        let start = try #require(ApprovalText.excerpt(ApprovalText.visible(text)))
-        #expect(start.unicodeScalars.count <= 421)
+        let shown = ApprovalText.visible(text)
+        let excerpt = try #require(ApprovalText.excerpt(shown))
+        #expect(excerpt.start.unicodeScalars.count <= 421)
+        // The start ends with a mark of its own, which is not of the text.
+        #expect(excerpt.left == shown.unicodeScalars.count - (excerpt.start.unicodeScalars.count - 1))
     }
 
     @Test("a short text is shown whole, and a long one says it goes on")
     func excerpts() throws {
         #expect(ApprovalText.excerpt("Hello there.") == nil)
         let long = Array(repeating: "word", count: 400).joined(separator: " ")
-        let start = try #require(ApprovalText.excerpt(long))
-        #expect(start.hasSuffix("word\u{2026}"))
-        #expect(start.count < 430)
-        #expect(ApprovalText.excerpt(Array(repeating: "x", count: 40).joined(separator: "\n")) != nil)
+        let excerpt = try #require(ApprovalText.excerpt(long))
+        // 84 whole words and the spaces between them, out of 1,999 characters.
+        #expect(excerpt.start == Array(repeating: "word", count: 84).joined(separator: " ") + "\u{2026}")
+        #expect(excerpt.left == 1580)
+        let lines = try #require(ApprovalText.excerpt(Array(repeating: "x", count: 40).joined(separator: "\n")))
+        #expect(lines.start == Array(repeating: "x", count: 12).joined(separator: "\n") + "\u{2026}")
+        #expect(lines.left == 56)
+    }
+
+    @Test("a long text without a space shows where it starts, and how much is left")
+    func longWord() throws {
+        let said = "Hi Ada, the notes are here: "
+        let link = "https://example.com/notes?page=" + String(repeating: "a", count: 19_000)
+        let excerpt = try #require(ApprovalText.excerpt(said + link))
+        #expect(excerpt.start == String((said + link).prefix(420)) + "\u{2026}")
+        #expect(excerpt.left == 28 + 31 + 19_000 - 420)
+
+        let unspaced = try #require(ApprovalText.excerpt(String(repeating: "\u{65E5}", count: 1000)))
+        #expect(unspaced.start == String(repeating: "\u{65E5}", count: 420) + "\u{2026}")
+        #expect(unspaced.left == 580)
     }
 
     @Test("the reader's pieces hold the whole text and nothing else", arguments: [
@@ -431,11 +532,11 @@ struct ApprovalWordsTests {
     @Test("the outcome never claims more than the gate reported", arguments: [
         (DecisionResult.Execution.executed, "email.send", "Sent."),
         (.executed, "things.add_todo", "Done."),
-        (.refused, "email.send", "Eido refused it. Nothing was sent."),
-        (.refused, "file.move", "Eido refused it. Nothing was changed."),
+        (.refused, "email.send", "eido refused it. Nothing was sent."),
+        (.refused, "file.move", "eido refused it. Nothing was changed."),
         (.failed, "email.send", "It did not go through. What eido did says why and what to do."),
         (.unknown, "email.reply", "Approved, but eido can't tell whether the email was sent. Look in Sent before you try again."),
-        (.unknown, "calendar.create", "Eido can't tell whether this went through. Check where it was going. Eido won't do it again."),
+        (.unknown, "calendar.create", "eido can't tell whether this went through. Check where it was going. eido won't do it again."),
     ])
     func outcomes(execution: DecisionResult.Execution, kind: String, text: String) {
         let outcome = ApprovalOutcome.approved(execution, kind: kind)

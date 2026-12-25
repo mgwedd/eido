@@ -3,11 +3,11 @@
 import * as React from "react"
 import { Library } from "lucide-react"
 import { CollectionDetail } from "@/components/collection-detail"
+import { ReadProblem } from "@/components/day-section"
 import {
   CardFoot,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
   RowLink,
@@ -75,8 +75,8 @@ export function CollectionsView({
     return <LoadingRows label="Loading collections…" rows={3} />
   if (list.kind === "failed")
     return (
-      <LoadFailed
-        message="Couldn't load collections."
+      <ReadProblem
+        text="Couldn't load collections."
         onRetry={() => {
           setList({ kind: "loading" })
           setAttempt((count) => count + 1)

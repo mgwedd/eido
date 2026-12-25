@@ -1,10 +1,16 @@
 import type { DatabaseSync } from "node:sqlite"
-import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
 import type { IntentClient, IntentProposal } from "@eido/gate"
 import { writeQueueFor } from "../db/write-queue"
+import { notedGate } from "../propose/noted"
 import { validateTriageConfig } from "./config"
 import type { TriageConfig } from "./config"
 import {
+  confirmCardNote,
   confirmFieldTarget,
   pendingConfirmCard,
   withConfirmFieldGuard,
@@ -47,7 +53,8 @@ type Decision = { disposition: Disposition; reason?: string; intentId?: string }
 
 async function propose(
   deps: TriageDeps,
-  event: TriageEvent
+  event: TriageEvent,
+  now: Date
 ): Promise<Decision> {
   const build = deps.cards[event.kind]
   const proposal = build === undefined ? undefined : await build(event)
@@ -67,7 +74,14 @@ async function propose(
           )
     if (existing !== undefined)
       return { disposition: "card", intentId: existing }
-    const stored = await deps.gate.propose({ ...proposal, origin: "proactive" })
+    const gate =
+      target === undefined
+        ? deps.gate
+        : notedGate(
+            deps.gate,
+            confirmCardNote(deps.db, target.extractionId, target.field, now)
+          )
+    const stored = await gate.propose({ ...proposal, origin: "proactive" })
     // A policy-refused intent resolves as a stored, rejected intent; it is no card.
     if (stored.state === "rejected")
       return {
@@ -78,6 +92,10 @@ async function propose(
   } catch (error) {
     if (error instanceof GateRequestError)
       return { disposition: "digest", reason: `gate_refused:${error.code}` }
+    // The card may be there: its id stays noted for the field, and the next one to want a card for
+    // it asks the gate about that one first.
+    if (error instanceof GateUnconfirmedError)
+      return { disposition: "digest", reason: "gate_unconfirmed" }
     if (error instanceof GateUnavailableError)
       return { disposition: "digest", reason: "gate_unavailable" }
     throw error
@@ -101,7 +119,7 @@ async function run(
       } else if (cardsToday >= cfg.cardBudget.perDay) {
         decision = { disposition: "digest", reason: "budget" }
       } else {
-        decision = await propose(deps, event)
+        decision = await propose(deps, event, now)
       }
       await writeQueueFor(deps.db).run(() => {
         decideEvent(deps.db, event.id, { ...decision, decidedAt })

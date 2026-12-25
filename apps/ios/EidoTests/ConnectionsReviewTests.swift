@@ -132,6 +132,32 @@ struct ConnectionsReviewTests {
         ])
     }
 
+    @Test("a paused connection whose tools are the same still shows what one of them may now do")
+    func sameTools() async throws {
+        let t = try Self()
+        let hash = "f78bd029dd2ba5620d831bdfe8c7f6e79cf62ad3f0309a9311e6977ab81a2017"
+        let paused = { (hash: String) in
+            try connectionsTestConnector("drive", #""enabled":false,"drift":{"added":[],"removed":[]},"update":{"manifestHash":"\#(hash)","added":["file_move: defaultTier \"approval\""],"removed":["file_move: defaultTier \"forbidden\""]}"#)
+        }
+        await t.model.openReview(try paused(hash))
+        let review = try #require(t.model.review)
+        #expect(review.isPaused)
+        #expect(review.new.map(\.detail) == [#"defaultTier "approval""#])
+        #expect(review.gone.map(\.detail) == [#"defaultTier "forbidden""#])
+        #expect(review.places.isEmpty)
+        // Only the rules that were listed can be signed.
+        await t.model.openReview(try paused(String(repeating: "a", count: 64)))
+        #expect(t.model.review == nil)
+    }
+
+    @Test("without the whole difference, equal tool names are not called no change")
+    func namesOnly() async throws {
+        let t = try Self()
+        await t.model.openReview(try t.drifted(added: ""))
+        let review = try #require(t.model.review)
+        #expect(review.unchanged.hasPrefix("The names of its tools are the same. Your Mac doesn't say what else changed"))
+    }
+
     @Test("rules whose hosts or scopes can't be read can't be opened", arguments: [
         #"{"name":"drive","operations":[{"name":"file_move"}]}"#,
         #"{"auth":{"scopes":[]},"egress":{"hosts":[{"host":"files.example.com"}]},"name":"drive","operations":[{"name":"file_move"}]}"#,

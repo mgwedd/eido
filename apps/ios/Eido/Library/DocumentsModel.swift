@@ -27,11 +27,24 @@ final class DocumentsModel {
     private var asked = ""
     private var task: Task<Void, Never>?
 
-    init(core: CoreClient, entity: String?, onRefused: @escaping @MainActor () async -> Bool) {
+    init(
+        core: CoreClient, entity: String?, search: String = "", onRefused: @escaping @MainActor () async -> Bool
+    ) {
         self.core = core
         self.entity = entity
         self.onRefused = onRefused
-        list = Self.list(of: core, query: "", entity: entity, onRefused: onRefused)
+        let words = Self.normalised(search)
+        list = Self.list(of: core, query: words, entity: entity, onRefused: onRefused)
+        asked = words
+        query = search
+    }
+
+    /// The same list, to be opened at full size.
+    var shown: [String: String] {
+        var params: [String: String] = [:]
+        if let entity { params["entity"] = entity }
+        if isSearch { params["q"] = Self.normalised(query) }
+        return params
     }
 
     var isSearch: Bool { !Self.normalised(query).isEmpty }

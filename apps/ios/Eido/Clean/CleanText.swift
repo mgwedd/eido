@@ -284,7 +284,7 @@ enum CleanText {
     /// "Ada Moreau, slip 22 and more", to name a saved text by what is in it. The Mac can't say what
     /// that is while its keychain is locked.
     static func name(_ preview: [String], count: Int) -> String {
-        let shown = preview.filter { !$0.isEmpty }
+        let shown = preview.filter { !$0.isEmpty }.map(ApprovalText.line)
         guard !shown.isEmpty else {
             return count == 0 ? "A saved text" : count == 1 ? "1 detail" : "\(count) details"
         }

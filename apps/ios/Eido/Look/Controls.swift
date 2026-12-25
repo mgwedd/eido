@@ -94,6 +94,12 @@ struct Chip: View {
     }
 }
 
+/// A small mark at the end of a row, with what it means for VoiceOver.
+struct RowBadge: Equatable, Sendable {
+    let symbol: String
+    let spoken: String
+}
+
 /// How many wait for the owner, in the waiting colour. What holds it says so in words.
 struct WaitingCount: View {
     let count: Int
@@ -118,6 +124,7 @@ struct ThingRow<Leading: View, Trailing: View>: View {
     var opens = false
     /// What VoiceOver says before the title, for a state shown only by the mark.
     var spokenState: String?
+    var badge: RowBadge?
     var action: (() -> Void)?
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
@@ -150,6 +157,12 @@ struct ThingRow<Leading: View, Trailing: View>: View {
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
+            if let badge {
+                Image(systemName: badge.symbol)
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
             if opens {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
@@ -162,7 +175,8 @@ struct ThingRow<Leading: View, Trailing: View>: View {
         .frame(minHeight: 52)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([spokenState, title, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel(
+            [spokenState, title, detail, badge?.spoken].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(action == nil ? [] : .isButton)
     }
 }
@@ -170,11 +184,12 @@ struct ThingRow<Leading: View, Trailing: View>: View {
 extension ThingRow where Trailing == EmptyView {
     init(
         title: String, detail: String? = nil, detailColor: Color = Palette.muted, opens: Bool = false,
-        spokenState: String? = nil, action: (() -> Void)? = nil, @ViewBuilder leading: () -> Leading
+        spokenState: String? = nil, badge: RowBadge? = nil, action: (() -> Void)? = nil,
+        @ViewBuilder leading: () -> Leading
     ) {
         self.init(
             title: title, detail: detail, detailColor: detailColor, opens: opens, spokenState: spokenState,
-            action: action, leading: leading, trailing: { EmptyView() })
+            badge: badge, action: action, leading: leading, trailing: { EmptyView() })
     }
 }
 

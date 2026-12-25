@@ -78,7 +78,7 @@ private struct ApprovalPane: View {
 
     var body: some View {
         // Another payload, or the reader, starts from its top.
-        FootedPage(place: "\(model.version) \(reading?.id ?? "")") {
+        ReadingPage(place: "\(model.version) \(reading?.id ?? "")") {
             page
         } foot: {
             ApprovalBar(
@@ -113,6 +113,7 @@ private struct ApprovalPane: View {
                 isTurningDown = false
                 Task { await model.turnDown(reason) }
             }
+            .demoMark(session.isDemo)
         }
         .sheet(isPresented: $isEditing) { editor }
     }
@@ -161,9 +162,11 @@ private struct ApprovalPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ApprovalBody(
-                content: content, names: names, state: state, session: session, original: model.original
+                content: content, names: names.unless(model.facts), state: state, session: session,
+                original: model.original
             ) { reading = $0 }
                 .environment(\.flowIsDrawn, !isStillRunning)
+            if let facts = model.facts { ApprovalFactsView(facts: facts) { reading = $0 } }
             ApprovalOrigin(approval: approval, waited: waited, session: session)
         }
     }
@@ -219,7 +222,9 @@ private struct ApprovalPane: View {
 
     private func announce(_ step: ApprovalModel.Step) {
         switch step {
-        case .decided(let outcome): say(outcome.text)
+        case .decided(let outcome):
+            session.decided()
+            say(outcome.text)
         case .gone(let problem), .blocked(let problem): say(problem.message)
         case .unconfirmed(let text): say(text)
         case .loading, .ready: break

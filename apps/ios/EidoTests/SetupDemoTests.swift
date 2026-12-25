@@ -50,6 +50,8 @@ struct SetupDemoTests {
         let model = t.session.update
         await model.read()
         #expect(model.title == "A newer eido is ready")
+        // Installing stays off for a moment after an offer comes on screen.
+        #expect(await waitUntil { model.canInstall })
         await model.approve(try #require(model.loader.value?.offer))
         #expect(model.note == nil)
         await model.read()

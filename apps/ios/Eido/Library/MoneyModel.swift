@@ -31,16 +31,17 @@ final class MoneyModel {
     private let core: CoreClient
     private let onRefused: @MainActor () async -> Bool
 
-    init(core: CoreClient, onRefused: @escaping @MainActor () async -> Bool) {
+    init(core: CoreClient, account: String? = nil, onRefused: @escaping @MainActor () async -> Bool) {
         let choices = Choices()
         self.core = core
         self.onRefused = onRefused
         known = choices
-        list = Self.list(of: core, account: nil, choices: choices, onRefused: onRefused)
+        list = Self.list(of: core, account: account, choices: choices, onRefused: onRefused)
         bank = Loader(onRefused: onRefused) {
             let accounts = try await core.bankAccounts()
             return Bank(isConnected: accounts != nil, accounts: accounts ?? [])
         }
+        self.account = account
     }
 
     /// The accounts to choose from. With one there is nothing to choose.
@@ -68,6 +69,9 @@ final class MoneyModel {
 
 /// The words of the money card.
 enum MoneyText {
+    /// An account or a transaction as the bank names it. Whoever was paid can choose the words.
+    static func name(_ text: String) -> String { ApprovalText.line(text) }
+
     /// "Dec 5, Checking", then whose it is when the list holds more than one person's or company's,
     /// and the bill it paid.
     static func detail(
@@ -75,7 +79,7 @@ enum MoneyText {
     ) -> String {
         let day = LibraryDate.posted(row.postedAt, now: now, locale: locale)
         return [day, row.account.name, namesEntity ? row.entity.name : nil, row.linkedObligation?.action]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            .compactMap { $0 }.filter { !$0.isEmpty }.map(ApprovalText.line).joined(separator: ", ")
     }
 
     static func namesEntity(in rows: [BankTransaction]) -> Bool { Set(rows.map(\.entity.id)).count > 1 }

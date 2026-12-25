@@ -2,6 +2,7 @@ import type {
   GateInferenceRemoteReply,
   GateInferenceRemoteRequest,
   GateInferenceRoutes,
+  InferenceVendor,
 } from "@eido/schemas"
 import { estimateTokens } from "./budget"
 import { newBoundary, renderContent } from "./fence"
@@ -66,10 +67,12 @@ export const carriesProtonMail = (req: InferenceRequest): boolean =>
  * model round can spoil only its own summary: the reply is parsed as summary lines and nothing
  * else, and no tool is offered.
  * `step` names which provider of the matching bucket answers (0 is its `provider`, n is
- * `escalateTo[n - 1]`); step 0 is left off the wire, where it is the default.
+ * `escalateTo[n - 1]`); step 0 is left off the wire, where it is the default. `vendor` is the one
+ * core found at that step: the gate matches again, and refuses when it finds another there.
  */
 export function toRemoteRequest(
   req: InferenceRequest,
+  vendor: InferenceVendor,
   step = 0
 ): GateInferenceRemoteRequest {
   if (req.tools !== undefined && req.tools.length > 0) {
@@ -103,14 +106,15 @@ export function toRemoteRequest(
         }),
     ...(req.jsonSchema === undefined ? {} : { jsonSchema: req.jsonSchema }),
     ...(req.maxTokens === undefined ? {} : { maxTokens: req.maxTokens }),
+    vendor,
     ...(step === 0 ? {} : { step }),
   }
 }
 
-/** The remote provider: answers from the bucket's `provider`, or from one step of its chain. */
-export interface RemoteProvider extends ModelClient {
-  /** A client whose every call names `step` in the gate request (see `toRemoteRequest`). */
-  atStep(step: number): ModelClient
+/** The remote provider: answers from one vendor step of the bucket's chain. */
+export interface RemoteProvider {
+  /** A client whose every call names `step` and its vendor to the gate (see `toRemoteRequest`). */
+  atStep(step: number, vendor: InferenceVendor): ModelClient
 }
 
 /**
@@ -122,14 +126,15 @@ export interface RemoteProvider extends ModelClient {
 export function createRemoteClient(
   gate: Pick<InferenceGate, "remote">
 ): RemoteProvider {
-  const atStep = (step: number): ModelClient => ({
-    async complete(req, opts) {
-      const request = toRemoteRequest(req, step)
-      const reply = await gate.remote(request, opts)
-      return resultOf(request, reply)
-    },
-  })
-  return { complete: (req, opts) => atStep(0).complete(req, opts), atStep }
+  return {
+    atStep: (step, vendor) => ({
+      async complete(req, opts) {
+        const request = toRemoteRequest(req, vendor, step)
+        const reply = await gate.remote(request, opts)
+        return resultOf(request, reply)
+      },
+    }),
+  }
 }
 
 function resultOf(

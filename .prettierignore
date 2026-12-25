@@ -12,3 +12,4 @@ packages/schemas/src/generated/
 .claude/settings.local.json
 apps/helper/.build/
 apps/helper/.swiftpm/
+packages/schemas/vectors/access-rules-vectors.json

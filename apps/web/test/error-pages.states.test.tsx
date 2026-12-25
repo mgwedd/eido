@@ -49,7 +49,7 @@ describe("error pages", () => {
     expect(html).not.toContain("Reference")
   })
 
-  it("Try again calls reset", () => {
+  it("Retry calls reset", () => {
     const reset = vi.fn()
     const container = document.createElement("div")
     document.body.append(container)
@@ -58,7 +58,7 @@ describe("error pages", () => {
       root.render(<ErrorPage error={failure} reset={reset} />)
     })
     const retry = [...container.querySelectorAll("button")].find(
-      (b) => b.textContent === "Try again"
+      (b) => b.textContent === "Retry"
     )
     act(() => {
       retry?.click()

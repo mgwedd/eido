@@ -31,11 +31,12 @@ struct ActivityDayView: View {
     @ViewBuilder
     private func fold(_ group: ActivityDeed.Group, title: (Int) -> String) -> some View {
         let deeds = day.of(group)
+        let count = day.count(group)
         if !deeds.isEmpty {
             let key = "\(day.id.timeIntervalSince1970) \(group)"
             let isOpen = unfolded.contains(key)
             VStack(alignment: .leading, spacing: 0) {
-                ActivityFoldButton(title: title(deeds.count), count: deeds.count, isOpen: isOpen) { toggle(key) }
+                ActivityFoldButton(title: title(count), count: count, isOpen: isOpen) { toggle(key) }
                 if isOpen {
                     ThingRows { ForEach(deeds) { row($0) } }.padding(.leading, 12)
                 }
@@ -49,7 +50,9 @@ struct ActivityDayView: View {
 
     @ViewBuilder
     private func row(_ deed: ActivityDeed) -> some View {
-        if deed.intentId != nil {
+        if let run = deed.run {
+            ActivityRunRow(run: run, open: { open(deed) })
+        } else if deed.intentId != nil {
             ActivityDeedRow(
                 deed: deed, todo: deed.entry.thingsTodoId.flatMap { todos[$0] }, changes: changes, open: { open(deed) })
         } else {
@@ -118,11 +121,30 @@ private struct ActivityBracket: Shape {
     }
 }
 
+/// Many changes one after another, in one line. What it changed, Undo and Stop are behind it.
+private struct ActivityRunRow: View {
+    let run: ActivityRun
+    let open: () -> Void
+
+    var body: some View {
+        let undone = run.undone == run.changes ? "All undone" : run.undone > 0 ? "\(run.undone) undone" : nil
+        ThingRow(
+            title: ActivityRunWords.title(run),
+            detail: [ActivityRunWords.span(run), undone].compactMap { $0 }.joined(separator: ", "), opens: true,
+            spokenState: undone == nil ? FlowState.done.spoken : nil, action: open
+        ) {
+            StateDot(state: .done)
+        }
+    }
+}
+
 /// One change. It opens its own screen, and Undo is beside it while it can be undone.
-private struct ActivityDeedRow: View {
+struct ActivityDeedRow: View {
     let deed: ActivityDeed
     let todo: ActivityTodo?
     let changes: ActivityChanges
+    /// Off while the whole run it is in is being undone.
+    var offersUndo = true
     let open: () -> Void
 
     private var id: String { deed.entry.target }
@@ -138,7 +160,7 @@ private struct ActivityDeedRow: View {
             } trailing: {
                 undo
             }
-            if let note = changes.notes[id], note.isProblem {
+            if let note = changes.notes[id], note.isProblem || !note.left.isEmpty {
                 ActivityNoteView(note: note).padding(.bottom, 8)
             }
         }
@@ -154,7 +176,7 @@ private struct ActivityDeedRow: View {
     private var undo: some View {
         if changes.running.contains(id) {
             ProgressView().accessibilityLabel("Undoing")
-        } else if deed.undo == .available {
+        } else if deed.undo == .available, offersUndo {
             Button("Undo", systemImage: "arrow.uturn.backward") { Task { await changes.undo(id) } }
                 .buttonStyle(.quiet)
                 .accessibilityLabel("Undo: \(deed.title(todo))")
@@ -224,7 +246,7 @@ struct ActivityFact: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption).foregroundStyle(Palette.muted)
-            Text(verbatim: value).font(.subheadline).foregroundStyle(Palette.ink)
+            Text(verbatim: ApprovalText.line(value)).font(.subheadline).foregroundStyle(Palette.ink)
         }
         .accessibilityElement(children: .combine)
     }
@@ -235,14 +257,75 @@ struct ActivityNoteView: View {
     let note: ActivityNote
 
     var body: some View {
-        if note.isProblem {
-            ProblemNote(text: note.text)
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                StateDot(state: .done)
-                Text(note.text).foregroundStyle(Palette.ink)
+        VStack(alignment: .leading, spacing: 12) {
+            if note.isProblem {
+                ProblemNote(text: note.text)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    StateDot(state: .done)
+                    Text(note.text).foregroundStyle(Palette.ink)
+                }
+                .accessibilityElement(children: .combine)
             }
+            if !note.left.isEmpty { ActivityLeftView(left: note.left).padding(.leading, 23) }
+        }
+    }
+}
+
+/// What an undo left as it is, with what stood there before, so that the owner can put it back by hand.
+private struct ActivityLeftView: View {
+    let left: [ActivityLeftOver]
+    @State private var showsAll = false
+
+    private static let first = 3
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(showsAll ? left : Array(left.prefix(Self.first))) { over in
+                VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let name = over.name { Text(name).foregroundStyle(Palette.ink) }
+                        Text(over.text).font(.subheadline).foregroundStyle(Palette.muted)
+                    }
+                    .accessibilityElement(children: .combine)
+                    ForEach(over.texts, id: \.field) { part in
+                        ActivityBeforeView(name: part.name, text: part.before ?? "")
+                    }
+                }
+            }
+            if !showsAll, left.count > Self.first {
+                Button("\(left.count - Self.first) more") { showsAll = true }
+                    .buttonStyle(.quiet)
+                    .accessibilityLabel("Show \(left.count - Self.first) more that were not put back")
+            }
+        }
+    }
+}
+
+/// One text as it was before eido changed it.
+private struct ActivityBeforeView: View {
+    let name: String
+    let text: String
+    @State private var isWhole = false
+
+    var body: some View {
+        let shown = ApprovalText.visible(text)
+        let start = isWhole ? nil : ApprovalText.excerpt(shown, characters: 300)?.start
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("The \(name) before").font(.caption).foregroundStyle(Palette.muted)
+                ForEach(Array((start.map { [$0] } ?? ApprovalText.pieces(shown)).enumerated()), id: \.offset) { _, piece in
+                    Text(verbatim: piece).font(.subheadline).foregroundStyle(Palette.ink)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Palette.well, in: RoundedRectangle(cornerRadius: 10))
             .accessibilityElement(children: .combine)
+            RowOrStack {
+                PrivateCopyButton(title: "Copy", text: text)
+                if start != nil { Button("Show all") { isWhole = true }.buttonStyle(.quiet) }
+            }
         }
     }
 }
@@ -258,7 +341,7 @@ extension View {
     func announces(_ changes: ActivityChanges) -> some View {
         onChange(of: changes.notes) { old, new in
             for (id, note) in new where old[id] != note {
-                AccessibilityNotification.Announcement(note.text).post()
+                AccessibilityNotification.Announcement(note.spoken).post()
             }
         }
     }

@@ -193,7 +193,8 @@ struct CleanModelTests {
         await model.copy()
         #expect(mac.bodies("/api/gate/clean/save").isEmpty)
         #expect(pasteboard.puts.count == 1)
-        #expect(model.copied == (days == nil ? .yes(days: nil) : .plain))
+        let copied: CleanModel.Copied = days == nil ? .yes(days: nil) : .plain
+        #expect(model.copied == copied)
     }
 
     @Test("nothing reaches the clipboard once the app is locked")

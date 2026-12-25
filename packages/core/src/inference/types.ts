@@ -101,6 +101,8 @@ export interface InferenceResult {
 
 export interface CompleteOptions {
   signal?: AbortSignal
+  /** The vendors this call may go to, of those the signed list names. Unset, the list alone decides. */
+  outside?: readonly string[]
   /**
    * Hears each piece of reply text as the local server generates it. Only the local client calls
    * it: the remote and Apple providers return whole replies. A request that falls back to the local

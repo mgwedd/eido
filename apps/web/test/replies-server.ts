@@ -34,6 +34,7 @@ export function waits(
   return {
     intentId: "i-1",
     kind: intent.kind,
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload,

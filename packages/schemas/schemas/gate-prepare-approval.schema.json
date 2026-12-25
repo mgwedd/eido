@@ -14,6 +14,12 @@
       "minLength": 1,
       "maxLength": 64
     },
+    "party": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Who asked for it: eido, or a party of the access rules."
+    },
     "origin": {
       "$ref": "gate-intent-origin.schema.json"
     },
@@ -70,6 +76,12 @@
       "description": "`gate` when the gate wrote the rationale itself, as it does for everything a remote assistant proposes. Absent when the model wrote it.",
       "const": "gate"
     },
+    "warning": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "The sentence of a gate-written `rationale` that warns the owner, as it stands there, so the card can mark it. Absent when nothing in it warns."
+    },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
     },
@@ -78,11 +90,15 @@
       "enum": ["tap", "passkey"],
       "maxLength": 10,
       "description": "How the owner approves it now, as in the pending list. After an edit it may need the passkey where a tap was enough, and what the owner had approved of an altered change always takes it (ADR 0024). The gate always sends it."
+    },
+    "about": {
+      "$ref": "gate-approval-about.schema.json"
     }
   },
   "required": [
     "intentId",
     "kind",
+    "party",
     "origin",
     "state",
     "payload",

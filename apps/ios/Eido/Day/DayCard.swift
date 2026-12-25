@@ -5,11 +5,13 @@ struct DayCard: View {
     let session: Session
     let size: ThingSize
     @State private var model: DayModel
+    @State private var notices: DayNoticesModel
 
     init(session: Session, size: ThingSize) {
         self.session = session
         self.size = size
         _model = State(initialValue: DayModel(core: session.core, gate: session.gate, refused: session.refused))
+        _notices = State(initialValue: DayNoticesModel(session: session))
     }
 
     var body: some View {
@@ -25,6 +27,7 @@ struct DayCard: View {
         .reads(model.connections, in: session)
         .reads(model.done, in: session)
         .reads(model.notRun, in: session)
+        .readsNotices(notices, in: session)
     }
 
     private var content: some View {
@@ -38,6 +41,7 @@ struct DayCard: View {
                 if trouble == nil || model.answers > 0 || session.waiting.hasLoaded {
                     DayLine(model: model, session: session, size: size, now: context.date)
                 }
+                if notices.isAny { DayNotices(model: notices, session: session) }
                 if let brief = model.brief.value ?? nil, let today = model.today(context.date) {
                     BriefSection(brief: brief, today: today, model: model, session: session)
                 }

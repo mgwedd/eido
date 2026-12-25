@@ -7,10 +7,11 @@ struct AlteredView: View {
     let copy: AlteredCopy?
     let kind: String
     let isIdle: Bool
+    let isDemo: Bool
     let again: (AlteredCopy) -> Void
     let discard: (String) -> Void
-    /// Long stretches that did not change are cut short until the owner asks for all of it.
-    @State private var showsAll = false
+    /// The text that is open to read whole.
+    @State private var reading: AlteredReading?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -21,13 +22,11 @@ struct AlteredView: View {
             if let copy {
                 approved(copy)
                 if !copy.isIntact { altered(copy) }
-                if !showsAll, isCut(copy) {
-                    Button("Show all of it") { showsAll = true }.buttonStyle(.quiet)
-                }
             }
             Text(copy?.outcome ?? ActivityIssue.nothingHappened(kind)).font(.subheadline).foregroundStyle(Palette.muted)
             if isIdle, copy?.isSettled != true { choices }
         }
+        .sheet(item: $reading) { AlteredReader(reading: $0, isDemo: isDemo) }
     }
 
     private var choices: some View {
@@ -53,10 +52,10 @@ struct AlteredView: View {
                 AlteredCard(title: approvedTitle(copy), isAltered: false) {
                     if copy.approved != nil {
                         ForEach(copy.fields.filter { $0.isMain || $0.isChanged }) { field in
-                            AlteredFieldView(label: field.label, runs: cut(field.text.was), isAltered: false, spoken: nil)
+                            view(field, field.text.was, isAltered: false)
                         }
                     } else {
-                        raw(text)
+                        raw(text, isAltered: false)
                     }
                 }
                 Text("Your Mac matched this copy to your approval.").font(.footnote).foregroundStyle(Palette.muted)
@@ -72,10 +71,10 @@ struct AlteredView: View {
     private func altered(_ copy: AlteredCopy) -> some View {
         AlteredCard(title: copy.altered.approved == nil ? "It says this now" : "Then it said this", isAltered: true) {
             if copy.current == nil {
-                raw(copy.altered.became)
+                raw(copy.altered.became, isAltered: true)
             } else if copy.approved == nil {
                 ForEach(copy.fields) { field in
-                    AlteredFieldView(label: field.label, runs: cut(field.text.now), isAltered: true, spoken: nil)
+                    view(field, field.text.now, isAltered: true)
                 }
             } else {
                 changes(copy.fields.filter(\.isChanged))
@@ -86,8 +85,7 @@ struct AlteredView: View {
     @ViewBuilder
     private func changes(_ changed: [ComparedField]) -> some View {
         ForEach(changed) { field in
-            AlteredFieldView(
-                label: field.label, runs: cut(field.text.now), isAltered: true, spoken: field.spokenChange)
+            view(field, field.text.now, isAltered: true, spoken: field.spokenChange)
         }
         if changed.isEmpty {
             Text("The words are the same, but the record no longer matched what you approved.")
@@ -95,27 +93,29 @@ struct AlteredView: View {
         }
     }
 
+    private func view(_ field: ComparedField, _ runs: [ComparedRun], isAltered: Bool, spoken: String? = nil) -> some View {
+        AlteredFieldView(
+            label: field.label,
+            reading: AlteredReading(
+                id: field.id, title: field.label, runs: WordComparison.written(runs), isAltered: isAltered),
+            spoken: spoken, read: { reading = $0 })
+    }
+
     /// A text that has no fields to show, as it is.
     @ViewBuilder
-    private func raw(_ text: ActivityAltered.Payload) -> some View {
+    private func raw(_ text: ActivityAltered.Payload, isAltered: Bool) -> some View {
         if text.payload.isEmpty {
             Text("Nothing").foregroundStyle(Palette.muted)
         } else {
-            Text(verbatim: showsAll ? text.shown : text.shownStart ?? text.shown).foregroundStyle(Palette.ink)
+            AlteredFieldView(
+                label: nil,
+                reading: AlteredReading(
+                    id: "", title: isAltered ? "What it says now" : "What you approved",
+                    runs: [ComparedRun(text: text.shown, isChanged: false)], isAltered: isAltered),
+                read: { reading = $0 })
         }
         if text.cut {
             Text("Only its start is here.").font(.footnote).foregroundStyle(Palette.muted)
-        }
-    }
-
-    private func cut(_ runs: [ComparedRun]) -> [ComparedRun] { showsAll ? runs : WordComparison.abridged(runs) }
-
-    private func isCut(_ copy: AlteredCopy) -> Bool {
-        if copy.approved == nil, copy.altered.approved?.shownStart != nil { return true }
-        if copy.current == nil, copy.altered.became.shownStart != nil { return true }
-        return copy.fields.contains { field in
-            (field.isMain || field.isChanged) && WordComparison.abridged(field.text.was) != field.text.was
-                || field.isChanged && WordComparison.abridged(field.text.now) != field.text.now
         }
     }
 }
@@ -123,12 +123,63 @@ struct AlteredView: View {
 extension ActivityAltered.Payload {
     /// The text as it is put on screen.
     var shown: String { ApprovalText.visible(payload) }
+}
 
-    /// How much of a text with no fields shows at first. Nil when that is all of it.
-    var shownStart: String? {
-        let most = 1_500
-        let shown = shown
-        return shown.count > most ? "\(shown.prefix(most)) \u{2026}" : nil
+/// A field, or a text with no fields, as it is put on screen: its start in the card and all of it when the
+/// owner asks to read it.
+struct AlteredReading: Identifiable {
+    let id: String
+    let title: String
+    /// Written out already.
+    let runs: [ComparedRun]
+    let isAltered: Bool
+
+    /// The text with its changed words marked.
+    static func marked(_ runs: [ComparedRun], isAltered: Bool) -> AttributedString {
+        var whole = AttributedString()
+        for run in runs {
+            var part = AttributedString(run.text)
+            if run.isChanged {
+                let fill: Color = isAltered ? Palette.stopped : Palette.well
+                let ink: Color = isAltered ? Palette.background : Palette.ink
+                part.inlinePresentationIntent = InlinePresentationIntent.stronglyEmphasized
+                part.backgroundColor = fill
+                part.foregroundColor = ink
+            }
+            whole.append(part)
+        }
+        return whole
+    }
+}
+
+/// All of a long text, drawn a piece at a time as it scrolls.
+private struct AlteredReader: View {
+    let reading: AlteredReading
+    let isDemo: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(WordComparison.pieces(reading.runs).enumerated()), id: \.offset) { _, piece in
+                        Text(piece.isEmpty ? AttributedString(" ") : AlteredReading.marked(piece, isAltered: reading.isAltered))
+                            .foregroundStyle(Palette.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(20)
+            }
+            .background(Palette.background)
+            .demoMark(isDemo)
+            .navigationTitle(reading.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
+        }
     }
 }
 
@@ -158,44 +209,40 @@ private struct AlteredCard<Content: View>: View {
 
 /// A field with its changed words marked: by weight and a fill, and in words for VoiceOver.
 private struct AlteredFieldView: View {
-    let label: String
-    let runs: [ComparedRun]
-    let isAltered: Bool
+    /// Nil for a text that has no fields.
+    let label: String?
+    let reading: AlteredReading
     /// What changed, said before the text itself.
-    let spoken: String?
+    var spoken: String?
+    let read: (AlteredReading) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundStyle(Palette.muted)
-            if runs.isEmpty {
-                Text("None").foregroundStyle(Palette.muted)
-            } else {
-                Text(marked).foregroundStyle(Palette.ink)
+        let start = WordComparison.excerpt(reading.runs)
+        let runs = start ?? reading.runs
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let label { Text(verbatim: label).font(.caption).foregroundStyle(Palette.muted) }
+                if runs.isEmpty {
+                    Text("None").foregroundStyle(Palette.muted)
+                } else {
+                    Text(AlteredReading.marked(runs, isAltered: reading.isAltered)).foregroundStyle(Palette.ink)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spokenLabel(runs))
+            if start != nil {
+                Button("Read all \(length) characters") { read(reading) }
+                    .buttonStyle(.outline)
+                    .accessibilityHint("Only a part of \(reading.title) is shown here")
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenLabel)
     }
 
-    private var spokenLabel: String {
-        let text = runs.isEmpty ? "None" : runs.map(\.shown).joined()
-        guard let spoken else { return "\(label): \(text)" }
-        return "\(spoken). It now says: \(text)"
-    }
+    private var length: Int { reading.runs.reduce(0) { $0 + $1.text.unicodeScalars.count } }
 
-    private var marked: AttributedString {
-        var whole = AttributedString()
-        for run in runs {
-            var part = AttributedString(run.shown)
-            if run.isChanged {
-                let fill: Color = isAltered ? Palette.stopped : Palette.well
-                let ink: Color = isAltered ? Palette.background : Palette.ink
-                part.inlinePresentationIntent = InlinePresentationIntent.stronglyEmphasized
-                part.backgroundColor = fill
-                part.foregroundColor = ink
-            }
-            whole.append(part)
-        }
-        return whole
+    private func spokenLabel(_ runs: [ComparedRun]) -> String {
+        let text = runs.isEmpty ? "None" : runs.map(\.text).joined()
+        if let spoken { return "\(spoken). It now says: \(text)" }
+        return label.map { "\($0): \(text)" } ?? text
     }
 }

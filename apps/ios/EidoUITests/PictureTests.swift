@@ -9,30 +9,38 @@ final class PictureTests: XCTestCase {
 
     override func setUp() async throws { continueAfterFailure = true }
 
-    func testLight() throws { try walk(.light) }
-    func testDark() throws { try walk(.dark) }
+    /// One walk for both looks: turning the look over takes seconds, and a walk takes many minutes.
+    func testLightAndDark() throws { try walk(.light) }
     func testLargeText() throws { try walk(.large) }
 
     private func walk(_ look: DemoApp.Look) throws {
         self.look = look
-        let demo = try DemoApp.launch(look)
+        do {
+            try screens(DemoApp.launch(look))
+        } catch {
+            // Where it got stuck.
+            attach(XCUIScreen.main.screenshot(), look, "stuck")
+            throw error
+        }
+    }
+
+    private func screens(_ demo: DemoApp) throws {
         try keepAll("welcome", demo)
-        try demo.scrollBack("the first screen")
         try demo.openPage("Set up with your Mac", title: "Set up this iPhone")
         try keepAll("setup", demo)
         try demo.goBack(from: "Set up this iPhone")
         try demo.openPage("Lost your devices? Recover", title: "Recover")
         try keepAll("recover", demo)
         try demo.goBack(from: "Recover")
-        try demo.scrollBack("the first screen")
         try demo.enter()
-        keep("chat")
+        XCTAssertTrue(demo.app.buttons["Open full size"].firstMatch.isHittable, "The day does not open at its top")
+        try keep("chat", demo)
         try demo.openFull()
         try keepAll("day", demo)
         try demo.close()
 
         try demo.open("Waiting for you")
-        keep("waiting")
+        try keep("waiting", demo)
         for index in try demo.waitingRows().indices {
             try demo.openRow(index)
             try keepAll("approval-\(index + 1)", demo)
@@ -41,9 +49,15 @@ final class PictureTests: XCTestCase {
         let several = demo.app.buttons["Approve several"].firstMatch
         try demo.reach(several, "Approve several", in: demo.app.scrollViews.firstMatch)
         several.tap()
+        try demo.expectMark("approving several")
+        try demo.settle("Approve several")
         try keepAll("approve-several", demo)
         try demo.close()
-        try keepDecision(demo)
+
+        try demo.open("Waiting for you")
+        try demo.decide()
+        try keep("decided", demo)
+        try demo.close()
 
         for (title, name) in [("Bills and dates", "bills"), ("Replies you owe", "replies"), ("Documents", "documents"),
                               ("Money", "money"), ("Past chats", "chats"), ("You and your accounts", "you"),
@@ -51,54 +65,61 @@ final class PictureTests: XCTestCase {
                               ("Set up eido", "guide"), ("Update eido", "update"), ("Is eido healthy", "health"),
                               ("Recovery", "recovery")] {
             try demo.open(title)
-            keep(name)
+            try keep(name, demo)
         }
-        for (title, name) in [("What eido did", "did"), ("Clean a text", "clean"), ("Connections", "connections")] {
+        for (title, name) in [("What eido did", "did"), ("Who gets what", "access"), ("Clean a text", "clean"),
+                              ("Connections", "connections")] {
             try demo.open(title)
-            keep(name)
+            try keep(name, demo)
             try demo.openFull()
             try keepAll("\(name)-full", demo)
             try demo.close()
         }
 
+        try demo.open("Who gets what")
+        try demo.openRule()
+        try keepAll("access-rule", demo)
+        try demo.stopRule()
+        try keepAll("access-change", demo)
+        try demo.close()
+        try demo.close()
+
+        try demo.open("What eido did")
+        try demo.openRun()
+        try keepAll("run", demo)
+        try demo.close()
+
         demo.app.buttons["Everything"].firstMatch.tap()
         try demo.settle("the Everything list")
-        keep("everything")
+        try keep("everything", demo)
         try demo.close()
 
-        try demo.ask("When is the workshop?")
-        keep("answer")
-    }
-
-    /// Approves the email that waits, and keeps how that ends. Six wait in the demo.
-    private func keepDecision(_ demo: DemoApp) throws {
-        try demo.open("Waiting for you")
-        guard let index = try demo.waitingRows().firstIndex(where: { $0.contains("Email") }) else {
-            throw Stuck("no email waits")
-        }
-        try demo.openRow(index)
-        // The chat behind it has a Send of its own, out of reach.
-        let sends = demo.app.buttons.matching(identifier: "Send").allElementsBoundByIndex
-        guard let send = sends.last(where: { $0.isHittable }) else { throw Stuck("the email can't be approved") }
-        send.tap()
-        try demo.settle("what is left after the email") { scene in
-            scene.buttons.contains { $0.label == "Next, 5 left" }
-        }
-        keep("decided")
-        try demo.close()
+        try demo.send("When is the workshop?")
+        try demo.expectOutsideQuestion()
+        try keepAll("outside", demo)
+        try demo.stayOnMac()
+        try keep("answer", demo)
     }
 
     /// The screen, and once more after scrolling when there is more of it.
     private func keepAll(_ name: String, _ demo: DemoApp) throws {
-        let top = try demo.settle(name)
-        keep(name)
-        if try demo.scrollOn(from: top, name) { keep("\(name)-more") }
+        try keep(name, demo)
+        if try demo.scrollOn(name) { try keep("\(name)-more", demo) }
     }
 
-    private func keep(_ name: String) { attach(XCUIScreen.main.screenshot(), name) }
-
-    private func attach(_ picture: XCUIScreenshot, _ name: String) {
+    /// The screen as it stands, which is at rest after every step. The light walk keeps it in dark too.
+    private func keep(_ name: String, _ demo: DemoApp) throws {
         count += 1
+        attach(XCUIScreen.main.screenshot(), look, name)
+        guard look == .light else { return }
+        XCUIDevice.shared.appearance = .dark
+        try demo.settle("\(name), in dark")
+        attach(XCUIScreen.main.screenshot(), .dark, name)
+        XCUIDevice.shared.appearance = .light
+        try demo.settle("\(name), in light again")
+    }
+
+    private func attach(_ picture: XCUIScreenshot, _ look: DemoApp.Look, _ name: String) {
         let attachment = XCTAttachment(screenshot: picture)
         attachment.name = String(format: "%@-%02d-%@", look.rawValue, count, name)
         attachment.lifetime = .keepAlways

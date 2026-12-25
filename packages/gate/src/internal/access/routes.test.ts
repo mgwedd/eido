@@ -424,6 +424,23 @@ describe("what waits when the rules change", () => {
       expect(intentHistory(gate.db, waiting).at(-1)?.reason).toBe("closed")
     }
   )
+
+  it("lets the others go when one that waits was altered to no JSON", async () => {
+    const propose = proposesCancel()
+    const [altered, waiting] = [propose("one"), propose("two")]
+    gate.db
+      .prepare("UPDATE intents SET payload_json = 'not json' WHERE id = ?")
+      .run(altered)
+    const first = await view()
+    expect(first.waiting).toMatchObject([{ area: "todos", count: 1 }])
+    viewOf(
+      await call("POST", "/access/close", {
+        rules: email(0),
+        replaces: first.hash,
+      })
+    )
+    expect(intentStatus(gate.db, waiting)?.state).toBe("rejected")
+  })
 })
 
 describe("what the screen says beside the rules", () => {
@@ -483,6 +500,44 @@ describe("what the screen says beside the rules", () => {
 
     const closed = viewOf(await close(todosAt(first.rules, 0), first.hash))
     expect(closed.waiting).toEqual([])
+  })
+
+  it("changes who a group is only with a signature, also while no rule names it", async () => {
+    const rowan = {
+      id: "rowan",
+      kind: "person" as const,
+      name: "Rowan Hale",
+      match: ["rowan@example.org"],
+      about: "",
+      areas: [],
+    }
+    const first = await view()
+    const known = { ...first.rules, groups: [rowan] }
+    const now = viewOf(await sign(known, first.hash))
+    for (const change of [
+      { match: [...rowan.match, "other@example.net"] },
+      { name: "Someone else" },
+    ])
+      expect(
+        refused(
+          await close({ ...known, groups: [{ ...rowan, ...change }] }, now.hash)
+        )
+      ).toEqual([409, "opens_access"])
+    expect((await view()).rules).toEqual(known)
+
+    // Taken out and put in again with a tap, it is still held to what was signed.
+    const gone = viewOf(await close({ ...known, groups: [] }, now.hash))
+    expect(
+      refused(
+        await close(
+          {
+            ...known,
+            groups: [{ ...rowan, id: "again", match: ["other@example.net"] }],
+          },
+          gone.hash
+        )
+      )
+    ).toEqual([409, "opens_access"])
   })
 
   it("keeps the rules from before a closing, to start a draft from", async () => {

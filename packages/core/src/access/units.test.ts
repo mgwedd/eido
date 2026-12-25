@@ -181,6 +181,29 @@ describe("a mail", () => {
     expect(unit).not.toContain("482913")
   })
 
+  it.each([
+    ["Re: velvetharbor for the cabin", "The wifi password is velvetharbor."],
+    ["Re: velvetharbor", "The password is velvetharbor for the cabin."],
+    ["Wifi password: velvetharbor", "Use velvetharbor for the guests."],
+    ["Wifi password cabin", "velvetharbor"],
+  ])(
+    "invariant: nor one that only its other half calls a password: %j over %j",
+    (title, body) => {
+      const [id = ""] = store(letter("m5", { title, body }))
+      expect(JSON.stringify(reader.ofDocument(id))).not.toContain(
+        "velvetharbor"
+      )
+      expect(
+        reader.list({
+          area: "email",
+          since: SINCE,
+          limit: 5,
+          about: "velvetharbor",
+        }).units
+      ).toEqual([])
+    }
+  )
+
   it("gives an attachment the people of its mail, and none without the mail", () => {
     const [, file = "", stray = ""] = store(
       letter("m6"),

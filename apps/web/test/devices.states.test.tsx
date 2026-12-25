@@ -28,13 +28,13 @@ describeStates("Passkeys and devices", [
     render: card,
     fetch: { kind: "network-failure" },
     role: "alert",
-    message: "Can't reach the gate on the host.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "read failed",
     render: card,
     fetch: { kind: "response", status: 500 },
     role: "alert",
-    message: "Could not read your passkeys from the gate.",
+    message: "Your passkeys could not be read.",
   },
 ])

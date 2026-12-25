@@ -11,8 +11,8 @@ struct VoiceTurnAnswer: Decodable, Equatable, Sendable {
     let spoken: String
 }
 
-/// Asks core one spoken question, read-only. This is the only request the Siri intent makes: it
-/// has no write route and no approval step.
+/// Asks core one spoken question, read-only. Beside the gate's status this is the only request the
+/// Siri intent makes: it has no write route and no approval step.
 struct VoiceTurnClient: Sendable {
     let api: APIClient
 
@@ -32,20 +32,28 @@ struct VoiceTurnClient: Sendable {
 enum VoiceReply {
     static let notSetUp = "Open Eido on this iPhone to set it up first."
     static let signIn = "Open Eido to sign in, then ask again."
-    static let unreachable = "I can't reach Eido right now."
-    static let failed = "Eido couldn't answer that right now."
-    static let empty = "What do you want to ask Eido?"
+    static let unreachable = "I can't reach eido right now."
+    static let failed = "eido couldn't answer that right now."
+    static let empty = "What do you want to ask eido?"
 
+    /// Core is asked nothing until the gate says that this iPhone's session is running. Without that
+    /// word, also when the gate can't be reached, the owner has to open the app.
     static func spoken(
-        for question: String, store: any SettingsStore, transport: any HTTPTransport
+        for question: String, store: any SettingsStore, signer: any DeviceSigner, transport: any HTTPTransport,
+        now: Date = Date()
     ) async -> String {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return empty }
         guard store.isEnrolled, let origin = store.origin else { return notSetUp }
-        guard !store.isLockedByOwner else { return signIn }
-        let client = VoiceTurnClient(api: APIClient(origin: origin, transport: transport))
+        guard !store.isLockedByOwner, signer.hasKey() else { return signIn }
+        let api = APIClient(origin: origin, transport: transport)
+        guard let status = try? await GateClient(api: api).status(), status.sessionEnds(after: now) != nil,
+              isOpen(store)
+        else { return signIn }
         do {
-            return CardLinks.spoken(try await client.ask(String(trimmed.prefix(2000))).spoken)
+            let answer = try await VoiceTurnClient(api: api).ask(String(trimmed.prefix(2000)))
+            guard isOpen(store) else { return signIn }
+            return CardLinks.spoken(answer.spoken)
         } catch APIError.http(status: 401, _), APIError.http(status: 403, _) {
             return signIn
         } catch APIError.unreachable {
@@ -54,23 +62,30 @@ enum VoiceReply {
             return failed
         }
     }
+
+    /// Asked again after each wait: the owner can lock the app or remove this iPhone meanwhile.
+    private static func isOpen(_ store: any SettingsStore) -> Bool {
+        store.isEnrolled && !store.isLockedByOwner
+    }
 }
 
 /// "Ask Eido" in Siri and Shortcuts: speaks Eido's answer to one question. Read-only; a request
 /// to change anything is answered in words and never acted on.
 struct AskEidoIntent: AppIntent {
     static let title: LocalizedStringResource = "Ask Eido"
-    static let description = IntentDescription("Ask Eido a question and hear the answer.")
+    static let description = IntentDescription("Ask eido a question and hear the answer.")
     static let openAppWhenRun = false
-    /// The answer can quote mail, so the iPhone must be unlocked.
-    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    /// The answer can quote mail, so the iPhone itself must be unlocked. An unlocked Apple Watch does
+    /// not stand in for it.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
-    @Parameter(title: "Question", requestValueDialog: "What do you want to ask Eido?")
+    @Parameter(title: "Question", requestValueDialog: "What do you want to ask eido?")
     var question: String
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let spoken = await VoiceReply.spoken(
-            for: question, store: UserDefaultsSettings(), transport: URLSessionTransport())
+            for: question, store: UserDefaultsSettings(), signer: SecureEnclaveSigner(),
+            transport: URLSessionTransport())
         return .result(value: spoken, dialog: IntentDialog(stringLiteral: spoken))
     }
 }

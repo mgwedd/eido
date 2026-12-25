@@ -219,9 +219,9 @@ export function proposedMessage(intents: readonly ProposedIntent[]): string {
 export function rejectionMessage(reason: string | undefined): string | null {
   switch (reason) {
     case "ambiguous_operation":
-      return "Eido couldn't tell which mail connector to use for this email."
+      return "eido couldn't tell which mail account to use."
     case "no_writer":
-      return "Eido isn't set up to do this."
+      return "eido isn't set up to do this."
     default:
       return null
   }

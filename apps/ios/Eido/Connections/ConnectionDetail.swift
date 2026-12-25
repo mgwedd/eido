@@ -43,7 +43,7 @@ struct ConnectionDetail: View {
             } else {
                 Text(verbatim: lastSync.map { "Last sync \($0)" } ?? "Not synced yet").modifier(Aside())
             }
-            if let account = connector?.accountEmail { Text(verbatim: account).modifier(Aside()) }
+            if let account = connector?.accountEmail { Text(verbatim: ApprovalText.line(account)).modifier(Aside()) }
             if node.connectors.contains(where: { $0.name == "proton-calendar" && $0.enabled && !$0.isHealthy }) {
                 Text("Invitations wait, and go out when it works again.").modifier(Aside())
             }
@@ -133,7 +133,7 @@ struct ConnectionStepView: View {
         case .connect(let isAgain):
             WorkButton(
                 title: isAgain ? "Reconnect" : "Connect", isWorking: model.work == .connecting, style: .primary,
-                symbol: "faceid"
+                symbol: Biometry.here.symbol
             ) {
                 Task { await model.connect(id) }
             }
@@ -156,7 +156,9 @@ struct ConnectionStepView: View {
                 }
                 .disabled(model.work != nil)
             }
-            Text("Opens Google's page in your browser, after Face ID.").modifier(Aside())
+            Text(model.isDemo
+                ? "With your own eido this opens Google's page in the browser. The demo skips it and opens nothing."
+                : "Opens Google's page in your browser, after \(Biometry.here.name).").modifier(Aside())
         }
     }
 

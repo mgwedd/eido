@@ -130,6 +130,7 @@ final class MemorySettings: SettingsStore, @unchecked Sendable {
     private var _unsettled: UnsettledSetup?
     private var _isLockedByOwner = false
     private var _appearance = Appearance.system
+    private var _outside: [String: Bool] = [:]
 
     init(origin: ServerOrigin? = nil, isEnrolled: Bool = false, loss: EnrolmentLoss? = nil) {
         _origin = origin
@@ -160,6 +161,10 @@ final class MemorySettings: SettingsStore, @unchecked Sendable {
     var appearance: Appearance {
         get { lock.withLock { _appearance } }
         set { lock.withLock { _appearance = newValue } }
+    }
+    var outside: [String: Bool] {
+        get { lock.withLock { _outside } }
+        set { lock.withLock { _outside = newValue } }
     }
 }
 

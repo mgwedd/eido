@@ -235,7 +235,7 @@ struct DayLine: View {
 
     private func dueRows(_ items: [DueItem], words: String) -> some View {
         ForEach(items) { item in
-            DueRow(title: item.action, words: words, gutter: gutter) {
+            DueRow(title: item.what, words: words, gutter: gutter) {
                 session.chat.show(ThingRef(.bills, ["obligation": String(item.id)]))
             }
         }
@@ -477,7 +477,7 @@ private struct DueRow: View {
 
     var body: some View {
         DayRow(gutter: gutter) {
-            MarkRail { DueDiamond() }
+            MarkRail { DueDiamond(color: isLate ? Palette.stopped : Palette.ink) }
         } content: {
             Button(action: open) {
                 TitleAndTime(title: title, time: words, stressesTime: isLate)
@@ -503,10 +503,10 @@ private struct LateRow: View {
         if let today, let first = items.first {
             if items.count == 1 {
                 DueRow(
-                    title: first.action, words: DayWords.due(first.day, today: today), isLate: true, gutter: gutter
+                    title: first.what, words: DayWords.due(first.day, today: today), isLate: true, gutter: gutter
                 ) { session.chat.show(ThingRef(.bills, ["obligation": String(first.id)])) }
             } else {
-                DueRow(title: "\(items.count) are late", words: "Bills and dates", gutter: gutter) {
+                DueRow(title: "\(items.count) are late", words: "Bills and dates", isLate: true, gutter: gutter) {
                     session.chat.show(ThingRef(.bills))
                 }
             }

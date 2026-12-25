@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { ACCESS_HIDES } from "./model"
 import {
+  askedFor,
   findPrivate,
   flaggedText,
   foldText,
@@ -159,6 +160,105 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
       maskedText(maskText(text, { hide: [], terms, under }))
     ).not.toContain(secret)
   })
+
+  it.each([
+    // Only the text says what the word in the title is, and the other way round.
+    ["Re: velvetharbor for the cabin", "The wifi password is velvetharbor."],
+    ["Wifi password: velvetharbor", "Use VelvetHarbor for the guests."],
+    ["Wifi password cabin", "velvetharbor"],
+    ["velvetharbor", "password:\u200B velvetharbor"],
+    ["velvetharbor", "The password is\u200Bvelvetharbor"],
+    ["Code 482913", "Your sign-in code is 482 913, or 482913."],
+    // Where the password ends is a guess, so each of these is one.
+    ["velvetharbor", "The wifi password is velvetharbor for the whole cabin."],
+    ["velvetharbor", "Password: velvetharbor (guest network)"],
+    ["velvetharbor", "Password: velvetharbor see you soon"],
+    ["velvetharbor", ["https://dana", "velvetharbor@site.example"].join(":")],
+    ["482913", "Password: 482913 see you soon"],
+    ["tell ada velvetharbor", "The wifi password is VelvetHarbor."],
+    ["velvetharbor", "The wifi password is simply velvetharbor."],
+    ["velvetharbor", "The password is all lowercase, velvetharbor."],
+    ["velvetharbor", "The password on the router is velvetharbor"],
+    ["velvetharbor", "What's the password? It's velvetharbor."],
+    ["velvetharbor", "Use velvetharbor as the guest password."],
+    ["velvetharbor", "The login password is guest/velvetharbor"],
+    [
+      "Re: velvetharbor in may",
+      "The password is velvetharbor in may for the cabin, ok?",
+    ],
+  ])(
+    "invariant: hides a password in every part of an item, %j over %j",
+    (title, text) => {
+      const item = [{ text: title }, { text, under: title }]
+      const options = { hide: [], terms, item }
+      const parts = [
+        maskedText(maskText(title, options)),
+        maskedText(maskText(text, { ...options, under: title })),
+      ]
+      expect(parts.join("\n")).not.toMatch(/velvetharbor|482913/i)
+    }
+  )
+
+  it("invariant: hides a password said again without the words after it", () => {
+    expect(
+      mask(
+        "The wifi password is velvetharbor for the cabin.\nI told Ada velvetharbor too.",
+        []
+      )
+    ).not.toContain("velvetharbor")
+  })
+
+  it.each([
+    ["Reset the password for Harbor", "Do it before Friday, then tell Ada."],
+    ["Call the bank under a new name", "The password is under the mat."],
+    ["Write to Dana", "The password was written on the wall."],
+    ["Ask about the bank password", "ask for dana at the desk"],
+    ["Login", "Login\nBring the badge."],
+    ["reset bank password", "reset bank password\n\nBring the badge."],
+  ])("leaves the title %j alone over %j", (title, text) => {
+    const item = [{ text: title }, { text, under: title }]
+    expect(maskText(title, { hide: [], terms, item })).toEqual([
+      { text: title },
+    ])
+  })
+
+  it.each([
+    ["When is the code review?", "At 14:30 in B12."],
+    ["What is the zip code of the cabin?", "It is 12565."],
+    ["Who has the wifi password?", "Dana."],
+  ])("leaves the answer to %j alone", (question, answer) => {
+    expect(
+      maskText(answer, { hide: [], terms, under: askedFor(question) })
+    ).toEqual([{ text: answer }])
+  })
+
+  it.each(["What is the wifi password?", "Do you know the bank pin?"])(
+    "invariant: hides a bare word that answers %j",
+    (question) => {
+      expect(
+        maskText("october", { hide: [], terms, under: askedFor(question) })
+      ).toEqual([{ hidden: "secret" }])
+    }
+  )
+
+  it("hides a plain word under a title that says it is a password", () => {
+    expect(
+      maskText("october", { hide: [], terms, under: "Wifi password" })
+    ).toEqual([{ hidden: "secret" }])
+  })
+
+  it.each(["Yes.", "Yesterday.", "No", "March"])(
+    "leaves the plain answer %j to a question about a password",
+    (answer) => {
+      expect(
+        maskText(answer, {
+          hide: [],
+          terms,
+          under: askedFor("When did Dana change the wifi password?"),
+        })
+      ).toEqual([{ text: answer }])
+    }
+  )
 
   it("leaves a sentence under such a title", () => {
     const text = "Ask Dana, who set it up. It is on the router."
@@ -491,6 +591,55 @@ describe("a stretch with a label", () => {
           const text = a + b + c
           expect(foldKeepingPlace(text).text).toBe(foldText(text))
         }
+  })
+})
+
+describe("amounts and dates with their ends", () => {
+  const shown = (text: string, label?: MaskOptions["label"]) =>
+    findPrivate(`It was ${text} in all.`, {
+      hide: ["amounts", "when"],
+      terms: {},
+      ...(label === undefined ? {} : { label }),
+    }).stretches.map((each) => [each.label, each.value])
+
+  it.each([
+    ["amount", "1 234 \u20AC"],
+    ["amount", "CHF 1'250.50"],
+    ["amount", "\u20A912500"],
+    ["amount", "7,654.32"],
+    ["amount", "$20-30"],
+    ["amount", "50 pence"],
+    ["amount", "3 bn yen"],
+    ["date", "2027/8/2"],
+    ["date", "02-08-2027"],
+    ["date", "12-Aug-2027"],
+    ["date", "2 to 5 August 2027"],
+    ["date", "9.30pm"],
+    ["date", "10-11am"],
+    ["date", "14h30"],
+  ] as const)("hides the %s %s whole", (label, value) => {
+    expect(shown(value)).toEqual([[undefined, value]])
+    expect(shown(value, [label])).toEqual([[label, value]])
+    expect(shown(value, [label === "date" ? "amount" : "date"])).toEqual([
+      [undefined, value],
+    ])
+  })
+
+  it("still hides what only the broader guesses find", () => {
+    expect(shown("1/2, 12 may and 12%", ["amount", "date"])).toEqual([
+      [undefined, "1/2"],
+      [undefined, "12 may"],
+      [undefined, "12%"],
+    ])
+  })
+
+  it("hides neither where it is not asked to", () => {
+    const text = "Paid 7,654.32 on 02-08-2027 at 14h30."
+    expect(mask(text, ["people"])).toBe(text)
+    expect(mask(text, ["amounts"])).toBe(
+      "Paid [hidden] on 02-08-2027 at 14h30."
+    )
+    expect(mask(text, ["when"])).toBe("Paid 7,654.32 on [hidden] at [hidden].")
   })
 })
 

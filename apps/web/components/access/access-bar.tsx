@@ -2,13 +2,23 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { ArrowRight } from "lucide-react"
 
 import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { GroupRows, Holdings } from "@/components/access/access-holdings"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Exact } from "@/components/exact"
 import type { AccessSave } from "@/lib/access/api"
-import { BAR_ROWS, leavesMac, type ChangeRow } from "@/lib/access/changes"
+import {
+  ARROW,
+  ARROW_ALOUD,
+  BAR_ROWS,
+  leavesMac,
+  type ChangeRow,
+} from "@/lib/access/changes"
+import type { GroupChange } from "@/lib/access/holdings"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 
 export type BarNotice = {
@@ -114,13 +124,35 @@ export function SaveNotice({ notice }: { notice: BarNotice | null }) {
   )
 }
 
+/** What a change does: "nothing → a short summary", read aloud as "nothing to a short summary". */
+export function ArrowText({ text }: { text: string }) {
+  return text.split(ARROW).map((part, index) => (
+    <React.Fragment key={index}>
+      {index === 0 ? null : (
+        <>
+          <ArrowRight
+            aria-hidden
+            className="mx-1 inline size-3.5 align-[-0.125em]"
+          />
+          <span className="sr-only">{ARROW_ALOUD}</span>
+        </>
+      )}
+      {part}
+    </React.Fragment>
+  ))
+}
+
 /** The rules a change shows on, each with what it does there. */
 export function ChangeRows({ rows }: { rows: readonly ChangeRow[] }) {
   return (
     <ul className="flex flex-col gap-1">
-      {rows.map(({ pair, name, text }, index) => (
+      {rows.map(({ pair, name, text, holdings }, index) => (
         <li key={`${pair.party} ${pair.thing} ${String(index)}`}>
-          <span className="font-medium">{name}:</span> {text}
+          <span className="font-medium">
+            <Exact>{name}</Exact>:
+          </span>{" "}
+          <ArrowText text={text} />
+          <Holdings holdings={holdings} />
         </li>
       ))}
     </ul>
@@ -141,6 +173,8 @@ export type DraftWords = {
   dial?: string
   opens: readonly ChangeRow[]
   closes: readonly ChangeRow[]
+  /** People, senders and topics that are not as they were last signed. */
+  groups: readonly GroupChange[]
   /** Rules in force that it takes out. */
   gone: readonly string[]
   /** How many waiting changes it drops. */
@@ -151,20 +185,36 @@ export type DraftWords = {
   off?: string
 }
 
+/** A person or topic that is new, with no rule that makes a difference, changes nothing yet. */
+export const isFeltByNobody = ({
+  opens,
+  closes,
+  groups,
+  gone,
+}: DraftWords): boolean =>
+  opens.length === 0 &&
+  closes.length === 0 &&
+  gone.length === 0 &&
+  groups.every((group) => group.what === "New")
+
 export const dropsWords = (drops: number): string =>
   drops === 1
-    ? "1 change waiting in the Queue will be dropped."
-    : `${String(drops)} changes waiting in the Queue will be dropped.`
+    ? "1 change waiting for you will be dropped."
+    : `${String(drops)} changes waiting for you will be dropped.`
 
 /** Whether there is more than the bar has room for, so the one list holds the button. */
-export const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
-  opens.length > BAR_ROWS
+const needsList = ({
+  opens,
+  groups,
+}: Pick<DraftWords, "opens" | "groups">): boolean =>
+  opens.length > BAR_ROWS || groups.length > BAR_ROWS
 
-/** The words between the rows and the button: what else goes, and what cannot be taken back. */
+/** What is between the rows and the button: who changes, what else goes, and what cannot be taken back. */
 export function AfterRows({ words }: { words: DraftWords }) {
-  const { closes, gone, drops, outside, off, opens } = words
+  const { closes, gone, groups, drops, outside, off, opens } = words
   return (
     <>
+      <GroupRows changes={groups} />
       {opens.length > 0 && closes.length > 0 ? (
         <p>Less: {shortList(closes.map((row) => row.name))}.</p>
       ) : null}
@@ -210,9 +260,7 @@ export function AccessBar({
       aria-label="Changes"
       className={cn(
         "sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t-2 bg-card px-4 py-3 @2xl/access:px-6",
-        words !== undefined && strength === "passkey"
-          ? "border-confirm-foreground"
-          : "border-primary"
+        words !== undefined && "border-dashed border-wait"
       )}
     >
       <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1 text-sm">
@@ -235,7 +283,7 @@ export function AccessBar({
           )}
           {listed ? (
             <Button data-next className="min-h-11" onClick={onList}>
-              See all {words.opens.length}
+              See all {words.opens.length || words.groups.length}
             </Button>
           ) : (
             <ConfirmButton
@@ -254,14 +302,21 @@ export function AccessBar({
 }
 
 function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
-  const { dial, opens, closes, gone } = words
+  const { dial, opens, closes, groups } = words
   const rows = opens.length > 0 ? opens : closes
-  const nothing = rows.length === 0 && gone.length === 0
   return (
     <>
-      {dial === undefined ? null : <p className="font-medium">{dial}</p>}
+      {dial === undefined ? null : (
+        <p className="font-medium">
+          <ArrowText text={dial} />
+        </p>
+      )}
       {listed ? (
-        <p>This opens {opens.length} things.</p>
+        <p>
+          {opens.length > 0
+            ? `This opens ${String(opens.length)} things.`
+            : `This changes ${String(groups.length)} people and topics.`}
+        </p>
       ) : (
         <>
           <ChangeRows rows={rows.slice(0, BAR_ROWS)} />
@@ -270,7 +325,7 @@ function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
               Less: {shortList(rows.slice(BAR_ROWS).map((row) => row.name))}.
             </p>
           ) : null}
-          {nothing ? <p>Nothing changes for anyone.</p> : null}
+          {isFeltByNobody(words) ? <p>Nothing changes for anyone.</p> : null}
           <AfterRows words={words} />
         </>
       )}

@@ -15,7 +15,7 @@ struct RingMark: View {
 
 /// A page with its buttons at the foot, in reach of the thumb and above the keyboard. In the largest
 /// text sizes they come after the words instead, since they would leave the words no room.
-struct OpeningPage<Content: View, Foot: View>: View {
+struct FootedPage<Content: View, Foot: View>: View {
     /// Where the words stand when they are shorter than the page.
     var anchor: UnitPoint = .top
     @ViewBuilder let content: Content

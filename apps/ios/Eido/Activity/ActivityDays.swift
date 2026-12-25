@@ -24,6 +24,8 @@ struct ActivityDeed: Identifiable, Equatable, Sendable {
     let what: String
     /// The part beside the time that says who decided it or how it ended.
     let note: String?
+    /// The run it stands for, with every other change in it.
+    var run: ActivityRun?
 
     var id: Int { entry.seq }
     var undo: ActivityUndo { entry.undoState }
@@ -32,7 +34,7 @@ struct ActivityDeed: Identifiable, Equatable, Sendable {
 
     /// The title of its row. `todo` is what Things calls the to-do it names by id.
     func title(_ todo: ActivityTodo?) -> String {
-        name ?? todo.flatMap { $0.title.isEmpty ? nil : $0.title } ?? what
+        name ?? ActivityWords.name(todo?.title) ?? what
     }
 
     /// The line under the title: what happened when the title is a name, the time, and the note.
@@ -52,6 +54,9 @@ struct ActivityDay: Identifiable, Equatable, Sendable {
     var hasChanges: Bool { deeds.contains { $0.group != .other && $0.group != .read } }
 
     func of(_ group: ActivityDeed.Group) -> [ActivityDeed] { deeds.filter { $0.group == group } }
+
+    /// How many things those are, with every change of a run counted.
+    func count(_ group: ActivityDeed.Group) -> Int { of(group).reduce(0) { $0 + ($1.run?.changes ?? 1) } }
 }
 
 /// Turns rows of the record into days. A change leaves a row for every step it takes; here it is
@@ -66,11 +71,14 @@ enum ActivityDays {
             switch sentence {
             case "Asked for your approval", "Replaced by your edit": self = .bookkeeping
             case "You approved it": self = .approved
-            case "Allowed by your permission settings": self = .allowed
+            case "Allowed by your rules": self = .allowed
             case "You rejected it": self = .rejected
             case "Already done in Things, so eido let it go", "Already done in Apple Reminders, so eido let it go":
                 self = .settled("you had done it")
             case "Already cancelled in Things, so eido let it go": self = .settled("you had cancelled it")
+            case "Not allowed by your rules", "Your rules no longer let this be done, so eido let it go":
+                self = .settled("your rules do not allow it")
+            case "Asked for again meanwhile, so eido let this one go": self = .settled("it was asked for again")
             case "You said that it went through": self = .saidDone
             case "You said that it did not go through": self = .saidNotDone
             case "Stopped, because it no longer matched what was shown", "Not allowed by eido's rules": self = .mismatch
@@ -81,9 +89,10 @@ enum ActivityDays {
 
     /// `entries` newest first. `hidden` holds the changes shown elsewhere: what needs the owner.
     static func days(
-        _ entries: [ActivityEntry], hidden: Set<String> = [], now: Date, calendar: Calendar = .current
+        _ entries: [ActivityEntry], hidden: Set<String> = [], runs: [ActivityRun] = [], now: Date,
+        calendar: Calendar = .current
     ) -> [ActivityDay] {
-        let deeds = Self.deeds(entries, hidden: hidden)
+        let deeds = folded(Self.deeds(entries, hidden: hidden), runs)
         var days: [ActivityDay] = []
         var start = 0
         while start < deeds.count {
@@ -114,9 +123,27 @@ enum ActivityDays {
         return deeds.sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
     }
 
+    /// What was done without asking, with the changes of one run in one line, where its last one is.
+    /// A change the owner approved stays a line of its own.
+    static func folded(_ deeds: [ActivityDeed], _ runs: [ActivityRun]) -> [ActivityDeed] {
+        let known = Dictionary(runs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var placed: Set<String> = []
+        return deeds.compactMap { deed in
+            // A row can have been read before its run had a second change, and then does not name it. The
+            // run's id is that of its first change.
+            guard deed.group == .alone, deed.entry.action == "execute",
+                  let run = deed.entry.run.flatMap({ known[$0] }) ?? known[deed.entry.target]
+            else { return deed }
+            guard placed.insert(run.id).inserted else { return nil }
+            var line = deed
+            line.run = run
+            return line
+        }
+    }
+
     /// The one line for a change, from its rows, newest first. Nil while it still waits.
     private static func change(_ rows: [ActivityEntry]) -> ActivityDeed? {
-        let name = rows.lazy.compactMap(\.title).first
+        let name = rows.lazy.compactMap { ActivityWords.name($0.title) }.first
         // Once a change is done it stays done, whatever a later undo or check wrote about it.
         if let done = rows.first(where: { $0.action == "execute" }) {
             let approved = done.actor == .you

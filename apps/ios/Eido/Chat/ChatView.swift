@@ -40,6 +40,8 @@ struct ChatView: View {
             .fullScreenCover(item: $chat.full, onDismiss: forgetGrown) { [grown] ref in
                 screen(ref, grows: ref == grown)
             }
+            .asksOutside(session)
+            .demoLinks(session.isDemo)
     }
 
     // MARK: - Full size
@@ -74,7 +76,6 @@ struct ChatView: View {
                 .settles(on: session.chat.items.map(\.id))
             }
             .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .safeAreaInset(edge: .top, spacing: 12) { header }
             .safeAreaInset(edge: .bottom, spacing: 12) { dock }
             .onScrollPhaseChange { old, new, context in
@@ -88,7 +89,7 @@ struct ChatView: View {
             }
             .onChange(of: newest) { old, new in move(proxy, from: old, to: new) }
             .onChange(of: session.ask.entries.last) { old, new in
-                if let new { announce(new, after: old) }
+                announce(new, after: old)
                 // Words that arrive are kept in view without motion: they come faster than it would end.
                 guard old?.id == new?.id, let item = following.item else { return }
                 proxy.scrollTo(item, anchor: .bottom)
@@ -96,9 +97,9 @@ struct ChatView: View {
         }
     }
 
-    /// VoiceOver says what became of a question, once.
-    private func announce(_ entry: AskModel.Entry, after old: AskModel.Entry?) {
-        guard let said = AskPresentation.announcement(for: entry),
+    /// What VoiceOver says about the last answer, once.
+    private func announce(_ entry: AskModel.Entry?, after old: AskModel.Entry?) {
+        guard let entry, let said = AskPresentation.announcement(for: entry),
               old?.id != entry.id || old.flatMap(AskPresentation.announcement) != said else { return }
         AccessibilityNotification.Announcement(AttributedString(said)).post()
     }
@@ -150,14 +151,15 @@ struct ChatView: View {
                 .accessibilityAddTraits(.isHeader)
                 everything
             }
-            if session.isDemo { DemoNote() }
+            if session.isDemo {
+                DemoNote().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            }
         }
         .padding(.horizontal, 16)
         .background(ground)
         .overlay(alignment: .bottom) { edge }
         // The chat scrolls under the bars, and VoiceOver still reads them before and after it.
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("header")
         .accessibilitySortPriority(1)
     }
 
@@ -194,7 +196,6 @@ struct ChatView: View {
         .background(ground)
         .overlay(alignment: .top) { edge }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("dock")
         .accessibilitySortPriority(-1)
     }
 
@@ -230,12 +231,28 @@ private extension ScrollGeometry {
 
 /// Says, for as long as the demo is open, that nothing in it is real.
 struct DemoNote: View {
+    var text = "Demo with made-up data. Nothing is sent."
+
     var body: some View {
-        Text("Demo with made-up data. Nothing is sent.")
+        Text(verbatim: text)
             .font(.footnote)
             .foregroundStyle(Palette.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 8)
+    }
+}
+
+extension View {
+    /// One quiet word at the top of a screen that covers the chat, and with it the chat's own note, so
+    /// nobody takes an approval in the demo for a real one.
+    func demoMark(_ isDemo: Bool) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            if isDemo {
+                DemoNote(text: "Demo")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    // Under a title bar its colour would run on behind the title.
+                    .background(Palette.well, ignoresSafeAreaEdges: .horizontal)
+            }
+        }
     }
 }
 
@@ -292,6 +309,7 @@ private struct Composer: View {
         Button(action: action) { ComposerMark(symbol: symbol, isFilled: true) }
             .buttonStyle(.press)
             .accessibilityLabel(title)
+            // Its symbol stops growing before the words do, so a long press shows it large.
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }

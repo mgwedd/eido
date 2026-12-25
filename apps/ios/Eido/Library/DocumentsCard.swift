@@ -3,13 +3,14 @@ import SwiftUI
 /// Everything eido keeps from mail, files and apps, found by typing.
 struct DocumentsCard: View {
     let session: Session
-    let entity: String?
+    let size: ThingSize
     @State private var model: DocumentsModel
 
-    init(session: Session, entity: String?) {
+    init(session: Session, entity: String?, search: String?, size: ThingSize) {
         self.session = session
-        self.entity = entity
-        _model = State(initialValue: DocumentsModel(core: session.core, entity: entity, onRefused: session.refused))
+        self.size = size
+        _model = State(initialValue: DocumentsModel(
+            core: session.core, entity: entity, search: search ?? "", onRefused: session.refused))
     }
 
     var body: some View {
@@ -28,7 +29,7 @@ struct DocumentsCard: View {
 
     private var title: String? {
         guard model.entity != nil, let name = model.list.items.first?.entity.name else { return nil }
-        return "Documents for \(name)"
+        return "Documents for \(ApprovalText.line(name))"
     }
 
     @ViewBuilder
@@ -38,7 +39,7 @@ struct DocumentsCard: View {
             EmptyNote(text: model.isSearch ? "No document matches." : "No documents yet.")
         } else {
             ThingRows {
-                ForEach(documents) { document in
+                ForEach(model.list.rows(at: size)) { document in
                     ThingRow(
                         title: DocumentText.title(name: document.name, source: document.source),
                         detail: DocumentText.detail(of: document), opens: true,
@@ -49,7 +50,7 @@ struct DocumentsCard: View {
                     }
                 }
             }
-            MoreRows(list: model.list)
+            MoreRows(list: model.list, size: size) { session.chat.show(ThingRef(.documents, model.shown)) }
         }
     }
 }

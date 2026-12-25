@@ -27,9 +27,14 @@ struct RootView: View {
         // Nothing moves when a session ends, so nothing of it stays for the length of a fade.
         .animation(isOpen ? Motion.settle(reduceMotion) : nil, value: isOpen)
         .tint(Palette.ink)
-        .background(PrivacyCover(isUp: Self.isCovered(
-            model.phase, scene: scenePhase, isSigning: model.session?.signer.isSigning == true)))
+        .background(PrivacyCover(
+            isUp: awaitsGate || Self.isCovered(
+                model.phase, scene: scenePhase, isSigning: model.session?.signer.isSigning == true),
+            isWaiting: awaitsGate && scenePhase == .active))
     }
+
+    /// Back from the background, and the gate has not said yet that the session still runs.
+    private var awaitsGate: Bool { model.session?.awaitsGate == true }
 
     private var isOpen: Bool {
         if case .ready = model.phase { true } else { false }
@@ -58,7 +63,7 @@ private struct LaunchView: View {
     @State private var isSlow = false
 
     var body: some View {
-        OpeningPage(anchor: .center) {
+        FootedPage(anchor: .center) {
             RingMark().padding(.bottom, 8)
         } foot: {
             ProgressView()

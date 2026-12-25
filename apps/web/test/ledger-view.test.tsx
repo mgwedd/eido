@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, test } from "vitest"
 import { LedgerView } from "../components/ledger-view"
+import { useWorkChanged } from "../hooks/use-work-changed"
 import type { Obligation } from "./fixtures/ledger"
 import {
   bill,
@@ -13,6 +14,7 @@ import {
 } from "./fixtures/ledger"
 import { describeStates } from "./render-states"
 import { answerFetch, cardPage, NETWORK_DOWN, refusal } from "./thing-harness"
+import { waitUntil } from "./wait-until"
 
 const page = cardPage()
 
@@ -56,7 +58,7 @@ describe("the ledger, full size", () => {
       "FuelHarbor Marina, Paid · Property · Slip statement$412.80Undo",
       "Renew the permitDismissed · Personal · Source",
       "Reply to Kai Mercer: Dinner on SundayKai Mercer, 2 days overdue · Draft ready · Property · Dinner on SundayDone",
-      "Reply to Kai Mercer: Dinner on SundayKai Mercer, Oct 30 · in 8 days · Tracking · Property · Dinner on SundayDone",
+      "Reply to Kai Mercer: Dinner on SundayKai Mercer, Oct 30 · in 8 days · Waiting on them · Property · Dinner on SundayDone",
     ])
     expect(
       [...page.el().querySelectorAll("li [data-mark]")].map((dot) =>
@@ -114,7 +116,7 @@ describe("the ledger, full size", () => {
     await page.show(<LedgerView now={NOW} />)
     up = false
     await page.press("Load more")
-    expect(page.alert()).toBe("Could not load more.")
+    expect(page.alert()).toBe("Couldn't load more.")
     expect(rows()).toHaveLength(1)
     up = true
     await page.press("Load more")
@@ -124,6 +126,38 @@ describe("the ledger, full size", () => {
     const before = asked.length
     await page.comeBack()
     expect(asked).toHaveLength(before)
+  })
+
+  test("a change in another card is read into all the pages shown, and none goes away", async () => {
+    let action = "Bill 2"
+    const asked = answerFetch(({ path, query }) => {
+      if (path === "/api/core/entities") return businesses
+      return query["offset"] === undefined
+        ? { obligations: [bill(1)], nextOffset: 50 }
+        : { obligations: [bill(2, { action })], nextOffset: null }
+    })
+    function Other() {
+      return <button onClick={useWorkChanged()}>Decide</button>
+    }
+    await page.show(
+      <>
+        <LedgerView now={NOW} />
+        <Other />
+      </>
+    )
+    await page.press("Load more")
+    action = "Bill 2, moved"
+    const before = lists(asked).length
+    await page.press("Decide")
+    await waitUntil(
+      () => rows()[1]?.startsWith("Bill 2, moved") === true,
+      "the second page was not read again"
+    )
+    expect(rows()).toHaveLength(2)
+    expect(lists(asked).slice(before)).toEqual([
+      { status: "open", limit: "50" },
+      { status: "open", limit: "50", offset: "50" },
+    ])
   })
 
   test("a page asked for before a filter changed is not added to the new list", async () => {
@@ -189,6 +223,16 @@ describeStates("ledger states", [
     render: () => {
       empty()
       return <LedgerView now={NOW} />
+    },
+    settle,
+    role: "status",
+    message: "No open bills or dates.",
+  },
+  {
+    state: "nothing done",
+    render: () => {
+      empty()
+      return <LedgerView now={NOW} initialStatus="done" />
     },
     settle,
     role: "status",

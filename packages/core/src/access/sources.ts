@@ -18,7 +18,7 @@ import { judgeUnit, judgedUnit } from "./model"
 import type { AccessModel } from "./model"
 import { accessTo, judgementsFor, topicsIn } from "./rules"
 import type { AccessRules } from "./rules"
-import { HIDDEN, breathe } from "./text"
+import { HIDDEN, breathe, partsOf } from "./text"
 import { matchesOf } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
 import type { AccessUnit, UnitReader } from "./units"
@@ -102,18 +102,27 @@ export function createAskSources(deps: {
   function viewOf(unit: AccessUnit, level: AccessDecision): SourceView {
     const { hide } = level
     const names = [...unit.names, ...(unit.who === undefined ? [] : [unit.who])]
-    const text = (value: string): string =>
-      maskedText(maskText(value, { hide, names, terms }))
     const when = !hide.includes("when")
+    // The calendar tools never give an event's notes, so an answer draws on them only where the
+    // owner gives every word. Its place goes with its time, as there.
+    const place =
+      unit.place === undefined || seeZone(level.see) === "every"
+        ? undefined
+        : when
+          ? unit.place
+          : ""
     return {
-      text,
+      item(whole) {
+        const options = { hide, names, terms, item: partsOf(whole) }
+        return {
+          title: maskedText(maskText(whole.title, options)),
+          text: maskedText(
+            maskText(place ?? whole.text, { ...options, under: whole.title })
+          ),
+        }
+      },
       people: !hide.includes("people") && !hide.includes("contact"),
       when,
-      // The calendar tools never give an event's notes, so an answer draws on them only where the
-      // owner gives every word. Its place goes with its time, as there.
-      ...(unit.place === undefined || seeZone(level.see) === "every"
-        ? {}
-        : { body: when ? text(unit.place) : "" }),
     }
   }
 
@@ -158,17 +167,15 @@ export function createAskSources(deps: {
           byItem.set(item, open ? viewOf(unit, level) : undefined)
         }
         const view = byItem.get(item)
+        if (view === undefined) continue
+        const shown = view.item({ title: unit.about ?? "", text: unit.text })
         if (
-          view === undefined ||
           wordsHeld(words.flatMap(tokenize), {
             // The search also finds a mail by who is on it.
             names: view.people
               ? [unit.who ?? "", ...unit.names].join("\n")
               : "",
-            text: (view.body === undefined
-              ? view.text(`${unit.about ?? ""}\n${unit.text}`)
-              : `${view.text(unit.about ?? "")}\n${view.body}`
-            ).replaceAll(HIDDEN, " "),
+            text: `${shown.title}\n${shown.text}`.replaceAll(HIDDEN, " "),
           }) === 0
         )
           continue

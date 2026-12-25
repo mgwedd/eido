@@ -52,6 +52,20 @@ struct WaitingListTests {
         #expect(t.refused.value == 0)
     }
 
+    @Test("when the gate cut the list, the count is of all that wait and the list says so")
+    func cutList() async throws {
+        let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
+        let row = #"{"id":"a","kind":"email.send","origin":"task","createdAt":"2026-05-01T10:00:00.000Z","confirm":"passkey"}"#
+        let transport = FakeTransport { _ in (200, Data(#"{"intents":[\#(row)],"total":620}"#.utf8)) }
+        let waiting = WaitingList(
+            gate: GateClient(api: APIClient(origin: origin, transport: transport)), sessionRefused: {})
+        await waiting.refresh()
+        #expect(waiting.count == 620)
+        #expect(WaitingQueue.cut(listed: waiting.items.count, of: waiting.count) == "These are the newest 1 of 620.")
+        #expect(WaitingQueue.cut(listed: 3, of: 3) == nil)
+        #expect(waiting.items.map { WaitingQueue.badge($0)?.spoken } == ["Needs Face ID"])
+    }
+
     @Test("what is left after a decision is known only once the list came back without it")
     func left() async throws {
         let t = try Self()
@@ -80,6 +94,7 @@ struct WaitingListTests {
         t.gate.configure(approvalsStatus: 401)
         await t.waiting.refresh()
         #expect(t.waiting.items.isEmpty)
+        #expect(t.waiting.count == 0)
         #expect(t.refused.value == 1)
     }
 }

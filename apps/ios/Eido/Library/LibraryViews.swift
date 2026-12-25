@@ -61,12 +61,27 @@ struct WaitNote: View {
     }
 }
 
+extension PagedList {
+    /// How many rows a card in the chat shows. All of them are at full size.
+    static var cardRows: Int { 5 }
+
+    func rows(at size: ThingSize) -> [Item] { size == .full ? items : Array(items.prefix(Self.cardRows)) }
+}
+
 /// The foot of a list read a page at a time: the next page, the wait for it, or why it did not come.
+/// In the chat it is the way to the whole list instead.
 struct MoreRows<Item: Identifiable & Sendable>: View where Item.ID: Sendable {
     let list: PagedList<Item>
+    let size: ThingSize
+    /// Opens the whole list at full size.
+    let showAll: () -> Void
 
     var body: some View {
-        if list.isLoadingMore {
+        if size == .card {
+            if list.hasMore || list.items.count > PagedList<Item>.cardRows {
+                Button("Show all", action: showAll).buttonStyle(.outline)
+            }
+        } else if list.isLoadingMore {
             WaitNote()
         } else if let problem = list.moreProblem {
             ProblemNote(text: problem.message, action: ("Try again", { Task { await list.loadMore() } }))

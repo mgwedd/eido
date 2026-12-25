@@ -49,28 +49,32 @@ struct ConnectionReview: Equatable, Sendable {
     let kept: [ChangeLine]
     let new: [ChangeLine]
     let gone: [ChangeLine]
-    /// Where a paused connection may go and what it signs in for. The gate names only the tools that
-    /// changed, so the rest of what is signed is listed from the rules themselves.
+    /// Where a paused connection may go and what it signs in for, listed from the rules themselves
+    /// where the gate named only the tools that changed. Empty when it listed all that differs.
     let places: [ChangeLine]
+    /// The gate listed all that differs. Otherwise only the names of the tools are known.
+    let isWhole: Bool
 
     /// The change the gate reports for a connection, as the owner sees it.
     struct Change: Equatable, Sendable {
         let added: [String]
         let removed: [String]
-        /// Set for newer rules, which list every line that differs. Not set when the connection
-        /// reported other tools than it was approved with: then the lists are tool names.
+        /// The rules that the lists describe, when they hold every line that differs. Not set when a
+        /// paused connection's lists are only the names of its tools.
         let payloadHash: String?
+        let isPaused: Bool
 
         init?(_ connector: Connector) {
-            if let drift = connector.pausedByChange {
-                added = drift.added
-                removed = drift.removed
-                payloadHash = nil
-            } else if let update = connector.waitingUpdate {
+            isPaused = connector.pausedByChange != nil
+            if let update = connector.difference {
                 let lines = ManifestFacts.changes(added: update.added, removed: update.removed)
                 added = lines.added
                 removed = lines.removed
                 payloadHash = update.manifestHash
+            } else if let drift = connector.pausedByChange {
+                added = drift.added
+                removed = drift.removed
+                payloadHash = nil
             } else {
                 return nil
             }
@@ -83,6 +87,14 @@ struct ConnectionReview: Equatable, Sendable {
             else { return false }
             return added.allSatisfy { allowed.contains($0) } && !removed.contains { allowed.contains($0) }
         }
+    }
+
+    /// Said when neither list has a line. Only a gate that listed all that differs can say that
+    /// nothing it may do does.
+    var unchanged: String {
+        isWhole
+            ? "Nothing it can do changed, only its version or its description."
+            : "The names of its tools are the same. Your Mac doesn't say what else changed, so read all of it below."
     }
 
     static func path(_ connector: String) -> String {
@@ -98,7 +110,8 @@ struct ConnectionReview: Equatable, Sendable {
     init(connector: String, change: Change, control: CheckedControl) {
         self.connector = connector
         self.control = control
-        isPaused = change.payloadHash == nil
+        isPaused = change.isPaused
+        isWhole = change.payloadHash != nil
         let operations = control.payload["operations"]?.items ?? []
         let isNew = Set(change.added)
         // What stays is signed too, so what it does and when eido asks is shown with it.
@@ -111,7 +124,7 @@ struct ConnectionReview: Equatable, Sendable {
         }
         gone = change.removed.map { Self.line($0, operation: nil) }
         var listed: Set<String> = []
-        places = (isPaused ? ManifestFacts.places(control.payload) ?? [] : [])
+        places = (isWhole ? [] : ManifestFacts.places(control.payload) ?? [])
             .filter { listed.insert($0).inserted }.map { Self.line($0, operation: nil) }
     }
 

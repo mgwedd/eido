@@ -81,7 +81,7 @@ describe("connectionsFrom", () => {
         mark: "stopped",
         needsYou: true,
         status: "Stopped",
-        why: "Google refused Eido's access. Sign in again.",
+        why: "Google refused eido's access. Sign in again.",
       })
     )
     const slow = connector("gmail", {
@@ -93,7 +93,7 @@ describe("connectionsFrom", () => {
         mark: "stopped",
         needsYou: false,
         status: "Paused",
-        why: "Google did not answer. Eido tries again by itself.",
+        why: "Google did not answer. eido tries again by itself.",
       })
     )
   })
@@ -265,10 +265,10 @@ describe("connectionsFrom", () => {
     expect(one(away, "password-manager")).toMatchObject({
       mark: "stopped",
       needsYou: false,
-      why: "The password manager could not be read from the gate.",
+      why: "The password manager could not be read.",
     })
     expect(one(away, "proton-drive").why).toBe(
-      "Proton Drive could not be read from the gate."
+      "Proton Drive could not be read."
     )
   })
 })

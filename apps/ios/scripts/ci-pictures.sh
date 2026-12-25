@@ -4,7 +4,8 @@ set -euo pipefail
 
 mkdir -p build/pictures
 for bundle in build/*.xcresult; do
-  [ -d "$bundle" ] || continue
+  # Tests that were ended before they were done can leave a bundle nothing can read.
+  [ -f "$bundle/Info.plist" ] || continue
   out="build/exported/$(basename "$bundle" .xcresult)"
   xcrun xcresulttool export attachments --path "$bundle" --output-path "$out" || continue
   # Each picture goes by the name its test gave it, not the id the result bundle uses.

@@ -179,7 +179,7 @@ enum ControlProblem: Error, Equatable, Sendable {
         switch self {
         case .different: "Your Mac prepared a different change than you asked for. Nothing was signed."
         case .cancelled: "Nothing was changed."
-        case .faceNotMatched: "Face ID did not match. Nothing was changed."
+        case .faceNotMatched: "\(Biometry.here.name) did not match. Nothing was changed."
         case .keyMissing: "This iPhone can no longer approve. Set it up again from the Mac."
         case .offline: "Can't reach your Mac. Nothing was changed."
         case .unconfirmed: "No answer came back, so it is not known whether this happened. Look again before you repeat it."

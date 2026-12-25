@@ -16,7 +16,7 @@ func editHash(_ text: String) -> String {
 func editChecked(_ payload: String, id: String = "edit-1", confirm: String? = nil) throws -> CheckedApproval {
     let kind = try #require(try editJSON(payload)["kind"]?.string)
     return try CheckedApproval(PreparedApproval(
-        intentId: id, kind: kind, origin: "task", payload: payload, payloadHash: editHash(payload), nonce: "n",
+        intentId: id, kind: kind, party: "eido", origin: "task", payload: payload, payloadHash: editHash(payload), nonce: "n",
         documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil, injection: nil, confirm: confirm))
 }
 
@@ -60,11 +60,14 @@ final class EditServer: @unchecked Sendable {
             let sent = try JSONSerialization.data(withJSONObject: intent, options: [.sortedKeys])
             let payload = stored ?? String(decoding: sent, as: UTF8.self)
             return try reply(200, [
-                "intentId": "edit-2", "kind": kind, "origin": "task", "state": "pending",
+                "intentId": "edit-2", "kind": kind, "party": "eido", "origin": "task", "state": "pending",
                 "payload": payload, "payloadHash": editHash(payload), "nonce": "n2", "documentIds": [String](),
                 "editedFrom": "edit-1",
             ])
         case "confirm":
+            guard body["value"] != nil || body["shown"] != nil else {
+                return try reply(422, ["error": ["code": "invalid", "message": "No."]])
+            }
             return try reply(200, ["ok": true, "confirmedAt": "2026-11-01T09:00:00.000Z", "extractionConfirmed": true])
         case "decision":
             let id = body["intentId"] as? String ?? ""

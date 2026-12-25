@@ -21,7 +21,10 @@ struct ApprovalDemoTests {
     func shown() async throws {
         let t = Self()
         let items = try await t.gate.waitingApprovals()
-        #expect(items.map(\.id).sorted() == ["demo-confirm", "demo-email", "demo-event", "demo-long", "demo-todo", "demo-todo-2"])
+        #expect(items.map(\.id).sorted() == [
+            "demo-alike", "demo-cancel", "demo-confirm", "demo-email", "demo-event", "demo-guest", "demo-long",
+            "demo-reminder", "demo-todo", "demo-todo-2", "demo-trash",
+        ])
         #expect(items.first { $0.id == "demo-email" }?.title == "Email to ada@example.com")
         for item in items {
             let approval = try await t.approver.prepare(item.id)
@@ -58,7 +61,7 @@ struct ApprovalDemoTests {
         let again = try await t.core.ask("Add order dock lines", askId: "q-1", onText: { _ in })
         #expect(again == first)
         let left = try await t.gate.waitingApprovals()
-        #expect(left.count == 7)
+        #expect(left.count == 12)
     }
 
     @Test("only the latest preparation can be approved, as with the real gate")
@@ -70,6 +73,21 @@ struct ApprovalDemoTests {
         await #expect(throws: ApprovalProblem.refused) { try await t.approver.approve(first, reason: "Send") }
         let left = try await t.gate.waitingApprovals()
         #expect(left.contains { $0.id == "demo-email" })
+    }
+
+    @Test("the value the card shows is confirmed, and another one is not")
+    func confirmsShown() async throws {
+        let t = Self()
+        let approval = try await t.approver.prepare("demo-confirm")
+        let field = try #require(ConfirmField(approval))
+        try await t.core.confirm(field, value: nil)
+        try await t.core.confirm(field, value: "$500.00")
+
+        let other = #"{"args":{"confidence":0.7,"extractionId":"demo-extraction","field":"amount","source":{"docSha256":"d"},"threshold":0.8,"value":{"raw":"$4.12"}},"kind":"confirm.field"}"#
+        let changed = try #require(ConfirmField(try ApprovalFixture.checked("confirm.field", other)))
+        await #expect(throws: APIError.http(status: 409, code: "value_changed")) {
+            try await t.core.confirm(changed, value: nil)
+        }
     }
 
     @Test("an edit replaces the proposal with a new one that waits")
@@ -90,8 +108,8 @@ struct ApprovalDemoTests {
         let t = Self()
         let model = ApprovalBatchModel(approver: t.approver, changed: {}, refused: { false }, pause: .zero)
         let items = try await t.gate.waitingApprovals()
-        #expect(BatchRules.eligible(items).map(\.id) == ["demo-todo", "demo-todo-2"])
-        model.choose(BatchRules.all(items, todos: [:]))
+        #expect(BatchRules.eligible(items).map(\.id) == ["demo-todo", "demo-todo-2", "demo-reminder"])
+        model.choose(["demo-todo", "demo-todo-2"])
         await model.read(items)
         // eido can undo both and nobody else is told, so a tap is enough.
         #expect(!model.needsFace)
@@ -102,7 +120,7 @@ struct ApprovalDemoTests {
         }
         #expect(results.map(\.execution) == ["executed", "executed"])
         let left = try await t.gate.waitingApprovals()
-        #expect(left.count == 4)
+        #expect(left.count == 9)
     }
 
     @Test("a tap for what has to be signed approves none of them")
@@ -117,7 +135,45 @@ struct ApprovalDemoTests {
             try await t.gate.tap(body)
         }
         let left = try await t.gate.waitingApprovals()
-        #expect(left.count == 6)
+        #expect(left.count == 11)
+    }
+
+    private func facts(_ id: String) async throws -> ApprovalFacts {
+        ApprovalFacts(try await approver.prepare(id).prepared)
+    }
+
+    @Test("each thing the gate can say beside a proposal is in the demo")
+    func beside() async throws {
+        let t = Self()
+        #expect(try await t.facts("demo-event").name == "Guests see: [personal] Slip 22 walk-through")
+
+        let guest = try await t.facts("demo-guest")
+        #expect(guest.parts.first?.fields.first { $0.label == "New guests" }?.value == "rosa@example.net")
+        let sent = try #require(guest.parts.last)
+        #expect(sent.title == "What each guest is sent")
+        #expect(sent.fields.first { $0.label == "Where" }?.value == "Kai's place, 5 Elm Street")
+        #expect(sent.fields.first { $0.label == "Notes" }?.value.contains("4412") == true)
+
+        #expect(try await t.facts("demo-cancel").guests == ["ada@example.com", "kai@example.org"])
+        #expect(try await t.facts("demo-reminder").name == "Ask about the bilge pump")
+        #expect(try await t.facts("demo-alike").warnings.count == 1)
+        #expect(try await t.facts("demo-email").warnings.count == 1)
+
+        // The mailbox does not answer the first time.
+        #expect(try await t.facts("demo-trash").held != nil)
+        let found = try await t.facts("demo-trash")
+        #expect(found.held == nil)
+        #expect(found.name == "Winter storage, last places")
+    }
+
+    @Test("an email whose address was corrected loses its warning")
+    func corrected() async throws {
+        let t = Self()
+        let edited = try await t.approver.edit("demo-alike", to: [
+            "kind": "email.send", "connector": "gmail",
+            "args": ["to": ["office@harbormarina.example.com"], "subject": "Slip 22", "body": "Hello"],
+        ])
+        #expect(ApprovalFacts(edited.prepared).warnings.isEmpty)
     }
 
     @Test("a question that is stopped gets no answer")

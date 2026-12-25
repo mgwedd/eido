@@ -22,6 +22,12 @@ struct CredentialStatus: Decodable, Equatable, Sendable {
     let sessionExpiresAt: String?
     /// Present while a recovery is pending (`GateRecoveryWindow`).
     let recovery: RecoveryWindowBody?
+
+    /// When this iPhone's session ends. Nil when none is running.
+    func sessionEnds(after now: Date) -> Date? {
+        guard let ends = sessionExpiresAt.flatMap(ISODate.parse), ends > now else { return nil }
+        return ends
+    }
 }
 
 /// A pending recovery as the gate sends it: it matures 24 hours after it starts and lapses 24

@@ -18,7 +18,7 @@ struct BatchScreen: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
-                FootedPage(place: "\(place) \(reading?.id ?? "")") {
+                ReadingPage(place: "\(place) \(reading?.id ?? "")") {
                     page
                 } foot: {
                     foot
@@ -29,6 +29,7 @@ struct BatchScreen: View {
                 if let text { AccessibilityNotification.Announcement(text).post() }
             }
             .background(Palette.background)
+            .demoMark(session.isDemo)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -39,6 +40,7 @@ struct BatchScreen: View {
         }
         .sensoryFeedback(trigger: model.phase) { _, phase in phase.feedback }
         .onChange(of: model.phase) { _, phase in announce(phase) }
+        .onDisappear { if case .done = model.phase { session.decided() } }
         .task { names.todos = (try? await ApprovalReads.todos(items.compactMap(\.thingsTodoId), core: session.core)) ?? [:] }
     }
 
@@ -143,10 +145,10 @@ struct BatchScreen: View {
                         Text("Changed. This is how it is now.").foregroundStyle(Palette.waiting)
                     }
                     if let settled = settled(item) { Text(verbatim: settled).foregroundStyle(Palette.ink) }
-                    ApprovalBody(content: item.content, names: names, state: .waiting, session: session) { long in
-                        // Two of them can each have a text of the same name.
-                        reading = ApprovalReading(id: "\(item.id) \(long.id)", title: long.title, text: long.text)
-                    }
+                    ApprovalBody(
+                        content: item.content, names: names, state: .waiting, session: session, read: open(item))
+                    ApprovalFactsView(facts: item.facts, read: open(item))
+                    ApprovalNotesView(facts: item.facts)
                     ApprovalOrigin(approval: item.approval, waited: nil, session: session)
                 }
                 .padding(16)
@@ -154,6 +156,13 @@ struct BatchScreen: View {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.waiting, style: .flowWaiting)
                 }
             }
+        }
+    }
+
+    /// Two of them can each have a text of the same name.
+    private func open(_ item: ApprovalBatchModel.Read) -> (ApprovalReading) -> Void {
+        return { long in
+            reading = ApprovalReading(id: "\(item.id) \(long.id)", title: long.title, text: long.text)
         }
     }
 
@@ -311,14 +320,14 @@ struct BatchScreen: View {
                 if isSigning {
                     ProgressView()
                 } else if model.needsFace {
-                    Image(systemName: "faceid").accessibilityHidden(true)
+                    Image(systemName: Biometry.here.symbol).accessibilityHidden(true)
                 }
                 Text(approveText)
             }
         }
         .buttonStyle(.primaryWide)
         .disabled(!model.canApprove)
-        .accessibilityHint(model.needsFace ? "Asks for Face ID once" : "")
+        .accessibilityHint(model.needsFace ? "Asks for \(Biometry.here.name) once" : "")
     }
 
     private func back(_ weight: EidoButtonStyle.Weight) -> some View {

@@ -40,6 +40,7 @@ const request = (content = MAIL) => ({
   kind: "digest.summarize",
   system: "Summarize the section.",
   messages: [{ role: "user", content }],
+  vendor: "lumo",
   jsonSchema: { type: "object" },
   origin: { source: "proton-mail", names: ["dana reyes"] },
 })
@@ -196,11 +197,13 @@ describe("a password or a sign-in code in Proton mail", () => {
 describe("everything that is not a Proton mail summary", () => {
   it("is refused for the same kind with no origin", async () => {
     const rigged = await keyed()
-    const { kind, system, messages } = request()
-    expect(await rigged.call({ kind, system, messages })).toMatchObject({
-      status: 403,
-      body: { reason: "kind_not_eligible" },
-    })
+    const { kind, system, messages, vendor } = request()
+    expect(await rigged.call({ kind, system, messages, vendor })).toMatchObject(
+      {
+        status: 403,
+        body: { reason: "kind_not_eligible" },
+      }
+    )
     expect(rigged.sent).toEqual([])
   })
 

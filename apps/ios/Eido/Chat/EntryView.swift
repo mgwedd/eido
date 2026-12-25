@@ -193,7 +193,7 @@ private struct FollowUpsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             StateDot(state: state(entry.proposals[index]))
-                            Text(followUps[index].label).foregroundStyle(Palette.ink)
+                            Text(verbatim: ApprovalText.line(followUps[index].label)).foregroundStyle(Palette.ink)
                         }
                         .accessibilityElement(children: .combine)
                         control(for: entry.proposals[index], index: index)

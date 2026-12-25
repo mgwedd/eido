@@ -44,8 +44,8 @@ struct ActivityStory: Equatable, Sendable {
 
     /// What it is called: its own title, what was approved, the to-do's name, or what it does.
     var name: String {
-        if let title = item?.title ?? entry?.title ?? copy?.name { return title }
-        if let title = todo?.title, !title.isEmpty { return title }
+        if let title = ActivityWords.name(item?.title) ?? ActivityWords.name(entry?.title) ?? copy?.name { return title }
+        if let title = ActivityWords.name(todo?.title) { return title }
         if let entry { return ActivityWords.title(entry) }
         return item.map { ActivityWords.kind($0.kind) } ?? "A change"
     }
@@ -59,6 +59,13 @@ struct ActivityStory: Equatable, Sendable {
         guard let item else { return nil }
         let words = ActivityWords.kind(item.kind)
         return words == name ? nil : words
+    }
+
+    /// The rule that stopped it. The steps of one let go while it waited do not say what kind it was, so
+    /// that opens all the rules.
+    var rule: ThingRef? {
+        if let item { return ActivityIssue.rule(item) }
+        return steps.last.map { $0.to == "rejected" && $0.reason == "closed" } == true ? ThingRef(.access) : nil
     }
 
     /// The last step, in words.

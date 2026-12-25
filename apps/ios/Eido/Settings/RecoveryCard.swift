@@ -68,7 +68,9 @@ struct RecoveryCard: View {
 
     private var stop: some View {
         VStack(alignment: .leading, spacing: 8) {
-            WorkButton(title: "Stop the recovery", isWorking: model.isCancelling, style: .primaryWide, symbol: "faceid") {
+            WorkButton(
+                title: "Stop the recovery", isWorking: model.isCancelling, style: .primaryWide, symbol: Biometry.here.symbol
+            ) {
                 Task { await model.cancel() }
             }
             .disabled(model.isCancelling)

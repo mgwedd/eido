@@ -24,7 +24,10 @@ struct SettingsDemoTests {
 
         #expect(await model.signIn(.gmail) == nil, "the demo opens no page")
         await model.openReview(try #require(before.settings.connector("drive")))
-        #expect(model.review?.new.map(\.title) == ["Move files"])
+        // The tools are the same: what one of them may do is not.
+        #expect(model.review?.new.map(\.detail) == [#"defaultTier "approval""#])
+        #expect(model.review?.gone.map(\.detail) == [#"defaultTier "forbidden""#])
+        #expect(model.review?.isPaused == true)
         await model.allow()
         await model.loader.refresh()
         #expect(model.loader.value?.map.title == "Every connection works")

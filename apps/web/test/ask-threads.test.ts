@@ -111,8 +111,14 @@ describe("labels", () => {
     // 03:00 UTC on Jan 1 2030 is still Dec 31 2029 in Los Angeles.
     expect(activityDate("2030-01-01T03:00:00Z", now)).toBe("Dec 31, 2029")
   })
-  test("a thread's subline names its reach and, when bound, its last use", () => {
-    expect(threadSubline(MAIN_THREAD, now)).toBe("All documents")
+  test("a thread's subline names its last use and, when bound, its reach", () => {
+    expect(threadSubline(MAIN_THREAD, now)).toBe("")
+    expect(
+      threadSubline(
+        { ...MAIN_THREAD, lastActivityAt: "2030-10-16T08:00:00Z" },
+        now
+      )
+    ).toBe("Oct 16")
     expect(threadSubline(rental, now)).toBe("14 documents · Oct 16")
     expect(threadSubline({ ...rental, lastActivityAt: null }, now)).toBe(
       "14 documents"

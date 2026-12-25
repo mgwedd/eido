@@ -84,7 +84,7 @@ function stubAsk(reply: unknown = answered, threadsList = list) {
 
 const text = () => container.textContent ?? ""
 const rail = () => {
-  const found = container.querySelector('ul[aria-label="Conversations"]')
+  const found = container.querySelector('ul[aria-label="Chats"]')
   if (!found) throw new Error("Conversation list missing")
   return found
 }
@@ -121,7 +121,7 @@ async function mount() {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
   await waitUntil(
-    () => container.querySelector('ul[aria-label="Conversations"] li') !== null,
+    () => container.querySelector('ul[aria-label="Chats"] li') !== null,
     "the conversations never showed"
   )
 }
@@ -168,7 +168,7 @@ test(
     expect(
       rows.map((row) => row.querySelector("span > span")?.textContent)
     ).toEqual(["Main chat", "Rental taxes", "Old lease"])
-    expect(railButton("Main chat").textContent).toContain("All documents")
+    expect(railButton("Main chat").textContent).toContain("Oct 20")
     expect(railButton("Rental taxes").textContent).toContain("14 documents")
     expect(railButton("Old lease").textContent).toContain("1 document")
     expect(railButton("Old lease").textContent).toContain("Archived")
@@ -223,7 +223,7 @@ test(
     // The cards of the main chat stay there, and come back with it.
     expect(container.querySelector("[data-thing]")).toBeNull()
     await act(async () => {
-      button("Back to the main chat").click()
+      button("Main chat").click()
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(text()).not.toContain("Searching Rental taxes")
@@ -239,7 +239,7 @@ test(
     await mount()
     await openThread("Old lease", "The lease ended in March.")
     expect(container.querySelector('main [role="status"]')?.textContent).toBe(
-      "This thread is archived and read-only."
+      "Archived. You can read this chat, not add to it."
     )
     expect(questionBox().disabled).toBe(true)
     expect(sendButton().disabled).toBe(true)
@@ -328,7 +328,7 @@ test(
       () => text().includes("The lease ended in March."),
       "the archived thread never opened"
     )
-    expect(text()).toContain("This thread is archived and read-only.")
+    expect(text()).toContain("Archived. You can read this chat, not add to it.")
     expect(questionBox().disabled).toBe(true)
   },
   WAITING_TEST_TIMEOUT_MS
@@ -361,7 +361,7 @@ test(
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     await waitUntil(
-      () => text().includes("Couldn't load this conversation. Try again."),
+      () => text().includes("Couldn't load this chat."),
       "the error never showed"
     )
     expect(container.querySelector('[role="alert"]')).not.toBeNull()
@@ -528,7 +528,7 @@ test(
       () => container.querySelector("h3")?.textContent === "Leanings",
       "leanings never opened"
     )
-    expect(container.querySelector('ul[aria-label="Conversations"]')).toBeNull()
+    expect(container.querySelector('ul[aria-label="Chats"]')).toBeNull()
     act(() =>
       container
         .querySelector<HTMLButtonElement>('button[aria-label="Back"]')

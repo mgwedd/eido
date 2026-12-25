@@ -5,26 +5,29 @@ struct ChatsCard: View {
     let session: Session
     let search: String?
     let conversation: String?
+    let size: ThingSize
 
     var body: some View {
         if let conversation {
             ConversationView(session: session, id: conversation)
         } else {
-            PastChatsList(session: session, search: search)
+            PastChatsList(session: session, search: search, size: size)
         }
     }
 }
 
 private struct PastChatsList: View {
     let session: Session
+    let size: ThingSize
     /// What to search for when the card opens.
     let firstSearch: String?
     @State private var search: SearchModel
     @State private var chats: PagedList<PastChat>
     @State private var hasStarted = false
 
-    init(session: Session, search: String?) {
+    init(session: Session, search: String?, size: ThingSize) {
         self.session = session
+        self.size = size
         firstSearch = search
         let core = session.core
         _search = State(initialValue: SearchModel(core: core, onRefused: session.refused))
@@ -61,7 +64,7 @@ private struct PastChatsList: View {
             EmptyNote(text: "No past chats yet.")
         } else {
             ThingRows {
-                ForEach(chats.items) { chat in
+                ForEach(chats.rows(at: size)) { chat in
                     ThingRow(
                         title: PastChatText.title(chat), detail: PastChatText.detail(chat), opens: true,
                         action: { open(chat.id) }
@@ -70,7 +73,7 @@ private struct PastChatsList: View {
                     }
                 }
             }
-            MoreRows(list: chats)
+            MoreRows(list: chats, size: size) { session.chat.show(ThingRef(.chats)) }
         }
     }
 
