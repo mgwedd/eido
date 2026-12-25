@@ -24,7 +24,7 @@ export type GraphLayout = {
  * room, so they grow with it.
  */
 const SMALL_WIDTH = 560
-export const STACKED_WIDTH = 400
+export const STACKED_WIDTH = 350
 export const LIST_WIDTH = 264
 
 /** How wide and high the target of a line's end is. It lies beside its node and never on it. */
@@ -120,12 +120,13 @@ export function graphLayout(input: {
   const PARTY_ROW = row(50, 66)
   const small = width < SMALL_WIDTH * scale
   const edge = small ? 10 : 20
-  // Between the two sides there is room for a line's end on each.
+  // Between the two sides there is room for a line's end on each, however narrow it is.
+  const sides = width - 2 * edge - 2 * PORT
   const left = small
-    ? Math.round(width * 0.39)
+    ? Math.floor(Math.min(width * 0.39, sides * 0.525))
     : Math.min(218 * scale, width * 0.28)
   const right = small
-    ? Math.round(width * 0.34)
+    ? Math.floor(Math.min(width * 0.34, sides * 0.475))
     : Math.min(230 * scale, width * 0.27)
   const boxes = new Map<string, Box>()
   areas.forEach((id, i) =>

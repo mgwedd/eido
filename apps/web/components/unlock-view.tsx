@@ -210,9 +210,10 @@ function UnlockView({
       } else if (result.status.sessionExpiresAt !== null && !expired) {
         router.replace(next)
       } else {
-        // No live session (locked, expired or revoked): drop the cached user data.
+        // No live session: drop the cached user data. What was typed waits only where the session ran
+        // out by itself: a lost phone's own key may be revoked while another one still stands.
         clearUserCaches({
-          keepWork: expired && result.status.enrolled && !result.status.revoked,
+          keepWork: expired && result.status.cookieKeyStands === true,
         })
         setState({
           status: result.status.revoked

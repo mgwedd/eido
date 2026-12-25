@@ -41,8 +41,6 @@ export type StepRules = {
   senderKinds?: (address: string) => readonly string[]
 }
 
-const lower = (a: AccessAct, b: AccessAct): AccessAct => (a < b ? a : b)
-
 /** Nobody sent it: it is the owner's own, so no rule about a sender speaks of it. */
 export const NOBODY: AccessFacts = { senderKinds: [] }
 
@@ -148,8 +146,9 @@ function decidePlace(
   const guessed = decideItem(layers, party, item)
   // Nothing judges what a proposal is about, and eido may not know whose mail it touches. A line
   // that only might speak of it cannot refuse it: it makes it wait, and the owner reads it.
-  return guessed.act < plain.act
-    ? { act: lower(plain.act, 1), actFrom: guessed.actFrom }
+  // One that waits all the same waits for its own reason.
+  return plain.act === 2 && guessed.act < 2
+    ? { act: 1, actFrom: guessed.actFrom }
     : plain
 }
 

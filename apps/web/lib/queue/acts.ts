@@ -1,6 +1,7 @@
 // What approving does, in the words on the button, the line and the row it leaves behind.
 import type { Intent } from "@eido/schemas"
 import { dayTimeWithin } from "@/lib/activity"
+import type { Asker } from "@/lib/activity-steps"
 import { displayName, mailAccountLabel } from "@/lib/connectors"
 import { firstOf, parsePayload } from "@/lib/queue/card"
 
@@ -21,9 +22,20 @@ type ActOf = (args: Args, account: string) => Omit<Act, "sends">
 const mailbox =
   (verb: string, done: string): ActOf =>
   (_args, account) => ({ verb, to: account || "Your mailbox", done })
+
+/** The one address, or how many people in all: the list under the line names each. */
+function everyone(...lists: readonly unknown[]): string {
+  const all = new Set(lists.flat().filter((one) => one !== undefined))
+  return all.size > 1 ? `${String(all.size)} people` : firstOf([...all])
+}
+
 const people =
   (verb: string, done: string): ActOf =>
-  (args) => ({ verb, to: firstOf(args["to"]), done })
+  (args) => ({
+    verb,
+    to: everyone(args["to"], args["cc"], args["bcc"]),
+    done,
+  })
 const place =
   (verb: string, to: string, done: string): ActOf =>
   () => ({ verb, to, done })
@@ -64,12 +76,12 @@ const ACTS = {
       ? { verb: "Add", to: CALENDAR, done: "Added" }
       : {
           verb: "Add and invite",
-          to: invites(args),
+          to: everyone(args["guests"]),
           done: `Invited ${invites(args)}`,
         },
   "calendar.edit": (args) => ({
     verb: "Change event",
-    to: invites(args) || CALENDAR,
+    to: everyone(args["guests"]) || CALENDAR,
     done: "Changed",
   }),
   "calendar.delete": place("Cancel event", CALENDAR, "Cancelled"),
@@ -152,21 +164,39 @@ const REASONS: ReadonlyMap<string, string> = new Map<Intent["kind"], string>([
 export const waitsBecause = (kind: string): string =>
   REASONS.get(kind) ?? "You approve this kind of change yourself."
 
-/** "Claude asked", "You asked" or "eido suggests it", from what the gate says about the proposal. */
-export function whoAsked({
-  origin,
-  rationaleFrom,
-}: {
+type Proposed = {
   origin: "reactive" | "proactive" | "task"
   rationaleFrom?: "gate"
-}): string {
-  if (rationaleFrom === "gate") return "Claude asked"
-  return origin === "reactive" ? "You asked" : "eido suggests it"
+}
+
+/** Who asked, from what the gate says about the proposal. */
+export function askerOf({ origin, rationaleFrom }: Proposed): Asker {
+  if (rationaleFrom === "gate") return "Claude"
+  return origin === "reactive" ? "you" : "eido"
+}
+
+const ASKED: Readonly<Record<Asker, string>> = {
+  Claude: "Claude asked",
+  you: "You asked",
+  eido: "eido suggests it",
+}
+
+export const whoAsked = (proposal: Proposed): string => ASKED[askerOf(proposal)]
+
+/** "Claude asked", for a row, or "Claude asked, yesterday, 9:12 AM" for one from before today. */
+export const askedBriefly = (
+  proposal: Proposed & { createdAt: string },
+  now: Date
+): string => {
+  const at = dayTimeWithin(proposal.createdAt, now)
+  return at.startsWith("today, ")
+    ? whoAsked(proposal)
+    : `${whoAsked(proposal)}, ${at}`
 }
 
 /** "Claude asked, 9:12 AM", or "Claude asked, yesterday, 9:12 AM" for one from before today. */
 export const askedText = (
-  proposal: Parameters<typeof whoAsked>[0] & { createdAt: string },
+  proposal: Proposed & { createdAt: string },
   now: Date
 ): string =>
   `${whoAsked(proposal)}, ${dayTimeWithin(proposal.createdAt, now).replace(/^today, /, "")}`

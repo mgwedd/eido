@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import type { HistoryEntry } from "../lib/activity"
-import { stepOf } from "../lib/activity-steps"
+import { stepOf as stepFor, type Asker } from "../lib/activity-steps"
 
 const step = (entry: Partial<HistoryEntry>): HistoryEntry => ({
   at: "2026-10-01T10:00:00.000Z",
@@ -10,7 +10,20 @@ const step = (entry: Partial<HistoryEntry>): HistoryEntry => ({
   ...entry,
 })
 
+const stepOf = (entry: HistoryEntry, last: boolean, asker?: Asker) =>
+  stepFor(entry, last, asker)
+
 describe("stepOf", () => {
+  test("the first step names who asked, and nobody when that is not known", () => {
+    const asked = step({ from: null, to: "proposed", actor: "data-plane" })
+    expect(stepOf(asked, false, "Claude").by).toBe("Claude")
+    expect(stepOf(asked, false, "you").by).toBe("you")
+    expect(stepOf(asked, false)).toEqual({ text: "Asked for", mark: "so" })
+    // Who asked says nothing about who did the rest.
+    const ran = step({ from: "approved", to: "executed", actor: "executor" })
+    expect(stepOf(ran, true, "Claude").by).toBe("eido")
+  })
+
   test("only the newest step can still wait", () => {
     const waits = step({ from: "proposed", to: "pending", actor: "policy" })
     expect(stepOf(waits, true)).toEqual({

@@ -103,32 +103,52 @@ export function AccessReview({
       <h2 id={`${id}-title`} className="text-base font-semibold">
         Let {names} have this?
       </h2>
-      <ul className="flex flex-col">
-        {offers.map((offer) => {
-          const { name, text } = offerRow(offer)
-          return (
-            <li key={offer.id}>
-              <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2.5 text-sm">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={!left.has(offer.id)}
-                  disabled={busy !== null}
-                  onCheckedChange={(on) => {
-                    const next = new Set(left)
-                    if (on) next.delete(offer.id)
-                    else next.add(offer.id)
-                    setLeft(next)
-                  }}
-                />
-                <span className="min-w-0">
-                  <span className="font-medium">{name}:</span>{" "}
-                  <ArrowText text={text} />
-                </span>
-              </label>
-            </li>
-          )
-        })}
-      </ul>
+      {(
+        [
+          [true, "Gets nothing today"],
+          [false, "Open today, gets more"],
+        ] as const
+      ).map(([closed, head]) => {
+        const rows = offers
+          .map((offer) => ({ id: offer.id, ...offerRow(offer) }))
+          .filter((row) => row.closed === closed)
+        return rows.length === 0 ? null : (
+          <div key={head} className="flex flex-col">
+            <h3
+              id={`${id}-${String(closed)}`}
+              className="text-sm text-muted-foreground"
+            >
+              {head}
+            </h3>
+            <ul
+              aria-labelledby={`${id}-${String(closed)}`}
+              className="flex flex-col"
+            >
+              {rows.map((row) => (
+                <li key={row.id}>
+                  <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2.5 text-sm">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={!left.has(row.id)}
+                      disabled={busy !== null}
+                      onCheckedChange={(on) => {
+                        const next = new Set(left)
+                        if (on) next.delete(row.id)
+                        else next.add(row.id)
+                        setLeft(next)
+                      }}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">{row.name}:</span>{" "}
+                      <ArrowText text={row.text} />
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
       {hidden.length === 0 ? null : (
         <p className="text-sm">Always hidden: {hideInWords(hidden)}.</p>
       )}
