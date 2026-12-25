@@ -875,6 +875,40 @@ describe("editing", () => {
     expect(intentCount(s)).toBe(1)
   })
 
+  it("invariant: a change that waits though the rules would let it run can be edited, and waits edited too", () => {
+    const s = fresh([manifest("things", THINGS_OPS)])
+    const titled = (title: string) => sample("things.add_todo", { title })
+    expect(ok(proposeKind(s, titled("Buy rope"))).tier).toBe("auto")
+    let { intentId } = ok(
+      propose(s.db, s.policy, {
+        intent: titled("Buy milk"),
+        origin: "task",
+        waits: true,
+      })
+    )
+    // The edit of an edit is held to the same.
+    for (const title of ["Buy oat milk", "Buy soy milk"]) {
+      const edited = editIntent(
+        s.db,
+        s.policy,
+        intentId,
+        titled(title),
+        "approver"
+      )
+      expect(edited).toMatchObject({
+        ok: true,
+        tier: "approval",
+        state: "pending",
+      })
+      if (!edited.ok) return
+      ;({ intentId } = edited)
+      expect(intentStatus(s.db, intentId)).toEqual({
+        state: "pending",
+        tier: "approval",
+      })
+    }
+  })
+
   it("invariant: a forbidden edit is refused and leaves the original pending", async () => {
     const s = fresh()
     await signedFileRoots(s.db, {

@@ -1597,13 +1597,16 @@ export function editIntent(
   if (problem !== undefined) return refuse("invalid_payload", [problem])
   const party = partyOf(db, originalId)
   // What a connector proposed and the owner is reading keeps waiting for them, whatever the rules
-  // would let run.
+  // would let run. So does what waits though the rules would let it run as it is.
+  const held = storedPayload(db, originalId)
+  const waits =
+    held !== undefined && intentTier(db, policy, held, party).tier === "auto"
   const decision = escalateInjected(
     escalateProactive(
       intentTier(db, policy, checked.intent, party),
       original.origin
     ),
-    original.injectionJson !== null || party !== EIDO
+    original.injectionJson !== null || party !== EIDO || waits
   )
   if (decision.tier === "forbidden") {
     return refuse("forbidden", [decision.reason])
