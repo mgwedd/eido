@@ -160,11 +160,11 @@ struct PocketOutboxTests {
         try await outbox.open()
         let id = try await outbox.add(Self.todo)
         phone.mac.answerDrafts { id in
-            (200, #"{"id":"\#(id)","status":"needs_choice","target":"things_list","options":[{"value":"list-1","label":"Camper"}]}"#)
+            (200, #"{"id":"\#(id)","status":"needs_choice","target":"things_list","options":[{"value":"list-1","label":"Errands"}]}"#)
         }
         #expect(await phone.pocket.sendOutbox(phone.session) == .finished)
         #expect(state(phone) == .needsChoice(PocketEntry.Choice(
-            target: "things_list", options: [PocketEntry.Choice.Option(value: "list-1", label: "Camper")])))
+            target: "things_list", options: [PocketEntry.Choice.Option(value: "list-1", label: "Errands")])))
         #expect(outbox.pending == 1)
         #expect(throws: PocketOutbox.Problem.notFound) { try outbox.choose("list-2", for: id) }
         try outbox.choose("list-1", for: id)
