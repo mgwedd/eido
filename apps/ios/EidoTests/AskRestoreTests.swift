@@ -49,7 +49,8 @@ struct AskRestoreTests {
         var sent = try #require(post.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
         #expect(sent.removeValue(forKey: "outside") as? [String] == [], "nothing was agreed to, and that is said")
         var body = try #require(sent as? [String: String])
-        let name = try #require(body.removeValue(forKey: "askId"))
+        let askId = body.removeValue(forKey: "askId")
+        let name = try #require(askId)
         #expect(UUID(uuidString: name) != nil && name == name.lowercased())
         return body
     }
