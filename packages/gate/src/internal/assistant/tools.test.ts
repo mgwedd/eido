@@ -247,6 +247,7 @@ describe("offeredTools", () => {
     expect(names(["proposals"])).toEqual([
       "proposal_status",
       "propose_things_todo",
+      "propose_routine",
       "propose_things_schedule",
       "propose_things_complete",
       "propose_things_update",

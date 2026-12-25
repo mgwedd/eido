@@ -164,6 +164,8 @@ export interface ProposeDeps {
    * Inbox, and any project or area the reply named is dropped.
    */
   things?: ThingsListReader
+  /** False for a try: neither the context pack nor a failure is kept. */
+  store?: boolean
   /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
   onProposed?: (intent: ProposedIntent) => void
   now?: () => Date
@@ -582,7 +584,7 @@ export async function proposeIntents(
       : []
   const assembled =
     request.seed === undefined
-      ? await emptyContextPack(deps.db, deps.config.charsPerToken)
+      ? await emptyContextPack(deps.db, deps.config.charsPerToken, deps.store)
       : await assembleContext(
           deps.db,
           {
@@ -590,7 +592,11 @@ export async function proposeIntents(
             task: "propose",
             budgetTokens: deps.config.budgetTokens,
           },
-          { charsPerToken: deps.config.charsPerToken, timezone }
+          {
+            charsPerToken: deps.config.charsPerToken,
+            timezone,
+            ...(deps.store === undefined ? {} : { store: deps.store }),
+          }
         )
   if ("refused" in assembled)
     return { ...base, status: "refused", reason: assembled.reason }
@@ -798,12 +804,13 @@ export async function proposeIntents(
     for (const failure of failures) codes.add(failure.code)
   }
 
-  await recordProposalFailure(deps.db, {
-    failedAt: (deps.now?.() ?? new Date()).toISOString(),
-    requestId: request.id,
-    contextPackId: pack.id,
-    failureCodes: [...codes],
-  })
+  if (deps.store !== false)
+    await recordProposalFailure(deps.db, {
+      failedAt: (deps.now?.() ?? new Date()).toISOString(),
+      requestId: request.id,
+      contextPackId: pack.id,
+      failureCodes: [...codes],
+    })
   if (stored.size === 0 && unread.length > 0)
     return {
       ...base,

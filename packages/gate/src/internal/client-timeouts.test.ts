@@ -3,6 +3,7 @@ import {
   createAppleClient,
   createFileClient,
   createMessagesClient,
+  createRoutineClient,
   createThingsClient,
 } from "./client"
 import { READER_TIMEOUT_MS } from "./messages/reader-client"
@@ -46,6 +47,14 @@ describe("gate client default timeouts", () => {
     const client = createThingsClient({ socketPath })
     const armed = await armedTimeout(() => client.listTodos("Today"))
     expect(armed).toBeGreaterThan(LIST_BUDGET_MS)
+    expect(armed).toBeGreaterThan(BRIDGE_SCRIPT_TIMEOUT_MS)
+  })
+
+  test("the routine client waits longer than a to-do that is added without asking", async () => {
+    const client = createRoutineClient({ socketPath })
+    const armed = await armedTimeout(() =>
+      client.propose("rent-note", { slot: "2027-02-01", step: 0 })
+    )
     expect(armed).toBeGreaterThan(BRIDGE_SCRIPT_TIMEOUT_MS)
   })
 

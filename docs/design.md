@@ -22,6 +22,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `done`          | What eido did, with undo and what did not run                         |
 | `chats`         | Past chats: conversations, search in them, and Leanings               |
 | `access`        | Who gets what                                                         |
+| `routines`      | Routines: what eido does by itself, when, and what became of it       |
 | `connections`   | Connections; opens the cards of the folders, messages, pass and drive |
 | `folders`       | The folders eido reads; `folders-review` signs a change to them       |
 | `messages`      | The Messages chats eido reads; `messages-review` signs a change       |
@@ -50,12 +51,14 @@ To add a card, add a row to `THINGS` in `apps/web/lib/things.ts` (its kind, titl
 
 - One row for each proposal, oldest first: what it is, who asked and when. A row opens in place, one at a time. Full size on a wide screen shows the list beside the open one.
 - The open one shows a dashed line to where it goes, every field of the signed payload, its files and text, then the action named by its verb, Edit, Turn down and Skip. One person it goes to stands whole on the line and is not repeated in a row. Why it waits stands over the action: the gate's own note whole, with the sentence that warns marked, or what is so of every change of its kind. Who asked, a model's note, what it is based on, the history and the payload hash are folded under it.
+- A change from a routine names it, from the gate's record, with a link to the routine and the date its last one went, or that the owner changed the routine since then. The rows, a review of several and "Needs you" name it too.
 - A long text shows its first lines and a list of people its first five. What is folded is named again beside the button ("Not shown above: Message, 12 more lines"), and counted only there. A swipe right approves only once nothing is folded; a touch screen says once what a swipe does. A character nobody can see shows as a mark. Full size shows texts whole.
 - Touch: drag the open one right past 110px to approve, left past 110px to turn down.
 - After a decision its row stays, with a solid or a stopped line and what happened, and Undo when the gate has one. The next one opens.
 - A kind of change gets a body of its own with one line in `BODIES` (`apps/web/components/queue-bodies.tsx`); any other kind shows all of its fields. `apps/web/test/queue-every-field.test.tsx` fails when a payload field does not reach the screen.
 - Card content comes only from the signed payload. One thing is added beside it: the name Things has for a to-do the payload gives only by id, worded as not part of what is signed.
-- A "Needs you" row on My day is one link, at least 44px tall, to its own approval (`/?open=waiting&intent=<id>`). Changes that did not go through share one row above them, which opens What eido did. The five oldest show; when more wait, a link under them says how many and opens Waiting for you.
+- A "Needs you" row on My day is one link, at least 44px tall, to its own approval (`/?open=waiting&intent=<id>`). Changes that did not go through share one row above them, which opens What eido did. The five oldest show; when more wait, a link under them says how many and opens Waiting for you. A routine with a step that did not run in its latest run has a row of its own above them, for a week, and one that Claude suggests has a row below. Each opens the routines there. A suggestion sends no alert and is not counted on the app's icon, so it also shows when core does not say how the routines ran. They are read apart from the approvals, which never wait for them.
+- A routine's sentence names people. Under it stand the addresses and domains each name stands for, and its emails list everyone they go to, with nothing to open. A past run names its steps as they were when it ran.
 
 ## Tokens (dark theme)
 

@@ -1,4 +1,4 @@
-import { localParts } from "../brief/local-time"
+import { localParts } from "@eido/schemas"
 
 /** What decides where an event goes. Every number here is configuration, not a constant of the logic. */
 export type TriageConfig = {

@@ -23,6 +23,7 @@ import {
   routePath,
 } from "./handler"
 import type { ApiDeps, ApiHandler } from "./handler"
+import { ROUTINE_TRY_PATH } from "./routines-route"
 import { UPLOADS_PATH } from "./upload-route"
 import type { UploadsDeps } from "./upload-route"
 import type { CollectionDeps } from "../collections/collections"
@@ -130,6 +131,8 @@ export type CoreApiOptions = {
   mail?: MailDeps
   /** The access test bench behind `POST /access/try`; unset without a local model. */
   tryAccess?: ApiDeps["tryAccess"]
+  /** The owner's routines, behind `/routines` (ADR 0026). */
+  routines?: ApiDeps["routines"]
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
   collections?: CollectionDeps
   /**
@@ -162,7 +165,8 @@ export type CoreApi = {
 
 /**
  * The body cap for a request, chosen from its method and path before any of the body is read:
- * an upload may carry up to 25 MiB, the access test bench 1 MiB, every other request 64 KiB.
+ * an upload may carry up to 25 MiB, a try of access rules or of a routine 1 MiB, every other
+ * request 64 KiB.
  */
 export function requestBodyLimit(
   method: string,
@@ -171,7 +175,8 @@ export function requestBodyLimit(
 ): number {
   const local = routePath(pathname, basePath)?.replace(/(.)\/$/, "$1")
   if (method === "POST" && local === UPLOADS_PATH) return MAX_UPLOAD_BYTES
-  return method === "POST" && local === ACCESS_TRY_PATH
+  return method === "POST" &&
+    (local === ACCESS_TRY_PATH || local === ROUTINE_TRY_PATH)
     ? MAX_TRY_BYTES
     : MAX_BODY_BYTES
 }
@@ -208,6 +213,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       ...(options.tryAccess === undefined
         ? {}
         : { tryAccess: options.tryAccess }),
+      ...(options.routines === undefined ? {} : { routines: options.routines }),
       ...(options.collections === undefined
         ? {}
         : { collections: options.collections }),

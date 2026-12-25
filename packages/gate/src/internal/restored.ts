@@ -1,4 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
+import {
+  addDays,
+  FIRST_ZONE,
+  localInstant,
+  MOST_DAYS_BEFORE,
+  parseSlot,
+} from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { COPY_MARK, RESTORED_ACTION, RESTORED_REASON } from "./control-db"
@@ -10,6 +17,37 @@ import { atomically } from "./transaction"
 // twice. So everything that waits is let go, and the sessions of that day end. The backup marks
 // each copy it makes of this file (infra/backup/copy-database.ts), and a marked file is one that
 // was put back. What ended before the backup is not offered again either (`endedBeforeRestore`).
+
+/** How long after a restore a mail that came before it may still start a run. */
+const MAIL_MS = 14 * 86_400_000
+
+/**
+ * Whether a run of a routine may have been made after the backup that the database was put back
+ * from, which nobody knows now: its date, or the first on which its bill can start any routine, had
+ * come somewhere on earth when it was put back. The routine may have said another number of days
+ * then. The slot of a mail has no date, so each counts for a while.
+ */
+export function mayHaveRun(db: DatabaseSync, slot: string, now: Date): boolean {
+  const run = parseSlot(slot)
+  const from =
+    run.type === "time"
+      ? run.date
+      : run.type === "bill"
+        ? addDays(run.due, -MOST_DAYS_BEFORE)
+        : undefined
+  const since =
+    from === undefined
+      ? new Date(now.getTime() - MAIL_MS)
+      : localInstant(from, "00:00", FIRST_ZONE)
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM audit_log WHERE action = ? AND seq > coalesce(
+           (SELECT seq FROM audit_log WHERE ts < ? ORDER BY seq DESC LIMIT 1), 0)`
+      )
+      .get(RESTORED_ACTION, since.toISOString()) !== undefined
+  )
+}
 
 /** Settles a database that came out of a backup. Answers how many proposals it let go. */
 export function settleRestored(db: DatabaseSync): number | undefined {

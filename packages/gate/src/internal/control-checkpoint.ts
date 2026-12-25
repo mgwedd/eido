@@ -164,6 +164,7 @@ const CONTROL_ACTIONS = [
   "drive.folders.changed",
   "access.rules.changed",
   "access.narrowed",
+  "routines.changed",
   "credential.registered",
   "credential.revoked",
   "connector.disabled_unanchored",
@@ -1081,8 +1082,8 @@ export type ControlChangeKind =
    */
   | "auto-pin"
   /**
-   * The owner took access away without signing (ADR 0023): exactly one target's narrowing row,
-   * matching the captured one, and nothing else. `narrowing.ts` checks that it opens nothing.
+   * The owner took access away, or saved their routines, without signing (ADR 0023, ADR 0026):
+   * exactly one target's narrowing row, matching the captured one, and nothing else.
    */
   | "narrowing"
 

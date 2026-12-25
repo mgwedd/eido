@@ -18,9 +18,28 @@ const LOOKUPS = [
   {
     name: "a Proton message already indexed",
     step: "SEARCH t USING INDEX document_text_message_id (message_id=?)",
-    sql: `SELECT 1 FROM document_text t JOIN documents d ON d.sha256 = t.sha256
-          JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
-          WHERE t.message_id = ? AND d.source = ? AND m.mailbox_id = ? LIMIT 1`,
+    sql: `SELECT d.sha256, f.content_hash,
+            (SELECT a.address FROM mail_checks c JOIN mail_addresses a ON a.sha256 = c.sha256
+              WHERE c.sha256 = d.sha256 AND c.vouched = 1 AND a.role = 'from' LIMIT 1) AS author
+          FROM document_text t JOIN documents d ON d.sha256 = t.sha256
+          JOIN mail_message_mailboxes m ON m.sha256 = d.sha256 AND m.mailbox_id = ?
+          LEFT JOIN mail_message_facts f ON f.sha256 = d.sha256
+          WHERE t.message_id = ? AND d.source = ?`,
+  },
+  {
+    name: "a reference another Proton document has",
+    step: "SEARCH documents USING INDEX documents_source_ref (source_ref>? AND source_ref<?)",
+    sql: `SELECT 1 FROM documents WHERE source_ref >= ?1 AND source_ref < ?1 || '$'
+          AND substr(source_ref, length(?1) + 2) NOT GLOB '*[^0-9]*' AND source = ?2 LIMIT 1`,
+  },
+  {
+    name: "what a Proton message in the inbox is stored under",
+    step: "SEARCH d USING INDEX documents_source_ref (source_ref>? AND source_ref<?)",
+    sql: `SELECT d.source_ref FROM documents d
+          WHERE d.source_ref >= ?1 AND d.source_ref < ?1 || ';'
+            AND d.source_ref IN (?1, ?1 || ':' || d.sha256) AND +d.source = 'proton'
+            AND EXISTS (SELECT 1 FROM mail_message_mailboxes m
+              WHERE m.sha256 = d.sha256 AND m.mailbox_id = ?2)`,
   },
   {
     name: "a PDF attachment left to reparse",

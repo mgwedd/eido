@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import { isPersonalDomain, matchEntry } from "@eido/schemas"
 import type { AssistantWorkAccess } from "@eido/gate"
+import { asciiAddress } from "../connectors/mail/address"
 import { sentMailUnknown } from "../connectors/mail/sent"
 import { senderKey } from "../mail/marks"
 import { automated } from "../obligations/replies"
@@ -77,7 +78,59 @@ function answered(inReplyTo: unknown, references: unknown): string | undefined {
 }
 
 /** A Message-ID without its angle brackets, which not everyone keeps. */
-const bareId = (id: string): string => id.trim().replace(/^<(.*)>$/u, "$1")
+export const bareId = (id: string): string =>
+  id.trim().replace(/^<(.*)>$/u, "$1")
+
+const IN_SENT = "SELECT 1 FROM mail_sent WHERE sha256 = ?"
+/**
+ * The mails whose provider showed them to be from their From address. A pass is needed, and with
+ * one a failed check still tells against the mail.
+ */
+const SHOWN = `SELECT 1 FROM mail_checks c WHERE c.sha256 = ? AND c.vouched = 1
+  AND NOT EXISTS (SELECT 1 FROM mail_message_signals s WHERE s.sha256 = c.sha256
+    AND s.kind IN ('spf_fail', 'dkim_fail', 'dmarc_fail'))`
+
+/**
+ * Who wrote each stored mail, in lower case and with their domain in ASCII form, where its provider
+ * showed that it is from them.
+ */
+export function vouchedReader(
+  db: DatabaseSync
+): (sha256: string) => string | undefined {
+  const shown = db.prepare(SHOWN)
+  const authors = db.prepare(
+    "SELECT address FROM mail_addresses WHERE sha256 = ? AND role = 'from'"
+  )
+  return (sha256) => {
+    if (shown.get(sha256) === undefined) return undefined
+    const [author, ...more] = authors.all(sha256)
+    // Before it is put in lower case, which makes a plain letter of some that only look like one.
+    const address = asciiAddress(String(author?.["address"]).trim())
+    return address === undefined || more.length > 0
+      ? undefined
+      : (parseAddress(address) ?? undefined)
+  }
+}
+
+/**
+ * Whose mail each stored mail is, for what a mail may start by itself (ADR 0026). A mail of the
+ * owner's has no author here: they start their routines themselves.
+ */
+export function authorReader(
+  db: DatabaseSync,
+  own: () => ReadonlySet<string>
+): (sha256: string) => string | undefined {
+  const vouched = vouchedReader(db)
+  const sent = db.prepare(IN_SENT)
+  return (sha256) => {
+    const author = vouched(sha256)
+    return author === undefined ||
+      own().has(author) ||
+      sent.get(sha256) !== undefined
+      ? undefined
+      : author
+  }
+}
 
 export function createSenderReader(
   db: DatabaseSync,
@@ -232,13 +285,8 @@ export function createSenderReader(
     return isPersonalDomain(domain) ? [WRITTEN] : [WRITTEN, BUSINESS]
   }
 
-  const sent = db.prepare("SELECT 1 FROM mail_sent WHERE sha256 = ?")
-  // A pass is needed, and with one a failed check still tells against the mail.
-  const shown = db.prepare(
-    `SELECT 1 FROM mail_checks c WHERE c.sha256 = ? AND c.vouched = 1
-       AND NOT EXISTS (SELECT 1 FROM mail_message_signals s WHERE s.sha256 = c.sha256
-         AND s.kind IN ('spf_fail', 'dkim_fail', 'dmarc_fail'))`
-  )
+  const sent = db.prepare(IN_SENT)
+  const shown = db.prepare(SHOWN)
   // A message of the owner's with nothing to index, such as a photo, counts as well.
   const wrote = db.prepare(
     `SELECT 1 FROM message_facts WHERE chat = ?1 AND from_me = 1

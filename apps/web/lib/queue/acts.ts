@@ -1,9 +1,10 @@
 // What approving does, in the words on the button, the line and the row it leaves behind.
-import type { Intent } from "@eido/schemas"
+import type { GateIntentRoutine, Intent } from "@eido/schemas"
 import { dayTimeWithin } from "@/lib/activity"
 import type { Asker } from "@/lib/activity-steps"
 import { displayName, mailAccountLabel } from "@/lib/connectors"
 import { firstOf, parsePayload } from "@/lib/queue/card"
+import { fromRoutine } from "@/lib/queue/routine"
 
 export type Act = {
   /** On the button. */
@@ -167,10 +168,12 @@ export const waitsBecause = (kind: string): string =>
 type Proposed = {
   origin: "reactive" | "proactive" | "task"
   rationaleFrom?: "gate"
+  routine?: GateIntentRoutine
 }
 
 /** Who asked, from what the gate says about the proposal. */
-export function askerOf({ origin, rationaleFrom }: Proposed): Asker {
+export function askerOf({ origin, rationaleFrom, routine }: Proposed): Asker {
+  if (routine !== undefined) return "your routine"
   if (rationaleFrom === "gate") return "Claude"
   return origin === "reactive" ? "you" : "eido"
 }
@@ -179,19 +182,25 @@ const ASKED: Readonly<Record<Asker, string>> = {
   Claude: "Claude asked",
   you: "You asked",
   eido: "eido suggests it",
+  "your routine": "Your routine asked",
 }
 
 export const whoAsked = (proposal: Proposed): string => ASKED[askerOf(proposal)]
 
-/** "Claude asked", for a row, or "Claude asked, yesterday, 9:12 AM" for one from before today. */
+/**
+ * "Claude asked", for a row, or "Claude asked, yesterday, 9:12 AM" for one from before today. A
+ * routine is named, since the row is all there is of it.
+ */
 export const askedBriefly = (
   proposal: Proposed & { createdAt: string },
   now: Date
 ): string => {
+  const who =
+    proposal.routine === undefined
+      ? whoAsked(proposal)
+      : fromRoutine(proposal.routine)
   const at = dayTimeWithin(proposal.createdAt, now)
-  return at.startsWith("today, ")
-    ? whoAsked(proposal)
-    : `${whoAsked(proposal)}, ${at}`
+  return at.startsWith("today, ") ? who : `${who}, ${at}`
 }
 
 /** "Claude asked, 9:12 AM", or "Claude asked, yesterday, 9:12 AM" for one from before today. */

@@ -40,6 +40,7 @@ import {
   owner,
 } from "./fixtures/profile"
 import { batchPrepared, batchQueue } from "./fixtures/queue-batch"
+import { routineRuns, routinesView } from "./fixtures/routines"
 import {
   activePasskey,
   backupFresh,
@@ -183,6 +184,8 @@ const ANSWERS: Answers = {
   "/api/gate/access": accessView(),
   "/api/gate/clean/saved": { shares: [] },
   "/api/core/access/try": tryAnswer(),
+  "/api/gate/routines": routinesView(),
+  "/api/core/routines": routineRuns,
   "/api/core/profile": { profile: owner },
   "/api/core/entity-assignments": {
     assignments: [gmailToPersonal, calendarToRental],
@@ -267,6 +270,7 @@ const SHOWS: Readonly<
   done: { shows: "waiting for you", full: "The record is complete" },
   chats: { shows: "Main chat" },
   access: { shows: "Main dial" },
+  routines: { shows: "Note to the landlord" },
   clean: { shows: "Find the details" },
   connections: { shows: "of 10 connected" },
   folders: { shows: "/Users/owner.example/Notes", full: "Add folder" },

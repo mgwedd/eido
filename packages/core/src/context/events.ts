@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { localParts } from "../brief/local-time"
+import { localParts } from "@eido/schemas"
 import {
   APPLE_CALENDAR_CONNECTOR,
   appleEventFlagsOf,

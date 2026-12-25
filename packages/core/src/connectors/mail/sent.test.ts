@@ -258,7 +258,7 @@ describe("the mail read from a sent folder", () => {
     expect(sentMailUnknown(fixture.db)).toBe(false)
   })
 
-  test("Proton: names what was read there, not another copy of the same message", async () => {
+  test("Proton: names what was read there, beside another mail with the same id", async () => {
     const profile = await entities()
     const source = new MemorySource()
     const encode = (text: string) => new TextEncoder().encode(text)
@@ -283,7 +283,18 @@ describe("the mail read from a sent folder", () => {
       resolveConfig({ username: OWNER }),
       profile
     )
-    expect(named()).toEqual(["<own@example.invalid>", "<self@example.invalid>"])
+    expect(named()).toEqual([
+      "<list@example.invalid>",
+      "<own@example.invalid>",
+      "<self@example.invalid>",
+    ])
+    // Only the one read there, without the header of the list.
+    expect(
+      fixture.db.prepare("SELECT count(*) AS n FROM mail_sent").get()?.["n"]
+    ).toBe(3)
+    expect(
+      fixture.db.prepare("SELECT count(*) AS n FROM documents").get()?.["n"]
+    ).toBe(5)
   })
 
   test("an index from before is read through once more, and stores nothing twice", async () => {
@@ -314,6 +325,15 @@ describe("the mail read from a sent folder", () => {
     expect(named()).toEqual(["<own@example.invalid>"])
     expect(sentMailUnknown(fixture.db)).toBe(false)
   })
+})
+
+test("an address of the owner's in another script is known by both of its forms", () => {
+  recordSentSenders(fixture.db, "proton", [
+    { addresses: [{ role: "from", address: "Me@Hügel.example" }] },
+  ])
+  expect(ownerAddresses(fixture.db, [OWNER])).toEqual(
+    new Set([OWNER, "me@hügel.example", "me@xn--hgel-0ra.example"])
+  )
 })
 
 describe("outgoing mail", () => {

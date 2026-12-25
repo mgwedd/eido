@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
 import { EIDO } from "../decisions/places"
 import { lapseFor, partyOf, pendingIntents } from "../intents"
+import { routineOf } from "../routines/record"
 import { intentIn } from "../stored-intent"
 import { titleKept } from "../things/things-undo"
 import { markUnseen } from "../unseen"
@@ -155,8 +156,8 @@ const ASKED_AT = `WITH RECURSIVE made (id, edited_from, created_at) AS (
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
  * what waits, who a waiting email or text goes to, which file it is, when a new event would be, and the hash
  * of each payload, which a tap on several names;
- * and, for any kind, that a remote assistant proposed it. An edited one keeps its place and the time
- * it was first asked for. Only the phone listener adds them: its
+ * and, for any kind, that a remote assistant proposed it, or which routine did. An edited one keeps
+ * its place and the time it was first asked for. Only the phone listener adds them: its
  * session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
@@ -166,11 +167,13 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
   )
   const asked = db.prepare(ASKED_AT)
   const named = pendingIntents(db).map((summary) => {
+    const routine = routineOf(db, summary.id)
     const row = stored.get(summary.id)
     const json = String(row?.["payload_json"])
     const lapse = lapseFor(db, summary.id)
     return {
       ...summary,
+      ...(routine === undefined ? {} : { routine }),
       ...(lapse === undefined
         ? {}
         : { lapsesAt: new Date(lapse.at).toISOString() }),

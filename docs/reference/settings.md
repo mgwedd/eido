@@ -294,7 +294,7 @@ Turns on web push and names the sender in the VAPID header.
 - Default: unset, which means push is off. It needs a vault.
 - Values: `mailto:name@example.invalid` or an `https://` URL.
 - Change: `stack.env` (restart).
-- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what. See `docs/push-reliability.md`.
+- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a routine has something to show or did not do a step, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what. See `docs/push-reliability.md`.
 
 ### `EIDO_PUSH_WINDOW_MS`
 
@@ -453,7 +453,7 @@ How many hours apart core asks Google Drive what changed. A question to Ask also
 
 ### `EIDO_THINGS_SYNC_MINUTES`
 
-How many minutes apart core reads your Things to-dos. The morning brief, a question to Ask and the request box also read them first when the last read is over 2 minutes old, and so does the Mac waking up.
+How many minutes apart core reads your Things to-dos. A routine that reads them, such as the morning brief, a question to Ask and the request box also read them first when the last read is over 2 minutes old, and so does the Mac waking up.
 
 - Default: 10.
 - Values: a positive integer.
@@ -687,7 +687,7 @@ The most the connector may offer, as a comma-separated list of surfaces. Within 
 - Default: unset, which allows every surface; the access rules then decide.
 - Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
-- Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey.
+- Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey. Without `email`, `propose_routine` takes no routine that writes an email, looks something up, or starts or ends on a mail or a bill.
 
 ## Messages
 
@@ -1192,7 +1192,7 @@ A Theme choice: three buttons that set the theme on this device only. Pressing D
 
 ### Notifications
 
-A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what.
+A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a routine has something to show or did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what.
 
 ### Devices and passkeys
 

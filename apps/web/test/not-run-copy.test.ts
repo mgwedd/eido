@@ -152,6 +152,10 @@ describe("notRunCopy", () => {
     )
   })
 
+  test("an id that several emails share says that none was moved", () => {
+    expect(failed("message_id_shared").text).toContain("Nothing changed.")
+  })
+
   test("an email that would read otherwise than approved says nothing was sent", () => {
     expect(failed("not_as_written").text).toBe(
       "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words."

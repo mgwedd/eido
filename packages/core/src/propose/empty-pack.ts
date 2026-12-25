@@ -14,11 +14,12 @@ import { plainContent } from "../inference/fence"
 /**
  * The context pack of a request that is about no document: the legend and no member. Stored like
  * any pack, so the request's rejection log and sources name a real pack, and the same empty pack
- * always has the same id.
+ * always has the same id. With `store` false nothing is written.
  */
 export async function emptyContextPack(
   db: DatabaseSync,
-  charsPerToken: number
+  charsPerToken: number,
+  store = true
 ): Promise<ContextPack> {
   const blocks: ContextPack["blocks"] = []
   const packHash = createHash("sha256")
@@ -35,6 +36,6 @@ export async function emptyContextPack(
     droppedMembers: 0,
     packHash,
   }
-  await storeContextPack(db, pack)
+  if (store) await storeContextPack(db, pack)
   return pack
 }

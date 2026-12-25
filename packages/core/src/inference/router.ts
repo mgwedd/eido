@@ -1,6 +1,7 @@
 import type { GateInferenceRoutes, InferenceBucket } from "@eido/schemas"
 import { AppleDeclinedError } from "./apple"
 import { estimateTokens } from "./budget"
+import { errorLabel } from "../log"
 import { promptText } from "./request"
 import {
   RemoteRequestRefusedError,
@@ -383,9 +384,7 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
 
 /** A short label for why a provider failed: a refusal reason, a gate error code, or the error's name. Never its message. */
 function reasonOf(error: unknown): string {
-  if (error instanceof RemoteRequestRefusedError) return error.reason
-  if (!(error instanceof Error)) return "unknown"
-  return "code" in error && typeof error.code === "string"
-    ? error.code
-    : error.name
+  return error instanceof RemoteRequestRefusedError
+    ? error.reason
+    : errorLabel(error)
 }

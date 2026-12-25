@@ -54,6 +54,16 @@ import {
 import { DEFAULT_BACKFILL_CONFIG } from "./extraction/index"
 import { DEFAULT_BRIEF_CONFIG, generateBrief } from "./brief/index"
 import { WORD_SEARCH } from "./extraction/word-search"
+import { HOLD_MS, ROUTINE_TICK_MS } from "./routines/schedule"
+import {
+  DAILY,
+  NEW_YORK,
+  TODO,
+  fakeRoutineGate,
+  inForce,
+  routine,
+} from "./routines/routines.test-support"
+import type { FakeRoutineGate } from "./routines/routines.test-support"
 import { startFakeBroker } from "./parsers/fake-broker.test-support"
 import { textPdf } from "./parsers/fixtures.test-support"
 import {
@@ -4958,4 +4968,179 @@ describe("runDataPlane reply tracking", () => {
       }
     })
   }, 30_000)
+})
+
+describe("runDataPlane routines", () => {
+  /** A plane of an owner in New York, with its clock at `at` and only moved by the test. */
+  async function served(
+    at: string,
+    extra: Record<string, string>,
+    routineGate: FakeRoutineGate | undefined,
+    run: (
+      plane: ReturnType<typeof runDataPlane>,
+      port: number,
+      logged: () => string
+    ) => Promise<void>
+  ): Promise<void> {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
+    vi.setSystemTime(new Date(at))
+    const env = servedEnv(extra)
+    mkdirSync(env.EIDO_DATA_DIR, { recursive: true })
+    const db = openDataDb(join(env.EIDO_DATA_DIR, DATA_DB_FILE))
+    const profile = createProfileStore(db, { audit: () => Promise.resolve() })
+    const { id } = await profile.createEntity({
+      kind: "personal",
+      name: "Test Personal",
+      tag: "ME",
+    })
+    await profile.setDefaultEntityId(id)
+    await profile.updateProfile({
+      timezone: NEW_YORK,
+      displayName: "Ada Quill",
+    })
+    db.close()
+    const config: DataPlaneConfig = {
+      ...dataPlaneConfig(env),
+      ...(routineGate === undefined ? {} : { routineGate }),
+    }
+    const plane = runDataPlane(config, env)
+    const api = await serveDataPlane(plane, config.api)
+    try {
+      await run(plane, api.port, () => readFileSync(config.logPath, "utf8"))
+    } finally {
+      vi.useRealTimers()
+      await api.close()
+      await plane.close()
+    }
+  }
+
+  it("makes the brief at its time also while the gate is down", async () => {
+    // 06:30 in New York, half an hour before it is due.
+    await served("2027-02-10T11:30:00.000Z", {}, undefined, async (plane) => {
+      const briefs = () =>
+        plane.db.prepare("SELECT for_date AS day FROM briefs").all()
+      await plane.routines?.whenIdle()
+      expect(briefs()).toEqual([])
+      vi.setSystemTime(new Date("2027-02-10T12:00:00.000Z"))
+      // Nothing says that the syncs have run, so it waits for them as long as it ever does.
+      for (let waited = 0; waited <= HOLD_MS; waited += ROUTINE_TICK_MS) {
+        expect(briefs()).toEqual([])
+        vi.advanceTimersByTime(ROUTINE_TICK_MS)
+        await plane.routines?.whenIdle()
+      }
+      expect(briefs().map((row) => row["day"])).toEqual(["2027-02-10"])
+    })
+  })
+
+  it("asks the gate for what a routine changes, once, and serves what became of it", async () => {
+    const gate = fakeRoutineGate(
+      inForce(routine({ when: DAILY, steps: [TODO] }))
+    )
+    await served("2027-02-10T14:00:00.000Z", {}, gate, async (plane, port) => {
+      await plane.routines?.whenIdle()
+      vi.advanceTimersByTime(ROUTINE_TICK_MS)
+      await plane.routines?.whenIdle()
+      expect(gate.proposals).toEqual([
+        expect.objectContaining({
+          routineId: "rent-note",
+          slot: "2027-02-10",
+          step: 0,
+        }),
+      ])
+      const { status, body } = await getJson(port, "/routines")
+      expect(status).toBe(200)
+      expect(body).toMatchObject({
+        timezone: NEW_YORK,
+        routines: [
+          {
+            id: "rent-note",
+            history: [{ slot: "2027-02-10", steps: [{ outcome: "proposed" }] }],
+          },
+        ],
+      })
+    })
+  })
+
+  it("invariant: a step that goes wrong is logged by what kind of error it was, and never in its words", async () => {
+    const gate = fakeRoutineGate(
+      inForce(routine({ when: DAILY, steps: [TODO] }))
+    )
+    const PRIVATE = "Rent for Rowan at hill.example"
+    const errors = [
+      new Error(PRIVATE),
+      Object.assign(new TypeError(PRIVATE), { code: "ERR_MADE_UP" }),
+      PRIVATE,
+    ]
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    gate.propose = () => Promise.reject(errors.shift())
+    await served(
+      "2027-02-10T14:00:00.000Z",
+      {},
+      gate,
+      async (plane, _port, logged) => {
+        for (let tick = 1; tick < 3; tick += 1) {
+          await plane.routines?.whenIdle()
+          vi.advanceTimersByTime(ROUTINE_TICK_MS)
+        }
+        await plane.routines?.whenIdle()
+        const lines = logged()
+          .split("\n")
+          .filter((line) => line.includes('"routine_failed"'))
+          .map((line) => (JSON.parse(line) as { reason: string }).reason)
+        expect(lines).toEqual(["Error", "ERR_MADE_UP", "unknown"])
+        expect(logged()).not.toContain("Rowan")
+      }
+    )
+  })
+
+  it("drafts one from a sentence in the chat on the model of this Mac, and saves none", async () => {
+    const model = await startStubModelServer({
+      contextTokens: 8192,
+      replies: [
+        {
+          deltas: [
+            JSON.stringify({
+              routine: true,
+              name: "Plants",
+              when: {
+                type: "time",
+                time: "09:00",
+                repeat: { every: "week", days: [1], step: 1 },
+              },
+              steps: [{ do: "todo", title: "Water the plants" }],
+              alert: true,
+              ends: { type: "never" },
+            }),
+          ],
+        },
+      ],
+    })
+    const gate = fakeRoutineGate()
+    try {
+      await served(
+        "2027-02-10T14:00:00.000Z",
+        {
+          EIDO_LLAMA_HOST: "127.0.0.1",
+          EIDO_LLAMA_PORT: new URL(model.url).port,
+        },
+        gate,
+        async (_plane, port) => {
+          const response = await fetch(`http://127.0.0.1:${String(port)}/ask`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              question: "Every Monday at 9 add a to-do to water the plants",
+            }),
+          })
+          expect(await response.text()).toContain("Water the plants")
+          expect(gate.asked).toBe(0)
+          expect((await getJson(port, "/routines")).body).toMatchObject({
+            routines: [],
+          })
+        }
+      )
+    } finally {
+      await model.close()
+    }
+  })
 })

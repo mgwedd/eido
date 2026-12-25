@@ -4,6 +4,7 @@ import {
   appleEventDatesError,
   APPROVAL_LASTS_MS,
   datesShown,
+  isFinalLapse,
   isLapseReason,
   KIND_ACCESS,
   KIND_LIFETIME,
@@ -71,6 +72,7 @@ import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
 import { bindRequestKey, findRequestKey } from "./request-keys"
 import type { RequestKey } from "./request-keys"
+import { outdated, proposedBehind } from "./routines/behind"
 import {
   ALTERED_DISCARDED,
   isSettledReason,
@@ -635,6 +637,17 @@ export function partyOf(db: DatabaseSync, intentId: string): string {
   return remote ? (party ?? REMOTE_ASSISTANT) : EIDO
 }
 
+/** The reason on the last step of an intent's history, or null. */
+export function lastReason(db: DatabaseSync, intentId: string): string | null {
+  return optionalText(
+    db
+      .prepare(
+        "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
+      )
+      .get(intentId)?.["reason"]
+  )
+}
+
 /** The altered intent that this one, or the one it is an edit of, puts up again. */
 function alteredBehind(db: DatabaseSync, intentId: string): string | undefined {
   const row = db
@@ -690,7 +703,7 @@ export const CLOSED_REASON = "closed"
 /** Why a step failed that the app it was for did not take. */
 export const FAILED_REASON = "upstream_error"
 
-/** Why a resend ended when the same change was asked for again. */
+/** Why one put up again ended when the same change was asked for again. */
 export const AGAIN_REASON = "already_again"
 
 /** The reasons only the owner is told (`remoteIntentStatus`). */
@@ -711,7 +724,7 @@ export const RENEWED = "renewed"
  * The intent this one became: the owner's edit of it, or what they put up again after it lapsed or
  * was altered; itself when there is none. `edited` when any step on the way was an edit.
  */
-function latestOf(
+export function latestOf(
   db: DatabaseSync,
   intentId: string
 ): { id: string; edited: boolean } {
@@ -907,12 +920,7 @@ export function remoteIntentStatus(
     (when || LIFETIMES[intent.kind]?.conversation !== true)
       ? lapseFor(db, id)
       : undefined
-  const last = db
-    .prepare(
-      "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
-    )
-    .get(id)
-  const stated = optionalText(last?.["reason"])
+  const stated = lastReason(db, id)
   const untold = lapseUntold(db, id, ownTime)
   if (untold !== undefined && !when) {
     const { state, until, reason } = untold
@@ -1194,16 +1202,8 @@ function repeatOf(
       }
 }
 
-/** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
-export function propose(
-  db: DatabaseSync,
-  policy: Policy,
-  input: ProposeInput
-): ProposeResult {
-  const repeat = repeatOf(db, input)
-  if (repeat !== undefined) return repeat
-  const contextPackId = input.contextPackId ?? null
-  const documentIds = input.documentIds ?? []
+/** The proposal as it would be stored: validated, flagged, and bound to its connector. */
+function readProposal(db: DatabaseSync, input: ProposeInput): Checked {
   const rawIntent = input.intent
   const intentToValidate =
     input.sensitivity === "sensitive" &&
@@ -1216,7 +1216,74 @@ export function propose(
     input,
     check(withoutEmptyLists(intentToValidate))
   )
-  const checked = validated.ok ? bindConnector(db, validated) : validated
+  return validated.ok ? bindConnector(db, validated) : validated
+}
+
+/**
+ * The tier the rules and guards give a proposal, and that raised for where it came from: one that
+ * nobody asked for, that read flagged material or that has to wait is never `auto`.
+ */
+function tiersOf(
+  db: DatabaseSync,
+  policy: Policy,
+  input: ProposeInput,
+  intent: Intent
+): { base: TierDecision; escalated: TierDecision; secretDraft: boolean } {
+  const tiered = intentTier(db, policy, intent, input.party ?? EIDO)
+  const base: TierDecision =
+    tiered.tier !== "forbidden" &&
+    intent.kind === "messages.send" &&
+    input.messagesRefusal !== undefined
+      ? { tier: "forbidden", reason: input.messagesRefusal }
+      : tiered
+  const asked = escalateInjected(
+    escalateProactive(base, input.origin),
+    input.injection !== undefined || input.waits === true
+  )
+  // A draft goes to the mail provider as it is saved, so one with a password in it is read first.
+  const secretDraft =
+    asked.tier === "auto" &&
+    intent.kind === "email.draft" &&
+    givesSecret(intent.args)
+  return {
+    base,
+    escalated: secretDraft ? { tier: "approval" } : asked,
+    secretDraft,
+  }
+}
+
+/**
+ * What `propose` would make of one of eido's own proposals now, for a look before anything is
+ * stored: the change as it would be, and its tier. It writes nothing.
+ */
+export function foresee(
+  db: DatabaseSync,
+  policy: Policy,
+  input: Omit<ProposeInput, "party">
+):
+  | { ok: true; intent: Intent; decision: TierDecision }
+  | { ok: false; errors: string[] } {
+  const checked = readProposal(db, input)
+  return checked.ok
+    ? {
+        ok: true,
+        intent: checked.intent,
+        decision: tiersOf(db, policy, input, checked.intent).escalated,
+      }
+    : checked
+}
+
+/** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
+export function propose(
+  db: DatabaseSync,
+  policy: Policy,
+  input: ProposeInput
+): ProposeResult {
+  const repeat = repeatOf(db, input)
+  if (repeat !== undefined) return repeat
+  const contextPackId = input.contextPackId ?? null
+  const documentIds = input.documentIds ?? []
+  const checked = readProposal(db, input)
   if (!checked.ok) {
     append(db, {
       actor: "data-plane",
@@ -1234,26 +1301,15 @@ export function propose(
   const party = input.party ?? EIDO
   const outside = party !== EIDO
   const result = atomically(db, () => {
-    const tiered = intentTier(db, policy, checked.intent, party)
-    // Whoever may only look cannot fill the owner's list either: refused before anything is stored.
-    if (outside && tiered.tier === "forbidden" && tiered.reason === "closed")
-      return undefined
-    const base: TierDecision =
-      tiered.tier !== "forbidden" &&
-      checked.intent.kind === "messages.send" &&
-      input.messagesRefusal !== undefined
-        ? { tier: "forbidden", reason: input.messagesRefusal }
-        : tiered
-    const asked = escalateInjected(
-      escalateProactive(base, input.origin),
-      input.injection !== undefined || input.waits === true
+    const { base, escalated, secretDraft } = tiersOf(
+      db,
+      policy,
+      input,
+      checked.intent
     )
-    // A draft goes to the mail provider as it is saved, so one with a password in it is read first.
-    const secretDraft =
-      asked.tier === "auto" &&
-      checked.intent.kind === "email.draft" &&
-      givesSecret(checked.intent.args)
-    const escalated: TierDecision = secretDraft ? { tier: "approval" } : asked
+    // Whoever may only look cannot fill the owner's list either: refused before anything is stored.
+    if (outside && base.tier === "forbidden" && base.reason === "closed")
+      return undefined
     // Only a proposal that would wait can be let go, never one that is forbidden.
     const { verdict, warnings }: EmailSays =
       escalated.tier === "approval"
@@ -1837,15 +1893,18 @@ export function editIntent(
   if (problem !== undefined) return refuse("invalid_payload", [problem])
   const party = partyOf(db, originalId)
   // What a connector proposed and the owner is reading keeps waiting for them, whatever the rules
-  // would let run. So does a draft: it may wait for what it holds, which the edit can take out.
+  // would let run. So does what waits though the rules would let it run as it is, and a draft: it
+  // may wait for what it holds, which the edit can take out.
+  const held = storedPayload(db, originalId)
+  const waits =
+    original.kind === "email.draft" ||
+    (held !== undefined && intentTier(db, policy, held, party).tier === "auto")
   const decision = escalateInjected(
     escalateProactive(
       intentTier(db, policy, checked.intent, party),
       original.origin
     ),
-    original.injectionJson !== null ||
-      party !== EIDO ||
-      original.kind === "email.draft"
+    original.injectionJson !== null || party !== EIDO || waits
   )
   if (decision.tier === "forbidden") {
     return refuse("forbidden", [decision.reason])
@@ -1905,6 +1964,7 @@ export type RenewResult =
         | "already_decided"
         | typeof AGAIN_REASON
         | "began"
+        | "over"
         | "restored"
         | "invalid_payload"
         | "forbidden"
@@ -1952,6 +2012,12 @@ export function renewable(
     (lapse?.reason === "lapsed_event_began" && lapse.at <= now)
   )
     return refuse("began")
+  const proposed = proposedBehind(db, intentId)
+  if (
+    isFinalLapse(lapsed.reason) ||
+    (proposed !== undefined && outdated(db, proposed) !== undefined)
+  )
+    return refuse("over")
   const intent = storedPayload(db, intentId)
   if (
     intent === undefined ||

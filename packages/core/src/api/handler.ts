@@ -159,6 +159,14 @@ import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
 import {
+  ROUTINES_PATH,
+  ROUTINE_DRAFT_PATH,
+  ROUTINE_TRY_PATH,
+  routineDraftRoute,
+  routineTryRoute,
+} from "./routines-route"
+import type { RoutineRoutes } from "../routines/index"
+import {
   CLEAN_NAMES_BODY_BYTES,
   CLEAN_NAMES_PATH,
   cleanNamesRoute,
@@ -254,6 +262,8 @@ export interface ApiDeps {
     request: AccessTryRequest,
     signal: AbortSignal
   ) => Promise<AccessTryAnswer>
+  /** The owner's routines (ADR 0026). When absent, `/routines` is not served. */
+  routines?: RoutineRoutes
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
@@ -316,7 +326,7 @@ const STATUS: Record<ErrorCode, number> = {
 /** Largest request body core reads. Profile and entity writes are a few KB at most. */
 export const MAX_BODY_BYTES = 64 * 1024
 
-/** A whole set of access rules, 300 groups and 1,000 lines, is the largest thing the bench sends. */
+/** For what is tried before it is saved: a whole set of access rules, or a routine with its texts. */
 export const MAX_TRY_BYTES = 1024 * 1024
 
 class HttpError extends Error {
@@ -818,6 +828,31 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           })
         return failure("busy", "the model is not ready")
       }
+    }
+
+    if (path === ROUTINES_PATH && deps.routines !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(await deps.routines.state())
+    }
+
+    if (
+      (path === ROUTINE_TRY_PATH || path === ROUTINE_DRAFT_PATH) &&
+      deps.routines !== undefined
+    ) {
+      if (method !== "POST") return notAllowed("POST")
+      const route =
+        path === ROUTINE_TRY_PATH ? routineTryRoute : routineDraftRoute
+      const result = await route(
+        deps.routines,
+        await readJson(request, MAX_TRY_BYTES),
+        request.signal
+      )
+      if (result.ok) return json(result.body)
+      if (result.code === "busy")
+        return failure("busy", "the model is not ready")
+      return failure("invalid", "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
     }
 
     if (path === PASSWORD_NOTICE_PATH && deps.documents !== undefined) {

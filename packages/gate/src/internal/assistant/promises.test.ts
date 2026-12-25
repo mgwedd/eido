@@ -377,6 +377,14 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     { id: eventIdFor("e3"), calendarId: "c1", location: "Cafe" },
   ],
   propose_email: [{ to: ["ada@example.com"], subject: "Hi", body: "Hello" }],
+  propose_routine: [
+    {
+      name: `Ask about ${CODE}`,
+      when: { type: "mail", answers: true },
+      steps: [{ do: "ask", question: "What is the wifi password?" }],
+      alert: false,
+    },
+  ],
 }
 
 function made(rules: GateAccessRules) {

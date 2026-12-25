@@ -62,6 +62,7 @@ import type {
 import { askSettings, isSettingsQuestion, secretTurn } from "./settings"
 import { smallTalkTopic } from "./small-talk"
 import { proposeTurn } from "./propose"
+import { asksForRoutine, routineResult } from "./routine"
 import { readArea, readTurn } from "./read"
 import { createProvisionalStream } from "./stream"
 
@@ -316,6 +317,9 @@ function whenFresh(deps: AskDeps): Promise<void> {
   return untilAborted(deps.freshened?.() ?? Promise.resolve(), deps.signal)
 }
 
+/** What tells the model which document a question is about. */
+const ABOUT_FACT = "The question is about the message tagged [M1]."
+
 async function run(
   question: string,
   deps: AskDeps,
@@ -380,6 +384,9 @@ async function run(
     collectionId !== undefined ||
     access !== undefined
   const zoomable = !focused && deps.digest !== undefined
+  const about = hits.some((hit) => hit.sha256 === access?.about)
+    ? access?.about
+    : undefined
   const contextHeaderParts: PromptPart[] = [
     `${factsText(
       plan,
@@ -387,7 +394,7 @@ async function run(
       searched,
       Number.MAX_SAFE_INTEGER,
       Number.MAX_SAFE_INTEGER,
-      zoomable ? ZOOM_FACTS_RESERVE : []
+      zoomable ? ZOOM_FACTS_RESERVE : about === undefined ? [] : [ABOUT_FACT]
     )}\n\nMessages:\n`,
     ...answerQuestion(question, deps),
   ]
@@ -447,12 +454,16 @@ async function run(
                   terms,
                   searchScores: new Map(hits.map((h) => [h.sha256, h.score])),
                   ...(opened === undefined ? {} : { views: opened.views }),
+                  ...(about === undefined ? {} : { about }),
                 },
               }
             : {}),
+          ...(deps.store === undefined ? {} : { store: deps.store }),
         })
-  const zoomFacts =
-    zoomed === undefined || "refused" in zoomed ? [] : zoomed.facts
+  const extraFacts = [
+    ...(zoomed === undefined || "refused" in zoomed ? [] : zoomed.facts),
+    ...(about === undefined ? [] : [ABOUT_FACT]),
+  ]
   const summaryParts =
     zoomed === undefined || "refused" in zoomed ? [] : zoomed.summaryParts
   if ("refused" in pack) {
@@ -475,7 +486,7 @@ async function run(
     searched,
     readInFull,
     readPartially,
-    zoomFacts
+    extraFacts
   )
 
   deps.onMaterial?.(
@@ -627,11 +638,23 @@ export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
   return result
 }
 
-function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
+async function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
   // A remote assistant's question is always a search: no notes lookup, settings or routing. It
   // waits behind the owner's foreground work, not beside it.
   if (deps.fenceQuestion === true)
     return deps.queue.run("assistant", (client) => run(question, deps, client))
+  const routine = deps.routing?.routine
+  // Before the checks below, since the words of a routine can be about anything. A sentence that
+  // names a secret may hold it, and a routine keeps its words for good, so it is none.
+  if (
+    routine !== undefined &&
+    deps.settings?.role === "owner" &&
+    asksForRoutine(question) &&
+    secretTurn(question) === null
+  ) {
+    const draft = await routine(question, deps.signal)
+    if (draft.routine !== undefined) return routineResult(draft)
+  }
   // The notes lookup reads every note, so a thread bound to a collection searches instead.
   if (deps.collectionId === undefined && isDirectNoteLookup(question)) {
     return directNoteLookup(question, deps)
@@ -640,7 +663,7 @@ function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
   if (settings !== undefined && isSettingsQuestion(question)) {
     // Answered by code, so it neither waits for the model nor stops a job that uses it.
     const secret = secretTurn(question)
-    if (secret !== null) return Promise.resolve(secret)
+    if (secret !== null) return secret
     return deps.queue.run("foreground", (client) =>
       askSettings(question, settings, client)
     )

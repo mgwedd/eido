@@ -88,6 +88,7 @@ const TOOLS: Readonly<Record<string, string>> = {
   propose_reminder_complete: "completing reminders",
   propose_calendar_event: "adding events",
   propose_calendar_event_update: "changing events",
+  propose_routine: "suggesting routines",
 }
 
 export const toolWords = (name: string): string =>

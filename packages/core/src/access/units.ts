@@ -164,7 +164,7 @@ export interface UnitReader {
    * and after it in the same conversation. They are for hiding them in other items, and go nowhere
    * else.
    */
-  passwordsOf: (unit: StoredUnit) => readonly string[]
+  passwordsOf: (unit: Pick<StoredUnit, "ref">) => readonly string[]
   /**
    * Where the newest items are, a few more than `limit`. With `about`, only those whose own words
    * or names hold one of its words. That is said of each item by itself: what any other item holds
@@ -897,11 +897,18 @@ export function createUnitReader(
       return { found, spelled: new Set(spelled) }
     },
     passwordsOf(unit) {
-      if (unit.ref.kind === "transaction") return []
-      if (unit.ref.kind === "texts")
-        return passwordsAround(unit.ref.chat, unit.ref.day)
-      const row = liveDocument(unit.ref.sha256)
-      return row === undefined ? [] : passwordsWith(row)
+      const { ref } = unit
+      return (
+        at<readonly string[]>(ref, {
+          document: passwordsWith,
+          // One text is read with its days too: the one before it often says that it is a password.
+          texts: (chat, day) => [
+            ...(ref.kind === "document" ? passwordsIn(ref.sha256) : []),
+            ...passwordsAround(chat, day),
+          ],
+          transaction: () => [],
+        }) ?? []
+      )
     },
   }
 }

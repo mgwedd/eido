@@ -220,6 +220,14 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/password-notice$/,
     anyOf: ["approval:decide"],
   },
+  // The routines are the owner's: what each found, a try over their own material, and a sentence
+  // turned into one (ADR 0026). None of them saves or changes a routine.
+  { methods: ["GET"], path: /^\/routines$/, anyOf: ["approval:decide"] },
+  {
+    methods: ["POST"],
+    path: /^\/routines\/(try|draft)$/,
+    anyOf: ["approval:decide"],
+  },
   // Only proposes; the owner still approves it at the gate.
   {
     methods: ["POST"],

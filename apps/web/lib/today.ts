@@ -1,5 +1,6 @@
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import { formatWaiting } from "@/lib/relative-time"
+import { fromRoutine } from "@/lib/queue/routine"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 
 export type PendingIntent = GatePendingIntentList["intents"][number]
@@ -141,6 +142,7 @@ export function pendingLabel(
     detail: [
       ...(address === undefined ? [] : [address]),
       ...about,
+      ...(intent.routine === undefined ? [] : [fromRoutine(intent.routine)]),
       // A card's own second line replaces the wait, as the gate wrote it for the row.
       ...(intent.subtitle === undefined
         ? [formatWaiting(intent.createdAt, now)]

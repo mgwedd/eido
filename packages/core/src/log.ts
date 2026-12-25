@@ -9,6 +9,17 @@ import {
 } from "node:fs"
 
 /**
+ * What an error is, for the log: its code, or else its name. Never its message, which can hold a
+ * subject, an address or a question.
+ */
+export function errorLabel(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown"
+  return "code" in error && typeof error.code === "string"
+    ? error.code
+    : error.name
+}
+
+/**
  * Core's JSON-lines log (#1162) at `path`, mode 0600: `ts`, `level`, `component: "core"`,
  * `event`, the current request's `trace`, and flat fields through the deny-list redactor.
  * Records older than seven days are trimmed when it opens and daily after.

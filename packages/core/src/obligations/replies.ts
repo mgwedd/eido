@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { localParts } from "../brief/local-time"
+import { localParts } from "@eido/schemas"
 import { ownerAddresses, sentPassPending } from "../connectors/mail/sent"
 import { insertObligation } from "../ledger/store"
 import type { ObligationDirection } from "../ledger/types"

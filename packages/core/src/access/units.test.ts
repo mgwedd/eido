@@ -341,6 +341,25 @@ describe("a conversation", () => {
     expect(unit).toMatchObject({ addresses: [MIRA], who: MIRA })
   })
 
+  it("knows the passwords of one text, however late in a long day, and those its day tells of", async () => {
+    await syncTexts(db, entityId, [
+      text("w1", "2030-01-02T08:00:00.000Z", "long ".repeat(30_000)),
+      text("w2", "2030-01-02T20:00:00.000Z", "The wifi password is tango-77"),
+      ownText("w3", "2030-01-08T09:00:00.000Z", "What's the gate code?"),
+      text("w4", "2030-01-08T09:01:00.000Z", "4829"),
+    ])
+    const given = (body: string) => {
+      const row = db
+        .prepare("SELECT sha256 FROM document_text WHERE body = ?")
+        .get(body)
+      return reader.passwordsOf({
+        ref: { kind: "document", sha256: String(row?.["sha256"]) },
+      })
+    }
+    expect(given("The wifi password is tango-77")).toContain("tango-77")
+    expect(given("4829")).toContain("4829")
+  })
+
   it("invariant: gives no password that only a text across midnight says is one", async () => {
     await syncTexts(db, entityId, [
       ownText("n1", "2030-01-02T23:59:00.000Z", "What's the gate code?"),
