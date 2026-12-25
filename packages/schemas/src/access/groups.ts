@@ -53,14 +53,30 @@ const fold = (text: string) =>
 const LABELS =
   /^(?=.{4,253}$)(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[\p{L}\p{N}-]{2,63}$/u
 
+const IN_ASCII = /^[a-z0-9.-]*$/
+
+/**
+ * A mail domain in the one form that two spellings of it share: a name in other letters is written
+ * as mail servers write it (`xn--…`). Undefined for what is no domain.
+ */
+function domainOf(text: string): string | undefined {
+  if (!LABELS.test(text)) return undefined
+  if (IN_ASCII.test(text)) return text
+  try {
+    return new URL(`http://${text}`).hostname
+  } catch {
+    // Letters that no domain can have: it is the same as itself only.
+    return text
+  }
+}
+
 /** The bare address: of `Name <address>`, what the angle brackets hold, never the name. */
 function addressOf(text: string): string | undefined {
   const bare = fold(/<([^<>]*)>\s*$/.exec(text)?.[1] ?? text)
   const at = bare.lastIndexOf("@")
-  const domain = bare.slice(at + 1).replace(/\.$/, "")
-  return at > 0 && LABELS.test(domain)
-    ? `${bare.slice(0, at)}@${domain}`
-    : undefined
+  if (at <= 0) return undefined
+  const domain = domainOf(bare.slice(at + 1).replace(/\.$/, ""))
+  return domain === undefined ? undefined : `${bare.slice(0, at)}@${domain}`
 }
 
 const PHONE = /^\+?[\d\s().\-/]+$/
@@ -87,7 +103,31 @@ export function matchEntry(text: string): Entry | undefined {
     const address = addressOf(plain)
     return address === undefined ? undefined : { address }
   }
-  return LABELS.test(plain) ? { domain: plain } : undefined
+  const domain = domainOf(plain)
+  return domain === undefined ? undefined : { domain }
+}
+
+type Entries = Record<"addresses" | "domains" | "phones", ReadonlySet<string>>
+
+/** Each group's entries as they are compared, read once: an item is matched against all of them. */
+const read = new WeakMap<GateAccessGroup["match"], Entries>()
+
+function entriesOf({ match }: GateAccessGroup): Entries {
+  const known = read.get(match)
+  if (known !== undefined) return known
+  const addresses = new Set<string>()
+  const domains = new Set<string>()
+  const phones = new Set<string>()
+  for (const text of match) {
+    const entry = matchEntry(text)
+    if (entry === undefined) continue
+    if ("phone" in entry) phones.add(entry.phone)
+    else if ("address" in entry) addresses.add(entry.address)
+    else domains.add(entry.domain)
+  }
+  const entries = { addresses, domains, phones }
+  read.set(match, entries)
+  return entries
 }
 
 /** The most digits of a short code, which has no country code to leave out. */
@@ -119,23 +159,32 @@ const peopleOf = (
 })
 
 /** `name+tag@` reaches the same mailbox as `name@`. */
-const withoutTag = (address: string): string => address.replace(/\+[^@]*@/, "@")
+function withoutTag(address: string): string {
+  const tag = address.indexOf("+")
+  return tag === -1
+    ? address
+    : address.slice(0, tag) + address.slice(address.lastIndexOf("@"))
+}
 
-function belongs(
-  group: GateAccessGroup,
-  { addresses, phones }: People
-): boolean {
-  return group.match.some((text) => {
-    const entry = matchEntry(text)
-    if (entry === undefined) return false
-    if ("phone" in entry) return phones.has(entry.phone)
-    if ("address" in entry) return addresses.includes(entry.address)
-    return addresses.some(
+/** Whether an address is at one of these domains, or at a part of one. */
+function isAt(domains: ReadonlySet<string>, address: string): boolean {
+  let rest = address.slice(address.lastIndexOf("@") + 1)
+  for (;;) {
+    if (domains.has(rest)) return true
+    const dot = rest.indexOf(".")
+    if (dot === -1) return false
+    rest = rest.slice(dot + 1)
+  }
+}
+
+function belongs(group: GateAccessGroup, people: People): boolean {
+  const { addresses, domains, phones } = entriesOf(group)
+  return (
+    people.addresses.some(
       (address) =>
-        address.endsWith(`@${entry.domain}`) ||
-        address.endsWith(`.${entry.domain}`)
-    )
-  })
+        addresses.has(address) || (domains.size > 0 && isAt(domains, address))
+    ) || [...people.phones].some((phone) => phones.has(phone))
+  )
 }
 
 /**

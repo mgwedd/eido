@@ -37,7 +37,7 @@ export function adviceFor(
     parts.topic !== undefined &&
     areasFor(parts).some((area) => RISKY.includes(area))
   )
-    return "Not recommended in Money or Texts: one wrong guess lets a private item through. It’s your choice."
+    return "Not recommended in Money or Texts. It’s your choice."
   return level.see >= 30 && thing === areaThing("texts")
     ? "These are other people’s words too. It’s your choice."
     : undefined

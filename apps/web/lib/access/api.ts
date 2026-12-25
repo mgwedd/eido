@@ -2,6 +2,7 @@ import {
   validateAccessTryAnswer,
   validateGateAccessDrops,
   validateGateAccessPrepared,
+  validateGateAccessSwitchedOn,
   validateGateAccessView,
   validatePasswordNotice,
   type AccessConfirm,
@@ -137,7 +138,7 @@ async function openAccess(value: GateAccessValue): Promise<AccessSave> {
     { target: "access-rules", settings: value }
   )
   if (!same)
-    return failed("Eido prepared another change, so nothing was signed.")
+    return failed("eido prepared another change, so nothing was signed.")
   const saved = await submitControl(
     prepared.value,
     `${ACCESS_PATH}/complete`,
@@ -177,6 +178,29 @@ export async function countDrops(
   return outcome.kind === "ok"
     ? outcome.value.drops.reduce((sum, { count }) => sum + count, 0)
     : undefined
+}
+
+/** The tools a signature over some rules switches on again, by name, or why that is not known. */
+export type SwitchedOn =
+  | { status: "ready"; tools: readonly string[] }
+  | { status: "expired" }
+  | { status: "error" }
+
+/**
+ * Which tools the owner had switched off come back when exactly these rules are signed, asked
+ * before the press that signs. Nothing is changed.
+ */
+export async function loadSwitchedOn(
+  value: GateAccessValue
+): Promise<SwitchedOn> {
+  const outcome = await callGate(
+    `${ACCESS_PATH}/prepare/tools`,
+    validateGateAccessSwitchedOn,
+    { method: "POST", body: value }
+  )
+  if (outcome.kind === "ok")
+    return { status: "ready", tools: outcome.value.tools }
+  return { status: outcome.kind === "expired" ? "expired" : "error" }
 }
 
 export const saveAccess = (

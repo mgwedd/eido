@@ -70,6 +70,13 @@ export function filterRenderableBriefLines(
   })
 }
 
+/** How many things the brief holds, with those a line only counts. */
+export const briefCount = ({ lines }: Pick<CoreApiBrief, "lines">): number =>
+  filterRenderableBriefLines(lines).reduce(
+    (sum, line) => sum + (line.kind === "more" ? line.count : 1),
+    0
+  )
+
 /** Formats generation time, e.g. "7:02 AM", in `timeZone` or this device's. */
 export function formatBriefTime(isoString: string, timeZone?: string): string {
   try {

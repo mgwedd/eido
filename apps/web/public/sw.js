@@ -1,5 +1,5 @@
 /* global RECEIPTS_URL, TRACE_HEADER, alertTarget, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, pageCacheKey, recordProbeReceipt, uploadProbeReceipts */
-/* Eido service worker. Routing and push rules live in sw-routing.js. */
+/* eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
 // v2: the pages before the chat are dropped with the old cache.

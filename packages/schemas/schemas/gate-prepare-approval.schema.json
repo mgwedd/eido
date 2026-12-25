@@ -14,6 +14,12 @@
       "minLength": 1,
       "maxLength": 64
     },
+    "party": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Who asked for it: eido, or a party of the access rules."
+    },
     "origin": {
       "$ref": "gate-intent-origin.schema.json"
     },
@@ -70,6 +76,13 @@
       "description": "`gate` when the gate wrote the rationale itself, as it does for everything a remote assistant proposes. Absent when the model wrote it.",
       "const": "gate"
     },
+    "warnings": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": { "type": "string", "minLength": 1, "maxLength": 500 },
+      "description": "The sentences at the end of a gate-written `rationale` that warn the owner, in the order they stand there, so the card can mark them. Absent when nothing in it warns."
+    },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
     },
@@ -83,6 +96,7 @@
   "required": [
     "intentId",
     "kind",
+    "party",
     "origin",
     "state",
     "payload",

@@ -120,6 +120,7 @@ describe("the access routes", () => {
   it.each([
     ["GET", "/access"],
     ["POST", "/access/prepare"],
+    ["POST", "/access/prepare/tools"],
     ["POST", "/access/complete"],
     ["POST", "/access/close"],
     ["POST", "/access/close/drops"],
@@ -274,6 +275,7 @@ describe("closing over the routes", () => {
 
   it.each([
     ["/access/prepare", {}],
+    ["/access/prepare/tools", {}],
     ["/access/complete", {}],
     ["/access/close", {}],
     ["/access/close/drops", {}],
@@ -424,6 +426,23 @@ describe("what waits when the rules change", () => {
       expect(intentHistory(gate.db, waiting).at(-1)?.reason).toBe("closed")
     }
   )
+
+  it("lets the others go when one that waits was altered to no JSON", async () => {
+    const propose = proposesCancel()
+    const [altered, waiting] = [propose("one"), propose("two")]
+    gate.db
+      .prepare("UPDATE intents SET payload_json = 'not json' WHERE id = ?")
+      .run(altered)
+    const first = await view()
+    expect(first.waiting).toMatchObject([{ area: "todos", count: 1 }])
+    viewOf(
+      await call("POST", "/access/close", {
+        rules: email(0),
+        replaces: first.hash,
+      })
+    )
+    expect(intentStatus(gate.db, waiting)?.state).toBe("rejected")
+  })
 })
 
 describe("what the screen says beside the rules", () => {
@@ -533,7 +552,23 @@ describe("what the screen says beside the rules", () => {
     const first = await view()
     expect(first.off).toEqual(["calendar_events", "reply_tracking"])
     expect(first.stopped).toBeUndefined()
-    expect(viewOf(await sign(email(20), first.hash)).off).toBeUndefined()
+    const told = (rules: GateAccessRules, replaces = first.hash) =>
+      call("POST", "/access/prepare/tools", { rules, replaces })
+    expect(await told(email(20))).toMatchObject({
+      status: 200,
+      body: { tools: ["reply_tracking"] },
+    })
+    // Asking changes nothing, and is refused for what a signature would be refused.
+    expect(await view()).toEqual(first)
+    expect(refused(await told(email(20), "0".repeat(64)))).toEqual([
+      409,
+      "stale",
+    ])
+    const signed = viewOf(await sign(email(20), first.hash))
+    expect(signed.off).toBeUndefined()
+    expect(await told(email(45), signed.hash)).toMatchObject({
+      body: { tools: [] },
+    })
   })
 })
 

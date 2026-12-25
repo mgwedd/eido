@@ -4,13 +4,13 @@ import { tracedFetch } from "@/lib/traced-fetch"
 import { Copy, Pause, Play, RefreshCw } from "lucide-react"
 import * as React from "react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
 import { Group, LoadingRows, OpenFull } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   COPY_WINDOWS,
   copiedNotice,
@@ -270,7 +270,11 @@ function LogCard({
           }
         >
           {SERVICES.map((service) => (
-            <ToggleGroupItem key={service} value={service}>
+            <ToggleGroupItem
+              key={service}
+              value={service}
+              className="min-h-11 md:min-h-8"
+            >
               {service}
             </ToggleGroupItem>
           ))}
@@ -289,7 +293,11 @@ function LogCard({
           }
         >
           {LEVELS.map((level) => (
-            <ToggleGroupItem key={level} value={level}>
+            <ToggleGroupItem
+              key={level}
+              value={level}
+              className="min-h-11 md:min-h-8"
+            >
               {level}
             </ToggleGroupItem>
           ))}
@@ -306,7 +314,11 @@ function LogCard({
             }}
           >
             {COPY_WINDOWS.map((option) => (
-              <ToggleGroupItem key={option.value} value={option.value}>
+              <ToggleGroupItem
+                key={option.value}
+                value={option.value}
+                className="min-h-11 md:min-h-8"
+              >
                 {option.label}
               </ToggleGroupItem>
             ))}
@@ -343,16 +355,13 @@ function LogCard({
           ))}
         </ul>
       )}
-      {message === null ? null : (
+      {message === null ? null : message.role === "alert" ? (
+        <ProblemLine data-region="log">{message.text}</ProblemLine>
+      ) : (
         <p
-          role={message.role}
+          role="status"
           data-region="log"
-          className={cn(
-            "text-sm",
-            message.role === "alert"
-              ? "text-destructive"
-              : "text-muted-foreground"
-          )}
+          className="text-sm text-muted-foreground"
         >
           {message.text}
         </p>
@@ -502,17 +511,11 @@ export function DevBody({
         {notice}
       </p>
       {data === null || summary === null ? (
-        <>
-          <LoadingRows label="Loading diagnostics…" count={2} />
-        </>
+        <LoadingRows label="Loading diagnostics…" count={2} />
       ) : (
         <>
           {summary.role === "alert" ? (
-            <Alert role="none" variant="destructive">
-              <AlertDescription role="alert" data-region="summary">
-                {summary.message}
-              </AlertDescription>
-            </Alert>
+            <ProblemLine data-region="summary">{summary.message}</ProblemLine>
           ) : (
             <p role="status" data-region="summary" className="text-sm">
               {summary.message}

@@ -197,10 +197,10 @@ export function refusalText(reason: Refusal, undone: Undone): string {
         ? `Can't reach eido. ${nothing} Try again.`
         : "Can't reach eido. Try again."
     case "gate_unavailable":
-      return `The gate does not answer. ${nothing} Try again.`
+      return `eido does not answer. ${nothing} Try again.`
     case "gate_refused":
     case "no_draft":
-      return `The gate did not take this. ${nothing}`
+      return `eido did not accept this. ${nothing}`
     case "connector_paused":
       return `This account is paused. ${nothing}`
     case "busy":

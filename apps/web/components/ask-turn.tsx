@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { BookOpenText, Library, Search, TriangleAlert } from "lucide-react"
+import { BookOpenText, Library, TriangleAlert } from "lucide-react"
 import type { CoreApiAskResponse } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Bubble, BubbleContent } from "@eido/ui/components/bubble"
@@ -23,6 +23,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@eido/ui/components/trace"
+import { InfoTip } from "@/components/info-tip"
 import { InjectionFlag } from "@/components/injection-flag"
 import { CitationSignalMark } from "@/components/mail-signals"
 import {
@@ -41,8 +42,7 @@ import { isThingKind, thingHref, thingOf } from "@/lib/things"
 type Citation = CoreApiAskResponse["citations"][number]
 
 const REFUSED_FALLBACK =
-  "This question needs more context than fits in one pass. Narrow the question."
-const COUNT_LABEL = "Count from search, not the model"
+  "That is more than eido can read at once. Ask about less."
 
 function CitationMark({ count }: { count: number | undefined }) {
   return count === undefined ? null : <CitationSignalMark count={count} />
@@ -103,7 +103,7 @@ export function PlainReply({
   return (
     <Message>
       <MessageContent className="gap-3">
-        <article aria-label="Eido's answer">
+        <article aria-label="eido's answer">
           <p className="text-base leading-relaxed whitespace-pre-wrap">
             <AnswerText text={text} />
           </p>
@@ -154,7 +154,8 @@ function InlineCitation({
           <Button
             variant="secondary"
             size="xs"
-            className="mx-0.5 h-5 px-1.5 align-baseline font-mono"
+            // A small mark with 44 px to press, and no more to the sides: two can stand together.
+            className="relative mx-0.5 h-5 px-1.5 align-baseline font-mono after:absolute after:-inset-x-0.5 after:-inset-y-3.25"
           />
         }
         aria-label={`Source ${citation.tag}`}
@@ -213,7 +214,7 @@ function Sources({
         {citations.length === 0 ? (
           <TraceLine>
             {icon}
-            <TraceTitle>No cited sources.</TraceTitle>
+            <TraceTitle>No sources.</TraceTitle>
           </TraceLine>
         ) : (
           <TraceCollapsible open={open} onOpenChange={onOpenChange}>
@@ -273,32 +274,32 @@ function Sources({
   )
 }
 
-/** The search behind an answer: the counts code took, and how much of what it found was read. */
-function SearchTrace({
-  result,
-  counted,
-}: {
-  result: CoreApiAskResponse
-  /** The numbers, or the no-match sentence, came from the search and not the model. */
-  counted: boolean
-}) {
+/** How much of what the search found was read, over the counts it took. */
+function SearchTrace({ result }: { result: CoreApiAskResponse }) {
   const figures = computedFigures(result)
   const line = (
-    <TraceLine>
-      <TraceIcon>
-        <Search />
+    <TraceLine className="items-start">
+      <TraceIcon className="mt-0.5">
+        <BookOpenText />
       </TraceIcon>
-      <TraceTitle>{COUNT_LABEL}</TraceTitle>
+      {/* Core writes it as the rest of a sentence. */}
+      <TraceTitle className="whitespace-normal first-letter:uppercase">
+        {result.coverage.label}
+      </TraceTitle>
     </TraceLine>
   )
   return (
     <Trace>
-      {figures.length > 0 ? (
-        <TraceCollapsible defaultOpen>
-          <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
-            {line}
-          </TraceCollapsibleTrigger>
-          <TraceCollapsibleContent>
+      {figures.length === 0 ? (
+        <div role="status">{line}</div>
+      ) : (
+        <TraceCollapsible>
+          <div role="status">
+            <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
+              {line}
+            </TraceCollapsibleTrigger>
+          </div>
+          <TraceCollapsibleContent className="flex items-start gap-2">
             <dl className="flex flex-wrap gap-x-6 gap-y-2">
               {figures.map((figure) => (
                 <div key={figure.key}>
@@ -309,19 +310,12 @@ function SearchTrace({
                 </div>
               ))}
             </dl>
+            <InfoTip label="Where these counts come from">
+              The search counted these, not the model.
+            </InfoTip>
           </TraceCollapsibleContent>
         </TraceCollapsible>
-      ) : (
-        counted && line
       )}
-      <TraceLine className="items-start">
-        <TraceIcon className="mt-0.5">
-          <BookOpenText />
-        </TraceIcon>
-        <TraceTitle role="status" className="whitespace-normal">
-          {result.coverage.label}
-        </TraceTitle>
-      </TraceLine>
     </Trace>
   )
 }
@@ -365,7 +359,7 @@ function SearchReply({
     <Message>
       <MessageContent className="gap-3">
         <article
-          aria-label="Eido's answer"
+          aria-label="eido's answer"
           className="flex min-w-0 flex-col gap-3"
         >
           <p className="text-base leading-relaxed whitespace-pre-wrap">
@@ -391,12 +385,12 @@ function SearchReply({
                   )
                 }))}
           </p>
-          <SearchTrace result={result} counted={noMatch !== undefined} />
+          <SearchTrace result={result} />
           {result.possiblyTruncated && (
             <Alert>
               <TriangleAlert aria-hidden />
               <AlertDescription>
-                Eido may not have read everything for this answer.
+                eido may not have read everything for this.
               </AlertDescription>
             </Alert>
           )}

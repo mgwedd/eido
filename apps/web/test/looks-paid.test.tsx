@@ -169,7 +169,7 @@ describe("a bill that looks paid in Due soon", () => {
     renderDueSoon(onChanged)
     await press("Mark as paid")
     expect(container.querySelector("[role=alert]")?.textContent).toBe(
-      "This bill was already changed somewhere else. Reload the page."
+      "This bill was changed somewhere else. Open it again."
     )
     expect(count(TEXT)).toBe(1)
     expect(buttons("Mark as paid")).toHaveLength(1)
@@ -333,10 +333,10 @@ describe("lib/looks-paid", () => {
   })
 
   test.each([
-    ["not_found", "This bill is gone. Reload the page."],
+    ["not_found", "This bill is gone."],
     ["unauthenticated", "Sign in again to change this bill."],
     ["forbidden", "You do not have access to change bills."],
-    ["unreadable", "Eido could not save this. Try again."],
+    ["unreadable", "eido could not save this. Try again."],
   ] satisfies [ObligationChangeFailure, string][])(
     "a %s failure says %s",
     (reason, message) => {

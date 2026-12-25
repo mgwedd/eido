@@ -7,16 +7,17 @@ import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Button } from "@eido/ui/components/button"
 import { useAdmin } from "@/components/admin-step-up"
+import { ReadProblem } from "@/components/day-section"
 import { day, PasskeyManager } from "@/components/passkey-manager"
 import {
   Group,
   LoadingRows,
-  LoadProblem,
   OpenFull,
   UNREACHABLE,
 } from "@/components/settings-parts"
 import { useOpenThing, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { loadCredentialStatus } from "@/lib/auth/unlock"
@@ -174,11 +175,11 @@ function AlertTargets({
   const [problem, setProblem] = React.useState<string | null>(null)
   if (load.status !== "ready")
     return (
-      <p role="alert" className="text-sm">
+      <ProblemLine>
         {load.status === "offline"
           ? UNREACHABLE
           : "Could not read where alerts go."}
-      </p>
+      </ProblemLine>
     )
 
   const stop = async (target: PushTarget) => {
@@ -229,11 +230,7 @@ function AlertTargets({
           ))}
         </ThingRows>
       )}
-      {problem === null ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          {problem}
-        </p>
-      )}
+      {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
     </>
   )
 }
@@ -251,11 +248,11 @@ function Keys({
 }) {
   if (load.status !== "ready")
     return (
-      <LoadProblem
-        message={
+      <ReadProblem
+        text={
           load.status === "offline"
             ? UNREACHABLE
-            : "Could not read your passkeys from the gate."
+            : "Your passkeys could not be read."
         }
         onRetry={onRetry}
       />

@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { ProblemLine } from "@/components/trace-lines"
 import { setDocumentType } from "@/lib/documents"
 
 export interface DocumentTypeControlProps {
@@ -92,9 +93,7 @@ export function DocumentTypeControl({
         </div>
       </div>
       {failed ? (
-        <p role="alert" className="text-sm text-destructive">
-          {documentTypeErrorMessage(type)}
-        </p>
+        <ProblemLine>{documentTypeErrorMessage(type)}</ProblemLine>
       ) : null}
     </div>
   )

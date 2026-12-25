@@ -8,9 +8,9 @@ import { loadPolicy } from "./policy"
 import { runTool } from "./control-db-tool"
 import { sample } from "./test-fixtures"
 
-// Each tool call opens an on-disk SQLite file and runs 15 migrations, each a durable commit.
-// On the windows-latest runner under load the three disk tests took 3.6-9.4 s (issue #554)
-// against under 0.5 s elsewhere; 30 s is over 3x the worst measured run.
+// Each tool call opens an on-disk SQLite file. On the windows-latest runner under load the three
+// disk tests took 3.6-9.4 s (issue #554) while each migration was a durable commit of its own; they
+// now share one.
 const DISK_TIMEOUT_MS = 30_000
 
 let dir: string

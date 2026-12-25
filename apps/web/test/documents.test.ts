@@ -36,7 +36,7 @@ describe("documents lib", () => {
       proton: "Proton Mail",
       messages: "Messages",
       drive: "Google Drive",
-      files: "Files",
+      files: "Folders",
       "proton-drive": "Proton Drive",
       upload: "Uploads",
       "apple-eventkit": "Apple Calendar",
@@ -209,10 +209,7 @@ describe("documents lib", () => {
       })
     )
     const res = await proposeMoveToTrash("docs", "lease.pdf")
-    expect(res.ok).toBe(false)
-    if (!res.ok) {
-      expect(res.message).toContain("HTTP 500")
-    }
+    expect(res).toEqual({ ok: false })
   })
 
   test("loadPendingTrashKeys collects keys from pending file.delete intents", async () => {
@@ -231,7 +228,7 @@ describe("documents lib", () => {
                 state: "pending",
                 origin: "reactive",
                 createdAt: "2026-10-18T10:00:00Z",
-                title: "Move to Eido Trash: lease.pdf",
+                title: "Move to eido trash: lease.pdf",
                 subtitle: "docs/lease.pdf",
               },
               {
@@ -267,10 +264,7 @@ describe("documents lib", () => {
       })
     )
     const res = await proposeMoveToTrash("docs", "lease.pdf")
-    expect(res).toEqual({
-      ok: false,
-      message: "Intent was rejected or forbidden",
-    })
+    expect(res).toEqual({ ok: false })
 
     vi.stubGlobal(
       "fetch",
@@ -281,13 +275,10 @@ describe("documents lib", () => {
       })
     )
     const invalidRes = await proposeMoveToTrash("docs", "lease.pdf")
-    expect(invalidRes).toEqual({
-      ok: false,
-      message: "Intent was rejected or forbidden",
-    })
+    expect(invalidRes).toEqual({ ok: false })
   })
 
-  test("proposeMoveToTrash rethrows AbortError and formats non-Error", async () => {
+  test("proposeMoveToTrash rethrows AbortError alone", async () => {
     const abortErr = new DOMException("aborted", "AbortError")
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortErr))
     await expect(proposeMoveToTrash("docs", "lease.pdf")).rejects.toThrow(
@@ -296,7 +287,7 @@ describe("documents lib", () => {
 
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue("string failure"))
     const errRes = await proposeMoveToTrash("docs", "lease.pdf")
-    expect(errRes).toEqual({ ok: false, message: "Network error" })
+    expect(errRes).toEqual({ ok: false })
   })
 
   test("loadPendingTrashKeys handles non-ok, invalid json, and network failure", async () => {

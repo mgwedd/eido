@@ -47,7 +47,7 @@ export function rejectionSeed(
   if (refusals.includes(null)) return undefined
   const shown = refused.slice(0, SEED_INTENTS_MAX).join(", ")
   return {
-    question: `Eido couldn't make this request: "${excerpt(request)}". The gate refused ${shown}. Which connector or setting is behind that, and how do I change it?`,
+    question: `eido couldn't make this request: "${excerpt(request)}". The gate refused ${shown}. Which connector or setting is behind that, and how do I change it?`,
     request: request.trim(),
   }
 }

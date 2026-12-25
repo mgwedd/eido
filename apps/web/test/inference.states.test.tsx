@@ -23,13 +23,13 @@ describeStates("Admin Inference page states", [
     state: "gate unreachable",
     render: () => body({ status: "unreachable" }),
     role: "alert",
-    message: "Can't reach the gate on the host.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error: the gate answered with something unusable",
     render: () => body({ status: "error" }),
     role: "alert",
-    message: "Could not read the routing list from the gate.",
+    message: "The routes could not be read.",
   },
   {
     state: "empty: no buckets, every request is local",
@@ -53,7 +53,7 @@ describeStates("Admin Inference page states", [
     state: "saved: the signed list is live",
     render: () => body(ready({ sign: { phase: "saved" } })),
     role: "status",
-    message: "Routing saved. It applies to the next request.",
+    message: "Routes saved. They apply to the next request.",
   },
   {
     state: "saved is not claimed while the list is edited again",
@@ -75,13 +75,12 @@ describeStates("Admin Inference page states", [
           sign: {
             phase: "refused",
             message:
-              "Not saved: the passkey signature was refused. The list is unchanged.",
+              "Not saved: your passkey was not accepted. Nothing changed.",
           },
         })
       ),
     role: "alert",
-    message:
-      "Not saved: the passkey signature was refused. The list is unchanged.",
+    message: "Not saved: your passkey was not accepted. Nothing changed.",
   },
   {
     state: "key saved",
@@ -108,14 +107,14 @@ describeStates("Admin Inference page states", [
             busy: false,
             notice: {
               role: "alert",
-              text: "Key not saved: the passkey signature was refused. The field is cleared; type it again.",
+              text: "Key not saved: your passkey was not accepted. The field is cleared; type it again.",
             },
           },
         })
       ),
     role: "alert",
     message:
-      "Key not saved: the passkey signature was refused. The field is cleared; type it again.",
+      "Key not saved: your passkey was not accepted. The field is cleared; type it again.",
   },
   {
     state: "a vendor bucket with no key: the editor says where requests go",
@@ -147,6 +146,6 @@ describeStates("Admin Inference page states", [
       ),
     role: "status",
     message:
-      "No OpenAI key is set. Requests fall through to the local model until you set one.Set key",
+      "No OpenAI key is set. Requests fall through to the local model until you set one.",
   },
 ])

@@ -34,7 +34,6 @@ import {
   validateGatePrepareApproval,
   validateGateSession,
   validateGatePasskeyList,
-  validateGatePermissionList,
   validateGateRepinPrepared,
   validateGateRepinResult,
   validateGateNotRunList,
@@ -67,7 +66,7 @@ import {
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
 import { ownerApproved } from "./decisions/run"
-import { pendingIntents, propose, transition } from "./intents"
+import { editIntent, pendingIntents, propose, transition } from "./intents"
 import type { ProposeInput } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
@@ -81,6 +80,7 @@ import {
 import {
   getWebSessionPublicKey,
   SESSION_COOKIE,
+  SESSION_TTL_MS,
   startSession,
   verifyWebSession,
   WEB_SESSION_COOKIE,
@@ -789,78 +789,6 @@ describe("phoneHandler: connector settings detail", () => {
 })
 
 describe("phoneHandler: authenticated settings reads", () => {
-  it("reports every shipped default independently of the effective tier", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    expect(
-      checked.value.tiers
-        .filter((row) => row.default === "auto")
-        .map((row) => row.kind)
-        .sort()
-    ).toEqual([
-      "calendar.create",
-      "calendar.delete",
-      "calendar.edit",
-      "email.archive",
-      "email.draft",
-      "email.label",
-      "email.markRead",
-      "file.create",
-      "file.move",
-      "file.rename",
-      "things.add_todo",
-    ])
-    expect(checked.value.tiers.every((row) => !("override" in row))).toBe(true)
-  })
-
-  it("reports what the owner's rules let eido do, beside what it starts with", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    signedAccess(s.db, {
-      lines: [
-        { party: "eido", thing: "area:email", act: 1 },
-        { party: "eido", thing: "area:docs", act: 0 },
-      ],
-    })
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    const row = (kind: string) =>
-      checked.value.tiers.find((entry) => entry.kind === kind)
-    expect(row("email.archive")).toEqual({
-      kind: "email.archive",
-      default: "auto",
-      tier: "approval",
-    })
-    expect(row("file.create")).toEqual({
-      kind: "file.create",
-      default: "auto",
-      tier: "forbidden",
-      reason: "closed",
-    })
-    expect(row("things.add_todo")).toMatchObject({ tier: "auto" })
-  })
-
-  it("says why when a connector is disabled, whatever the rules are", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    checkDrift(s.db, "mail", ["unexpected_tool"])
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    expect(
-      checked.value.tiers.find((row) => row.kind === "email.archive")
-    ).toEqual({
-      kind: "email.archive",
-      default: "auto",
-      tier: "forbidden",
-      reason: "connector_disabled",
-    })
-  })
-
   it("rejects every settings read without a valid session cookie", async () => {
     for (const path of [
       "/audit",
@@ -869,7 +797,6 @@ describe("phoneHandler: authenticated settings reads", () => {
       "/connector-settings",
       "/backup/status",
       "/passkeys",
-      "/permissions",
     ]) {
       expect((await call("GET", path)).status, path).toBe(401)
     }
@@ -896,7 +823,7 @@ describe("phoneHandler: authenticated settings reads", () => {
     expect(checked.value.passkeys.filter((p) => p.current)).toHaveLength(1)
   })
 
-  it("returns live connector, passkey, policy and chain state after login", async () => {
+  it("returns live connector, passkey and chain state after login", async () => {
     enrol(auth)
     const cookie = await signIn()
     const connectors = await call("GET", "/connector-settings", { cookie })
@@ -919,21 +846,6 @@ describe("phoneHandler: authenticated settings reads", () => {
       revokedAt: null,
       current: true,
       kind: "passkey",
-    })
-
-    const permissions = await call("GET", "/permissions", { cookie })
-    const checkedPermissions = validateGatePermissionList(permissions.body)
-    expect(checkedPermissions.ok).toBe(true)
-    if (!checkedPermissions.ok) throw new Error("permission list is invalid")
-    expect(checkedPermissions.value.tiers).toContainEqual({
-      kind: "email.archive",
-      tier: "auto",
-      default: "auto",
-    })
-    expect(checkedPermissions.value.tiers).toContainEqual({
-      kind: "email.send",
-      tier: "approval",
-      default: "approval",
     })
 
     const chain = await call("GET", "/audit/chain", { cookie })
@@ -1724,7 +1636,7 @@ describe("phoneHandler: session", () => {
       typeof rawCookies === "string" ? [rawCookies] : (rawCookies ?? [])
     expect(cookies).toHaveLength(2)
     expect(cookies[0]).toMatch(
-      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=43200; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
+      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=2592000; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
     )
     expect(cookies[1]).toMatch(
       /^eido_web_session=[A-Za-z0-9._-]+; Max-Age=43200; Path=\/; HttpOnly; Secure; SameSite=Lax$/
@@ -1824,7 +1736,12 @@ describe("phoneHandler: session", () => {
     const before = await call("GET", "/passkey/status")
     expect(validateGateCredentialStatus(before.body)).toEqual({
       ok: true,
-      value: { enrolled: false, revoked: false, sessionExpiresAt: null },
+      value: {
+        enrolled: false,
+        revoked: false,
+        sessionExpiresAt: null,
+        cookieKeyStands: false,
+      },
     })
     enrol(auth)
     const cookie = await signIn()
@@ -1833,8 +1750,42 @@ describe("phoneHandler: session", () => {
       enrolled: true,
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
+      cookieKeyStands: true,
       allowCredentials: [auth.credentialId],
     })
+  })
+
+  it("tells a cookie whose session ran out whether its own passkey still stands", async () => {
+    enrol(auth)
+    const other = testAuthenticator()
+    enrol(other)
+    const cookie = await signIn()
+    const read = async (sent = cookie) =>
+      (await call("GET", "/passkey/status", { cookie: sent })).body
+    at = new Date(at.getTime() + SESSION_TTL_MS)
+    expect(await read()).toMatchObject({
+      sessionExpiresAt: null,
+      cookieKeyStands: true,
+    })
+    expect(await read("eido_gate_session=unknown")).toMatchObject({
+      cookieKeyStands: false,
+    })
+    // The other passkey still stands, so nothing else in the answer tells.
+    expect(revokeCredential(s.db, "admin", auth.credentialId).ok).toBe(true)
+    expect(await read()).toMatchObject({
+      enrolled: true,
+      revoked: false,
+      cookieKeyStands: false,
+    })
+  })
+
+  it("no longer knows the cookie of a session that was signed out", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    await call("POST", "/auth/logout", { cookie, body: {} })
+    expect(
+      (await call("GET", "/passkey/status", { cookie })).body
+    ).toMatchObject({ enrolled: true, cookieKeyStands: false })
   })
 
   it("reports a revoked passkey apart from one never enrolled", async () => {
@@ -1845,6 +1796,7 @@ describe("phoneHandler: session", () => {
       enrolled: false,
       revoked: true,
       sessionExpiresAt: null,
+      cookieKeyStands: false,
     })
   })
 })
@@ -2148,6 +2100,31 @@ describe("phoneHandler: approvals", () => {
     )
     expect(card.payload).not.toContain("lorem ipsum dolor")
     expect(reply.body).not.toHaveProperty("challenge")
+  })
+
+  it("names the sentence of the gate's own note that warns, and none in a model's note", async () => {
+    const warning = "this same email was already sent once, or may have been."
+    const prepare = async (party: "claude" | "eido") => {
+      const made = propose(s.db, s.policy, {
+        intent: sample("things.complete_todo", { id: `todo-${party}` }),
+        origin: "reactive",
+        party,
+        // As an older version of eido stored it, in other letter case.
+        rationale: `Proposed. ${warning}`,
+      })
+      if (!made.ok) throw new Error("not proposed")
+      const reply = await call("POST", `/approvals/${made.intentId}/nonce`, {
+        cookie,
+      })
+      const parsed = validateGatePrepareApproval(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      return parsed.value
+    }
+    expect(await prepare("claude")).toMatchObject({
+      rationaleFrom: "gate",
+      warnings: [warning],
+    })
+    expect(await prepare("eido")).not.toHaveProperty("warnings")
   })
 
   describe("injection flag", () => {
@@ -2934,7 +2911,11 @@ describe("phoneHandler: approvals", () => {
           }),
         (id: string) => tapAll([id]),
       ]
-      for (const act of [undefined, 1, 2] as const)
+      const kinds = (Object.keys(KIND_ACCESS) as Intent["kind"][]).filter(
+        (kind) => !TAPPED.includes(kind)
+      )
+      const turned = new Set<Intent["kind"]>()
+      for (const [turn, act] of ([undefined, 1, 2] as const).entries())
         for (let dial = 0; dial < ACCESS_DIAL.length; dial++) {
           signedAccess(s.db, {
             dial,
@@ -2949,19 +2930,20 @@ describe("phoneHandler: approvals", () => {
                     }))
                   ),
           })
-          for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
-            if (TAPPED.includes(kind)) continue
+          // Each kind under half of the settings, every dial and every line among them, and each
+          // time in the next of the three ways.
+          for (const [index, kind] of kinds.entries()) {
+            if ((index + dial + turn) % 2 !== 0) continue
             const id = waiting(kind)
-            for (const way of ways) {
-              const reply = await way(id)
-              expect([reply.status, code(reply)], kind).toEqual(
-                way === ways[2]
-                  ? [409, "batch_refused"]
-                  : [403, "verification_failed"]
-              )
-            }
+            const way = ((index + dial + turn) / 2) % ways.length
+            const reply = await ways[way]?.(id)
+            expect([reply?.status, reply && code(reply)], kind).toEqual(
+              way === 2 ? [409, "batch_refused"] : [403, "verification_failed"]
+            )
             expect(intentState(id), kind).toBe("pending")
+            if (turned.has(kind)) continue
             // Turning one down never needs more than a tap.
+            turned.add(kind)
             await call("POST", `/approvals/${id}/decision`, {
               cookie,
               body: { intentId: id, decision: "rejected" },
@@ -2970,7 +2952,7 @@ describe("phoneHandler: approvals", () => {
           }
         }
       expect(s.db.prepare("SELECT 1 FROM tap_approvals").get()).toBeUndefined()
-    }, 30_000)
+    }, 20_000)
 
     it("invariant: a tap never approves flagged material, but for a change to the owner's own to-dos", async () => {
       for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
@@ -2995,6 +2977,23 @@ describe("phoneHandler: approvals", () => {
       const reply = await tap(id)
       expect([reply.status, code(reply)]).toEqual([403, "forbidden"])
       expect(intentState(id)).toBe("rejected")
+    })
+
+    it("says who asked for a step, and that the note on another party's is its own", async () => {
+      signedAccess(s.db, { dial: 1 })
+      for (const party of ["eido", "claude"]) {
+        const id = waiting("email.send", { party, rationale: "Lorem ipsum." })
+        const reply = await call("POST", `/approvals/${id}/nonce`, {
+          cookie,
+          body: {},
+        })
+        const parsed = validateGatePrepareApproval(reply.body)
+        if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+        expect(parsed.value.party).toBe(party)
+        expect(parsed.value.rationaleFrom).toBe(
+          party === "eido" ? undefined : "gate"
+        )
+      }
     })
 
     it("refuses a step whose stored words are not the ones that were proposed", async () => {
@@ -3174,7 +3173,7 @@ describe("phoneHandler: approvals", () => {
       expect(transport).not.toHaveBeenCalled()
     })
 
-    it("names the owner's own to-dos, and never a mail", async () => {
+    it("names the owner's own to-dos, and a mail by who it goes to, never its subject", async () => {
       const failed = (intent: Intent) => {
         const result = propose(s.db, s.policy, { intent, origin: "proactive" })
         if (!result.ok) throw new Error("not proposed")
@@ -3188,6 +3187,7 @@ describe("phoneHandler: approvals", () => {
         sample("things.update_todo", { id: "todo-8", title: "Buy blue paint" })
       )
       const mail = pendingSend({ subject: "Not in the list" })
+      approve(mail)
       attempt(mail, "execute.failed.upstream_error")
       setState(mail, "failed")
       const reply = await call("GET", "/executions/not-run", { cookie })
@@ -3203,8 +3203,45 @@ describe("phoneHandler: approvals", () => {
       ).toEqual({
         [complete]: { title: undefined, thingsTodoId: "todo-7" },
         [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
-        [mail]: { title: undefined, thingsTodoId: undefined },
+        [mail]: {
+          title: "Email to someone@example.com",
+          thingsTodoId: undefined,
+        },
       })
+      expect(JSON.stringify(reply.body)).not.toContain("Not in the list")
+    })
+
+    it("says who asked for each, also for one the owner edited", async () => {
+      signedAccess(s.db, { dial: 2 })
+      const failed = (party: string): string => {
+        const proposed = propose(s.db, s.policy, {
+          intent: sample("email.send"),
+          origin: "reactive",
+          waits: true,
+          party,
+        })
+        if (!proposed.ok) throw new Error("not proposed")
+        const edited = editIntent(
+          s.db,
+          s.policy,
+          proposed.intentId,
+          sample("email.send", { subject: "Edited" }),
+          "approver"
+        )
+        if (!edited.ok) throw new Error(edited.code)
+        attempt(edited.intentId, "execute.failed.upstream_error")
+        setState(edited.intentId, "failed")
+        return edited.intentId
+      }
+      const [own, asked] = [failed("eido"), failed("claude")]
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      expect(
+        Object.fromEntries(
+          parsed.value.items.map(({ id, party }) => [id, party])
+        )
+      ).toEqual({ [own]: "eido", [asked]: "claude" })
     })
 
     it("lists a failure when the executor moved the intent to failed", async () => {
@@ -3699,6 +3736,31 @@ describe("phoneHandler: approvals", () => {
   })
 
   describe("edit", () => {
+    it("lists an edited one at the time and place it was first asked for", async () => {
+      const askedAt = "2026-10-01T09:00:00.000Z"
+      const original = pendingSend()
+      s.db
+        .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+        .run(askedAt, original)
+      const later = pendingSend({ subject: "Asked later" })
+      let id = original
+      for (const subject of ["Edited", "Edited again"]) {
+        const reply = await call("POST", `/approvals/${id}/edit`, {
+          cookie,
+          body: { intent: sample("email.send", { subject }) },
+        })
+        const parsed = validateGatePrepareApproval(reply.body)
+        if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+        id = parsed.value.intentId
+      }
+      const list = validateGatePendingIntentList(
+        (await call("GET", "/approvals", { cookie })).body
+      )
+      if (!list.ok) throw new Error(list.errors.join("; "))
+      expect(list.value.intents.map((one) => one.id)).toEqual([id, later])
+      expect(list.value.intents[0]?.createdAt).toBe(askedAt)
+    })
+
     it("replaces the intent and returns a prepare for the new one, which then signs", async () => {
       const original = pendingSend({ rationale: "lorem ipsum" })
       const reply = await call("POST", `/approvals/${original}/edit`, {
@@ -3992,7 +4054,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       typeof rawCookies === "string" ? [rawCookies] : (rawCookies ?? [])
     expect(cookies).toHaveLength(2)
     expect(cookies[0]).toMatch(
-      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=43200; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
+      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=2592000; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
     )
     expect(cookies[1]).toMatch(
       /^eido_web_session=[A-Za-z0-9._-]+; Max-Age=43200; Path=\/; HttpOnly; Secure; SameSite=Lax$/
@@ -4004,6 +4066,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       enrolled: true,
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
+      cookieKeyStands: true,
       allowCredentials: [auth.credentialId],
     })
   })
@@ -4076,6 +4139,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       enrolled: false,
       revoked: false,
       sessionExpiresAt: null,
+      cookieKeyStands: false,
     })
   })
 

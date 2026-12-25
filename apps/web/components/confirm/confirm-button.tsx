@@ -4,6 +4,7 @@ import * as React from "react"
 
 import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
+import { cn } from "@eido/ui/lib/utils"
 import { AuthenticatorIcon } from "@/components/authenticator-icon"
 import {
   authenticatorCopy,
@@ -12,7 +13,7 @@ import {
 } from "@/lib/authenticator"
 
 /** What a confirm button says: it names the passkey exactly when pressing it asks for one. */
-export function confirmLabel(
+function confirmLabel(
   action: string,
   strength: AccessConfirm,
   authenticator: AuthenticatorLabel
@@ -33,6 +34,7 @@ export function ConfirmButton({
   disabled = false,
   onConfirm,
   children,
+  className,
   ...props
 }: Omit<
   React.ComponentProps<typeof Button>,
@@ -66,6 +68,8 @@ export function ConfirmButton({
       aria-busy={busy || undefined}
       onClick={press}
       {...props}
+      // "Send what I approved with Face ID" is wider than a small phone: it wraps in the button.
+      className={cn("h-auto max-w-full py-1.5 whitespace-normal", className)}
     >
       {passkey ? <AuthenticatorIcon /> : null}
       <span>

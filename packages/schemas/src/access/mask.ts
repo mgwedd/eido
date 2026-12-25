@@ -9,18 +9,30 @@ import {
   nameWords,
 } from "./exact"
 import type { Found, PrivateLabel } from "./exact"
-import { findSecrets } from "./mask-secrets"
+import { HIDDEN, findSecrets, secretsOf } from "./mask-secrets"
+import type { MaskedItem } from "./mask-secrets"
 import {
+  BARE_LINK,
   MONEY,
   MONTH,
   foldKeepingPlace,
   foldText,
   placesOf,
+  plainLetters,
   sentences,
 } from "./mask-text"
 import type { Span } from "./mask-text"
+import { isFirstName } from "./mask-words"
 
-export { holdsPassword } from "./mask-secrets"
+export {
+  HIDDEN,
+  askedFor,
+  filedAs,
+  holdsPassword,
+  mentionsSecret,
+  secretsOf,
+} from "./mask-secrets"
+export type { MaskedItem } from "./mask-secrets"
 export { foldText, sentences } from "./mask-text"
 
 // Takes the hidden kinds out of a text before a reader outside the Mac gets it (ADR 0023). The
@@ -32,19 +44,39 @@ export { foldText, sentences } from "./mask-text"
 export type HiddenKind = AccessHide | "secret"
 export type AccessSegment = { text: string } | { hidden: HiddenKind }
 
-export type MaskOptions = {
-  hide: readonly AccessHide[]
-  /** The people and companies on the item, as eido knows them. */
-  names?: readonly string[]
+/** What makes a text sensitive without asking a model. */
+export type SensitiveWords = {
   /** The owner's words for sensitive subjects, by subject. */
   terms: Readonly<Record<string, readonly string[]>>
+  /** The owner's own patterns for them. */
+  flags: readonly string[]
+}
+
+export type MaskOptions = Pick<SensitiveWords, "terms"> & {
+  hide: readonly AccessHide[]
+  /** The owner's own patterns for sensitive subjects, beside their words. */
+  flags?: SensitiveWords["flags"]
+  /** The people and companies on the item, as eido knows them. */
+  names?: readonly string[]
   /**
    * The subject or title the text stands under. "Your sign-in code" over a bare "4829" is what says
    * that the number is one.
    */
   under?: string
+  /**
+   * Every part of the item the text is a part of. A password that only another part gives away is
+   * hidden here too: "Re: x" over "the wifi password is x". Hand in the same list for each part.
+   */
+  item?: MaskedItem
+  /** Passwords that something else in the same answer or thread gives away, from `secretsOf`. */
+  given?: readonly string[]
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
+  /**
+   * A hidden amount or date gets its label only where this asks for it: those are mostly left out,
+   * and a reader who needs them back asks.
+   */
+  label?: readonly ("amount" | "date")[]
 }
 
 /** The owner's words for sensitive subjects as one pattern, or undefined when there are none. */
@@ -62,40 +94,33 @@ function termPattern(terms: MaskOptions["terms"]): RegExp | undefined {
       )
 }
 
-/** Whether the text is about one of the owner's sensitive subjects. */
-export function sensitiveText(
-  text: string,
-  terms: MaskOptions["terms"]
-): boolean {
-  const about = termPattern(terms)
-  // Dropping an invisible character can join a word to the next one, so both are read.
-  return (
-    about !== undefined &&
-    [text, foldText(text)].some((form) => about.test(form))
-  )
+/** Whether a text, as it stands, holds one of the owner's words or what one of their patterns finds. */
+function sensitiveIn({
+  terms,
+  flags = [],
+}: Pick<MaskOptions, "terms" | "flags">): (text: string) => boolean {
+  const patterns = [
+    termPattern(terms) ?? [],
+    flags.map((source) => {
+      try {
+        return new RegExp(source, "i")
+      } catch {
+        // A malformed pattern of the owner's finds nothing.
+        return []
+      }
+    }),
+  ].flat(2)
+  return (text) => patterns.some((pattern) => pattern.test(text))
 }
 
 /**
- * Whether a short text, such as the title of an event or a to-do, counts as sensitive by the
- * owner's own words and patterns, which need no model. The tools that list those go by this alone.
+ * Whether a text, such as a title, is about one of the owner's sensitive subjects. This is the one
+ * place that says so without a model, for what every tool lists, finds and answers from.
  */
-export function flaggedText(
-  text: string,
-  by: { patterns: readonly string[]; terms: MaskOptions["terms"] }
-): boolean {
+export function sensitiveText(text: string, words: SensitiveWords): boolean {
   if (text === "") return false
-  const forms = [text, foldText(text)]
-  return (
-    by.patterns.some((source) => {
-      try {
-        const pattern = new RegExp(source, "i")
-        return forms.some((form) => pattern.test(form))
-      } catch {
-        // A malformed pattern of the owner's finds nothing.
-        return false
-      }
-    }) || sensitiveText(text, by.terms)
-  )
+  // Dropping an invisible character can join a word to the next one, so both are read.
+  return [text, foldText(text)].some(sensitiveIn(words))
 }
 
 const NUMBERS: readonly RegExp[] = [
@@ -117,6 +142,7 @@ const CONTACT: readonly RegExp[] = [
   /\b[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9-]{1,62}){0,3}\.(?:com|org|net|io|co|us|uk|gov|edu|info|biz|app|dev|me|ai|invalid|example)\b(?:\/[^\s<>"']*)?/giu,
   /(?<![\d$\u20AC\u00A3\u00A5.,])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]\d{3,4}[ .-]?\d{3,4}(?!\d)/g,
   /(?<!\d)\d{3}[ .-]\d{4}(?!\d)/g,
+  BARE_LINK,
   HANDLE,
 ]
 
@@ -157,6 +183,28 @@ const AMOUNTS: readonly RegExp[] = [
   ),
   new RegExp(
     `(?<![\\p{L}\\p{N}.,])(?=\\d)(?:${FIGURE}|${PLAIN})(?=${EACH})`,
+    "giu"
+  ),
+]
+
+const PAYS =
+  "venmo|zelle|paypal|cash ?app|wir(?:e|ed|ing)|(?:e-?)?transfer(?:red|ring)?|pay(?:ing)?|send(?:ing)?|sent|(?:check|cheque) (?:for|of)"
+/** Who is paid, for up to three words. After a word such as "by" comes a time or a place. */
+const PAID =
+  "(?: (?!(?:by|at|before|after|in|on|room|gate|unit|flight|until|till|around|page|ext|extension|version|about|from)\\b)[\\p{L}'\\u2019.]{1,20}){0,3}"
+const PAY_ENDS =
+  "(?=[.,;!?)]{0,2}(?:\\s*$|\\n)|[.,;!?)]\\s|\\s(?:for|to|by|on|via|from|today|tomorrow|tonight|now|and|before|with)\\b)"
+/**
+ * Sums that only a word for paying gives away, and figures with cents. They are no reason to leave a
+ * number shown where amounts are, so they stand apart from the others.
+ */
+const PAYMENTS: readonly RegExp[] = [
+  new RegExp(
+    `(?<![\\p{L}\\p{N}.,])(?=\\d)(?<=\\b(?:${PAYS})${PAID} )(?<!\\bto )(?:${FIGURE}|${PLAIN})${PAY_ENDS}`,
+    "giu"
+  ),
+  new RegExp(
+    `(?<![\\d.,:/])(?!(?:19|20)\\d{2}\\.(?:0[1-9]|1[0-2]))\\d{3,7}\\.\\d{2}(?![\\d%]|\\.\\d)${NOT_A_SUM}`,
     "giu"
   ),
 ]
@@ -224,8 +272,13 @@ const PEOPLE: readonly RegExp[] = [
   HANDLE,
 ]
 
-/** Only for words the text holds: an item may name hundreds of people. */
-function nameParts(names: readonly string[], text: string): RegExp[] {
+/**
+ * Where a text holds these names or a part of one, in any case, with accents or without. Only for
+ * words the text holds: an item may name hundreds of people.
+ */
+function namePlaces(names: readonly string[], given: string): Span[] {
+  if (names.length === 0) return []
+  const text = plainLetters(given)
   const folded = foldCase(text)
   const forms = names.flatMap((name) => {
     const words = nameWords(name)
@@ -234,14 +287,31 @@ function nameParts(names: readonly string[], text: string): RegExp[] {
   })
   return [...new Set(forms)]
     .filter((part) => part !== "" && mayHold(folded, part.split(" ")))
-    .map(
-      (part) =>
+    .flatMap((part) =>
+      placesOf(
+        text,
         new RegExp(
-          `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,._-]+")}(?:['\\u2019]s)?(?![\\p{L}\\p{N}])`,
+          `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,._-]+")}(?:['\\u2019]?s)?(?![\\p{L}\\p{N}])`,
           "giu"
         )
+      )
     )
 }
+
+/** First names in a short title, which stand there without a sentence: "Dana dentist". */
+const titleNames = (text: string): Span[] =>
+  text.length > 60 ||
+  /\S\s*\n\s*\S/u.test(text) ||
+  text.split(/\s+/u).length > 7
+    ? []
+    : placesOf(
+        plainLetters(text),
+        /(?<![\p{L}\p{N}])\p{L}{2,20}(?:['\u2019]s)?(?![\p{L}\p{N}])/gu
+      ).filter(({ start, end }) =>
+        isFirstName(
+          plainLetters(text.slice(start, end)).replace(/['\u2019]s$/u, "")
+        )
+      )
 
 /** Something found, of one kind. */
 type Mark = Span & { kind: HiddenKind }
@@ -266,26 +336,27 @@ function guessesIn(text: string, options: MaskOptions): Mark[] {
           placesOf(text, pattern).map((place) => ({ ...place, kind }))
         )
       : []
-  const about = hidden.has("sensitive") ? termPattern(options.terms) : undefined
+  const about = sensitiveIn(options)
   return [
-    about === undefined
-      ? []
-      : sentences(text)
-          .filter((part) => about.test(part.text))
+    hidden.has("sensitive")
+      ? sentences(text)
+          .filter((part) => about(part.text))
           .map((part) => ({
             kind: "sensitive" as const,
             start: part.at,
             end: part.at + part.text.trimEnd().length,
-          })),
+          }))
+      : [],
     all("contact", CONTACT),
     all("numbers", NUMBERS),
-    all("amounts", AMOUNTS),
+    all("amounts", [...AMOUNTS, ...PAYMENTS]),
     all("when", WHEN),
-    all(
-      "people",
-      hidden.has("people") ? nameParts(options.names ?? [], text) : []
-    ),
     all("people", PEOPLE),
+    hidden.has("people")
+      ? [...namePlaces(options.names ?? [], text), ...titleNames(text)].map(
+          (place) => ({ ...place, kind: "people" as const })
+        )
+      : [],
   ].flat()
 }
 
@@ -304,6 +375,10 @@ function findAll(raw: string, options: MaskOptions) {
   const { text } = folded
   const hidden = new Set<AccessHide>(options.hide)
   const under = foldText(options.under ?? "")
+  const given = [
+    ...(options.item === undefined ? [] : secretsOf(options.item)),
+    ...(options.given ?? []),
+  ]
   const find = exactFinder({
     hide: hidden,
     names: options.names ?? [],
@@ -325,11 +400,22 @@ function findAll(raw: string, options: MaskOptions) {
       : read(text).concat(
           read(raw).map((each) => ({ ...each, ...folded.fold(each) }))
         )
-  const exact = both(find)
+  const found = both(find)
+  const unasked = ({ label }: Found): boolean =>
+    (label === "amount" || label === "date") &&
+    options.label?.includes(label) !== true
+  const exact = found.filter((each) => !unasked(each))
   return {
     folded,
-    guesses: both((form) => guessesIn(form, options)),
-    secrets: both((form) => findSecrets(form, under)),
+    guesses: [
+      ...both((form) => guessesIn(form, options)),
+      ...found.filter(unasked).map(({ label, start, end }) => ({
+        kind: LABEL_KIND[label],
+        start,
+        end,
+      })),
+    ],
+    secrets: both((form) => findSecrets(form, under, given)),
     /** What has a label, whole; `more` is joined with what it overlaps. */
     exact: (more: readonly Found[] = []) =>
       joined([...exact, ...more]).filter(
@@ -471,7 +557,7 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
 /** The masked text as an outside reader gets it: every hidden stretch reads the same. */
 export function maskedText(segments: readonly AccessSegment[]): string {
   return segments
-    .map((segment) => ("text" in segment ? segment.text : "[hidden]"))
+    .map((segment) => ("text" in segment ? segment.text : HIDDEN))
     .join("")
-    .replace(/\[hidden\](?:[ ,]{0,2}\[hidden\])+/g, "[hidden]")
+    .replace(/\[hidden\](?:[ ,]{0,2}\[hidden\])+/g, HIDDEN)
 }

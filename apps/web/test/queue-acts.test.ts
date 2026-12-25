@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest"
-import { actOf, waitsBecause, whoAsked } from "../lib/queue/acts"
+import {
+  actOf,
+  askedBriefly,
+  askedText,
+  waitsBecause,
+  whoAsked,
+} from "../lib/queue/acts"
 import { FULL_INTENTS } from "./fixtures/approvals"
 
 const act = (kind: string, rest: object) => {
@@ -15,29 +21,20 @@ describe("actOf", () => {
     Object.entries({
       "email.send": [
         "Send",
-        "dana@yard.example.invalid and 1 more",
-        "Sent to dana@yard.example.invalid and 1 more",
+        // To, Cc and Bcc.
+        "4 people",
+        "Sent",
         true,
       ],
-      "email.reply": [
-        "Send",
-        "office@yard.example.invalid",
-        "Sent to office@yard.example.invalid",
-        true,
-      ],
-      "email.forward": [
-        "Forward",
-        "books@example.invalid",
-        "Forwarded to books@example.invalid",
-        true,
-      ],
+      "email.reply": ["Send", "2 people", "Sent", true],
+      "email.forward": ["Forward", "books@example.invalid", "Forwarded", true],
       "email.draft": ["Save draft", "Drafts", "Saved in Drafts", false],
       "email.label": ["Label", "Gmail", "Labelled", false],
       "email.archive": ["Archive", "Gmail", "Archived", false],
       "email.markRead": ["Mark unread", "Gmail", "Marked unread", false],
       "email.trash": ["Move to trash", "Gmail", "Moved to trash", false],
       "email.untrash": ["Restore", "Gmail", "Restored", false],
-      "messages.send": ["Send", "+15550100", "Sent to +15550100", true],
+      "messages.send": ["Send", "+15550100", "Sent", true],
       "calendar.create": [
         "Add and invite",
         "guest@yard.example.invalid",
@@ -100,6 +97,18 @@ describe("actOf", () => {
     expect(act("file.delete", { args: {} })[1]).toBe("Your folder")
   })
 
+  test("the line counts each person once, and names one who is alone", () => {
+    const to = (args: object, kind = "email.send") => act(kind, { args })[1]
+    expect(to({ to: ["a@x.invalid"], cc: ["a@x.invalid"] })).toBe("a@x.invalid")
+    expect(to({ to: ["a@x.invalid"], bcc: ["b@x.invalid"] })).toBe("2 people")
+    expect(to({ to: "a@x.invalid" }, "messages.send")).toBe("a@x.invalid")
+    const guests = ["a@x.invalid", "b@x.invalid", "c@x.invalid"]
+    expect(act("calendar.create", { args: { guests } }).slice(1, 3)).toEqual([
+      "3 people",
+      "Invited a@x.invalid and 2 more",
+    ])
+  })
+
   test("a kind this version does not know is approved by its own name", () => {
     expect(act("lights.dim", { args: { level: 40 } })).toEqual([
       "Approve",
@@ -121,9 +130,36 @@ test("who asked comes from what the gate says about the proposal", () => {
   expect(whoAsked({ origin: "task" })).toBe("eido suggests it")
 })
 
-test("a kind without a reason of its own waits because the owner approves it", () => {
+test("a row says when only for what was asked before today", () => {
+  const now = new Date("2026-10-18T12:00:00")
+  const at = (createdAt: string) =>
+    askedBriefly({ origin: "reactive", createdAt }, now)
+  expect(at("2026-10-18T09:04:00")).toBe("You asked")
+  expect(at("2026-10-17T09:04:00")).toMatch(/^You asked, yesterday, 9:04\sAM$/)
+})
+
+test("each kind says why it waits, and one without a reason of its own that the owner approves it", () => {
   expect(waitsBecause("file.rename")).toBe("It changes your files.")
+  expect(waitsBecause("calendar.edit")).toBe(
+    "Guests may be told. A guest who is added gets the whole event: title, place, notes and time."
+  )
+  expect(waitsBecause("calendar.delete")).toBe(
+    "Guests may be told that it is cancelled."
+  )
   expect(waitsBecause("things.add_todo")).toBe(
     "You approve this kind of change yourself."
   )
+})
+
+test.each([
+  ["2026-10-18T09:04:00", "Claude asked, 9:04 AM"],
+  ["2026-10-17T09:04:00", "Claude asked, yesterday, 9:04 AM"],
+  ["2026-10-16T09:04:00", "Claude asked, Oct 16, 9:04 AM"],
+])("who asked and when, for one from %s", (createdAt, text) => {
+  expect(
+    askedText(
+      { origin: "reactive", rationaleFrom: "gate", createdAt },
+      new Date("2026-10-18T12:00:00")
+    ).replace(/\u202F/g, " ")
+  ).toBe(text)
 })

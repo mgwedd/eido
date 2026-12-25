@@ -11,6 +11,7 @@ import { waitUntil } from "./wait-until"
 const form = (payload: string) => () => (
   <QueueEditForm
     intentId="intent-a"
+    kind="email.send"
     payload={payload}
     strength="passkey"
     busy={false}
@@ -41,7 +42,7 @@ describeStates("queue edit pickers", [
         "the calendar error did not show"
       ),
     role: "alert",
-    message: "Could not load the calendar options. The current value is kept.",
+    message: "Couldn't load the calendar options. The current value is kept.",
   },
   {
     state: "accounts loading",
@@ -59,7 +60,7 @@ describeStates("queue edit pickers", [
         "the account error did not show"
       ),
     role: "alert",
-    message: "Could not load the account options. The current value is kept.",
+    message: "Couldn't load the account options. The current value is kept.",
   },
   {
     state: "folders refused",
@@ -71,6 +72,6 @@ describeStates("queue edit pickers", [
         "the folder error did not show"
       ),
     role: "alert",
-    message: "Could not load the folder options. The current value is kept.",
+    message: "Couldn't load the folder options. The current value is kept.",
   },
 ])

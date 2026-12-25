@@ -5,8 +5,8 @@ import { Loader2, TriangleAlert } from "lucide-react"
 import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Button } from "@eido/ui/components/button"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { RecoveryKeyPanel } from "@/components/recovery-key-card"
 import {
   DelayProgress,
@@ -16,6 +16,7 @@ import {
 } from "@/components/recovery-window"
 import { useThingTitle } from "@/components/things/context"
 import { Dot, ThingRow } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { loadCredentialStatus } from "@/lib/auth/unlock"
 import { RECOVERY_POLL_MS, cancelRecovery, recoveryPhase } from "@/lib/recovery"
@@ -35,11 +36,11 @@ type CancelState =
     }
 
 const NOTICES = {
-  offline: "Cannot reach the Mac.",
-  unreadable: "The gate sent an answer Eido could not read.",
-  "signed-out": "Your session ended. Unlock Eido and try again.",
+  offline: "No answer from your Mac.",
+  unreadable: "eido's answer could not be read.",
+  "signed-out": "Your session ended. Unlock eido and try again.",
   "rate-limited": "Too many tries. Wait a few minutes.",
-  refused: "The gate did not accept the cancel. Try again.",
+  refused: "eido did not cancel it. Try again.",
 } as const
 
 function noticeMessage(
@@ -70,13 +71,7 @@ function RecoveryCancelCard({
   const copy = authenticatorCopy(useAuthenticatorLabel())
   const pending = state.status === "pending" ? state : null
   const error =
-    state.status === "failed"
-      ? state.offline
-        ? NOTICES.offline
-        : "Couldn't check recovery with the gate."
-      : pending === null
-        ? null
-        : noticeMessage(pending.notice, copy.subject)
+    pending === null ? null : noticeMessage(pending.notice, copy.subject)
 
   return (
     <div className="flex max-w-md flex-col gap-4">
@@ -103,23 +98,21 @@ function RecoveryCancelCard({
           </>
         ) : null}
         {state.status === "none" ? (
-          <ThingRow
-            mark={<Dot mark="so" />}
-            title="No one is trying to recover this eido"
-          />
+          <ThingRow mark={<Dot mark="so" />} title="No recovery is under way" />
         ) : null}
       </div>
 
-      {error !== null ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
 
       {state.status === "failed" ? (
-        <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">
-          Try again
-        </Button>
+        <ReadProblem
+          text={
+            state.offline
+              ? NOTICES.offline
+              : "The recovery could not be checked."
+          }
+          onRetry={onRetry}
+        />
       ) : null}
 
       {pending !== null ? (
@@ -150,7 +143,7 @@ function RecoveryCancelCard({
             className="h-12 rounded-xl"
           />
           <p className="text-xs text-muted-foreground">
-            Cancelling asks for your passkey and replaces your recovery key.
+            This also replaces your recovery key.
           </p>
         </>
       ) : null}
