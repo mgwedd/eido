@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { Intent } from "@eido/schemas"
 import { GMAIL_CONNECTOR, gmailSendWriter } from "../gmail-writers"
 import { intentStatus, propose, recentRemoteTwin, transition } from "../intents"
 import { payloadHash } from "../canonical"
+import { encodedField, readsAsWritten } from "../mail-read-back"
 import type { MailSender } from "../mail-senders"
 import {
   ArgumentError,
@@ -12,11 +14,12 @@ import {
 } from "./args"
 import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
+import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
-// accounts. The owner reads all of it in eido and signs that one email, unless their signed email
-// rules let it go. Replies in a thread and attachments are not offered.
+// accounts. The owner reads all of it in eido and signs that one email, unless their access rules
+// and the email checks let it go (email-rules.ts). Replies in a thread and attachments are not offered.
 
 export const EMAIL_PER_HOUR = 10
 export const MAX_RECIPIENTS = 20
@@ -113,6 +116,10 @@ function draftOf(args: Args) {
   )
   if (subject === "" || subject.includes("\n"))
     throw new ArgumentError("subject must be one line of text")
+  if (encodedField({ subject }) !== undefined)
+    throw new ArgumentError(
+      "subject holds an encoded word; write it as plain text"
+    )
   const body = visible(
     "body",
     requiredText(args, "body", { min: 1, max: 20_000 })
@@ -172,7 +179,23 @@ function neverStarted(db: DatabaseSync, id: string): boolean {
   )
 }
 
-/** Stores one email for the owner to approve, or sends it when their signed rules let it go. */
+type EmailSend = Extract<Intent, { kind: "email.send" }>
+
+/** Whether whoever gets this email would read exactly what the owner is shown. */
+async function readsBack(
+  connector: string,
+  written: EmailSend
+): Promise<boolean> {
+  if (connector !== GMAIL_CONNECTOR)
+    return readsAsWritten({ ...written.args, text: written.args.body })
+  const built = await gmailSendWriter.buildRequest(written)
+  const back = await gmailSendWriter
+    .intentFromRequest(built, connector)
+    .catch(() => undefined)
+  return back !== undefined && payloadHash(back) === payloadHash(written)
+}
+
+/** Stores one email for the owner to approve, or sends it when their rules let it go. */
 export async function proposeEmail(
   rawArgs: Args,
   context: AssistantContext,
@@ -191,26 +214,20 @@ export async function proposeEmail(
     recipientDomains: recipientDomains(context.db, args),
     args,
   })
-  if (sender.connector === GMAIL_CONNECTOR) {
-    // The executor sends only a message that reads back as exactly what was signed, so one that
-    // would not is refused now and not after the owner approved it.
-    const written = counted()
-    const built = await gmailSendWriter.buildRequest(written)
-    const back = await gmailSendWriter
-      .intentFromRequest(built, sender.connector)
-      .catch(() => undefined)
-    if (back === undefined || payloadHash(back) !== payloadHash(written))
-      return {
-        outcome: "refused",
-        message:
-          "this text cannot be sent exactly as written; use simpler characters or shorter lines",
-      }
-  }
+  // The executor sends only a message that reads back as exactly what was signed, so one that
+  // would not is refused now and not after the owner approved it.
+  if (!(await readsBack(sender.connector, counted())))
+    return {
+      outcome: "refused",
+      message:
+        "this text cannot be sent exactly as written; use simpler characters or shorter lines",
+    }
   // Counted again now: nothing waits between here and storing it, so the owner's answer holds.
   const intent = counted()
   const twin = recentRemoteTwin(
     context.db,
     intent,
+    context.party,
     new Date(context.now() - DAY_MS).toISOString()
   )
   if (twin !== undefined)
@@ -223,30 +240,22 @@ export async function proposeEmail(
         next: `This same email was already sent or is on its way, so nothing new was made. ${NEVER_AGAIN}`,
       },
     }
-  // Without the executor nothing could be sent, so nothing is let go.
-  // The grant is read again here, with no wait before the email is stored, so turning the tool off
-  // or changing a rule holds for a call that had already begun.
-  const grant = context.grantNow?.()
-  if (grant === undefined)
-    return { outcome: "refused", message: "the owner turned this tool off" }
-  const rules =
-    grant.approval === "rules" && context.execute !== undefined
-      ? grant.emailRules
-      : undefined
+  // `propose` reads the owner's rules as it stores the email, so closing a line holds for a call
+  // that had already begun. Without the executor nothing could be sent, so nothing is let go.
   const result = propose(context.db, context.policy, {
     intent,
     origin: "reactive",
-    remote: true,
-    ...(rules === undefined
-      ? { remoteApproval: "each" as const }
-      : { remoteApproval: "rules" as const, emailRules: rules }),
+    party: context.party,
+    ...(context.execute === undefined ? { waits: true as const } : {}),
     rationale: tool.rationale,
   })
   if (!result.ok)
-    return {
-      outcome: "refused",
-      message: `eido refused this email: ${result.errors[0] ?? result.code}`,
-    }
+    return result.code === "invalid_payload"
+      ? {
+          outcome: "refused",
+          message: `eido refused this email: ${result.errors[0] ?? result.code}`,
+        }
+      : NOT_FOR_YOU
   const value = {
     proposalId: result.intentId,
     state: result.state,

@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
-import { AuthenticatorIcon } from "@/components/authenticator-icon"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
 import { RecoveryKeyField } from "@/components/recovery-key-field"
 import {
@@ -20,6 +20,7 @@ import {
   WindowTimes,
 } from "@/components/recovery-window"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
+import { passkeysSupported } from "@/lib/auth/passkey"
 import { checkEnvironment, loadCredentialStatus } from "@/lib/auth/unlock"
 import type { Environment } from "@/lib/auth/unlock"
 import {
@@ -255,18 +256,17 @@ function RecoverCard({
           ) : null}
 
           {window !== null && phase !== "expired" ? (
-            <Button
+            <ConfirmButton
               type="button"
+              strength="passkey"
+              action="Create"
+              label="Create new passkey"
               size="lg"
-              disabled={
-                phase !== "matured" || creating || recoveryKey.trim() === ""
-              }
-              onClick={onCreate}
+              busy={creating}
+              disabled={phase !== "matured" || recoveryKey.trim() === ""}
+              onConfirm={onCreate}
               className="h-12 rounded-xl"
-            >
-              <AuthenticatorIcon />
-              Create new passkey
-            </Button>
+            />
           ) : null}
 
           {phase === "expired" || state.status === "cancelled" ? (
@@ -315,11 +315,7 @@ function RecoverCard({
 
 const subscribeNever = () => () => undefined
 const readEnvironment = (): Environment =>
-  checkEnvironment(
-    window.location.hostname,
-    typeof PublicKeyCredential !== "undefined" &&
-      typeof navigator.credentials?.create === "function"
-  )
+  checkEnvironment(window.location.hostname, passkeysSupported("create"))
 const readHost = () => window.location.hostname
 
 function RecoverView() {

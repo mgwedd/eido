@@ -10,6 +10,7 @@ import type {
   GateFileHelperRequest,
   GateFileHelperResponse,
   GateFileRoot,
+  GateNotPutBack,
   Intent,
   ThingsRestore,
 } from "@eido/schemas"
@@ -26,7 +27,9 @@ import {
   intentBindings,
   pinnedOperation,
 } from "./connectors"
-import { letGoByEmailRule } from "./email-rule-mark"
+import { UNDOABLE_KINDS } from "./decisions/places"
+import { ownerApproved, runProblem } from "./decisions/run"
+import { CLOSED_REASON, FAILED_REASON } from "./intents"
 import { atomically } from "./transaction"
 import {
   clearConnectorSessionUnavailable,
@@ -93,10 +96,13 @@ export interface UpstreamWriter {
  */
 export class WriteRefusedError extends Error {
   readonly code: string
-  constructor(code: string) {
+  /** For an Undo that found the item changed: the parts it left, none of them put back. */
+  readonly notPutBack: readonly NotPutBack[] | undefined
+  constructor(code: string, notPutBack?: readonly NotPutBack[]) {
     super(`write refused: ${code}`)
     this.name = "WriteRefusedError"
     this.code = code
+    this.notPutBack = notPutBack
   }
 }
 
@@ -142,7 +148,9 @@ export function bridgeDestinationFor(kind: string): string | undefined {
 export type WriteTransport = (request: WriteRequest) => Promise<UpstreamResult>
 export type ExecutionResult =
   | { ok: true; upstreamRef: string | null; result: unknown }
-  | { ok: false; code: string }
+  | { ok: false; code: string; notPutBack?: readonly NotPutBack[] }
+
+type NotPutBack = GateNotPutBack["field"]
 
 type Direction = "execute" | "undo"
 type Stored = {
@@ -151,6 +159,7 @@ type Stored = {
   hash: string
   tier: string
   state: string
+  injectionJson: string | null
 }
 type Ready = {
   connector: string
@@ -179,8 +188,16 @@ function readIntent(db: DatabaseSync, id: string): Stored | undefined {
     hash: String(row["payload_hash"]),
     tier: String(row["tier"]),
     state: String(row["state"]),
+    injectionJson:
+      row["injection_reasons_json"] === null
+        ? null
+        : String(row["injection_reasons_json"]),
   }
 }
+
+/** Whether eido keeps the way back for a step: one that ran by itself, or one a tap can undo. */
+const keepsInverse = (stored: Stored): boolean =>
+  stored.tier === "auto" || UNDOABLE_KINDS.includes(stored.kind)
 
 function parse(text: string): unknown {
   return JSON.parse(text)
@@ -641,16 +658,21 @@ export function createExecutor(
     })
 
   /**
-   * The restore script found the item changed since eido's write and wrote nothing. As for a file
-   * create's `content_changed`, the claim is released, so a repeated Undo answers the same way and
-   * not as a write that may have run.
+   * An Undo of a change to Things that wrote nothing: nothing of the item reads as eido left it any
+   * more, or it could not be read. As for a file create's `content_changed`, the claim is released,
+   * so a repeated Undo looks again and does not answer as a write that may have run.
    */
-  const changedSince = (id: string): ExecutionResult =>
-    atomically(db, () => {
+  const nothingUndone = (id: string, error: WriteRefusedError) =>
+    atomically(db, (): ExecutionResult => {
       db.prepare(
         "DELETE FROM execution_attempts WHERE intent_id=? AND direction='undo'"
       ).run(id)
-      return refuse(id, "undo", "item_changed")
+      return {
+        ...refuse(id, "undo", error.code),
+        ...(error.notPutBack === undefined
+          ? {}
+          : { notPutBack: error.notPutBack }),
+      }
     })
 
   /** Where a write that threw goes: released, unknown, or failed with `code`. */
@@ -667,13 +689,29 @@ export function createExecutor(
         ? unknown(id, direction)
         : direction === "undo" &&
             error instanceof WriteRefusedError &&
-            error.code === "item_changed"
-          ? changedSince(id)
+            ["item_changed", "item_unreadable"].includes(error.code)
+          ? nothingUndone(id, error)
           : fail(
               id,
               direction,
               error instanceof WriteRefusedError ? error.code : code
             )
+
+  /**
+   * The answer for a step that may not run now. One whose proposer the owner has since closed ends
+   * there; any other stays as it is.
+   */
+  const notAllowed = (
+    id: string,
+    stored: Stored,
+    intent: Intent
+  ): ExecutionResult | undefined => {
+    const problem = runProblem(db, { id, ...stored }, intent)
+    if (problem === undefined) return undefined
+    return problem === CLOSED_REASON
+      ? fail(id, "execute", problem)
+      : refuse(id, "execute", problem)
+  }
 
   function prepare(id: string, direction: Direction): Ready | ExecutionResult {
     const stored = readIntent(db, id)
@@ -690,9 +728,8 @@ export function createExecutor(
       }
     } else if (
       stored.state !== "executed" ||
-      // A passkey-approved Things change can be undone too; no other approved kind can.
-      (stored.tier !== "auto" &&
-        !(stored.tier === "approval" && stored.kind.startsWith("things.")))
+      !["auto", "approval"].includes(stored.tier) ||
+      !keepsInverse(stored)
     ) {
       return refuse(id, direction, "undo_not_allowed")
     }
@@ -712,30 +749,9 @@ export function createExecutor(
     } catch {
       return fail(id, direction, "hash_mismatch")
     }
-    if (
-      direction === "execute" &&
-      (intent.kind === "email.untrash" ||
-        intent.kind.startsWith("apple.") ||
-        intent.kind === "messages.send" ||
-        intent.kind === "email.reply" ||
-        intent.kind === "email.forward" ||
-        // An email with no approval goes only under one of the owner's signed rules.
-        (intent.kind === "email.send" &&
-          !letGoByEmailRule(db, id, stored.hash))) &&
-      stored.tier !== "approval"
-    )
-      return refuse(id, direction, "invalid_state")
-    if (direction === "execute" && stored.tier === "approval") {
-      const approval = db
-        .prepare(
-          `SELECT a.bundle_hash FROM approvals a
-         JOIN approval_nonces n ON n.nonce=a.nonce AND n.intent_id=a.intent_id
-         JOIN credentials c ON c.credential_id=a.credential_id
-         WHERE a.intent_id=? AND a.decision='approved' AND n.used_at IS NOT NULL AND c.revoked_at IS NULL`
-        )
-        .get(id)
-      if (approval?.["bundle_hash"] !== stored.hash)
-        return refuse(id, direction, "missing_approval")
+    if (direction === "execute") {
+      const refused = notAllowed(id, stored, intent)
+      if (refused !== undefined) return refused
     }
     let restore: ThingsRestore | undefined
     if (direction === "undo") {
@@ -1069,28 +1085,19 @@ export function createExecutor(
           : stored.state !== "executed"
       )
         return refuse(id, direction, "invalid_state")
-      if (
-        stored.tier === "forbidden" ||
-        (intent.kind === "file.delete" && stored.tier !== "approval")
-      )
+      if (stored.tier === "forbidden")
         return refuse(id, direction, "invalid_state")
+      if (direction === "undo" && !keepsInverse(stored))
+        return refuse(id, direction, "undo_not_allowed")
       if (
         direction === "undo" &&
-        stored.tier !== "auto" &&
-        intent.kind !== "file.delete"
+        stored.tier === "approval" &&
+        !ownerApproved(db, { id, ...stored }, intent.kind)
       )
-        return refuse(id, direction, "undo_not_allowed")
-      if (stored.tier === "approval") {
-        const approval = db
-          .prepare(
-            `SELECT a.bundle_hash FROM approvals a
-          JOIN approval_nonces n ON n.nonce=a.nonce AND n.intent_id=a.intent_id
-          JOIN credentials c ON c.credential_id=a.credential_id
-          WHERE a.intent_id=? AND a.decision='approved' AND n.used_at IS NOT NULL AND c.revoked_at IS NULL`
-          )
-          .get(id)
-        if (approval?.["bundle_hash"] !== stored.hash)
-          return refuse(id, direction, "missing_approval")
+        return refuse(id, direction, "missing_approval")
+      if (direction === "execute") {
+        const refused = notAllowed(id, stored, intent)
+        if (refused !== undefined) return refused
       }
       if (files === undefined)
         return refuse(id, direction, "file_helper_unavailable")
@@ -1357,7 +1364,7 @@ export function createExecutor(
         id,
         direction,
         error,
-        "upstream_error",
+        FAILED_REASON,
         prepared.request.connector
       )
     }
@@ -1373,10 +1380,7 @@ export function createExecutor(
       )
         throw new Error("bad upstream reference")
       const things = prepared.writer.channel === "things"
-      if (
-        direction === "execute" &&
-        (prepared.stored.tier === "auto" || things)
-      ) {
+      if (direction === "execute" && keepsInverse(prepared.stored)) {
         const gateMade = things
           ? validateThingsRestore(received.inverse)
           : undefined
@@ -1394,7 +1398,7 @@ export function createExecutor(
         inverse = prepared.restore ?? prepared.intent
       }
     } catch {
-      return fail(id, direction, "upstream_error")
+      return fail(id, direction, FAILED_REASON)
     }
     return atomically(db, () => {
       const current = readIntent(db, id)

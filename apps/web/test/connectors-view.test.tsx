@@ -484,10 +484,10 @@ test("a manually disabled connector shows no drift section", async () => {
 test("a connector that is not drift-disabled has no re-pin action", async () => {
   respond({ connectors: [driveDisabled, gmail] })
   await render()
-  expect(container.textContent).not.toContain("Review and re-pin")
+  expect(container.textContent).not.toContain("Re-pin with")
 })
 
-test("Review and re-pin signs, then reloads the connectors so the card shows enabled", async () => {
+test("Re-pin signs, then reloads the connectors so the card shows enabled", async () => {
   let reads = 0
   const fetchMock = vi.fn<typeof fetch>((input) => {
     const url = input instanceof Request ? input.url : input.toString()
@@ -503,7 +503,7 @@ test("Review and re-pin signs, then reloads the connectors so the card shows ena
   repin.mockResolvedValueOnce({ ok: true })
   await render()
   const button = [...container.querySelectorAll("button")].find(
-    (b) => b.textContent === "Review and re-pin"
+    (b) => b.textContent === "Re-pin with passkey"
   )!
   await act(async () => {
     button.click()
@@ -511,7 +511,7 @@ test("Review and re-pin signs, then reloads the connectors so the card shows ena
   })
   expect(repin).toHaveBeenCalledWith("drive", driveDrifted.drift)
   expect(reads).toBe(2)
-  expect(container.textContent).not.toContain("Review and re-pin")
+  expect(container.textContent).not.toContain("Re-pin with")
   expect(cardFor("Drive")!.textContent).not.toContain("Disabled")
 })
 
@@ -523,7 +523,7 @@ test("a refused re-pin shows the message, keeps the connector disabled and re-en
   })
   await render()
   const button = [...container.querySelectorAll("button")].find(
-    (b) => b.textContent === "Review and re-pin"
+    (b) => b.textContent === "Re-pin with passkey"
   )!
   await act(async () => {
     button.click()
@@ -536,12 +536,12 @@ test("a refused re-pin shows the message, keeps the connector disabled and re-en
   expect(button.disabled).toBe(false)
 })
 
-async function startRepin() {
+async function startRepin(label = "Re-pin with passkey") {
   respond({ connectors: [driveDrifted] })
   repin.mockReturnValueOnce(new Promise(() => undefined))
   await render()
   const button = [...container.querySelectorAll("button")].find(
-    (b) => b.textContent === "Review and re-pin"
+    (b) => b.textContent === label
   )!
   await act(async () => {
     button.click()
@@ -561,7 +561,7 @@ test("while the passkey prompt is open the card says it is waiting for the passk
 
 test("on an iPhone the waiting card names Face ID", async () => {
   stubIphone()
-  await startRepin()
+  await startRepin("Re-pin with Face ID")
   expect(statusTexts()).toContain("Waiting for Face ID…")
 })
 
@@ -578,7 +578,7 @@ test("an expired session during re-pin sends the owner to unlock", async () => {
   })
   await render()
   const button = [...container.querySelectorAll("button")].find(
-    (b) => b.textContent === "Review and re-pin"
+    (b) => b.textContent === "Re-pin with passkey"
   )!
   await act(async () => {
     button.click()

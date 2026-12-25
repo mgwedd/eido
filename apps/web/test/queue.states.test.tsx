@@ -152,15 +152,14 @@ describeStates("Queue", [
     render: render({ payload: "failed" }),
     settle: waitForRegion('[role="alert"]'),
     role: "alert",
-    message: "Could not load the payload.",
+    message: "Could not load this change.",
   },
   {
     state: "payload hash mismatch",
     render: render({ payload: "hash-mismatch" }),
     settle: waitForRegion('[role="alert"]'),
     role: "alert",
-    message:
-      "The payload hash does not match what the gate stored. Nothing was signed or sent.",
+    message: "This does not match what Eido stored. Nothing was done.",
   },
   {
     state: "history failed",
@@ -185,7 +184,7 @@ describeStates("Queue", [
     interact: sign,
     role: "status",
     selector: "article [data-slot=trace-line][role=status]",
-    message: "Signing cancelled · nothing was sent",
+    message: "Cancelled. Nothing was done.",
   },
   {
     state: "verification failed",
@@ -194,7 +193,7 @@ describeStates("Queue", [
     interact: sign,
     role: "alert",
     selector: "article [data-slot=trace-line][role=alert]",
-    message: "Signature refused. The gate logged this. Nothing was sent.",
+    message: "Your passkey wasn’t accepted. Nothing was done.",
   },
   {
     state: "approved",
@@ -226,6 +225,6 @@ describeStates("Queue", [
     role: "status",
     selector: "[data-slot=alert][role=status]",
     message:
-      "Offline. Approvals need a connection. Cards below were loaded at 09:05 and cannot be signed until the Mac is reachable.",
+      "Offline. Approvals need a connection. Cards below were loaded at 09:05 and can’t be approved until the Mac is reachable.",
   },
 ])

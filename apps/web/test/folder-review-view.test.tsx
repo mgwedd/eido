@@ -2,8 +2,9 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { GateFileRoots } from "@eido/schemas"
 import { FolderReviewView } from "../components/folder-review-view"
-import type { FileRootsDevice } from "@/lib/file-roots"
+import { requestFromSigned, type FileRootsDevice } from "@/lib/file-roots"
 import { clearDraft, readDraft, saveDraft } from "@/lib/file-roots-draft"
 import {
   challengeHex,
@@ -45,6 +46,7 @@ function gate(routes: Routes): string[] {
   return urls
 }
 
+/** One folder moved on the host since it was signed, so the list needs a new signature. */
 const reviewable: Routes = {
   [LIST]: json(signedRoots),
   [PREPARE]: json(preparedFor(identifiedRoots)),
@@ -204,7 +206,7 @@ describe("signing", () => {
     await render(device)
     await click(button(/Sign with/))
     expect(status()).toBe("Waiting for your passkey…")
-    expect(button(/Sign with/).disabled).toBe(true)
+    expect(button(/Waiting for/).disabled).toBe(true)
     await act(async () => {
       approve()
       await settle()
@@ -283,6 +285,58 @@ describe("signing", () => {
   })
 })
 
+describe("a list that only got shorter", () => {
+  const shorter: GateFileRoots = { roots: signedRoots.roots.slice(0, 1) }
+  const NARROW = "/api/gate/control/narrow"
+
+  async function openShorter(extra: Routes) {
+    saveDraft(requestFromSigned(shorter))
+    vi.stubGlobal("location", {
+      ...window.location,
+      replace: vi.fn(),
+      pathname: "/settings/folders/review",
+      search: "?list=edited",
+    })
+    const urls = gate({
+      [LIST]: json(signedRoots),
+      [PREPARE]: json(preparedFor(shorter)),
+      ...extra,
+    })
+    const { device } = prompt()
+    const getCredential = vi.spyOn(device, "getCredential")
+    await render(device)
+    return { urls, getCredential }
+  }
+
+  test("is saved on a tap, with the list left and no passkey", async () => {
+    const { urls, getCredential } = await openShorter({ [NARROW]: json({}) })
+    expect(container.textContent).not.toContain("Challenge")
+    await click(button(/^Save$/))
+    expect(status()).toBe("Allowed folders updated.")
+    expect(urls).toEqual([LIST, PREPARE, NARROW])
+    const sent = vi.mocked(fetch).mock.calls[2]?.[1]?.body
+    expect(JSON.parse(typeof sent === "string" ? sent : "")).toEqual({
+      target: "file-roots",
+      value: shorter,
+    })
+    expect(getCredential).not.toHaveBeenCalled()
+  })
+
+  test("asks for the passkey when the gate says it opens something", async () => {
+    await openShorter({
+      [NARROW]: json({ code: "unknown", message: "no" }, 409),
+    })
+    await click(button(/^Save$/))
+    expect(button(/Sign with/).disabled).toBe(false)
+  })
+
+  test("says so when the gate cannot be reached, and that nothing changed", async () => {
+    await openShorter({})
+    await click(button(/^Save$/))
+    expect(alertText()).toBe("The gate did not answer. Nothing changed.")
+  })
+})
+
 describe("cancelling", () => {
   test("Cancel before signing discards the list and sends nothing", async () => {
     const urls = gate(reviewable)
@@ -318,12 +372,13 @@ describe("an edited list", () => {
     saveDraft(firstFolderRequest)
     openedFromEditor()
     const urls = gate({
+      [LIST]: json({ roots: [] }),
       [PREPARE]: json(preparedFor(firstFolderIdentified)),
       [COMPLETE]: json({ saved: true }),
     })
     const { device, approve } = prompt()
     await render(device)
-    const sent = vi.mocked(fetch).mock.calls[0]?.[1]?.body
+    const sent = vi.mocked(fetch).mock.calls[1]?.[1]?.body
     expect(typeof sent === "string" ? JSON.parse(sent) : sent).toEqual(
       firstFolderRequest
     )
@@ -339,7 +394,7 @@ describe("an edited list", () => {
       await act(settle)
       expect(status()).toBe("Allowed folders updated.")
     })
-    expect(urls).toEqual([PREPARE, COMPLETE])
+    expect(urls).toEqual([LIST, PREPARE, COMPLETE])
     expect(readDraft()).toBeUndefined()
   })
 

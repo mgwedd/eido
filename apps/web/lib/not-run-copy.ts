@@ -1,3 +1,4 @@
+import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { displayName } from "@/lib/connectors"
 import {
   OUTCOME_LABEL,
@@ -19,6 +20,7 @@ export type NotRunCopy = {
 
 const CONNECTORS = { href: "/connectors", label: "Open connectors" }
 const FOLDERS = { href: "/settings/folders/edit", label: "Allowed folders" }
+const ACCESS = { href: "/settings/access", label: "Who gets what" }
 const CONVERSATIONS = {
   href: "/admin/connectors/messages",
   label: "Allowed conversations",
@@ -29,12 +31,19 @@ type Reason = { text: string; link?: NotRunCopy["link"] }
 /**
  * Every code the gate's executor leaves on an approved write that did not run, in plain words
  * (`packages/gate/src/internal/executor.ts` and the writers it calls). `place` is the app the write
- * goes to. A refused write says "retry", since its approval still stands; a failed one is over, so
+ * goes to, `rule` the access rule about it. A refused write says "retry", since its approval still stands; a failed one is over, so
  * its step is to ask again.
  */
-const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
+const REASONS: Readonly<
+  Record<string, (place: string, rule: NotRunCopy["link"]) => Reason>
+> = {
   not_started: () => ({
     text: "Approved, but it never ran. Nothing was sent. Retry to run it now.",
+  }),
+  closed: (_, rule) => ({ text: CLOSED_TEXT, link: rule ?? ACCESS }),
+  asks_now: (_, rule) => ({
+    text: "Not done. Your rule now asks you first. Ask for it again, then approve it.",
+    link: rule ?? ACCESS,
   }),
   session_unavailable: () => ({
     text: "Your Mac was signed out, so nothing was sent. Sign in, then retry.",
@@ -71,6 +80,9 @@ const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
   item_changed: (place) => ({
     text: `The item changed in ${place} after you approved this, so Eido left it alone. Ask for the change again.`,
   }),
+  old_text_not_kept: (place) => ({
+    text: `Eido could not save what the to-do says now, so an undo would have lost it. Nothing changed. Change it yourself in ${place}.`,
+  }),
   event_changed: () => ({
     text: "The event changed after you approved this, so Eido left it alone. Ask for the change again.",
   }),
@@ -95,6 +107,9 @@ const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
   }),
   sender_changed: () => ({
     text: "The account it sends from changed since you approved it, so nothing was sent. Ask for it again.",
+  }),
+  not_as_written: () => ({
+    text: "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words.",
   }),
   undelivered: () => ({
     text: "Messages tried to send it and could not deliver it. Try again in Messages.",
@@ -143,7 +158,9 @@ const OTHERWISE: Readonly<Record<NotRun, (place: string) => string>> = {
 
 /** The badge, line and link for one listed write. */
 export function notRunCopy(
-  item: Pick<NotRunItem, "kind" | "connector" | "outcome"> & { code?: string }
+  item: Pick<NotRunItem, "kind" | "party" | "connector" | "outcome"> & {
+    code?: string
+  }
 ): NotRunCopy {
   const place = item.kind.startsWith("file.")
     ? "the folder"
@@ -166,7 +183,7 @@ export function notRunCopy(
   }
   const reason =
     item.code !== undefined && Object.hasOwn(REASONS, item.code)
-      ? REASONS[item.code]?.(place)
+      ? REASONS[item.code]?.(place, ruleOf(item))
       : undefined
   return {
     label:

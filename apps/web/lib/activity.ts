@@ -13,6 +13,8 @@ import {
 } from "@eido/schemas"
 
 export type AuditEntry = GateAuditPage["entries"][number]
+/** What one party changed one after another, as the gate counts it from the log. */
+export type AuditRun = NonNullable<GateAuditPage["runs"]>[number]
 export type HistoryEntry = GateIntentHistory["entries"][number]
 
 const PAGE_SIZE = 50
@@ -85,7 +87,7 @@ export function entryName(
     : todos.get(entry.thingsTodoId)?.title || undefined
 }
 
-export const ACTOR_LABEL = { you: "you", auto: "auto", gate: "gate" } as const
+export const ACTOR_LABEL = { you: "you", auto: "auto", gate: "Eido" } as const
 
 /** "Oct 18, 2026, 9:04:12 AM" in the viewer's locale and time zone. */
 export function formatTimestamp(iso: string): string {
@@ -93,6 +95,13 @@ export function formatTimestamp(iso: string): string {
     dateStyle: "medium",
     timeStyle: "medium",
   }).format(new Date(iso))
+}
+
+/** "9:04 AM to 9:12 AM", or one time when both fall in the same minute. */
+export function formatSpan(from: string, to: string): string {
+  const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" })
+  const [start, end] = [from, to].map((iso) => time.format(new Date(iso)))
+  return start === end ? `${start}` : `${start} to ${end}`
 }
 
 export function formatTime(iso: string): string {
@@ -218,7 +227,12 @@ export type Failure =
 export type ChainLoad =
   { status: "ready"; chain: GateAuditChainStatus } | Failure
 export type AuditLoad =
-  | { status: "ready"; entries: AuditEntry[]; nextBefore: number | undefined }
+  | {
+      status: "ready"
+      entries: AuditEntry[]
+      runs: AuditRun[]
+      nextBefore: number | undefined
+    }
   | Failure
 export type HistoryLoad = { status: "ready"; entries: HistoryEntry[] } | Failure
 
@@ -293,9 +307,50 @@ export async function loadAudit(
     ? {
         status: "ready",
         entries: result.value.entries,
+        runs: result.value.runs ?? [],
         nextBefore: result.value.nextBefore,
       }
     : result
+}
+
+/** The most pages one run can take: it has at most 200 changes. */
+const RUN_PAGES = 10
+
+export type RunLoad =
+  | {
+      status: "ready"
+      entries: AuditEntry[]
+      /** Absent when the change was made on its own. */
+      run: AuditRun | undefined
+    }
+  | Failure
+
+/**
+ * Every change of a run, one row each, newest first, however far back it goes. `id` is any change
+ * of it.
+ */
+export async function loadRun(
+  id: string,
+  signal: AbortSignal
+): Promise<RunLoad> {
+  let entries: AuditEntry[] = []
+  let run: AuditRun | undefined
+  let before: number | undefined
+  for (let page = 0; page < RUN_PAGES; page++) {
+    const query = new URLSearchParams({ run: id, limit: String(PAGE_SIZE) })
+    if (before !== undefined) query.set("before", String(before))
+    const next = await read(
+      `${AUDIT_URL}?${query}`,
+      signal,
+      validateGateAuditPage
+    )
+    if (next.status !== "ready") return next
+    entries = mergePage(entries, next.value.entries)
+    run ??= next.value.runs?.[0]
+    before = next.value.nextBefore
+    if (before === undefined) break
+  }
+  return { status: "ready", entries, run }
 }
 
 export async function loadHistory(

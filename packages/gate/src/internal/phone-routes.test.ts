@@ -1,15 +1,12 @@
 import { createECDH, createHash, randomBytes } from "node:crypto"
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  ACCESS_AREAS,
+  ACCESS_DIAL,
+  KIND_ACCESS,
   REVIEWED_MANIFESTS,
   validateConnectorManifest,
   validateGateAuditChainStatus,
@@ -18,6 +15,8 @@ import {
   validateGateConnectorSettings,
   validateGateControlStatus,
   validateGateCredentialStatus,
+  validateGateApiError,
+  validateGateBatchDecisionResult,
   validateGateDecisionResult,
   validateGateEnrolOptions,
   validateGateEnrolled,
@@ -35,7 +34,6 @@ import {
   validateGatePrepareApproval,
   validateGateSession,
   validateGatePasskeyList,
-  validateGatePermissionList,
   validateGateRepinPrepared,
   validateGateRepinResult,
   validateGateNotRunList,
@@ -59,7 +57,7 @@ import {
   recordConnectorReadSuccess,
 } from "./connector-health"
 import { checkDrift, getConnectorState, manifestHash } from "./connectors"
-import { payloadHash } from "./canonical"
+import { canonicalize, payloadHash } from "./canonical"
 import { prepareControlApproval } from "./control-approvals"
 import {
   MemoryControlStore,
@@ -67,8 +65,9 @@ import {
 } from "./control-checkpoint"
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
-import { loadPolicy, SHIPPED_DEFAULT_PATH } from "./policy"
-import { pendingIntents, propose } from "./intents"
+import { ownerApproved } from "./decisions/run"
+import { editIntent, pendingIntents, propose } from "./intents"
+import type { ProposeInput } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
 import { checkEnrolmentCode, issueEnrolmentCode } from "./enrolment"
@@ -88,7 +87,6 @@ import {
 import { apnsTokens, registerApnsToken } from "./apns-tokens"
 import { readReviewedManifest } from "./repin"
 import { DATA_DIR_ENV, placeReviewedManifest } from "../reviewed-manifest"
-import { prepareAssistantAccess, setAssistantAccess } from "./assistant/access"
 import { createExecutor } from "./executor"
 import type { ExecutionResult } from "./executor"
 import {
@@ -115,7 +113,7 @@ import {
   sample,
   setup,
   signedPin,
-  signedPolicy,
+  signedAccess,
   testAuthenticator,
   WEBAUTHN,
 } from "./test-fixtures"
@@ -784,92 +782,6 @@ describe("phoneHandler: connector settings detail", () => {
 })
 
 describe("phoneHandler: authenticated settings reads", () => {
-  it("reports every shipped default independently of the effective tier", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    const shipped: unknown = JSON.parse(
-      readFileSync(SHIPPED_DEFAULT_PATH, "utf8")
-    )
-    expect({
-      version: 1,
-      tiers: Object.fromEntries(
-        checked.value.tiers
-          .filter((row) => row.default !== null)
-          .map((row) => [row.kind, row.default])
-      ),
-    }).toEqual(shipped)
-    expect(checked.value.tiers.every((row) => !("override" in row))).toBe(true)
-  })
-
-  it("reports only active signed overrides, including one equal to the default", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    signedPolicy(s.db, {
-      version: 1,
-      tiers: { "email.archive": "approval", "email.label": "auto" },
-    })
-    state.policy = loadPolicy(s.db, s.options).policy
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    expect(
-      checked.value.tiers.filter((row) => row.override !== undefined)
-    ).toEqual([
-      { kind: "email.label", default: "auto", override: "auto", tier: "auto" },
-      {
-        kind: "email.archive",
-        default: "auto",
-        override: "approval",
-        tier: "approval",
-      },
-    ])
-    // A file proposal is not an approved policy and must never appear as an override.
-    s.writeOverlay({ version: 1, tiers: { "email.send": "auto" } })
-    state.policy = loadPolicy(s.db, s.options).policy
-    const unapproved = await call("GET", "/permissions", { cookie })
-    const parsed = validateGatePermissionList(unapproved.body)
-    if (!parsed.ok) throw new Error("permission list is invalid")
-    expect(parsed.value.tiers.find((row) => row.kind === "email.send")).toEqual(
-      {
-        kind: "email.send",
-        default: "approval",
-        tier: "approval",
-      }
-    )
-  })
-
-  it("keeps configured tiers visible when a connector is disabled or a default is absent", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    signedPolicy(s.db, { version: 1, tiers: { "email.archive": "approval" } })
-    state.policy = loadPolicy(s.db, s.options).policy
-    delete state.policy.shipped.tiers["email.send"]
-    checkDrift(s.db, "mail", ["unexpected_tool"])
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    expect(
-      checked.value.tiers.find((row) => row.kind === "email.archive")
-    ).toEqual({
-      kind: "email.archive",
-      default: "auto",
-      override: "approval",
-      tier: "forbidden",
-      reason: "connector_disabled",
-    })
-    expect(
-      checked.value.tiers.find((row) => row.kind === "email.send")
-    ).toEqual({
-      kind: "email.send",
-      default: null,
-      tier: "forbidden",
-      reason: "connector_disabled",
-    })
-  })
-
   it("rejects every settings read without a valid session cookie", async () => {
     for (const path of [
       "/audit",
@@ -878,7 +790,6 @@ describe("phoneHandler: authenticated settings reads", () => {
       "/connector-settings",
       "/backup/status",
       "/passkeys",
-      "/permissions",
     ]) {
       expect((await call("GET", path)).status, path).toBe(401)
     }
@@ -905,7 +816,7 @@ describe("phoneHandler: authenticated settings reads", () => {
     expect(checked.value.passkeys.filter((p) => p.current)).toHaveLength(1)
   })
 
-  it("returns live connector, passkey, policy and chain state after login", async () => {
+  it("returns live connector, passkey and chain state after login", async () => {
     enrol(auth)
     const cookie = await signIn()
     const connectors = await call("GET", "/connector-settings", { cookie })
@@ -928,21 +839,6 @@ describe("phoneHandler: authenticated settings reads", () => {
       revokedAt: null,
       current: true,
       kind: "passkey",
-    })
-
-    const permissions = await call("GET", "/permissions", { cookie })
-    const checkedPermissions = validateGatePermissionList(permissions.body)
-    expect(checkedPermissions.ok).toBe(true)
-    if (!checkedPermissions.ok) throw new Error("permission list is invalid")
-    expect(checkedPermissions.value.tiers).toContainEqual({
-      kind: "email.archive",
-      tier: "auto",
-      default: "auto",
-    })
-    expect(checkedPermissions.value.tiers).toContainEqual({
-      kind: "email.send",
-      tier: "approval",
-      default: "approval",
     })
 
     const chain = await call("GET", "/audit/chain", { cookie })
@@ -1341,7 +1237,7 @@ describe("phoneHandler: authenticated settings reads", () => {
             entry.seq !== executed.seq && entry.description !== undefined
         )
         .map((entry) => [entry.action, entry.description])
-    ).toEqual([["intent.transition", "Allowed by your permission settings"]])
+    ).toEqual([["intent.transition", "Allowed by your rules"]])
   })
 
   it("rejects malformed and unsupported audit page query parameters", async () => {
@@ -2424,9 +2320,467 @@ describe("phoneHandler: approvals", () => {
       Promise.resolve({ upstreamRef: null, result: null })
     )
     const executed = await createExecutor(s.db, [], transport).execute(id)
-    expect(executed).toEqual({ ok: false, code: "missing_approval" })
+    // Confirming a field is a note for core: nothing in the gate can carry it out.
+    expect(executed).toEqual({ ok: false, code: "connector_unavailable" })
     expect(transport).not.toHaveBeenCalled()
     expect(intentState(id)).toBe("approved")
+  })
+
+  describe("a tap (POST /intents/:id/tap)", () => {
+    const TAPPED = Object.entries(KIND_ACCESS)
+      .filter(([, access]) => access.confirm === "tap")
+      .map(([kind]) => kind)
+
+    /** A waiting step of any kind, also of one no connector here could run. */
+    function waiting(
+      kind: Intent["kind"],
+      extra: Partial<ProposeInput> = {}
+    ): string {
+      const stored = propose(s.db, s.policy, {
+        intent: sample("things.add_todo", { title: `For ${kind}` }),
+        origin: "reactive",
+        waits: true,
+        ...extra,
+      })
+      if (!stored.ok || stored.state !== "pending") throw new Error("no step")
+      const intent = sample(kind)
+      s.db
+        .prepare(
+          "UPDATE intents SET kind = ?, payload_json = ?, payload_hash = ? WHERE id = ?"
+        )
+        .run(kind, canonicalize(intent), payloadHash(intent), stored.intentId)
+      return stored.intentId
+    }
+    const tap = (id: string, options: Options = {}) =>
+      call("POST", `/intents/${id}/tap`, { cookie, body: {}, ...options })
+
+    /** The items of a tap on several, each with the hash the list gives for it. */
+    const items = (ids: string[]) =>
+      ids.map((intentId) => ({
+        intentId,
+        payloadHash: String(
+          s.db
+            .prepare("SELECT payload_hash FROM intents WHERE id = ?")
+            .get(intentId)?.["payload_hash"] ?? "0".repeat(64)
+        ),
+      }))
+    const tapAll = (ids: string[], options: Options = {}) =>
+      call("POST", "/intents/tap", {
+        cookie,
+        body: { items: items(ids) },
+        ...options,
+      })
+    const refusedFor = (reply: Reply) => {
+      const checked = validateGateApiError(reply.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value
+    }
+
+    /** What the owner's list says of one step. */
+    const listedOne = async (id: string) => {
+      const listed = validateGatePendingIntentList(
+        (await call("GET", "/approvals", { cookie })).body
+      )
+      if (!listed.ok) throw new Error(listed.errors.join("; "))
+      return listed.value.intents.find((intent) => intent.id === id)
+    }
+
+    describe("once the owner's session has edited it", () => {
+      beforeEach(() => {
+        // Every step of eido's own waits, as it does for an owner who wants to be asked.
+        signedAccess(s.db, {
+          lines: ACCESS_AREAS.map((area) => ({
+            party: "eido",
+            thing: `area:${area}`,
+            act: 1,
+          })),
+        })
+      })
+
+      /** Edits a waiting step the way the app does, and gives the id of the new one. */
+      const edited = async (
+        id: string,
+        kind: Intent["kind"],
+        args: Readonly<Record<string, unknown>>
+      ) => {
+        const reply = await call("POST", `/approvals/${id}/edit`, {
+          cookie,
+          body: { intent: sample(kind, args) },
+        })
+        const checked = validateGatePrepareApproval(reply.body)
+        if (!checked.ok) throw new Error(checked.errors.join("; "))
+        return checked.value
+      }
+
+      it.each([
+        ["email.archive", { messageIds: ["other"] }],
+        ["email.label", { messageIds: ["other"] }],
+        ["email.markRead", { messageIds: ["other"] }],
+        ["confirm.field", { field: "amount" }],
+      ] as const)(
+        "invariant: %s takes the passkey, whichever way a tap comes and at the moment it runs",
+        async (kind, args) => {
+          const first = waiting(kind)
+          expect(await listedOne(first)).toMatchObject({ confirm: "tap" })
+          const { intentId, confirm } = await edited(first, kind, args)
+          expect(confirm).toBe("passkey")
+          expect(await listedOne(intentId)).toMatchObject({
+            confirm: "passkey",
+            editedFrom: first,
+          })
+          expect((await tap(intentId)).status).toBe(403)
+          expect(refusedFor(await tapAll([intentId]))).toMatchObject({
+            reason: "ineligible",
+          })
+          expect(intentState(intentId)).toBe("pending")
+          // Even with a tap on record, the executor does not take it for the owner's yes.
+          s.db
+            .prepare(
+              "INSERT INTO tap_approvals (intent_id, payload_hash, decided_at) SELECT id, payload_hash, 'now' FROM intents WHERE id = ?"
+            )
+            .run(intentId)
+          const stored = s.db
+            .prepare("SELECT payload_hash FROM intents WHERE id = ?")
+            .get(intentId)
+          const step = {
+            id: intentId,
+            hash: String(stored?.["payload_hash"]),
+            tier: "approval",
+            injectionJson: null,
+          }
+          for (const own of [kind, "file.create", "file.move"] as const)
+            expect(ownerApproved(s.db, step, own), own).toBe(false)
+        }
+      )
+
+      it("a to-do and a draft still take a tap: only the owner sees them", async () => {
+        for (const [kind, args] of [
+          ["things.add_todo", { title: "Another" }],
+          ["email.draft", { subject: "Another" }],
+        ] as const) {
+          const { intentId, confirm } = await edited(waiting(kind), kind, args)
+          expect(confirm).toBe("tap")
+          expect((await tap(intentId)).status).toBe(200)
+        }
+      })
+    })
+
+    describe("on several at once (POST /intents/tap)", () => {
+      it("approves them all and runs them one after another, in the order sent", async () => {
+        const first = waiting("things.add_todo")
+        const last = waiting("things.cancel_todo")
+        const ran: string[] = []
+        const reply = await tapAll([last, first], {
+          execute: (id) => {
+            ran.push(id)
+            return Promise.resolve(
+              id === last
+                ? { ok: false, code: "invalid_state" }
+                : { ok: true, upstreamRef: null, result: null }
+            )
+          },
+        })
+        expect(validateGateBatchDecisionResult(reply.body)).toEqual({
+          ok: true,
+          value: {
+            state: "approved",
+            nudge: false,
+            items: [
+              { intentId: last, execution: "refused" },
+              { intentId: first, execution: "executed" },
+            ],
+          },
+        })
+        expect(ran).toEqual([last, first])
+        expect(
+          s.db.prepare("SELECT COUNT(*) AS n FROM tap_approvals").get()
+        ).toEqual({ n: 2 })
+        expect(
+          auditRows(s.db).filter((row) => row.action === "approval.batch")
+        ).toMatchObject([{ actor: "approver", target: "tap:2" }])
+      })
+
+      it.each<[string, () => string]>([
+        [
+          "one whose material tried to give eido orders",
+          () =>
+            waiting("things.cancel_todo", {
+              injection: { reasons: ["fence-tag"] },
+            }),
+        ],
+        [
+          "the owner's own answer about a field",
+          () => waiting("confirm.field"),
+        ],
+      ])("invariant: takes %s only by itself", async (_, make) => {
+        const plain = waiting("things.add_todo")
+        const alone = make()
+        expect(await listedOne(alone)).toMatchObject({
+          confirm: "tap",
+          alone: true,
+        })
+        expect(await listedOne(plain)).not.toHaveProperty("alone")
+        expect(refusedFor(await tapAll([plain, alone]))).toMatchObject({
+          reason: "ineligible",
+          intentId: alone,
+        })
+        expect([intentState(plain), intentState(alone)]).toEqual([
+          "pending",
+          "pending",
+        ])
+        expect((await tapAll([alone])).status).toBe(200)
+        expect(intentState(alone)).toBe("approved")
+      })
+
+      it("takes its hashes from the list the owner was shown", async () => {
+        const id = waiting("things.add_todo")
+        const listed = validateGatePendingIntentList(
+          (await call("GET", "/approvals", { cookie })).body
+        )
+        if (!listed.ok) throw new Error(listed.errors.join("; "))
+        const payloadHash = listed.value.intents.find(
+          (intent) => intent.id === id
+        )?.payloadHash
+        const reply = await call("POST", "/intents/tap", {
+          cookie,
+          body: { items: [{ intentId: id, payloadHash }] },
+        })
+        expect(reply.status).toBe(200)
+      })
+
+      it.each<[string, (id: string) => Promise<Reply>, string]>([
+        ["one named twice", (id) => tapAll([id, id]), "duplicate"],
+        [
+          "one that takes the passkey",
+          (id) => tapAll([id, waiting("email.send")]),
+          "ineligible",
+        ],
+        [
+          "one decided already",
+          async (id) => {
+            const other = waiting("things.cancel_todo")
+            await tap(other)
+            return tapAll([id, other])
+          },
+          "not_pending",
+        ],
+        [
+          "one whose words are not the ones that were shown",
+          (id) =>
+            call("POST", "/intents/tap", {
+              cookie,
+              body: {
+                items: [
+                  ...items([id]),
+                  {
+                    intentId: waiting("things.cancel_todo"),
+                    payloadHash: "a".repeat(64),
+                  },
+                ],
+              },
+            }),
+          "changed",
+        ],
+      ])("invariant: approves none where there is %s", async (_, send, why) => {
+        const id = waiting("things.add_todo")
+        const refusal = refusedFor(await send(id))
+        expect(refusal).toMatchObject({ code: "batch_refused", reason: why })
+        expect(intentState(id)).toBe("pending")
+        expect(
+          s.db
+            .prepare("SELECT 1 FROM tap_approvals WHERE intent_id = ?")
+            .get(id)
+        ).toBeUndefined()
+      })
+
+      it("ends one whose stored words were altered, and approves none", async () => {
+        const id = waiting("things.add_todo")
+        const altered = waiting("things.cancel_todo")
+        s.db
+          .prepare(
+            "UPDATE intents SET payload_json = replace(payload_json, '\"id\"', '\"id\" ') WHERE id = ?"
+          )
+          .run(altered)
+        expect(refusedFor(await tapAll([id, altered]))).toMatchObject({
+          reason: "changed",
+          intentId: altered,
+        })
+        expect([intentState(id), intentState(altered)]).toEqual([
+          "pending",
+          "rejected",
+        ])
+      })
+
+      it("lets go of one the owner has closed since, and approves none", async () => {
+        signedAccess(s.db, { dial: 1 })
+        const own = waiting("things.add_todo")
+        const closed = waiting("things.add_todo", { party: "claude" })
+        signedAccess(s.db, {})
+        expect(refusedFor(await tapAll([own, closed]))).toMatchObject({
+          reason: "not_pending",
+          intentId: closed,
+        })
+        expect([intentState(own), intentState(closed)]).toEqual([
+          "pending",
+          "rejected",
+        ])
+      })
+
+      it("needs a session and a list it can read, and does not know a step that is not there", async () => {
+        const id = waiting("things.add_todo")
+        expect((await tapAll([id], { cookie: undefined })).status).toBe(401)
+        for (const body of [{}, { items: [] }, { items: [{ intentId: id }] }])
+          expect((await tapAll([], { body })).status).toBe(400)
+        expect((await tapAll([id, "nothing"])).status).toBe(404)
+        expect(intentState(id)).toBe("pending")
+      })
+    })
+
+    it("approves a step that only the owner sees, runs it, and logs who said yes", async () => {
+      const id = waiting("things.add_todo")
+      const execute = vi.fn(() =>
+        Promise.resolve({ ok: true as const, upstreamRef: "x", result: null })
+      )
+      const reply = await tap(id, { execute })
+      expect(reply.status).toBe(200)
+      expect(reply.body).toMatchObject({
+        intentId: id,
+        state: "approved",
+        nudge: false,
+      })
+      expect(execute).toHaveBeenCalledWith(id)
+      expect(
+        auditRows(s.db)
+          .filter((row) => row.target === id)
+          .at(-1)
+      ).toMatchObject({ actor: "approver", action: "intent.transition" })
+      expect(s.db.prepare("SELECT intent_id FROM tap_approvals").all()).toEqual(
+        [{ intent_id: id }]
+      )
+      expect([(await tap(id)).status, code(await tap(id))]).toEqual([
+        409,
+        "already_decided",
+      ])
+      expect(execute).toHaveBeenCalledTimes(1)
+    })
+
+    it("needs a session, a JSON body with nothing in it, and a step that is there", async () => {
+      const id = waiting("things.add_todo")
+      expect((await tap(id, { cookie: undefined })).status).toBe(401)
+      for (const body of [[], { confirm: "tap" }, { kind: "email.send" }, null])
+        expect((await tap(id, { body })).status).toBe(400)
+      expect((await tap("nothing")).status).toBe(404)
+      expect((await tap("x".repeat(65))).status).toBe(400)
+      expect(intentState(id)).toBe("pending")
+    })
+
+    it("invariant: a tap never approves a kind that tells others or cannot be undone, at any dial and under any line", async () => {
+      const ways = [
+        (id: string) => tap(id),
+        (id: string) =>
+          call("POST", `/approvals/${id}/decision`, {
+            cookie,
+            body: { intentId: id, decision: "approved" },
+          }),
+        (id: string) => tapAll([id]),
+      ]
+      const kinds = (Object.keys(KIND_ACCESS) as Intent["kind"][]).filter(
+        (kind) => !TAPPED.includes(kind)
+      )
+      const turned = new Set<Intent["kind"]>()
+      for (const [turn, act] of ([undefined, 1, 2] as const).entries())
+        for (let dial = 0; dial < ACCESS_DIAL.length; dial++) {
+          signedAccess(s.db, {
+            dial,
+            lines:
+              act === undefined
+                ? []
+                : ["eido", "claude"].flatMap((party) =>
+                    ACCESS_AREAS.map((area) => ({
+                      party,
+                      thing: `area:${area}`,
+                      act,
+                    }))
+                  ),
+          })
+          // Each kind under half of the settings, every dial and every line among them, and each
+          // time in the next of the three ways.
+          for (const [index, kind] of kinds.entries()) {
+            if ((index + dial + turn) % 2 !== 0) continue
+            const id = waiting(kind)
+            const way = ((index + dial + turn) / 2) % ways.length
+            const reply = await ways[way]?.(id)
+            expect([reply?.status, reply && code(reply)], kind).toEqual(
+              way === 2 ? [409, "batch_refused"] : [403, "verification_failed"]
+            )
+            expect(intentState(id), kind).toBe("pending")
+            if (turned.has(kind)) continue
+            // Turning one down never needs more than a tap.
+            turned.add(kind)
+            await call("POST", `/approvals/${id}/decision`, {
+              cookie,
+              body: { intentId: id, decision: "rejected" },
+            })
+            expect(intentState(id), kind).toBe("rejected")
+          }
+        }
+      expect(s.db.prepare("SELECT 1 FROM tap_approvals").get()).toBeUndefined()
+    }, 20_000)
+
+    it("invariant: a tap never approves flagged material, but for a change to the owner's own to-dos", async () => {
+      for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
+        const id = waiting(kind, { injection: { reasons: ["fence-tag"] } })
+        const { area, confirm } = KIND_ACCESS[kind]
+        const enough = area === "todos" && confirm === "tap"
+        expect((await tap(id)).status, kind).toBe(enough ? 200 : 403)
+        expect(intentState(id), kind).toBe(enough ? "approved" : "pending")
+      }
+    })
+
+    it("is enough for each kind the table says it is", async () => {
+      for (const kind of TAPPED as Intent["kind"][])
+        expect((await tap(waiting(kind))).status, kind).toBe(200)
+      expect(TAPPED).toContain("things.update_todo")
+    })
+
+    it("lets go of a step whose area the owner has closed since", async () => {
+      signedAccess(s.db, { dial: 1 })
+      const id = waiting("things.add_todo", { party: "claude" })
+      signedAccess(s.db, {})
+      const reply = await tap(id)
+      expect([reply.status, code(reply)]).toEqual([403, "forbidden"])
+      expect(intentState(id)).toBe("rejected")
+    })
+
+    it("says who asked for a step, and that the note on another party's is its own", async () => {
+      signedAccess(s.db, { dial: 1 })
+      for (const party of ["eido", "claude"]) {
+        const id = waiting("email.send", { party, rationale: "Lorem ipsum." })
+        const reply = await call("POST", `/approvals/${id}/nonce`, {
+          cookie,
+          body: {},
+        })
+        const parsed = validateGatePrepareApproval(reply.body)
+        if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+        expect(parsed.value.party).toBe(party)
+        expect(parsed.value.rationaleFrom).toBe(
+          party === "eido" ? undefined : "gate"
+        )
+      }
+    })
+
+    it("refuses a step whose stored words are not the ones that were proposed", async () => {
+      const id = waiting("things.add_todo")
+      s.db
+        .prepare(
+          "UPDATE intents SET payload_json = replace(payload_json, '\"title\"', '\"title\" ') WHERE id = ?"
+        )
+        .run(id)
+      const reply = await tap(id)
+      expect([reply.status, code(reply)]).toEqual([403, "verification_failed"])
+      expect(intentState(id)).toBe("rejected")
+      expect(auditRows(s.db).at(-1)?.action).toBe("alert.approval_mismatch")
+    })
   })
 
   it("refuses approval of external intent without assertion", async () => {
@@ -2618,6 +2972,39 @@ describe("phoneHandler: approvals", () => {
       })
     })
 
+    it("says who asked for each, also for one the owner edited", async () => {
+      signedAccess(s.db, { dial: 2 })
+      const failed = (party: string): string => {
+        const proposed = propose(s.db, s.policy, {
+          intent: sample("email.send"),
+          origin: "reactive",
+          waits: true,
+          party,
+        })
+        if (!proposed.ok) throw new Error("not proposed")
+        const edited = editIntent(
+          s.db,
+          s.policy,
+          proposed.intentId,
+          sample("email.send", { subject: "Edited" }),
+          "approver"
+        )
+        if (!edited.ok) throw new Error(edited.code)
+        attempt(edited.intentId, "execute.failed.upstream_error")
+        setState(edited.intentId, "failed")
+        return edited.intentId
+      }
+      const [own, asked] = [failed("eido"), failed("claude")]
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      expect(
+        Object.fromEntries(
+          parsed.value.items.map(({ id, party }) => [id, party])
+        )
+      ).toEqual({ [own]: "eido", [asked]: "claude" })
+    })
+
     it("lists a failure when the executor moved the intent to failed", async () => {
       const id = approvedIntent()
       attempt(id, "execute.failed.upstream_error")
@@ -2807,19 +3194,17 @@ describe("phoneHandler: approvals", () => {
           })
           return { reply, ran: execute.mock.calls.length }
         }
-        const permissions = (tiers: Record<string, string>) => {
-          signedPolicy(s.db, { version: 1, tiers })
-          state = { ...state, policy: loadPolicy(s.db, s.options).policy }
-        }
+        const rules = (party: string, thing: string, act: 0 | 1 | 2) =>
+          signedAccess(s.db, { lines: [{ party, thing, act }] })
 
         it("refuses a kind that now asks first, and runs it once it is automatic again", async () => {
           const id = unaskedIntent()
-          permissions({ "email.label": "approval" })
+          rules("eido", "area:email", 1)
           const { reply, ran } = await retried(id)
           expect([reply.status, code(reply)]).toEqual([409, "tier_changed"])
           expect(ran).toBe(0)
           expect(intentState(id)).toBe("approved")
-          permissions({ "email.label": "auto" })
+          rules("eido", "area:email", 2)
           expect((await retried(id)).reply.body).toEqual({
             id,
             execution: "executed",
@@ -2849,54 +3234,33 @@ describe("phoneHandler: approvals", () => {
           }
         })
 
-        const TOOLS = [
-          ["things.add_todo", "propose_things_todo"],
-          ["things.schedule_todo", "propose_things_schedule"],
-          ["things.complete_todo", "propose_things_complete"],
-          ["things.update_todo", "propose_things_update"],
-          ["things.cancel_todo", "propose_things_cancel"],
-          ["things.add_project", "propose_things_project"],
-        ] as const
-        const toolRuns = (
-          name: string,
-          approval: "each" | "policy" | "auto",
-          enabled = true
-        ) => {
-          const table = { tools: [{ name, enabled, approval }] }
-          setAssistantAccess(
-            s.db,
-            table,
-            controlAuthorization(s.db, prepareAssistantAccess(s.db, table))
-          )
-        }
-        it.each(TOOLS)(
-          "runs an assistant's %s again only while %s still runs without asking",
-          async (kind, tool) => {
+        it.each([
+          "things.add_todo",
+          "things.schedule_todo",
+          "things.complete_todo",
+          "things.update_todo",
+          "things.cancel_todo",
+          "things.add_project",
+        ] as const)(
+          "runs an assistant's %s again only while the rules still let it run",
+          async (kind) => {
             const things = validateConnectorManifest(
               structuredClone(REVIEWED_MANIFESTS["things"])
             )
             if (!things.ok) throw new Error(things.errors.join("; "))
             signedPin(s.db, { ...things.value, version: 100 })
-            state = { ...state, assistantSurfaces: ["proposals"] }
+            rules("claude", "area:todos", 2)
             const result = propose(s.db, s.policy, {
-              // An update of the text waits whatever the owner set, so this one moves the to-do.
-              intent:
-                kind === "things.update_todo"
-                  ? { kind, args: { id: "todo-1", when: "today" } }
-                  : sample(kind),
+              intent: sample(kind),
               origin: "reactive",
-              remote: true,
-              remoteApproval: "auto",
+              party: "claude",
             })
             if (!result.ok || result.tier !== "auto")
               throw new Error("not auto")
             const id = result.intentId
 
-            for (const tighten of [
-              () => toolRuns(tool, "each"),
-              () => toolRuns(tool, "auto", false),
-            ]) {
-              tighten()
+            for (const act of [1, 0] as const) {
+              rules("claude", "area:todos", act)
               const { reply, ran } = await retried(id)
               expect([reply.status, code(reply), ran]).toEqual([
                 409,
@@ -2904,7 +3268,7 @@ describe("phoneHandler: approvals", () => {
                 0,
               ])
             }
-            toolRuns(tool, "auto")
+            rules("claude", "area:todos", 2)
             expect((await retried(id)).reply.body).toEqual({
               id,
               execution: "executed",
@@ -2931,10 +3295,17 @@ describe("phoneHandler: approvals", () => {
             if (next === undefined) throw new Error("no answer left")
             return next()
           },
-          notify
+          notify,
+          (id) => {
+            made.push(id)
+            throw new Error("the alert could not be made")
+          }
         )
-        expect(await run(unaskedIntent())).toMatchObject({ ok: true })
+        const made: string[] = []
+        const first = unaskedIntent()
+        expect(await run(first)).toMatchObject({ ok: true })
         expect(notify).not.toHaveBeenCalled()
+        expect(made).toEqual([first])
         const second = await run(unaskedIntent())
         expect(second).toEqual({ ok: false, code: "session_unavailable" })
         await run(unaskedIntent())
@@ -2945,6 +3316,7 @@ describe("phoneHandler: approvals", () => {
           ["unknown"],
         ])
         expect(listed[0]).toEqual([])
+        expect(made).toEqual([first])
       })
     })
 
@@ -4637,7 +5009,6 @@ describe("phoneHandler: admin routes (#659)", () => {
 
   it.each([
     ["/admin/stack/start", { names: ["core"] }],
-    ["/admin/stack/stop", { names: ["core"] }],
     ["/admin/stack/restart", { names: ["llama"] }],
     ["/admin/models/small/use", {}],
     ["/admin/models/small/fetch", {}],
@@ -4664,7 +5035,29 @@ describe("phoneHandler: admin routes (#659)", () => {
     expect(seen).toEqual(['stop [["core","llama"]]', 'fetchModel ["large"]'])
   })
 
-  it("reads start at login with a session and changes it after a step-up (#664)", async () => {
+  it("stops the stack and turns start at login off with the session alone", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    const stopped = await call("POST", "/admin/stack/stop", {
+      cookie,
+      body: { names: ["core"] },
+    })
+    const off = await call("POST", "/admin/login-item", {
+      cookie,
+      body: { enabled: false },
+    })
+    expect([stopped.status, off.status]).toEqual([202, 200])
+    expect(seen).toEqual(['stop [["core"]]', "setLoginItem [false]"])
+    // Only what the body says turns it off: anything else is refused before it is passed on.
+    const odd = await call("POST", "/admin/login-item", {
+      cookie,
+      body: { enabled: "true" },
+    })
+    expect(odd.status).toBe(400)
+    expect(seen).toHaveLength(2)
+  })
+
+  it("reads start at login with a session and turns it on after a step-up (#664)", async () => {
     enrol(auth)
     const cookie = await signIn()
     const read = await call("GET", "/admin/login-item", { cookie })

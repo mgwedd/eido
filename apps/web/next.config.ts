@@ -44,6 +44,16 @@ const nextConfig: NextConfig = {
   experimental: { authInterrupts: true, agentUpgrade: "security" },
   transpilePackages: ["@eido/ui"],
   allowedDevOrigins: tailnetHost ? [tailnetHost] : [],
+  // The access editor took the place of the assistant's access page (ADR 0023).
+  redirects() {
+    return Promise.resolve([
+      {
+        source: "/settings/assistant",
+        destination: "/settings/access",
+        permanent: false,
+      },
+    ])
+  },
   headers() {
     return Promise.resolve([
       { source: "/:path*", headers: securityHeaders() },

@@ -5,6 +5,7 @@ import Link from "next/link"
 import * as React from "react"
 
 import type {
+  AccessConfirm,
   GatePassSettings,
   GatePassView,
   InferenceVendor,
@@ -20,9 +21,15 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
-import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
+import {
+  closeSetting,
+  outcomeMessage,
+  type ToolLimitOutcome,
+} from "@/lib/ask-settings"
+import { changeStrength } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import type { ViewLoad } from "@/lib/owner-settings"
 import {
@@ -65,13 +72,6 @@ function NoticeLine({ notice }: { notice: Notice | null }) {
       {notice.text}
     </p>
   )
-}
-
-function signingNotice(state: SettingsProposalState | undefined) {
-  if (state === undefined) return null
-  if (state.status === "signing")
-    return { role: "status", text: "Signing…" } as const
-  return outcomeMessage(state)
 }
 
 /**
@@ -186,19 +186,23 @@ function TokenCard({
             )}
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy} className="min-h-11">
-              Sign and save token
-            </Button>
+            <ConfirmButton
+              type="submit"
+              strength="passkey"
+              action="Save token"
+              disabled={busy}
+              className="min-h-11"
+            />
             {tokenSet ? (
-              <Button
+              <ConfirmButton
                 type="button"
+                strength="tap"
+                action="Remove the token"
                 variant="outline"
                 disabled={busy}
                 className="min-h-11"
-                onClick={onRemove}
-              >
-                Remove the token
-              </Button>
+                onConfirm={onRemove}
+              />
             ) : null}
           </div>
           <NoticeLine
@@ -367,6 +371,7 @@ function PasswordManagerScreen({
   results,
   onManager,
   onSaveToken,
+  keysStrength,
   onRemoveToken,
   onChoose,
   onPick,
@@ -386,6 +391,8 @@ function PasswordManagerScreen({
   results: readonly PassCheckResult[] | null
   onManager: (manager: PassManager | null) => void
   onSaveToken: (read: () => string, expiresOn: string) => Promise<void>
+  /** How the picks as they are now would be confirmed. */
+  keysStrength: AccessConfirm
   onRemoveToken: () => void
   onChoose: () => void
   onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => void
@@ -433,7 +440,7 @@ function PasswordManagerScreen({
         eido can read a model vendor&apos;s API key from your password manager
         each time it calls that vendor, instead of keeping a copy. Only the gate
         sees the key; Claude never does, and eido never reads a website login.
-        Every change here is signed with your passkey.
+        Adding or changing a key takes your passkey.
       </p>
       {view.verified ? null : (
         <p role="alert" className="text-sm text-destructive">
@@ -502,13 +509,13 @@ function PasswordManagerScreen({
               ))}
             </ul>
             <div className="flex flex-wrap gap-2">
-              <Button
+              <ConfirmButton
+                strength={keysStrength}
+                action="Save"
                 disabled={busy || !changed || incomplete}
                 className="min-h-11"
-                onClick={onSaveKeys}
-              >
-                Sign and save
-              </Button>
+                onConfirm={onSaveKeys}
+              />
               <Button
                 variant="outline"
                 disabled={
@@ -561,6 +568,8 @@ function usePasswordManager() {
   const [tokenNotice, setTokenNotice] = React.useState<Notice | null>(null)
   const [keysNotice, setKeysNotice] = React.useState<Notice | null>(null)
   const [attempt, setAttempt] = React.useState(0)
+  /** The gate said the picks open something after all, so they take the passkey. */
+  const [opened, setOpened] = React.useState(false)
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -586,20 +595,21 @@ function usePasswordManager() {
     return () => controller.abort()
   }, [attempt])
 
-  async function sign(
-    settings: GatePassSettings,
+  async function save(
+    run: () => Promise<ToolLimitOutcome>,
     show: (notice: Notice | null) => void,
-    readToken?: () => string
+    waiting = "Signing…"
   ) {
     setBusy(true)
     setTokenNotice(null)
     setKeysNotice(null)
     setResults(null)
-    show(signingNotice({ status: "signing" }))
-    const outcome = await signPass(settings, readToken)
-    show(signingNotice(outcome))
+    show({ role: "status", text: waiting })
+    const outcome = await run()
+    show(outcomeMessage(outcome))
     setBusy(false)
-    // A refusal can come after the signature was taken, when the vault did not answer.
+    if (outcome.status === "opens") setOpened(true)
+    // A refusal can come after the change was stored, when the vault did not answer.
     if (outcome.status !== "cancelled") setAttempt((n) => n + 1)
   }
 
@@ -623,6 +633,10 @@ function usePasswordManager() {
 
   const settings: GatePassSettings =
     load.status === "ready" ? load.view.settings : { token: "keep", keys: [] }
+  const next = keepToken(settings, draft)
+  const keysStrength = opened
+    ? "passkey"
+    : changeStrength("proton-pass", settings, next)
   return {
     load,
     manager,
@@ -644,23 +658,32 @@ function usePasswordManager() {
       if (manager === null) return
       // Another token can see other items.
       setItems(null)
-      await sign(
-        {
-          manager,
-          token: "set",
-          ...(expiresOn === "" ? {} : { tokenExpiresOn: expiresOn }),
-          // Another manager's items mean nothing to this one.
-          keys: manager === managerOf(settings) ? settings.keys : [],
-        },
-        setTokenNotice,
-        readToken
+      await save(
+        () =>
+          signPass(
+            {
+              manager,
+              token: "set",
+              ...(expiresOn === "" ? {} : { tokenExpiresOn: expiresOn }),
+              // Another manager's items mean nothing to this one.
+              keys: manager === managerOf(settings) ? settings.keys : [],
+            },
+            readToken
+          ),
+        setTokenNotice
       )
     },
     onRemoveToken: () => {
       setItems(null)
-      void sign(
-        { manager: managerOf(settings), token: "remove", keys: [] },
-        setTokenNotice
+      void save(
+        () =>
+          closeSetting("proton-pass", {
+            manager: managerOf(settings),
+            token: "remove",
+            keys: [],
+          }),
+        setTokenNotice,
+        "Removing…"
       )
     },
     onChoose: () =>
@@ -668,9 +691,18 @@ function usePasswordManager() {
     onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => {
       setKeysNotice(null)
       setResults(null)
+      setOpened(false)
       setDraft((current) => ({ ...current, [vendor]: next }))
     },
-    onSaveKeys: () => void sign(keepToken(settings, draft), setKeysNotice),
+    keysStrength,
+    onSaveKeys: () =>
+      void (keysStrength === "tap"
+        ? save(
+            () => closeSetting("proton-pass", next),
+            setKeysNotice,
+            "Saving…"
+          )
+        : save(() => signPass(next), setKeysNotice)),
     onCheck: () =>
       void read(checkPass, (checked) => setResults(checked.results)),
     onRetry: () => {

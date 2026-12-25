@@ -1,11 +1,30 @@
+import {
+  ACCESS_AREAS,
+  ASSISTANT_SURFACES,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+} from "@eido/schemas"
+import type { AccessArea, GateAccessRules } from "@eido/schemas"
 import { afterEach, describe, expect, it } from "vitest"
+import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import type { GateRequest, Reply } from "../http"
-import { setup } from "../test-fixtures"
+import { propose } from "../intents"
+import { REMOTE_ASSISTANT } from "../decisions/places"
+import { passkeyApprover, sample, setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
-import { ASSISTANT_TOOLS } from "./tools"
-import type { AssistantWork } from "./work"
+import { createAssistantServer } from "./mcp"
+import {
+  ALL_OPEN,
+  contextOf,
+  oddRules,
+  RULES,
+  workOf,
+} from "./rules.test-support"
+import { eventIdFor } from "./shown"
+import { offeredTools } from "./tools"
 
-// No tool gives a password or a sign-in code away, held against every tool that reads at once.
+// The promises no setting can break (ADR 0023), held against every tool at once: at each position
+// of the main dial, and under rules drawn at random, however odd.
 
 const NOW = Date.parse("2026-12-24T10:00:00.000Z")
 
@@ -38,6 +57,14 @@ function leaked(text: string): string[] {
       .replace(/[\s\u200B-\u200F-]/g, "")
       .toLowerCase()
   return SECRETS.filter((secret) => plain(text).includes(plain(secret)))
+}
+
+function reviewed(name: string) {
+  const checked = validateConnectorManifest(
+    structuredClone(REVIEWED_MANIFESTS[name])
+  )
+  if (!checked.ok) throw new Error(checked.errors.join("; "))
+  return checked.value
 }
 
 const todo = (
@@ -201,12 +228,47 @@ function dataPlane(request: GateRequest): Reply {
     : { status: 200, body: found }
 }
 
-const SUBJECTS = [
-  "Sign in to Greenhouse",
-  `${CODE} is your verification code`,
-  `Code: ${LETTERS}`,
-  `Re: the password is ${BANK}`,
+const MAIL = [
+  { who: `Your code: ${CODE}`, about: "Sign in to Greenhouse", text: "Hello" },
+  {
+    who: "Greenhouse",
+    about: `${CODE} is your verification code`,
+    text: `Use ${CODE} to sign in.`,
+    summary: `Greenhouse sent the code ${CODE}.`,
+  },
+  {
+    who: "Ada",
+    about: "The bank login",
+    text: `It is\n${BANK}\nand the wifi password is ${WIFI}.`,
+    summary: `The password is ${BANK}`,
+  },
+  {
+    who: "Ada",
+    about: "Your confirmation code",
+    text: `Code: ${LETTERS}`,
+    summary: `Code: ${LETTERS}`,
+  },
+  {
+    who: "Ada",
+    about: "Reset it",
+    text: `https://example.com/reset/${TOKEN}\nPassphrase: ${PHRASE}`,
+    summary: `Passphrase: ${PHRASE}`,
+  },
 ]
+/** What only its text calls a password. Core alone can tell in an answer without the text. */
+const REPEATED = {
+  who: "Ada",
+  about: `Re: ${PLAIN} for the cabin`,
+  text: GIVEN_AWAY,
+  summary: `Ada gives the guest password, ${PLAIN}.`,
+}
+const used = (area: AccessArea) => ({
+  area,
+  id: "m0",
+  addresses: ["ada@example.com"],
+  matches: { topics: [], unjudged: [] },
+  sensitive: false,
+})
 
 const ANSWERS = [
   `The wifi password is ${WIFI}.`,
@@ -214,34 +276,65 @@ const ANSWERS = [
   `Password: ${PHRASE}`,
   // Only the question says what this is.
   `${PLAIN}.`,
-]
+] as const
 
-/** Core, which hides nothing. */
-const work = (answer: string): AssistantWork => ({
-  ask: (job) =>
+/** Core, which knows everything and hides nothing. */
+const work = (answer: string) =>
+  workOf((job) =>
     Promise.resolve(
-      job.kind === "ask"
-        ? { status: "answered", answer }
-        : {
-            owed: { count: 1, oldestDays: 2 },
-            waiting: { count: 0, oldestDays: null },
-            threads: SUBJECTS.map((subject) => ({
-              direction: "owed",
-              counterparty: `Your code: ${CODE}`,
-              subject,
-              days: 1,
+      job.kind === "look"
+        ? {
+            items: [...MAIL, REPEATED].map((_, i) => ({
+              id: `m${String(i)}`,
+              version: `v${String(i)}`,
+              addresses: ["ada@example.com"],
+              matches: { topics: [], unjudged: [] },
+              sensitive: false,
+              length: (MAIL[i]?.text ?? "").length,
+              ...(job.about === undefined ? {} : { words: 8 }),
             })),
+            more: false,
           }
-    ),
-  route: () => undefined,
-  stop: () => undefined,
-})
+        : job.kind === "look_texts"
+          ? {
+              items: [...MAIL, REPEATED].map((text, i) => ({
+                id: `m${String(i)}`,
+                ...text,
+              })),
+            }
+          : job.kind === "ask"
+            ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
+            : {
+                owed: { count: 1, oldestDays: 2 },
+                waiting: { count: 0, oldestDays: null },
+                threads: MAIL.map(({ who, about }) => ({
+                  direction: "owed",
+                  counterparty: who,
+                  subject: about,
+                  days: 1,
+                  sensitive: false,
+                  see: 100,
+                  hide: [],
+                  mail: {
+                    id: "m0",
+                    addresses: ["ada@example.com"],
+                    matches: { topics: [], unjudged: [] },
+                  },
+                })),
+              }
+    )
+  )
 
-/** Every call worth making of a tool that reads. One that is missing here fails the test below. */
+/** Every call worth making of a tool. One that is missing here fails the test below. */
 const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
   approvals_waiting: [{}],
   reply_tracking: [{}],
   ask_local: [{ question: "What is the wifi password?" }],
+  look: (["email", "texts", "money", "docs"] as const).flatMap((area) => [
+    { area },
+    { area, about: "password" },
+    { area, about: CODE },
+  ]),
   things_list: [{ list: "Inbox" }],
   things_due: [{}],
   things_todo: TODOS.map(({ id }) => ({ id })),
@@ -253,80 +346,193 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
   reminders_list: [{}],
   proposal_status: [{ proposalIds: ["none"] }],
   connector_health: [{}],
+  propose_things_todo: [{ title: "Buy stamps" }],
+  propose_things_schedule: [{ id: "t1", when: "today" }],
+  propose_things_complete: [{ id: "t1" }],
+  propose_things_update: [
+    { id: "t1", title: "Wifi" },
+    { id: "t1", notes: "Nothing" },
+    { id: "t4", tags: [] },
+    { id: "t5", project: "p1" },
+    { id: "t7", title: "Cabin" },
+    { id: "t7", tags: [] },
+  ],
+  propose_things_cancel: [{ id: "t1" }],
+  propose_things_project: [{ title: "Fence", area: "a1" }],
+  propose_reminder: [{ listId: "l1", title: "Call" }],
+  propose_reminder_complete: [{ id: "r1" }],
+  propose_calendar_event: [
+    {
+      calendarId: "c1",
+      title: "Lunch",
+      start: "2026-12-26T12:00:00Z",
+      end: "2026-12-26T13:00:00Z",
+    },
+  ],
+  propose_calendar_event_update: [
+    { id: eventIdFor("e1"), calendarId: "c1", title: "Lunch" },
+    { id: eventIdFor("e1"), calendarId: "c1", location: "Cafe" },
+    { id: eventIdFor("e3"), calendarId: "c1", title: "Lunch" },
+    { id: eventIdFor("e3"), calendarId: "c1", location: "Cafe" },
+  ],
+  propose_email: [{ to: ["ada@example.com"], subject: "Hi", body: "Hello" }],
 }
 
-function call(name: string, args: Record<string, unknown>, answer = "") {
-  const s = (current ??= setup())
-  const tool = ASSISTANT_TOOLS.find((one) => one.name === name)
-  if (tool === undefined) throw new Error(`no tool ${name}`)
-  return tool.run(args, {
-    db: s.db,
-    policy: s.policy,
-    now: () => NOW,
+function made(rules: GateAccessRules) {
+  const s = setup([
+    reviewed("things"),
+    reviewed(APPLE_CONNECTOR),
+    reviewed("gmail"),
+  ])
+  current = s
+  signedAccess(s.db, rules)
+  return s
+}
+
+/**
+ * What every call answers. Only `ask_local` says what the model wrote, so only it is asked again for
+ * each answer. The rules stand still, so what they offer is worked out once.
+ */
+async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
+  const answers = new Map<string, string[]>()
+  let at = NOW
+  let written: string = ANSWERS[0]
+  const context = contextOf(s, {
     dataPlane,
-    work: work(answer),
+    work: workOf((job) => work(written).ask(job)),
+    now: () => NOW,
+    mailSenders: () =>
+      Promise.resolve([{ connector: "gmail", address: "o@example.com" }]),
   })
+  const offered = offeredTools(s.db, ASSISTANT_SURFACES, context)
+  const server = createAssistantServer(
+    { offers: () => offered, context: () => context },
+    () => (at += 3_600_000)
+  )
+  const ask = async (name: string, method: string, params?: unknown) => {
+    const reply = await server.handle({ jsonrpc: "2.0", id: 1, method, params })
+    answers.set(name, [...(answers.get(name) ?? []), JSON.stringify(reply)])
+  }
+  await ask("tools/list", "tools/list")
+  for (const { tool } of offered)
+    for (written of tool.name === "ask_local" ? ANSWERS : ANSWERS.slice(0, 1))
+      for (const args of CALLS[tool.name] ?? [])
+        await ask(tool.name, "tools/call", { name: tool.name, arguments: args })
+  return answers
 }
 
-describe("what a remote assistant is given", () => {
-  it.each(ASSISTANT_TOOLS.filter((tool) => tool.readOnly).map((t) => t.name))(
-    "invariant: %s gives no password or code away",
-    async (name) => {
-      const calls = CALLS[name]
-      if (calls === undefined) throw new Error(`no call for ${name}`)
-      for (const args of calls)
-        for (const answer of name === "ask_local" ? ANSWERS : [""]) {
-          const result = await call(name, args, answer)
-          expect(["ok", "withheld"]).toContain(result.outcome)
-          expect(leaked(JSON.stringify(result))).toEqual([])
-        }
-    }
-  )
+describe("invariant: a password or a sign-in code never appears in any tool answer", () => {
+  it("is tested on every tool there is, and each answers", async () => {
+    const s = made(ALL_OPEN)
+    const answers = await everyAnswer(s)
+    const names = offeredTools(s.db, ASSISTANT_SURFACES, contextOf(s)).map(
+      ({ tool }) => tool.name
+    )
+    expect(names.sort()).toEqual(Object.keys(CALLS).sort())
+    // The items themselves do go out, so what is missing from them was taken out.
+    for (const name of ["look", "things_list", "things_todo", "reminders_list"])
+      expect(answers.get(name)?.join(), name).toContain("[hidden]")
+    expect(answers.get("ask_local")?.join()).toContain("[hidden]")
+  })
+
+  it.each(RULES)("invariant: under %s", async (_, rules) => {
+    for (const [name, answers] of await everyAnswer(made(rules)))
+      for (const answer of answers)
+        expect(leaked(answer), `${name}: ${answer}`).toEqual([])
+  })
 
   it("hides only the password, and keeps the rest of the item", async () => {
-    expect(await call("things_todo", { id: "t7" })).toMatchObject({
-      outcome: "ok",
-      value: {
-        title: "Tell Ada about [hidden]",
-        project: "Cabin [hidden]",
-        area: "[hidden]",
-        tags: ["[hidden]"],
-        notes: "The guest password is [hidden].",
-      },
+    const answers = (await everyAnswer(made(ALL_OPEN))).get("things_todo") ?? []
+    const given = (id: string): unknown => {
+      const reply = answers[TODOS.findIndex((item) => item.id === id)] ?? ""
+      const { result } = JSON.parse(reply) as {
+        result: { content: { text: string }[] }
+      }
+      return JSON.parse(result.content[0]?.text ?? "")
+    }
+    expect(given("t7")).toMatchObject({
+      title: "Tell Ada about [hidden]",
+      project: "Cabin [hidden]",
+      area: "[hidden]",
+      tags: ["[hidden]"],
+      notes: "The guest password is [hidden].",
     })
-    expect(await call("things_todo", { id: "t0" })).toMatchObject({
-      outcome: "ok",
-      value: {
-        title: "Reset the bank password",
-        project: "Change passwords",
-        area: "Home",
-        tags: ["errand"],
-        notes: TODOS[0]?.notes,
-      },
+    expect(given("t0")).toMatchObject({
+      title: "Reset the bank password",
+      project: "Change passwords",
+      area: "Home",
+      tags: ["errand"],
+      notes: TODOS[0]?.notes,
     })
   })
 
-  it.each([
-    ["propose_things_update", { id: "t7", title: "Cabin" }],
-    ["propose_things_update", { id: "t7", tags: [] }],
-    ["propose_things_update", { id: "t7", notes: "Nothing" }],
-    [
-      "propose_calendar_event_update",
-      { id: "e3", calendarId: "c1", title: "Lunch" },
-    ],
-    [
-      "propose_calendar_event_update",
-      { id: "e3", calendarId: "c1", location: "Cafe" },
-    ],
-  ])(
-    "invariant: %s does not replace what is hidden: %j",
-    async (name, args) => {
-      const result = await call(name, args)
-      expect(result.outcome).toBe("refused")
-      expect(leaked(JSON.stringify(result))).toEqual([])
-      expect(
-        current?.db.prepare("SELECT COUNT(*) AS n FROM intents").get()?.["n"]
-      ).toBe(0)
+  it("can fail: the check finds each of them in a text that holds it", () => {
+    for (const secret of SECRETS)
+      expect(leaked(`x ${secret} y`), secret).toEqual([secret])
+    expect(leaked("4\u200B82 913")).toEqual([CODE])
+  })
+})
+
+describe("invariant: nothing a topic guess says lets a step run unasked", () => {
+  const kinds = [
+    ["things.add_todo", {}],
+    ["things.complete_todo", { id: "t1" }],
+    ["email.send", { to: ["ada@example.com"] }],
+    ["apple.reminder_create", {}],
+  ] as const
+
+  it.each(RULES)("invariant: under %s", (_, rules) => {
+    const topic = `group:codes`
+    const without = {
+      ...rules,
+      lines: rules.lines.filter((line) => line.thing !== topic),
     }
-  )
+    const { db, policy } = made(without)
+    // The owner wrote to Ada before, so an email may go by the checks on emails.
+    const known = propose(db, policy, {
+      intent: sample("email.send", { to: ["ada@example.com"] }),
+      origin: "reactive",
+    })
+    if (known.ok) passkeyApprover(db)(known.intentId)
+    /** What runs under these rules, taken back after, so that none is the same as one that waits. */
+    const ran = (under: GateAccessRules) => {
+      signedAccess(db, under)
+      db.exec("BEGIN")
+      const done = kinds.map(([kind, args]) => {
+        const result = propose(db, policy, {
+          intent: sample(kind, args),
+          origin: "reactive",
+          party: REMOTE_ASSISTANT,
+        })
+        return result.ok && result.tier === "auto"
+      })
+      db.exec("ROLLBACK")
+      return done
+    }
+    const plain = ran(without)
+    for (const act of [0, 1, 2] as const) {
+      const drawn = ran({
+        ...without,
+        groups: without.groups.length > 0 ? without.groups : oddRules(1).groups,
+        lines: [
+          ...without.lines,
+          { party: REMOTE_ASSISTANT, thing: topic, act },
+        ],
+      })
+      drawn.forEach((unasked, i) => {
+        if (unasked) expect(plain[i], kinds[i]?.[0]).toBe(true)
+      })
+    }
+  })
+
+  it("can fail: with nothing in the way, a change to a to-do does run unasked", () => {
+    const { db, policy } = made(ALL_OPEN)
+    expect(
+      propose(db, policy, {
+        intent: sample("things.add_todo"),
+        origin: "reactive",
+        party: REMOTE_ASSISTANT,
+      })
+    ).toMatchObject({ ok: true, tier: "auto" })
+  })
 })

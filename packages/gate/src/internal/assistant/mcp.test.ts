@@ -1,23 +1,22 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { AssistantSurface, GateAssistantAccess } from "@eido/schemas"
+import type { AssistantSurface } from "@eido/schemas"
 import { verifyChain } from "../audit"
-import {
-  grantedTools,
-  prepareAssistantAccess,
-  setAssistantAccess,
-} from "./access"
+import { accessLayers, accessState } from "../access/layers"
+import { contextOf, openRules, workOf } from "./rules.test-support"
+import { offeredTools } from "./tools"
 import {
   auditRows,
   CALENDAR_OPS,
-  controlAuthorization,
   loggedText,
   manifest,
   setup,
+  signedAccess,
   signedPin,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import {
   CALL_LIMIT,
+  REFUSED_ROWS,
   createAssistantServer,
   INTERNAL_ERROR,
   INVALID_PARAMS,
@@ -38,32 +37,44 @@ function server(
   surfaces: AssistantSurface[] = ["status"],
   options: {
     locked?: boolean
+    /** Leaves every line closed, as before the owner opens one. */
+    closed?: true
     work?: AssistantWork
     clock?: () => number
   } = {}
 ) {
   current = setup()
   const s = current
+  if (options.closed !== true) openRules(s.db, 1)
+  const access = { party: "claude", access: () => accessState(s.db) }
   return {
     db: s.db,
     server: createAssistantServer(
       {
-        grants: () => grantedTools(s.db, surfaces),
+        offers: () => offeredTools(s.db, surfaces, access),
         context: () => {
           if (options.locked === true) throw new Error("checkpoint denied")
-          return {
-            db: s.db,
-            policy: s.policy,
-            now: () => 0,
-            dataPlane: () => ({ status: 404, body: {} }),
-            ...(options.work === undefined ? {} : { work: options.work }),
-          }
+          return contextOf(
+            s,
+            options.work === undefined ? {} : { work: options.work }
+          )
         },
       },
       options.clock
     ),
   }
 }
+
+/** What core says an answer drew on. */
+const USED = [
+  {
+    area: "email",
+    id: "m1",
+    addresses: ["ada@example.com"],
+    matches: { topics: [], unjudged: [] },
+    sensitive: false,
+  },
+]
 
 const request = (id: number, method: string, params?: unknown) => ({
   jsonrpc: "2.0",
@@ -137,8 +148,8 @@ describe("tools/list", () => {
   })
 })
 
-describe("the owner's signed access", () => {
-  it("advertises the approval wording of the granted mode, and changes the fingerprint with it", async () => {
+describe("the owner's access rules", () => {
+  it("says whether a change waits or may run, and changes the fingerprint with it", async () => {
     const { server: s, db } = server(["proposals"])
     const described = async () => {
       const tools = result(await s.handle(request(1, "tools/list")))["tools"]
@@ -148,23 +159,14 @@ describe("the owner's signed access", () => {
       )
       return JSON.stringify(found)
     }
-    expect(await described()).toContain("It waits for the owner's approval")
+    expect(await described()).toContain("It waits for the owner to approve it")
     const before = s.fingerprint()
-    const table: GateAssistantAccess = {
-      tools: [
-        { name: "propose_things_todo", enabled: true, approval: "policy" },
-      ],
-    }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
-    expect(await described()).toContain("runs at once without their passkey")
+    openRules(db, 2)
+    expect(await described()).toContain("run these without asking")
     expect(s.fingerprint()).not.toBe(before)
   })
 
-  it("follows a signed wall-off on the next list and call, and changes the fingerprint", async () => {
+  it("follows a line the owner closes on the next list and call, and changes the fingerprint", async () => {
     const { server: s, db } = server(["status", "things"])
     const listed = async () => {
       const tools = result(await s.handle(request(1, "tools/list")))["tools"]
@@ -173,12 +175,7 @@ describe("the owner's signed access", () => {
     }
     expect(await listed()).toContain("things_list")
     const before = s.fingerprint()
-    const table = { tools: [{ name: "things_list", enabled: false }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
+    signedAccess(db, {})
     expect(await listed()).not.toContain("things_list")
     expect(s.fingerprint()).not.toBe(before)
     expect(
@@ -190,7 +187,7 @@ describe("the owner's signed access", () => {
     })
   })
 
-  it("neither lists nor runs the calendar tools while their surface is off or the owner walled them off", async () => {
+  it("neither lists nor runs the calendar tools while their surface is off or the owner closed the calendar", async () => {
     const calendarTools = [
       "calendar_list",
       "propose_calendar_event",
@@ -222,14 +219,11 @@ describe("the owner's signed access", () => {
     const on = server(["status", "calendar", "proposals"])
     signedPin(on.db, manifest("apple-eventkit", CALENDAR_OPS))
     expect(await offered(on.server)).toEqual(calendarTools)
-    const table = {
-      tools: calendarTools.map((name) => ({ name, enabled: false })),
-    }
-    setAssistantAccess(
-      on.db,
-      table,
-      controlAuthorization(on.db, prepareAssistantAccess(on.db, table))
-    )
+    signedAccess(on.db, {
+      lines: [
+        { party: "claude", thing: "area:todos", see: 100, hide: [], act: 2 },
+      ],
+    })
     expect(await offered(on.server)).toEqual([])
     expect(await calls(on.server)).toMatchObject(unknown)
   })
@@ -240,7 +234,7 @@ describe("the owner's signed access", () => {
   })
 })
 
-describe("a sensitive surface", () => {
+describe("a tool that reads mail", () => {
   const tracking = {
     owed: { count: 2, oldestDays: 5 },
     waiting: { count: 0, oldestDays: null },
@@ -254,22 +248,24 @@ describe("a sensitive surface", () => {
     ],
   }
   const asked: unknown[] = []
-  const work: AssistantWork = {
-    ask: (job) => {
-      asked.push(job)
-      return Promise.resolve(tracking)
-    },
-    route: () => undefined,
-    stop: () => undefined,
-  }
-  const signOn = (db: Setup["db"]) => {
-    const table = { tools: [{ name: "reply_tracking", enabled: true }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
-  }
+  const work = workOf((job) => {
+    asked.push(job)
+    // What each gives, and whose it is, is for the gate alone.
+    return Promise.resolve({
+      ...tracking,
+      threads: tracking.threads.map((one) => ({
+        ...one,
+        sensitive: false,
+        see: 100,
+        hide: [],
+        mail: {
+          id: "m1",
+          addresses: ["avery@example.invalid"],
+          matches: { topics: [], unjudged: [] },
+        },
+      })),
+    })
+  })
   const listed = async (s: ReturnType<typeof server>["server"]) => {
     const tools = result(await s.handle(request(1, "tools/list")))["tools"]
     if (!Array.isArray(tools)) throw new Error("no tools")
@@ -287,29 +283,28 @@ describe("a sensitive surface", () => {
     asked.length = 0
   })
 
-  it("is neither listed nor callable until the owner signs it on", async () => {
-    const { server: s } = server(["status", "replies"], { work })
+  it("is neither listed nor callable until the owner opens mail", async () => {
+    const { server: s } = server(["status", "replies"], { work, closed: true })
     expect(await listed(s)).not.toContain("reply_tracking")
     expect(await call(s)).toMatchObject(unknown)
     expect(asked).toEqual([])
   })
 
-  it("is neither listed nor callable outside the ceiling, even when signed on", async () => {
-    const { server: s, db } = server(["status"], { work })
-    signOn(db)
+  it("is neither listed nor callable outside the ceiling, even with every area open", async () => {
+    const { server: s } = server(["status"], { work })
     expect(await listed(s)).not.toContain("reply_tracking")
     expect(await call(s)).toMatchObject(unknown)
     expect(asked).toEqual([])
   })
 
-  it("answers through the work channel once signed on within the ceiling", async () => {
+  it("answers through the work channel once mail is open within the ceiling", async () => {
     const { server: s, db } = server(["status", "replies"], { work })
-    signOn(db)
     expect(await listed(s)).toContain("reply_tracking")
     const reply = result(await call(s))
     expect(reply["isError"]).toBeUndefined()
     expect(reply["structuredContent"]).toEqual(tracking)
-    expect(asked).toEqual([{ kind: "reply_tracking" }])
+    expect(asked).toMatchObject([{ kind: "reply_tracking", party: "claude" }])
+    expect(JSON.stringify(reply)).not.toContain("@")
     expect(loggedText(db)).not.toContain("Venue options")
     expect(loggedText(db)).not.toContain("Avery Quinn")
   })
@@ -321,22 +316,10 @@ describe("local answers", () => {
   const asked: unknown[] = []
   let answer = "The riverside venue is cheaper."
   let status = "answered"
-  const work: AssistantWork = {
-    ask: (job) => {
-      asked.push(job)
-      return Promise.resolve({ status, answer })
-    },
-    route: () => undefined,
-    stop: () => undefined,
-  }
-  const signOn = (db: Setup["db"]) => {
-    const table = { tools: [{ name: "ask_local", enabled: true }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
-  }
+  const work = workOf((job) => {
+    asked.push(job)
+    return Promise.resolve({ status, answer, used: USED })
+  })
   const listed = async (s: ReturnType<typeof server>["server"]) => {
     const tools = result(await s.handle(request(1, "tools/list")))["tools"]
     if (!Array.isArray(tools)) throw new Error("no tools")
@@ -355,15 +338,14 @@ describe("local answers", () => {
     status = "answered"
   })
 
-  it("is neither listed nor callable until the owner signs it on, or outside the ceiling", async () => {
-    const unsigned = server(["status", "answers"], { work })
+  it("is neither listed nor callable while every area is closed, or outside the ceiling", async () => {
+    const unsigned = server(["status", "answers"], { work, closed: true })
     expect(await listed(unsigned.server)).not.toContain("ask_local")
     expect(await call(unsigned.server)).toMatchObject({
       error: { code: INVALID_PARAMS, message: "Unknown tool: ask_local" },
     })
     current?.cleanup()
     const outside = server(["status", "replies"], { work })
-    signOn(outside.db)
     expect(await listed(outside.server)).not.toContain("ask_local")
     expect(await call(outside.server)).toMatchObject({
       error: { code: INVALID_PARAMS, message: "Unknown tool: ask_local" },
@@ -371,16 +353,22 @@ describe("local answers", () => {
     expect(asked).toEqual([])
   })
 
-  it("answers once signed on, and audits the call by hashes alone", async () => {
+  it("answers once the owner opened it, and audits the call by hashes alone", async () => {
     const { server: s, db } = server(["status", "answers"], { work })
-    signOn(db)
     expect(await listed(s)).toContain("ask_local")
     const reply = result(await call(s))
     expect(reply["structuredContent"]).toEqual({
       status: "answered",
       answer: "The riverside venue is cheaper.",
     })
-    expect(asked).toEqual([{ kind: "ask", question }])
+    expect(asked).toEqual([
+      {
+        kind: "ask",
+        question,
+        party: "claude",
+        layers: [...accessLayers(db)],
+      },
+    ])
     const row = auditRows(db).at(-1)
     expect(row).toMatchObject({
       action: "assistant.tool_call.ok",
@@ -409,7 +397,6 @@ describe("local answers", () => {
     "withholds %s with the one fixed text, and audits the reason",
     async (_label, coreStatus, coreAnswer, reason) => {
       const { server: s, db } = server(["status", "answers"], { work })
-      signOn(db)
       status = coreStatus
       answer = coreAnswer
       const reply = result(await call(s))
@@ -423,10 +410,9 @@ describe("local answers", () => {
     }
   )
 
-  it("does not count calls with bad arguments against either limit", async () => {
+  it("counts a call with bad arguments for the minute, since it wrote a row, and not for the hour", async () => {
     const { server: s, db } = server(["status", "answers"], { work })
-    signOn(db)
-    for (let i = 0; i < CALL_LIMIT; i += 1)
+    for (let i = 0; i < CALL_LIMIT - ASK_LOCAL_PER_HOUR; i += 1)
       expect(result(await call(s, i, { question: "" }))["isError"]).toBe(true)
     expect(asked).toEqual([])
     expect(auditRows(db).at(-1)?.action).toBe(
@@ -435,11 +421,14 @@ describe("local answers", () => {
     for (let i = 0; i < ASK_LOCAL_PER_HOUR; i += 1)
       expect(result(await call(s, 100 + i))["isError"]).toBeUndefined()
     expect(asked).toHaveLength(ASK_LOCAL_PER_HOUR)
+    await call(s, 999, { question: "" })
+    expect(auditRows(db).at(-1)?.action).toBe(
+      "assistant.tool_call.rate_limited"
+    )
   })
 
   it("limits questions per hour on top of the call limit", async () => {
     const { server: s, db } = server(["status", "answers"], { work })
-    signOn(db)
     for (let i = 0; i < ASK_LOCAL_PER_HOUR; i += 1)
       expect(result(await call(s, i))["isError"]).toBeUndefined()
     const reply = result(await call(s, 999))
@@ -531,6 +520,19 @@ describe("tools/call", () => {
     )
   })
 
+  it("invariant: a client that never stops calling adds a bounded number of rows", async () => {
+    const { server: s, db } = server(["status"])
+    const before = auditRows(db).length
+    for (let i = 0; i < 1_000; i += 1)
+      await s.handle(
+        request(i, "tools/call", {
+          name: "connector_health",
+          arguments: i % 2 === 0 ? {} : { extra: 1 },
+        })
+      )
+    expect(auditRows(db)).toHaveLength(before + CALL_LIMIT + REFUSED_ROWS)
+  })
+
   it("fails closed while the gate cannot give it a context", async () => {
     const { server: s } = server(["status"], { locked: true })
     expect(
@@ -590,18 +592,14 @@ describe("refusals a client can act on", () => {
 
   it("says how long until a tool's hourly limit opens again", async () => {
     let at = 0
-    const work: AssistantWork = {
-      ask: () => Promise.resolve({ status: "answered", answer: "Fine." }),
-      route: () => undefined,
-      stop: () => undefined,
-    }
-    const { server: s, db } = server(["answers"], { work, clock: () => at })
-    const table = { tools: [{ name: "ask_local", enabled: true }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
+    const work = workOf(() =>
+      Promise.resolve({
+        status: "answered",
+        answer: "Fine.",
+        used: USED,
+      })
     )
+    const { server: s } = server(["answers"], { work, clock: () => at })
     const ask = (id: number) =>
       s.handle(
         request(id, "tools/call", {
@@ -616,18 +614,8 @@ describe("refusals a client can act on", () => {
 
   it("calls a third parallel question busy, and takes it once one has answered", async () => {
     const answers: ((body: unknown) => void)[] = []
-    const work: AssistantWork = {
-      ask: () => new Promise((resolve) => answers.push(resolve)),
-      route: () => undefined,
-      stop: () => undefined,
-    }
+    const work = workOf(() => new Promise((resolve) => answers.push(resolve)))
     const { server: s, db } = server(["answers"], { work })
-    const table = { tools: [{ name: "ask_local", enabled: true }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
     const ask = (id: number) =>
       s.handle(
         request(id, "tools/call", {
@@ -642,12 +630,12 @@ describe("refusals a client can act on", () => {
     expect(text(third)).toContain("busy")
     expect(auditRows(db).at(-1)?.action).toBe("assistant.tool_call.busy")
     expect(answers).toHaveLength(2)
-    answers[0]?.({ status: "answered", answer: "Friday." })
+    answers[0]?.({ status: "answered", answer: "Friday.", used: USED })
     await first
     const fourth = ask(4)
     expect(answers).toHaveLength(3)
     for (const answer of answers.slice(1))
-      answer({ status: "answered", answer: "Friday." })
+      answer({ status: "answered", answer: "Friday.", used: USED })
     expect(result(await fourth)["isError"]).toBeUndefined()
     await second
   })

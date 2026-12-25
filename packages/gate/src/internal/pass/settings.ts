@@ -1,5 +1,6 @@
 import { validateGatePassSettings } from "@eido/schemas"
 import type { GatePassSettings } from "@eido/schemas"
+import { canonicalize } from "../canonical"
 import { ownerTable } from "../owner-table"
 import { BITWARDEN_FIELD } from "./bws-cli"
 import { managerOf } from "./reader"
@@ -50,5 +51,17 @@ export const passSettings = ownerTable<GatePassSettings>({
   action: "pass.settings.changed",
   validate: validateGatePassSettings,
   problem,
+  // The same manager, and the same keys or fewer, each exactly as signed; the token may go, never
+  // change.
+  narrower: (before, after) => {
+    const kept = new Set(before.keys.map((key) => canonicalize(key)))
+    return (
+      managerOf(after) === managerOf(before) &&
+      after.token !== "set" &&
+      (after.token === "remove" ||
+        after.tokenExpiresOn === before.tokenExpiresOn) &&
+      after.keys.every((key) => kept.has(canonicalize(key)))
+    )
+  },
   empty: { token: "keep", keys: [] },
 })

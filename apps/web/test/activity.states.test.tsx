@@ -2,6 +2,8 @@
 import { ActivityBody, ChainBanner } from "../components/activity-view"
 import { HistoryBody } from "../components/activity-history"
 import { autoRow, chainBroken, chainOk, history } from "./fixtures/activity"
+import { expect, test } from "vitest"
+import { renderToStaticMarkup } from "react-dom/server"
 import { describeStates } from "./render-states"
 
 type List = Parameters<typeof ActivityBody>[0]["state"]
@@ -23,6 +25,7 @@ const hist = (state: Hist) => () => <HistoryBody state={state} onRetry={noop} />
 const ready = (more: "idle" | "loading" | "error"): List => ({
   status: "ready",
   entries: [autoRow],
+  runs: [],
   cursor: 5,
   more,
 })
@@ -36,15 +39,27 @@ describeStates("Activity list", [
   },
   {
     state: "empty",
-    render: list({ status: "ready", entries: [], cursor: null, more: "idle" }),
+    render: list({
+      status: "ready",
+      entries: [],
+      runs: [],
+      cursor: null,
+      more: "idle",
+    }),
     role: "status",
-    message: "Nothing done yet. Turn on Show reads to see what eido looked at.",
+    message: "Nothing done yet. Turn on Show reads to see what Eido looked at.",
   },
   {
     state: "empty with reads shown",
     render: () => (
       <ActivityBody
-        state={{ status: "ready", entries: [], cursor: null, more: "idle" }}
+        state={{
+          status: "ready",
+          entries: [],
+          runs: [],
+          cursor: null,
+          more: "idle",
+        }}
         view="all"
         onRetry={noop}
         onLoadMore={noop}
@@ -146,3 +161,14 @@ describeStates("Intent history", [
     message: "Could not read this intent's history.",
   },
 ])
+
+test("a step the owner's rules ended says so, not its code", () => {
+  const [first] = history.entries
+  if (first === undefined) throw new Error("no history")
+  const show = (reason: string) =>
+    renderToStaticMarkup(
+      hist({ status: "ready", entries: [{ ...first, reason }] })()
+    )
+  expect(show("closed")).toContain("You closed this while it waited")
+  expect(show("looks right")).toContain("looks right")
+})

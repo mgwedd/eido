@@ -46,7 +46,7 @@ describe("settings toolkit", () => {
       [
         "docs: read, enabled, approval none",
         "tools: read, enabled, approval none",
-        "never offered: passkey_revoke, permission_override_set, money_move, permanent_delete",
+        "never offered: access_rules_change, passkey_add, passkey_revoke, stack_control, permission_override_set, money_move, permanent_delete",
       ].join("\n")
     )
     expect(rows.map((r) => [r.tool, r.outcome])).toEqual([

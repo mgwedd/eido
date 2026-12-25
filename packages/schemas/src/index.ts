@@ -3,8 +3,6 @@
 export const SCHEMA_VERSION = 0
 
 export * from "./generated/types"
-export { askedFor, filedAs, hideSecrets } from "./access/mask"
-export type { MaskedItem } from "./access/mask"
 export {
   INTENT_KINDS,
   INTENT_PROMPT_TEXT,
@@ -38,6 +36,7 @@ export {
   validateGateConnectorRemoved,
   validateGateConnectorSettings,
   validateGateControlDenyReason,
+  validateGateControlNarrow,
   validateGateControlPrepared,
   validateGateControlStatus,
   validateGateCredentialStatus,
@@ -46,6 +45,9 @@ export {
   validateGateBatchDecisionRequest,
   validateGateBatchDecisionResult,
   validateGateUndoResult,
+  validateGateUndoRunRequest,
+  validateGateUndoRunResult,
+  validateGateTapDecisionRequest,
   validateGateRetryResult,
   validateGateResolveRequest,
   validateGateResolveResult,
@@ -81,6 +83,21 @@ export {
   validateGateEnrolOptionsRequest,
   validateGateEnrolRequest,
   validateGateEnrolled,
+  validateGateAccessRules,
+  validateAccessTryAnswer,
+  validateAccessTryRequest,
+  validateGateAccessCompletion,
+  validateGateAccessDrops,
+  validateGateAccessPrepared,
+  validateGateAccessSuggestion,
+  validateGateAccessSuggestionAnswer,
+  validateGateAccessSwitchedOn,
+  validateGateAccessValue,
+  validateGateAccessView,
+  validateGateAssistantLookFacts,
+  validateGateAssistantLookTexts,
+  validatePasswordNotice,
+  validatePasswordNoticeAnswer,
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
@@ -175,10 +192,6 @@ export {
   validateGateProtonDriveSettings,
   validateGateProtonDriveView,
   validateGateAssistantAccess,
-  validateGateAssistantAccessCompletion,
-  validateGateAssistantAccessPrepared,
-  validateGateAssistantAccessSaved,
-  validateGateAssistantAccessView,
   validateGateSettingsView,
   validateGateToolCallAuditRequest,
   validateGateMessagesConversations,
@@ -254,7 +267,6 @@ export {
   validateCoreApiSimpleFinAccountList,
   validateCoreApiSimpleFinAssignmentRequest,
   validateCoreApiConfirmExtractionRequest,
-  validateCoreApiConfirmExtractionResponse,
   validateCoreApiConfirmCardRequest,
   validateCoreApiConfirmCardResponse,
   validateCoreApiObligationList,
@@ -286,7 +298,11 @@ export { WEB_PUSH_HOSTS } from "./web-push"
 export { APNS_HOSTS } from "./apns"
 export type { ApnsEnvironment } from "./apns"
 export { INFERENCE_VENDOR_HOSTS } from "./inference-vendors"
-export { FORBIDDEN_SETTINGS_TOOLS } from "./settings-tools"
+export {
+  FORBIDDEN_SETTINGS_TOOLS,
+  isForbiddenSettingsTool,
+  isSettingsProposalRoute,
+} from "./settings-tools"
 export {
   HEADROOM_DEFAULT_PORT,
   HEADROOM_SOCKET_ENV,
@@ -375,3 +391,107 @@ export type {
   LoggerOptions,
   RecordOptions,
 } from "./log/record"
+export {
+  ACCESS_AREAS,
+  ACCESS_DIAL,
+  ACCESS_EDITIONS,
+  ACCESS_HIDES,
+  ACCESS_PARTIES,
+  ASSISTANT_KINDS,
+  CLOSED_RULES,
+  KIND_ACCESS,
+  LATEST_EDITION,
+  SENDER_KINDS,
+  confirmFor,
+  mostAct,
+} from "./access/model"
+export type {
+  AccessAct,
+  AccessConfirm,
+  AccessParty,
+  AccessZone,
+  DialTick,
+  SenderKind,
+} from "./access/model"
+export {
+  TOPIC_CLOSES,
+  TOPIC_OPENS,
+  accessChanges,
+  accessRulesProblem,
+  areaThing,
+  decide,
+  groupAreas,
+  groupThing,
+  itemThing,
+  heldTo,
+  itemLines,
+  joinReading,
+  noWider,
+  parseThing,
+  seriesOf,
+  opensAccess,
+  widest,
+} from "./access/decide"
+export type { AccessChange, AccessDecision, AccessPlace } from "./access/decide"
+export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
+export { groupsOf, lacksCountryCode, matchEntry } from "./access/groups"
+export type { AccessFacts, AccessMatch } from "./access/groups"
+export {
+  findPrivate,
+  foldText,
+  askedFor,
+  filedAs,
+  holdsPassword,
+  mentionsSecret,
+  maskText,
+  maskedText,
+  secretsOf,
+  sensitiveText,
+  sentences,
+} from "./access/mask"
+export type {
+  AccessSegment,
+  MaskOptions,
+  MaskedItem,
+  SensitiveWords,
+} from "./access/mask"
+export { readsAsAddress } from "./access/exact"
+export type { PrivateLabel } from "./access/exact"
+export {
+  COMMON_STOP_WORDS,
+  normalize,
+  searchWords,
+  soundex,
+  SPELLED_FROM,
+  tokenize,
+  viewHolds,
+  withinOneEdit,
+  wordsHeld,
+} from "./access/find"
+export {
+  datesShown,
+  plainView,
+  seeZone,
+  summaryCap,
+  viewItem,
+} from "./access/view"
+export type { AccessItem, AccessItemView } from "./access/view"
+export {
+  AREA_WORDS,
+  HIDE_WORDS,
+  actInWords,
+  actTip,
+  actShort,
+  actWords,
+  areasInWords,
+  hideInWords,
+  levelWords,
+  possibleAreas,
+  ruleSentence,
+  seeInWords,
+  seeWords,
+  sentenceText,
+} from "./access/words"
+export type { RuleBlank, RulePart } from "./access/words"
+export { accessOffers, takeOffers } from "./access/review"
+export type { AccessOffer } from "./access/review"

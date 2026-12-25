@@ -117,12 +117,11 @@ async function signIn(): Promise<string> {
 
 async function prepare(
   cookie: string,
-  vendor: InferenceVendor,
-  action: "set" | "remove"
+  vendor: InferenceVendor
 ): Promise<GateControlPrepared> {
   const reply = await call("/inference/keys/prepare", {
     cookie,
-    body: { vendor, action },
+    body: { vendor, action: "set" },
   })
   const parsed = validateGateControlPrepared(reply.body)
   if (!parsed.ok) throw new Error(`prepare refused: ${JSON.stringify(reply)}`)
@@ -162,7 +161,7 @@ describe("POST /inference/keys/prepare on the phone listener", () => {
   })
 
   it("returns the ceremony the passkey signs, naming the action and vendor", async () => {
-    const ceremony = await prepare(await signIn(), "openai", "set")
+    const ceremony = await prepare(await signIn(), "openai")
     expect(ceremony.target).toBe("inference_key:openai")
     expect(JSON.parse(ceremony.payload)).toEqual({
       action: "inference.key.set",
@@ -171,7 +170,7 @@ describe("POST /inference/keys/prepare on the phone listener", () => {
   })
 
   it("puts the paid-tier notice in what the owner signs for a Gemini key", async () => {
-    const ceremony = await prepare(await signIn(), "gemini", "set")
+    const ceremony = await prepare(await signIn(), "gemini")
     expect(JSON.parse(ceremony.payload)).toEqual({
       action: "inference.key.set",
       vendor: "gemini",
@@ -197,7 +196,7 @@ describe("POST /inference/keys/prepare on the phone listener", () => {
 describe("POST /inference/keys/set on the phone listener", () => {
   it("is refused without a session and stores nothing", async () => {
     const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "anthropic", "set"))
+    const authorization = sign(await prepare(cookie, "anthropic"))
     const reply = await call("/inference/keys/set", {
       body: { vendor: "anthropic", key: KEY, authorization },
     })
@@ -208,7 +207,7 @@ describe("POST /inference/keys/set on the phone listener", () => {
 
   it("stores the key under the signed ceremony, audits it, and never returns or logs it", async () => {
     const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "anthropic", "set"))
+    const authorization = sign(await prepare(cookie, "anthropic"))
     const reply = await call("/inference/keys/set", {
       cookie,
       body: { vendor: "anthropic", key: KEY, authorization },
@@ -238,7 +237,7 @@ describe("POST /inference/keys/set on the phone listener", () => {
 
   it("refuses an assertion that does not verify and stores nothing", async () => {
     const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "anthropic", "set"))
+    const authorization = sign(await prepare(cookie, "anthropic"))
     const reply = await call("/inference/keys/set", {
       cookie,
       body: {
@@ -257,7 +256,7 @@ describe("POST /inference/keys/set on the phone listener", () => {
 
   it("refuses a ceremony signed for another vendor", async () => {
     const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "anthropic", "set"))
+    const authorization = sign(await prepare(cookie, "anthropic"))
     const reply = await call("/inference/keys/set", {
       cookie,
       body: { vendor: "openai", key: KEY, authorization },
@@ -269,7 +268,7 @@ describe("POST /inference/keys/set on the phone listener", () => {
 
   it("refuses one signature used twice and keeps the first key", async () => {
     const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "gemini", "set"))
+    const authorization = sign(await prepare(cookie, "gemini"))
     const first = await call("/inference/keys/set", {
       cookie,
       body: { vendor: "gemini", key: KEY, authorization },
@@ -285,7 +284,7 @@ describe("POST /inference/keys/set on the phone listener", () => {
 
   it("answers 503 when the gate has no vault, without leaking the key", async () => {
     const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "openai", "set"))
+    const authorization = sign(await prepare(cookie, "openai"))
     state = { ...state, vault: undefined }
     const reply = await call("/inference/keys/set", {
       cookie,
@@ -302,21 +301,17 @@ describe("POST /inference/keys/remove on the phone listener", () => {
   })
 
   it("is refused without a session and keeps the key", async () => {
-    const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "openai", "remove"))
     const reply = await call("/inference/keys/remove", {
-      body: { vendor: "openai", authorization },
+      body: { vendor: "openai" },
     })
     expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
     expect(await stored("openai")).toBe(KEY)
   })
 
-  it("deletes the key under the signed ceremony and audits it", async () => {
-    const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "openai", "remove"))
+  it("deletes the key with the session alone and audits it", async () => {
     const reply = await call("/inference/keys/remove", {
-      cookie,
-      body: { vendor: "openai", authorization },
+      cookie: await signIn(),
+      body: { vendor: "openai" },
     })
     expect(validateGateInferenceKeySaved(reply.body)).toEqual({
       ok: true,
@@ -327,38 +322,6 @@ describe("POST /inference/keys/remove on the phone listener", () => {
       auditRows(s.db).filter((row) => row.action === "inference.key.remove")
     ).toMatchObject([{ actor: "owner", target: "openai" }])
     expect(leaks(reply, KEY)).toBe(false)
-  })
-
-  it("refuses a request with no owner assertion and keeps the key", async () => {
-    const reply = await call("/inference/keys/remove", {
-      cookie: await signIn(),
-      body: { vendor: "openai" },
-    })
-    expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
-    expect(await stored("openai")).toBe(KEY)
-  })
-
-  it("refuses an assertion that does not verify and keeps the key", async () => {
-    const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "openai", "remove"))
-    const reply = await call("/inference/keys/remove", {
-      cookie,
-      body: { vendor: "openai", authorization: forged(authorization) },
-    })
-    expect([reply.status, code(reply)]).toEqual([403, "verification_failed"])
-    expect(await stored("openai")).toBe(KEY)
-    expect(leaks(reply, KEY)).toBe(false)
-  })
-
-  it("refuses a set ceremony used to remove a key", async () => {
-    const cookie = await signIn()
-    const authorization = sign(await prepare(cookie, "openai", "set"))
-    const reply = await call("/inference/keys/remove", {
-      cookie,
-      body: { vendor: "openai", authorization },
-    })
-    expect(code(reply)).toBe("verification_failed")
-    expect(await stored("openai")).toBe(KEY)
   })
 })
 

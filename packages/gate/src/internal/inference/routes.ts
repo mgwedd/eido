@@ -12,11 +12,11 @@ import type {
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import { OwnerTableInvalid } from "../owner-table"
 import type { Vault } from "../vault/vault"
 import type { WebAuthnConfig } from "../webauthn"
 import {
   approvedInferenceRoutes,
-  InferenceRoutesInvalid,
   MAX_BUCKETS,
   MAX_ESCALATION_STEPS,
   prepareInferenceRoutes,
@@ -138,11 +138,11 @@ export async function prepareInferenceRoutesRoute(
       payloadHash: prepared.payloadHash,
       nonce: prepared.nonce,
       challenge: prepared.challenge,
-      routes: prepared.routes,
+      routes: prepared.value,
     }
     return { status: 200, body }
   } catch (error) {
-    if (error instanceof InferenceRoutesInvalid)
+    if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
     return apiError(
       503,
@@ -178,7 +178,7 @@ export async function completeInferenceRoutesRoute(
     })
     return { status: 200, body: { saved: true } }
   } catch (error) {
-    if (error instanceof InferenceRoutesInvalid)
+    if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
     return apiError(
       409,

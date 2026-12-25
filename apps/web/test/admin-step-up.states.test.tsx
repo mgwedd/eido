@@ -51,4 +51,15 @@ describeStates("step-up prompt", [
     role: "status",
     message: "Waiting for your passkey…",
   },
+  {
+    state: "take something away",
+    render: body({
+      kind: "tap",
+      action: "Remove this key",
+      fields: [["Vendor", "example"]],
+      phase: "idle",
+    }),
+    role: "status",
+    message: null,
+  },
 ])

@@ -31,7 +31,7 @@ describeStates("Today: done automatically", [
   },
   {
     state: "empty",
-    render: card({ status: "ready", entries: [] }),
+    render: card({ status: "ready", entries: [], runs: [] }),
     role: "status",
     message: "Nothing done automatically yet.",
   },
@@ -40,13 +40,14 @@ describeStates("Today: done automatically", [
     render: card({
       status: "ready",
       entries: [entry(3, { displayActor: "auto", undo: "none" })],
+      runs: [],
     }),
     role: "status",
     message: "Nothing done automatically yet.",
   },
   {
     state: "populated, undone",
-    render: card({ status: "ready", entries: [auto(2, "done")] }),
+    render: card({ status: "ready", entries: [auto(2, "done")], runs: [] }),
     role: "status",
     message: "Undone",
   },

@@ -8,9 +8,8 @@ import { payloadHash } from "./canonical"
 import { openControlDb } from "./control-db"
 import { MAIL_OPS, auditRows, manifest } from "./test-fixtures"
 
-// These tests open an on-disk SQLite file and run 15 migrations, each a durable commit.
-// On the windows-latest runner under load that took up to 9.4 s (issue #554) against
-// 0.05-0.4 s elsewhere; 30 s is over 3x the worst measured run.
+// These tests open an on-disk SQLite file. On the windows-latest runner under load that took up to
+// 9.4 s (issue #554) while each migration was a durable commit of its own; they now share one.
 const DISK_TIMEOUT_MS = 30_000
 
 const dirs: string[] = []
@@ -31,7 +30,7 @@ describe("openControlDb", () => {
     { timeout: DISK_TIMEOUT_MS },
     () => {
       const db = openControlDb(tempPath())
-      expect(version(db)).toBe(32)
+      expect(version(db)).toBe(35)
       const connectorColumns = db
         .prepare("PRAGMA table_info(connectors)")
         .all()
@@ -72,7 +71,7 @@ describe("openControlDb", () => {
       )
       first.close()
       const second = openControlDb(path) // re-running migration 1 would throw "table already exists"
-      expect(version(second)).toBe(32)
+      expect(version(second)).toBe(35)
       expect(
         second.prepare("SELECT COUNT(*) AS n FROM audit_log").get()?.["n"]
       ).toBe(1)
@@ -80,9 +79,31 @@ describe("openControlDb", () => {
     }
   )
 
+  it("leaves the file as it was when one of its migrations fails, with those before it", () => {
+    const path = tempPath()
+    openControlDb(path).close()
+    const older = new DatabaseSync(path)
+    // Two steps back, but the table that the last one adds is still there.
+    older.exec(
+      "DROP TABLE control_narrowed; DROP TABLE access_suggestions_declined; PRAGMA user_version = 33"
+    )
+    older.close()
+    expect(() => openControlDb(path)).toThrow(/tap_approvals already exists/)
+    const after = new DatabaseSync(path)
+    expect(version(after)).toBe(33)
+    expect(
+      after
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE name = 'control_narrowed'"
+        )
+        .get()
+    ).toBeUndefined()
+    after.close()
+  })
+
   it("works with :memory:", () => {
     const db = openControlDb(":memory:")
-    expect(version(db)).toBe(32)
+    expect(version(db)).toBe(35)
     db.close()
   })
 
@@ -142,7 +163,7 @@ describe("openControlDb", () => {
       legacy.close()
 
       const upgraded = openControlDb(path)
-      expect(version(upgraded)).toBe(32)
+      expect(version(upgraded)).toBe(35)
       expect(
         upgraded
           .prepare(

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateDecisionRequest } from "@eido/schemas"
-import { verifyChain } from "./audit"
+import { chainHolds } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import {
   approvalRefHash,
@@ -225,6 +225,9 @@ export function withControlApproval<T>(
         signed.id
       )
     if (Number(consumed.changes) !== 1) return refused()
+    // A new signature says what the owner wants now, so what they closed since the last one ends.
+    if (purpose === "policy.set")
+      db.prepare("DELETE FROM control_narrowed WHERE target = ?").run(target)
     captureControlAssertion(db, {
       approvalId: signed.id,
       purpose,
@@ -283,6 +286,6 @@ export function approvedControlValue(
     audit?.["action"] === action &&
     audit["target"] === target &&
     audit["detail_hash"] === detail(ref) &&
-    verifyChain(db).ok
+    chainHolds(db)
   )
 }

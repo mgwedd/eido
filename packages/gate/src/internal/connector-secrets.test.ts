@@ -206,7 +206,7 @@ const tierOf = (path: string) =>
   PHONE_ROUTES.find((route) => route.path === path)?.tier
 
 describe("connector secret routes (#661)", () => {
-  it("are signed, prepared with a session, and remove is elevated", async () => {
+  it("are signed, prepared with a session, and removed with one", async () => {
     expect(
       [
         "/admin/secrets/bridge",
@@ -224,20 +224,12 @@ describe("connector secret routes (#661)", () => {
       "session",
       "session",
       "session",
-      "elevated",
+      "session",
     ])
     const anonymous = await call("/admin/secrets/bridge", { body: {} })
     expect([anonymous.status, code(anonymous)]).toEqual([
       401,
       "unauthenticated",
-    ])
-    const cookie = await signIn()
-    const unelevated = await call("/admin/connectors/simplefin/remove", {
-      cookie,
-    })
-    expect([unelevated.status, code(unelevated)]).toEqual([
-      403,
-      "step_up_required",
     ])
   })
 

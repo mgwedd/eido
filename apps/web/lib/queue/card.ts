@@ -422,7 +422,7 @@ const ACTORS: Readonly<Record<string, string>> = {
   "data-plane": "Agent",
   policy: "Policy",
   approver: "You",
-  executor: "Gate",
+  executor: "Eido",
   system: "System",
 }
 

@@ -11,7 +11,9 @@ import { waitUntil } from "./wait-until"
 const form = (payload: string) => () => (
   <QueueEditForm
     intentId="intent-a"
+    kind="email.send"
     payload={payload}
+    strength="passkey"
     busy={false}
     refusal={null}
     onSubmit={() => undefined}

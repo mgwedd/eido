@@ -72,7 +72,7 @@ async function settle() {
         await new Promise((resolve) => setTimeout(resolve, 0))
       })
       expect(container.textContent).not.toMatch(
-        /Signing…|Asking your password manager…|Loading the password manager…/
+        /Signing…|Removing…|Saving…|Asking your password manager…|Loading the password manager…/
       )
     },
     { timeout: 4000, interval: 5 }
@@ -90,6 +90,7 @@ async function open(
     "/pass/prepare": (call) =>
       json(200, preparedSettings("proton-pass", call.body)),
     "/pass/complete": json(200, { saved: true }),
+    "/control/narrow": json(200, {}),
     ...answers,
   })
   act(() => {
@@ -143,7 +144,7 @@ describe("the access token", () => {
     expect(text()).toContain("None")
     type(tokenField(), `PROTON_PASS_PERSONAL_ACCESS_TOKEN=${TOKEN}`)
     type(container.querySelector("input[type=date]"), "2027-03-01")
-    await press("Sign and save token")
+    await press("Save token with passkey")
     const settings = {
       manager: "proton_pass",
       token: "set",
@@ -164,35 +165,39 @@ describe("the access token", () => {
   test("is not sent when it is something else, or has no date", async () => {
     const calls = await open(EMPTY)
     type(tokenField(), "hunter2-hunter2")
-    await press("Sign and save token")
+    await press("Save token with passkey")
     expect(text()).toContain("It starts with pst_")
     type(tokenField(), TOKEN)
-    await press("Sign and save token")
+    await press("Save token with passkey")
     expect(text()).toContain("Give the expiry date")
     expect(sent(calls, "/pass/prepare")).toEqual([])
   })
 
-  test("can be removed, which also stops every read from Pass", async () => {
+  test("can be removed on a tap, which also stops every read from Pass", async () => {
     const calls = await open(WITH_TOKEN)
     expect(text()).toContain("Expires on 2099-01-01.")
     await press("Remove the token")
-    expect(sent(calls, "/pass/complete")).toMatchObject([
-      { settings: { manager: "proton_pass", token: "remove", keys: [] } },
+    expect(sent(calls, "/control/narrow")).toEqual([
+      {
+        target: "proton-pass",
+        value: { manager: "proton_pass", token: "remove", keys: [] },
+      },
     ])
+    expect(sent(calls, "/pass/prepare")).toEqual([])
   })
 })
 
 describe("the vendor keys", () => {
   test("are picked from the token's items by title and signed by id", async () => {
     const calls = await open(WITH_TOKEN, { "/pass/items": json(200, ITEMS) })
-    expect(button("Sign and save").disabled).toBe(true)
+    expect(button("Save").disabled).toBe(true)
     await press("Choose from Proton Pass")
     const select = container.querySelector(
       "select[aria-label='Item with the Lumo key']"
     )
     expect(select?.textContent).toContain("Lumo API (eido)")
     type(select, "share-1/item-1")
-    await press("Sign and save")
+    await press("Save with passkey")
     expect(sent(calls, "/pass/prepare")).toEqual([
       {
         manager: "proton_pass",
@@ -213,10 +218,10 @@ describe("the vendor keys", () => {
         (input) => input.type === "text" && !input.readOnly
       ) ?? null
     type(field(), "")
-    expect(button("Sign and save").disabled).toBe(true)
+    expect(button("Save with passkey").disabled).toBe(true)
     type(field(), "API key")
     expect(button("Test").disabled).toBe(true)
-    await press("Sign and save")
+    await press("Save with passkey")
     expect(sent(calls, "/pass/prepare")).toMatchObject([
       { keys: [{ ...LUMO, field: "API key" }] },
     ])
@@ -224,8 +229,12 @@ describe("the vendor keys", () => {
       container.querySelector("select[aria-label='Item with the Lumo key']"),
       ""
     )
-    await press("Sign and save")
-    expect(sent(calls, "/pass/prepare")[1]).toMatchObject({ keys: [] })
+    // Going back to nothing only takes the key away, so the same button is now a tap.
+    await press("Save")
+    expect(sent(calls, "/pass/prepare")).toHaveLength(1)
+    expect(sent(calls, "/control/narrow")).toMatchObject([
+      { target: "proton-pass", value: { token: "keep", keys: [] } },
+    ])
   })
 
   test("are tested with a word for each", async () => {
@@ -286,7 +295,7 @@ describe("choosing the manager", () => {
     expect(text()).not.toContain("Model API keys")
     expect(text()).toContain("None")
     type(tokenField(), `OP_SERVICE_ACCOUNT_TOKEN=${OP_TOKEN}`)
-    await press("Sign and save token")
+    await press("Save token with passkey")
     const settings = { manager: "onepassword", token: "set", keys: [] }
     expect(sent(calls, "/pass/prepare")).toEqual([settings])
     expect(sent(calls, "/pass/complete")).toMatchObject([
@@ -315,7 +324,7 @@ describe("choosing the manager", () => {
     })
     type(manager(), "onepassword")
     type(tokenField(), OP_TOKEN)
-    await press("Sign and save token")
+    await press("Save token with passkey")
     expect(text()).toContain("the vault did not take the change")
     expect(text()).not.toContain("eido reads Proton Pass now.")
     expect(button("Choose from 1Password").disabled).toBe(true)
@@ -342,7 +351,7 @@ describe("choosing the manager", () => {
       "share-1/item-1"
     )
     expect(text()).not.toContain("Field with the")
-    await press("Sign and save")
+    await press("Save with passkey")
     expect(sent(calls, "/pass/prepare")).toEqual([
       {
         manager: "bitwarden",

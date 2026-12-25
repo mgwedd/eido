@@ -18,9 +18,9 @@ import {
   currentPasskey,
   chainBroken,
   chainOk,
-  permissions,
   revokedPasskey,
 } from "./fixtures/settings"
+import { accessRules, accessView } from "./fixtures/access"
 import { signedRoots } from "./fixtures/file-roots"
 import { accountList, checking, household } from "./fixtures/simplefin-accounts"
 
@@ -75,7 +75,6 @@ const healthy: Routes = {
   "/api/gate/passkeys": ok({
     passkeys: [activePasskey, currentPasskey, revokedPasskey],
   }),
-  "/api/gate/permissions": ok(permissions),
   "/api/gate/backup/status": ok(backupFresh),
   "/api/gate/audit/chain": ok(chainOk),
   "/api/gate/file-roots": ok(signedRoots),
@@ -106,7 +105,7 @@ test("shows the sections in the issue's order", async () => {
     "Appearance",
     "Notifications",
     "Devices and passkeys",
-    "Assistant behaviour",
+    "Access",
     "Data",
     "SimpleFIN accounts",
     "Security",
@@ -235,36 +234,34 @@ test("an empty passkey list says none is enrolled", async () => {
   expect(text()).toContain("No passkey is enrolled.")
 })
 
-test("permissions name each kind of action in words, once, with what Eido does with it", async () => {
+test("the access row leads to the one page that says who gets what", async () => {
   gate(healthy)
   await render()
-  const rows = [
-    ...container.querySelectorAll('[aria-labelledby="settings-assistant"] li'),
-  ].map((row) => row.textContent)
-  expect(rows).toEqual([
-    "Reminders · Create reminderRuns without asking",
-    "Email · SendNeeds approval",
-    "Files · Move file to trashNot allowed",
-  ])
+  const section = container.querySelector('[aria-labelledby="settings-access"]')
   expect(
-    container.querySelector(
-      '[aria-label="Why not allowed: Files · Move file to trash"]'
-    )
-  ).not.toBeNull()
+    [...(section?.querySelectorAll("a") ?? [])].map((a) => [
+      a.getAttribute("aria-label"),
+      a.getAttribute("href"),
+    ])
+  ).toEqual([
+    ["Edit Who gets what", "/settings/access"],
+    ["Edit Password manager", "/settings/pass"],
+    ["Edit Proton Drive", "/settings/drive"],
+  ])
+  expect(section?.textContent).toContain("What Claude and Eido may see and do")
 })
 
-test("the way to run without asking comes before the read-only list", async () => {
-  gate(healthy)
+test("the access row is marked while new defaults wait for an answer", async () => {
+  const rules = accessRules({ dial: 0, groups: [], lines: [] })
+  gate({
+    ...healthy,
+    "/api/gate/access": ok(accessView({ rules, chosen: false, review: true })),
+  })
   await render()
-  const section = container.querySelector(
-    '[aria-labelledby="settings-assistant"]'
+  const mark = [...container.querySelectorAll("a")].find(
+    (link) => link.textContent === "New defaults to answer"
   )
-  expect(section?.querySelector("a")?.getAttribute("href")).toBe(
-    "/settings/assistant"
-  )
-  expect(section?.textContent).toMatch(
-    /Claude accessWhat Claude can see and suggest, and what runs without asking.*Reminders · Create reminder/
-  )
+  expect(mark?.getAttribute("href")).toBe("/settings/access?review=1")
 })
 
 test("security shows the chain result, including a broken chain", async () => {
@@ -357,7 +354,7 @@ test("about shows the commit the stack started, not an older one baked into the 
   expect(text()).not.toContain("deadbeef0001")
 })
 
-test("no control edits permissions; the passkey controls are Revoke and Add", async () => {
+test("no control edits access here; the passkey controls are Revoke and Add", async () => {
   gate(healthy)
   await render()
   const labels = [...container.querySelectorAll("button")].map(
@@ -378,10 +375,8 @@ test("no control edits permissions; the passkey controls are Revoke and Add", as
     "Revoke passkey c2c2c2c2",
     "Add a passkey",
   ])
-  // The only controls that change anything are the theme radios, the push switch and the
+  // The only controls that change anything are the theme radios, the push button and the
   // SimpleFIN entity pickers.
-  // The switch mirrors its state into an aria-hidden checkbox input, which is not a
-  // control of its own.
   const controls = [
     ...container.querySelectorAll(
       "input, select, textarea, [role=switch], [role=radio], [role=checkbox], [role=combobox], [role=textbox], [role=slider], [role=spinbutton]"
@@ -397,7 +392,6 @@ test("no control edits permissions; the passkey controls are Revoke and Add", as
     ["settings-appearance", "radio", "Dark"],
     ["settings-appearance", "radio", "Light"],
     ["settings-appearance", "radio", "System"],
-    ["settings-notifications", "switch", "Push on this device"],
     ["settings-simplefin", "combobox", "Household▼"],
   ])
   // No write requests were made either.
@@ -408,13 +402,13 @@ test("no control edits permissions; the passkey controls are Revoke and Add", as
 test("a section whose read fails says so; the others still render; retry reloads", async () => {
   const fn = gate({
     ...healthy,
-    "/api/gate/permissions": () => new Response("{}", { status: 500 }),
+    "/api/gate/backup/status": () => new Response("{}", { status: 500 }),
     "/api/gate/audit/chain": () => {
       throw new TypeError("net")
     },
   })
   await render()
-  expect(text()).toContain("Could not read permissions from the gate.")
+  expect(text()).toContain("Could not read backup status from the gate.")
   expect(text()).toContain(
     "Offline. Audit chain status is not stored on this device."
   )
@@ -427,7 +421,7 @@ test("a section whose read fails says so; the others still render; retry reloads
     retry.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
-  expect(fn.mock.calls.length).toBe(before + 6)
+  expect(fn.mock.calls.length).toBe(before + 5)
 })
 
 test("an expired session sends the user to unlock", async () => {
@@ -479,12 +473,12 @@ test("how-it-works tooltip opens from a tap on its focusable trigger", async () 
   gate(healthy)
   await render()
   const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="About Assistant behaviour"]'
+    '[aria-label="About Security"]'
   )!
   expect(trigger.tagName).toBe("BUTTON")
   act(() => trigger.click())
   expect(document.body.textContent).toContain(
-    "This list only changes on the Mac."
+    "The audit log links every row to the one before it."
   )
 })
 

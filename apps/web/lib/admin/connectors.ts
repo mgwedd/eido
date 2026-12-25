@@ -45,6 +45,15 @@ export type Signer = <T>(
   send: () => Promise<SubmitOutcome<T>>
 ) => Promise<SubmitOutcome<T>>
 
+/** What `useAdmin().tapped` is: the same for a change that only takes something away. */
+export type Tapper = <T>(
+  change: {
+    action: string
+    fields: readonly (readonly [string, string])[]
+  },
+  send: () => Promise<GateOutcome<T>>
+) => Promise<SubmitOutcome<T>>
+
 /** What one secret or sign-in attempt came to, as the secret field announces it. */
 export type SecretResult =
   | { kind: "sealed"; message?: string }
@@ -451,31 +460,30 @@ export function googleName(target: GoogleTarget): string {
   return target === "gmail-read" ? "Gmail (read only)" : displayName(target)
 }
 
-/** What removing a connector's secrets says to the owner, per connector. */
+/** What removing a connector's secrets says to the owner before the tap, per connector. */
 export function removeCopy(id: string): {
-  title: string
-  text: string
   button: string
+  fields: readonly (readonly [string, string])[]
 } {
   const name = displayName(id)
-  if (id === PROTON)
-    return {
-      title: `Remove ${name}?`,
-      text: "Eido deletes the Bridge password from the vault. Mail already indexed stays.",
-      button: `Remove ${name}`,
-    }
-  const noun =
-    id === "drive"
-      ? "Files already indexed stay."
-      : "Mail already indexed stays."
   return {
-    title: `Remove ${name}?`,
-    text: `Eido deletes ${name}'s tokens from the vault. ${noun}`,
     button: `Remove ${name}`,
+    fields: [
+      [
+        "Deleted",
+        id === PROTON
+          ? "The Bridge password in the vault"
+          : `${name}'s tokens in the vault`,
+      ],
+      [
+        "Kept",
+        id === "drive" ? "Files already indexed" : "Mail already indexed",
+      ],
+    ],
   }
 }
 
-/** Deletes the connector's secrets; elevated, so the caller wraps it in `useAdmin().elevated`. */
+/** Deletes the connector's secrets. It only takes access away, so it runs through `useAdmin().tapped`. */
 export function removeConnector(
   id: string
 ): Promise<GateOutcome<GateConnectorRemoved>> {

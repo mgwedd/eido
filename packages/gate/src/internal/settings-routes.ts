@@ -19,6 +19,7 @@ import { getWebSessionPublicKey } from "./web-sessions"
 import { supervisorFailure } from "./admin-routes"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
+import { OwnerTableInvalid } from "./owner-table"
 import { permissionTiers } from "./policy"
 import { jsonBody } from "./phone/shared"
 import type { Policy } from "./policy"
@@ -26,7 +27,6 @@ import {
   approvedSettingsTools,
   prepareSettingsTools,
   setSettingsTools,
-  SettingsToolsInvalid,
 } from "./settings-tools"
 import { modelProfilesView } from "./settings-models"
 import { stackSettingsView } from "./settings-stack"
@@ -234,11 +234,11 @@ export async function prepareSettingsToolsRoute(
       payloadHash: prepared.payloadHash,
       nonce: prepared.nonce,
       challenge: prepared.challenge,
-      table: prepared.table,
+      table: prepared.value,
     }
     return { status: 200, body }
   } catch (error) {
-    if (error instanceof SettingsToolsInvalid)
+    if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
     return apiError(503, "unavailable", "the tool limits could not be prepared")
   }
@@ -270,7 +270,7 @@ export async function completeSettingsToolsRoute(
     })
     return { status: 200, body: { saved: true } }
   } catch (error) {
-    if (error instanceof SettingsToolsInvalid)
+    if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
     return apiError(
       409,
