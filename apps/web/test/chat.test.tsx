@@ -207,7 +207,11 @@ describe("opening things", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     await mount()
     await chip("Bills and dates")
+    button("day break").focus()
     await press("day break")
+    await settle(() => {})
+    // The pressed button went with the card, so what stands there now has the keyboard.
+    expect(document.activeElement).toBe(button("Retry"))
     expect(card("day").querySelector('[role="alert"]')?.textContent).toBe(
       "This card stopped working."
     )

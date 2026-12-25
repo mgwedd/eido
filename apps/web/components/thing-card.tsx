@@ -13,6 +13,7 @@ import {
   ThingActiveProvider,
   ThingTitleProvider,
 } from "@/components/things/context"
+import { useKeptFocus } from "@/hooks/use-kept-focus"
 import type { CardEntry } from "@/lib/chat-log"
 import { FULL_SIZE_ATTRIBUTE } from "@/lib/shortcuts"
 import { thingOf } from "@/lib/things"
@@ -118,6 +119,8 @@ export function ThingCard({
   const inline = React.useRef<HTMLDivElement>(null)
   const layer = React.useRef<HTMLDivElement>(null)
   const section = React.useRef<HTMLElement>(null)
+  const content = React.useRef<HTMLDivElement>(null)
+  useKeptFocus(content, section)
   const sizeButton = React.useRef<HTMLButtonElement>(null)
   const wasFull = React.useRef<boolean>(undefined)
 
@@ -198,7 +201,7 @@ export function ThingCard({
               </Button>
             )}
           </header>
-          <div className="flex min-w-0 flex-col gap-4">
+          <div ref={content} className="flex min-w-0 flex-col gap-4">
             <ThingTitleProvider value={setTitle}>
               <ThingActiveProvider value={active}>
                 <CardBoundary>
