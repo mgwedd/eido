@@ -25,6 +25,7 @@ import {
   removeGroup,
   resetPart,
   saveGroup,
+  groupsChanged,
   saveStrength,
   setAct,
   setReading,
@@ -251,7 +252,11 @@ describe("what a change comes to", () => {
   test("invariant: opening takes the passkey, closing never does", () => {
     const view = accessView()
     const strength = (next: GateAccessRules) =>
-      saveStrength(view, changesOf(view.rules, next))
+      saveStrength(
+        view,
+        changesOf(view.rules, next),
+        groupsChanged(view.rules, next)
+      )
     expect(strength(accessRules({ dial: 4 }))).toBe("passkey")
     expect(strength(accessRules({ dial: 2 }))).toBe("tap")
     expect(strength(closePair(accessRules(), ON_GARDEN, true))).toBe("tap")
@@ -262,7 +267,7 @@ describe("what a change comes to", () => {
   })
 
   test("rules nobody could verify are signed, even to close them", () => {
-    expect(saveStrength({ verified: false }, [])).toBe("passkey")
+    expect(saveStrength({ verified: false }, [], [])).toBe("passkey")
   })
 
   test("the rules beside the dial are told apart: held back, and going further", () => {

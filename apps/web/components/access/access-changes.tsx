@@ -8,6 +8,7 @@ import {
   AfterRows,
   ArrowText,
   ChangeRows,
+  GroupRows,
   SaveNotice,
   type BarNotice,
   type DraftWords,
@@ -55,6 +56,7 @@ export function AccessChanges({
         </p>
       )}
       <ChangeRows rows={words.opens} />
+      <GroupRows groups={words.groups} />
       <AfterRows words={words} />
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">

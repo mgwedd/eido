@@ -10,6 +10,7 @@ import {
   AREA_WORDS,
   decide,
   groupAreas,
+  groupChanges,
   groupThing,
   itemThing,
   joinReading,
@@ -32,6 +33,7 @@ import {
   type GateAccessLine,
   type GateAccessRules,
   type GateAccessView,
+  type GroupChange,
 } from "@eido/schemas"
 
 // Editing the access rules (ADR 0023). Every question about who gets what goes to the shared
@@ -536,15 +538,26 @@ export const changesOf = (
   )
 }
 
+/** The groups whose name stands for something else in the draft, whether or not a rule names them. */
+export const groupsChanged = (
+  saved: GateAccessRules,
+  draft: GateAccessRules
+): GroupChange[] =>
+  saved.groups === draft.groups ? [] : groupChanges([saved], draft)
+
 /**
- * How saving is confirmed: the passkey exactly when something opens. Rules eido could not verify
- * are nobody's yet, so putting any in their place is signed too.
+ * How saving is confirmed: the passkey exactly when something opens, or a name comes to stand for
+ * something else. Rules eido could not verify are nobody's yet, so putting any in their place is
+ * signed too.
  */
 export const saveStrength = (
   view: Pick<GateAccessView, "verified">,
-  changes: readonly AccessChange[]
+  changes: readonly AccessChange[],
+  groups: readonly GroupChange[]
 ): AccessConfirm =>
-  !view.verified || changes.some((change) => change.wider) ? "passkey" : "tap"
+  !view.verified || groups.length > 0 || changes.some((change) => change.wider)
+    ? "passkey"
+    : "tap"
 
 /** The rules that hold back what the main dial would give, and those that go further than it. */
 export function besideDial(rules: GateAccessRules): {

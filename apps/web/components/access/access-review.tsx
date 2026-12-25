@@ -22,7 +22,12 @@ import {
 import { AccessCarried } from "@/components/access/access-carried"
 import { useUnsavedWork } from "@/components/things/context"
 import type { AccessSave } from "@/lib/access/api"
-import { changesOf, partiesOf, saveStrength } from "@/lib/access/draft"
+import {
+  changesOf,
+  groupsChanged,
+  partiesOf,
+  saveStrength,
+} from "@/lib/access/draft"
 import { hiddenInAll, leavesMac, offerRow } from "@/lib/access/changes"
 import { offWords } from "@/lib/access/extra"
 
@@ -70,6 +75,8 @@ export function AccessReview({
   const taken = (ids: readonly string[]) =>
     takeOffers(rules, chosen, parties, new Set(ids))
   const opened = taken(picked.map((offer) => offer.id))
+  const strengthOf = (next: typeof rules) =>
+    saveStrength(view, changesOf(rules, next), groupsChanged(rules, next))
 
   function settle(outcome: AccessSave, what: "open" | "keep") {
     setBusy(null)
@@ -83,9 +90,7 @@ export function AccessReview({
     setBusy(what)
     setNotice(null)
     const next = what === "open" ? opened : taken([])
-    const strength = signed
-      ? "passkey"
-      : saveStrength(view, changesOf(rules, next))
+    const strength = signed ? "passkey" : strengthOf(next)
     settle(await onSave({ rules: next, replaces: view.hash }, strength), what)
   }
 
@@ -148,9 +153,7 @@ export function AccessReview({
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">
         <ConfirmButton
-          strength={
-            signed ? "passkey" : saveStrength(view, changesOf(rules, opened))
-          }
+          strength={signed ? "passkey" : strengthOf(opened)}
           action="Allow"
           className="min-h-11"
           busy={busy === "open"}

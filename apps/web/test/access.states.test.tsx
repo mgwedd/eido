@@ -246,6 +246,7 @@ const OPENS: DraftWords = {
     },
   ],
   closes: [],
+  groups: [],
   gone: [],
   drops: 0,
 }

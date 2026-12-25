@@ -65,6 +65,7 @@ import {
   changeRows,
   dialWords,
   goneRules,
+  groupRow,
   outsideNames,
   ruleName,
 } from "@/lib/access/changes"
@@ -73,6 +74,7 @@ import {
   closePair,
   drawLine,
   levelAt,
+  groupsChanged,
   lineOf,
   nameOf,
   partiesOf,
@@ -132,7 +134,7 @@ const NEXT = "[data-next]"
 
 /** What a draft would do, in one breath. */
 function inWords(
-  { dial, opens, closes, gone }: DraftWords,
+  { dial, opens, closes, gone, groups }: DraftWords,
   strength: AccessConfirm
 ): string {
   const rows = opens.length > 0 ? opens : closes
@@ -140,9 +142,12 @@ function inWords(
     dial === undefined ? "" : `${dial}.`,
     rows.length === 0
       ? gone.length === 0
-        ? "Nothing changes for anyone."
+        ? groups.length === 0
+          ? "Nothing changes for anyone."
+          : ""
         : `Removes your rule for ${shortList(gone)}.`
       : `${opens.length > 0 ? "Opens" : "Closes"}: ${shortList(rows.map(({ name, text }) => `${name}, ${text}`))}.`,
+    ...groups.map(groupRow).map(({ name, text }) => `${name}: ${text}.`),
     strength === "passkey" ? "Needs your passkey." : "",
   ].filter((part) => part !== "")
   return aloud(said.join(" "))
@@ -264,9 +269,16 @@ export function AccessEditor({
   const edited = !sameRules(saved, draft)
   useUnsavedWork(edited)
   const pending = edited || !view.verified
-  const strengthOf = (found: typeof changes): AccessConfirm =>
-    refused === draft ? "passkey" : saveStrength(view, found)
-  const strength = strengthOf(changes)
+  const groups = React.useMemo(
+    () => groupsChanged(saved, settled),
+    [saved, settled]
+  )
+  const strengthOf = (
+    found: typeof changes,
+    named: typeof groups
+  ): AccessConfirm =>
+    refused === draft ? "passkey" : saveStrength(view, found, named)
+  const strength = strengthOf(changes, groups)
 
   const carried = (view.carried ?? []).length > 0
   // What a closing would drop of what waits. The gate is asked only where something waits.
@@ -449,7 +461,7 @@ export function AccessEditor({
     setNotice(null)
     // The button can be pressed before what changed is worked out again.
     const found = settled === draft ? changes : changesOf(saved, draft)
-    const asked = strengthOf(found)
+    const asked = strengthOf(found, groupsChanged(saved, draft))
     const outcome = await onSave({ rules: draft, replaces: view.hash }, asked)
     settle(outcome, {
       keep: false,
@@ -535,12 +547,13 @@ export function AccessEditor({
       ...(dial === undefined ? {} : { dial }),
       opens: rows.filter((row) => row.wider),
       closes: rows.filter((row) => !row.wider),
+      groups,
       gone: goneRules(saved, settled),
       drops: drops ?? roughly,
       ...(outside === undefined ? {} : { outside }),
       ...(off === undefined ? {} : { off }),
     }
-  }, [pending, saved, settled, changes, parties, view, drops, strength])
+  }, [pending, saved, settled, changes, groups, parties, view, drops, strength])
   // Read out once the owner stops changing things, and not at every step of a drag.
   const readOut = useSettled(
     words === undefined ? "" : inWords(words, strength),

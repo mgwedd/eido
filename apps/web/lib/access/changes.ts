@@ -13,6 +13,7 @@ import {
   type AccessHide,
   type AccessOffer,
   type GateAccessRules,
+  type GroupChange,
 } from "@eido/schemas"
 import {
   areasFor,
@@ -198,6 +199,31 @@ export function changeRows(
       wider,
     }
   })
+}
+
+/** "Ada Moreau: now also other@example.com", so that a signature over a name says who it is. */
+export function groupRow({ was, group }: GroupChange): {
+  name: string
+  text: string
+} {
+  const more = group.match.filter((entry) => !was.match.includes(entry))
+  const gone = was.match.filter((entry) => !group.match.includes(entry))
+  return {
+    name: was.name,
+    text: [
+      group.name === was.name ? "" : `now called ${group.name}`,
+      group.kind === was.kind ? "" : `now a ${group.kind}`,
+      more.length === 0 ? "" : `now also ${more.join(", ")}`,
+      gone.length === 0 ? "" : `no longer ${gone.join(", ")}`,
+      group.about === was.about
+        ? ""
+        : group.about === ""
+          ? "no longer described"
+          : `now about “${group.about}”`,
+    ]
+      .filter((part) => part !== "")
+      .join("; "),
+  }
 }
 
 /** The rules in force that the draft no longer has, by name. */

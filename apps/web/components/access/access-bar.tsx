@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 
-import type { AccessConfirm } from "@eido/schemas"
+import type { AccessConfirm, GroupChange } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
@@ -13,6 +13,7 @@ import {
   ARROW,
   ARROW_ALOUD,
   BAR_ROWS,
+  groupRow,
   leavesMac,
   type ChangeRow,
 } from "@/lib/access/changes"
@@ -152,6 +153,23 @@ export function ChangeRows({ rows }: { rows: readonly ChangeRow[] }) {
   )
 }
 
+/** The names a draft changes, each with who or what it stands for now. */
+export function GroupRows({ groups }: { groups: readonly GroupChange[] }) {
+  if (groups.length === 0) return null
+  return (
+    <ul className="flex flex-col gap-1">
+      {groups.map((change) => {
+        const { name, text } = groupRow(change)
+        return (
+          <li key={change.group.id} className="break-words">
+            <span className="font-medium">{name}:</span> {text}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** "Email, Texts, Money and 2 more". */
 export function shortList(names: readonly string[]): string {
   const more = names.length - BAR_ROWS
@@ -166,6 +184,8 @@ export type DraftWords = {
   dial?: string
   opens: readonly ChangeRow[]
   closes: readonly ChangeRow[]
+  /** Names that come to stand for someone or something else. */
+  groups: readonly GroupChange[]
   /** Rules in force that it takes out. */
   gone: readonly string[]
   /** How many waiting changes it drops. */
@@ -182,8 +202,11 @@ export const dropsWords = (drops: number): string =>
     : `${String(drops)} changes waiting for you will be dropped.`
 
 /** Whether there is more than the bar has room for, so the one list holds the button. */
-const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
-  opens.length > BAR_ROWS
+const needsList = ({
+  opens,
+  groups,
+}: Pick<DraftWords, "opens" | "groups">): boolean =>
+  opens.length + groups.length > BAR_ROWS
 
 /** The words between the rows and the button: what else goes, and what cannot be taken back. */
 export function AfterRows({ words }: { words: DraftWords }) {
@@ -258,7 +281,7 @@ export function AccessBar({
           )}
           {listed ? (
             <Button data-next className="min-h-11" onClick={onList}>
-              See all {words.opens.length}
+              See all {words.opens.length + words.groups.length}
             </Button>
           ) : (
             <ConfirmButton
@@ -277,9 +300,9 @@ export function AccessBar({
 }
 
 function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
-  const { dial, opens, closes, gone } = words
+  const { dial, opens, closes, gone, groups } = words
   const rows = opens.length > 0 ? opens : closes
-  const nothing = rows.length === 0 && gone.length === 0
+  const nothing = rows.length === 0 && gone.length === 0 && groups.length === 0
   return (
     <>
       {dial === undefined ? null : (
@@ -288,7 +311,11 @@ function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
         </p>
       )}
       {listed ? (
-        <p>This opens {opens.length} things.</p>
+        <p>
+          {groups.length === 0
+            ? `This opens ${String(opens.length)} things.`
+            : `This changes ${String(opens.length + groups.length)} things.`}
+        </p>
       ) : (
         <>
           <ChangeRows rows={rows.slice(0, BAR_ROWS)} />
@@ -297,6 +324,7 @@ function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
               Less: {shortList(rows.slice(BAR_ROWS).map((row) => row.name))}.
             </p>
           ) : null}
+          <GroupRows groups={groups} />
           {nothing ? <p>Nothing changes for anyone.</p> : null}
           <AfterRows words={words} />
         </>

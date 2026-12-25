@@ -693,7 +693,44 @@ export const accessChanges = (
 
 const NO_RULES: GateAccessRules = { edition: 1, dial: 0, groups: [], lines: [] }
 
-/** Whether new rules let any party get or do more anywhere. They then need the owner's passkey. */
+/** A group that now stands for something the owner has not seen, and what it was. */
+export type GroupChange = { was: GateAccessGroup; group: GateAccessGroup }
+
+const nameKey = ({ name }: GateAccessGroup) => name.trim().toLowerCase()
+
+/** Whether a group's name now stands for someone or something it did not, or it has another name. */
+const meansMore = (was: GateAccessGroup, group: GateAccessGroup): boolean =>
+  group.kind !== was.kind ||
+  group.name !== was.name ||
+  group.match.some((entry) => !was.match.includes(entry)) ||
+  (group.kind === "topic" && group.about !== was.about)
+
+/**
+ * The groups that mean more than they did in some layer of the rules in force. A signature over a
+ * rule shows the name of its group and not who is in it, so what a name stands for changes with a
+ * signature too, also while no rule names it. A group that is new, but has the name of one that is
+ * or was there, is held to that one. One that only lost an address is not here: where a rule names
+ * it, `redefined` counts that.
+ */
+export const groupChanges = (
+  before: readonly GateAccessRules[],
+  after: GateAccessRules
+): GroupChange[] =>
+  after.groups.flatMap((group) => {
+    const known = before.flatMap(({ groups }) => {
+      const own = groups.find(({ id }) => id === group.id)
+      return own === undefined
+        ? groups.filter((one) => nameKey(one) === nameKey(group))
+        : [own]
+    })
+    const was = known.find((one) => meansMore(one, group))
+    return was === undefined ? [] : [{ was, group }]
+  })
+
+/**
+ * Whether new rules let any party get or do more anywhere, or change what a group stands for. They
+ * then need the owner's passkey.
+ */
 export function opensAccess(
   before: readonly GateAccessRules[],
   after: readonly GateAccessRules[],
@@ -702,7 +739,9 @@ export function opensAccess(
   const ended = (layers: readonly GateAccessRules[]) =>
     layers.some((rules) => rules.linesOnly === true)
   return (
-    (ended(before) && !ended(after)) || compare(before, after, parties).opens
+    (ended(before) && !ended(after)) ||
+    after.some((rules) => groupChanges(before, rules).length > 0) ||
+    compare(before, after, parties).opens
   )
 }
 
