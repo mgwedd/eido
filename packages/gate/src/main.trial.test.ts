@@ -32,6 +32,7 @@ import {
   ControlStoreLockedError,
   MemoryControlStore,
 } from "./internal/control-checkpoint"
+import { CLEAN_DB_FILE } from "./internal/clean/store"
 import {
   CONTROL_SCHEMA_VERSION,
   openControlDb,
@@ -369,6 +370,10 @@ describe("a trial of the whole gate", () => {
     const { answer } = await trial({ ...base(), ...keychain() })
     expect(answer.ok).toBe(true)
     expect([store.saves, store.value]).toEqual([0, undefined])
+    // Nor the text cleaner's file, which an update does not copy.
+    expect(existsSync(join(dataDir, CLEAN_DB_FILE))).toBe(false)
+    await live({ ...base(), ...keychain() })
+    expect(existsSync(join(dataDir, CLEAN_DB_FILE))).toBe(true)
   })
 })
 

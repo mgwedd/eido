@@ -11,6 +11,7 @@ import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
 import type { AssistantSurface, Fact } from "@eido/schemas"
+import type { CleanStore } from "../clean/store"
 import type { PassReaders } from "../pass/reader"
 import type { PassCommandStates } from "../pass/routes"
 import type { Seen } from "../health/seen"
@@ -70,4 +71,6 @@ export type PhoneState = {
   seen?: Seen
   /** The gate's facts and core's, for the guided setup and the doctor. */
   facts?: () => Promise<readonly Fact[]>
+  /** The text cleaner's saved way back; undefined without a gate vault to seal it. */
+  clean?: CleanStore
 }

@@ -68,6 +68,7 @@ import { createEarlyWork } from "./ask/early"
 import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
+import { cleanNames as findCleanNames } from "./clean/names"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
 import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
@@ -2545,6 +2546,12 @@ export async function serveDataPlane(
             },
           })
         }
+  // The text stays on the Mac whatever the owner's model routes say: the local queue only.
+  const cleanNames = (text: string) =>
+    findCleanNames(text, {
+      db: plane.db,
+      ...(modelBaseUrl === undefined ? {} : { queue: plane.getLocalQueue }),
+    })
   const draftReply =
     modelBaseUrl === undefined
       ? undefined
@@ -2653,6 +2660,7 @@ export async function serveDataPlane(
       ? {}
       : { ask: early.first(ask), onOpened: early.opened }),
     ...(voiceTurn === undefined ? {} : { voiceTurn: early.first(voiceTurn) }),
+    cleanNames: early.first(cleanNames),
     ...(draftReply === undefined
       ? {}
       : { draftReply: early.first(draftReply) }),

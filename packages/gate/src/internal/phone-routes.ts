@@ -154,6 +154,13 @@ import {
   updateSeenRoute,
 } from "./phone/update"
 import { setupRoute } from "./phone/setup"
+import {
+  cleanDeleteRoute,
+  cleanFindRoute,
+  cleanRestoreRoute,
+  cleanSaveRoute,
+  cleanSavedRoute,
+} from "./clean/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -293,6 +300,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/setup/records", tier: "session" },
   { method: "POST", path: "/setup/settings", tier: "elevated" },
   { method: "POST", path: "/setup/repairs", tier: "elevated" },
+  { method: "POST", path: "/clean/find", tier: "session" },
+  { method: "GET", path: "/clean/saved", tier: "session" },
+  { method: "POST", path: "/clean/save", tier: "session" },
+  { method: "POST", path: "/clean/delete", tier: "session" },
+  { method: "POST", path: "/clean/restore", tier: "session" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
   { method: "POST", path: "/admin/stack/stop", tier: "session" },
@@ -626,6 +638,17 @@ function route(
     case "/setup/settings":
     case "/setup/repairs":
       return setupRoute(state, path, request)
+    // The text cleaner: finds a text's private details, and keeps the way back on this Mac.
+    case "/clean/find":
+      return cleanFindRoute(request, state)
+    case "/clean/saved":
+      return cleanSavedRoute(state)
+    case "/clean/save":
+      return cleanSaveRoute(request, state)
+    case "/clean/delete":
+      return cleanDeleteRoute(request, state)
+    case "/clean/restore":
+      return cleanRestoreRoute(request, state)
     case "/admin/stack":
     case "/admin/stack/start":
     case "/admin/stack/stop":

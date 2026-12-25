@@ -37,6 +37,8 @@ var SENSITIVE_SEGMENTS = [
   "proton-drive",
   // What runs, what is offered and the signed update (ADR 0025).
   "update",
+  // The text cleaner: private details, and the way back to them.
+  "clean",
   // Which items hold a password someone wrote down (ADR 0023).
   "password-notice",
   "push",

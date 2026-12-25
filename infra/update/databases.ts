@@ -38,6 +38,10 @@ export type Database = {
  * Every database an update copies, tries and puts back. A later one is one more line. The file may
  * be missing, before the version that makes it has run or for good: going back then removes the one
  * the new version made. Its schema version is read from the file itself (`databaseState`).
+ *
+ * The text cleaner's `eido-clean.db` is left out on purpose: no copy of it may exist, or a text the
+ * owner deleted would come back (docs/text-cleaner.md). It stays as it is when an update goes back,
+ * and a trial does not open it.
  */
 // prettier-ignore
 export const DATABASES: readonly Database[] = [
