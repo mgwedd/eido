@@ -11,6 +11,8 @@ export type ConversationConfig = { digestIdleTtlMinutes?: number }
 
 export type DigestSweepDeps = {
   queue: CompactDeps["queue"]
+  /** The queue for a summary of these turns, when what they hold limits where it may run. */
+  queueFor?: (turns: readonly Turn[]) => CompactDeps["queue"]
   now: () => Date
   config?: ConversationConfig
 }
@@ -63,6 +65,12 @@ export function storedSummary(
         { summary, coveredTurns: covered.length }
       )
     },
+    inUse: (turns) => {
+      const ids = new Set(
+        store.turnsForModel(conversationId).map(({ id }) => id)
+      )
+      return turns.filter(({ id }) => ids.has(id))
+    },
   }
 }
 
@@ -71,7 +79,7 @@ export function storedSummary(
  * the model gets its final compaction through the background lane, stored as its one digest
  * (superseding an older one). A digest is stamped with the fingerprint of the turns it
  * summarized, so a turn that arrives mid-build leaves it stale rather than wrong. One left out
- * mid-build has the digest refused, and the next run builds it from what remains. A rebuild
+ * mid-build ends the build, and the next run makes it from what remains. A rebuild
  * folds only the turns added since into the old digest's summary, which may be one that a
  * question in a long conversation left behind (`storedSummary`).
  */
@@ -86,11 +94,16 @@ export async function runDigestSweep(
     const turns = store.turnsForModel(conversationId)
     const summarized = await summarizeTurns(
       turns,
-      { queue: deps.queue, lane: "background" },
+      {
+        queue: deps.queueFor?.(turns) ?? deps.queue,
+        lane: "background",
+        stored: storedSummary(store, conversationId, deps.now),
+      },
       DEFAULT_SUMMARY_CHUNK_TOKENS,
       resumable(store, conversationId, turns)
     )
     if (!summarized.ok) {
+      if (summarized.error.kind === "left_out") continue
       result.failed.push({ conversationId, error: summarized.error })
       continue
     }
