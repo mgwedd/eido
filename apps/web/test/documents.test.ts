@@ -57,6 +57,7 @@ describe("documents lib", () => {
   test.each([
     ["gmail", "application/pdf", "Gmail attachment"],
     ["gmail", "message/rfc822", "Gmail"],
+    ["gmail", "application/x-eido-mail-not-read", "Gmail"],
     ["proton", "application/pdf", "Proton attachment"],
     ["proton", "message/rfc822", "Proton Mail"],
     ["drive", "application/pdf", "Google Drive"],
@@ -72,6 +73,7 @@ describe("documents lib", () => {
     expect(type("application/x-eido-message")).toBe("Text message")
     expect(type("application/pdf")).toBe("PDF")
     expect(type("text/csv")).toBe("text/csv")
+    expect(type("application/x-eido-mail-not-read")).toBe("Email, not read")
     expect(type("application/x-eido-things-todo", "invoice")).toBe("invoice")
   })
 

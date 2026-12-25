@@ -40,6 +40,7 @@ const TYPE_LABELS: Readonly<Record<string, string>> = {
   "application/x-eido-calendar-event": "Event",
   "application/x-eido-message": "Text message",
   "application/x-eido-proton-skipped": "Email, not read",
+  "application/x-eido-mail-not-read": "Email, not read",
   "message/rfc822": "Email",
   "application/pdf": "PDF",
 }
@@ -70,7 +71,10 @@ export function formatDocumentDate(isoString: string): string {
 
 /** The source a document came from; a file that came with an email says so. */
 export function formatDocumentSource(source: string, mime: string): string {
-  if (mime !== "message/rfc822") {
+  if (
+    mime !== "message/rfc822" &&
+    mime !== "application/x-eido-mail-not-read"
+  ) {
     if (source === "gmail") return "Gmail attachment"
     if (source === "proton") return "Proton attachment"
   }
