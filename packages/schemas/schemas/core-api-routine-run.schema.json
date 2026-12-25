@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiRoutineRun",
-  "description": "One run of a routine. `skipped`: its time passed while the Mac was asleep or off, and the routine says to leave those out.",
+  "description": "One run of a routine. `skipped`: it never began, for the reason in `leftOut`.",
   "type": "object",
   "properties": {
     "slot": {
@@ -16,6 +16,11 @@
     "state": {
       "type": "string",
       "enum": ["running", "done", "skipped"]
+    },
+    "leftOut": {
+      "type": "string",
+      "enum": ["asleep", "ended", "newer"],
+      "description": "Only of a skipped run. `asleep`: its time passed while the Mac was asleep or off, and the routine says to leave those out. `ended`: the routine had ended or was off by then. `newer`: a later run came before it could begin."
     },
     "late": {
       "type": "boolean",
