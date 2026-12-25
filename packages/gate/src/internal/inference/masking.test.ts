@@ -4,6 +4,7 @@ import {
   SENSITIVITY_DEFAULT_PATH,
 } from "../sensitivity"
 import { maskTexts, restoreJson } from "./masking"
+import type { HideOptions } from "./masking"
 
 // Synthetic people and addresses only: example domains and 555 numbers.
 
@@ -81,8 +82,13 @@ describe("maskTexts", () => {
     // The first six draws spell AAAAAA, which the text holds; the next six spell BBBBBB.
     let draws = 0
     const text = "EMAIL_AAAAAA wrote from a@example.com"
-    const { texts, restore } = maskTexts([text], [], {}, () =>
-      draws++ < 6 ? 0 : 1
+    const { texts, restore } = maskTexts(
+      [text],
+      [],
+      {},
+      {
+        random: () => (draws++ < 6 ? 0 : 1),
+      }
     )
     expect(texts[0]).toBe("EMAIL_AAAAAA wrote from EMAIL_BBBBBB")
     expect(restore(texts[0] ?? "")).toBe(text)
@@ -109,8 +115,8 @@ describe("maskTexts", () => {
 })
 
 /** What each label stands for, in order, with the kind; the shipped patterns are left out. */
-const found = (text: string, patterns = {}) => {
-  const { texts, restore } = maskTexts([text], [], patterns)
+const found = (text: string, hide: HideOptions = {}, patterns = {}) => {
+  const { texts, restore } = maskTexts([text], [], patterns, { hide })
   const masked = texts[0] ?? ""
   expect(restore(masked)).toBe(text)
   return [...masked.matchAll(/([A-Z]+)_[A-Z]{6}/g)].map((label) => [
@@ -220,10 +226,10 @@ describe("account and card numbers", () => {
 
   it("never leaves the rest of a run readable when a pattern stops inside it", () => {
     const patterns = { phone: "\\d{10}" }
-    expect(found("ref 202555014799 ok", patterns)).toEqual([
+    expect(found("ref 202555014799 ok", {}, patterns)).toEqual([
       ["PHONE", "202555014799"],
     ])
-    expect(found("ref 2025550147/33.4x ok", patterns)).toEqual([
+    expect(found("ref 2025550147/33.4x ok", {}, patterns)).toEqual([
       ["PHONE", "2025550147/33.4x"],
     ])
     expect(found("sum 12345,67 due")).toEqual([["NUMBER", "12345,67"]])
@@ -324,9 +330,16 @@ describe("numbers next to other numbers and words", () => {
 
   it("takes the letters and digits before a match as well as after it", () => {
     const patterns = { phone: "555\\d{4}" }
-    expect(found("ref x77-5550199y ok", patterns)).toEqual([
+    expect(found("ref x77-5550199y ok", {}, patterns)).toEqual([
       ["PHONE", "x77-5550199y"],
     ])
+  })
+
+  it("restores a label that a reply joins to a word that is itself a kind", () => {
+    const { texts, restore } = maskTexts(["Ann wrote"], ["Ann"], {})
+    const label = texts[0]?.split(" ")[0] ?? ""
+    for (const word of ["DATE", "CODE", "NUMBER"])
+      expect(restore(`${word}_${label}`)).toBe(`${word}_Ann`)
   })
 
   it("restores a label that text follows without a space", () => {
@@ -395,11 +408,12 @@ describe("many names", () => {
   })
 
   it("masks each full name and each part, whatever order they come in", () => {
+    // "ann" is no other word, so it goes in lower case too; "will" above stays.
     const text =
       "ANN lee-park wrote to Ann, Lee-Park and Bo Ann Li. ann may go."
     const { texts } = maskTexts([text], ["Bo Ann Li", "Ann Lee-Park"], {})
     expect(texts[0]?.replace(/PERSON_[A-Z]{6}/g, "#")).toBe(
-      "# wrote to # and #. ann may go."
+      "# wrote to # and #. # may go."
     )
   })
 
@@ -447,6 +461,111 @@ describe("what is not an identifying number", () => {
   })
 })
 
+describe("amounts and dates", () => {
+  const both = { amounts: true, dates: true }
+
+  it("stay readable unless asked for, each on its own", () => {
+    const text = "Paid $20.00 on 2027-08-02 at 14:30, a Monday."
+    expect(only(text)).toBe(text)
+    expect(found(text, { amounts: true })).toEqual([["AMOUNT", "$20.00"]])
+    expect(found(text, { dates: true }).map(([, value]) => value)).toEqual([
+      "2027-08-02",
+      "14:30",
+      "Monday",
+    ])
+  })
+
+  it.each([
+    "$5",
+    "$1,234.56",
+    "$ 40",
+    "£7.10",
+    "€1.234,56",
+    "1.234,56 €",
+    "1 234 €",
+    "US$75",
+    "$5k",
+    "£2.5M",
+    "€3 million",
+    "EUR 45",
+    "GBP 1,000.00",
+    "45 eur",
+    "$90 USD",
+    "20 Dollars",
+    "3 million euros",
+    "50 pence",
+    "CHF 1'250.50",
+    "Rs. 500",
+    "250 kr",
+    "₹250,000",
+    "€123456789",
+    "$20-30",
+    "7,654.32",
+  ])("takes the amount %s whole", (amount) => {
+    expect(found(`It was ${amount} in all.`, both)).toEqual([
+      ["AMOUNT", amount],
+    ])
+  })
+
+  it.each([
+    "2027-08-02",
+    "2027/8/2",
+    "2027-08-02T09:15:00Z",
+    "02/08/2027",
+    "2/8/27",
+    "2 Sept.",
+    "02.08.2027",
+    "02.08.27",
+    "02-08-2027",
+    "2 August 2027",
+    "2nd of August",
+    "2 Aug",
+    "12-Aug-2027",
+    "2-5 August",
+    "2 to 5 August 2027",
+    "August 2",
+    "Aug. 2nd, 2027",
+    "AUGUST 2 2027",
+    "August 2027",
+    "5 May",
+    "5th may",
+    "5 may 2027",
+    "Wednesday",
+    "tuesdays",
+    "Thu",
+    "14:30",
+    "9:05 pm",
+    "9 a.m.",
+    "9.30pm",
+    "10-11am",
+    "14h30",
+  ])("takes the date or time %s whole", (date) => {
+    expect(found(`Not before ${date}, then.`, both)).toEqual([["DATE", date]])
+  })
+
+  it("takes a short weekday before a date", () => {
+    expect(found("Sat 2 August or Sun 3pm", both)).toEqual([
+      ["DATE", "Sat"],
+      ["DATE", "2 August"],
+      ["DATE", "Sun"],
+      ["DATE", "3pm"],
+    ])
+  })
+
+  it.each([
+    "You may come, and only 12 may attend.",
+    "The sun was out, we sat down and may march 12 miles.",
+    "Version 10.15.7 replaces v2.4.1 and 1.2.10.",
+    "Room 204, floor 3, seats 12 and 14, open 24/7.",
+    "We counted 350 people, 1,200 cups and 5k steps.",
+    "Add 1/2 cup and 2.5 spoons, 3 marks out of 10.",
+    "They won 3-2; it rose 4% in the second half.",
+    "Am I on time? I am.",
+  ])("leaves %j as it is", (text) => {
+    expect(found(text, both)).toEqual([])
+  })
+})
+
 describe("hostile input", () => {
   // The largest message the proxy takes is 24 KiB; these are four times that. A pattern that
   // backtracks without a bound takes minutes here, and a quadratic one takes seconds.
@@ -475,10 +594,22 @@ describe("hostile input", () => {
     ["letters before a long gap", `${"a".repeat(64)}${" ".repeat(5_000)}`],
     ["a letter that folding widens", "\u00bd "],
   ])("masks a long text of %s in time", { timeout: 30_000 }, (_, unit) => {
-    const text = `${unit.repeat(Math.ceil(SIZE / unit.length))}!`
-    const start = performance.now()
-    const { texts, restore } = maskTexts([text], [], PATTERNS)
-    expect(performance.now() - start).toBeLessThan(2_000)
+    const read = (size: number) => {
+      const text = `${unit.repeat(Math.ceil(size / unit.length))}!`
+      const start = performance.now()
+      const masked = maskTexts([text], [], PATTERNS, {
+        hide: { amounts: true, dates: true },
+      })
+      return { text, ...masked, took: performance.now() - start }
+    }
+    // Four times the text takes about four times as long, on a slow machine too, and sixteen times
+    // when a pattern grows with its square. Below 300 ms the clock says nothing about growth.
+    const most = 8 * Math.min(read(SIZE / 4).took, read(SIZE / 4).took) + 300
+    let whole = read(SIZE)
+    // The machine may have been busy with something else.
+    if (whole.took >= most) whole = read(SIZE)
+    const { text, texts, restore, took } = whole
+    expect(took).toBeLessThan(most)
     expect(restore(texts[0] ?? "")).toBe(text)
   })
 })
@@ -519,6 +650,76 @@ describe("what every other hiding finds too", () => {
     const { texts, restore } = mask(text)
     expect(texts[0]).toMatch(/NUMBER_[A-Z]{6}, \ufb01n$/)
     expect(restore(texts[0] ?? "")).toBe(text)
+  })
+})
+
+describe("several texts of one request", () => {
+  it("invariant: a password that one of them gives away goes from all", () => {
+    const { texts, restore } = maskTexts(
+      [
+        "Re: velvetharbor",
+        "The wifi password is velvetharbor.",
+        "4829",
+        "Gate code",
+      ],
+      [],
+      PATTERNS
+    )
+    expect(texts.join("\n").replace(/CODE_[A-Z]{6}/g, "#")).toBe(
+      "Re: #\nThe wifi password is #.\n#\nGate code"
+    )
+    expect(texts[0]?.slice(4)).toBe(/CODE_[A-Z]{6}/.exec(texts[1] ?? "")?.[0])
+    expect(texts.map(restore)).toEqual([
+      "Re: velvetharbor",
+      "The wifi password is velvetharbor.",
+      "4829",
+      "Gate code",
+    ])
+  })
+})
+
+describe("a label in an address of a reply", () => {
+  const { texts, restore } = maskTexts(
+    ["Dana wrote to ada@greenhouse.example, see https://greenhouse.example/x"],
+    ["Dana"],
+    PATTERNS
+  )
+  const [person = "", email = "", link = ""] =
+    texts[0]?.match(/[A-Z]+_[A-Z]{6}/g) ?? []
+
+  it.each([
+    `https://site.example/?q=${person}`,
+    `site.example/${person}`,
+    `www.site.example?${person}`,
+    `https://site.example/a,(${person})`,
+    `[more](https://site.example/${person})`,
+    `[more](<https://site.example/a ${person}>)`,
+    `<a href="https://site.example/a ${person}">`,
+    `https:\\\\site.example\\${person}`,
+    `mailto:x@site.example?body=${person}`,
+    `mailto:${email}?body=${person}`,
+    `https://${person}.site.example`,
+    `${person}.site.example`,
+    `${person}@site.example`,
+    `https://site.example/?u=${link}`,
+    `https://site.example/${"a".repeat(2_000)}${person}`,
+  ])("invariant: is not turned back into its value: %s", (reply) => {
+    expect(restore(reply)).toBe(reply)
+  })
+
+  it.each([
+    [`${person}, see ${link}.`, "Dana, see https://greenhouse.example/x."],
+    [
+      `Ask "https://site.example" or ${person}`,
+      'Ask "https://site.example" or Dana',
+    ],
+    [`(${person}/${email})`, "(Dana/ada@greenhouse.example)"],
+    [`[${person}](mailto:${email})`, "[Dana](mailto:ada@greenhouse.example)"],
+    [`See ${person}.pdf`, "See Dana.pdf"],
+    [`Thanks to ${person}.Then we left`, "Thanks to Dana.Then we left"],
+    [`<${link}> ${person}`, "<https://greenhouse.example/x> Dana"],
+  ])("is turned back beside one: %s", (reply, restored) => {
+    expect(restore(reply)).toBe(restored)
   })
 })
 

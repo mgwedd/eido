@@ -7,7 +7,6 @@ import {
   FolderPlus,
   Info,
   Search,
-  XCircle,
 } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
@@ -17,6 +16,8 @@ import { Card, CardContent, CardTitle } from "@eido/ui/components/card"
 import { Input } from "@eido/ui/components/input"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
+import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   addDocuments,
   createCollection,
@@ -28,7 +29,9 @@ import {
 import { formatDocumentDate } from "@/lib/documents"
 import { thingHref } from "@/lib/things"
 
-const ADD_FAILED = "Couldn't add documents. Nothing changed."
+const LOAD_FAILED = "Couldn't load your collections."
+const START_FAILED = "Couldn't start the chat."
+const ADD_FAILED = "Couldn't add every document."
 
 type Step =
   | { kind: "choice" }
@@ -37,7 +40,7 @@ type Step =
   | { kind: "working"; message: string }
   | { kind: "stored" }
   | { kind: "added"; collection: Collection; count: number }
-  | { kind: "error"; retry: () => void }
+  | { kind: "error"; message: string; retry: () => void }
   | { kind: "closed" }
 
 type Picker =
@@ -110,28 +113,6 @@ function Outcome({
   )
 }
 
-function Failure({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <Alert role="none" variant="destructive">
-      <XCircle aria-hidden />
-      <AlertDescription role="alert" className="text-destructive">
-        <b className="font-medium">{message}</b>
-      </AlertDescription>
-      <AlertAction>
-        <Button size="sm" variant="outline" onClick={onRetry}>
-          Retry
-        </Button>
-      </AlertAction>
-    </Alert>
-  )
-}
-
 function CollectionOptions({
   picker,
   onSelect,
@@ -166,7 +147,7 @@ function CollectionOptions({
             )}
           >
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-foreground">
+              <span className="break-words text-foreground">
                 {collection.name}
               </span>
               <span className="text-xs text-muted-foreground">
@@ -233,7 +214,7 @@ export function DocumentsCollect({
         return
       }
       if (result.status === "failed") {
-        setStep({ kind: "error", retry })
+        setStep({ kind: "error", message: START_FAILED, retry })
         return
       }
       created.current = result.collection
@@ -244,7 +225,7 @@ export function DocumentsCollect({
     const threadId = added ? await startThread(collection.id, title) : null
     if (!mounted.current) return
     if (threadId === null) {
-      setStep({ kind: "error", retry })
+      setStep({ kind: "error", message: START_FAILED, retry })
       return
     }
     onOpenThread(threadId)
@@ -260,7 +241,11 @@ export function DocumentsCollect({
     setStep(
       added
         ? { kind: "added", collection, count: total }
-        : { kind: "error", retry: () => void addTo(collection) }
+        : {
+            kind: "error",
+            message: ADD_FAILED,
+            retry: () => void addTo(collection),
+          }
     )
   }
 
@@ -275,7 +260,7 @@ export function DocumentsCollect({
             <CardTitle>{documentCount(total)} ready</CardTitle>
             <Option
               icon={<FileText className="size-4" />}
-              title="Store for later"
+              title="Keep in Documents"
               onClick={() => setStep({ kind: "stored" })}
             />
             <Option
@@ -317,14 +302,9 @@ export function DocumentsCollect({
               />
             </label>
             {step.taken ? (
-              <Alert role="none" variant="destructive">
-                <XCircle aria-hidden />
-                <AlertDescription role="alert" className="text-destructive">
-                  <b className="font-medium">
-                    A collection named {trimmed} already exists.
-                  </b>
-                </AlertDescription>
-              </Alert>
+              <ProblemLine>
+                A collection named {trimmed} already exists.
+              </ProblemLine>
             ) : null}
             <Actions>
               <Button
@@ -356,18 +336,12 @@ export function DocumentsCollect({
               </div>
             ) : null}
             {picker.kind === "failed" ? (
-              <Failure message={ADD_FAILED} onRetry={openPicker} />
+              <ReadProblem text={LOAD_FAILED} onRetry={openPicker} />
             ) : null}
             {picker.kind === "ready" && picker.collections.length === 0 ? (
-              <div
-                role="status"
-                className="flex flex-col items-center gap-1 py-5 text-center"
-              >
-                <b className="font-medium">No collections yet</b>{" "}
-                <span className="text-sm text-muted-foreground">
-                  Ask about these documents to create one.
-                </span>
-              </div>
+              <p role="status" className="text-sm text-muted-foreground">
+                No collections yet. Ask about these documents to make one.
+              </p>
             ) : null}
             {picker.kind === "ready" && picker.collections.length > 0 ? (
               <CollectionOptions
@@ -407,11 +381,11 @@ export function DocumentsCollect({
 
         {step.kind === "stored" ? (
           <Outcome
-            message={`Stored ${documentCount(total)}.`}
+            message="Kept in Documents."
             action={
               <Button
-                size="sm"
                 variant="outline"
+                className="min-h-11"
                 onClick={() => setStep({ kind: "closed" })}
               >
                 Close
@@ -428,7 +402,10 @@ export function DocumentsCollect({
                 href={thingHref("collections", {
                   collection: step.collection.id,
                 })}
-                className={buttonVariants({ variant: "outline", size: "sm" })}
+                className={buttonVariants({
+                  variant: "outline",
+                  className: "min-h-11",
+                })}
               >
                 Open collection
               </Link>
@@ -437,7 +414,7 @@ export function DocumentsCollect({
         ) : null}
 
         {step.kind === "error" ? (
-          <Failure message={ADD_FAILED} onRetry={step.retry} />
+          <ReadProblem text={step.message} onRetry={step.retry} />
         ) : null}
       </CardContent>
     </Card>

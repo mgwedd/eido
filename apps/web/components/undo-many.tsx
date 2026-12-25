@@ -5,6 +5,7 @@ import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
 import { NotPutBack } from "@/components/not-put-back"
+import { ProblemLine } from "@/components/trace-lines"
 import { requestUndoRun, undoRunText, type RunUndoOutcome } from "@/lib/undo"
 
 /** How long to wait before asking about changes still being undone, and how often to ask. */
@@ -79,16 +80,13 @@ export function UndoManyResult({
       : undoRunText(items.map(({ outcome }) => outcome))
   return (
     <>
-      <span
-        role={said.attention ? "alert" : "status"}
-        className={
-          said.attention
-            ? "text-sm text-destructive"
-            : "text-sm text-muted-foreground"
-        }
-      >
-        {said.text}
-      </span>
+      {said.attention ? (
+        <ProblemLine>{said.text}</ProblemLine>
+      ) : (
+        <span role="status" className="text-sm text-muted-foreground">
+          {said.text}
+        </span>
+      )}
       {items.map(({ id, notPutBack }) =>
         notPutBack === undefined ? null : (
           <NotPutBack key={id} name={nameOf?.(id)} parts={notPutBack} />
@@ -98,7 +96,7 @@ export function UndoManyResult({
   )
 }
 
-/** The button: how many it takes back, of how many. */
+/** The button: how many it takes back, of how many. One alone needs no count. */
 export function UndoManyButton({
   count,
   of,
@@ -124,6 +122,8 @@ export function UndoManyButton({
       <Undo2 aria-hidden data-icon="inline-start" />
       {busy ? (
         <span role="status">Undoing…</span>
+      ) : of === 1 ? (
+        "Undo"
       ) : count === of ? (
         `Undo all ${String(count)}`
       ) : (

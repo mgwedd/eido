@@ -55,20 +55,20 @@ describe("connectorRow", () => {
   })
   test("open says why and what to check", () => {
     expect(connectorRow(protonMailOpen, NOW)).toEqual({
-      name: "Proton Mail (Bridge)",
+      name: "Proton Mail",
       mark: "stopped",
       status: "Paused",
       detail:
-        "Proton Bridge is not answering. Open Proton Mail Bridge on the Mac. Eido connects again within about a minute.",
+        "Proton Bridge is not answering. Open Proton Mail Bridge on the Mac. eido connects again within about a minute.",
       action: null,
     })
   })
-  test("degraded says why and when Eido tries again", () => {
+  test("degraded says why and when eido tries again", () => {
     expect(connectorRow(driveDegraded, NOW)).toEqual({
-      name: "Drive",
+      name: "Google Drive",
       mark: "stopped",
       status: "Paused",
-      detail: `Google did not answer. Eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
+      detail: `Google did not answer. eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
       action: null,
     })
   })
@@ -76,10 +76,10 @@ describe("connectorRow", () => {
     expect(
       connectorRow({ ...driveDisabled, lastError: "auth_failed" }, NOW)
     ).toEqual({
-      name: "Drive",
+      name: "Google Drive",
       mark: "stopped",
       status: "Disabled",
-      detail: "Google refused Eido's access. Sign in again.",
+      detail: "Google refused eido's access. Sign in again.",
       action: "Reconnect",
     })
   })
@@ -139,13 +139,13 @@ describe("catalogConnectorRows", () => {
     const rows = catalogConnectorRows([], NOW)
     expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
       ["Gmail", "Not connected", "Connect"],
-      ["Drive", "Not connected", "Connect"],
-      ["Proton Mail (Bridge)", "Not connected", "Connect"],
-      ["Proton Calendar (invitations via Bridge)", "Not connected", "Connect"],
-      ["SimpleFIN", "Not connected", "Connect"],
-      ["Local folders", "Not connected", "Connect"],
+      ["Google Drive", "Not connected", "Connect"],
+      ["Proton Mail", "Not connected", "Connect"],
+      ["Proton Calendar", "Not connected", "Connect"],
+      ["Bank", "Not connected", "Connect"],
+      ["Folders", "Not connected", "Connect"],
       ["Things", "Not connected", "Connect"],
-      ["Apple Calendar & Reminders", "Not connected", "Connect"],
+      ["Apple Calendar", "Not connected", "Connect"],
       ["Messages", "Not connected", null],
     ])
     expect(rows[0]).toMatchObject({
@@ -191,11 +191,11 @@ describe("stoppedConnections", () => {
     ).toEqual([
       {
         names: "Gmail",
-        why: "Google refused Eido's access.",
+        why: "Google refused eido's access.",
         href: "/?open=connections&connector=gmail",
       },
       {
-        names: "Things and Apple Calendar & Reminders",
+        names: "Things and Apple Calendar",
         why: "Your Mac is signed out.",
         href: "/?open=connections",
       },

@@ -143,7 +143,7 @@ describe("dates", () => {
     ]
     expect(datesIn(at(...lines), "calendar")).toBe("all")
     expect(datesIn(at(...lines), "email")).toBe("some")
-    expect(readings(at(...lines), "email")).toHaveLength(2)
+    expect(readings(at(...lines), "email")).toHaveLength(3)
     // An event with guests may be anyone's.
     const strangers = [
       line("area:calendar", 80),
@@ -155,10 +155,16 @@ describe("dates", () => {
     )
   })
 
-  it("come first, each part in the order it was in", () => {
-    expect(datedFirst([1, 2, 3, 4, 5], (n) => n % 2 === 0)).toEqual([
-      2, 4, 1, 3, 5,
-    ])
+  it("invariant: come first, and what has none comes last in an order that is not the one it had", () => {
+    const even = (n: number) => n % 2 === 0
+    const first = (items: number[]) => datedFirst(items, even, String)
+    const some = Array.from({ length: 20 }, (_, i) => i)
+    const once = first(some)
+    expect(once.slice(0, 10)).toEqual(some.filter(even))
+    expect(once.slice(10)).not.toEqual(some.filter((n) => !even(n)))
+    expect(new Set(once)).toEqual(new Set(some))
+    // Whatever order they come in: it goes by the item alone.
+    expect(first([...some].reverse()).slice(10)).toEqual(once.slice(10))
   })
 })
 

@@ -4,7 +4,7 @@ import {
   ACCESS_EDITIONS,
   ACCESS_HIDES,
   ACCESS_PARTIES,
-  actWords,
+  actShort,
   accessChanges,
   areaThing,
   AREA_WORDS,
@@ -14,6 +14,7 @@ import {
   itemThing,
   joinReading,
   levelWords,
+  shortLevelWords,
   mostAct,
   noWider,
   parseThing,
@@ -146,7 +147,7 @@ export function placeOf(
 }
 
 /** A kind of sender reads on from the words before it. */
-const midSentence = (group: GateAccessGroup): string =>
+export const midSentence = (group: GateAccessGroup): string =>
   group.kind === "sender"
     ? group.name.charAt(0).toLowerCase() + group.name.slice(1)
     : group.name
@@ -607,7 +608,16 @@ export const levelText = (
     ? levelWords(level, area)
     : level.act === 0
       ? "Changes nothing"
-      : actWords(party.id, area, level.act)
+      : actShort(level.act)
+
+/** The same where a node is small. What it leaves out, its line draws and its label says. */
+export const shortLevelText = (
+  party: AccessParty,
+  level: AccessDecision
+): string =>
+  party.reads || level.act > 0
+    ? shortLevelWords({ ...level, see: party.reads ? level.see : 0 })
+    : "Changes nothing"
 
 /** Whether two results look and work the same. */
 export const sameLevel = (a: AccessDecision, b: AccessDecision): boolean =>
@@ -675,7 +685,7 @@ export function shownExtras(
 }
 
 const sourceOf = (rules: GateAccessRules, from: string): string =>
-  from === "dial" ? "main dial" : `your ${nameOf(rules, from)} rule`
+  from === "dial" ? "the main dial" : `your ${nameOf(rules, from)} rule`
 
 /** Where one half of a result came from, for the rule it is shown on. Null when the main dial says it. */
 export const sourceWords = (
@@ -687,16 +697,18 @@ export const sourceWords = (
     ? "Set here"
     : from === "dial"
       ? null
-      : `From ${sourceOf(rules, from)}`
+      : `Set by ${sourceOf(rules, from)}`
 
-/** "Reading: main dial. Changes: your Email rule." */
+/** "Set by the main dial." Where two rules decide, it says which decides what. */
 export function decidedBy(
   rules: GateAccessRules,
   { readFrom, actFrom }: Pick<AccessDecision, "readFrom" | "actFrom">,
   acts: boolean
 ): string {
-  const read = `Reading: ${sourceOf(rules, readFrom)}.`
-  return acts ? `${read} Changes: ${sourceOf(rules, actFrom)}.` : read
+  const read = sourceOf(rules, readFrom)
+  return !acts || readFrom === actFrom
+    ? `Set by ${read}.`
+    : `What it gets is set by ${read}, what it may do by ${sourceOf(rules, actFrom)}.`
 }
 
 /** The group counting in one area more, or one less. All it can, for a person, is none named. */

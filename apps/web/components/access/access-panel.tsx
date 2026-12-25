@@ -9,10 +9,10 @@ import {
   actInWords,
   actTip,
   areasInWords,
-  areaThing,
   AREA_WORDS,
   groupAreas,
   mostAct,
+  parseThing,
   possibleAreas,
   seeInWords,
   SENDER_KINDS,
@@ -23,7 +23,7 @@ import {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Toggle } from "@eido/ui/components/toggle"
-import { dropsWords, shortList } from "@/components/access/access-bar"
+import { shortList } from "@/components/access/access-bar"
 import { AccessBench, type TryAccess } from "@/components/access/access-bench"
 import {
   AccessControls,
@@ -34,17 +34,15 @@ import type { AccessSelection } from "@/components/access/access-graph"
 import { AccessSentence } from "@/components/access/access-sentence"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
-import { guessWords, ruleName } from "@/lib/access/changes"
+import { aboutWords, guessWords, ruleName } from "@/lib/access/changes"
 import {
   groupOf,
   levelAt,
   lineOf,
-  nameOf,
   onlyCloses,
   partsOf,
   placeOf,
   removeLine,
-  stillGives,
   toggleArea,
   type Still,
   type AccessPair,
@@ -87,14 +85,14 @@ function tipsFor(
       ? [
           {
             label: "About topics",
-            text: "A topic is a guess. When Eido isn’t sure it keeps the item back, and a topic never lets a change skip asking you.",
+            text: "A topic is a guess. When eido isn’t sure it keeps the item back, and a topic never lets a change skip asking you.",
           },
         ]
       : who?.kind === "sender"
         ? [
             {
               label: kind,
-              text: "Eido goes by the mail you sent yourself, never by what a sender says.",
+              text: "It goes by the mail you sent yourself, never by what a sender says.",
             },
           ]
         : []
@@ -109,9 +107,11 @@ function Sentence({
   selection,
   parties,
   advice,
+  short = false,
   onFill,
   onAdd,
 }: Pick<RuleProps, "draft" | "selection" | "parties" | "onFill" | "onAdd"> & {
+  short?: boolean
   /** What eido recommends about the rule just drawn. */
   advice: string | null
 }) {
@@ -124,10 +124,11 @@ function Sentence({
           rules={draft}
           at={{ ...selection, area }}
           parties={parties}
+          short={short}
           onFill={onFill}
           onAdd={onAdd}
         />
-        <span className="flex shrink-0 gap-6">
+        <span className="-mt-1.5 flex shrink-0 gap-6">
           {tipsFor(draft, selection, area).map(({ label, text }) => (
             <InfoTip key={label} label={label}>
               {text}
@@ -149,17 +150,19 @@ function stopWords(
   thing: string,
   party: AccessParty
 ): string {
-  const { area, item, topic, who } = partsOf(rules, thing) ?? {}
-  const whole =
-    area !== undefined &&
-    item === undefined &&
-    topic === undefined &&
-    who === undefined
-  const name = whole ? AREA_WORDS[area].toLowerCase() : nameOf(rules, thing)
-  if (!party.reads) return `Stop ${name} changes by ${party.name}`
-  return whole
-    ? `Stop all ${name} for ${party.name}`
-    : `Stop ${name} for ${party.name}`
+  const parsed = parseThing(thing)
+  const about = aboutWords(rules, thing)
+  if (parsed?.kind === "area") {
+    const area = areasInWords([parsed.area])
+    if (!party.reads) return `Stop ${party.name} changing ${area}`
+    return parsed.area === "calendar"
+      ? `Stop the whole calendar for ${party.name}`
+      : `Stop all ${area} for ${party.name}`
+  }
+  if (parsed?.kind === "item") return `Stop this item for ${party.name}`
+  return party.reads
+    ? `Stop everything ${about} for ${party.name}`
+    : `Stop ${party.name} changing anything ${about}`
 }
 
 /** "every word about Garden in email". */
@@ -185,7 +188,8 @@ function stillWords(rules: GateAccessRules, { pair, areas }: Still): string {
 export function RuleHead({
   advice,
   waiting,
-  carried,
+  stops,
+  still,
   busy,
   onNew,
   onStop,
@@ -197,12 +201,14 @@ export function RuleHead({
   /** In a card: the rule, what goes on beside it and the way back. The rest is at full size. */
   compact: boolean
   /**
-   * How many waiting changes the button lets go of; "some" when only the gate could tell which of
+   * How many waiting changes the buttons let go of; "some" when only the gate could tell which of
    * those that wait. Undefined when nothing says.
    */
   waiting: number | "some" | undefined
-  /** To-do changes still run from an earlier setting, whatever the rules say. */
-  carried: boolean
+  /** The rule gives something that one press can stop. */
+  stops: boolean
+  /** The rules that go on giving something though this one is closed. */
+  still: readonly Still[]
   busy: boolean
   /** Starts another rule beside this one. */
   onNew: () => void
@@ -213,28 +219,20 @@ export function RuleHead({
 }) {
   const { saved, draft, selection, party, onEdit } = props
   const { thing } = selection
-  const { area } = placeOf(draft, thing, selection.area)
-  const level = levelAt(draft, placeOf(draft, thing, area), party.id)
-  const gets = (party.reads && level.see > 0) || level.act > 0
-  // Worked out only when it is asked: with hundreds of rules it takes a moment.
-  const still =
-    (party.reads ? level.see : level.act) > 0
-      ? []
-      : stillGives(draft, selection)
-  const whole = thing === areaThing(area)
-  const closes =
-    !compact &&
-    (gets || (whole && (still.length > 0 || (carried && area === "todos"))))
   const drawn = lineOf(draft, selection) !== undefined
   return (
     <>
       <h2 className="sr-only">{ruleName(draft, selection)}</h2>
-      <Sentence {...props} advice={advice} />
+      <Sentence {...props} advice={advice} short={compact} />
       {still.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-3 text-sm">
           <p>
             {party.name} still{" "}
-            {shortList(still.map((one) => stillWords(draft, one)))}.
+            {shortList(
+              still.map((one) => stillWords(draft, one)),
+              " and "
+            )}
+            .
           </p>
           <Button
             variant="outline"
@@ -243,24 +241,24 @@ export function RuleHead({
             disabled={busy}
             onClick={() => void onStop(still.map(({ pair }) => pair))}
           >
-            {still.length === 1 ? "Close that too" : "Close those too"}
+            {still.length === 1 ? "Stop that too" : "Stop those too"}
           </Button>
         </div>
       ) : null}
-      {closes && waiting !== undefined && waiting !== 0 ? (
+      {waiting !== undefined && waiting !== 0 ? (
         <p className="text-sm">
           {waiting === "some"
-            ? "Changes it covers will be dropped from the Queue."
-            : dropsWords(waiting)}
+            ? "Stopping it can drop changes waiting for you."
+            : `Stopping it drops ${waiting === 1 ? "1 change" : `${String(waiting)} changes`} waiting for you.`}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2 empty:hidden">
-        {closes ? (
+        {stops ? (
           <ConfirmButton
             strength="tap"
             action={stopWords(draft, thing, party)}
             variant="outline"
-            className="h-auto min-h-11 whitespace-normal"
+            className="min-h-11"
             busy={busy}
             onConfirm={() => onStop([{ thing, party: party.id }])}
           />
@@ -351,7 +349,7 @@ export function RuleRest({
       (group.kind !== "topic" && counts.length === possible.length) ? null : (
         <div className="flex flex-col gap-2">
           <span id={`${id}-areas`} className="text-sm">
-            {group.kind === "topic" ? "Looked for in" : "Counts in"}
+            {group.kind === "topic" ? "Look for it in" : "Counts in"}
           </span>
           <div
             role="group"
@@ -394,7 +392,7 @@ export function RuleRest({
             onClick={() => onRemoveGroup(group)}
           >
             {group.kind === "sender"
-              ? "Remove from the graph"
+              ? "Remove this kind of sender"
               : `Remove ${group.name}`}
           </Button>
         </div>

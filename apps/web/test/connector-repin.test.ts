@@ -307,7 +307,7 @@ describe("repinConnector", () => {
     })
   })
 
-  it("says the old pin is unchanged when the gate refuses the signature", async () => {
+  it("says nothing changed when the gate refuses the signature", async () => {
     stubWebAuthn(async () => new FakeCredential())
     stubFetch(
       json(200, prepared),
@@ -318,7 +318,7 @@ describe("repinConnector", () => {
     )
     expect(await repinConnector("drive", DRIFT)).toEqual({
       ok: false,
-      message: "The gate refused the signature. The old pin is unchanged.",
+      message: "eido did not take the approval. Nothing was changed.",
     })
   })
 
@@ -333,7 +333,7 @@ describe("repinConnector", () => {
     expect(outcome).toEqual({
       ok: false,
       message:
-        "The gate cannot re-pin this connector: no reviewed manifest is placed. Nothing was changed.",
+        "This cannot be approved: no reviewed manifest is placed. Nothing was changed.",
     })
   })
 
@@ -346,7 +346,7 @@ describe("repinConnector", () => {
     )
     expect(await repinConnector("drive", DRIFT)).toEqual({
       ok: false,
-      message: "The gate could not be reached. Nothing was changed.",
+      message: "No answer from your Mac. Nothing was changed.",
     })
   })
 

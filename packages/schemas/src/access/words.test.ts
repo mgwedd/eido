@@ -1,14 +1,22 @@
 import { describe, expect, it } from "vitest"
 import type { GateAccessGroup } from "../generated/types"
 import { groupAreas } from "./decide"
-import { ACCESS_AREAS, dialLevel, KIND_ACCESS, mostAct } from "./model"
+import {
+  ACCESS_AREAS,
+  ACCESS_HIDES,
+  dialLevel,
+  KIND_ACCESS,
+  mostAct,
+} from "./model"
 import {
   actInWords,
   actTip,
+  actShort,
   actWords,
-  hideWords,
+  hideInWords,
   levelWords,
   ruleSentence,
+  shortLevelWords,
   seeWords,
   sentenceText,
 } from "./words"
@@ -71,12 +79,12 @@ describe("ruleSentence", () => {
     [
       "area:texts",
       { see: 25 },
-      "Claude gets who, when and a line Eido writes about what was said of texts about any topic from anyone, with account numbers hidden.",
+      "Claude gets who, when and the gist of texts about any topic from anyone, with account numbers hidden.",
     ],
     [
       "area:money",
       { hide: ["numbers", "contact", "amounts"] as const },
-      "Claude gets a short summary of money about any topic from anyone, with account numbers, contact details and amounts hidden.",
+      "Claude gets a short summary of money about any topic, with account numbers, contact details and amounts hidden.",
     ],
     [
       "item:docs:a:b",
@@ -86,7 +94,7 @@ describe("ruleSentence", () => {
     [
       "area:texts",
       { party: "eido" },
-      "Eido works on texts about any topic from anyone, and asks before every change.",
+      "eido works on texts about any topic from anyone, and asks before every change.",
     ],
   ])("says %s", (thing, rest, sentence) => {
     expect(say(thing, rest)).toBe(sentence)
@@ -101,6 +109,9 @@ describe("ruleSentence", () => {
         "blank" in part && part.empty === true ? [part.blank] : []
       )
     expect(empty("area:email")).toEqual(["topic", "who"])
+    // An event can have guests eido was never written to, and a file has no sender at all.
+    expect(empty("area:calendar")).toEqual(["topic", "who"])
+    expect(empty("area:docs")).toEqual(["topic"])
     // Garden is looked for in two areas only. Health and a company can go no wider than they do.
     expect(empty("group:garden+known")).toEqual([])
     expect(empty("group:health")).toEqual(["area", "who"])
@@ -110,7 +121,7 @@ describe("ruleSentence", () => {
   it("says each of the dial's defaults the same way as a rule someone drew", () => {
     const level = dialLevel({ edition: 1, dial: 3 }, "todos", "claude")
     expect(say("area:todos", { ...level, hide: [...level.hide] })).toBe(
-      "Claude gets every word of to-dos about any topic from anyone, with account numbers and sensitive subjects hidden, and changes to-dos without asking; you can undo them; reminders still ask."
+      "Claude gets every word of to-dos about any topic, with account numbers and sensitive subjects hidden, and changes to-dos without asking, and asks before it changes a reminder."
     )
     for (const area of ACCESS_AREAS)
       expect(
@@ -213,19 +224,45 @@ describe("short words", () => {
     expect(seeWords(see)).toBe(words)
   })
 
-  it("has words of its own for busy times and for texts", () => {
-    expect(seeWords(5, "calendar")).toBe("Only busy times")
-    expect(seeWords(25, "texts")).toBe(
-      "Who, when and a line Eido writes about what was said"
-    )
+  it("has words of its own for texts, and says of no area that a count gives times", () => {
+    for (const see of [1, 5, 10])
+      expect(seeWords(see, "calendar")).toBe("Only a count")
+    expect(seeWords(25, "texts")).toBe("Who, when and the gist")
   })
 
-  it("says a level and what is hidden in a few words", () => {
-    expect(levelWords({ see: 45, act: 1 })).toBe("A short summary · asks")
-    expect(levelWords({ see: 0, act: 2 })).toBe("Some unasked")
+  it("says a level in a few words", () => {
+    expect(levelWords({ see: 45, act: 1 })).toBe("A short summary · asks first")
+    expect(levelWords({ see: 0, act: 2 })).toBe("Nothing · some without asking")
     expect(levelWords({ see: 0, act: 0 })).toBe("Nothing")
-    expect(hideWords([])).toBe("Nothing")
-    expect(hideWords(["numbers"])).toBe("Account numbers")
-    expect(hideWords(["numbers", "people"])).toBe("2 kinds")
+    expect([actShort(0), actShort(1), actShort(2)]).toEqual([
+      "Nothing",
+      "Asks first",
+      "Some without asking",
+    ])
+  })
+
+  it.each([
+    [0, 0, "Nothing"],
+    [0, 1, "Asks"],
+    [0, 2, "Some unasked"],
+    [5, 0, "Count"],
+    [15, 1, "Who and when"],
+    [25, 1, "Who, when, what"],
+    [45, 1, "Short summary"],
+    [60, 0, "Summary"],
+    [85, 1, "Most"],
+    [100, 1, "Every word"],
+    [100, 2, "Some unasked · every word"],
+  ] as const)("says see %i and act %i on a small node", (see, act, words) => {
+    expect(shortLevelWords({ see, act })).toBe(words)
+  })
+
+  it("ends a list with one that has an and of its own without a second one", () => {
+    expect(hideInWords(ACCESS_HIDES)).toBe(
+      "account numbers, sensitive subjects, contact details, amounts, names, places and dates"
+    )
+    expect(hideInWords(["amounts", "numbers"])).toBe(
+      "account numbers and amounts"
+    )
   })
 })

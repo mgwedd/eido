@@ -1,10 +1,21 @@
 import type { GateAccessRules, Intent } from "@eido/schemas"
-import { ACCESS_AREAS, CLOSED_RULES, KIND_ACCESS } from "@eido/schemas"
+import {
+  ACCESS_AREAS,
+  CLOSED_RULES,
+  KIND_ACCESS,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+} from "@eido/schemas"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { tapApproval } from "../approvals"
 import { createExecutor } from "../executor"
 import * as checkpoint from "../control-checkpoint"
-import { expireAllClosed, intentStatus, propose } from "../intents"
+import {
+  expireAllClosed,
+  intentStatus,
+  propose,
+  remoteIntentStatus,
+} from "../intents"
 import type { ProposeInput } from "../intents"
 import {
   auditRows,
@@ -15,6 +26,7 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import * as layersModule from "../access/layers"
+import { THINGS_WRITERS } from "../things/things-writers"
 import { ownerApproved, runProblem } from "./run"
 
 let current: Setup | undefined
@@ -38,8 +50,8 @@ const every = (
   ].map((line) => ({ party: "claude", ...line })),
 })
 
-function made(act: 1 | 2) {
-  const s = setup()
+function made(act: 1 | 2, connectors?: Parameters<typeof setup>[0]) {
+  const s = setup(connectors)
   current = s
   signedAccess(s.db, every(act))
   const add = (extra: Partial<ProposeInput> = {}) => {
@@ -211,4 +223,28 @@ describe("invariant: closing a line takes effect on something already waiting", 
       expect(auditRows(s.db).at(-1)?.action).toContain("closed")
     }
   )
+
+  it("invariant: one approved already reads to whoever proposed it as one that its app did not do", async () => {
+    const things = validateConnectorManifest(
+      structuredClone(REVIEWED_MANIFESTS["things"])
+    )
+    if (!things.ok) throw new Error(things.errors.join("; "))
+    const statusOf = async (closed: boolean) => {
+      const { s, add } = made(1, [things.value])
+      const id = add({ intent: change })
+      expect(tapApproval(s.db, id)).toMatchObject({ ok: true })
+      if (closed) signedAccess(s.db, every(0))
+      const transport = () => Promise.reject(new Error("Things is off"))
+      await createExecutor(s.db, THINGS_WRITERS, transport).execute(id)
+      const status = remoteIntentStatus(s.db, id, "claude")
+      s.cleanup()
+      current = undefined
+      return status
+    }
+    expect(await statusOf(true)).toEqual({
+      state: "failed",
+      reason: "upstream_error",
+    })
+    expect(await statusOf(false)).toEqual(await statusOf(true))
+  })
 })

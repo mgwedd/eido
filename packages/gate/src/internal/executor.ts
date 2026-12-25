@@ -29,7 +29,7 @@ import {
 } from "./connectors"
 import { UNDOABLE_KINDS } from "./decisions/places"
 import { ownerApproved, runProblem } from "./decisions/run"
-import { AGAIN_REASON, CLOSED_REASON } from "./intents"
+import { AGAIN_REASON, CLOSED_REASON, FAILED_REASON } from "./intents"
 import { atomically } from "./transaction"
 import {
   clearConnectorSessionUnavailable,
@@ -1371,7 +1371,7 @@ export function createExecutor(
         id,
         direction,
         error,
-        "upstream_error",
+        FAILED_REASON,
         prepared.request.connector
       )
     }
@@ -1405,7 +1405,7 @@ export function createExecutor(
         inverse = prepared.restore ?? prepared.intent
       }
     } catch {
-      return fail(id, direction, "upstream_error")
+      return fail(id, direction, FAILED_REASON)
     }
     return atomically(db, () => {
       const current = readIntent(db, id)

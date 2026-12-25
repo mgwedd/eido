@@ -1,10 +1,11 @@
 "use client"
 
 import Link from "next/link"
+import { FileText } from "lucide-react"
 
-import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
 import { DaySection, DaySkeleton, ReadProblem } from "@/components/day-section"
+import { BusinessFilter } from "@/components/list-parts"
 import { LooksPaid } from "@/components/looks-paid"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { useLooksPaid } from "@/hooks/use-looks-paid"
@@ -19,45 +20,7 @@ import {
   openLedgerUrl,
   sortDueSoon,
   type DueSoonState,
-  type FilterEntity,
 } from "@/lib/today-due-soon"
-
-/** Which business, or the owner's own, the list is about. */
-function EntityFilter({
-  entities,
-  activeEntity,
-  onSelectEntity,
-}: {
-  entities: readonly FilterEntity[]
-  activeEntity: string
-  onSelectEntity: (entityId: string) => void
-}) {
-  return (
-    <div className="-mx-1 overflow-x-auto px-1 py-1">
-      <ToggleGroup
-        aria-label="Filter by entity"
-        variant="outline"
-        spacing={0}
-        value={[activeEntity]}
-        onValueChange={(next) => {
-          // Pressing the one that is on would leave none: it stays on.
-          const [picked] = next
-          if (typeof picked === "string") onSelectEntity(picked)
-        }}
-      >
-        {[{ id: "all", name: "All" }, ...entities].map(({ id, name }) => (
-          <ToggleGroupItem
-            key={id}
-            value={id}
-            className="min-h-11 px-3! text-sm whitespace-nowrap"
-          >
-            {name}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-    </div>
-  )
-}
 
 /** What is due in the next 90 days, soonest first, for one business or all of them. */
 export function DueSoonSection({
@@ -105,13 +68,11 @@ export function DueSoonSection({
         </Link>
       }
     >
-      {entities.length > 0 ? (
-        <EntityFilter
-          entities={entities}
-          activeEntity={active}
-          onSelectEntity={onSelectEntity}
-        />
-      ) : null}
+      <BusinessFilter
+        businesses={entities}
+        value={active}
+        onChange={onSelectEntity}
+      />
       {state.status === "loading" ? (
         <>
           <p role="status" className="sr-only">
@@ -169,9 +130,10 @@ export function DueSoonSection({
                       row.source.span
                     )}
                     aria-label={`View source for ${row.action}`}
-                    className="inline-flex min-h-11 shrink-0 items-center text-sm underline underline-offset-4"
+                    title="Source"
+                    className="-mr-3 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
-                    Source
+                    <FileText aria-hidden className="size-4" />
                   </Link>
                 </ThingRow>
                 <LooksPaid

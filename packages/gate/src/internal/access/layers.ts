@@ -40,7 +40,7 @@ import { firstRules } from "./first-rules"
 // The owner's access rules as every decision in the gate reads them (ADR 0023). Whoever decides
 // passes what this returns to `decide` from @eido/schemas; nothing else says who gets what.
 
-export const ACCESS_TARGET = "access-rules"
+const ACCESS_TARGET = "access-rules"
 
 /** The rules in force are no longer the ones a change was made from. */
 export class AccessStale extends Error {

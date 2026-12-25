@@ -128,7 +128,7 @@ describe("the list", () => {
     gate(listing())
     await render()
     expect(rowText("Allow +1 555 0101")).toBe(
-      "+1 555 0101iMessageDirectToday 09:14Allowed"
+      "+1 555 0101iMessageDirectToday 09:14"
     )
     expect(rowText("Allow +1 555 0102, +1 555 0103, +1 555 0104")).toBe(
       "Trip planning+1 555 0102, +1 555 0103, +1 555 0104iMessageGroupYesterday"
@@ -142,7 +142,7 @@ describe("the list", () => {
   test("says how many of the conversations the signed list allows", async () => {
     gate(listing())
     await render()
-    expect(container.textContent).toContain("2 of 6 conversations allowed")
+    expect(container.textContent).toContain("2 of 6 allowed")
   })
 
   test("asks the reader once", async () => {
@@ -210,7 +210,7 @@ describe("toggling rows", () => {
     await render(true)
     expect(
       container.querySelector('[data-region="messages-saved"]')?.textContent
-    ).toBe("Allowed conversations updated.")
+    ).toBe("Saved.")
     await click(checkbox("Allow +1 555 0105"))
     expect(container.querySelector('[data-region="messages-saved"]')).toBeNull()
   })
@@ -223,7 +223,7 @@ describe("a change waiting for a signature", () => {
     await render()
     expect(
       container.querySelector('[data-slot="alert-title"]')?.textContent
-    ).toBe("Waiting for your passkey")
+    ).toBe("Not saved yet")
     expect(locked(checkbox("Allow +1 555 0105"))).toBe(true)
     expect(rowText("Allow +1 555 0102, +1 555 0103, +1 555 0104")).toContain(
       "Adding"
@@ -272,7 +272,7 @@ describe("the saved line", () => {
     await render(true)
     const saved = () =>
       container.querySelector('[data-region="messages-saved"]')?.textContent
-    expect(saved()).toBe("Allowed conversations updated.")
+    expect(saved()).toBe("Saved.")
     await act(async () => {
       connectionsChanged()
       await settle()
@@ -289,7 +289,7 @@ describe("the saved line", () => {
 })
 
 describe("when the reader cannot be read", () => {
-  test("Try again asks again and shows the list once it answers", async () => {
+  test("Retry asks again and shows the list once it answers", async () => {
     let up = false
     const urls = gate(() =>
       up
@@ -301,7 +301,7 @@ describe("when the reader cannot be read", () => {
       "The Messages reader on the Mac is not answering."
     )
     up = true
-    await click(button(/Try again/) as HTMLElement)
+    await click(button(/Retry/) as HTMLElement)
     await vi.waitFor(async () => {
       await act(settle)
       expect(container.querySelector("table")).not.toBeNull()
@@ -382,7 +382,7 @@ describe("on a phone", () => {
     gate(listing())
     await render()
     expect(checkbox("Allow +1 555 0101").textContent).toBe(
-      "+1 555 0101iMessageDirectToday 09:14Allowed"
+      "+1 555 0101iMessageDirectToday 09:14"
     )
   })
 

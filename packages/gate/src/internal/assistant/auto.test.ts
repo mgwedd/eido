@@ -77,6 +77,10 @@ const TODOS: Readonly<Record<string, string>> = {
 }
 
 function dataPlane(request: GateRequest): Promise<Reply> {
+  if (request.path === "/things/projects")
+    return Promise.resolve({ status: 200, body: { projects: [] } })
+  if (request.path === "/things/areas")
+    return Promise.resolve({ status: 200, body: { areas: [] } })
   const name = TODOS[request.path]
   const id = request.path.split("/").at(-1) ?? ""
   return Promise.resolve(

@@ -12,6 +12,7 @@ import { cn } from "@eido/ui/lib/utils"
 import { DocumentsCollect } from "@/components/documents-collect"
 import { InfoTip } from "@/components/info-tip"
 import { useReachability } from "@/components/reachability"
+import { ProblemLine } from "@/components/trace-lines"
 import { loadEntityChoice, type EntityChoice } from "@/lib/profile"
 import {
   rowDisplay,
@@ -56,7 +57,6 @@ function UploadRow({
   onCancel: (id: number) => void
 }) {
   const display = rowDisplay(row.phase)
-  const uploading = row.phase.kind === "uploading"
   return (
     <div className="flex items-start gap-3 border-b border-border py-3 last:border-b-0">
       <FileText
@@ -64,12 +64,22 @@ function UploadRow({
         className="mt-0.5 size-4 shrink-0 text-muted-foreground"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="truncate text-sm text-foreground">
+        <span className="text-sm break-words text-foreground">
           {row.file.name}
         </span>
-        <span role={display.role} className="text-xs text-muted-foreground">
-          {display.message}
-        </span>
+        {display.tone === "error" ? (
+          <ProblemLine role={display.role}>{display.message}</ProblemLine>
+        ) : (
+          <span
+            role={display.role}
+            className={cn(
+              "text-sm",
+              display.tone === "warn" ? "text-wait" : "text-muted-foreground"
+            )}
+          >
+            {display.message}
+          </span>
+        )}
         {row.phase.kind === "uploading" ? (
           <Progress
             value={row.phase.percent}
@@ -77,7 +87,7 @@ function UploadRow({
           />
         ) : null}
       </div>
-      {uploading ? (
+      {row.phase.kind === "uploading" ? (
         <Button
           type="button"
           variant="ghost"
@@ -88,18 +98,7 @@ function UploadRow({
         >
           <X aria-hidden />
         </Button>
-      ) : (
-        <span
-          data-slot="upload-state"
-          className={cn(
-            "shrink-0 text-sm text-muted-foreground",
-            display.chip.tone === "warn" && "text-wait",
-            display.chip.tone === "error" && "text-destructive"
-          )}
-        >
-          {display.chip.label}
-        </span>
-      )}
+      ) : null}
     </div>
   )
 }
@@ -237,15 +236,11 @@ export function DocumentsUpload({
           addFiles(Array.from(event.dataTransfer.files))
         }}
         className={cn(
-          "flex flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-muted/20 px-4 py-5 text-center",
+          "flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-border bg-muted/20 p-3",
           dragging && "border-primary bg-primary/5",
           !reachable && "opacity-50"
         )}
       >
-        <Upload aria-hidden className="size-5 text-muted-foreground" />
-        <p className="text-sm font-medium text-foreground">
-          {dragging ? "Drop to upload" : "Drop files here"}
-        </p>
         <input
           ref={input}
           type="file"
@@ -265,18 +260,18 @@ export function DocumentsUpload({
           onClick={() => input.current?.click()}
           className="min-h-11"
         >
+          <Upload aria-hidden />
           Choose files
         </Button>
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="upload-entity"
-            className="text-xs text-muted-foreground"
-          >
-            Business
-          </label>
+        {/* A finger drags no files. */}
+        <p className="hidden text-sm text-muted-foreground pointer-fine:block">
+          {dragging ? "Drop to upload" : "or drop them here"}
+        </p>
+        <div className="flex min-w-0 items-center gap-2 @xl:ml-auto">
           <NativeSelect
             id="upload-entity"
             aria-label="Business"
+            className="min-w-0 [&>select]:h-11"
             value={entityId}
             disabled={!reachable}
             onChange={(event) => setEntityId(event.currentTarget.value)}
@@ -284,7 +279,7 @@ export function DocumentsUpload({
             <NativeSelectOption value="">
               {defaultName === null
                 ? "Choose a business"
-                : `Default (${defaultName})`}
+                : `For ${defaultName}`}
             </NativeSelectOption>
             {(choice?.entities ?? []).map((entity) => (
               <NativeSelectOption key={entity.id} value={entity.id}>
@@ -295,16 +290,16 @@ export function DocumentsUpload({
           <InfoTip label="Supported file types">{SUPPORTED_TYPES}</InfoTip>
         </div>
         {reachable ? null : (
-          <p role="alert" className="text-sm text-destructive">
+          <ProblemLine className="basis-full">
             Upload needs a connection to the Mac.
-          </p>
+          </ProblemLine>
         )}
       </section>
 
       {queued.length > 0 ? (
         <div className="flex items-center gap-3 rounded-lg border border-dashed border-wait px-3 py-2.5 text-sm">
           <div role="alert" className="flex min-w-0 flex-1 flex-col">
-            Choose a business, then upload again.
+            Choose a business, then press Upload.
           </div>
           <Button
             type="button"

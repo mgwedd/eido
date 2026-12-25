@@ -4,8 +4,8 @@ import * as React from "react"
 
 import {
   ACCESS_HIDES,
+  actShort,
   actWords,
-  hideWords,
   HIDE_WORDS,
   seeWords,
   type AccessAct,
@@ -115,10 +115,7 @@ export function AccessControls({
     level.act,
     isNamed(partsOf(draft, selection.thing) ?? {})
   )
-  const value = cn(
-    "text-right font-medium",
-    changed && "text-confirm-foreground"
-  )
+  const value = cn("text-right font-medium", changed && "text-wait")
   return (
     <div className="flex flex-col gap-1">
       {party.reads ? (
@@ -154,57 +151,55 @@ export function AccessControls({
               onReset={() => onEdit(resetPart(draft, selection, "reading"))}
             />
           </div>
-          <div
-            role="group"
-            aria-labelledby={`${id}-hides`}
-            className="flex flex-col gap-2 pb-3"
-          >
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span className="flex items-center gap-1">
+          {/* Where nothing gets through there is nothing to hide. */}
+          {level.see === 0 ? null : (
+            <div
+              role="group"
+              aria-labelledby={`${id}-hides`}
+              className="flex flex-col gap-2 pb-3"
+            >
+              <span className="flex items-center gap-1 text-sm">
                 <span id={`${id}-hides`}>Hides</span>
                 {place.area === "calendar" || place.area === "todos" ? (
                   <InfoTip label="About sensitive subjects here">
-                    In the calendar and to-dos, sensitive subjects go by your
-                    word list.
+                    In the calendar and to-dos, sensitive subjects go by a fixed
+                    list of words.
                   </InfoTip>
                 ) : null}
               </span>
-              <span className={value}>{hideWords(level.hide)}</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {ACCESS_HIDES.map((kind) => {
-                const hidden = level.hide.includes(kind)
-                return (
-                  <Toggle
-                    key={kind}
-                    variant="outline"
-                    pressed={hidden}
-                    disabled={
-                      level.see === 0 || limit?.hide.includes(kind) === true
-                    }
-                    onPressedChange={() =>
-                      onEdit(
-                        setReading(
-                          draft,
-                          selection,
-                          {
-                            see: level.see,
-                            hide: hidden
-                              ? level.hide.filter((one) => one !== kind)
-                              : [...level.hide, kind],
-                          },
-                          selection.area
+              <div className="flex flex-wrap gap-1.5">
+                {ACCESS_HIDES.map((kind) => {
+                  const hidden = level.hide.includes(kind)
+                  return (
+                    <Toggle
+                      key={kind}
+                      variant="outline"
+                      pressed={hidden}
+                      disabled={limit?.hide.includes(kind) === true}
+                      onPressedChange={() =>
+                        onEdit(
+                          setReading(
+                            draft,
+                            selection,
+                            {
+                              see: level.see,
+                              hide: hidden
+                                ? level.hide.filter((one) => one !== kind)
+                                : [...level.hide, kind],
+                            },
+                            selection.area
+                          )
                         )
-                      )
-                    }
-                    className={CHIP}
-                  >
-                    {HIDE_WORDS[kind]}
-                  </Toggle>
-                )
-              })}
+                      }
+                      className={CHIP}
+                    >
+                      {HIDE_WORDS[kind]}
+                    </Toggle>
+                  )
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </>
       ) : null}
       {most === 0 && line?.act === undefined ? (
@@ -215,9 +210,9 @@ export function AccessControls({
         <div role="group" aria-labelledby={`${id}-act`}>
           <div className="flex items-baseline justify-between gap-3 text-sm">
             <span id={`${id}-act`} className="shrink-0">
-              May act
+              May change
             </span>
-            <span className={value}>{act}</span>
+            <span className={value}>{actShort(level.act)}</span>
           </div>
           <Slider
             aria-labelledby={`${id}-act`}

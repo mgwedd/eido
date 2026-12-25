@@ -1,6 +1,6 @@
 import type { AccessHide } from "../generated/types"
 import { maskText, maskedText, sensitiveText } from "./mask"
-import type { AccessSegment, MaskOptions } from "./mask"
+import type { AccessSegment, MaskOptions, SensitiveWords } from "./mask"
 
 // What a reader gets of one item at a point on the scale (ADR 0023). `see` runs from 0 to 100 and
 // passes through zones that hold different things; inside "a summary" it is truly continuous,
@@ -15,6 +15,18 @@ export function seeZone(see: number): SeeZone {
   if (see <= 20) return "who"
   if (see < 30) return "about"
   return see < 96 ? "summary" : "every"
+}
+
+/** Whether a reader gets an item's date. What is only known to be there has none. */
+export const datesShown = ({
+  see,
+  hide,
+}: {
+  see: number
+  hide: readonly AccessHide[]
+}): boolean => {
+  const zone = seeZone(see)
+  return zone !== "nothing" && zone !== "count" && !hide.includes("when")
 }
 
 const SHORTEST = 80
@@ -86,7 +98,7 @@ function cut(segments: readonly AccessSegment[], most: number) {
 export function viewItem(
   item: AccessItem,
   level: { see: number; hide: readonly AccessHide[] },
-  terms: MaskOptions["terms"]
+  words: SensitiveWords & Pick<MaskOptions, "given">
 ): AccessItemView | "count" | undefined {
   const zone = seeZone(level.see)
   if (zone === "nothing") return undefined
@@ -95,12 +107,20 @@ export function viewItem(
     ...(item.names ?? []),
     ...(item.who === undefined ? [] : [item.who]),
   ]
-  const options: MaskOptions = { hide: level.hide, names, terms }
+  const options: MaskOptions = {
+    hide: level.hide,
+    names,
+    ...words,
+    item: [
+      { text: item.about ?? "" },
+      { text: item.text ?? item.summary ?? "", under: item.about ?? "" },
+    ],
+  }
   if (
     level.hide.includes("sensitive") &&
     (item.sensitive === true ||
       [item.who, item.about].some(
-        (text) => text !== undefined && sensitiveText(text, terms)
+        (text) => text !== undefined && sensitiveText(text, words)
       ))
   )
     return { id: item.id, withheld: true }

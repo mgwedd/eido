@@ -2,9 +2,11 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { InCard } from "./in-card"
 import type { GatePrepareApproval } from "@eido/schemas"
 import { QueueView } from "../components/queue-view"
 import { OpenThingProvider } from "../components/things/context"
+import { forgetQueue } from "../lib/queue/api"
 import { hashOf, press, ready, stubBatchGate, tick } from "./batch-gate-stub"
 import { batchQueue } from "./fixtures/queue-batch"
 import { Shell } from "./thing-harness"
@@ -43,7 +45,13 @@ beforeEach(async () => {
   root = createRoot(container)
   fetchMock = stubBatchGate()
   signBatch.mockReturnValue(new Promise(() => {}))
-  act(() => root.render(<QueueView />))
+  act(() =>
+    root.render(
+      <InCard>
+        <QueueView />
+      </InCard>
+    )
+  )
   await until("Approve several")
   await step(() => press(container, "Approve several"))
 })
@@ -80,6 +88,7 @@ async function review() {
 
 describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
   test("is not offered when only one waiting proposal may be batched", async () => {
+    forgetQueue()
     stubBatchGate({ intents: batchQueue.slice(1) })
     act(() => root.render(<QueueView key="one-eligible" />))
     await waitUntil(
@@ -89,10 +98,34 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     expect(container.textContent).not.toContain("Approve several")
   })
 
+  test("the focus goes on to the list to choose from, and back to what waits", async () => {
+    const press2 = (label: string) =>
+      step(() => {
+        const button = [...container.querySelectorAll("button")].find(
+          (one) => one.textContent === label
+        )
+        button?.focus()
+        button?.click()
+      })
+    const focusOn = (there: () => boolean) =>
+      waitUntil(there, "the focus never moved")
+    const chooses = () =>
+      document.activeElement?.textContent === "Choose 2 or more"
+    await press2("Cancel")
+    await until("Approve several")
+    await focusOn(() => document.activeElement?.tagName === "ARTICLE")
+    await press2("Approve several")
+    await focusOn(chooses)
+    await press2("Select all")
+    await press2("Select none")
+    // The button is off now, which a browser takes the focus from.
+    await focusOn(chooses)
+  })
+
   test("a proposal the gate did not mark cannot be ticked", async () => {
     await step(() => tick(container, "mail-3"))
     await step(() => tick(container, "todo-1"))
-    expect(ready(container, "Review 1 selected")).toBe(false)
+    expect(ready(container, "Review")).toBe(false)
     expect(container.textContent).toContain(
       "One at a time: goes to another person"
     )
@@ -100,9 +133,9 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
 
   test("Select none unticks what Select all ticked", async () => {
     await step(() => press(container, "Select all"))
-    expect(ready(container, "Review 2 selected")).toBe(true)
+    expect(ready(container, "Review 2")).toBe(true)
     await step(() => press(container, "Select none"))
-    expect(container.textContent).toContain("Review 0 selected")
+    expect(ready(container, "Review")).toBe(false)
   })
 
   test("the review shows every field of every proposal before signing", async () => {
@@ -124,6 +157,11 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       ],
       ["Title", "Buy stamps", "List", "Errands"],
     ])
+    expect(
+      [...container.querySelectorAll("ol article [data-slot=why]")].map(
+        (why) => why.textContent
+      )
+    ).toEqual(Array(2).fill("You approve this kind of change yourself."))
     expect(signBatch).not.toHaveBeenCalled()
   })
 
@@ -211,7 +249,7 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       )
     ).toEqual([
       "Call the plumberDone.",
-      "Buy stampsApproved and still running. If it does not finish, What eido did lists it.",
+      "Buy stampsStill running. What eido did says how it ends.",
     ])
     await step(() => press(container, "What eido did"))
     expect(opened).toHaveBeenCalledWith("done")
@@ -292,6 +330,7 @@ describe("A batch that needs no passkey", () => {
     async () => {
       const [todo] = batchQueue
       if (todo === undefined) throw new Error("no to-do")
+      forgetQueue()
       fetchMock = stubBatchGate({
         intents: todos.map((id) => ({ ...todo, id })),
         payloads: {

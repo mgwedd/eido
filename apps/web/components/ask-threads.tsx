@@ -1,13 +1,7 @@
 "use client"
 
 import * as React from "react"
-import {
-  Archive,
-  ChevronRight,
-  CircleAlert,
-  Folder,
-  MessageSquare,
-} from "lucide-react"
+import { Archive, ChevronRight, Folder, MessageSquare } from "lucide-react"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -45,7 +39,7 @@ export function ThreadList({
   onSelect: (id: string) => void
 }) {
   return (
-    <ThingRows aria-label="Conversations">
+    <ThingRows aria-label="Chats">
       {list.map((thread) => (
         <li key={thread.id}>
           <Button
@@ -63,7 +57,7 @@ export function ThreadList({
               <span className="max-w-full text-base break-words">
                 {thread.name}
               </span>
-              <span className="text-sm font-normal text-muted-foreground">
+              <span className="text-sm font-normal text-muted-foreground empty:hidden">
                 {threadSubline(thread, now)}
               </span>
             </span>
@@ -85,7 +79,7 @@ export function ArchivedNotice() {
     <Alert role="status">
       <Archive aria-hidden />
       <AlertDescription>
-        This thread is archived and read-only.
+        Archived. You can read this chat, not add to it.
       </AlertDescription>
     </Alert>
   )
@@ -95,7 +89,7 @@ export function TranscriptLoading() {
   return (
     <div
       role="status"
-      aria-label="Loading conversation"
+      aria-label="Loading the chat"
       aria-busy="true"
       className="flex flex-1 flex-col gap-3"
     >
@@ -103,20 +97,6 @@ export function TranscriptLoading() {
       <Skeleton className="h-4 w-4/5" />
       <Skeleton className="h-4 w-3/5" />
     </div>
-  )
-}
-
-export function TranscriptError({ onRetry }: { onRetry: () => void }) {
-  return (
-    <Alert variant="destructive">
-      <CircleAlert aria-hidden />
-      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-        <span>Couldn&apos;t load this conversation. Try again.</span>
-        <Button variant="outline" className="min-h-11" onClick={onRetry}>
-          Retry
-        </Button>
-      </AlertDescription>
-    </Alert>
   )
 }
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { Loader, Lock, TriangleAlert } from "lucide-react"
+import { Loader, Lock } from "lucide-react"
 import * as React from "react"
 
 import {
@@ -16,10 +16,10 @@ import {
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
 import { Progress } from "@eido/ui/components/progress"
+import { ReadProblem } from "@/components/day-section"
 import {
   Group,
   LoadingRows,
-  LoadProblem,
   SupervisorDown,
   UNREACHABLE,
 } from "@/components/settings-parts"
@@ -28,6 +28,7 @@ import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useAdmin } from "@/components/admin-step-up"
+import { ProblemLine } from "@/components/trace-lines"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import {
   anyRunning,
@@ -91,12 +92,7 @@ type Handlers = {
 }
 
 function Failure({ children }: { children: string }) {
-  return (
-    <Alert variant="destructive">
-      <TriangleAlert aria-hidden />
-      <AlertDescription>{children}</AlertDescription>
-    </Alert>
-  )
+  return <ProblemLine>{children}</ProblemLine>
 }
 
 function ProfileRow({
@@ -250,13 +246,10 @@ function ModelsBody({
       <LoadingRows label="Loading models…" count={size === "card" ? 1 : 3} />
     )
   if (state.status === "unreachable")
-    return <LoadProblem message={UNREACHABLE} onRetry={onRetry} />
+    return <ReadProblem text={UNREACHABLE} onRetry={onRetry} />
   if (state.status === "error")
     return (
-      <LoadProblem
-        message="Could not read the models from the gate."
-        onRetry={onRetry}
-      />
+      <ReadProblem text="The models could not be read." onRetry={onRetry} />
     )
   if (state.status === "supervisor-down") return <SupervisorDown />
   const { list, tasks, switching, notice } = state

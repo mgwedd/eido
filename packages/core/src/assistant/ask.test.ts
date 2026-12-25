@@ -53,6 +53,7 @@ const ask = (
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
       model: fakeModel(),
       budgetTokens: 3000,
+      stepMs: 1,
       ...deps,
     },
     options
@@ -174,6 +175,24 @@ function read(requests: readonly InferenceRequest[]): string {
     throw new Error("expected prompt parts")
   return plainContent(content, "B")
 }
+
+test("invariant: an answer repeats no password that its material gives away", async () => {
+  otherDocument("files", "For the guests: the wifi password is velvetharbor.")
+  const { requests, queue } = queueAnswering([
+    plan("guests"),
+    "Ada wrote [hidden] there. The wifi password is velvetharbor [M1].",
+  ])
+  const { answer } = await ask("What did Ada write about the guests?", {
+    queue,
+    areas: ["docs"],
+  })
+  // The model never reads it, so it can say it only by a guess, and that is hidden as well.
+  expect(read(requests)).toContain("wifi password is [hidden]")
+  expect(JSON.stringify(requests)).not.toContain("velvetharbor")
+  expect(answer).toBe(
+    "Ada wrote [hidden] there. The wifi password is [hidden]."
+  )
+})
 
 describe("assistantAsk draws on the areas the rules open, and no other", () => {
   const key = "The spare key and the invoice are at home."

@@ -7,11 +7,11 @@ import {
   validateGatePasskeyList,
   validateGatePasskeyRevokePrepared,
 } from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { CodePanel, useEnrolmentCode } from "@/components/admin-devices-view"
 import { useAdmin } from "@/components/admin-step-up"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { prepareControl, submitControl } from "@/lib/admin/control"
 import {
   isRevoked,
@@ -30,10 +30,9 @@ type RevokeState =
 
 const REVOKE_TARGET = "credential"
 
-const NOT_REACHED = "Not revoked: can't reach the gate on the host."
-const NOT_SIGNED = "Not revoked: the passkey signature was refused."
-const NOT_ANSWERED =
-  "Not revoked: the gate did not answer as expected. Nothing changed."
+const NOT_REACHED = "Not revoked: no answer from your Mac."
+const NOT_SIGNED = "Not revoked: your passkey was not accepted."
+const NOT_ANSWERED = "Not revoked: eido's answer could not be read."
 
 /** "Oct 2, 2026", in the owner's own locale. */
 export const day = (iso: string) =>
@@ -105,13 +104,13 @@ function AddPasskey() {
   const signing = state.status === "signing"
   const problem =
     state.status === "expired"
-      ? "The code expired unused. Issue a new one."
+      ? "The code expired unused. Get a new one."
       : state.status === "refused"
-        ? "Not issued: the passkey signature was refused."
+        ? "No code: your passkey was not accepted."
         : state.status === "unreachable"
-          ? "Not issued: can't reach the gate on the host."
+          ? "No code: no answer from your Mac."
           : state.status === "error"
-            ? "Could not issue a code: the gate did not answer. Nothing was issued."
+            ? "No code: eido's answer could not be read."
             : null
   return (
     <>
@@ -131,14 +130,7 @@ function AddPasskey() {
           </>
         )}
       </Button>
-      {problem === null ? null : (
-        <Alert
-          role="alert"
-          variant={state.status === "expired" ? "default" : "destructive"}
-        >
-          <AlertDescription>{problem}</AlertDescription>
-        </Alert>
-      )}
+      {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
     </>
   )
 }
@@ -284,9 +276,7 @@ function PasskeyManager({
         </p>
       ) : null}
       {state.status === "refused" ? (
-        <Alert role="alert" variant="destructive">
-          <AlertDescription>{state.message}</AlertDescription>
-        </Alert>
+        <ProblemLine>{state.message}</ProblemLine>
       ) : null}
       {canAdd ? <AddPasskey /> : null}
     </>

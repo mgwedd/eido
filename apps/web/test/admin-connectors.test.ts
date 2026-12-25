@@ -99,7 +99,7 @@ describe("sealBridgePassword", () => {
       },
     ])
     expect(shown[0]?.fields).toEqual([
-      ["Connection", "Proton Mail (Bridge)"],
+      ["Connection", "Proton Mail"],
       ["Certificate pin", "ab12 ab12"],
     ])
     expect(JSON.stringify(shown)).not.toContain("hunter2-bridge")
@@ -125,8 +125,7 @@ describe("sealBridgePassword", () => {
     const result = await sealBridgePassword(signer().signed, PIN, read)
     expect(result).toEqual({
       kind: "failed",
-      reason:
-        "the gate prepared a different change than asked, so nothing was signed",
+      reason: "eido prepared another change, so nothing was signed",
     })
     expect(get).not.toHaveBeenCalled()
     expect(read).not.toHaveBeenCalled()
@@ -140,7 +139,7 @@ describe("sealBridgePassword", () => {
     vi.stubGlobal("fetch", gate.fetch)
     expect(await sealBridgePassword(signer().signed, PIN, () => "x")).toEqual({
       kind: "failed",
-      reason: "the gate runs with another Bridge certificate pin",
+      reason: "another Bridge certificate pin is set on the Mac",
     })
   })
 
@@ -171,11 +170,11 @@ describe("sealBridgePassword", () => {
     expect(read).not.toHaveBeenCalled()
   })
 
-  it("says the gate could not be reached when fetch fails", async () => {
+  it("says no answer from your Mac when fetch fails", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("network")))
     expect(await sealBridgePassword(signer().signed, PIN, () => "x")).toEqual({
       kind: "failed",
-      reason: "the gate could not be reached",
+      reason: "no answer from your Mac",
     })
   })
 
@@ -187,7 +186,7 @@ describe("sealBridgePassword", () => {
     vi.stubGlobal("fetch", gate.fetch)
     expect(await sealBridgePassword(signer().signed, PIN, () => "x")).toEqual({
       kind: "failed",
-      reason: "the gate refused it (busy)",
+      reason: "eido refused it (busy)",
     })
   })
 })
@@ -206,7 +205,7 @@ describe("changeBridgePin", () => {
     const result = await changeBridgePin(signed, OTHER_PIN)
     expect(result.kind).toBe("sealed")
     expect(result.kind === "sealed" && result.message).toBe(
-      "Pin changed and the stored Bridge password deleted. Restart the stack from Status, then seal the password again."
+      "Pin changed and the stored Bridge password deleted. Restart eido on the Mac, then enter the password again."
     )
     const [prepare, submit] = gate.calls
     expect(prepare?.body).toEqual({ certificateSha256: OTHER_PIN })
@@ -409,7 +408,7 @@ describe("connectNoCredential", () => {
     passkey()
     expect(await connectNoCredential(signer().signed, "things")).toEqual({
       kind: "failed",
-      reason: "the gate's answer was not understood",
+      reason: "eido's answer could not be read",
     })
   })
 })
@@ -516,8 +515,7 @@ describe("prepareGoogle", () => {
     vi.stubGlobal("fetch", gate.fetch)
     expect(await prepareGoogle("drive")).toEqual({
       kind: "failed",
-      reason:
-        "the gate prepared a different change than asked, so nothing was signed",
+      reason: "eido prepared another change, so nothing was signed",
     })
   })
 
@@ -580,7 +578,7 @@ describe("startGoogle", () => {
     })
     expect(navigate).toHaveBeenCalledWith(GOOGLE_URL)
     expect(shown[0]?.fields).toEqual([
-      ["Connection", "Drive"],
+      ["Connection", "Google Drive"],
       ["Lets eido", "Read your files"],
     ])
     expect(shown[0]?.details).toEqual([
@@ -671,7 +669,7 @@ describe("removeConnector and removeCopy", () => {
       "Files already indexed",
     ])
     expect(removeCopy("proton-mail")).toEqual({
-      button: "Remove Proton Mail (Bridge)",
+      button: "Remove Proton Mail",
       fields: [
         ["Deleted", "The Bridge password in the vault"],
         ["Kept", "Mail already indexed"],
@@ -719,14 +717,14 @@ describe("the Google landing", () => {
     expect(
       landingMessage({ kind: "connected", target: "drive", health: "unpinned" })
     ).toBe(
-      "Drive signed in, but the gate has no valid reviewed manifest to pin, so it stays off."
+      "Google Drive signed in, but eido has no reviewed list of what it can do, so it stays off."
     )
     expect(
       landingMessage({ kind: "connected", target: "drive", health: "open" })
-    ).toBe("Drive signed in, but its first check did not work.")
+    ).toBe("Google Drive signed in, but its first check did not work.")
     expect(
       landingMessage({ kind: "failed", target: "drive", reason: "denied" })
-    ).toBe("Drive was not connected. Google sign-in was denied.")
+    ).toBe("Google Drive was not connected. Google sign-in was denied.")
     expect(
       landingMessage({
         kind: "failed",

@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { CircleCheck } from "lucide-react"
 
 import type {
@@ -9,21 +10,20 @@ import type {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
-import { AskedBy } from "@/components/approval-parts"
+import { AskedBy, WhyItWaits } from "@/components/approval-parts"
 import { Exact } from "@/components/exact"
 import { ApprovalBody } from "@/components/queue-bodies"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
-import { OutcomeLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine } from "@/components/trace-lines"
 import {
   UndoManyButton,
   UndoManyResult,
   useUndoMany,
 } from "@/components/undo-many"
-import { formatDayTime } from "@/lib/activity"
 import { changesText } from "@/lib/activity-runs"
 import { strengthOf } from "@/lib/approval/sign"
-import { whoAsked } from "@/lib/queue/acts"
+import { askedText, whoAsked } from "@/lib/queue/acts"
 import {
   aloneText,
   apartText,
@@ -59,7 +59,7 @@ export function readReviewed(
 
 /** On what takes the focus at each step, so that a press is never followed by nothing. */
 export const BATCH_FOCUS = {
-  "data-batch-focus": "",
+  [NEXT_FOCUS]: "",
   tabIndex: -1,
 } as const
 
@@ -163,17 +163,16 @@ export function ReviewedItem({
           </h3>
         </div>
         {changed ? (
-          <OutcomeLine role="status">
-            Changed. This is how it is now.
-          </OutcomeLine>
+          <OutcomeLine>Changed. This is how it is now.</OutcomeLine>
         ) : null}
         {settled ? <p className="text-sm">{settled}</p> : null}
         <ApprovalBody intent={prepared} />
+        <WhyItWaits of={prepared} />
         <AskedBy
           summary={
             intent === undefined
               ? whoAsked(prepared)
-              : `${whoAsked(prepared)}, ${formatDayTime(intent.createdAt, now)}`
+              : askedText({ ...prepared, createdAt: intent.createdAt }, now)
           }
           of={prepared}
         />
@@ -207,6 +206,7 @@ export function BatchResults({
     onSignedOut: onUnauthenticated,
   })
   const summary = resultSummary(results)
+  const said = `${summary.text}${left.length === 0 ? "" : ` Still waiting: ${left.join(", ")}.`}`
   const item = (id: string) =>
     items.find(({ prepared }) => prepared.intentId === id)
   const undoable = results.flatMap(({ intentId, execution }) => {
@@ -230,13 +230,11 @@ export function BatchResults({
       className="flex flex-col gap-3"
     >
       <div {...BATCH_FOCUS} className="outline-none">
-        <OutcomeLine
-          role={summary.attention ? "alert" : "status"}
-          icon={summary.attention ? undefined : <CircleCheck />}
-        >
-          {summary.text}
-          {left.length === 0 ? "" : ` Still waiting: ${left.join(", ")}.`}
-        </OutcomeLine>
+        {summary.attention ? (
+          <ProblemLine>{said}</ProblemLine>
+        ) : (
+          <OutcomeLine icon={<CircleCheck />}>{said}</OutcomeLine>
+        )}
       </div>
       <ThingRows>
         {results.map(({ intentId, execution }) => (

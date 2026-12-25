@@ -13,6 +13,7 @@ import type { IndexedDocument } from "../index/ingest"
 import type { MailSignalKind } from "../index/mail-signals"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import {
+  itemsAt,
   layer,
   line,
   nothingUnasked,
@@ -49,6 +50,8 @@ interface Letter {
   people: Partial<Record<Role, string[]>>
   id?: string
   signals?: MailSignalKind[]
+  /** Whether the provider's check shows it is from its sender; `never` when it was not looked at. */
+  shown?: boolean | "never"
   thread?: string
 }
 
@@ -56,6 +59,7 @@ const letter = ({
   id = "m1",
   people,
   signals = [],
+  shown = true,
   thread,
 }: Letter): IndexedDocument => ({
   sha256: sha(id),
@@ -80,6 +84,7 @@ const letter = ({
   ),
   mailFacts: { listUnsubscribe: false },
   mailSignals: signals.map((kind) => ({ kind, detail: "fail" })),
+  ...(shown === "never" ? {} : { senderVouched: shown }),
 })
 
 /** What a remote agent sees of a mail when the area gives `area` and the line about Dana `see`. */
@@ -127,6 +132,8 @@ describe.each(THINGS)("invariant: a line for %s", (thing) => {
     ["forges them, by SPF", { people: {}, signals: ["spf_fail"] }],
     ["forges them, by DKIM", { people: {}, signals: ["dkim_fail"] }],
     ["forges them, by DMARC", { people: {}, signals: ["dmarc_fail"] }],
+    ["nothing shows to be theirs", { people: {}, shown: false }],
+    ["was stored before that was checked", { people: {}, shown: "never" }],
     ["names two senders", { people: { from: [DANA, EVE] } }],
     ["names two senders, them last", { people: { from: [EVE, DANA] } }],
     [
@@ -179,6 +186,8 @@ it("invariant: a kind of sender opens no mail whose sender is forged", () => {
   const forged: Letter = { id: "m2", people: {}, signals: ["spf_fail"] }
   expect(seen(forged, "group:known", 100, 5)).toBe(5)
   expect(seen(forged, "group:garden+known", 100, 5)).toBe(5)
+  const unclear: Letter = { id: "m3", people: {}, shown: false }
+  expect(seen(unclear, "group:known", 100, 5)).toBe(5)
 })
 
 it("invariant: someone the owner opened opens no group chat a stranger is in", async () => {
@@ -190,10 +199,9 @@ it("invariant: someone the owner opened opens no group chat a stranger is in", a
       sender: TOBIN,
     }),
   ])
-  const { units } = reader.list({
+  const units = await itemsAt(reader, {
     area: "texts",
     since: new Date("2030-01-01T00:00:00.000Z"),
-    limit: 5,
   })
   const of = (see: number, area: number) =>
     units.map(

@@ -59,18 +59,17 @@ describeStates("Who gets what", [
     state: "gate unreachable",
     render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "network-failure" },
-    settle: regionSays(ACCESS_ALERT, "Eido"),
+    settle: regionSays(ACCESS_ALERT, "No answer"),
     role: "alert",
-    message:
-      "Eido on your Mac did not answer. Check that Tailscale is connected.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error",
     render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "response", status: 500 },
-    settle: regionSays(ACCESS_ALERT, "The"),
+    settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
-    message: "The access rules could not be read.",
+    message: "Your rules could not be read.",
   },
   {
     state: "signed out",
@@ -109,10 +108,10 @@ describeStates("Who gets what", [
     render: answering({
       "/access": json(200, accessView({ verified: false, chosen: false })),
     }),
-    settle: regionSays(ACCESS_ALERT, "Eido"),
+    settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
     message:
-      "Eido couldn’t check your rules, so nothing leaves your Mac and it asks before every step. Set what you want, then sign.",
+      "Your rules could not be checked. Nothing leaves your Mac and eido asks before every step. Set what you want, then sign.",
   },
 ])
 
@@ -242,7 +241,8 @@ const OPENS: DraftWords = {
     {
       pair: { thing: "area:email", party: "claude" },
       name: "Email for Claude",
-      text: "every word, now nothing",
+      short: "Email",
+      text: "nothing → every word",
       wider: true,
     },
   ],
@@ -259,6 +259,8 @@ const barRow = (
   render: () => (
     <AccessBar
       words={OPENS}
+      switches={{ state: "known", tools: [] }}
+      held={false}
       strength="passkey"
       action="Allow"
       onList={() => undefined}
@@ -277,8 +279,8 @@ describeStates("The bar", [
   barRow("something opens", {}, { message: "Allow with passkey" }),
   barRow(
     "something closes",
-    { strength: "tap", action: "Close now" },
-    { message: "Close now" }
+    { strength: "tap", action: "Save" },
+    { message: "Save" }
   ),
   barRow(
     "waiting for the passkey",
@@ -288,14 +290,14 @@ describeStates("The bar", [
   barRow(
     "one line for each thing it opens",
     {},
-    { selector: "ul", message: "Email for Claude: every word, now nothing" }
+    { selector: "ul", message: "Email for Claude: nothing to every word" }
   ),
   barRow(
     "what is dropped and what leaves the Mac",
     { words: { ...OPENS, drops: 1, outside: "Claude" } },
     {
       selector: "ul + p",
-      message: "1 change waiting in the Queue will be dropped.",
+      message: "1 change waiting for you will be dropped.",
     }
   ),
   barRow(
@@ -304,8 +306,34 @@ describeStates("The bar", [
     {
       selector: "ul + p",
       message:
-        "What Claude reads leaves your Mac and can’t be taken back. Hiding works well, not perfectly.",
+        "What Claude reads leaves your Mac and can’t be taken back. Hiding can miss something.",
     }
+  ),
+  barRow(
+    "what it switches on again",
+    { switches: { state: "known", tools: ["asking eido questions"] } },
+    {
+      selector: "ul + p",
+      message: "Switches on what you had off: asking eido questions.",
+    }
+  ),
+  barRow(
+    "still asking what it switches on again",
+    { switches: { state: "asking" }, held: true },
+    { selector: "ul + p", message: "Checking what this switches on…" }
+  ),
+  barRow(
+    "what it switches on again could not be asked",
+    { switches: { state: "failed", retry: () => undefined }, held: true },
+    {
+      selector: "ul + div",
+      message: "Couldn’t check what this switches on.Retry",
+    }
+  ),
+  barRow(
+    "signed out before that was answered",
+    { switches: { state: "expired" }, held: true },
+    { selector: "ul + div", message: "Your session ended.Sign in" }
   ),
   barRow(
     "refused",

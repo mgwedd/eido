@@ -11,6 +11,7 @@ import {
 import { ledgerFixture } from "../ledger/ledger.test-support"
 import {
   fakeModel,
+  itemsAt,
   layer,
   line,
   nothingUnasked,
@@ -25,8 +26,10 @@ import { createAhead } from "./ahead"
 import type { Ahead } from "./ahead"
 import { createLook } from "./look"
 import { tryAccess } from "./try"
+import { judgeUnit } from "./model"
+import type { AccessTopic } from "./topics"
 import { createUnitReader } from "./units"
-import type { UnitReader } from "./units"
+import type { PlacedUnit, UnitReader } from "./units"
 
 // Texts are the most private thing eido holds. No way out of core gives anything of one unless the
 // owner opened texts themself, by a line or by the dial, whatever else is open.
@@ -68,9 +71,25 @@ const model = (): FakeModel =>
           : undefined,
   })
 
-/** What a remote agent gets by asking a question. */
+/** What a remote agent gets by asking a question, twice if something had to be judged for it. */
 async function byAsking(rules: GateAccessRules, using: FakeModel) {
-  return assistantAsk(
+  let unjudged = 0
+  const first = await askOnce(rules, using, async (unit, topics) => {
+    unjudged += 1
+    const read = reader.read(unit.ref)
+    if (read !== undefined)
+      await judgeUnit({ db, client: using.client, model: using }, read, topics)
+  })
+  return unjudged === 0 ? first : askOnce(rules, using)
+}
+
+async function askOnce(
+  rules: GateAccessRules,
+  using: FakeModel,
+  judge?: (unit: PlacedUnit, topics: readonly AccessTopic[]) => Promise<void>
+) {
+  const judging: Promise<void>[] = []
+  const answer = await assistantAsk(
     {
       question: "What did the inspection find?",
       party: "claude",
@@ -82,8 +101,17 @@ async function byAsking(rules: GateAccessRules, using: FakeModel) {
       model: using,
       queue: using.queue,
       budgetTokens: 3_000,
+      stepMs: 1,
+      ...(judge === undefined
+        ? {}
+        : {
+            wanted: (...item: Parameters<typeof judge>) =>
+              judging.push(judge(...item)),
+          }),
     }
   )
+  await Promise.all(judging)
+  return answer
 }
 
 /** What the gate gets of a look at texts under these rules, facts and then every word. */
@@ -95,21 +123,34 @@ async function byLooking(rules: GateAccessRules, using: FakeModel) {
     reader,
     model: () => Promise.resolve(using),
     opensArea: ahead.opensArea,
-    worthJudging: ahead.worthJudging,
     wanted: ahead.want,
-    terms: ahead.terms,
+    words: ahead.words,
     now: () => NOW,
   })
   const facts = await look(
-    { kind: "look", area: "texts", days: 30, limit: 10, topics: [] },
+    {
+      kind: "look",
+      area: "texts",
+      days: 30,
+      limit: 10,
+      party: "claude",
+      layers: [rules],
+    },
     never
   )
-  const id = reader.list({ area: "texts", since: new Date(0), limit: 1 })
-    .units[0]?.id
+  const [day] = await itemsAt(reader, { area: "texts", since: new Date(0) })
   const words = await texts(
     {
       kind: "look_texts",
-      items: [{ id: id ?? "", part: "every", cap: 0, hide: [] }],
+      items: [
+        {
+          id: day?.id ?? "",
+          version: day?.version ?? "",
+          part: "every",
+          cap: 0,
+          hide: [],
+        },
+      ],
     },
     never
   )
@@ -121,7 +162,7 @@ const byTrying = (rules: GateAccessRules, using: FakeModel) =>
   tryAccess(
     { area: "texts", who: MIRA, text: SAID, party: "claude", rules },
     using,
-    { terms: {}, patterns: [] },
+    { terms: {}, flags: [] },
     reader.senders,
     never
   )
@@ -181,13 +222,19 @@ describe("invariant: texts nobody opened", () => {
       reader,
       model: () => Promise.resolve(model()),
       opensArea: () => facts.open,
-      worthJudging: () => true,
       wanted: () => undefined,
-      terms: () => SENSITIVE_TERMS,
+      words: () => ({ terms: SENSITIVE_TERMS, flags: [] }),
       now: () => NOW,
     })
     const { items } = await look(
-      { kind: "look", area: "texts", days: 30, limit: 10, topics: [] },
+      {
+        kind: "look",
+        area: "texts",
+        days: 30,
+        limit: 10,
+        party: "claude",
+        layers: [layer([line("area:texts", 100)])],
+      },
       never
     )
     expect(items).toHaveLength(1)
@@ -196,7 +243,13 @@ describe("invariant: texts nobody opened", () => {
       await texts(
         {
           kind: "look_texts",
-          items: [{ id: items[0]?.id ?? "", part: "every", cap: 0, hide: [] }],
+          items: items.map(({ id, version }) => ({
+            id,
+            version,
+            part: "every",
+            cap: 0,
+            hide: [],
+          })),
         },
         never
       )

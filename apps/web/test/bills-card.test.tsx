@@ -62,18 +62,17 @@ describe("the bills card", () => {
     ])
     await page.show(<BillsCard now={NOW} />)
     expect(page.rows("Next bills and dates")).toEqual([
-      "Old invoiceHarbor Marina, 2 days overdue$412.80Paid",
-      "Slip feeHarbor Marina, Oct 26 · in 4 days$412.80Paid",
-      "Bill 4Harbor Marina, Oct 30 · in 8 days$412.80Paid",
-      "Bill 5Harbor Marina, Nov 30$412.80Paid",
+      "Old invoiceHarbor Marina, 2 d overdue$412.80Paid",
+      "Slip feeHarbor Marina, Oct 26$412.80Paid",
+      "Bill 4Harbor Marina, Oct 30$412.80Paid",
     ])
-    expect(marks()).toEqual(["stopped", "waits", "waits", "waits"])
+    expect(marks()).toEqual(["stopped", "waits", "waits"])
     expect(line()).toBe(
       "Late: Old invoice. Mon: Slip fee. Oct 30: Bill 4. Nov 30: Bill 5."
     )
     expect(page.href("Slip fee")).toBe("/?open=bills&obligation=1")
 
-    await page.press("1 more")
+    await page.press("2 more")
     expect(page.open).toHaveBeenCalledWith(
       "bills",
       { status: "open" },
@@ -140,7 +139,7 @@ describe("the bills card", () => {
     finish(refusal("invalid_transition", 409))
     await page.settle()
     expect(page.alert()).toBe(
-      "This bill was already changed somewhere else. Reload the page."
+      "This bill was changed somewhere else. Open it again."
     )
     expect(marks()).toEqual(["waits"])
   })
@@ -276,7 +275,7 @@ describe("one bill, opened from a row or an address", () => {
       ledger(() => [bill(7)])
       await page.show(<BillsThing params={{ obligation: id }} size="card" />)
       expect(page.el().querySelector("[role=status]")?.textContent).toBe(
-        "This one is not there."
+        "This bill is gone."
       )
       expect(page.title()).toBeNull()
     }
@@ -306,7 +305,7 @@ describe("one bill, opened from a row or an address", () => {
   test("the card itself without one", async () => {
     ledger(() => [])
     await page.show(<BillsThing params={{}} size="card" />)
-    expect(page.text()).toContain("Nothing to pay.")
+    expect(page.text()).toContain("No open bills or dates.")
   })
 })
 
@@ -330,7 +329,7 @@ describeStates("bills card states", [
     render: () => core(() => ({ obligations: [], nextOffset: null })),
     settle: settled,
     role: "status",
-    message: "Nothing to pay.",
+    message: "No open bills or dates.",
   },
   {
     state: "core unreachable",

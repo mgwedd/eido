@@ -32,6 +32,8 @@ import {
 } from "@eido/ui/components/native-select"
 import { Textarea } from "@eido/ui/components/textarea"
 import { SignInLink } from "@/components/access/access-bar"
+import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import type { AccessTry } from "@/lib/access/api"
 import {
   areasFor,
@@ -243,21 +245,14 @@ function Result({
         className="min-h-20 rounded-xl bg-muted px-3.5 py-3 leading-relaxed wrap-anywhere"
       >
         {problem !== null ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="alert">{PROBLEMS[problem]}</p>
-            {problem === "expired" ? (
+          problem === "expired" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ProblemLine>{PROBLEMS[problem]}</ProblemLine>
               <SignInLink />
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-h-11"
-                onClick={retry}
-              >
-                Try again
-              </Button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <ReadProblem text={PROBLEMS[problem]} onRetry={retry} />
+          )
         ) : answer === null ? (
           <p>{asking ? "Testing on your Mac…" : "Type a text to test."}</p>
         ) : (
@@ -317,7 +312,9 @@ function OwnTest({
       area,
       ...(sample.who.trim() === "" ? {} : { who: sample.who }),
       // Of someone the owner typed, the Mac knows better.
-      ...(typed.who === undefined ? { senderKinds } : {}),
+      ...(typed.who === undefined && senderKinds !== undefined
+        ? { senderKinds }
+        : {}),
       ...(sample.about.trim() === "" ? {} : { about: sample.about }),
       text: sample.text,
       rules,
@@ -482,8 +479,8 @@ export function AccessBench(props: AccessBenchProps) {
     >
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2">
         <h3 id={`${id}-title`} className="font-medium">
-          What {example === undefined ? props.party.name : "an outside agent"}{" "}
-          gets
+          Test: what{" "}
+          {example === undefined ? props.party.name : "an outside agent"} gets
         </h3>
         <NativeSelect
           aria-label="Rule to test"

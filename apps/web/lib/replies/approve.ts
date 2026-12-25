@@ -158,11 +158,11 @@ export function differenceText(difference: Difference, held: Message): string {
     case "account":
       return `Nothing was sent. This goes out from ${held.from === null ? "no named account" : exact(held.from)}. Check it, then press again.`
     case "other":
-      return "Nothing was sent. The gate holds more than you saw. Check it, then press again."
+      return "Nothing was sent. eido holds more than you saw. Check it, then press again."
     case "text":
-      return "Nothing was sent. The gate holds this text, not yours. Check it, then press again."
+      return "Nothing was sent. eido holds this text, not yours. Check it, then press again."
     case "kind":
-      return "Nothing was sent. The gate holds this instead of what you chose. Check it, then press again."
+      return "Nothing was sent. eido holds this instead of what you chose. Check it, then press again."
   }
 }
 
@@ -261,11 +261,11 @@ export function approvalText(code: ApprovalCode, nothing: string): string {
       return `Cancelled. ${nothing}`
     case "payload_changed":
     case "unreadable":
-      return `The gate holds something else than this. ${nothing}`
+      return `This does not match what eido stored. ${nothing}`
     case "network":
     case "invalid_response":
-      return "The gate's answer did not arrive. Try again to see where it stands."
+      return "No answer from your Mac. Try again to see where it stands."
     default:
-      return `The gate did not accept this. ${nothing}`
+      return `eido did not accept this. ${nothing}`
   }
 }

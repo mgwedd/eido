@@ -88,12 +88,19 @@ export function validatePushKeys(p256dh: string, auth: string): boolean {
   }
 }
 
+/**
+ * What every alert is padded to before it is encrypted. The push service sees how long a message is,
+ * and each kind of alert has a length of its own, so all of them travel at this one. The longest,
+ * about many changes, takes under 200 bytes.
+ */
+const PADDED_BYTES = 1024
+
 export function encryptPush(
   payload: Buffer,
   p256dh: string,
   auth: string
 ): Buffer {
-  if (!Buffer.isBuffer(payload) || payload.length > 3993)
+  if (!Buffer.isBuffer(payload) || payload.length >= PADDED_BYTES)
     throw new Error("Invalid push payload")
   if (!validatePushKeys(p256dh, auth))
     throw new Error("Invalid push subscription keys")
@@ -113,8 +120,12 @@ export function encryptPush(
   const cek = hkdfExpand(prk, cekInfo, 16)
   const nonce = hkdfExpand(prk, nonceInfo, 12)
   const cipher = createCipheriv("aes-128-gcm", cek, nonce)
+  // RFC 8188: the last record ends in 0x02, then as many zeros as the padding takes.
+  const padded = Buffer.alloc(PADDED_BYTES)
+  payload.copy(padded)
+  padded[payload.length] = 2
   const ciphertext = Buffer.concat([
-    cipher.update(Buffer.concat([payload, Buffer.from([2])])),
+    cipher.update(padded),
     cipher.final(),
     cipher.getAuthTag(),
   ])
