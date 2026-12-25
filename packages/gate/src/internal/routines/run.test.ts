@@ -1391,6 +1391,75 @@ describe("POST /routines/:id/alert", () => {
     expect(told).toEqual(["result", "not_run"])
   })
 
+  it("tells of steps that did not run also once the time for them has passed", async () => {
+    await gate.save([
+      rentNote({ alert: true, when: daily }),
+      routine([TODO], {
+        id: "bill",
+        alert: true,
+        when: { type: "bill", daysBefore: 3, time: "09:00" },
+      }),
+    ])
+    at("2027-01-26T14:00:00.000Z")
+    for (const [id, slot] of [
+      ["rent-note", "2027-01-22"],
+      ["bill", "bill:1:2027-01-22"],
+    ] as const) {
+      expect(refusedAs(await alert(slot, "result", id))).toEqual([
+        409,
+        "passed",
+      ])
+      expect((await alert(slot, "not_run", id)).status).toBe(200)
+    }
+    expect(told).toEqual(["not_run", "not_run"])
+    // Not for what the routine never had: another kind, or a time from before it was turned on.
+    for (const [id, slot, refusal] of [
+      ["rent-note", mail(1), "stopped"],
+      ["rent-note", "2027-01-19", "stopped"],
+      ["bill", "bill:1:2027-01-19", "stopped"],
+      ["rent-note", "2027-01-28", "invalid_request"],
+    ] as const)
+      expect(refusedAs(await alert(slot, "not_run", id))[1]).toBe(refusal)
+  })
+
+  it("tells of the run of the last date after the next one would have come", async () => {
+    const ends = { type: "date", date: "2027-01-21" } as const
+    await gate.save([rentNote({ alert: true, when: daily, ends })])
+    at("2027-01-22T21:00:00.000Z")
+    expect((await alert("2027-01-21", "result")).status).toBe(200)
+    expect(told).toEqual(["result"])
+  })
+
+  it("tells once a day that more came than a routine may run for, apart from what did not run", async () => {
+    await gate.save([
+      rentNote({ when: mailFromRowan }),
+      rentNote({ id: "other", when: mailFromRowan }),
+      rentNote({ id: "daily", when: daily }),
+    ])
+    for (const [slot, about, id] of [
+      [mail(1), "more"],
+      [mail(1), "more"],
+      [mail(2), "more"],
+      [mail(1), "not_run"],
+      [mail(1), "more", "other"],
+    ] as const)
+      expect((await alert(slot, about, id)).status).toBe(200)
+    expect(told).toEqual(["more", "not_run", "more"])
+    // The next day it may name the same mail.
+    at("2027-01-21T14:00:00.000Z")
+    await alert(mail(1), "more")
+    await alert(mail(1), "more")
+    await alert(mail(1), "not_run")
+    expect(told).toEqual(["more", "not_run", "more", "more"])
+
+    expect(refusedAs(await alert("2027-01-21", "more", "daily"))).toEqual([
+      400,
+      "invalid_request",
+    ])
+    await gate.save([rentNote({ when: mailFromRowan, on: false })])
+    expect(refusedAs(await alert(mail(3), "more"))).toEqual([409, "stopped"])
+  })
+
   it("tells of a step that was refused before anything was stored", async () => {
     await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")

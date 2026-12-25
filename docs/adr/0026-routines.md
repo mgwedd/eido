@@ -46,7 +46,9 @@ Core has the clock, the mail and the model, so it decides when a run is due. It 
 - the bill is not past due, and not due later than the routine says;
 - mail or a bill started it at most 20 times in a day.
 
-An alert is sent only for a run that these allow, apart from the end and the 20 runs, or that proposed something before the owner paused or changed the routine.
+The last date of a routine has no later one, so its run can still be made after the next would have come. A refusal says whether the time had passed (`passed`: a later date, a bill past due, a routine that ended) or the owner changed or stopped the routine (`stopped`).
+
+An alert is sent only for a run that these allow, apart from the end and the 20 runs. That steps did not run is also told of a run whose time has passed since, and of one that proposed something before the owner paused or changed the routine. That more came than a routine may run for is told once a day.
 
 The gate does not know the owner's time zone, so a date is refused only when it would be wrong in every one. It counts a routine's runs by what they proposed, from when the owner set the number they end after: a run that only looked something up is known to core alone. So is mail that ended a routine, which the gate cannot see.
 

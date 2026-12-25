@@ -166,10 +166,16 @@ function dateProblem(
 
 /** Why a bill that is due then is not one to run for now, or undefined. */
 function billProblem(
+  { since }: GateRoutineInForce,
   { daysBefore }: Extract<GateRoutineWhen, { type: "bill" }>,
   due: string,
   now: Date
 ): Refused | undefined {
+  if (due < datesOnEarth(new Date(since)).earliest)
+    return refused(
+      "stopped",
+      "the routine was turned on after this bill was due"
+    )
   const { earliest, latest } = datesOnEarth(now)
   if (due < earliest) return refused("passed", "the bill is past due")
   return due > addDays(latest, daysBefore)
@@ -191,7 +197,7 @@ function slotProblem(
     (when.type === "time" && run.type === "time"
       ? dateProblem(db, held, when, run.date, now)
       : when.type === "bill" && run.type === "bill"
-        ? billProblem(when, run.due, now)
+        ? billProblem(held, when, run.due, now)
         : undefined)
   )
 }
@@ -519,8 +525,9 @@ export async function checkStep(
 /**
  * `POST /routines/:id/alert`, once its body is checked: one alert for each run and kind, with
  * nothing in it, and only for a run the routine has now. That a run has something to show alerts
- * only when the owner asked for it. Of one that proposed something the owner also hears that the
- * rest did not run when they paused or changed the routine meanwhile.
+ * only when the owner asked for it. That steps did not run they also hear of a run whose time has
+ * passed since, and of one that proposed something before they paused or changed the routine. That
+ * more came than the routine may run for is told once a day, whichever run it names.
  */
 export function alertRun(
   gate: RoutineRunState,
@@ -538,31 +545,35 @@ export function alertRun(
     const problem = held.routine.on
       ? slotProblem(db, held, slot, now)
       : refused("stopped", "the routine is paused")
-    if (
-      problem !== undefined &&
-      (about === "result" || !hasProposed(db, routineId, slot))
-    )
-      return problem
+    const had =
+      about === "not_run" &&
+      (problem?.why === "passed" || hasProposed(db, routineId, slot))
+    if (problem !== undefined && !had) return problem
     if (about === "result" && !held.routine.alert)
       return refused("stopped", "the routine now shows its result quietly")
-    const told = Number(
-      db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM routine_alerts WHERE routine_id = ? AND about = ? AND at > ? AND at <= ? AND slot <> ?"
-        )
-        .get(
-          routineId,
-          about,
-          new Date(now.getTime() - DAY_MS).toISOString(),
-          now.toISOString(),
-          slot
-        )?.["n"]
+    if (about === "more" && held.routine.when.type === "time")
+      return refused("invalid", "only mail and bills can be too many")
+    const lately = db
+      .prepare(
+        "SELECT slot FROM routine_alerts WHERE routine_id = ? AND about = ? AND at > ? AND at <= ?"
+      )
+      .all(
+        routineId,
+        about,
+        new Date(now.getTime() - DAY_MS).toISOString(),
+        now.toISOString()
+      )
+    if (about === "more" && lately.length > 0)
+      return { ok: true as const, fresh: false }
+    if (
+      lately.filter((sent) => sent["slot"] !== slot).length >= EVENT_RUNS_A_DAY
     )
-    if (told >= EVENT_RUNS_A_DAY)
       return refused("limit", "the routine alerted too often in a day")
+    // The same mail or bill can be the one too many on another day as well.
     const { changes } = db
       .prepare(
-        "INSERT OR IGNORE INTO routine_alerts (routine_id, slot, about, at) VALUES (?, ?, ?, ?)"
+        `INSERT INTO routine_alerts (routine_id, slot, about, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET at = excluded.at WHERE about = 'more'`
       )
       .run(routineId, slot, about, now.toISOString())
     return { ok: true as const, fresh: Number(changes) === 1 }

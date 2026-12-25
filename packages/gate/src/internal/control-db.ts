@@ -492,7 +492,7 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TABLE routine_alerts (
      routine_id TEXT NOT NULL,
      slot       TEXT NOT NULL,
-     about      TEXT NOT NULL CHECK (about IN ('result', 'not_run')),
+     about      TEXT NOT NULL CHECK (about IN ('result', 'not_run', 'more')),
      at         TEXT NOT NULL,
      PRIMARY KEY (routine_id, slot, about)
    ) STRICT;

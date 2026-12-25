@@ -147,7 +147,7 @@ export type RoutineAlert = GateRoutineAlertRequest["about"]
  * A routine alert's only wire payload: that a run has something to show, or did not do a step. It
  * names no routine.
  */
-export function routinePayload(about: RoutineAlert): string {
+export function routinePayload(about: Exclude<RoutineAlert, "more">): string {
   return JSON.stringify({ v: 1, routine: about })
 }
 
@@ -573,9 +573,11 @@ export function createPushNotifier(options: PushOptions) {
 
   /**
    * Alerts the owner that a run of a routine has something to show, or did not do a step. Runs that
-   * come together share one alert, and a card shows each of them.
+   * come together share one alert, and a card shows each of them. That more came than a routine may
+   * run for says the same as a step that did not run.
    */
-  async function notifyRoutine(about: RoutineAlert): Promise<void> {
+  async function notifyRoutine(alerts: RoutineAlert): Promise<void> {
+    const about = alerts === "more" ? "not_run" : alerts
     const type = `routine_${about}` as const
     await alertOncePerWindow(type, 0, () =>
       alertUntilTaken(type, 0, () =>
