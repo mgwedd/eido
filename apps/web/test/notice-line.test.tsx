@@ -71,7 +71,7 @@ describe("the line at the chat's start", () => {
     answer(Response.json(setup({ problems: [problem()] })))
     await card.until(() => card.region("notice") !== undefined, "no line came")
     expect(card.region("notice")).toBe(
-      "Example mail: The bridge is not running."
+      "The bridge is not running."
     )
   })
 
@@ -102,7 +102,7 @@ describe("the line at the chat's start", () => {
     table["/update"] = json(update())
     await card.pass(5_000)
     expect(card.region("notice")).toBe(
-      "Example mail: The bridge is not running."
+      "The bridge is not running."
     )
     table["/setup"] = json(settled)
     await card.pass(60_000)

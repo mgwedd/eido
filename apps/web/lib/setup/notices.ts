@@ -35,7 +35,7 @@ export function notices(
     worst === undefined
       ? null
       : {
-          text: `${worst.title}: ${worst.says}${more}`,
+          text: `${worst.says}${more}`,
           thing: "health",
           mark: worst.level === "stop" ? "stopped" : "waits",
         }
