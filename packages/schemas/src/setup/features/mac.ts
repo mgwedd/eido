@@ -33,7 +33,7 @@ const checkSettings = {
 
 const mendSettings = {
   kind: "repair",
-  label: "Put them back",
+  label: "Make them yours alone",
   repair: "mend-settings",
 } as const
 
@@ -131,13 +131,6 @@ export const mac = defineFeature({
           level: "stop",
           says: "Other accounts on this Mac can read eido's settings.",
           means: "eido cannot start again until only you can.",
-          fix: { ...mendSettings, label: "Make them yours alone" },
-        },
-        mendable: {
-          level: "stop",
-          says: "eido cannot read all of its settings.",
-          means:
-            "Damaged: {detail}. eido cannot start again like this. It can put back what is damaged as it was when it last started, and keeps a copy of the file.",
           fix: mendSettings,
         },
         damaged: {
