@@ -1527,7 +1527,7 @@ describe("more waiting than a list holds", () => {
     expect(pendingIntents(s.db).map(({ id }) => id)).toEqual(ids.slice(7))
     expect(pendingCount(s.db)).toBe(507)
     const all = () => ({ count: true, when: true })
-    expect(pendingByKind(s.db, all)).toMatchObject([
+    expect(pendingByKind(s.db, Date.now(), "claude", all)).toMatchObject([
       { kind: "things.add_todo", count: 507 },
     ])
   })

@@ -26,7 +26,9 @@ import {
   expireLapsed,
   intentHistory,
   intentStatus,
+  lapsedBy,
   lapsedIntent,
+  pendingByKind,
   pendingIntents,
   propose,
   remoteIntentStatus,
@@ -47,6 +49,7 @@ import type { PhoneState } from "./phone-routes"
 import { HOST, signIn } from "./phone-undo-harness"
 import type { IntentKind } from "./policy"
 import {
+  shownNow,
   CALENDAR_OPS,
   MAIL_OPS,
   THINGS_OPS,
@@ -306,7 +309,7 @@ describe("invariant: a proposal waits no longer than its kind has", () => {
 })
 
 describe("invariant: a status never says when an event begins that the owner may hide", () => {
-  it("tells of a change to an event only that it lapsed", () => {
+  it("tells of a change to an event only that it lapsed, and not even that where the time is hidden", () => {
     openRules(s.db, 1)
     const id = waiting(sample("calendar.delete"), {
       party: "claude",
@@ -314,7 +317,80 @@ describe("invariant: a status never says when an event begins that the owner may
     })
     expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
     wait(5 * HOUR)
+    expect(
+      remoteIntentStatus(s.db, id, "claude", undefined, () => true)
+    ).toEqual({ state: "lapsed" })
+    // As if it still waited, until the days of one whose event had begun before are over.
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
+    wait(14 * DAY - 5 * HOUR - 1)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
+    wait(1)
     expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
+  })
+
+  it("says the same of a change to an event that is further off than its days last", () => {
+    openRules(s.db, 1)
+    const id = waiting(sample("calendar.delete"), {
+      party: "claude",
+      eventStart: from(20 * DAY),
+    })
+    for (const [days, state] of [
+      [19, "pending"],
+      [1, "pending"],
+      [7, "pending"],
+      [1, "lapsed"],
+    ] as const) {
+      wait(days * DAY)
+      expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state })
+    }
+  })
+
+  it("says that one the owner approved goes on, for as long as their yes would have counted", () => {
+    openRules(s.db, 1)
+    const id = waiting(sample("calendar.delete"), {
+      party: "claude",
+      eventStart: from(5 * HOUR),
+    })
+    wait(HOUR)
+    decidePending(s.db, id, "approved", "approver")
+    wait(4 * HOUR)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
+      state: "approved",
+    })
+    expect(stateOf(id)).toBe("failed")
+    wait(20 * HOUR)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
+  })
+
+  it("counts it as waiting, and finds it when the same is asked for again, all that time", () => {
+    openRules(s.db, 1, { hide: ["when"] })
+    const intent = sample("calendar.delete")
+    const ask = () =>
+      propose(s.db, s.policy, {
+        intent: { kind: intent.kind, args: intent.args },
+        origin: "reactive",
+        party: "claude",
+        rationale: "",
+        eventStart: new Date(Date.now() + 5 * HOUR).toISOString(),
+      })
+    const count = (when: boolean) =>
+      pendingByKind(s.db, Date.now(), "claude", () => ({ count: true, when }))
+    const first = ask()
+    if (!first.ok) throw new Error(first.code)
+    wait(5 * HOUR)
+    expireAllLapsed(s.db, Date.now())
+    expect(count(true)).toEqual([])
+    expect(count(false)).toEqual([
+      { kind: "calendar.delete", count: 1, oldestAt: null },
+    ])
+    expect(ask()).toMatchObject({
+      intentId: first.intentId,
+      duplicate: true,
+      state: "pending",
+    })
+    wait(14 * DAY - 5 * HOUR)
+    expect(count(false)).toEqual([])
+    expect(ask()).not.toHaveProperty("duplicate")
   })
 
   it("tells the time of an event it proposed itself, until the owner changed it", () => {
@@ -371,16 +447,13 @@ describe("invariant: a lapsed proposal is never signed, tapped, edited or run", 
     const [tap, several, edit, card] = [1, 2, 3, 4].map((n) =>
       waiting(sample("things.complete_todo", { id: `todo-${String(n)}` }))
     ) as [string, string, string, string]
-    const shown = s.db
-      .prepare("SELECT payload_hash FROM intents WHERE id = ?")
-      .get(several)
     wait(14 * DAY)
     await back()
-    expect(tapApproval(s.db, tap)).toMatchObject({ code: "lapsed" })
+    expect(tapApproval(s.db, tap, shownNow(s.db, tap))).toMatchObject({
+      code: "lapsed",
+    })
     expect(
-      tapApprovals(s.db, [
-        { intentId: several, payloadHash: String(shown?.["payload_hash"]) },
-      ])
+      tapApprovals(s.db, [{ intentId: several, ...shownNow(s.db, several) }])
     ).toMatchObject({ code: "lapsed", intentId: several })
     expect(
       await call("POST", `/approvals/${edit}/edit`, {
@@ -481,6 +554,7 @@ describe("invariant: an approval counts for a day", () => {
         "INSERT INTO execution_attempts (intent_id, direction, started_at) VALUES (?, 'execute', ?)"
       )
       .run(id, new Date().toISOString())
+    expect(lapsedBy(s.db, id, Date.now() + 30 * DAY)).toBeUndefined()
     expect(expireLapsed(s.db, id, Date.now() + 30 * DAY)).toBeUndefined()
     expect(stateOf(id)).toBe("approved")
   })

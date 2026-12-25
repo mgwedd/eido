@@ -125,6 +125,32 @@ describe("syncFolder", () => {
     expect(messageIds()).toEqual(["<a@example.com>", "<b@example.com>"])
   })
 
+  test("a message that cannot be read is kept by its headers and the mail after it still comes in", async () => {
+    const parts = Array.from({ length: 300 }, (_, i) => [
+      `Content-Type: multipart/mixed; boundary="b${String(i)}"`,
+      "",
+      `--b${String(i)}`,
+    ]).flat()
+    const head = ["From: ada@example.com", "Message-ID: <bad@example.com>"]
+    source.addFolder("INBOX", "7", [
+      { uid: 1, raw: plainMessage("m1") },
+      { uid: 2, raw: raw([...head, "Subject: Nested", ...parts, "", "hi"]) },
+      { uid: 3, raw: plainMessage("m3") },
+    ])
+    expect(await syncFolder(db, source, "INBOX", 2, account)).toMatchObject({
+      inserted: 3,
+    })
+    expect(getCursor(db, "proton", "INBOX")).toMatchObject({ cursor: "3" })
+    expect(search(db, { text: "nested" })).toMatchObject([
+      { sourceRef: "<bad@example.com>", title: "Nested" },
+    ])
+    expect(
+      count(
+        "SELECT count(*) FROM documents WHERE mime = 'application/x-eido-mail-not-read'"
+      )
+    ).toBe(1)
+  })
+
   test("records oversized UIDs as durable placeholders with the cursor", async () => {
     source.addFolder("INBOX", "7", [
       { uid: 1, raw: plainMessage("a") },
@@ -347,7 +373,7 @@ describe("resuming", () => {
     expect(count("SELECT count(*) FROM documents")).toBe(5)
   })
 
-  test("a batch that fails to parse leaves the cursor where it was", async () => {
+  test("a message the parser cannot take does not hold the cursor back", async () => {
     source.addFolder("INBOX", "7", five.slice(0, 2))
     await syncFolder(db, source, "INBOX", 2, account)
     const folder = source.folders.get("INBOX")
@@ -364,8 +390,11 @@ describe("resuming", () => {
           `Content-Type: multipart/mixed; boundary="b"\r\n\r\n${parts}--b--\r\n`
         ),
       }
-    await expect(syncFolder(db, source, "INBOX", 2, account)).rejects.toThrow()
-    expect(getCursor(db, "proton", "INBOX")?.cursor).toBe("2")
+    expect(await syncFolder(db, source, "INBOX", 2, account)).toMatchObject({
+      inserted: 1,
+    })
+    expect(getCursor(db, "proton", "INBOX")?.cursor).toBe("3")
+    expect(count("SELECT count(*) FROM documents")).toBe(3)
   })
 })
 

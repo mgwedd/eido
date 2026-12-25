@@ -455,6 +455,18 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TRIGGER altered_resends_decided AFTER UPDATE OF state ON intents WHEN NEW.state IN ('approved', 'rejected') BEGIN DELETE FROM approved_payloads WHERE intent_id IN (SELECT original_id FROM altered_resends WHERE intent_id = NEW.id); END;
    CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
    CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
+  // The two questions the gate asks the audit log on most requests: the rows about one thing (a
+  // write's attempts, a connector's pin), and the newest row that moved control state. The log is
+  // mostly background reads, and without these each question reads all of them. The actions are
+  // CONTROL_ACTIONS (control-checkpoint.ts), and an edit there needs a migration that builds
+  // `audit_log_control` again.
+  `CREATE INDEX audit_log_target ON audit_log (target, action, seq);
+   CREATE INDEX audit_log_control ON audit_log (seq) WHERE action IN (
+     'connector.pinned', 'policy.changed', 'policy.sensitivity.changed', 'files.roots.changed',
+     'inference.routes.changed', 'messages.conversations.changed', 'settings.tools.changed',
+     'assistant.access.changed', 'pass.settings.changed', 'drive.folders.changed',
+     'access.rules.changed', 'access.narrowed', 'credential.registered', 'credential.revoked',
+     'connector.disabled_unanchored', 'control.epoch_established');`,
   // `request_keys` holds the name a caller gave a proposal before its first try, with a hash of what
   // it asked for, so the same request sent again finds that proposal (#1476). A key is never freed:
   // forgetting one could make a second change of it. `event_start` is when the event a change is

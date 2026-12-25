@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
+import { NEWEST_CONTROL_ROW } from "./control-checkpoint"
 import { openControlDb } from "./control-db"
 import { MAIL_OPS, auditRows, manifest } from "./test-fixtures"
 
@@ -189,4 +190,23 @@ describe("openControlDb", () => {
       upgraded.close()
     }
   )
+
+  it("answers what the gate asks the log most from an index, not by reading the log", () => {
+    const db = openControlDb(tempPath())
+    const plan = (sql: string, ...values: string[]) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...values)
+        .map((row) => String(row["detail"]))
+    // An edit of CONTROL_ACTIONS needs a migration that builds `audit_log_control` again.
+    expect(plan(NEWEST_CONTROL_ROW)).toEqual([
+      "SCAN audit_log USING INDEX audit_log_control",
+    ])
+    expect(
+      plan("SELECT action FROM audit_log WHERE target = ?", "mail")
+    ).toEqual([
+      "SEARCH audit_log USING COVERING INDEX audit_log_target (target=?)",
+    ])
+    db.close()
+  })
 })

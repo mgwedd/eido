@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   appleEventDatesError,
   APPROVAL_LASTS_MS,
+  datesShown,
   isFinalLapse,
   isLapseReason,
   KIND_ACCESS,
@@ -51,6 +52,7 @@ import {
   confirmStored,
   decideStep,
   EIDO,
+  readStep,
   REMOTE_ASSISTANT,
   tappedAlone,
   unaskedKind,
@@ -767,6 +769,53 @@ const hasEventTime = (kind: string): boolean => LIFETIMES[kind]?.event === true
 const createsEvent = (kind: string): boolean =>
   kind === "calendar.create" || kind === "apple.event_create"
 
+const DAY_MS = 86_400_000
+const LAPSED_AS_IT_HAPPENED = "('lapsed_event_began', 'lapsed_moved_on')"
+
+/**
+ * What a party that is not shown when things happen is told of an intent that lapsed as something
+ * did: that it stands as it did before, until its days are over, and only then that it lapsed. Its
+ * end would tell the time otherwise. An event can be further off than the days last, so they are
+ * counted again until they reach past it. Undefined for one that did not lapse so, and, with `own`,
+ * for one whose time the party gave itself.
+ */
+function lapseUntold(
+  db: DatabaseSync,
+  intentId: string,
+  own = false
+): { state: IntentState; until: number; reason: GateLapseReason } | undefined {
+  const row = db
+    .prepare(
+      `SELECT i.kind, i.created_at, i.tier, e.from_state, e.reason, a.ts
+       FROM intents i JOIN intent_events e ON e.intent_id = i.id JOIN audit_log a ON a.seq = e.audit_seq
+       WHERE i.id = ? AND e.reason IN ${LAPSED_AS_IT_HAPPENED}
+         AND e.audit_seq = (SELECT MAX(audit_seq) FROM intent_events WHERE intent_id = i.id)`
+    )
+    .get(intentId)
+  if (row === undefined || (own && row["reason"] === "lapsed_event_began"))
+    return undefined
+  const state = toState(row["from_state"])
+  const made = Date.parse(String(row["created_at"]))
+  const lasts = (LIFETIMES[String(row["kind"])]?.days ?? 1) * DAY_MS
+  const times = Math.ceil((Date.parse(String(row["ts"])) - made) / lasts)
+  const waited = {
+    state,
+    until: made + Math.max(1, times) * lasts,
+    reason: "lapsed_waited" as const,
+  }
+  if (state !== "approved" || row["tier"] !== "approval") return waited
+  const approved = db
+    .prepare(
+      `SELECT MAX(a.ts) AS ts FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
+       WHERE e.intent_id = ? AND e.to_state = 'approved'`
+    )
+    .get(intentId)
+  const until = Date.parse(String(approved?.["ts"])) + APPROVAL_LASTS_MS
+  return until < waited.until
+    ? { state, until, reason: "lapsed_approval_old" }
+    : waited
+}
+
 /** What became of an intent, for whoever proposed it. */
 export type RemoteStatus = {
   /** `lapsed` for one whose time was up before it ran: nothing was done. */
@@ -781,13 +830,15 @@ export type RemoteStatus = {
  * The state of an intent this party proposed, with a reason code; no payload, no text. An intent
  * the owner edited, or whose approved version they put up again, is followed to its replacement,
  * so an assistant does not propose again what is on its way. Undefined for an unknown intent and
- * for one someone else proposed, so the two read the same.
+ * for one someone else proposed, so the two read the same. `dated` says whether the party is shown
+ * when what a step is about happens.
  */
 export function remoteIntentStatus(
   db: DatabaseSync,
   intentId: string,
   party: string,
-  now: number = Date.now()
+  now: number = Date.now(),
+  dated: (intent: Intent) => boolean = () => false
 ): RemoteStatus | undefined {
   if (party === EIDO || partyOf(db, intentId) !== party) return undefined
   const { id, edited } = latestOf(db, intentId)
@@ -801,6 +852,22 @@ export function remoteIntentStatus(
   const lapse =
     intent.state === "pending" && ownTime ? lapseFor(db, id) : undefined
   const stated = lastReason(db, id)
+  const untold = lapseUntold(db, id, ownTime)
+  const payload = untold === undefined ? undefined : storedPayload(db, id)
+  if (untold !== undefined && (payload === undefined || !dated(payload))) {
+    const { state, until, reason } = untold
+    return {
+      ...(now < until
+        ? {
+            state,
+            ...(ownTime && state === "pending"
+              ? { lapsesAt: new Date(until).toISOString() }
+              : {}),
+          }
+        : { state: "lapsed", ...(ownTime ? { reason } : {}) }),
+      ...(edited ? { edited: true as const } : {}),
+    }
+  }
   // Left out: what Things or Reminders holds, what the owner closed, that another party may have
   // asked for the same, and that the owner discarded what was altered. A proposal the gate let go
   // so reads as one they turned down, and one they had said yes to and closed before it ran as one
@@ -876,7 +943,13 @@ function firstAlike(
   return first !== undefined && same(first)
 }
 
-/** The oldest intent this party already has waiting that is the same proposal. */
+/** Those that ended as something happened and became no other, which some parties are told still wait. */
+const ENDED_AS_IT_HAPPENED = `state = 'rejected' AND EXISTS (
+    SELECT 1 FROM intent_events e
+    WHERE e.intent_id = intents.id AND e.to_state = 'rejected' AND e.reason IN ${LAPSED_AS_IT_HAPPENED})
+  AND NOT EXISTS (SELECT 1 FROM intents n WHERE n.edited_from = intents.id)`
+
+/** The oldest intent this party already has waiting, as far as it is told, that is the same proposal. */
 function pendingDuplicate(
   db: DatabaseSync,
   intent: Intent,
@@ -884,21 +957,27 @@ function pendingDuplicate(
 ): StoredIntent | undefined {
   const rows = db
     .prepare(
-      "SELECT id, payload_json FROM intents WHERE state = 'pending' AND kind = ? ORDER BY rowid ASC"
+      `SELECT id, state, payload_json FROM intents
+       WHERE kind = ? AND (state = 'pending' OR (${ENDED_AS_IT_HAPPENED})) ORDER BY rowid ASC`
     )
     .all(intent.kind)
   const now = Date.now()
+  const dated = datesShown(readStep(stepRules(db), party, intent))
+  const own = !hasEventTime(intent.kind) || createsEvent(intent.kind)
   const same = isSameProposal(intent)
   const id = rows
     .filter(same)
     .map((row) => String(row["id"]))
-    .find(
-      (candidate) =>
-        partyOf(db, candidate) === party &&
-        firstAlike(db, candidate, same) &&
-        // One whose time is up is let go here, so asking again makes a new one.
-        expireLapsed(db, candidate, now) === undefined
-    )
+    .find((candidate) => {
+      if (partyOf(db, candidate) !== party || !firstAlike(db, candidate, same))
+        return false
+      // One whose time is up is let go here, so asking again makes a new one. Unless that would tell
+      // the party when something happened.
+      expireLapsed(db, candidate, now)
+      if (stored(db, candidate)?.state === "pending") return true
+      const untold = dated ? undefined : lapseUntold(db, candidate, own)
+      return untold !== undefined && now < untold.until
+    })
   return id === undefined ? undefined : stored(db, id)
 }
 
@@ -1376,19 +1455,34 @@ export function lapseFor(
   return until < lapse.at ? { at: until, reason: "lapsed_approval_old" } : lapse
 }
 
-/** Why an intent has lapsed by `now` on its own time, or undefined while it has not. */
+/**
+ * Whether a run of an intent has begun, in SQL. From then on it neither lapses nor is let go, however
+ * long it takes. A kind of write that notes its start in another table is named here as well.
+ */
+const BEGUN = `EXISTS (
+  SELECT 1 FROM execution_attempts t WHERE t.intent_id = intents.id AND t.direction = 'execute')`
+
+/**
+ * Why an intent has lapsed by `now` on its own time, or undefined while it has not, or once it has
+ * begun to run.
+ */
 export function lapsedBy(
   db: DatabaseSync,
   intentId: string,
   now: number
 ): GateLapseReason | undefined {
   const lapse = lapseFor(db, intentId)
-  return lapse !== undefined && lapse.at <= now ? lapse.reason : undefined
+  return lapse !== undefined &&
+    lapse.at <= now &&
+    db
+      .prepare(`SELECT 1 FROM intents WHERE id = ? AND ${BEGUN}`)
+      .get(intentId) === undefined
+    ? lapse.reason
+    : undefined
 }
 
 /** Approved, and no run has claimed it: nothing of it was sent. A field's answer never runs. */
-const NOT_BEGUN = `state = 'approved' AND kind <> 'confirm.field' AND NOT EXISTS (
-  SELECT 1 FROM execution_attempts t WHERE t.intent_id = intents.id AND t.direction = 'execute')`
+const NOT_BEGUN = `state = 'approved' AND kind <> 'confirm.field' AND NOT ${BEGUN}`
 
 /** Everything that waits, for the owner's yes or, once they gave it, for a chance to run. */
 export function unfinished(db: DatabaseSync): string[] {
@@ -1586,22 +1680,43 @@ export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
 }
 
 /**
- * The note on a card the owner edited or put up again. What the gate said of a remote assistant's
- * email, or of a draft, is said again of the new words, so a warning goes only once it no longer
- * holds.
+ * The note on a card whose words take the place of earlier ones. What the gate said of a remote
+ * assistant's email, or of a draft, is said again of the words as they are now, so a warning goes
+ * only once it no longer holds. `said` is the note there was, and `edited` the card it replaces.
  */
-function editedNote(
+function noteAgain(
+  db: DatabaseSync,
+  policy: Policy,
+  input: Pick<ProposeInput, "origin" | "injection" | "waits"> & {
+    party: string
+  },
+  intent: Intent,
+  said: string | null,
+  edited?: string
+): string | null {
+  if (intent.kind === "email.draft")
+    return draftNote(saidBefore(said), intent.args)
+  if (intent.kind !== "email.send" || input.party === EIDO) return said
+  const { verdict, warnings } = emailSays(db, policy, input, intent, edited)
+  return emailNote(
+    db,
+    saidBefore(said),
+    intent,
+    verdict?.go === false ? verdict.hold : undefined,
+    warnings
+  )
+}
+
+/** `noteAgain` on the card that takes the place of `original`: an edit of it, or it put up again. */
+function noteInstead(
   db: DatabaseSync,
   policy: Policy,
   original: StoredIntent,
-  edited: Intent,
+  intent: Intent,
   party: string
 ): string | null {
-  if (edited.kind === "email.draft")
-    return draftNote(saidBefore(original.rationale), edited.args)
-  if (edited.kind !== "email.send" || party === EIDO) return original.rationale
   const injection = injectionOf(original.injectionJson)
-  const { verdict, warnings } = emailSays(
+  return noteAgain(
     db,
     policy,
     {
@@ -1609,15 +1724,9 @@ function editedNote(
       origin: original.origin,
       ...(injection === null ? {} : { injection }),
     },
-    edited,
+    intent,
+    original.rationale,
     original.id
-  )
-  return emailNote(
-    db,
-    saidBefore(original.rationale),
-    edited,
-    verdict?.go === false ? verdict.hold : undefined,
-    warnings
   )
 }
 
@@ -1695,7 +1804,7 @@ export function editIntent(
   }
   if (decision.tier !== original.tier) return refuse("tier_changed")
   const id = atomically(db, () => {
-    const rationale = editedNote(db, policy, original, checked.intent, party)
+    const rationale = noteInstead(db, policy, original, checked.intent, party)
     transition(db, originalId, "rejected", actor, "edited")
     const id = insert(db, {
       checked,
@@ -1863,7 +1972,7 @@ export function renewIntent(
       taskId: original.taskId,
       contextPackId: original.contextPackId,
       documentIdsJson: original.documentIdsJson,
-      rationale: editedNote(db, policy, original, checked.intent, party),
+      rationale: noteInstead(db, policy, original, checked.intent, party),
       injectionJson: original.injectionJson,
       editedFrom: originalId,
       party: original.party,
@@ -2006,7 +2115,8 @@ export function expireAgain(db: DatabaseSync, intentId: string): boolean {
  * Proposes what the owner had signed of an altered intent again, byte for byte, as a new pending
  * intent. Policy re-runs on it as it stands now: forbidden is refused, and anything else waits for
  * a passkey, whatever the kind's own tier says. The altered row's unsigned notes are left behind,
- * since they may have been altered too; its injection warning is kept. The caller holds the
+ * since they may have been altered too; its injection warning is kept, and the gate says again
+ * itself what warns about the words that were approved. The caller holds the
  * transaction and has checked `signedJson` against the signature.
  */
 export function proposeApprovedAgain(
@@ -2027,10 +2137,10 @@ export function proposeApprovedAgain(
     !injectionReadable(original.injectionJson)
   )
     return { ok: false, code: "invalid_payload" }
+  const party = partyOf(db, originalId)
   if (
     messagesRefusal !== undefined ||
-    intentTier(db, policy, checked.intent, partyOf(db, originalId)).tier ===
-      "forbidden"
+    intentTier(db, policy, checked.intent, party).tier === "forbidden"
   )
     return { ok: false, code: "forbidden" }
   const id = insert(db, {
@@ -2040,7 +2150,14 @@ export function proposeApprovedAgain(
     taskId: original.taskId,
     contextPackId: null,
     documentIdsJson: null,
-    rationale: null,
+    // It waits because it is put up again, not for a reason of the rules, so only warnings are said.
+    rationale: noteAgain(
+      db,
+      policy,
+      { party, origin: original.origin, waits: true },
+      checked.intent,
+      null
+    ),
     injectionJson: original.injectionJson,
     editedFrom: null,
     party: original.party,
@@ -2168,22 +2285,37 @@ export const pendingCount = (db: DatabaseSync): number =>
 /** What one party may be told of a step that waits: that it does, and since when. */
 export type StepTold = { count: boolean; when: boolean }
 
-/** What waits, counted by kind, and since when, as far as `told` allows for each step. */
+/**
+ * What waits, counted by kind, and since when, as far as `told` allows for each step. One that ended
+ * as something happened counts on where the time of that is hidden, as `proposal_status` says it.
+ */
 export function pendingByKind(
   db: DatabaseSync,
-  told: (intent: Intent, party: string) => StepTold
+  now: number,
+  party: string,
+  told: (intent: Intent, proposer: string) => StepTold
 ): { kind: string; count: number; oldestAt: string | null }[] {
   const found = new Map<string, { count: number; oldestAt: string | null }>()
   for (const row of db
     .prepare(
-      "SELECT id, created_at FROM intents WHERE state = 'pending' ORDER BY created_at"
+      `SELECT id, state, created_at, edited_from FROM intents
+       WHERE state = 'pending' OR (${ENDED_AS_IT_HAPPENED}) ORDER BY created_at`
     )
     .all()) {
     const id = String(row["id"])
     const intent = storedPayload(db, id)
     if (intent === undefined) continue
-    const { count, when } = told(intent, partyOf(db, id))
+    const proposer = partyOf(db, id)
+    const { count, when } = told(intent, proposer)
     if (!count) continue
+    if (row["state"] !== "pending") {
+      const own =
+        proposer === party &&
+        row["edited_from"] === null &&
+        createsEvent(intent.kind)
+      const untold = when ? undefined : lapseUntold(db, id, own)
+      if (untold === undefined || now >= untold.until) continue
+    }
     const same = found.get(intent.kind) ?? { count: 0, oldestAt: null }
     found.set(intent.kind, {
       count: same.count + 1,

@@ -292,6 +292,9 @@ describe("the results", () => {
     const on = gate(GARDEN)
     await reviewAll(3)
     await step(() => press(container, "Approve 3"))
+    await waitUntil(() => text().includes("Undo all 3"), "nothing to undo")
+    // It stands where the owner just pressed, so the rest of a double press leaves it alone.
+    expect(ready(container, "Undo all 3")).toBe(false)
     await until("Undo all 3")
     await step(() => press(container, "Undo all 3"))
     await waitUntil(() => text().includes("3 undone."), "nothing was undone")

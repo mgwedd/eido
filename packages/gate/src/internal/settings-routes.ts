@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateSettingsToolsCompletion,
+  validateGateSettingsToolsRequest,
   validateGateToolCallAuditRequest,
 } from "@eido/schemas"
 import type {
@@ -19,9 +20,9 @@ import { getWebSessionPublicKey } from "./web-sessions"
 import { supervisorFailure } from "./admin-routes"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
-import { OwnerTableInvalid } from "./owner-table"
+import { OwnerTableInvalid, SettingStale } from "./owner-table"
 import { permissionTiers } from "./policy"
-import { jsonBody } from "./phone/shared"
+import { invalid, jsonBody } from "./phone/shared"
 import type { Policy } from "./policy"
 import {
   approvedSettingsTools,
@@ -218,15 +219,22 @@ export async function settingsDataRoute(
   return undefined
 }
 
-/** Phone listener prepare: parses the whole replacement table and returns the ceremony to sign. */
+/**
+ * Phone listener prepare: the ceremony to sign over the whole replacement table, made from the
+ * table that is in force.
+ */
 export async function prepareSettingsToolsRoute(
   request: GateRequest,
   state: { db: DatabaseSync }
 ): Promise<Reply> {
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
+  const checked = validateGateSettingsToolsRequest(parsed.value)
+  if (!checked.ok)
+    return invalid("tool limits and what they replace", checked.errors)
   try {
-    const prepared = prepareSettingsTools(state.db, parsed.value)
+    const { table, replaces } = checked.value
+    const prepared = prepareSettingsTools(state.db, table, replaces)
     const body: GateSettingsToolsPrepared = {
       id: prepared.id,
       purpose: "policy.set",
@@ -240,6 +248,8 @@ export async function prepareSettingsToolsRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
+    if (error instanceof SettingStale)
+      return apiError(409, "stale", error.message)
     return apiError(503, "unavailable", "the tool limits could not be prepared")
   }
 }

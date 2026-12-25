@@ -120,6 +120,7 @@ function beforeTheUpdate(): void {
     DROP TABLE routine_alerts; DROP TABLE routine_suggestions;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
     DROP TRIGGER altered_resends_decided;
+    DROP INDEX audit_log_target; DROP INDEX audit_log_control;
     DROP TABLE request_keys; DROP INDEX intents_edited_from; ALTER TABLE intents DROP COLUMN event_start;
     ALTER TABLE intents DROP COLUMN party; PRAGMA user_version = 32;`)
   db.close()

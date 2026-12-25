@@ -29,7 +29,6 @@ import {
 } from "@/lib/replies/plain"
 import {
   answerBy,
-  archiveCount,
   archiveLabel,
   dayText,
   longestFirst,
@@ -157,9 +156,8 @@ describe("days and counts", () => {
     expect(dayText("whenever", NOW)).toBe("whenever")
   })
   test("an archive says exactly how many it takes", () => {
-    expect(archiveLabel({ archivable: 18 })).toBe("Archive 18")
-    expect(archiveLabel({ archivable: 1212 })).toBe("Archive 50 of 1,212")
-    expect(archiveCount({ archivable: 1212 })).toBe(50)
+    expect(archiveLabel(18, 18)).toBe("Archive 18")
+    expect(archiveLabel(50, 1212)).toBe("Archive 50 of 1,212")
   })
 })
 

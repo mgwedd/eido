@@ -1,5 +1,6 @@
 import type { AccessHide } from "../generated/types"
 import { AMOUNT_RULES, DATE_RULES } from "./mask-figures"
+import { ADDRESS_RULES } from "./mask-places"
 import { BARE_LINK, foldText, plainLetters } from "./mask-text"
 import type { Span } from "./mask-text"
 import { isFirstName } from "./mask-words"
@@ -410,16 +411,8 @@ export const readsAsAddress = (text: string): boolean =>
 /** These may hold a link or an address, so they read the text with nothing taken out. */
 const AROUND_LINKS: readonly Rule[] = [
   ...WRITTEN_OUT,
-  // With the letter after a house number, and the flat after the street. One street can end where
-  // the next one starts, or take a phone number for its house number.
-  {
-    label: "address",
-    overlapping: true,
-    pattern:
-      /\b\d{1,6}[A-Za-z]?\s+(?:[\p{Lu}\d][\p{L}\d.'\u2019-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle|square|sq)\b\.?(?:,?\s+(?:apt|apartment|unit|suite|ste|#)\.?\s*[\p{L}\d-]{1,8})?/giu,
-  },
+  ...ADDRESS_RULES,
   { label: "link", pattern: BARE_LINK },
-  { label: "address", pattern: /\bP\.? ?O\.? Box \d{1,8}\b/giu },
 ]
 
 /** The label for a pattern of the owner's sensitivity config, by the names the shipped one uses. */

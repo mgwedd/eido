@@ -229,6 +229,48 @@ describe("initial sync", () => {
     expect(cursor()).toEqual({ historyId: "1003" })
   })
 
+  test("keeps a message it cannot read by its headers and stores the rest", async () => {
+    seedInbox(gmail, 1)
+    gmail.add({
+      id: "gm-bad",
+      threadId: "th-bad",
+      labelIds: ["INBOX"],
+      raw: [
+        // Google vouches for these headers, but the rest of them could say otherwise.
+        "Received: from mail.example.com by mx.google.com with ESMTPS; Mon, 5 Oct 2026 10:00:00 +0000",
+        "Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=ada@example.com; dmarc=pass header.from=example.com",
+        "From: ada@example.com",
+        "Subject: Nested",
+        ...Array.from({ length: 300 }, (_, i) => [
+          `Content-Type: multipart/mixed; boundary="b${String(i)}"`,
+          "",
+          `--b${String(i)}`,
+        ]).flat(),
+        "",
+        "hi",
+      ].join("\r\n"),
+    })
+    seedInbox(gmail, 1, 2)
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    expect(storedIds()).toEqual(["gm-001", "gm-002", "gm-bad"])
+    expect(search(db, { text: "nested" })).toMatchObject([
+      { sourceRef: "gm-bad", title: "Nested" },
+    ])
+    expect(
+      db.prepare("SELECT mime FROM documents WHERE source_ref = 'gm-bad'").get()
+    ).toEqual({ mime: "application/x-eido-mail-not-read" })
+    // Who it is from still decides who may see it.
+    expect(
+      db
+        .prepare(
+          `SELECT a.role, a.address, c.vouched FROM documents d
+           JOIN mail_addresses a ON a.sha256 = d.sha256 JOIN mail_checks c ON c.sha256 = d.sha256
+           WHERE d.source_ref = 'gm-bad'`
+        )
+        .all()
+    ).toEqual([{ role: "from", address: "ada@example.com", vouched: 0 }])
+  })
+
   test("stops at a message the gate could not fetch, without moving the cursor", async () => {
     seedInbox(gmail, 2)
     gmail.failOnce(

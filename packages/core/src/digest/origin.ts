@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { mentionsSecret, secretsOf } from "@eido/schemas"
 import { MAX_TEXT, partsOf } from "../access/text"
+import { UNREAD_MIME } from "../connectors/mail/parse"
 import { CONNECTOR as PROTON } from "../connectors/proton/sync"
 import type { MaterialOrigin } from "../inference/index"
 import type { DigestSubject } from "./types"
@@ -87,13 +88,14 @@ export function protonMailOrigin(
   const thread = threadOf(subject)
   if (thread?.source !== PROTON) return undefined
   const own = new Set(ownAddresses.map((address) => address.toLowerCase()))
+  // One known only by its headers counts too: its title can give the password that another speaks of.
   // The + keeps SQLite off the entity index, which holds nearly every document (#1425).
   const messages = db
     .prepare(
       `SELECT d.sha256, d.source_ref, t.title, t.body FROM documents d JOIN document_text t ON t.sha256 = d.sha256
-       WHERE d.source = ? AND +d.entity_id IS ? AND t.thread_id = ? AND d.mime = 'message/rfc822'`
+       WHERE d.source = ? AND +d.entity_id IS ? AND t.thread_id = ? AND d.mime IN ('message/rfc822', ?)`
     )
-    .all(thread.source, thread.entityId, thread.threadId)
+    .all(thread.source, thread.entityId, thread.threadId, UNREAD_MIME)
   if (messages.length === 0 || messages.some(aboutPassword)) return undefined
   // CROSS keeps SQLite on the index of attachments: a source holds nearly every document.
   const attachedTo = db.prepare(

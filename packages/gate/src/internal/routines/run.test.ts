@@ -26,7 +26,7 @@ import {
   renewIntent,
   transition,
 } from "../intents"
-import { auditRows, passkeyApprover, sample } from "../test-fixtures"
+import { auditRows, passkeyApprover, sample, shownNow } from "../test-fixtures"
 import { storeNarrowing } from "../narrowing"
 import { controlTransaction } from "../control-checkpoint"
 import { routineOf, routineProposals } from "./record"
@@ -501,7 +501,7 @@ describe("invariant: nothing a routine proposes by email ever runs unasked, unde
     const { id } = resultOf(
       await gate.propose("rent-note", { slot: FEB, step: 0 })
     )
-    expect(tapApproval(gate.db, id)).toEqual({
+    expect(tapApproval(gate.db, id, shownNow(gate.db, id))).toEqual({
       ok: false,
       code: "needs_passkey",
     })

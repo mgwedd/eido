@@ -55,6 +55,18 @@ export function controlApprovalChallenge(
   )
 }
 
+/** Makes every unused ceremony for this target worthless. */
+export function supersedePrepared(
+  db: DatabaseSync,
+  purpose: ControlPurpose,
+  target: string,
+  now = new Date().toISOString()
+): void {
+  db.prepare(
+    "UPDATE control_approvals SET superseded_at = ? WHERE purpose = ? AND target = ? AND used_at IS NULL AND superseded_at IS NULL"
+  ).run(now, purpose, target)
+}
+
 /** Prepares a fresh control ceremony; replacing it invalidates any earlier card for this target. */
 export function prepareControlApproval(
   db: DatabaseSync,
@@ -67,9 +79,7 @@ export function prepareControlApproval(
     const nonce = randomBytes(32).toString("base64url")
     const hash = payloadHash(payload)
     const now = new Date().toISOString()
-    db.prepare(
-      "UPDATE control_approvals SET superseded_at = ? WHERE purpose = ? AND target = ? AND used_at IS NULL AND superseded_at IS NULL"
-    ).run(now, purpose, target)
+    supersedePrepared(db, purpose, target, now)
     db.prepare(
       "INSERT INTO control_approvals (id, purpose, target, payload_hash, nonce, issued_at) VALUES (?, ?, ?, ?, ?, ?)"
     ).run(id, purpose, target, hash, nonce, now)

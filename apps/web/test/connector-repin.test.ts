@@ -12,12 +12,26 @@ import type { GateRepinPrepared } from "@eido/schemas"
 import { repinConnector } from "@/lib/connector-repin"
 import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 
-const DRIFT = { added: ["drive.move_bulk"], removed: ["drive.save"] }
-
-// Keys are sorted and there is no whitespace, so the text is already its RFC 8785 form.
-const PAYLOAD =
-  '{"name":"drive","operations":[{"name":"drive.list"},{"name":"drive.move_bulk"}],"version":2}'
+// Keys in RFC 8785 order, as the gate sends them.
+const sorted = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(sorted)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .map(([key, inner]) => [key, sorted(inner)])
+        )
+      : value
+const DRIVE = validateConnectorManifest(REVIEWED_MANIFESTS["drive"])
+if (!DRIVE.ok) throw new Error("no Drive manifest")
+const PAYLOAD = JSON.stringify(sorted(DRIVE.value))
 const PAYLOAD_HASH = createHash("sha256").update(PAYLOAD).digest("hex")
+const added = manifestFacts(DRIVE.value).filter((fact) =>
+  fact.startsWith("network: ")
+)
+/** What the page listed: hosts the manifest reaches now, and a tool it no longer has. */
+const LISTED = { manifestHash: PAYLOAD_HASH, added, removed: ["drive.save"] }
 const ID = "approval-1"
 const NONCE = "N".repeat(43)
 
@@ -92,7 +106,7 @@ describe("repinConnector", () => {
       json(200, prepared),
       json(200, { connector: "drive", manifestHash: PAYLOAD_HASH })
     )
-    expect(await repinConnector("drive", DRIFT)).toEqual({ ok: true })
+    expect(await repinConnector("drive", LISTED)).toEqual({ ok: true })
 
     const urls = fetchMock.mock.calls.map((c) => (c as unknown as [string])[0])
     expect(urls).toEqual([
@@ -126,48 +140,14 @@ describe("repinConnector", () => {
     stubFetch(
       json(200, {
         ...prepared,
-        payload: PAYLOAD.replace('"version":2', '"version":3'),
+        payload: PAYLOAD.replace('"version":', '"version":9'),
       })
     )
-    const outcome = await repinConnector("drive", DRIFT)
+    const outcome = await repinConnector("drive", LISTED)
     expect(outcome).toMatchObject({ ok: false })
     expect(
       outcome.ok === false && "message" in outcome && outcome.message
     ).toContain("Nothing was signed")
-    expect(get).not.toHaveBeenCalled()
-  })
-
-  it("refuses a card whose manifest keeps a removed tool", async () => {
-    const payload =
-      '{"name":"drive","operations":[{"name":"drive.move_bulk"},{"name":"drive.save"}],"version":2}'
-    const hash = createHash("sha256").update(payload).digest("hex")
-    const get = stubWebAuthn(async () => new FakeCredential())
-    stubFetch(
-      json(200, {
-        ...prepared,
-        payload,
-        payloadHash: hash,
-        challenge: challengeFor("drive", hash),
-      })
-    )
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
-    expect(get).not.toHaveBeenCalled()
-  })
-
-  it("refuses a card whose manifest lacks an added tool", async () => {
-    const payload =
-      '{"name":"drive","operations":[{"name":"drive.list"}],"version":2}'
-    const hash = createHash("sha256").update(payload).digest("hex")
-    const get = stubWebAuthn(async () => new FakeCredential())
-    stubFetch(
-      json(200, {
-        ...prepared,
-        payload,
-        payloadHash: hash,
-        challenge: challengeFor("drive", hash),
-      })
-    )
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
     expect(get).not.toHaveBeenCalled()
   })
 
@@ -180,87 +160,50 @@ describe("repinConnector", () => {
         challenge: challengeFor("gmail", PAYLOAD_HASH),
       })
     )
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
+    expect(await repinConnector("drive", LISTED)).toMatchObject({ ok: false })
     expect(get).not.toHaveBeenCalled()
   })
 
   it("refuses a challenge that is not the control-ceremony hash of the card", async () => {
     const get = stubWebAuthn(async () => new FakeCredential())
     stubFetch(json(200, { ...prepared, challenge: "A".repeat(43) }))
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
+    expect(await repinConnector("drive", LISTED)).toMatchObject({ ok: false })
     expect(get).not.toHaveBeenCalled()
   })
 
-  describe("a newer setup, checked by everything it allows", () => {
-    const checked = validateConnectorManifest(REVIEWED_MANIFESTS["gmail"])
-    if (!checked.ok) throw new Error("no Gmail manifest")
-    // Keys in RFC 8785 order, as the gate sends them.
-    const sorted = (value: unknown): unknown =>
-      Array.isArray(value)
-        ? value.map(sorted)
-        : value !== null && typeof value === "object"
-          ? Object.fromEntries(
-              Object.entries(value)
-                .sort(([a], [b]) => (a < b ? -1 : 1))
-                .map(([key, inner]) => [key, sorted(inner)])
-            )
-          : value
-    const payload = JSON.stringify(sorted(checked.value))
-    const payloadHash = createHash("sha256").update(payload).digest("hex")
-    const card = {
-      ...prepared,
-      target: "gmail",
-      payload,
-      payloadHash,
-      challenge: challengeFor("gmail", payloadHash),
-    }
-    const added = [
-      "send: POST gmail.googleapis.com/gmail/v1/users/me/messages/send",
-    ]
-
-    it("signs when the manifest allows every added line and no removed one", async () => {
-      expect(manifestFacts(checked.value)).toEqual(
-        expect.arrayContaining(added)
-      )
-      const get = stubWebAuthn(async () => new FakeCredential())
-      stubFetch(
-        json(200, card),
-        json(200, { connector: "gmail", manifestHash: payloadHash })
-      )
-      expect(
-        await repinConnector(
-          "gmail",
-          { added, removed: ["permanent_delete"] },
-          { shown: payloadHash }
-        )
-      ).toEqual({ ok: true })
-      expect(get).toHaveBeenCalledTimes(1)
+  it("asks for the manifest whose changes were listed, and no other", async () => {
+    stubWebAuthn(async () => new FakeCredential())
+    const fetchMock = stubFetch(json(200, prepared))
+    await repinConnector("drive", LISTED)
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toEqual({
+      manifestHash: PAYLOAD_HASH,
     })
+  })
 
-    it("never prompts for another manifest than the one the page listed", async () => {
-      const get = stubWebAuthn(async () => new FakeCredential())
-      stubFetch(json(200, card))
-      expect(
-        await repinConnector(
-          "gmail",
-          { added, removed: [] },
-          { shown: "e".repeat(64) }
-        )
-      ).toMatchObject({ ok: false })
-      expect(get).not.toHaveBeenCalled()
+  it("says that the setup changed, so that the page can list it again", async () => {
+    const get = stubWebAuthn(async () => new FakeCredential())
+    stubFetch(json(409, { code: "stale", message: "no longer the one" }))
+    expect(await repinConnector("drive", LISTED)).toEqual({
+      ok: false,
+      stale: true,
+      message: "Changed. This is how it is now. Nothing was signed.",
     })
+    expect(get).not.toHaveBeenCalled()
+  })
 
-    it.each([
-      ["lacks an added line", { added: ["send: POST x/y"], removed: [] }],
-      ["still allows a removed line", { added: [], removed: added }],
-    ])("never prompts when it %s", async (_name, change) => {
-      const get = stubWebAuthn(async () => new FakeCredential())
-      stubFetch(json(200, card))
-      expect(
-        await repinConnector("gmail", change, { shown: payloadHash })
-      ).toMatchObject({ ok: false })
-      expect(get).not.toHaveBeenCalled()
-    })
+  it.each([
+    ["is another one than was listed", { manifestHash: "e".repeat(64) }],
+    ["lacks an added line", { added: ["network: POST x.example.invalid/"] }],
+    ["still allows a removed line", { removed: added }],
+  ])("invariant: never prompts when the manifest %s", async (_name, other) => {
+    expect(added).not.toEqual([])
+    const get = stubWebAuthn(async () => new FakeCredential())
+    stubFetch(json(200, prepared))
+    expect(
+      await repinConnector("drive", { ...LISTED, ...other })
+    ).toMatchObject({ ok: false })
+    expect(get).not.toHaveBeenCalled()
   })
 
   it("reports a cancelled prompt and posts no decision", async () => {
@@ -268,7 +211,7 @@ describe("repinConnector", () => {
       throw new DOMException("cancelled", "NotAllowedError")
     })
     const fetchMock = stubFetch(json(200, prepared))
-    expect(await repinConnector("drive", DRIFT)).toEqual({
+    expect(await repinConnector("drive", LISTED)).toEqual({
       ok: false,
       message: "The passkey prompt did not complete. Nothing was changed.",
     })
@@ -280,7 +223,7 @@ describe("repinConnector", () => {
       throw new DOMException("cancelled", "NotAllowedError")
     }, IPHONE_UA)
     stubFetch(json(200, prepared))
-    expect(await repinConnector("drive", DRIFT)).toEqual({
+    expect(await repinConnector("drive", LISTED)).toEqual({
       ok: false,
       message: "Face ID did not complete. Nothing was changed.",
     })
@@ -289,19 +232,19 @@ describe("repinConnector", () => {
   it("treats a credential that is not an assertion as cancelled", async () => {
     stubWebAuthn(async () => null)
     const fetchMock = stubFetch(json(200, prepared))
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
+    expect(await repinConnector("drive", LISTED)).toMatchObject({ ok: false })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it("reports an expired session on either call", async () => {
     stubFetch(json(401, { code: "unauthenticated", message: "no session" }))
-    expect(await repinConnector("drive", DRIFT)).toEqual({
+    expect(await repinConnector("drive", LISTED)).toEqual({
       ok: false,
       expired: true,
     })
     stubWebAuthn(async () => new FakeCredential())
     stubFetch(json(200, prepared), json(401, {}))
-    expect(await repinConnector("drive", DRIFT)).toEqual({
+    expect(await repinConnector("drive", LISTED)).toEqual({
       ok: false,
       expired: true,
     })
@@ -316,7 +259,7 @@ describe("repinConnector", () => {
         message: "the re-pin was refused",
       })
     )
-    expect(await repinConnector("drive", DRIFT)).toEqual({
+    expect(await repinConnector("drive", LISTED)).toEqual({
       ok: false,
       message: "eido did not take the approval. Nothing was changed.",
     })
@@ -329,7 +272,7 @@ describe("repinConnector", () => {
         message: "no reviewed manifest is placed",
       })
     )
-    const outcome = await repinConnector("drive", DRIFT)
+    const outcome = await repinConnector("drive", LISTED)
     expect(outcome).toEqual({
       ok: false,
       message:
@@ -344,7 +287,7 @@ describe("repinConnector", () => {
         throw new TypeError("offline")
       })
     )
-    expect(await repinConnector("drive", DRIFT)).toEqual({
+    expect(await repinConnector("drive", LISTED)).toEqual({
       ok: false,
       message: "No answer from your Mac. Nothing was changed.",
     })
@@ -352,17 +295,17 @@ describe("repinConnector", () => {
 
   it("rejects unreadable bodies and a result that names a different manifest", async () => {
     stubFetch(new Response("not json", { status: 200 }))
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
+    expect(await repinConnector("drive", LISTED)).toMatchObject({ ok: false })
     stubFetch(new Response("oops", { status: 500 }))
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
+    expect(await repinConnector("drive", LISTED)).toMatchObject({ ok: false })
     stubFetch(json(200, { nonsense: true }))
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
+    expect(await repinConnector("drive", LISTED)).toMatchObject({ ok: false })
     stubWebAuthn(async () => new FakeCredential())
     stubFetch(
       json(200, prepared),
       json(200, { connector: "drive", manifestHash: "f".repeat(64) })
     )
-    expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
+    expect(await repinConnector("drive", LISTED)).toMatchObject({ ok: false })
   })
 
   it("rejects a payload that is not a manifest object", async () => {
@@ -382,7 +325,9 @@ describe("repinConnector", () => {
           challenge: challengeFor("drive", hash),
         })
       )
-      expect(await repinConnector("drive", DRIFT)).toMatchObject({ ok: false })
+      expect(
+        await repinConnector("drive", { ...LISTED, manifestHash: hash })
+      ).toMatchObject({ ok: false })
     }
     expect(get).not.toHaveBeenCalled()
   })

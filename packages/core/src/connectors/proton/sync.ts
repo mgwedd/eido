@@ -7,13 +7,8 @@ import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount, IngestEntities } from "../ingest-entity"
 import type { ProtonConfig } from "./config"
 import { CONNECTOR_NAME } from "./manifest"
-import {
-  isPdfMime,
-  isTextMime,
-  parseMessage,
-  attachmentText,
-} from "../mail/parse"
-import type { ParsedMessage } from "../mail/parse"
+import { isPdfMime, readMessage, attachmentText } from "../mail/parse"
+import type { ParsedMessage, ReadMessage } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
 import { sharedRef } from "../mail/source-ref"
@@ -187,9 +182,8 @@ function refReader(db: DatabaseSync) {
 }
 
 /** One mail as it was read, before it is known whether it is stored already. */
-interface ReadMail {
+interface ReadMail extends ReadMessage {
   raw: Uint8Array
-  parsed: ParsedMessage
   copy: Copy & { content: string }
   /** What it is stored under when it can have that for itself. */
   ref: string
@@ -200,28 +194,34 @@ async function readMail(
   folder: string,
   fallbackRef: string
 ): Promise<ReadMail> {
-  const parsed = await parseMessage(raw)
-  const author = senderVouched(parsed, "proton")
-    ? parsed.from[0]?.address
-    : undefined
+  const { parsed, mime } = await readMessage(raw)
+  const digest = sha256(raw)
+  const whole = mime === "message/rfc822"
+  // Headers alone may be cut before the one that says otherwise.
+  const author =
+    whole && senderVouched(parsed, "proton")
+      ? parsed.from[0]?.address
+      : undefined
   return {
     raw,
     parsed,
+    mime,
     // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
     ref: parsed.messageId ?? fallbackRef,
     copy: {
-      sha256: sha256(raw),
+      sha256: digest,
       sent: folder === PROTON_SENT_FOLDER,
       ...(author === undefined ? {} : { author }),
-      content: contentOf(parsed),
-      words: wordsOf(parsed.subject, parsed.text, parsed.date),
+      // One that could not be read has nothing to compare but its bytes.
+      content: whole ? contentOf(parsed) : digest,
+      words: whole ? wordsOf(parsed.subject, parsed.text, parsed.date) : digest,
     },
   }
 }
 
 /** The document of a mail, stored under `sourceRef`, without those of its attachments. */
 function mailDocument(
-  { raw, parsed, copy }: Omit<ReadMail, "ref">,
+  { raw, parsed, mime, copy }: Omit<ReadMail, "ref">,
   sourceRef: string,
   entityId: string,
   mailboxId: string,
@@ -237,7 +237,7 @@ function mailDocument(
     sha256: copy.sha256,
     source: CONNECTOR,
     sourceRef,
-    mime: "message/rfc822",
+    mime,
     entityId,
     body: parsed.text,
     title: parsed.subject,
@@ -308,9 +308,7 @@ async function attachmentDocuments(
       mime: attachment.mime,
       entityId,
       title: attachment.filename,
-      body:
-        pdf?.text ??
-        (isTextMime(attachment.mime) ? (attachmentText(attachment) ?? "") : ""),
+      body: pdf?.text ?? (await attachmentText(attachment)) ?? "",
       ...(pdf === null ? {} : { pages: pdf.pages }),
       headers: { attachmentOf: sourceRef },
     })

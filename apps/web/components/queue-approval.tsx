@@ -3,7 +3,7 @@
 import Link from "next/link"
 import * as React from "react"
 import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
-import { Check, CircleCheck, CircleSlash } from "lucide-react"
+import { CircleCheck, CircleSlash } from "lucide-react"
 
 import type { GateDecisionResult, GatePrepareApproval } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
@@ -53,6 +53,7 @@ import {
   strengthOf,
   strengthOnceEdited,
   tapEffect,
+  type ApprovalFailure,
 } from "@/lib/approval/sign"
 import { confirmStep } from "@/lib/approval/confirm"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
@@ -110,6 +111,8 @@ type Action =
   | { status: "signing" }
   | { status: "cancelled" }
   | { status: "error"; message: string }
+  /** The gate held another payload than the one that was on screen: it is shown as it is now. */
+  | { status: "changed" }
   /** The gate no longer takes what is on screen, so it has to be read again before another try. */
   | { status: "refused"; message: string }
 
@@ -416,7 +419,8 @@ function OpenApproval({
   const readable = isConfirm ? confirmData !== undefined : view !== undefined
   const strength = strengthOf(prepared ?? intent)
   const pressable = useSecondPressOver(
-    cameUp ? (card.status === "loading" ? "loading" : "shown") : null
+    card.status === "loading" ? null : card,
+    cameUp
   )
   const mayApprove =
     !isConfirm &&
@@ -439,6 +443,39 @@ function OpenApproval({
     (passkeyEnrolled || strengthOnceEdited(prepared) === "tap") &&
     editableFields(prepared.payload).length > 0
 
+  /** Answers a refusal that means more for the card than words. False for any other. */
+  const answered = (
+    { code, message }: ApprovalFailure,
+    { party }: GatePrepareApproval
+  ): boolean => {
+    switch (code) {
+      case "unauthenticated":
+        goToUnlock()
+        return true
+      case "already_decided":
+        onDecided({ kind: "already-decided", title })
+        return true
+      case "lapsed":
+        onLapsed(message)
+        return true
+      // The gate's one meaning of this here.
+      case "forbidden":
+        onDecided({ kind: "let-go", title, party })
+        return true
+      case "changed":
+        setCorrection(null)
+        setAction({ status: "changed" })
+        reload()
+        return true
+      case "payload_changed":
+        setAction({ status: "idle" })
+        mismatch()
+        return true
+      default:
+        return false
+    }
+  }
+
   const approve = async () => {
     if (prepared === undefined) return
     setAction({ status: "signing" })
@@ -451,21 +488,7 @@ function OpenApproval({
         title,
         execution: result.value.execution,
       })
-    if (result.error.code === "unauthenticated") return goToUnlock()
-    if (result.error.code === "already_decided")
-      return onDecided({ kind: "already-decided", title })
-    if (result.error.code === "lapsed") return onLapsed(result.error.message)
-    // The gate's one meaning of this here.
-    if (result.error.code === "forbidden")
-      return onDecided({
-        kind: "let-go",
-        title,
-        party: prepared.party,
-      })
-    if (result.error.code === "payload_changed") {
-      setAction({ status: "idle" })
-      return mismatch()
-    }
+    if (answered(result.error, prepared)) return
     if (result.error.code === "cancelled")
       return setAction({ status: "cancelled" })
     if (result.error.code !== "verification_failed")
@@ -544,10 +567,10 @@ function OpenApproval({
   }
 
   const confirm = async () => {
-    if (confirmData === undefined) return
+    if (confirmData === undefined || prepared === undefined) return
     setAction({ status: "signing" })
     const result = await confirmFieldIntent(
-      intent.id,
+      prepared,
       confirmData.extractionId,
       confirmData.field,
       correction ?? undefined
@@ -560,7 +583,8 @@ function OpenApproval({
         title,
         execution: "executed",
       })
-    setAction({ status: "error", message: result.message })
+    if (answered(result.error, prepared)) return
+    setAction({ status: "error", message: result.error.message })
   }
 
   const turnDown = async (code?: RejectCode) => {
@@ -717,6 +741,9 @@ function OpenApproval({
           {settled ? (
             <OutcomeLine icon={<CircleCheck />}>{settled}</OutcomeLine>
           ) : null}
+          {action.status === "changed" ? (
+            <OutcomeLine>Changed. This is how it is now.</OutcomeLine>
+          ) : null}
           {/* A confirm card goes nowhere: it only asks whether eido read this right. */}
           {isConfirm ? null : <FlowLine from="You" to={act.to} mark="waits" />}
           <QueueFactsProvider value={facts}>
@@ -779,15 +806,14 @@ function OpenApproval({
       <div className="flex flex-wrap gap-2">
         {turnDownFirst ? turnDownButton : null}
         {isConfirm ? (
-          <Button
+          <ConfirmButton
+            strength="tap"
+            action="Confirm"
             className={DECISION}
             disabled={!canConfirm}
             aria-keyshortcuts="c"
-            onClick={() => void confirm()}
-          >
-            <Check aria-hidden />
-            Confirm
-          </Button>
+            onConfirm={confirm}
+          />
         ) : passkeyEnrolled || strength === "tap" ? (
           <ConfirmButton
             strength={strength}

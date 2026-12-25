@@ -3,6 +3,7 @@ import {
   validateGateDecisionRequest,
   validateGateEditRequest,
   validateGateResolveRequest,
+  validateGateTapRequest,
 } from "@eido/schemas"
 import type {
   GateDecisionResult,
@@ -10,6 +11,7 @@ import type {
   GatePrepareApproval,
   GateResolveResult,
   GateRetryResult,
+  GateTapRequest,
 } from "@eido/schemas"
 import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { PreparedApproval, TapResult } from "../approvals"
@@ -37,7 +39,7 @@ import { notRunOutcome } from "./execution-outcome"
 import type { NotRunOutcome } from "./execution-outcome"
 import { lapsedNow, lapsedReply } from "./lapsed"
 import { unaskedNow } from "./retry-tier"
-import { jsonBody, invalid } from "./shared"
+import { approvalRefused, jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
 /** The prepare response for an intent issueNonce just prepared. */
@@ -280,11 +282,15 @@ const TAP_REFUSALS = {
   // `lapsedNow` answers first, with why.
   lapsed: apiError(409, "lapsed", "its time was up"),
   mismatch: apiError(403, "verification_failed", "the approval was refused"),
-} as const satisfies Record<Extract<TapResult, { ok: false }>["code"], Reply>
+} as const satisfies Record<
+  Exclude<Extract<TapResult, { ok: false }>["code"], "changed">,
+  Reply
+>
 
 /**
  * POST /intents/:id/tap: approves a step that eido can undo and that tells nobody, then runs it.
- * The session is enough, and the gate says which kinds that is true of, never the caller.
+ * The session is enough, and the gate says which kinds that is true of, never the caller. The body
+ * names the payload the owner was shown, and another one is not approved.
  */
 export async function tap(
   state: PhoneState,
@@ -295,29 +301,29 @@ export async function tap(
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  )
-    return invalid("an empty tap request", ["expected an empty object"])
+  const checked = validateGateTapRequest(body.value)
+  if (!checked.ok) return invalid("a tap", checked.errors)
   if (id.length > 64)
     return apiError(400, "invalid_request", "the intent id is invalid")
   return (
-    (await lapsedNow(state, id, now)) ?? approveByTap(state, id, now, execute)
+    (await lapsedNow(state, id, now)) ??
+    approveByTap(state, id, checked.value, now, execute)
   )
 }
 
 async function approveByTap(
   state: PhoneState,
   id: string,
+  shown: GateTapRequest,
   now: Clock,
   execute?: (id: string) => Promise<ExecutionResult>
 ): Promise<Reply> {
   const kind = intentSummary(state.db, id)?.kind
-  const result = tapApproval(state.db, id, now())
-  if (!result.ok) return TAP_REFUSALS[result.code]
+  const result = tapApproval(state.db, id, shown, now())
+  if (!result.ok)
+    return result.code === "changed"
+      ? approvalRefused(result.code, id)
+      : TAP_REFUSALS[result.code]
   const execution = await runDecided(state, id, kind, execute)
   const approved: GateDecisionResult = {
     intentId: id,
@@ -358,8 +364,8 @@ export async function decision(
     if (expireClosed(state.db, id)) return CLOSED
     if (expireAgain(state.db, id)) return AGAIN
     // With no signature it is a tap, and is held to what a tap may approve.
-    if (!("assertion" in decided) || !("nonce" in decided))
-      return approveByTap(state, id, now, execute)
+    if ("payloadHash" in decided)
+      return approveByTap(state, id, decided, now, execute)
     const result = verifyApproval(
       state.db,
       state.webAuthn,

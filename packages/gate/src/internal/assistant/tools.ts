@@ -53,7 +53,6 @@ import {
   intentStatus,
   pendingByKind,
   propose,
-  remoteIntentStatus,
 } from "../intents"
 import type { StepTold } from "../intents"
 import { THINGS_CONNECTOR } from "../things/things-routes"
@@ -93,7 +92,7 @@ import {
   showItem,
 } from "./shown"
 import type { Shown } from "./shown"
-import { repeatedAnswer } from "./request-key"
+import { proposalStatus, repeatedAnswer } from "./request-key"
 import { NOT_FOR_YOU } from "./types"
 import type { AccessNow, AssistantContext, ToolResult } from "./types"
 import { MAX_PENDING_ASKS } from "./work"
@@ -1751,7 +1750,12 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     run: (args, context) => {
       onlyKeys(args, [])
       expireAllLapsed(context.db, context.now())
-      const pending = pendingByKind(context.db, toldBy(context))
+      const pending = pendingByKind(
+        context.db,
+        context.now(),
+        context.party,
+        toldBy(context)
+      )
       return Promise.resolve({
         outcome: "ok",
         value: {
@@ -1796,14 +1800,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         value: {
           proposals: ids.map((proposalId) => ({
             proposalId,
-            ...(remoteIntentStatus(
-              context.db,
-              proposalId,
-              context.party,
-              context.now()
-            ) ?? {
-              state: "unknown",
-            }),
+            ...(proposalStatus(context, proposalId) ?? { state: "unknown" }),
           })),
         },
       })
