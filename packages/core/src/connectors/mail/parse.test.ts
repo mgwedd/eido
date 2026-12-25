@@ -67,9 +67,9 @@ describe("parseMessage", () => {
     expect(parsed.attachments).toHaveLength(1)
     const [attachment] = parsed.attachments
     expect(attachment).toMatchObject({ filename: "menu.csv", mime: "text/csv" })
-    expect(attachment === undefined ? null : attachmentText(attachment)).toBe(
-      "item,price\nsoup,4\n"
-    )
+    expect(
+      attachment === undefined ? null : await attachmentText(attachment)
+    ).toBe("item,price\nsoup,4\n")
   })
 
   test("reads everyone in every From and Sender header, lists and groups too", async () => {
@@ -206,12 +206,12 @@ describe("parseMessage", () => {
     expect(png?.content).toEqual(
       new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     )
-    expect(png === undefined ? "x" : attachmentText(png)).toBeNull()
+    expect(png === undefined ? "x" : await attachmentText(png)).toBeNull()
   })
 
-  test("an HTML attachment is reduced to text", () => {
+  test("an HTML attachment is reduced to text", async () => {
     expect(
-      attachmentText({
+      await attachmentText({
         filename: "a.html",
         mime: "text/html",
         content: new TextEncoder().encode("<p>one</p><p>two</p>"),
@@ -280,6 +280,125 @@ describe("htmlToText drops text the reader cannot see", () => {
     ['<div><p style="color:red">nested <b>bold</b></p></div>', "nested bold"],
   ])("keeps visible text %j", (html, expected) => {
     expect(htmlToText(html)).toBe(expected)
+  })
+})
+
+describe("the text of a message with parts of both kinds", () => {
+  const page = '<p>Shown</p><div style="display:none">hidden</div>'
+  const part = (type: string, ...lines: string[]) => [
+    "--P",
+    `Content-Type: ${type}; charset=utf-8`,
+    "",
+    ...lines,
+  ]
+  const textOf = async (kind: string, ...parts: string[][]) => {
+    const { text } = await parseMessage(
+      raw([
+        ...headers,
+        `Content-Type: multipart/${kind}; boundary=P`,
+        "",
+        ...parts.flat(),
+        "--P--",
+      ])
+    )
+    return text
+  }
+
+  test("a page beside plain text is read as one alone is", async () => {
+    expect(
+      await textOf(
+        "mixed",
+        part("text/plain", "Hello,", "", "> as you wrote"),
+        part("text/html", page)
+      )
+    ).toBe("Hello,\n\n> as you wrote\nShown")
+  })
+
+  test("so is one in a forwarded message", async () => {
+    const text = await textOf("mixed", part("text/plain", "See below"), [
+      "--P",
+      "Content-Type: message/rfc822",
+      "",
+      "From: bo@example.com",
+      "Subject: Lunch menu",
+      "Content-Type: text/html",
+      "",
+      page,
+    ])
+    expect(text).toMatch(/^See below\b.*bo@example\.com.*Lunch menu.*Shown$/s)
+    expect(text).not.toContain("hidden")
+  })
+
+  test("a page with a plain version is read by that version", async () => {
+    const both = (plain: string) =>
+      textOf("alternative", part("text/plain", plain), part("text/html", page))
+    expect(await both("Plain <b>")).toBe("Plain <b>")
+    expect(await both("  ")).toBe("Shown")
+    expect(await both("\u200b")).toBe("Shown")
+  })
+
+  test.each(['<div style="display:none">', "<style>", '<a title="'])(
+    "a page that ends in %s does not reach the parts after it",
+    async (end) => {
+      expect(
+        await textOf(
+          "mixed",
+          part("text/html", `<p>One</p>${end}`),
+          part("text/plain", "  Two   <b>"),
+          part("text/html", page)
+        )
+      ).toBe("One\n  Two   <b>\nShown")
+    }
+  )
+
+  test("many pages together are read up to the length of one", async () => {
+    const long = part("text/html", "word ".repeat(150_000))
+    const text = await textOf("mixed", long, long, long, long, long)
+    expect(text.length).toBeLessThan(2_300_000)
+    expect(text).toMatch(/word(\n\[The rest is too long[^\n]+\])+$/)
+  })
+
+  test("one with parts without end is known by its headers", async () => {
+    const text = await attachmentText({
+      filename: "menu.eml",
+      mime: "message/rfc822",
+      content: new TextEncoder().encode(
+        `Subject: Lunch menu\r\nContent-Type: multipart/mixed; boundary=Q\r\n\r\n${"--Q\r\n\r\n".repeat(600)}--Q--`
+      ),
+    })
+    expect(text).toBe(
+      "Subject: Lunch menu\n\nEido could not read this message. Open it in your mail app."
+    )
+  })
+
+  test("a message that came as a file is read as a message", async () => {
+    const content = new TextEncoder().encode(
+      [
+        "From: Bo <bo@example.com>",
+        "Subject: Lunch menu",
+        "Content-Type: multipart/mixed; boundary=Q",
+        "",
+        "--Q",
+        "Content-Type: text/html",
+        "",
+        page,
+        "--Q",
+        "Content-Type: application/pdf",
+        "Content-Disposition: attachment; filename=menu.pdf",
+        "",
+        "x",
+        "--Q--",
+      ].join("\r\n")
+    )
+    expect(
+      await attachmentText({
+        filename: "menu.eml",
+        mime: "message/rfc822",
+        content,
+      })
+    ).toBe(
+      "Subject: Lunch menu\nFrom: Bo <bo@example.com>\n\nShown\n\nAttachment: menu.pdf (application/pdf, 1 bytes)"
+    )
   })
 })
 
@@ -530,10 +649,10 @@ describe("stripInvisible", () => {
     ])
   })
 
-  test("a text/plain attachment is stripped", () => {
+  test("a text/plain attachment is stripped", async () => {
     const content = new TextEncoder().encode("note⁠s")
     expect(
-      attachmentText({ filename: "n.txt", mime: "text/plain", content })
+      await attachmentText({ filename: "n.txt", mime: "text/plain", content })
     ).toBe("notes")
   })
 })

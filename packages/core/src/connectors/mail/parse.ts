@@ -1,48 +1,14 @@
-import PostalMime, { addressParser } from "postal-mime"
+import { addressParser } from "postal-mime"
 import type { Address, Header, PostalMimeOptions } from "postal-mime"
 import { htmlToText, stripInvisible } from "./html-text"
+import { attachmentLines, headerLines } from "./message-lines"
+import type { Mailbox, ParsedAttachment, ParsedMessage } from "./message"
+import { parseWithText } from "./plain-text"
+
+export type { Mailbox, ParsedAttachment, ParsedMessage } from "./message"
 
 // Raw bytes from the gate are untrusted mail. postal-mime does the MIME work (multipart, transfer
 // encodings, charsets, headers); this file only shapes its result for the index.
-
-export type Mailbox = { name?: string; address: string }
-
-export type ParsedAttachment = {
-  filename: string
-  mime: string
-  content: Uint8Array
-}
-
-export type ParsedMessage = {
-  messageId?: string
-  inReplyTo?: string
-  references: string[]
-  subject: string
-  date?: string
-  /** Everyone in every From header: a mail can carry several, and each can hold a list. */
-  from: Mailbox[]
-  /** The same for Sender, which names who sent a mail for someone else. */
-  sender: Mailbox[]
-  replyTo: Mailbox[]
-  to: Mailbox[]
-  cc: Mailbox[]
-  bcc: Mailbox[]
-  /** Mail headers used for deterministic delivery automation filtering. */
-  listUnsubscribe: boolean
-  autoSubmitted?: string
-  precedence?: string
-  /** The topmost Authentication-Results header and those right under it, top first. */
-  authenticationResults: string[]
-  /** Every Received header, top first: the last server to take the mail in wrote the first one. */
-  received: string[]
-  /** Every X-Pm-Origin header. Proton says there whether a mail came from another Proton account. */
-  protonOrigin: string[]
-  /** The HTML part as sent, for link checks only; never indexed. */
-  html?: string
-  /** The text part when there is one, otherwise the HTML part reduced to text. */
-  text: string
-  attachments: ParsedAttachment[]
-}
 
 function mailboxes(addresses: Address[] | Address | undefined): Mailbox[] {
   const list = addresses === undefined ? [] : [addresses].flat()
@@ -111,7 +77,7 @@ export async function parseMessage(
   raw: Uint8Array,
   options?: PostalMimeOptions
 ): Promise<ParsedMessage> {
-  const email = await PostalMime.parse(raw, options)
+  const { email, text } = await parseWithText(raw, options)
   const valuesOf = (key: string): string[] =>
     email.headers
       .filter((header) => header.key === key)
@@ -119,8 +85,6 @@ export async function parseMessage(
   // postal-mime's own `from` and `sender` are the first mailbox of the first header only.
   const everyone = (key: string): Mailbox[] =>
     valuesOf(key).flatMap((value) => mailboxes(addressParser(apart(value))))
-  const text =
-    email.text ?? (email.html === undefined ? "" : htmlToText(email.html))
   return {
     ...(email.messageId === undefined ? {} : { messageId: email.messageId }),
     ...(email.inReplyTo === undefined ? {} : { inReplyTo: email.inReplyTo }),
@@ -193,9 +157,12 @@ export type ReadMessage = {
  * its parts without end for example, keeps its headers and says so in place of its text: a sync that
  * stopped at it would never read the mail after it.
  */
-export async function readMessage(raw: Uint8Array): Promise<ReadMessage> {
+export async function readMessage(
+  raw: Uint8Array,
+  options?: PostalMimeOptions
+): Promise<ReadMessage> {
   try {
-    return { parsed: await parseMessage(raw), mime: "message/rfc822" }
+    return { parsed: await parseMessage(raw, options), mime: "message/rfc822" }
   } catch {
     const parsed = await parseMessage(headOf(raw))
     return {
@@ -217,9 +184,24 @@ export function isTextMime(mime: string): boolean {
   return mime.startsWith("text/") || TEXT_TYPES.has(mime)
 }
 
+/** A message can bring many others, so each is read less deep than one that came by itself. */
+const ATTACHED_LIMITS = { maxPartCount: 500, maxRfc822NestingDepth: 2 }
+
 /** The attachment's text, or null for a type that is not text. Never executes or renders anything. */
-export function attachmentText(attachment: ParsedAttachment): string | null {
+export async function attachmentText(
+  attachment: ParsedAttachment
+): Promise<string | null> {
   if (!isTextMime(attachment.mime)) return null
+  if (attachment.mime === "message/rfc822") {
+    const { parsed } = await readMessage(attachment.content, ATTACHED_LIMITS)
+    const names = attachmentLines(parsed)
+    return [
+      ...headerLines(parsed),
+      "",
+      parsed.text,
+      ...(names.length === 0 ? [] : ["", ...names]),
+    ].join("\n")
+  }
   const text = new TextDecoder("utf-8").decode(attachment.content)
   return attachment.mime === "text/html"
     ? htmlToText(text)
