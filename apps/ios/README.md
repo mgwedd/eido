@@ -35,7 +35,7 @@ cd apps/ios
 scripts/archive.sh --upload
 ```
 
-It first runs `scripts/store-ready.sh`, which stops the build while the store text, the privacy page or the help page still has a place marked `[[OWNER: ...]]`: the support address, and the page where people get eido for the Mac. Then it takes the team id from `Config/Local.xcconfig`, runs `xcodegen`, builds `build/Eido.xcarchive` and sends it to App Store Connect. Xcode raises the build number at the upload. Without `--upload` it stops at the archive, to send from Xcode's Organizer. When App Store Connect has processed the build, install it from the TestFlight app. The version is `MARKETING_VERSION` in `project.yml`.
+It first runs `scripts/store-ready.sh`, which lists what the store text still needs from you before the App Store (TestFlight does not wait for it): the support address, and the page where people get eido for the Mac. Then it takes the team id from `Config/Local.xcconfig`, runs `xcodegen`, builds `build/Eido.xcarchive` and sends it to App Store Connect. Xcode raises the build number at the upload. Without `--upload` it stops at the archive, to send from Xcode's Organizer. When App Store Connect has processed the build, install it from the TestFlight app. The version is `MARKETING_VERSION` in `project.yml`.
 
 ## What only the owner can do
 

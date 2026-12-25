@@ -2,7 +2,7 @@
 
 Eido for iPhone is the phone side of eido, an assistant that runs on your own Mac. This page says what the app does with your information.
 
-Last changed: December 25, 2026. The developer is Michael Wedd, Astrea Labs LLC. Questions and requests: [[OWNER: support email address]].
+Last changed: December 25, 2026. The developer is Michael Wedd, Astrea Labs LLC. Questions and requests: <https://github.com/mgwedd/eido/issues>.
 
 ## The short version
 
@@ -80,4 +80,4 @@ The developer holds nothing of yours, so there is nothing for them to hand over 
 
 ## Questions
 
-Write to [[OWNER: support email address]]. [Help with Eido for iPhone](support.md) answers the most common questions. You can also open an issue at <https://github.com/mgwedd/eido/issues>. Issues are public, so leave private details out.
+[Help with Eido for iPhone](support.md) answers the most common questions. For anything else, open an issue at <https://github.com/mgwedd/eido/issues>. Issues are public, so leave private details out.

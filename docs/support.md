@@ -1,12 +1,10 @@
 # Help with Eido for iPhone
 
-Write to [[OWNER: support email address]]. Say which iPhone and which version of iOS you have, and what the app said. The app's version is under Everything, Look and alerts. Please leave out passwords, codes and private mail.
-
-If you use GitHub, you can also open an issue at <https://github.com/mgwedd/eido/issues>. Issues are public.
+Open an issue at <https://github.com/mgwedd/eido/issues>. Say which iPhone and which version of iOS you have, and what the app said. The app's version is under Everything, Look and alerts. Issues are public, so leave out names, passwords, codes and private mail.
 
 ## What do I need?
 
-- A Mac that runs eido. Get it at [[OWNER: address of the page where people download eido for the Mac]].
+- A Mac that runs eido. Its [README](../README.md) says how to set it up.
 - Tailscale, or another private network, on the Mac and on the iPhone.
 - An iPhone with iOS 18 or later, a passcode, and Face ID or Touch ID turned on.
 

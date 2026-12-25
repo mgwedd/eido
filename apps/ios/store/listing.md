@@ -1,6 +1,6 @@
 # App Store listing
 
-What App Store Connect asks for, ready to paste. Character limits are Apple's. A place written `[[OWNER: ...]]` is the owner's to fill in, here and in `docs/`; `scripts/store-ready.sh` lists what is left, and no archive is built before it is empty.
+What App Store Connect asks for, ready to paste. Character limits are Apple's. A place written `[[OWNER: ...]]` is the owner's to fill in; `scripts/store-ready.sh` lists what is left. TestFlight does not wait for it, the App Store does.
 
 **Name** (30): Eido
 
@@ -50,6 +50,8 @@ What App Store Connect asks for, ready to paste. Character limits are Apple's. A
 **Copyright**: 2026 Michael Wedd, Astrea Labs LLC
 
 **Support URL**: https://github.com/mgwedd/eido/blob/main/docs/support.md
+
+**Support email**: [[OWNER: an address people can write to]]. Apple wants a way to reach a person at the support URL, so it goes into `docs/support.md` and `docs/privacy.md` too, before the app is submitted.
 
 **Privacy policy URL**: https://github.com/mgwedd/eido/blob/main/docs/privacy.md
 
