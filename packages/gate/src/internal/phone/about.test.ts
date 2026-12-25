@@ -176,6 +176,45 @@ describe("what an approval says of an event", () => {
     })
   })
 
+  it("says that a changed event was cancelled, and that everyone on it is asked anew", async () => {
+    const g = gate("proton-calendar")
+    const intent = edit({ guests: [ADA, EVE] })
+    const id = g.waiting(intent)
+    await mailOf(
+      { kind: "calendar.delete", args: { eventUid: EVENT } },
+      g.tracker
+    )
+    const about = await g.about(id, { calendar: g.tracker })
+    expect(about).toMatchObject({
+      event: { now: SEEN, sent: { guests: [ADA, EVE] }, joins: [ADA, EVE] },
+    })
+    expect(about?.event).not.toHaveProperty("leaves")
+    expect(about?.notes?.[0]).toEqual({
+      text: "This event was cancelled. This change puts it back on.",
+      warns: true,
+    })
+    expect((await mailOf(intent, g.tracker)).icalEvent?.method).toBe("REQUEST")
+    expect(await g.about(id, { calendar: g.tracker })).not.toHaveProperty(
+      "notes.0.warns",
+      true
+    )
+  })
+
+  it("says that an event to cancel is cancelled already", async () => {
+    const g = gate("proton-calendar")
+    const id = g.waiting(cancel)
+    g.tracker.set(EVENT, { sequence: 1, lastMethod: "CANCEL", event: STORED })
+    const about = await g.about(id, { calendar: g.tracker })
+    expect(about?.event).toEqual({ now: SEEN })
+    expect(about?.notes).toEqual([
+      {
+        text: "This event is already cancelled. This cancels it again.",
+        warns: true,
+      },
+      { text: "Each guest gets an email that it is cancelled.", warns: false },
+    ])
+  })
+
   it("shows the title the guests of a new event get, and nothing when it has none", async () => {
     const g = gate("proton-calendar")
     const args = {
@@ -227,6 +266,17 @@ const LETTER = mailSummary({
   subject: "Slip 22, before you renew",
   from: "Harbor Marina <office@harbormarina.example.com>",
   date: "Mon, 01 Oct 2029 09:00:00 +0200",
+})
+
+describe("the date an email is shown with", () => {
+  it.each([
+    ["1 Jan 12026 09:00:00 +0000"],
+    [new Date(Date.UTC(-1, 0, 1))],
+    ["not a date"],
+  ])("leaves %s out", (date) => {
+    const summary = mailSummary({ subject: "Slip 22", from: undefined, date })
+    expect(summary).toEqual({ subject: "Slip 22" })
+  })
 })
 
 describe("what an approval says of an email or a reminder", () => {

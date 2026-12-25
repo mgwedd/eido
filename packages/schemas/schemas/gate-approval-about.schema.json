@@ -11,7 +11,7 @@
     },
     "event": {
       "type": "object",
-      "description": "The calendar event a change is about: `now` as its guests were last sent it, `sent` as every guest is emailed it, which is the change over what eido stored, `joins` who is a guest only after the change, and `leaves` who no longer is one and is sent nothing. A new event has only `sent`, a cancelled one only `now`.",
+      "description": "The calendar event a change is about: `now` as its guests were last sent it, with a note when that was a cancellation, `sent` as every guest is emailed it, which is the change over what eido stored, `joins` who is a guest only after the change, and `leaves` who no longer is one and is sent nothing. A new event has only `sent`, a cancelled one only `now`.",
       "properties": {
         "now": {
           "$ref": "gate-approval-about-event.schema.json"

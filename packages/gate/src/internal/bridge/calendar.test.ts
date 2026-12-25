@@ -416,6 +416,35 @@ describe("Proton Calendar Gate Execution & Policy", () => {
     })
   })
 
+  it("sends no edit or cancellation when a stored guest is not one bare address", async () => {
+    const uid = "eido-cal-1"
+    const w = await createWorld(new Map([[uid, { attendees: [OWNER] }]]))
+    tracker.set(uid, {
+      sequence: 0,
+      lastMethod: "REQUEST",
+      event: {
+        entity: "Personal",
+        title: "Dentist",
+        start: "2026-11-30T09:00:00Z",
+        end: "2026-11-30T10:00:00Z",
+        allDay: false,
+        guests: ["pat@example.invalid, sam@example.invalid"],
+      },
+    })
+    for (const intent of [
+      { kind: "calendar.edit", args: { eventUid: uid, title: "Moved" } },
+      { kind: "calendar.delete", args: { eventUid: uid } },
+    ] satisfies Intent[]) {
+      const { intentId } = w.propose(intent)
+      expect(await w.executor.execute(intentId)).toEqual({
+        ok: false,
+        code: "bad_recipient",
+      })
+    }
+    expect(w.fake.sent).toEqual([])
+    expect(tracker.get(uid)?.sequence).toBe(0)
+  })
+
   /** The invite.ics attachment, base64-decoded and with folded lines joined. */
   function decodedInvite(data: string): string {
     const part = data.split("filename=invite.ics")[1] ?? ""

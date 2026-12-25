@@ -87,20 +87,39 @@ function eventAbout(
       "eido no longer has this event, so it can't say which one it is and can't change it.",
       true
     )
-  const { now: before, sent } = event
+  const { now: before, sent, cancelled } = event
   if (before === undefined)
     // The payload says all of a new event but the title its guests get.
-    return sent === undefined || sent.guests.length === 0 ? {} : { event }
-  if (sent === undefined)
-    return {
-      event,
+    return sent === undefined || sent.guests.length === 0
+      ? {}
+      : { event: { sent } }
+  if (sent === undefined) {
+    const notes = [
+      ...(cancelled
+        ? [
+            note(
+              "This event is already cancelled. This cancels it again.",
+              true
+            ),
+          ]
+        : []),
       ...(before.guests.length === 0
-        ? {}
-        : { notes: [note("Each guest gets an email that it is cancelled.")] }),
+        ? []
+        : [note("Each guest gets an email that it is cancelled.")]),
+    ]
+    return {
+      event: { now: before },
+      ...(notes.length === 0 ? {} : { notes }),
     }
-  const joins = notAmong(sent.guests, before.guests)
-  const leaves = notAmong(before.guests, sent.guests)
+  }
+  // Nobody is a guest of a cancelled event, so everyone on it is asked anew.
+  const guests = cancelled ? [] : before.guests
+  const joins = notAmong(sent.guests, guests)
+  const leaves = notAmong(guests, sent.guests)
   const notes = [
+    ...(cancelled
+      ? [note("This event was cancelled. This change puts it back on.", true)]
+      : []),
     ...(sent.guests.length === 0
       ? []
       : [
@@ -114,7 +133,8 @@ function eventAbout(
   ]
   return {
     event: {
-      ...event,
+      now: before,
+      sent,
       ...(joins.length === 0 ? {} : { joins }),
       ...(leaves.length === 0 ? {} : { leaves }),
     },
