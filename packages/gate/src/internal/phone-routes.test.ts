@@ -2061,6 +2061,31 @@ describe("phoneHandler: approvals", () => {
     expect(reply.body).not.toHaveProperty("challenge")
   })
 
+  it("names the sentence of the gate's own note that warns, and none in a model's note", async () => {
+    const warning = "this same email was already sent once."
+    const prepare = async (party: "claude" | "eido") => {
+      const made = propose(s.db, s.policy, {
+        intent: sample("things.complete_todo", { id: `todo-${party}` }),
+        origin: "reactive",
+        party,
+        // As an older version of eido stored it, in other letter case.
+        rationale: `Proposed. ${warning}`,
+      })
+      if (!made.ok) throw new Error("not proposed")
+      const reply = await call("POST", `/approvals/${made.intentId}/nonce`, {
+        cookie,
+      })
+      const parsed = validateGatePrepareApproval(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      return parsed.value
+    }
+    expect(await prepare("claude")).toMatchObject({
+      rationaleFrom: "gate",
+      warning,
+    })
+    expect(await prepare("eido")).not.toHaveProperty("warning")
+  })
+
   describe("injection flag", () => {
     const flag: GateIntentInjection = {
       reasons: ["template-marker", "hidden-characters"],

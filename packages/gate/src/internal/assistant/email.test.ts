@@ -9,6 +9,7 @@ import { createExecutor } from "../executor"
 import { gmailWriteTransport } from "../gmail-transport"
 import { GMAIL_WRITERS } from "../gmail-writers"
 import {
+  approvalCard,
   decidePending,
   editIntent,
   failUnstartedEmails,
@@ -464,7 +465,7 @@ describe("the email rules", () => {
     expect(state).toBe("pending")
     expect(m.gmail.sent).toEqual([])
     expect(m.note(id)).toContain(
-      "Check that Business or Personal is right for each domain, and choose Edit if it isn't. Eido keeps your answer when you approve. You haven't confirmed how Eido counts a domain it goes to."
+      "Check that Business or Personal is right for each domain, and choose Edit if it isn't. eido keeps your answer when you approve. You haven't confirmed how eido counts a domain it goes to."
     )
     expect(next).not.toMatch(/approved an email|first|rule/)
     expect(JSON.stringify(await m.status(id))).not.toContain("first")
@@ -542,8 +543,8 @@ describe("the email rules", () => {
       "approver"
     )
     if (!edited.ok) throw new Error(edited.code)
-    // The reason it waited may not hold for the edited one.
-    expect(m.note(edited.intentId)).not.toContain("You haven't confirmed")
+    // The owner has not answered for the domain yet, so the reason stands.
+    expect(m.note(edited.intentId)).toContain("You haven't confirmed how")
     m.approve(edited.intentId)
     await m.execute(edited.intentId)
     expect(m.gmail.sent).toHaveLength(1)
@@ -946,11 +947,71 @@ describe("how eido counts a domain", () => {
 
   it("says on every card with a new domain that approving answers for it", async () => {
     const m = await made()
-    const note = "Eido keeps your answer when you approve."
+    const note = "eido keeps your answer when you approve."
     const first = await m.email()
     expect(m.note(first.id)).toContain(note)
     m.approve(first.id)
     expect(m.note((await m.email({ subject: "Two" })).id)).not.toContain(note)
+  })
+
+  it("keeps a warning through an edit while it holds, and drops it once it does not", async () => {
+    const m = await made(2)
+    m.approve((await m.email()).id)
+    const said = "Proposed by Claude through the eido connector."
+    const looksLike =
+      "Someone it goes to has a domain that looks like another one you know."
+    const held = await m.email({
+      to: ["ada@examp1e.com"],
+      subject: "Two",
+      body: "Tuesday wroks.",
+    })
+    expect(approvalCard(m.s.db, held.id)?.warning).toBe(looksLike)
+
+    const typo = editedId(
+      correct(
+        m,
+        held.id,
+        { "examp1e.com": "business" },
+        { body: "Tuesday works." }
+      )
+    )
+    expect(approvalCard(m.s.db, typo)?.warning).toBe(looksLike)
+    expect(m.note(typo).split(looksLike)).toHaveLength(2)
+    expect(m.note(typo).split("eido keeps your answer")).toHaveLength(2)
+
+    // To the domain it should have gone to: what is left to say is what the owner has yet to read.
+    const moved = editedId(correct(m, typo, {}, { to: ["bea@example.com"] }))
+    expect(m.note(moved)).toContain(said)
+    expect(m.note(moved)).not.toContain(looksLike)
+    expect(approvalCard(m.s.db, moved)?.warning).toMatch(
+      /^You haven't approved a new email/
+    )
+  })
+
+  it("warns of what an edit brings in", async () => {
+    const m = await made(1, { allow: ["example.com"] })
+    const { id } = await m.email({ body: "See https://example.com/x" })
+    expect(m.note(id)).toContain("It has a link in it.")
+    expect(approvalCard(m.s.db, id)?.warning).toBeNull()
+    const edited = editedId(correct(m, id, {}, { body: "Password: hunter2" }))
+    expect(m.note(edited)).not.toContain("It has a link in it.")
+    expect(approvalCard(m.s.db, edited)?.warning).toBe(
+      "The text may hold a password, a code or an account number."
+    )
+  })
+
+  it("does not take the owner's own edits for an email they turned down", async () => {
+    const m = await made(1, { allow: ["example.com"] })
+    const { id } = await m.email({ body: "See https://example.com/x" })
+    const once = editedId(correct(m, id, {}, { body: "Se the page." }))
+    const twice = editedId(correct(m, once, {}, { body: "See the page." }))
+    expect(m.note(twice)).not.toContain("You turned down")
+    // One that was sent is another matter, whoever writes it again.
+    m.approve(twice)
+    await m.execute(twice)
+    const again = await m.email({ body: "And https://example.com/y" })
+    const fixed = editedId(correct(m, again.id, {}, { body: "And so on." }))
+    expect(approvalCard(m.s.db, fixed)?.warning).toMatch(/^You turned down/)
   })
 
   it("reads an answer only from a payload the signature covers", async () => {

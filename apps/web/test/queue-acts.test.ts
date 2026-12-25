@@ -111,8 +111,14 @@ test("who asked comes from what the gate says about the proposal", () => {
   expect(whoAsked({ origin: "task" })).toBe("eido suggests it")
 })
 
-test("a kind without a reason of its own waits because the owner approves it", () => {
+test("each kind says why it waits, and one without a reason of its own that the owner approves it", () => {
   expect(waitsBecause("file.rename")).toBe("It changes your files.")
+  expect(waitsBecause("calendar.edit")).toBe(
+    "Guests may be told. A guest who is added gets the whole event: title, place, notes and time."
+  )
+  expect(waitsBecause("calendar.delete")).toBe(
+    "Guests may be told that it is cancelled."
+  )
   expect(waitsBecause("things.add_todo")).toBe(
     "You approve this kind of change yourself."
   )

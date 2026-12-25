@@ -23,6 +23,8 @@ import {
   goToUnlock,
   NotShown,
   RoomProvider,
+  useAnyFolded,
+  WhyItWaits,
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { ReadProblem } from "@/components/day-section"
@@ -152,6 +154,47 @@ function TurnDownSheet({
   )
 }
 
+const SWIPE_HINT_KEY = "eido.waiting.swipe-hint"
+const SWIPE_HINT_MS = 6_000
+
+/** The first card on a touch screen that a swipe works on; never again on this device. */
+function hintIsDue(): boolean {
+  try {
+    return (
+      window.matchMedia("(pointer: coarse)").matches &&
+      window.localStorage.getItem(SWIPE_HINT_KEY) === null
+    )
+  } catch {
+    return false
+  }
+}
+
+/** What a swipe does, said once and for a moment. The buttons say it to everybody else. */
+function SwipeHint({ right, left }: { right: string; left?: string }) {
+  const [shown, setShown] = React.useState(hintIsDue)
+  React.useEffect(() => {
+    if (!shown) return
+    try {
+      window.localStorage.setItem(SWIPE_HINT_KEY, "1")
+    } catch {
+      // Storage is blocked or full: it is said once more another time.
+    }
+    const timer = setTimeout(() => setShown(false), SWIPE_HINT_MS)
+    return () => clearTimeout(timer)
+  }, [shown])
+  if (!shown) return null
+  return (
+    <p
+      aria-hidden
+      data-slot="swipe-hint"
+      className="text-center text-sm text-muted-foreground"
+    >
+      Swipe right to {right}
+      {left === undefined ? null : `, left to ${left}`}
+    </p>
+  )
+}
+
 const ACTION = "min-h-11 px-3.5 text-base @md:px-4 @md:text-sm"
 
 /** Which way a touch drags the card. A mouse selects the text instead. */
@@ -246,24 +289,7 @@ function usePrepared(intentId: string, onReady: (title: string) => void) {
   }
 }
 
-/**
- * One approval, open: where it goes, exactly what will happen from the signed payload, the action
- * by its verb, and who asked folded under it.
- */
-export function ApprovalCard({
-  intent,
-  now,
-  asked,
-  todos,
-  size,
-  passkeyEnrolled,
-  isKey,
-  onTitle,
-  onDecided,
-  onReplaced,
-  onSkip,
-  onHeld,
-}: {
+type ApprovalCardProps = {
   intent: PendingIntent
   now: Date
   /** "Claude asked, 9:12 AM". */
@@ -284,7 +310,34 @@ export function ApprovalCard({
   onSkip?: () => void
   /** True while the owner is signing, editing or choosing a reason, so nothing may move under them. */
   onHeld: (held: boolean) => void
-}) {
+}
+
+/**
+ * One approval, open: where it goes, exactly what will happen from the signed payload, the action
+ * by its verb, and who asked folded under it.
+ */
+export function ApprovalCard(props: ApprovalCardProps) {
+  return (
+    <Folds>
+      <OpenApproval {...props} />
+    </Folds>
+  )
+}
+
+function OpenApproval({
+  intent,
+  now,
+  asked,
+  todos,
+  size,
+  passkeyEnrolled,
+  isKey,
+  onTitle,
+  onDecided,
+  onReplaced,
+  onSkip,
+  onHeld,
+}: ApprovalCardProps) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
   const openThing = useOpenThing()
   const { card, mismatch, reload } = usePrepared(intent.id, onTitle)
@@ -406,7 +459,6 @@ export function ApprovalCard({
   const readAgain = () => {
     setAction({ status: "idle" })
     reload()
-    article.current?.focus()
   }
 
   const submitEdit = async (values: Record<string, string>) => {
@@ -427,6 +479,15 @@ export function ApprovalCard({
         return onDecided({ kind: "already-decided", title })
       }
       return setEditError(editRefusal(result.error))
+    }
+    const { warning } = result.value
+    if (warning !== undefined && warning !== prepared.warning) {
+      // The edit gave the gate something to warn of, and nothing is signed unseen.
+      setEditOpen(false)
+      return onReplaced(
+        result.value.intentId,
+        "Edit saved. It has a warning now, so it still waits."
+      )
     }
     const signed = await confirmStep(result.value)
     if (!signed.ok && signed.error.code === "unauthenticated")
@@ -525,9 +586,13 @@ export function ApprovalCard({
     run()
   })
 
+  // A swipe is quick, so it decides nothing while a part of what it would sign is folded away.
+  const folded = useAnyFolded()
+  const canSwipeRight = (canApprove || canConfirm) && !folded
   const swipe = useSwipe({
     off: held,
     onRight: () => {
+      if (!canSwipeRight) return
       if (canApprove) void approve()
       if (canConfirm) void confirm()
     },
@@ -538,7 +603,9 @@ export function ApprovalCard({
   })
   const swipeLabel =
     swipe.dx >= SWIPE_LABEL_PX
-      ? act.verb
+      ? canSwipeRight
+        ? act.verb
+        : (canApprove || canConfirm) && "Show all of it first"
       : swipe.dx > -SWIPE_LABEL_PX
         ? null
         : isConfirm
@@ -609,151 +676,153 @@ export function ApprovalCard({
         </div>
       ) : null}
 
-      <Folds>
-        {prepared && readable ? (
-          <>
-            {settled ? (
-              <OutcomeLine role="status" icon={<CircleCheck />}>
-                {settled}
-              </OutcomeLine>
-            ) : null}
-            <FlowLine
-              from={
-                isConfirm ? (confirmData?.documentTitle ?? "A document") : "You"
-              }
-              to={act.to}
-              mark="waits"
-            />
-            <QueueFactsProvider value={facts}>
-              <RoomProvider value={room}>
-                <ApprovalBody intent={prepared} said={act.to} />
-              </RoomProvider>
-            </QueueFactsProvider>
-          </>
-        ) : null}
-        {correction !== null && confirmData ? (
-          <Field>
-            <FieldLabel htmlFor={`edit-field-${intent.id}`}>
-              Correct {confirmFieldLabel(confirmData.field).toLowerCase()}
-            </FieldLabel>
-            <Input
-              id={`edit-field-${intent.id}`}
-              type="text"
-              className="min-h-11"
-              value={correction}
-              onChange={(event) => setCorrection(event.target.value)}
-              disabled={busy}
-            />
-            <UnseenNote text={correction} />
-          </Field>
-        ) : null}
-        {busy ? (
-          <RunningLine
-            label={
-              isConfirm
-                ? "Confirming…"
-                : strength === "tap"
-                  ? "Approving…"
-                  : "Waiting for your passkey"
+      {prepared && readable ? (
+        <>
+          {settled ? (
+            <OutcomeLine role="status" icon={<CircleCheck />}>
+              {settled}
+            </OutcomeLine>
+          ) : null}
+          <FlowLine
+            from={
+              isConfirm ? (confirmData?.documentTitle ?? "A document") : "You"
             }
+            to={act.to}
+            mark="waits"
           />
-        ) : null}
-        {action.status === "cancelled" ? (
-          <OutcomeLine role="status" icon={<CircleSlash />}>
-            Cancelled. Nothing was done.
-          </OutcomeLine>
-        ) : null}
-        {action.status === "error" ? (
+          <QueueFactsProvider value={facts}>
+            <RoomProvider value={room}>
+              <ApprovalBody intent={prepared} said={act.to} />
+            </RoomProvider>
+          </QueueFactsProvider>
+          <WhyItWaits of={prepared} />
+        </>
+      ) : null}
+      {correction !== null && confirmData ? (
+        <Field>
+          <FieldLabel htmlFor={`edit-field-${intent.id}`}>
+            Correct {confirmFieldLabel(confirmData.field).toLowerCase()}
+          </FieldLabel>
+          <Input
+            id={`edit-field-${intent.id}`}
+            type="text"
+            className="min-h-11"
+            value={correction}
+            onChange={(event) => setCorrection(event.target.value)}
+            disabled={busy}
+          />
+          <UnseenNote text={correction} />
+        </Field>
+      ) : null}
+      {busy ? (
+        <RunningLine
+          label={
+            isConfirm
+              ? "Confirming…"
+              : strength === "tap"
+                ? "Approving…"
+                : "Waiting for your passkey"
+          }
+        />
+      ) : null}
+      {action.status === "cancelled" ? (
+        <OutcomeLine role="status" icon={<CircleSlash />}>
+          Cancelled. Nothing was done.
+        </OutcomeLine>
+      ) : null}
+      {action.status === "error" ? (
+        <OutcomeLine role="alert">{action.message}</OutcomeLine>
+      ) : null}
+      {action.status === "refused" ? (
+        <div className="flex flex-col items-start gap-2">
           <OutcomeLine role="alert">{action.message}</OutcomeLine>
-        ) : null}
-        {action.status === "refused" ? (
-          <div className="flex flex-col items-start gap-2">
-            <OutcomeLine role="alert">{action.message}</OutcomeLine>
-            <Button variant="outline" className="min-h-11" onClick={readAgain}>
-              Read it again
-            </Button>
-          </div>
-        ) : null}
-        <NotShown />
-        {canApprove && strength === "tap" ? (
-          <p
-            id={`effect-${intent.id}`}
-            className="text-sm text-muted-foreground"
-          >
-            {TAP_EFFECT}
-          </p>
-        ) : null}
-        <div className="flex flex-wrap gap-2">
-          {turnDownFirst ? turnDownButton : null}
-          {isConfirm ? (
-            <Button
-              className={ACTION}
-              disabled={!canConfirm}
-              aria-keyshortcuts="c"
-              onClick={() => void confirm()}
-            >
-              <Check aria-hidden />
-              Confirm
-            </Button>
-          ) : passkeyEnrolled || strength === "tap" ? (
-            <ConfirmButton
-              strength={strength}
-              action={act.verb}
-              variant={turnDownFirst ? "outline" : "default"}
-              className={ACTION}
-              disabled={!canApprove}
-              aria-describedby={
-                strength === "tap" ? `effect-${intent.id}` : undefined
-              }
-              aria-keyshortcuts="a"
-              onConfirm={approve}
-            />
-          ) : (
-            <Link
-              href={enrolUrl(thingHref("waiting", { intent: intent.id }))}
-              className={`${buttonVariants()} ${ACTION}`}
-            >
-              Enroll this device
-            </Link>
-          )}
-          {isConfirm ? (
-            <Button
-              variant="outline"
-              className={ACTION}
-              disabled={!canConfirm}
-              aria-keyshortcuts="e"
-              aria-expanded={correction !== null}
-              onClick={toggleCorrection}
-            >
-              {correction === null ? "Edit" : "Cancel edit"}
-            </Button>
-          ) : hasEditForm(intent.kind) ? (
-            <Button
-              variant="outline"
-              className={ACTION}
-              disabled={!canEdit}
-              aria-expanded={editOpen}
-              aria-keyshortcuts="e"
-              onClick={openEdit}
-            >
-              Edit
-            </Button>
-          ) : null}
-          {turnDownFirst || isConfirm ? null : turnDownButton}
-          {onSkip ? (
-            <Button
-              variant="ghost"
-              className={`${ACTION} text-muted-foreground`}
-              disabled={busy}
-              aria-keyshortcuts="s"
-              onClick={onSkip}
-            >
-              Skip
-            </Button>
-          ) : null}
+          <Button variant="outline" className="min-h-11" onClick={readAgain}>
+            Read it again
+          </Button>
         </div>
-      </Folds>
+      ) : null}
+      <NotShown />
+      {canApprove && strength === "tap" ? (
+        <p id={`effect-${intent.id}`} className="text-sm text-muted-foreground">
+          {TAP_EFFECT}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {turnDownFirst ? turnDownButton : null}
+        {isConfirm ? (
+          <Button
+            className={ACTION}
+            disabled={!canConfirm}
+            aria-keyshortcuts="c"
+            onClick={() => void confirm()}
+          >
+            <Check aria-hidden />
+            Confirm
+          </Button>
+        ) : passkeyEnrolled || strength === "tap" ? (
+          <ConfirmButton
+            strength={strength}
+            action={act.verb}
+            variant={turnDownFirst ? "outline" : "default"}
+            className={ACTION}
+            disabled={!canApprove}
+            aria-describedby={
+              strength === "tap" ? `effect-${intent.id}` : undefined
+            }
+            aria-keyshortcuts="a"
+            onConfirm={approve}
+          />
+        ) : (
+          <Link
+            href={enrolUrl(thingHref("waiting", { intent: intent.id }))}
+            className={`${buttonVariants()} ${ACTION}`}
+          >
+            Enroll this device
+          </Link>
+        )}
+        {isConfirm ? (
+          <Button
+            variant="outline"
+            className={ACTION}
+            disabled={!canConfirm}
+            aria-keyshortcuts="e"
+            aria-expanded={correction !== null}
+            onClick={toggleCorrection}
+          >
+            {correction === null ? "Edit" : "Cancel edit"}
+          </Button>
+        ) : hasEditForm(intent.kind) ? (
+          <Button
+            variant="outline"
+            className={ACTION}
+            disabled={!canEdit}
+            aria-expanded={editOpen}
+            aria-keyshortcuts="e"
+            onClick={openEdit}
+          >
+            Edit
+          </Button>
+        ) : null}
+        {turnDownFirst || isConfirm ? null : turnDownButton}
+        {onSkip ? (
+          <Button
+            variant="ghost"
+            className={`${ACTION} text-muted-foreground`}
+            disabled={busy}
+            aria-keyshortcuts="s"
+            onClick={onSkip}
+          >
+            Skip
+          </Button>
+        ) : null}
+      </div>
       {prepared ? <AskedBy summary={asked} of={prepared} /> : null}
+      {canSwipeRight && !held ? (
+        <SwipeHint
+          right={act.verb.charAt(0).toLowerCase() + act.verb.slice(1)}
+          left={isConfirm ? onSkip && "skip" : "turn down"}
+        />
+      ) : null}
       {prepared ? (
         <QueueEditSheet
           open={editOpen}
@@ -761,6 +830,7 @@ export function ApprovalCard({
           kind={intent.kind}
           payload={prepared.payload}
           strength={strengthOnceEdited(prepared)}
+          why={<WhyItWaits of={prepared} />}
           busy={busy}
           refusal={editError}
           onSubmit={(values) => void submitEdit(values)}

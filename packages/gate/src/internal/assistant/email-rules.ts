@@ -299,10 +299,13 @@ export function domainsProblem(
  * its call went out counts as sent until they say that it did not happen. As the stored text may
  * be altered, what was approved is compared too: by the kept copy, and by its hash, which outlasts
  * the copy. The stored text still counts, since any match here only asks the owner.
+ *
+ * `edited` is the card the owner is changing: it and those it was edited from say nothing.
  */
 export function decidedBefore(
   db: DatabaseSync,
-  intent: EmailSend
+  intent: EmailSend,
+  edited = ""
 ): "turned_down" | "sent_before" | undefined {
   const plain = (text: string) =>
     text.normalize("NFKC").toLowerCase().replaceAll(/\s+/g, " ").trim()
@@ -315,16 +318,19 @@ export function decidedBefore(
     `EXISTS (SELECT 1 FROM intent_events e WHERE e.intent_id = i.id AND e.reason = '${reason}')`
   const rows = db
     .prepare(
-      `SELECT i.payload_json, i.payload_hash, s.payload_json AS approved_json,
+      `WITH RECURSIVE own(id) AS (
+         SELECT ? UNION SELECT i.edited_from FROM intents i JOIN own ON own.id = i.id WHERE i.edited_from IS NOT NULL)
+       SELECT i.payload_json, i.payload_hash, s.payload_json AS approved_json,
          i.state = 'rejected' OR ${said(ALTERED_DISCARDED)} AS turned_down
        FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id
-       WHERE i.kind = 'email.send' AND (i.state IN ('approved', 'executed', 'rejected')
+       WHERE i.kind = 'email.send' AND i.id NOT IN (SELECT id FROM own)
+         AND (i.state IN ('approved', 'executed', 'rejected')
          OR (i.state = 'failed' AND (${said(ALTERED_DISCARDED)}
            OR (NOT ${said(RESOLVED_NOT_HAPPENED)}
              AND EXISTS (SELECT 1 FROM execution_attempts x
                          WHERE x.intent_id = i.id AND x.direction = 'execute')))))`
     )
-    .all()
+    .all(edited)
   let sent = false
   for (const row of rows) {
     const same = row["payload_hash"] === hash
@@ -508,11 +514,11 @@ export function judgeEmail(
 }
 
 /** Said on the card whenever a domain is new, since approving answers for it whatever the rules. */
-export const NEW_DOMAIN_NOTE =
-  "Check that Business or Personal is right for each domain, and choose Edit if it isn't. Eido keeps your answer when you approve."
+const NEW_DOMAIN_NOTE =
+  "Check that Business or Personal is right for each domain, and choose Edit if it isn't. eido keeps your answer when you approve."
 
 /** Whether an email goes to a domain the owner has not yet said is a business or personal. */
-export function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
+function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
   const confirmed = confirmedDomains(db)
   return (email.recipientDomains ?? []).some(
     ({ domain, kind }) =>
@@ -521,14 +527,14 @@ export function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
 }
 
 /** What the card tells the owner about an email that waits. */
-export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
+const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
   asks: "Your rules ask you about every email.",
   listed_ask: "Your rules always ask for someone it goes to.",
   personal:
-    "It goes to a personal address, or to one Eido can't tell is a business.",
+    "It goes to a personal address, or to one eido can't tell is a business.",
   lookalike:
     "Someone it goes to has a domain that looks like another one you know.",
-  first_domain: "You haven't confirmed how Eido counts a domain it goes to.",
+  first_domain: "You haven't confirmed how eido counts a domain it goes to.",
   first_email:
     "You haven't approved a new email to someone it goes to before. Once this one is sent, later emails to the business addresses in To may go without asking.",
   secret: "The text may hold a password, a code or an account number.",
@@ -543,12 +549,47 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "The most emails you let go without asking in a day have gone already.",
 }
 
-/** The note without its reason to wait, which need not hold any more once the owner edited it. */
-export function withoutHold(rationale: string | null): string | null {
-  const words = Object.values(HOLD_WORDS).find((hold) =>
-    rationale?.endsWith(` ${hold}`)
-  )
-  return words === undefined || rationale === null
-    ? rationale
-    : rationale.slice(0, -words.length - 1)
+/** The reasons that warn: something may be wrong with the email, or approving it opens more later. */
+const WARNS: readonly EmailHold[] = [
+  "lookalike",
+  "secret",
+  "sent_before",
+  "turned_down",
+  "first_email",
+]
+
+/** What the gate writes on the card of an email that waits, after the words it came with. */
+export function emailNote(
+  db: DatabaseSync,
+  said: string | undefined,
+  email: EmailSend,
+  hold: EmailHold | undefined
+): string | null {
+  const parts = [
+    said,
+    hasNewDomain(db, email) ? NEW_DOMAIN_NOTE : undefined,
+    hold === undefined ? undefined : HOLD_WORDS[hold],
+  ]
+  return parts.filter((part) => part !== undefined).join(" ") || null
 }
+
+/** The end of a note when it is these words, in any letter case: a stored note may be older. */
+function endOf(note: string, words: string): string | undefined {
+  const end = note.slice(-words.length)
+  return end.toLowerCase() === words.toLowerCase() ? end : undefined
+}
+
+/** The words an email came with: a stored note without what `emailNote` added to them. */
+export function saidBefore(note: string | null): string | undefined {
+  let said = note ?? ""
+  for (const words of [...Object.values(HOLD_WORDS), NEW_DOMAIN_NOTE])
+    if (endOf(said, words) !== undefined)
+      said = said.slice(0, -words.length).trimEnd()
+  return said || undefined
+}
+
+/** The sentence of a note that warns the owner, which the card marks; undefined for none. */
+export const warningIn = (note: string): string | undefined =>
+  WARNS.map((hold) => endOf(note, HOLD_WORDS[hold])).find(
+    (warning) => warning !== undefined
+  )

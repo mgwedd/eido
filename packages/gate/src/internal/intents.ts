@@ -18,13 +18,12 @@ import type {
 } from "@eido/schemas"
 import {
   decidedBefore,
-  HOLD_WORDS,
-  NEW_DOMAIN_NOTE,
   domainsProblem,
-  hasNewDomain,
+  emailNote,
   recipientDomains,
   judgeEmail,
-  withoutHold,
+  saidBefore,
+  warningIn,
   EMAILS_UNASKED_PER_DAY,
 } from "./assistant/email-rules"
 import type { EmailRule, EmailVerdict } from "./assistant/email-rules"
@@ -182,6 +181,8 @@ export type ApprovalCard = {
   documentIds: string[]
   editedFrom: string | null
   rationale: string | null
+  /** The sentence of the gate's own rationale that warns. */
+  warning: string | null
   injection: GateIntentInjection | null
   confirm: AccessConfirm
 }
@@ -716,13 +717,14 @@ const AUTO_MARK = "intent.remote_auto"
 
 /**
  * Whether the owner's rules and the email checks let this email go, then the daily limit. Runs
- * inside the transaction that stores the email.
+ * inside the transaction that stores the email. `edited` is the card it replaces.
  */
 function emailVerdict(
   db: DatabaseSync,
   policy: Policy,
-  input: ProposeInput,
-  intent: Intent
+  input: Pick<ProposeInput, "party" | "origin" | "injection" | "waits">,
+  intent: Intent,
+  edited?: string
 ): EmailVerdict | undefined {
   const party = input.party ?? EIDO
   if (
@@ -737,7 +739,7 @@ function emailVerdict(
   const access = { ...stepRules(db), party }
   const verdict = judgeEmail(db, access, intent, policy.sensitivity)
   // What the owner turned down, or what already went, needs them again, however long ago it was.
-  const decided = verdict.go ? decidedBefore(db, intent) : undefined
+  const decided = verdict.go ? decidedBefore(db, intent, edited) : undefined
   if (decided !== undefined) return { go: false, hold: decided }
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
   return verdict.go && emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
@@ -883,17 +885,9 @@ export function propose(
       // The owner reads on the card why their rules did not let an email go. The assistant is not
       // told: it would learn what to leave out.
       rationale:
-        [
-          input.rationale,
-          verdict?.go !== true &&
-          checked.intent.kind === "email.send" &&
-          hasNewDomain(db, checked.intent)
-            ? NEW_DOMAIN_NOTE
-            : undefined,
-          verdict?.go === false ? HOLD_WORDS[verdict.hold] : undefined,
-        ]
-          .filter((part) => part !== undefined)
-          .join(" ") || null,
+        checked.intent.kind === "email.send" && verdict?.go !== true
+          ? emailNote(db, input.rationale, checked.intent, verdict?.hold)
+          : input.rationale || null,
       injectionJson:
         input.injection === undefined ? null : JSON.stringify(input.injection),
       editedFrom: null,
@@ -1123,6 +1117,38 @@ export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
 }
 
 /**
+ * The note on a card the owner edited. What the gate said of a remote assistant's email is said
+ * again of the new words, so a warning goes only once it no longer holds.
+ */
+function editedNote(
+  db: DatabaseSync,
+  policy: Policy,
+  original: StoredIntent,
+  edited: Intent,
+  party: string
+): string | null {
+  if (edited.kind !== "email.send" || party === EIDO) return original.rationale
+  const injection = injectionOf(original.injectionJson)
+  const verdict = emailVerdict(
+    db,
+    policy,
+    {
+      party,
+      origin: original.origin,
+      ...(injection === null ? {} : { injection }),
+    },
+    edited,
+    original.id
+  )
+  return emailNote(
+    db,
+    saidBefore(original.rationale),
+    edited,
+    verdict?.go === false ? verdict.hold : undefined
+  )
+}
+
+/**
  * Replaces a pending intent with an edited one. Policy re-runs on the new payload; an edit that
  * would be forbidden or would change the tier is refused and the original stays pending.
  * Otherwise, in one transaction, the original is rejected with reason `edited` and the new
@@ -1191,6 +1217,7 @@ export function editIntent(
   }
   if (decision.tier !== original.tier) return refuse("tier_changed")
   const id = atomically(db, () => {
+    const rationale = editedNote(db, policy, original, checked.intent, party)
     transition(db, originalId, "rejected", actor, "edited")
     const id = insert(db, {
       checked,
@@ -1199,10 +1226,7 @@ export function editIntent(
       taskId: original.taskId,
       contextPackId: original.contextPackId,
       documentIdsJson: original.documentIdsJson,
-      rationale:
-        original.kind === "email.send"
-          ? withoutHold(original.rationale)
-          : original.rationale,
+      rationale,
       injectionJson: original.injectionJson,
       editedFrom: originalId,
       party: original.party,
@@ -1657,14 +1681,17 @@ export function approvalCard(
     )
     .get(intentId)
   if (row === undefined) return undefined
+  const rationale = optionalText(row["rationale"])
+  const party = partyOf(db, intentId)
   return {
     kind: String(row["kind"]),
-    party: partyOf(db, intentId),
+    party,
     origin: toOrigin(row["origin"]),
     contextPackId: optionalText(row["context_pack_id"]),
     documentIds: documentIds(optionalText(row["document_ids_json"])),
     editedFrom: optionalText(row["edited_from"]),
-    rationale: optionalText(row["rationale"]),
+    rationale,
+    warning: (party !== EIDO && rationale && warningIn(rationale)) || null,
     injection: injectionOf(optionalText(row["injection_reasons_json"])),
     confirm: confirmOf(db, intentId, row),
   }

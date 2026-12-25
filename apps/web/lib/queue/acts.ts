@@ -124,15 +124,18 @@ export function actOf(kind: string, payload: string): Act {
   }
 }
 
-/** Why each kind asks, when the gate gives no reason of its own. */
+/** Why each kind asks, when the gate gives no reason of its own. It stands beside the action. */
 const REASONS: ReadonlyMap<string, string> = new Map<Intent["kind"], string>([
   ["email.send", "It goes to another person."],
   ["email.reply", "It goes to another person."],
   ["email.forward", "It goes to another person."],
   ["messages.send", "It goes to another person."],
   ["calendar.create", "It sends an invitation."],
-  ["calendar.edit", "It can reach the people invited."],
-  ["calendar.delete", "It can reach the people invited."],
+  [
+    "calendar.edit",
+    "Guests may be told. A guest who is added gets the whole event: title, place, notes and time.",
+  ],
+  ["calendar.delete", "Guests may be told that it is cancelled."],
   ["email.draft", "It changes your mailbox."],
   ["email.label", "It changes your mailbox."],
   ["email.archive", "It changes your mailbox."],

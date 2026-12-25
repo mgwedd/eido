@@ -89,6 +89,26 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     expect(container.textContent).not.toContain("Approve several")
   })
 
+  test("the focus goes on to the list to choose from, and back to what waits", async () => {
+    const press2 = (label: string) =>
+      step(() => {
+        const button = [...container.querySelectorAll("button")].find(
+          (one) => one.textContent === label
+        )
+        button?.focus()
+        button?.click()
+      })
+    await press2("Cancel")
+    await until("Approve several")
+    expect(document.activeElement?.tagName).toBe("ARTICLE")
+    await press2("Approve several")
+    expect(document.activeElement?.textContent).toBe("Choose 2 or more")
+    await press2("Select all")
+    await press2("Select none")
+    // The button is off now, which a browser takes the focus from.
+    expect(document.activeElement?.textContent).toBe("Choose 2 or more")
+  })
+
   test("a proposal the gate did not mark cannot be ticked", async () => {
     await step(() => tick(container, "mail-3"))
     await step(() => tick(container, "todo-1"))
@@ -124,6 +144,11 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       ],
       ["Title", "Buy stamps", "List", "Errands"],
     ])
+    expect(
+      [...container.querySelectorAll("ol article [data-slot=why]")].map(
+        (why) => why.textContent
+      )
+    ).toEqual(Array(2).fill("You approve this kind of change yourself."))
     expect(signBatch).not.toHaveBeenCalled()
   })
 

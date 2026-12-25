@@ -92,9 +92,7 @@ const pick = (element: HTMLSelectElement | null, value: string) =>
   })
 const submit = () =>
   act(() => {
-    ;[...document.querySelectorAll("button")]
-      .find((b) => b.textContent?.startsWith("Approve"))
-      ?.click()
+    document.querySelector<HTMLElement>('button[type="submit"]')?.click()
   })
 
 describe("Calendar picker", () => {

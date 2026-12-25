@@ -15,14 +15,17 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
+import { useKeepFocus } from "@/hooks/use-keep-focus"
 import {
   type EditField,
   type EditRefusal,
+  buildEditedIntent,
   editableFields,
   hasEdits,
 } from "@/lib/queue/edit"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { TAP_EFFECT } from "@/lib/approval/sign"
+import { actOf } from "@/lib/queue/acts"
 import { QueueEditField } from "@/components/queue-edit-fields"
 import { type ChoiceLoad, loadChoices } from "@/lib/queue/edit-choices"
 import { describeKind } from "@/lib/today"
@@ -61,6 +64,7 @@ export function QueueEditForm({
   intentId,
   payload,
   strength,
+  why,
   busy,
   refusal,
   onSubmit,
@@ -69,6 +73,8 @@ export function QueueEditForm({
   intentId: string
   payload: string
   strength: AccessConfirm
+  /** What the card says over its action: this one signs too, and covers the card. */
+  why?: React.ReactNode
   busy: boolean
   refusal: EditRefusal | null
   onSubmit: (values: Record<string, string>) => void
@@ -80,6 +86,14 @@ export function QueueEditForm({
     Object.fromEntries(fields.map((field) => [field.key, field.initial]))
   )
   const changed = hasEdits(payload, values)
+  // The verb the card would have for what the form holds now.
+  const edited = buildEditedIntent(payload, values)
+  const { verb } = actOf(
+    String(edited?.["kind"]),
+    JSON.stringify(edited) ?? payload
+  )
+  const form = React.useRef<HTMLFormElement>(null)
+  useKeepFocus(form)
   const locked = refusal?.locked === true
   const renderField = (field: EditField) => (
     <QueueEditField
@@ -96,7 +110,9 @@ export function QueueEditForm({
   )
   return (
     <form
-      className="flex min-h-0 flex-1 flex-col"
+      ref={form}
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col outline-none"
       onSubmit={(event) => {
         event.preventDefault()
         if (changed && !busy && !locked) onSubmit(values)
@@ -149,6 +165,7 @@ export function QueueEditForm({
           </p>
         ) : null}
       </div>
+      {why === undefined ? null : <div className="px-6 pt-4">{why}</div>}
       <SheetFooter className="flex-row justify-end">
         <Button
           type="button"
@@ -162,7 +179,7 @@ export function QueueEditForm({
         <ConfirmButton
           type="submit"
           strength={strength}
-          action="Approve"
+          action={verb}
           className="min-h-11 flex-[2] sm:flex-none"
           busy={busy}
           disabled={!changed || locked}
@@ -182,6 +199,7 @@ export function QueueEditSheet({
   kind,
   payload,
   strength,
+  why,
   busy,
   refusal,
   onSubmit,
@@ -193,6 +211,7 @@ export function QueueEditSheet({
   payload: string
   /** How the edited request is confirmed. */
   strength: AccessConfirm
+  why: React.ReactNode
   busy: boolean
   refusal: EditRefusal | null
   onSubmit: (values: Record<string, string>) => void
@@ -214,6 +233,7 @@ export function QueueEditSheet({
           intentId={intentId}
           payload={payload}
           strength={strength}
+          why={why}
           busy={busy}
           refusal={refusal}
           onSubmit={onSubmit}
