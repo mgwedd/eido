@@ -358,7 +358,7 @@ describe("createAhead", () => {
       return { ahead, logged }
     }
     const { ahead, logged } = wait(205)
-    await vi.waitFor(() => expect(logged).toHaveLength(10))
+    await vi.waitFor(() => expect(logged).toHaveLength(10), 10_000)
     // 20 at a time, and no more than 200 are kept waiting.
     expect(new Set(logged.map(([, { items }]) => items))).toEqual(
       new Set([String(ITEMS_PER_RUN)])

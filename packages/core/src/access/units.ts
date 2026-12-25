@@ -81,6 +81,8 @@ export interface UnitQuery {
   limit: number
   /** What to look for: words from outside, only ever matched against the index. */
   about?: string
+  /** Only the items at these places, in this order. `since` then does not count. */
+  among?: readonly UnitRef[]
 }
 
 export interface UnitReader {
@@ -503,7 +505,8 @@ export function createUnitReader(
     list(query) {
       const units = new Map<string, AccessUnit>()
       const words = wordsOf(query)
-      for (const ref of refs({ ...query, limit: query.limit + 1 })) {
+      for (const ref of query.among ??
+        refs({ ...query, limit: query.limit + 1 })) {
         const unit = read(ref)
         if (unit === undefined) continue
         if (
