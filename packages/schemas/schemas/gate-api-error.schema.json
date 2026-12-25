@@ -37,6 +37,8 @@
             "client_secret_required",
             "push_host_refused",
             "outcome_not_unknown",
+            "clean_letters_taken",
+            "clean_full",
             "opens_access",
             "stale"
           ],
