@@ -181,6 +181,7 @@ const ANSWERS: Answers = {
   },
   "/api/gate/audit/chain": chainOk,
   "/api/gate/access": accessView(),
+  "/api/gate/clean/saved": { shares: [] },
   "/api/core/access/try": tryAnswer(),
   "/api/core/profile": { profile: owner },
   "/api/core/entity-assignments": {
@@ -266,6 +267,7 @@ const SHOWS: Readonly<
   done: { shows: "wait for you", full: "The record is complete" },
   chats: { shows: "Main chat" },
   access: { shows: "Main dial" },
+  clean: { shows: "Find the details" },
   connections: { shows: "of 10 connected" },
   folders: { shows: "/Users/owner.example/Notes", full: "Add folder" },
   "folders-review": { shows: "/Users/owner.example/Notes" },

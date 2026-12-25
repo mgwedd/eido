@@ -70,12 +70,14 @@
       "description": "`gate` when the gate wrote the rationale itself, as it does for everything a remote assistant proposes. Absent when the model wrote it.",
       "const": "gate"
     },
-    "confirm": {
-      "description": "How the owner confirms this one: `tap` when a tap is enough (confirmFor), `passkey` when it is signed. What the owner had approved of an altered change is always signed (ADR 0024). The gate decides again when it is confirmed.",
-      "enum": ["tap", "passkey"]
-    },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
+    },
+    "confirm": {
+      "type": "string",
+      "enum": ["tap", "passkey"],
+      "maxLength": 10,
+      "description": "How the owner approves it now, as in the pending list. After an edit it may need the passkey where a tap was enough, and what the owner had approved of an altered change always takes it (ADR 0024). The gate always sends it."
     }
   },
   "required": [

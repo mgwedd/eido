@@ -985,6 +985,16 @@ export function withControlView<T>(
   }
 }
 
+/** What a read of the control state stands on besides the database: the record held, or why none. */
+export type ControlMark = { record?: unknown; denied?: DenyReason | undefined }
+
+export function controlMark(db: DatabaseSync): ControlMark {
+  const state = guards.get(db)
+  return state === undefined
+    ? {}
+    : { record: state.record, denied: state.denied }
+}
+
 /** Throws `ControlStateError` unless the control state matches the protected record. */
 export function requireControlState(db: DatabaseSync): void {
   withControlView(db, () => undefined)

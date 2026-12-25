@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateDecisionRequest } from "@eido/schemas"
-import { verifyChain } from "./audit"
+import { chainHolds } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import {
   approvalRefHash,
@@ -286,6 +286,6 @@ export function approvedControlValue(
     audit?.["action"] === action &&
     audit["target"] === target &&
     audit["detail_hash"] === detail(ref) &&
-    verifyChain(db).ok
+    chainHolds(db)
   )
 }

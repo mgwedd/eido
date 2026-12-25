@@ -1,0 +1,297 @@
+import { describe, expect, it } from "vitest"
+import { CLEAN_DIAL_MAX, cleanDetails } from "./details"
+import type { CleanDetailOptions } from "./details"
+import { cleanText } from "./stand-ins"
+
+const terms = { health: ["surgery"], legal: ["lawsuit"] }
+const find = (text: string, options: Omit<CleanDetailOptions, "terms"> = {}) =>
+  cleanDetails(text, { terms, ...options })
+const list = (text: string, options?: Omit<CleanDetailOptions, "terms">) =>
+  find(text, options).map(({ type, value }) => `${type}: ${value}`)
+
+describe("cleanDetails", () => {
+  it.each([
+    ["paid to account 4471 2290.", ["Account: 4471 2290"]],
+    ["Invoice #A-2044 is late", ["Number: A-2044"]],
+    [
+      "Send GB82 WEST 1234 5698 7654 32",
+      ["Account: GB82 WEST 1234 5698 7654 32"],
+    ],
+    ["It is 4000 0012 3456 7899 ok", ["Account: 4000 0012 3456 7899"]],
+    ["Write to dana@yard.example", ["Email: dana@yard.example"]],
+    ["It is at https://yard.example/slip", ["Link: https://yard.example/slip"]],
+    ["It is on yard.example now", ["Link: yard.example"]],
+    ["Meet at 18 Pier Road", ["Address: 18 Pier Road"]],
+    ["Call 555-0142", ["Phone: 555-0142"]],
+    ["It needs $1,850 now", ["Amount: $1,850"]],
+    ["Come by on March 3, 2027", ["Date: March 3, 2027"]],
+    ["We live in Lisbon", ["Place: Lisbon"]],
+    ["He works for Harbor Yachts", ["Company: Harbor Yachts"]],
+    ["Should Dana Whitlock pay?", ["Person: Dana Whitlock"]],
+    ["I saw Dana's boat", ["Person: Dana"]],
+    ["My sister agreed", []],
+    ["Thanks! Should I pay?", []],
+  ])("%s", (text, expected) => {
+    expect(list(text)).toEqual(expected)
+  })
+
+  it("gives one person one number, by full or first name", () => {
+    const [dana] = find("Then Dana Whitlock called. I asked Dana to wait.")
+    expect(dana).toMatchObject({ n: 1, value: "Dana Whitlock" })
+    expect(dana?.spans).toEqual([
+      { from: 5, to: 18 },
+      { from: 35, to: 39 },
+    ])
+    const names = [{ type: "Person" as const, value: "Dana Whitlock" }]
+    expect(
+      find("Dana Whitlock called. I asked Dana to wait.", { names })
+    ).toHaveLength(1)
+  })
+
+  it("hides a name everywhere once it is found, also at the start of a sentence", () => {
+    const text =
+      "I met Dana Whitlock. Dana left. Did Whitlock call Dr. Ortiz? Dr. May"
+    const [dana, ortiz] = find(text)
+    expect(dana?.spans.map(({ from, to }) => text.slice(from, to))).toEqual([
+      "Dana Whitlock",
+      "Dana",
+      "Whitlock",
+    ])
+    expect(ortiz?.spans).toHaveLength(1)
+  })
+
+  it("keeps a first name apart when two people have it", () => {
+    expect(list("I met Dana Whitlock and Dana Reed. I like Dana.")).toEqual([
+      "Person: Dana Whitlock",
+      "Person: Dana Reed",
+      "Person: Dana",
+    ])
+  })
+
+  it("does not join two names across a line break", () => {
+    expect(list("Yours,\nDana\nShould we go?")).toEqual(["Person: Dana"])
+  })
+
+  it("never returns a password, only where it stands", () => {
+    const text = "The password is Maple7Lantern ok"
+    expect(find(text)).toEqual([
+      {
+        n: 0,
+        kind: "secret",
+        type: "Detail",
+        value: "",
+        spans: [{ from: 16, to: 29 }],
+        at: 0,
+      },
+    ])
+  })
+
+  it.each([
+    [
+      "The password is Maple7Lantern.\nThanks\nI typed Maple7Lantern before my surgery and it failed.",
+      "Maple7Lantern",
+    ],
+    [
+      "The password is Maple7Lantern. Thanks. Maple7Lantern did not work",
+      "Maple7Lantern",
+    ],
+    ["password:Tr0ub4dor&3,#! ok", "#!"],
+    ["password: \u201Clantern moss\u201D ok", "moss"],
+    ["pass: lantern ok", "lantern"],
+    ["pw: Maple7Lantern ok", "7Lantern"],
+    ["Username dana password hunter ok", "hunter"],
+    ["The passphrase is correct horse battery staple\nok", "staple"],
+    ["The password is correct horse", "correct"],
+    ["My surgery portal, DB_PASSWORD=lanternmoss, is slow.", "lanternmoss"],
+    ["My surgery portal password will be lanternmoss.", "lanternmoss"],
+    [
+      `Open https://${["dana", "lanternmoss"].join(":")}@yard.example/x now`,
+      "lanternmoss",
+    ],
+  ])("hides a password whole and wherever it is repeated: %s", (text, part) => {
+    const found = find(text)
+    expect(cleanText(text, found, "WXV", (one) => one.at === 0)).not.toContain(
+      part
+    )
+    expect(JSON.stringify(found)).not.toContain(part)
+  })
+
+  it("cuts a password out of a sensitive sentence it is part of", () => {
+    const [sentence] = find(
+      "My surgery portal password is Maple7Lantern today."
+    )
+    expect(sentence?.type).toBe("Private sentence")
+    expect(sentence?.value).toBe(
+      "My surgery portal password is (password removed) today"
+    )
+  })
+
+  it("keeps an amount whole in a text that also holds a password", () => {
+    expect(list("The password is Maple7Lantern.\nI owe $4,200?")).toEqual([
+      "Detail: ",
+      "Amount: $4,200",
+    ])
+  })
+
+  it("keeps what is left of a detail when a surer one takes part of it", () => {
+    expect(list("I like Harbor Dana Yachts", { words: ["Dana"] })).toEqual([
+      "Company: Harbor",
+      "Detail: Dana",
+      "Company: Yachts",
+    ])
+  })
+
+  it("takes names from the Mac's index and model, in any case", () => {
+    expect(
+      list("ask robin about northwind in porto", {
+        names: [
+          { type: "Person", value: "Robin" },
+          { type: "Company", value: "Northwind" },
+          { type: "Place", value: "Porto" },
+          { type: "Person", value: "Nobody" },
+        ],
+      })
+    ).toEqual(["Person: robin", "Company: northwind", "Place: porto"])
+  })
+
+  it("finds a name whatever its accents, apostrophes and case", () => {
+    const names = ["Jose Alvarez", "O'Brien", "Rene\u0301e"].map((value) => ({
+      type: "Person" as const,
+      value,
+    }))
+    expect(
+      list("i saw jos\u00E9 \u00E1lvarez, o\u2019brien and ren\u00E9e there", {
+        names,
+      })
+    ).toEqual([
+      "Person: jos\u00E9 \u00E1lvarez",
+      "Person: o\u2019brien",
+      "Person: ren\u00E9e",
+    ])
+  })
+
+  it("hides the owner's word inside another only when it never stands alone", () => {
+    expect(list("we met whitlocks there", { words: ["whitlock"] })).toEqual([
+      "Detail: whitlock",
+    ])
+    expect(
+      find("\u7530\u4E2D\u3055\u3093\u306F\u6765\u307E\u3059", {
+        words: ["\u7530\u4E2D"],
+      })[0]?.spans
+    ).toEqual([{ from: 0, to: 2 }])
+    expect(find("a boat, boats", { words: ["boat"] })[0]?.spans).toHaveLength(1)
+  })
+
+  it("hides a person everywhere at once, also after a word that comes before places", () => {
+    for (const text of [
+      "I met Dana Whitlock today. We sat near Dana.",
+      "I think Robin Vale is in. I am staying at Robin Vale's house.",
+      "I saw Dana. I stayed near Dana Whitlock last week.",
+    ]) {
+      const found = find(text)
+      expect(found.filter((one) => one.type === "Place")).toEqual([])
+      expect(cleanText(text, found, "WXV", (one) => one.at <= 500)).not.toMatch(
+        /Dana|Robin/
+      )
+    }
+  })
+
+  it("does not take the start of a sentence for a part of a name", () => {
+    for (const text of [
+      "Told Dana about the boat. I think Dana will pay.",
+      "Meeting Dana was good. I like Dana.",
+      "Dana Point is nice. I asked Dana.",
+    ])
+      expect(find(text).at(-1)?.value).toBe("Dana")
+  })
+
+  it("takes the Mac's word for what a name is over a guess from the word before it", () => {
+    const names = [{ type: "Company" as const, value: "Harbor Marina" }]
+    expect(list("The slip at Harbor Marina is dry", { names })).toEqual([
+      "Company: Harbor Marina",
+    ])
+  })
+
+  it("hides the same words at once, whatever they were found as", () => {
+    const found = find("Account 555-0142 is mine. Call 555-0142.")
+    expect(new Set(found.map((one) => one.at)).size).toBe(1)
+  })
+
+  it("reads many names that are one name to it quickly", () => {
+    const names = Array.from({ length: 400 }, (_, i) => ({
+      type: "Person" as const,
+      value: Array.from({ length: 12 }, (_word, k) =>
+        "a\u00E1\u00E0\u00E2".charAt((i >> (2 * (k % 5))) & 3)
+      ).join(" "),
+    }))
+    const started = performance.now()
+    find("a ".repeat(20_000), { names })
+    expect(performance.now() - started).toBeLessThan(3_000)
+  })
+
+  it("points into the text as it was written, look-alikes and hidden characters included", () => {
+    const text = "\u200Bﬁne: pay ＄20 to D\u200Bana Whitlock"
+    const shown = find(text).map(({ spans: [span] }) =>
+      text.slice(span?.from, span?.to)
+    )
+    expect(shown).toEqual(["＄20", "D\u200Bana Whitlock"])
+  })
+
+  it("keeps the numbers a text already has when a new detail comes first", () => {
+    const first = find("Pay $20 to Dana Whitlock")
+    const again = find("Pay $20 to Dana Whitlock", {
+      words: ["pay"],
+      numbered: first,
+    })
+    expect(again.map(({ n, value }) => [n, value])).toEqual([
+      [3, "Pay"],
+      [1, "$20"],
+      [2, "Dana Whitlock"],
+    ])
+  })
+
+  it("puts the kinds on the dial in order and each detail in its own place", () => {
+    const text =
+      "Dana Whitlock had surgery. Call 555-0142 or 555-0143 about account 4471 2290, $20, Friday."
+    expect(find(text).map(({ kind, at }) => [kind, at])).toEqual([
+      ["sensitive", 200],
+      ["people", 500],
+      ["contact", 250],
+      ["contact", 300],
+      ["numbers", 100],
+      ["amounts", 400],
+      ["when", CLEAN_DIAL_MAX],
+    ])
+  })
+
+  it.each([
+    [
+      "distinct names",
+      Array.from(
+        { length: 6_000 },
+        (_, i) =>
+          `A${"abcdefghij"[i % 10] ?? ""}${"klmnopqrst"[Math.floor(i / 10) % 10] ?? ""}${"uvwxyzabcd"[Math.floor(i / 100) % 10] ?? ""}${"efghijklmn"[Math.floor(i / 1000)] ?? ""}`
+      ).join(" "),
+    ],
+    ["dots", ".".repeat(40_000)],
+    ["question marks and spaces", "? ".repeat(20_000)],
+    ["one long link", `https://${"a".repeat(39_990)}`],
+    ["single letters", "a ".repeat(20_000)],
+    ["passwords", "password ".repeat(4_400)],
+    ["surgery sentences", "surgery. ".repeat(4_400)],
+    ["digits", "1".repeat(40_000)],
+    ["digits and dashes", "A1-".repeat(13_000)],
+    ["at signs", "a@".repeat(20_000)],
+    ["one name of many words", "A-".repeat(20_000)],
+    ["apostrophes", "AB'".repeat(13_333)],
+    ["keys cut by signs that do not show", "sk-\u200B".repeat(10_000)],
+  ])("answers forty thousand characters quickly: %s", (_, text) => {
+    const names = Array.from({ length: 400 }, (_name, i) => ({
+      type: "Person" as const,
+      value: `a a a a a a a ${String(i)}`,
+    }))
+    const started = performance.now()
+    find(text, { names })
+    expect(performance.now() - started).toBeLessThan(3_000)
+  })
+})

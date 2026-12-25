@@ -25,7 +25,6 @@ import {
   intentSummary,
 } from "../intents"
 import type { EditResult } from "../intents"
-import { confirmWaiting } from "../decisions/run"
 import { proposeDraftDiscard } from "../draft-discard"
 import { resolveUnknownOutcome } from "../resolve-unknown"
 import { worstOutcome } from "../push-notify"
@@ -65,11 +64,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
           ...(card.gateRationale ? { rationaleFrom: "gate" as const } : {}),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
-    confirm: confirmWaiting(state.db, {
-      id: approval.intentId,
-      kind: card.kind,
-      flagged: card.injection !== null,
-    }),
+    confirm: card.confirm,
   }
   return { status: 200, body }
 }
@@ -126,13 +121,15 @@ export function isExecuting(db: DatabaseSync, id: string): boolean {
 
 /**
  * `execute` for the writes that run without asking: nobody is watching those, so one that does
- * not run is reported to `notify`. The caller still gets the executor's answer, and a report
- * that cannot be sent never changes it. The phone's own runs report from `runApproved`.
+ * not run is reported to `notify`, and one that did to `made`. The caller still gets the
+ * executor's answer, and a report that cannot be sent never changes it. The phone's own runs report
+ * from `runApproved`.
  */
 export function executeUnasked(
   db: DatabaseSync,
   execute: (id: string) => Promise<ExecutionResult>,
-  notify: (outcome: NotRunOutcome) => Promise<void> | undefined
+  notify: (outcome: NotRunOutcome) => Promise<void> | undefined,
+  made: (id: string) => Promise<void> | undefined = () => undefined
 ): (id: string) => Promise<ExecutionResult> {
   return async (id) => {
     let outcome: ExecutionOutcome = "unknown"
@@ -143,9 +140,9 @@ export function executeUnasked(
       return result
     } finally {
       stopRunning(db, id)
-      if (outcome !== "executed") {
-        void notify(outcome)?.catch(() => undefined)
-      }
+      void (async () => {
+        await (outcome === "executed" ? made(id) : notify(outcome))
+      })().catch(() => undefined)
     }
   }
 }

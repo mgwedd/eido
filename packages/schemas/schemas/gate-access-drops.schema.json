@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAccessDrops",
+  "description": "Response of POST /access/close/drops: the waiting steps that putting the sent rules in force would let go of, by party and area. The body is the one POST /access/close takes, and nothing is changed. Rules that would open something, or that replace rules no longer in force, are refused as they are there.",
+  "type": "object",
+  "properties": {
+    "drops": {
+      "$ref": "gate-access-waiting.schema.json"
+    }
+  },
+  "required": ["drops"],
+  "additionalProperties": false
+}

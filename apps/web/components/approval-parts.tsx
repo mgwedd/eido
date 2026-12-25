@@ -108,7 +108,7 @@ function FoldButton({
     <Button
       type="button"
       variant="ghost"
-      className="-ml-3 min-h-11 self-start text-muted-foreground @md:min-h-8"
+      className="-ml-3 min-h-11 self-start text-muted-foreground @md:pointer-fine:min-h-8"
       aria-expanded={open}
       aria-label={`${says}: ${label}`}
       onClick={onToggle}
@@ -121,7 +121,9 @@ function FoldButton({
 /** A text exactly as it will be sent: the first lines, then how much more there is. */
 function LongText({ label, text }: { label: string; text: string }) {
   const { whole, openFull } = React.useContext(RoomContext)
-  const [open, setOpen] = React.useState(whole)
+  // Until the owner folds or opens it, it goes by the size the card has now.
+  const [chosen, setChosen] = React.useState<boolean>()
+  const open = chosen ?? whole
   const shown = exact(text)
   const fold = foldText(shown)
   const folded = fold !== null && !open
@@ -142,13 +144,13 @@ function LongText({ label, text }: { label: string; text: string }) {
             <FoldButton
               label={label}
               open={open}
-              onToggle={() => setOpen((value) => !value)}
+              onToggle={() => setChosen(!open)}
             />
             {openFull === undefined || open ? null : (
               <Button
                 type="button"
                 variant="ghost"
-                className="min-h-11 text-muted-foreground @md:min-h-8"
+                className="min-h-11 text-muted-foreground @md:pointer-fine:min-h-8"
                 onClick={openFull}
               >
                 Full size
@@ -232,7 +234,7 @@ function Files({ files, to }: { files: readonly CardFile[]; to?: string }) {
                   <Button
                     type="button"
                     variant="outline"
-                    className="min-h-11 @md:min-h-9"
+                    className="min-h-11 @md:pointer-fine:min-h-9"
                     aria-label={`Look at ${exact(file.name)}`}
                     onClick={() => openThing("document", { id: documentId })}
                   >
@@ -417,7 +419,7 @@ function HistoryList({
         <OutcomeLine role="alert">Couldn&apos;t load the history.</OutcomeLine>
         <Button
           variant="outline"
-          className="min-h-11 @md:min-h-8"
+          className="min-h-11 @md:pointer-fine:min-h-8"
           onClick={() => {
             setState({ status: "loading" })
             setAttempt((n) => n + 1)
@@ -477,7 +479,7 @@ export function AskedBy({
   const gateNote = of.rationaleFrom === "gate" ? of.rationale : undefined
   return (
     <Collapsible className="flex flex-col gap-2">
-      <CollapsibleTrigger className="group/asked flex min-h-11 items-center gap-1 self-start rounded-lg text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 @md:min-h-8">
+      <CollapsibleTrigger className="group/asked flex min-h-11 items-center gap-1 self-start rounded-lg text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 @md:pointer-fine:min-h-8">
         {summary}
         <ChevronRight
           aria-hidden
@@ -505,8 +507,8 @@ export function AskedBy({
           <Fact label="History">
             <HistoryList intentId={of.intentId} editedFrom={of.editedFrom} />
           </Fact>
-          <Fact label="Payload hash">
-            <code>{shortHash(of.payloadHash)}</code>
+          <Fact label="Hash">
+            <code title={of.payloadHash}>{shortHash(of.payloadHash)}</code>
           </Fact>
         </Facts>
       </CollapsibleContent>

@@ -27,7 +27,7 @@ export const EMPTY_GROUP: GroupDraft = {
   name: "",
   match: "",
   about: "",
-  areas: ["email", "docs"],
+  areas: ACCESS_AREAS,
 }
 
 export const draftOf = (group: GateAccessGroup): GroupDraft => ({
@@ -50,7 +50,7 @@ export function matchEntry(typed: string): string | undefined {
   const text = typed.trim().toLowerCase()
   if (text.length > 254) return undefined
   if (/^\+?[\d\s().-]+$/.test(text))
-    return text.replace(/\D/g, "").length >= 7
+    return /^(?:\+|00)/.test(text) && text.replace(/\D/g, "").length >= 7
       ? text.replace(/[^\d+]/g, "")
       : undefined
   const at = text.lastIndexOf("@")
@@ -123,11 +123,15 @@ export function groupFrom(
     : draft.match.split(/[,;\n]/).filter((entry) => entry.trim() !== "")
   const match: string[] = []
   for (const entry of typed) {
-    const checked = matchEntry(entry)
+    // One that is in force already is left as it is.
+    const checked =
+      matchEntry(entry) ?? editing?.match.find((old) => old === entry.trim())
     if (checked === undefined)
       return problem(
         "match",
-        `“${entry.trim().slice(0, 60)}” is not an email address, a domain or a phone number.`
+        /^[\d\s().-]+$/.test(entry)
+          ? "Start a phone number with + and its country code."
+          : `“${entry.trim().slice(0, 60)}” is not an email address, a domain or a phone number.`
       )
     if (!match.includes(checked)) match.push(checked)
   }
@@ -144,7 +148,7 @@ export function groupFrom(
       name,
       match,
       about: topic ? draft.about.trim() : "",
-      // A person or company counts everywhere until the owner narrows it on the panel.
+      // A person or company counts wherever Eido can know them, until the owner narrows it.
       areas: topic
         ? ACCESS_AREAS.filter((area) => draft.areas.includes(area))
         : (editing?.areas ?? []),

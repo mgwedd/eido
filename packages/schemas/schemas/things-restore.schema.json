@@ -26,6 +26,7 @@
     },
     "expected": {
       "type": "string",
+      "description": "The item as the change left it. An undo puts back each field that still reads as it does here.",
       "minLength": 1,
       "maxLength": 65536
     },
@@ -53,13 +54,24 @@
     },
     "placement": {
       "type": "string",
-      "pattern": "^(inbox|anytime|someday|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+      "pattern": "^(inbox|anytime|someday|today|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
       "maxLength": 10
     },
     "container": {
       "type": "string",
       "pattern": "^(none|(project|area):[A-Za-z0-9]{21,22})$",
       "maxLength": 30
+    },
+    "lost": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "description": "What the change took that no script can put back, so the owner is told.",
+      "items": {
+        "type": "string",
+        "enum": ["place", "time"],
+        "maxLength": 10
+      }
     }
   },
   "required": ["op", "for", "id", "expected"],

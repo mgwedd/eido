@@ -63,7 +63,7 @@ test("it is one line for everything found, with a way to each item and never the
       passwordNotice({
         count: 2,
         items: [
-          { documentId: "doc/1", source: "gmail", title: "Boat papers" },
+          { documentId: "doc/1", source: "gmail", title: "Garden papers" },
           { documentId: "doc-2", source: "imessage" },
         ],
       })
@@ -79,7 +79,7 @@ test("it is one line for everything found, with a way to each item and never the
       link.textContent,
     ])
   ).toEqual([
-    ["/?open=document&id=doc%2F1", "Boat papers"],
+    ["/?open=document&id=doc%2F1", "Garden papers"],
     ["/?open=document&id=doc-2", "imessage"],
   ])
   expect(container.textContent).toContain(

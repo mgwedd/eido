@@ -7,6 +7,7 @@
     "intents": {
       "type": "array",
       "maxItems": 500,
+      "description": "Oldest first. Only the newest 500 when more wait.",
       "items": {
         "title": "GatePendingIntentSummary",
         "description": "One pending intent.",
@@ -52,10 +53,6 @@
             "description": "`gate` when a remote assistant proposed it, so the list can say who asked. Sent by the phone listener only.",
             "const": "gate"
           },
-          "confirm": {
-            "description": "How the owner confirms this one, as in GatePrepareApproval. Sent by the phone listener only.",
-            "enum": ["tap", "passkey"]
-          },
           "title": {
             "type": "string",
             "minLength": 1,
@@ -74,6 +71,16 @@
           "batchEligible": {
             "type": "boolean",
             "description": "True when the gate would accept this intent in a batch approval (POST /approvals/batch/decision); absent otherwise. The gate checks again at decision time."
+          },
+          "confirm": {
+            "type": "string",
+            "enum": ["tap", "passkey"],
+            "maxLength": 10,
+            "description": "How the owner approves it: with a tap (POST /intents/:id/tap), or only with their passkey. One that the owner edited may need more than it did before, and what the owner had approved of an altered change always takes it (ADR 0024). The gate always sends it, and checks again at decision time."
+          },
+          "alone": {
+            "const": true,
+            "description": "A tap approves it only by itself and never with others (POST /intents/tap): its material tried to give eido orders, or it is the owner's answer about a field. Absent otherwise."
           },
           "messageSha256": {
             "type": "string",
@@ -120,6 +127,11 @@
         "required": ["id", "kind", "tier", "state", "origin", "createdAt"],
         "additionalProperties": false
       }
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many wait in all: more than are listed when the list is cut. The gate always sends it."
     }
   },
   "required": ["intents"],

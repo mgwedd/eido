@@ -59,6 +59,7 @@ import type {
 } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
+import { cleanNames as findCleanNames } from "./clean/names"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
 import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
@@ -769,6 +770,8 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
+  /** The same queue, with every job on the local model whatever the owner's routes say. */
+  getLocalInferenceQueue: () => Promise<InferenceQueue>
   /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
   tryAccess?: NonNullable<ApiDeps["tryAccess"]>
   /** The model-backed digest service; Ask reads thread digests through it. */
@@ -2034,9 +2037,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
-          return replyTracking(db, new Date())
+          return replyTracking(db, new Date(), await look.sensitive(signal))
         case "look":
           return look.look(job, signal)
+        case "look_find":
+          return look.find(job, signal)
         case "look_texts":
           return look.texts(job, signal)
         case "ask": {
@@ -2114,6 +2119,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     mailOwner,
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
+    getLocalInferenceQueue: model.getLocalQueue,
     ...(config.api.modelBaseUrl === undefined
       ? {}
       : {
@@ -2121,7 +2127,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             tryAccess(
               request,
               await accessModel(),
-              ahead.terms(),
+              ahead.sensitiveWords(),
               accessItems.senders,
               signal
             ),
@@ -2393,6 +2399,14 @@ export async function serveDataPlane(
             },
           })
         }
+  // The text stays on the Mac whatever the owner's model routes say: the local queue only.
+  const cleanNames = (text: string) =>
+    findCleanNames(text, {
+      db: plane.db,
+      ...(modelBaseUrl === undefined
+        ? {}
+        : { queue: plane.getLocalInferenceQueue }),
+    })
   const draftReply =
     modelBaseUrl === undefined
       ? undefined
@@ -2494,6 +2508,7 @@ export async function serveDataPlane(
     connectorSyncStatus: plane.connectorSyncStatus,
     ...(ask === undefined ? {} : { ask }),
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
+    cleanNames,
     ...(draftReply === undefined ? {} : { draftReply }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),

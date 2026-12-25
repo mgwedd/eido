@@ -37,6 +37,7 @@ const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
   "propose.sensitivity": true,
   "reply.prepare": true,
   "voice.turn": true,
+  "clean.names": true,
 }
 
 const TASK_KINDS: readonly InferenceTaskKind[] =

@@ -1,5 +1,6 @@
 import {
   closeAccessRoute,
+  closeDropsRoute,
   completeAccessRoute,
   declineSuggestionRoute,
   getAccess,
@@ -102,6 +103,7 @@ import {
   passkeyList,
 } from "./phone/pages"
 import { namedPendingIntents } from "./phone/pending"
+import { pendingCount } from "./intents"
 import {
   repinPrepare,
   repinDecision,
@@ -147,6 +149,13 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import {
+  cleanDeleteRoute,
+  cleanFindRoute,
+  cleanRestoreRoute,
+  cleanSaveRoute,
+  cleanSavedRoute,
+} from "./clean/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -269,6 +278,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/access/prepare", tier: "session" },
   { method: "POST", path: "/access/complete", tier: "signed" },
   { method: "POST", path: "/access/close", tier: "session" },
+  { method: "POST", path: "/access/close/drops", tier: "session" },
   { method: "POST", path: "/access/suggestions/decline", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
@@ -280,6 +290,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/proton-drive/prepare", tier: "session" },
   { method: "POST", path: "/proton-drive/complete", tier: "signed" },
   { method: "POST", path: "/proton-drive/look", tier: "elevated" },
+  { method: "POST", path: "/clean/find", tier: "session" },
+  { method: "GET", path: "/clean/saved", tier: "session" },
+  { method: "POST", path: "/clean/save", tier: "session" },
+  { method: "POST", path: "/clean/delete", tier: "session" },
+  { method: "POST", path: "/clean/restore", tier: "session" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -406,6 +421,7 @@ function route(
     case "/approvals": {
       const list: GatePendingIntentList = {
         intents: namedPendingIntents(state.db),
+        total: pendingCount(state.db),
       }
       return { status: 200, body: list }
     }
@@ -560,6 +576,8 @@ function route(
       return completeAccessRoute(request, state, now)
     case "/access/close":
       return closeAccessRoute(request, state, now)
+    case "/access/close/drops":
+      return closeDropsRoute(request, state)
     case "/access/suggestions/decline":
       return declineSuggestionRoute(request, state, now)
     case "/control/narrow":
@@ -600,6 +618,17 @@ function route(
       return prepareMessagesConversationsRoute(request, state)
     case "/messages/conversations/complete":
       return completeMessagesConversationsRoute(request, state)
+    // The text cleaner: finds a text's private details, and keeps the way back on this Mac.
+    case "/clean/find":
+      return cleanFindRoute(request, state)
+    case "/clean/saved":
+      return cleanSavedRoute(state)
+    case "/clean/save":
+      return cleanSaveRoute(request, state)
+    case "/clean/delete":
+      return cleanDeleteRoute(request, state)
+    case "/clean/restore":
+      return cleanRestoreRoute(request, state)
     case "/admin/stack":
     case "/admin/doctor":
     case "/admin/stack/start":
