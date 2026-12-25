@@ -131,9 +131,15 @@ struct AwayDecisionTests {
 
     @Test("an answer knows the conversation it is in, and can be changed until it leaves")
     func reply() async throws {
-        let phone = try await phone(PocketMac.Proposal(id: "i-1"))
-        let library = try #require(phone.pocket.library)
-        let row = try #require(try await library.rows(of: .email, in: "2026-12").rows.first)
+        let phone = try PocketPhone()
+        var first = PocketSyncTests.tap, second = PocketSyncTests.tap
+        first.thread = "tap"
+        second.thread = "tap"
+        second.ref = "m-9"
+        second.at = "2026-12-05T09:00:00.000Z"
+        try await phone.turnOn([("email/2026-12", [first, second])])
+        try await phone.pocket.open()
+        let row = try #require(try await phone.pocket.library?.item(.email, source: nil, ref: "m-1")?.row)
         // The copy closed while this was written, and opens again with its own Face ID.
         phone.pocket.close()
         let unlocks = phone.key.unlocks
@@ -156,7 +162,7 @@ struct AwayDecisionTests {
         }
         #expect(kept.body == "Friday is better")
         #expect(kept.ref == "m-1")
-        #expect(kept.newest == "m-1")
+        #expect(kept.newest == "m-9")
         #expect(phone.pocket.outbox.count == 1)
     }
 

@@ -145,6 +145,8 @@ struct AwayModelTests {
         let pocket = phone.pocket
         #expect(PocketNews.of(pocket, isOffline: false) == nil)
         #expect(PocketNews.of(pocket, isOffline: true) == .away)
+        // The last meeting left it open, since it was empty. It closes with the app.
+        pocket.close()
         try await pocket.outbox.add(.todo(PocketDraft.Todo(title: "Buy filters")))
         // While the Mac is away nothing can be sent.
         #expect(PocketNews.of(pocket, isOffline: true) == .away)

@@ -10,10 +10,12 @@ class PictureWalk: XCTestCase {
 
     final func walk(_ look: DemoApp.Look, _ steps: @MainActor (DemoApp) throws -> Void) throws {
         self.look = look
+        let demo = try DemoApp.launch(look)
         do {
-            try steps(DemoApp.launch(look))
+            try steps(demo)
         } catch {
             // Where it got stuck.
+            print(demo.describe())
             attach(XCUIScreen.main.screenshot(), look, "stuck")
             throw error
         }
