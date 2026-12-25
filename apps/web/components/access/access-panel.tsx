@@ -252,7 +252,7 @@ export function RuleHead({
             strength="tap"
             action={stopWords(draft, thing, party)}
             variant="outline"
-            className="h-auto min-h-11 whitespace-normal"
+            className="min-h-11"
             busy={busy}
             onConfirm={() => onStop([{ thing, party: party.id }])}
           />
