@@ -7,6 +7,7 @@ import {
   wordsHeld,
 } from "@eido/schemas"
 import type { AccessArea } from "@eido/schemas"
+import { UNREAD_MIME } from "../connectors/mail/parse"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { sha256Hex } from "../digest/fingerprint"
 import { counterpartyReader } from "../index/counterparty"
@@ -235,7 +236,7 @@ const factsOnly = ({
 const string = (value: unknown): string | undefined =>
   typeof value === "string" && value !== "" ? value : undefined
 
-const SELECT_DOCUMENT = `SELECT d.sha256, d.source, d.source_ref, d.ingested_at,
+const SELECT_DOCUMENT = `SELECT d.sha256, d.source, d.source_ref, d.mime, d.ingested_at,
     t.title, t.body, t.occurred_at, t.attachment_of
   FROM documents d JOIN document_text t ON t.sha256 = d.sha256`
 
@@ -532,6 +533,8 @@ export function createUnitReader(
       when: String(row["occurred_at"] ?? row["ingested_at"]),
       ...(about === "" ? {} : { about }),
       ...safeText(body, safe.text),
+      // What it is about cannot be told without its text.
+      ...(row["mime"] === UNREAD_MIME ? { cut: true } : {}),
       material:
         placed.area !== "email"
           ? "document"

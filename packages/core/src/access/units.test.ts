@@ -18,6 +18,7 @@ import {
   mail,
   sha,
 } from "../context/context.test-support"
+import { UNREAD_MIME } from "../connectors/mail/parse"
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
@@ -92,6 +93,19 @@ function storeTransaction(id: string, cents: number, description: string) {
 }
 
 describe("a mail", () => {
+  it("that is known only by its headers is taken for one not read whole", () => {
+    const [read = "", unread = ""] = store(
+      letter("m1", {}),
+      letter("m2", { mime: UNREAD_MIME })
+    )
+    expect(reader.ofDocument(read)).toMatchObject({ cut: false })
+    expect(reader.ofDocument(unread)).toMatchObject({
+      cut: true,
+      who: "Ada Quill",
+      material: "mail",
+    })
+  })
+
   it("names everyone on it but the owner, and who it is from", () => {
     const [id = ""] = store(
       letter("m1", {

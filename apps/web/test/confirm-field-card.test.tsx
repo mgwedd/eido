@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest"
+import type { GatePrepareApproval } from "@eido/schemas"
 import { confirmValueText } from "../components/queue-bodies"
 import { QueueView } from "../components/queue-view"
 import { hashPayloadText } from "../lib/approval/canonical"
@@ -167,64 +168,127 @@ describe("confirm.field card title", () => {
   })
 })
 
+/** What the gate says when it prepares the question, and so what is on the card. */
+const prepared = (
+  payload = CONFIRM_PAYLOAD,
+  payloadHash = confirmHash
+): GatePrepareApproval => ({
+  intentId: "intent-c1",
+  kind: "confirm.field",
+  party: "eido",
+  origin: "proactive",
+  state: "pending",
+  payload,
+  payloadHash,
+  nonce: "n".repeat(43),
+  documentIds: ["doc-1"],
+  rationale: "Extracted from scan",
+})
+
 describe("confirmFieldIntent API", () => {
-  test("handles core returning non-json error", async () => {
+  /** What each of the three calls answers, in the order they are made. */
+  function answers(over: {
+    nonce?: () => Promise<Response>
+    core?: () => Promise<Response>
+    decision?: () => Promise<Response>
+  }) {
+    const asked: { url: string; body: unknown }[] = []
+    const {
+      nonce = () => Promise.resolve(Response.json(prepared())),
+      core = () => Promise.resolve(Response.json({ ok: true })),
+      decision = () =>
+        Promise.resolve(
+          Response.json({ intentId: "intent-c1", state: "approved" })
+        ),
+    } = over
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(new Response("<html>Error</html>", { status: 502 }))
-      )
+      vi.fn((url: string, init: RequestInit) => {
+        asked.push({
+          url,
+          body: typeof init.body === "string" ? JSON.parse(init.body) : null,
+        })
+        return url.endsWith("/nonce")
+          ? nonce()
+          : url.endsWith("/decision")
+            ? decision()
+            : core()
+      })
     )
-    const res = await confirmFieldIntent("i1", 1, "f1")
-    expect(res).toEqual({
+    return asked
+  }
+  const down = () => Promise.reject(new Error("network error"))
+  const confirm = () => confirmFieldIntent(prepared(), 1, "f1")
+
+  test("keeps the answer, then closes the question that was on screen", async () => {
+    const asked = answers({})
+    expect(await confirm()).toEqual({
+      ok: true,
+      value: { intentId: "intent-c1", state: "approved" },
+    })
+    expect(asked.map(({ url }) => url)).toEqual([
+      "/api/gate/approvals/intent-c1/nonce",
+      "/api/core/extractions/1/confirm",
+      "/api/gate/approvals/intent-c1/decision",
+    ])
+    expect(asked[2]?.body).toEqual({
+      intentId: "intent-c1",
+      decision: "approved",
+      payloadHash: confirmHash,
+    })
+  })
+
+  test("invariant: keeps nothing when the question is no longer the one on screen", async () => {
+    const other = CONFIRM_PAYLOAD.replace("120000", "990000")
+    const asked = answers({
+      nonce: async () =>
+        Response.json(prepared(other, (await hashPayloadText(other)) ?? "")),
+    })
+    expect(await confirm()).toMatchObject({
       ok: false,
-      message: "eido could not save this (502).",
+      error: { code: "changed" },
+    })
+    expect(asked).toHaveLength(1)
+  })
+
+  test("handles core returning non-json error", async () => {
+    answers({
+      core: () =>
+        Promise.resolve(new Response("<html>Error</html>", { status: 502 })),
+    })
+    expect(await confirm()).toMatchObject({
+      ok: false,
+      error: { message: "eido could not save this (502)." },
     })
   })
 
   test("handles core network error", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.reject(new Error("network error")))
-    )
-    const res = await confirmFieldIntent("i1", 1, "f1")
-    expect(res).toEqual({
+    answers({ core: down })
+    expect(await confirm()).toMatchObject({
       ok: false,
-      message: "No connection to your Mac.",
+      error: { code: "network", message: "No connection to your Mac." },
     })
   })
 
   test("handles gate decision failing with 500", async () => {
-    let call = 0
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => {
-        call++
-        if (call === 1) return Promise.resolve(Response.json({ ok: true }))
-        return Promise.resolve(new Response(null, { status: 500 }))
-      })
-    )
-    const res = await confirmFieldIntent("i1", 1, "f1")
-    expect(res).toEqual({
+    answers({
+      decision: () => Promise.resolve(new Response(null, { status: 500 })),
+    })
+    expect(await confirm()).toMatchObject({
       ok: false,
-      message: "eido could not do this (500).",
+      error: { message: "eido could not do this (500)." },
     })
   })
 
   test("handles gate decision network error", async () => {
-    let call = 0
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => {
-        call++
-        if (call === 1) return Promise.resolve(Response.json({ ok: true }))
-        return Promise.reject(new Error("gate down"))
-      })
-    )
-    const res = await confirmFieldIntent("i1", 1, "f1")
-    expect(res).toEqual({
+    answers({ decision: down })
+    expect(await confirm()).toMatchObject({
       ok: false,
-      message: "No connection to your Mac.",
+      error: {
+        code: "network",
+        message:
+          "No answer from your Mac, so this may or may not be approved. Nothing runs twice.",
+      },
     })
   })
 })
@@ -233,6 +297,8 @@ describe("ConfirmField Card in Queue", () => {
   function setupMocks(options?: {
     confirmFailCore?: boolean
     coreErrorMessage?: string
+    /** What the gate holds by now. */
+    held?: () => GatePrepareApproval
   }) {
     const fetchCalls: { url: string; method?: string; body?: string }[] = []
 
@@ -250,20 +316,7 @@ describe("ConfirmField Card in Queue", () => {
       }
 
       if (url.includes("/api/gate/approvals/intent-c1/nonce")) {
-        return Promise.resolve(
-          Response.json({
-            intentId: "intent-c1",
-            kind: "confirm.field",
-            party: "eido",
-            origin: "proactive",
-            state: "pending",
-            payload: CONFIRM_PAYLOAD,
-            payloadHash: confirmHash,
-            nonce: "n".repeat(43),
-            documentIds: ["doc-1"],
-            rationale: "Extracted from scan",
-          })
-        )
+        return Promise.resolve(Response.json(options?.held?.() ?? prepared()))
       }
 
       if (url.includes("/api/gate/approvals/intent-c1/history")) {
@@ -404,10 +457,34 @@ describe("ConfirmField Card in Queue", () => {
     expect(JSON.parse(gateCall?.body ?? "{}")).toEqual({
       intentId: "intent-c1",
       decision: "approved",
+      payloadHash: confirmHash,
     })
 
     // Status message shown
     expect(view.textContent).toContain("Confirmed")
+  })
+
+  test("a question that changed meanwhile is shown as it is now, and nothing is kept", async () => {
+    const other = CONFIRM_PAYLOAD.replace("120000", "990000")
+    const now = prepared(other, (await hashPayloadText(other)) ?? "")
+    let held = prepared()
+    const { fetchCalls } = setupMocks({ held: () => held })
+    const view = await renderQueue()
+    const button = (key: string) =>
+      view.querySelector<HTMLButtonElement>(
+        `button[aria-keyshortcuts="${key}"]`
+      )
+    act(() => button("e")?.click())
+    held = now
+    act(() => button("c")?.click())
+    await settle()
+    expect(view.textContent).toContain("Changed. This is how it is now.")
+    expect(view.textContent).toContain("CHF 9,900.00")
+    // The correction was of the value that stood there before.
+    expect(view.querySelector("input")).toBeNull()
+    expect(
+      fetchCalls.filter(({ url }) => /\/(confirm|decision)$/.test(url))
+    ).toEqual([])
   })
 
   test("editing value reveals input and submits edited string on Confirm", async () => {

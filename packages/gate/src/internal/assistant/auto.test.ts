@@ -19,6 +19,7 @@ import {
   manifest,
   sample,
   setup,
+  shownNow,
   signedAccess,
   THINGS_OPS,
 } from "../test-fixtures"
@@ -429,7 +430,9 @@ it("keeps a change that waited waiting once the owner edits it, where the rules 
   )
   expect(edited).toMatchObject({ ok: true, tier: "approval" })
   if (!edited.ok) throw new Error(edited.code)
-  expect(tapApproval(s.db, edited.intentId, new Date())).toMatchObject({
+  expect(
+    tapApproval(s.db, edited.intentId, shownNow(s.db, edited.intentId))
+  ).toMatchObject({
     ok: true,
   })
 })

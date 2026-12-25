@@ -1,3 +1,4 @@
+import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
 import type {
   AskSettingsProposal,
@@ -174,6 +175,7 @@ const LIMIT_PROPOSAL: AskSettingsProposal = {
     payload: {
       tools: [{ name: "settings_read", enabled: false, approval: "none" }],
     },
+    replaces: payloadHash({ tools: [] }),
   },
 }
 

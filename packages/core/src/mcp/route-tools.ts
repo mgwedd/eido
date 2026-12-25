@@ -1,3 +1,4 @@
+import { payloadHash } from "@eido/gate"
 import type { FileClient, InferenceClient } from "@eido/gate"
 import type {
   GateFileRootsRequest,
@@ -265,6 +266,7 @@ export function createInferenceRoutePrepareTool(
             target: "inference-routes",
             route: "/inference/routes/prepare",
             payload: moved.routes,
+            replaces: payloadHash(routes),
           },
         },
       }

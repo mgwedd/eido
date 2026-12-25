@@ -39,7 +39,7 @@ import {
   outcomeMessage,
   type ToolLimitOutcome,
 } from "@/lib/ask-settings"
-import { changeStrength } from "@/lib/narrow"
+import { changeStrength, settingHash } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
@@ -636,7 +636,7 @@ function usePasswordManager() {
       // Another token can see other items.
       setItems(null)
       await save(
-        () =>
+        async () =>
           signPass(
             {
               manager,
@@ -645,6 +645,7 @@ function usePasswordManager() {
               // Another manager's items mean nothing to this one.
               keys: manager === managerOf(settings) ? settings.keys : [],
             },
+            await settingHash(settings),
             readToken
           ),
         setTokenNotice
@@ -653,12 +654,12 @@ function usePasswordManager() {
     onRemoveToken: () => {
       setItems(null)
       void save(
-        () =>
-          closeSetting("proton-pass", {
-            manager: managerOf(settings),
-            token: "remove",
-            keys: [],
-          }),
+        async () =>
+          closeSetting(
+            "proton-pass",
+            { manager: managerOf(settings), token: "remove", keys: [] },
+            await settingHash(settings)
+          ),
         setTokenNotice,
         "Removing…"
       )
@@ -675,11 +676,15 @@ function usePasswordManager() {
     onSaveKeys: () =>
       void (keysStrength === "tap"
         ? save(
-            () => closeSetting("proton-pass", next),
+            async () =>
+              closeSetting("proton-pass", next, await settingHash(settings)),
             setKeysNotice,
             "Saving…"
           )
-        : save(() => signPass(next), setKeysNotice)),
+        : save(
+            async () => signPass(next, await settingHash(settings)),
+            setKeysNotice
+          )),
     onCheck: () =>
       void read(checkPass, (checked) => setResults(checked.results)),
     onRetry: () => {
