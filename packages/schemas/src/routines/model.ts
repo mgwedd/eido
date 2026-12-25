@@ -30,6 +30,9 @@ export const BRIEF_ROUTINE: GateRoutine = {
 /** What is in force until the owner signs routines of their own, and while those cannot be read. */
 export const FIRST_ROUTINES: readonly GateRoutine[] = [BRIEF_ROUTINE]
 
+/** How often a day one routine may start on mail or on bills. */
+export const EVENT_RUNS_A_DAY = 20
+
 const makesBrief = (routine: GateRoutine): boolean =>
   routine.steps.some((step) => step.do === "brief")
 
