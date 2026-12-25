@@ -190,6 +190,41 @@ describe("UnlockView", () => {
     expect(link?.getAttribute("href")).toBe("/recover")
   })
 
+  it("keeps the unlock button first and in place, from the check to the prompt", async () => {
+    const shown = () =>
+      [...container.querySelectorAll<HTMLElement>("button, a")].map((el) => [
+        el.textContent,
+        el.classList.contains("invisible"),
+      ])
+    setup({ get: () => new Promise(() => undefined) })
+    act(() => root.render(<UnlockView next="/" />))
+    expect(shown()).toEqual([
+      ["Checking this device…", false],
+      ["Lost your passkey?", true],
+    ])
+    await render()
+    expect(shown()).toEqual([
+      ["Unlock with passkey", false],
+      ["Lost your passkey?", false],
+    ])
+    await press()
+    expect(shown()).toEqual([
+      ["Waiting for your passkey…", false],
+      ["Lost your passkey?", true],
+    ])
+  })
+
+  it("shows nothing spinning once the session has expired", async () => {
+    setup({})
+    act(() => root.render(<UnlockView next="/" expired />))
+    expect(container.querySelector('[class*="animate-spin"]')).not.toBeNull()
+    await render("/", true)
+    expect(container.querySelector("[role=status]")?.textContent).toBe(
+      "Your session expired. Unlock to continue."
+    )
+    expect(container.querySelector('[class*="animate-spin"]')).toBeNull()
+  })
+
   it("names the Mac for a revoked passkey, with no link and no unlock", async () => {
     setup({
       status: { enrolled: false, revoked: true, sessionExpiresAt: null },

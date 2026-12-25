@@ -391,6 +391,9 @@ describe(SEND, () => {
       nonce: "N".repeat(43),
     })
     expect(line()).toBe("so")
+    expect(
+      page.el().querySelector(".motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(row("Kai Mercer").textContent).toContain("sent")
     expect(page.title()).toBe("2 people wait for a reply")
     expect(page.find(SEND)).toHaveLength(0)
@@ -716,7 +719,7 @@ describe(SEND, () => {
     })
     await openRow("Kai Mercer")
     expect(page.find(SEND)).toHaveLength(0)
-    expect(page.href("Enroll this device")).toBe(
+    expect(page.href("Set up this device")).toBe(
       `/enroll?next=${encodeURIComponent(`/?open=replies&doc=${DOCS.kai}`)}`
     )
   })

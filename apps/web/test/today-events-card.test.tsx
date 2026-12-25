@@ -108,6 +108,17 @@ test("full size keeps what is over in its place, quieter", () => {
   ).toEqual(["past", "past", "so"])
 })
 
+test("a day with nothing on it is a line at rest, with nothing waiting or stopped", () => {
+  show(emptyEventsReply, "card")
+  expect(container.textContent).toBe("Nothing on your calendar today.")
+  expect(
+    [...container.querySelectorAll("[data-mark]")].map((mark) =>
+      mark.getAttribute("data-mark")
+    )
+  ).toEqual(["so"])
+  expect(container.querySelector(".border-dashed")).toBeNull()
+})
+
 test("several all-day events are one line that opens", () => {
   const allDay = {
     ...eventsReply.events[2],

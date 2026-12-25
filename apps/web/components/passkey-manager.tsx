@@ -7,11 +7,11 @@ import {
   validateGatePasskeyList,
   validateGatePasskeyRevokePrepared,
 } from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { CodePanel, useEnrolmentCode } from "@/components/admin-devices-view"
 import { useAdmin } from "@/components/admin-step-up"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { prepareControl, submitControl } from "@/lib/admin/control"
 import {
   isRevoked,
@@ -130,14 +130,7 @@ function AddPasskey() {
           </>
         )}
       </Button>
-      {problem === null ? null : (
-        <Alert
-          role="alert"
-          variant={state.status === "expired" ? "default" : "destructive"}
-        >
-          <AlertDescription>{problem}</AlertDescription>
-        </Alert>
-      )}
+      {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
     </>
   )
 }
@@ -283,9 +276,7 @@ function PasskeyManager({
         </p>
       ) : null}
       {state.status === "refused" ? (
-        <Alert role="alert" variant="destructive">
-          <AlertDescription>{state.message}</AlertDescription>
-        </Alert>
+        <ProblemLine>{state.message}</ProblemLine>
       ) : null}
       {canAdd ? <AddPasskey /> : null}
     </>

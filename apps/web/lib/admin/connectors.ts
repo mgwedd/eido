@@ -293,7 +293,7 @@ export type ConnectResult =
 type GateConnectorHealthRow = GateConnectorHealth["connectors"][number]
 
 /**
- * Turns on Things or Apple Calendar & Reminders: the gate pins the connector from its
+ * Turns on Things or Apple Calendar: the gate pins the connector from its
  * reviewed manifest if needed, turns it on and checks it, as `connect things|apple-eventkit` does.
  */
 export async function connectNoCredential(

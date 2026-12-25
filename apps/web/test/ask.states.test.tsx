@@ -81,14 +81,14 @@ describeStates("Ask designed states", [
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "busy" }),
     role: "alert",
-    message: "The AI model is not answering. Check the Mac.Retry",
+    message: "The AI model is not answering. Check the Mac.",
   },
   {
     state: "error: anything else",
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "other" }),
     role: "alert",
-    message: "eido couldn't answer this.Retry",
+    message: "eido couldn't answer this.",
   },
   {
     state: "connection dropped: looking for the answer",
@@ -100,27 +100,25 @@ describeStates("Ask designed states", [
     state: "connection dropped: core still has the question",
     render: () => render(dropped("working")),
     role: "status",
-    message:
-      "Connection dropped. eido is still working on it.Check againAsk again",
+    message: "Connection dropped. eido is still working on it.",
   },
   {
     state: "connection dropped: core never got the question",
     render: () => render(dropped("missing")),
     role: "alert",
-    message: "Connection dropped. eido never got this question.Ask again",
+    message: "Connection dropped. eido never got this question.",
   },
   {
     state: "connection dropped: no answer long after",
     render: () => render(dropped("unanswered")),
     role: "alert",
-    message: "Connection dropped. No answer came.Check againAsk again",
+    message: "Connection dropped. No answer came.",
   },
   {
     state: "connection dropped: the Mac cannot be reached",
     render: () => render(dropped("unreachable")),
     role: "alert",
-    message:
-      "Connection dropped. Can't reach the Mac to look for the answer.Check againAsk again",
+    message: "Connection dropped. Can't reach the Mac to look for the answer.",
   },
   {
     state: "follow-up proposing",

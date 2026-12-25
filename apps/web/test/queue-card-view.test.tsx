@@ -632,6 +632,9 @@ describe("Queue card", () => {
         .querySelector("[data-decided] div[data-mark]")
         ?.getAttribute("data-mark")
     ).toBe("so")
+    expect(
+      view.querySelector("[data-decided] .motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(view.querySelector('[role="alert"]')).toBeNull()
   })
 
@@ -693,6 +696,23 @@ describe("Queue card", () => {
         .map((b) => b.textContent)
         .slice(0, 3)
     ).toEqual(["Send with passkey", "Edit", "Turn down"])
+  })
+
+  test("in a narrow card the decision has a row to itself, and the others share the next", async () => {
+    routed()
+    await render()
+    const rows = [...document.querySelectorAll("article button")]
+      .slice(0, 3)
+      .map((b) => [
+        b.classList.contains("basis-full"),
+        b.classList.contains("flex-1"),
+        b.classList.contains("@md:flex-none"),
+      ])
+    expect(rows).toEqual([
+      [true, true, true],
+      [false, true, true],
+      [false, true, true],
+    ])
   })
 
   test("a second tap while signing does nothing", async () => {

@@ -1632,8 +1632,8 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
           const args = payload?.args
           if (args && typeof args === "object") {
             title = args.path
-              ? `Move to Eido Trash: ${args.path}`
-              : "Move to Eido Trash"
+              ? `Move to eido trash: ${args.path}`
+              : "Move to eido trash"
             if (args.root && args.path) {
               subtitle = `${args.root}/${args.path}`
             }

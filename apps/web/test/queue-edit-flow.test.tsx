@@ -524,13 +524,9 @@ describe("Edit before approving", () => {
     await type("To", "nobody")
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
-    const alert = dialog()?.querySelector('[role="alert"]')
-    expect(alert?.querySelector('[data-slot="alert-title"]')?.textContent).toBe(
-      "eido could not accept this edit."
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "eido could not accept this edit. args.to: must be an address"
     )
-    expect(
-      alert?.querySelector('[data-slot="alert-description"]')?.textContent
-    ).toBe("args.to: must be an address")
   })
 
   test("an unreachable gate keeps the changes, and Retry sends the same values again", async () => {

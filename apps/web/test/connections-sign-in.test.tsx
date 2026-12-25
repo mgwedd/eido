@@ -701,9 +701,7 @@ describe("re-pin", () => {
     ])
     await render("proton-calendar")
     expect(
-      panel().querySelector(
-        '[aria-label="What changed, Proton Calendar"]'
-      )
+      panel().querySelector('[aria-label="What changed, Proton Calendar"]')
     ).not.toBeNull()
   })
 
@@ -713,7 +711,7 @@ describe("re-pin", () => {
     ])
     await render("things")
     expect(button(panel(), "Approve with passkey")).toBeTruthy()
-    for (const name of ["Connect", "Reconnect", "Try again"])
+    for (const name of ["Connect", "Reconnect", "Retry"])
       expect(() => button(panel(), name)).toThrow()
   })
 })
@@ -910,7 +908,7 @@ describe("connections that take no credential", () => {
     expect(countOf(gate, "/connector-settings")).toBe(1)
   })
 
-  it("offers Try again while it is paused and Reconnect once it stopped", async () => {
+  it("offers Retry while it is paused and Reconnect once it stopped", async () => {
     stubGate([
       { ...things, health: "degraded", lastError: "unavailable" },
       {
@@ -921,7 +919,7 @@ describe("connections that take no credential", () => {
       },
     ])
     await render("things")
-    expect(button(panel(), "Try again")).toBeTruthy()
+    expect(button(panel(), "Retry")).toBeTruthy()
     await click(container, "Apple Calendar Stopped")
     expect(button(panel(), "Reconnect")).toBeTruthy()
   })

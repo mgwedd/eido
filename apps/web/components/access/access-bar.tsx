@@ -8,6 +8,7 @@ import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ProblemLine } from "@/components/trace-lines"
 import type { AccessSave } from "@/lib/access/api"
 import {
   ARROW,
@@ -87,7 +88,7 @@ export function SignInLink() {
 
 /** What a press came to. The button may be gone, so focus moves here with each new one. */
 export function SaveNotice({ notice }: { notice: BarNotice | null }) {
-  const text = React.useRef<HTMLParagraphElement>(null)
+  const text = React.useRef<HTMLSpanElement>(null)
   React.useEffect(() => {
     if (notice !== null) text.current?.focus()
   }, [notice])
@@ -95,17 +96,15 @@ export function SaveNotice({ notice }: { notice: BarNotice | null }) {
   const { role, action, signIn } = notice
   return (
     <div className="flex flex-wrap items-center gap-x-3 text-sm">
-      <p
-        ref={text}
-        role={role}
-        tabIndex={-1}
-        className={cn(
-          "outline-none",
-          role === "alert" ? "text-destructive" : "text-foreground"
-        )}
-      >
-        {notice.text}
-      </p>
+      {role === "alert" ? (
+        <ProblemLine ref={text} tabIndex={-1} className="outline-none">
+          {notice.text}
+        </ProblemLine>
+      ) : (
+        <span ref={text} role={role} tabIndex={-1} className="outline-none">
+          {notice.text}
+        </span>
+      )}
       {signIn === true ? <SignInLink /> : null}
       {action === undefined ? null : (
         <Button

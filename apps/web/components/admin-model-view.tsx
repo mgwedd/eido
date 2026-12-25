@@ -1,6 +1,6 @@
 "use client"
 
-import { Loader, Lock, TriangleAlert } from "lucide-react"
+import { Loader, Lock } from "lucide-react"
 import * as React from "react"
 
 import {
@@ -28,6 +28,7 @@ import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useAdmin } from "@/components/admin-step-up"
+import { ProblemLine } from "@/components/trace-lines"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import {
   anyRunning,
@@ -91,12 +92,7 @@ type Handlers = {
 }
 
 function Failure({ children }: { children: string }) {
-  return (
-    <Alert variant="destructive">
-      <TriangleAlert aria-hidden />
-      <AlertDescription>{children}</AlertDescription>
-    </Alert>
-  )
+  return <ProblemLine>{children}</ProblemLine>
 }
 
 function ProfileRow({

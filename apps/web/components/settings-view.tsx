@@ -12,6 +12,7 @@ import { InfoTip } from "@/components/info-tip"
 import { Group, OpenFull, UNREACHABLE } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { goToUnlock } from "@/lib/auth/unlock"
@@ -221,9 +222,7 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
         </div>
       ) : null}
       {problem === null ? null : (
-        <p role="alert" className="pb-2 text-sm text-destructive">
-          {problem}
-        </p>
+        <ProblemLine className="pb-2">{problem}</ProblemLine>
       )}
     </div>
   )
