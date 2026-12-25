@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CoreApi } from "./api/index"
+import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
 import { fakeGate } from "./propose/propose.test-support"
@@ -35,6 +36,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await api.close()
   await plane.close()
   await model.close()
@@ -93,6 +95,7 @@ async function serve(
     ],
     nextCursor: "{}",
   })
+  markLookedThrough(plane.db, "a".repeat(64))
   api = await serveDataPlane(plane, config.api)
 }
 
@@ -299,6 +302,35 @@ describe("a question over the data plane", () => {
       false,
     ])
     expect(users[4]).toContain("They spoke of boats.")
+  }, 30_000)
+
+  it("reads the owner's time zone for every question, whichever way it is asked", async () => {
+    const plan = JSON.stringify({ terms: ["invoice"], wants: "find" })
+    const none = JSON.stringify({ result: "none", reason: "nothing to do" })
+    const turn = [SEARCH, "Paid [M1]."]
+    await serve([...turn, ...turn, plan, "Paid [M1].", none])
+    // 8:30 PM on Christmas Eve in New York.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T01:30Z") })
+    const question = "Was the invoice paid?"
+    await post("/ask", { question })
+    await plane.profile.updateProfile({
+      displayName: "Test Owner",
+      timezone: "America/New_York",
+    })
+    await post("/ask", { question })
+    await post("/voice/turn", { transcript: question })
+    await post("/proposals", { text: "Add a to-do to buy milk" })
+    const prompts = model
+      .completions()
+      .map((c) => c.turns.find((t) => t.role === "user")?.content ?? "")
+    // With no zone set, the day is counted in UTC as everywhere else.
+    expect(prompts[0]).toContain("Today is Friday, 2026-12-25.\n")
+    expect(prompts[2]).toContain("Today is Thursday, 2026-12-24.\n")
+    expect(prompts[2]).toContain("[user Thu, Dec 24, 2026, 8:30 PM] ")
+    expect(prompts[4]).toContain("Today is Thursday, 2026-12-24.\n")
+    expect(prompts[6]).toContain(
+      "It is now Thursday, December 24, 2026, 8:30 PM (America/New_York)."
+    )
   }, 30_000)
 
   /** A conversation one answer short of a summary. */

@@ -230,6 +230,23 @@ describe("proposing an Apple reminder complete", () => {
     expect(appleKinds(h)).toEqual([])
   })
 
+  test("two that match equally well are no reason to name the list that failed", async () => {
+    const items = [
+      ...OPEN,
+      { id: "rem-collect", listId: "list-1", title: "Collect passport" },
+    ]
+    const client = fakeClient(items, {
+      listReminders: (args) =>
+        args.listId === "list-2"
+          ? Promise.reject(new Error("helper down"))
+          : fakeClient(items).listReminders(args),
+    })
+    const h = await setup([reply([])], { client })
+    const result = await run(h, "Mark the passport reminder as done")
+    expect(result.status).toBe("empty")
+    expect(result.reason).toBeUndefined()
+  })
+
   test("a reminder title that tries to instruct the model flags the proposal", async () => {
     const client = fakeClient([
       {

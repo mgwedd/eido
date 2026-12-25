@@ -162,7 +162,7 @@ export const PASS_THROUGH = {
     // Inline JSON objects, not paths: reply obligations and the proactive card budget.
     "EIDO_REPLIES_CONFIG",
     "EIDO_TRIAGE_CONFIG",
-    // Inline JSON object: the opt-in extraction backfill (off unless it sets enabled to true).
+    // Inline JSON object: how fast the extraction backfill reads, and whether it reads older documents.
     "EIDO_EXTRACTION_BACKFILL_CONFIG",
     // How many hours apart core asks Google Drive what changed (ADR 0014).
     "EIDO_DRIVE_CHECK_HOURS",

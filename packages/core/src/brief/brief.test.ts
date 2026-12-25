@@ -1,9 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, test, vi } from "vitest"
-import { addDocs, testDoc } from "../ledger/ledger.test-support"
+import { addDocs, sha, testDoc } from "../ledger/ledger.test-support"
 import { decideEvent, emitEvent } from "../triage/store"
 import type { NewEvent } from "../triage/store"
 import { writeDigest } from "../digest/cache"
+import { CALENDAR_EVENT_MIME } from "../connectors/apple-calendar/sync"
+import { MESSAGES_MIME } from "../connectors/messages/sync"
+import { UNREAD_MIME } from "../connectors/mail/parse"
+import { PROTON_SKIPPED_MIME } from "../connectors/proton/sync"
+import { THINGS_MIME } from "../connectors/things/sync"
 import {
   coverageLine,
   generateBrief,
@@ -255,8 +260,48 @@ describe("generateBrief coverage", () => {
       windowEnd: "2026-11-02T12:00:00.000Z",
     })
     expect(brief.coverageLine).toBe(
-      "Nothing new or due. Read 2 of 3 new messages and 1 of 2 documents."
+      "Nothing new or due. Looked through 2 of 3 new messages and 1 of 2 documents."
     )
+  })
+
+  test("only what extraction handles counts, and a message known by its headers alone counts as not looked through", async () => {
+    const mail = putDoc(db, f.entityId, "m1", IN_WINDOW)
+    await markRead(db, mail)
+    for (const [name, mime] of [
+      ["todo", THINGS_MIME],
+      ["event", CALENDAR_EVENT_MIME],
+      ["text", MESSAGES_MIME],
+    ] as const)
+      putDoc(db, f.entityId, name, IN_WINDOW, mime)
+    expect((await generateBrief(db, NOW, CONFIG)).coverageLine).toBe(
+      "Nothing new or due. Looked through 1 new message and 0 documents."
+    )
+
+    db.exec("DELETE FROM briefs")
+    putDoc(db, f.entityId, "huge", IN_WINDOW, PROTON_SKIPPED_MIME)
+    putDoc(db, f.entityId, "nested", IN_WINDOW, UNREAD_MIME)
+    expect((await generateBrief(db, NOW, CONFIG)).coverageLine).toBe(
+      "Nothing new or due. Looked through 1 of 3 new messages and 0 of 0 documents."
+    )
+  })
+
+  test("a file that changed twice is one document, and only its last version has to be read", async () => {
+    const [, last = ""] = ["first", "last"].map((name) => {
+      const sha256 = sha(name)
+      db.prepare(
+        `INSERT INTO documents (sha256, source, source_ref, mime, entity_id, ingested_at)
+         VALUES (?, 'drive', 'file-1', 'text/plain', ?, ?)`
+      ).run(sha256, f.entityId, IN_WINDOW)
+      return sha256
+    })
+    db.prepare(
+      "INSERT INTO document_heads (source, source_ref, sha256, updated_at) VALUES ('drive', 'file-1', ?, ?)"
+    ).run(last, IN_WINDOW)
+    await markRead(db, last)
+    expect((await generateBrief(db, NOW, CONFIG)).coverage).toMatchObject({
+      documentsRead: 1,
+      documentsTotal: 1,
+    })
   })
 
   test("a document with an extraction counts once however many rows it has", async () => {
@@ -277,7 +322,7 @@ describe("generateBrief coverage", () => {
     })
     const brief = await generateBrief(db, NOW, CONFIG)
     expect(brief.coverageLine).toBe(
-      "Read 1 new message and 0 documents since yesterday"
+      "Looked through 1 new message and 0 documents since yesterday"
     )
   })
 
@@ -292,7 +337,7 @@ describe("generateBrief coverage", () => {
       skipped: 0,
     }
     expect(coverageLine(base, false)).toBe(
-      "Nothing new or due. Read 0 new messages and 0 documents."
+      "Nothing new or due. Looked through 0 new messages and 0 documents."
     )
     expect(
       coverageLine(
@@ -305,7 +350,7 @@ describe("generateBrief coverage", () => {
         },
         true
       )
-    ).toBe("Read 212 new messages and 6 documents since yesterday")
+    ).toBe("Looked through 212 new messages and 6 documents since yesterday")
     expect(
       coverageLine(
         {
@@ -317,7 +362,7 @@ describe("generateBrief coverage", () => {
         },
         true
       )
-    ).toBe("Read 10 of 12 new messages and 6 of 6 documents")
+    ).toBe("Looked through 10 of 12 new messages and 6 of 6 documents")
   })
 })
 
@@ -326,7 +371,7 @@ describe("generateBrief storage", () => {
     const brief = await generateBrief(db, NOW, CONFIG)
     expect(brief.lines).toEqual([])
     expect(brief.coverageLine).toBe(
-      "Nothing new or due. Read 0 new messages and 0 documents."
+      "Nothing new or due. Looked through 0 new messages and 0 documents."
     )
     expect(getBrief(db, "2026-11-02")).toEqual(brief)
   })

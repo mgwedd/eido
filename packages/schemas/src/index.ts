@@ -504,6 +504,7 @@ export {
   sentenceText,
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
+export { unreadApps } from "./unread-apps"
 export {
   APPROVAL_LASTS_MS,
   KIND_LIFETIME,

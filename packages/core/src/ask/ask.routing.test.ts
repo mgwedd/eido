@@ -73,6 +73,7 @@ async function routedAsk(
     })
   )
   const result = await ask("Was the invoice paid?", {
+    timezone: "Etc/UTC",
     db,
     queue,
     budgetTokens: 3000,

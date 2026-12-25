@@ -542,7 +542,13 @@ describe("tools/call", () => {
     const { server: s } = server(["status"], { locked: true })
     expect(
       await s.handle(request(1, "tools/call", { name: "approvals_waiting" }))
-    ).toMatchObject({ error: { code: INTERNAL_ERROR } })
+    ).toMatchObject({
+      error: {
+        code: INTERNAL_ERROR,
+        message:
+          "eido could not finish that call. If it asked for a change, the change may have been made or may wait in eido, so check before you ask again: proposal_status when you have a proposalId, approvals_waiting for what waits, or ask the owner.",
+      },
+    })
   })
 
   it("refuses a call without a tool name or with arguments that are not an object", async () => {
