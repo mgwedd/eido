@@ -115,6 +115,7 @@ import {
 import { runSetup, type SetupDeps } from "./setup.ts"
 import {
   answers,
+  healthProblem,
   POLL_MS,
   parsePidRecord,
   recordRuns,
@@ -645,8 +646,12 @@ export async function launchInOrder(
       }),
   })
   if (failure !== undefined) {
-    const last = started.at(-1)?.spec.name ?? specs[0]?.name ?? "gate"
-    const reason = `${failure}; see ${logFile(config, last)}`
+    const last = started.at(-1)?.spec ?? specs[0]
+    const says =
+      last === undefined
+        ? undefined
+        : await healthProblem(deps.fetch, last.healthUrl)
+    const reason = `${failure}${says === undefined ? "" : ` (${says})`}; see ${logFile(config, last?.name ?? "gate")}`
     deps.err(`FAIL: ${reason}`)
     await stopAll(
       deps,
@@ -1178,7 +1183,8 @@ async function lookForCrash(
 
 /**
  * Starts only what crashed, on the build it ran before, beside a gate that is still up. A gate
- * that crashed, or a try like this that failed, takes the whole stack instead (`replaceAll`).
+ * that crashed, or a try like this that failed, takes the whole stack instead (`replaceAll`). It
+ * fails for a core that was pulled newer than the gate: that core's health check says so.
  */
 async function restartCrashed(
   deps: Deps,

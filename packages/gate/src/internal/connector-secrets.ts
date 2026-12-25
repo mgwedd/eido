@@ -12,8 +12,14 @@ import { append } from "./audit"
 import { BRIDGE_PASSWORD_KEY } from "./bridge/bridge"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./bridge/config"
 import { payloadHash } from "./canonical"
+import {
+  connectStands,
+  endStartedConnects,
+  startConnect,
+  storeWhile,
+} from "./connect-start"
 import { claimSimpleFin } from "./connect/simplefin-claim"
-import { checkConnector } from "./connector-connect"
+import { checkConnector, enableTarget } from "./connector-connect"
 import type {
   ConnectorProbes,
   ReviewedManifestReader,
@@ -24,10 +30,14 @@ import {
 } from "./connector-health"
 import {
   controlApprovalChallenge,
+  controlRefusal,
+  endPreparedChanges,
   prepareControlApproval,
+  signerOf,
   withControlApproval,
 } from "./control-approvals"
 import type { ControlAuthorization } from "./control-approvals"
+import { oauthTargets } from "./google-connect"
 import { apiError } from "./http"
 import type { Reply } from "./http"
 import type { SupervisorClient } from "./supervisor-client"
@@ -49,9 +59,11 @@ export const SIMPLEFIN_KEY: VaultKey = {
 /** The stack setting holding the Bridge pin; the gate reads it at start (bridge/config.ts). */
 const BRIDGE_PIN_SETTING = "EIDO_BRIDGE_CERT_SHA256"
 
-const BRIDGE_SECRET_TARGET = `connector_secret:${PROTON_CONNECTOR}`
-const BRIDGE_PIN_TARGET = `connector_pin:${PROTON_CONNECTOR}`
-const SIMPLEFIN_TARGET = `connector_secret:${SIMPLEFIN_CONNECTOR}`
+const secretTarget = (connector: string) => `connector_secret:${connector}`
+const pinTarget = (connector: string) => `connector_pin:${connector}`
+const BRIDGE_SECRET_TARGET = secretTarget(PROTON_CONNECTOR)
+const BRIDGE_PIN_TARGET = pinTarget(PROTON_CONNECTOR)
+const SIMPLEFIN_TARGET = secretTarget(SIMPLEFIN_CONNECTOR)
 
 /** Both Proton connectors sign in to Bridge with the one stored password. */
 const PROTON_CONNECTORS = [PROTON_CONNECTOR, PROTON_CALENDAR_CONNECTOR]
@@ -144,6 +156,19 @@ const REFUSED = () =>
   apiError(403, "verification_failed", "the passkey signature was refused")
 const NO_VAULT = () =>
   apiError(503, "unavailable", "the gate has no vault configured")
+/** The owner removed the connector, or the device that signed this, while it was connecting. */
+const removedMeanwhile = (
+  db: DatabaseSync,
+  connector: string,
+  name: string
+): Reply => {
+  audit(db, "connector.secret.refused", connector, { reason: "removed" })
+  return apiError(
+    409,
+    "stale",
+    `${name} was removed while it was connecting, so nothing was stored; connect it again if you want it`
+  )
+}
 const NO_BRIDGE = () =>
   apiError(503, "unavailable", "Proton Bridge is not configured")
 
@@ -246,6 +271,11 @@ export async function sealBridgeSecret(
   if (state.vault === undefined) return NO_VAULT()
   if (input.certificateSha256 !== state.bridge.certificateSha256)
     return pinMismatch()
+  const start = startConnect(
+    state.db,
+    PROTON_CONNECTOR,
+    signerOf(input.authorization)
+  )
   try {
     approve(
       state.db,
@@ -255,10 +285,15 @@ export async function sealBridgeSecret(
       "connector.secret.set",
       PROTON_CONNECTOR
     )
-  } catch {
-    return REFUSED()
+  } catch (error) {
+    return controlRefusal(error, REFUSED())
   }
-  await state.vault.set(BRIDGE_PASSWORD_KEY, input.password)
+  if (
+    !(await storeWhile(state.vault, () => connectStands(state.db, start), [
+      [BRIDGE_PASSWORD_KEY, input.password],
+    ]))
+  )
+    return removedMeanwhile(state.db, PROTON_CONNECTOR, "Proton Mail")
   recordPin(state.db, input.certificateSha256)
   return sealed(state, PROTON_CONNECTORS, now)
 }
@@ -351,8 +386,8 @@ export async function setBridgePin(
       "connector.pin.set",
       PROTON_CONNECTOR
     )
-  } catch {
-    return REFUSED()
+  } catch (error) {
+    return controlRefusal(error, REFUSED())
   }
   await state.vault.delete(BRIDGE_PASSWORD_KEY)
   recordPin(state.db, input.certificateSha256)
@@ -383,7 +418,8 @@ export function prepareSimpleFin(state: SecretState): Reply {
 
 /**
  * Claims the SimpleFIN access URL with a setup token and seals it. The ceremony is consumed
- * before the claim, so an unsigned request never spends the one-time token.
+ * before the claim, so an unsigned request never spends the one-time token. A connector that is
+ * removed while SimpleFIN answers stays removed.
  */
 export async function setSimpleFin(
   state: SecretState,
@@ -391,6 +427,11 @@ export async function setSimpleFin(
   now: () => number
 ): Promise<Reply> {
   if (state.vault === undefined) return NO_VAULT()
+  const start = startConnect(
+    state.db,
+    SIMPLEFIN_CONNECTOR,
+    signerOf(input.authorization)
+  )
   try {
     approve(
       state.db,
@@ -400,8 +441,8 @@ export async function setSimpleFin(
       "connector.secret.set",
       SIMPLEFIN_CONNECTOR
     )
-  } catch {
-    return REFUSED()
+  } catch (error) {
+    return controlRefusal(error, REFUSED())
   }
   const claim = await claimSimpleFin(input.setupToken, state.fetch ?? fetch)
   if (!claim.ok) {
@@ -422,13 +463,20 @@ export async function setSimpleFin(
             : "SimpleFIN did not hand over the access URL; the token may be spent"
         )
   }
-  await state.vault.set(SIMPLEFIN_KEY, claim.accessUrl)
+  if (
+    !(await storeWhile(state.vault, () => connectStands(state.db, start), [
+      [SIMPLEFIN_KEY, claim.accessUrl],
+    ]))
+  )
+    return removedMeanwhile(state.db, SIMPLEFIN_CONNECTOR, "SimpleFIN")
   return sealed(state, [SIMPLEFIN_CONNECTOR], now)
 }
 
 /**
  * Deletes every vault entry a connector has, of each kind and client. The connector's pinned
  * manifest, health row and indexed data stay; it fails its next read until it is connected again.
+ * A change prepared before it that would connect the connector again ends too, and so does a connect
+ * that has started and waits for an answer.
  */
 export async function removeConnectorSecrets(
   state: SecretState,
@@ -438,6 +486,14 @@ export async function removeConnectorSecrets(
     return apiError(400, "invalid_request", "not a connector name")
   if (state.vault === undefined) return NO_VAULT()
   const vault = state.vault
+  for (const target of [
+    secretTarget(connector),
+    pinTarget(connector),
+    enableTarget(connector),
+    ...oauthTargets(connector),
+  ])
+    endPreparedChanges(state.db, "policy.set", target)
+  endStartedConnects(state.db, connector)
   const keys: VaultKey[] = KINDS.flatMap((kind) =>
     CLIENTS.map((client) => ({ connector, kind, client }))
   )

@@ -68,7 +68,11 @@ import type {
   Logger,
 } from "@eido/schemas"
 import type { KeyObject } from "node:crypto"
-import { createWebSessionKey, rolePublicKey } from "./api/caller-role"
+import {
+  createSessionCheck,
+  createWebSessionKey,
+  rolePublicKey,
+} from "./api/caller-role"
 import { basePath, listenCoreApi, loopbackHost } from "./api/listen"
 import type { ApiDeps } from "./api/handler"
 import type { CoreApi, LoopbackHost } from "./api/listen"
@@ -385,7 +389,8 @@ export type CoreApiConfig = {
   allowedHosts: string[]
   /**
    * The web app's role-assertion public key (`EIDO_CORE_ROLE_PUBLIC_KEY`, base64 SPKI). Set when
-   * Auth0 roles are in use: state-changing requests then need a signed role (ADR 0010).
+   * Auth0 roles are in use: a signed role then lets a request in as well as the gate's session
+   * does (ADR 0010).
    */
   rolePublicKey?: KeyObject
   /** Present only when a local llama-server host and port are configured. */
@@ -454,7 +459,7 @@ function portOf(value: string, name = "EIDO_CORE_PORT"): number {
   return port
 }
 
-/** Core's API settings. A bind address other than 127.0.0.1 or ::1 throws: core has no auth. */
+/** Core's API settings. A bind address other than 127.0.0.1 or ::1 throws. */
 export function coreApiConfig(env: Env): CoreApiConfig {
   const modelHost = env["EIDO_LLAMA_HOST"]
   const modelPort = env["EIDO_LLAMA_PORT"]
@@ -2550,11 +2555,18 @@ export async function serveDataPlane(
     ...(plane.conversation === undefined
       ? {}
       : { conversations: plane.conversation }),
-    // The native app signs in to the gate, not to Auth0: with a role key set, its web session
-    // counts as the owner, checked against the gate's key (#1330).
-    webSessionKey: createWebSessionKey(
-      async () => (await plane.settings.webSessionKey()).publicKey
-    ),
+    // Whoever signed in to the gate with a passkey is the owner, for as long as the gate says that
+    // the session runs (#1330).
+    sessions: {
+      key: createWebSessionKey(
+        async () => (await plane.settings.webSessionKey()).publicKey
+      ),
+      check: createSessionCheck(
+        async (token) => (await plane.settings.webSessionLive(token)).live,
+        undefined,
+        () => plane.log("gate_outdated", { fix: "pnpm stack:update" }, "error")
+      ),
+    },
     ...config,
   })
   const closeApi = api.close.bind(api)

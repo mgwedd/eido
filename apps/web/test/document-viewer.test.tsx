@@ -290,6 +290,14 @@ describe("a document, full size", () => {
     expect(page.href("Download")).toBe(`/api/core/documents/${SHA256}/blob`)
   })
 
+  test("with Auth0, the download goes by the page that renews the role", async () => {
+    vi.stubEnv("NEXT_PUBLIC_AUTH0_ENABLED", "true")
+    core()
+    await page.show(<DocumentViewer sha256={SHA256} />)
+    expect(page.href("Download")).toBe(`/documents/${SHA256}/original`)
+    vi.unstubAllEnvs()
+  })
+
   test("a passage over several lines is marked on each, and named once", async () => {
     core(
       viewWith(

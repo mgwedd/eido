@@ -84,7 +84,8 @@ import {
 import { BRIEF_PATH, briefRoute } from "./brief-route"
 import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
-import type { CallerRole, RoleGuard } from "./caller-role"
+import { HALF_UPDATED } from "./caller-role"
+import type { Admission, Caller } from "./caller-role"
 import {
   MAIL_ARCHIVE_PATH,
   MAIL_COUNT_PATH,
@@ -189,8 +190,8 @@ export interface ApiDeps {
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
   /**
    * Host header values core answers to, such as `127.0.0.1:8789`. A request with any other
-   * Host gets 421. Core has no auth, so this stops a page that rebinds its own domain to the
-   * listen address (DNS rebinding) from driving core through the owner's browser.
+   * Host gets 421. This stops a page that rebinds its own domain to the listen address (DNS
+   * rebinding) from driving core through the owner's browser.
    */
   allowedHosts: readonly string[]
   /**
@@ -263,15 +264,13 @@ export interface ApiDeps {
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
   now?: () => Date
   /**
-   * The caller's role check for state-changing requests and owner-only reads (ADR 0010). Absent
-   * (single-owner mode, no Auth0): core has no caller check, as before.
+   * Who is calling, or why they are refused (ADR 0010). The listener always sets it
+   * (`listenCoreApi`); without it the handler answers everyone as the owner, which is for a test of
+   * one route.
    */
-  roleGuard?: RoleGuard
-  /**
-   * The caller's role, for `/ask`: the assistant role is offered read settings tools only (ADR
-   * 0015). Absent (single-owner mode): the caller is the owner.
-   */
-  callerRole?: CallerRole
+  admit?: Admission
+  /** Whether the gate is older than core and cannot be asked about sessions, for the health check. */
+  gateOutdated?: () => Promise<boolean>
   /**
    * One voice turn (ADR 0016): a transcribed question answered by the Ask pipeline on a local-only
    * task kind. When absent (no model configured), `/voice/turn` is not served.
@@ -312,6 +311,12 @@ const STATUS: Record<ErrorCode, number> = {
   forbidden: 403,
   internal: 500,
 }
+
+/**
+ * Answers without a session, and says only that core runs and reaches a gate it can work with. The
+ * stack waits for it after a start.
+ */
+export const HEALTH_PATH = "/healthz"
 
 /** Largest request body core reads. Profile and entity writes are a few KB at most. */
 export const MAX_BODY_BYTES = 64 * 1024
@@ -407,6 +412,38 @@ function askEventStream(
       "cache-control": "no-store",
     },
   })
+}
+
+/**
+ * The response, unless the session it is for ended while it was made. A stream is held to that
+ * before each event, and ends with the refusal as its `error` event. While the gate does not answer
+ * the output is held, not dropped: `ended` waits for it.
+ */
+async function whileSignedIn(
+  response: Response,
+  ended: Caller["ended"]
+): Promise<Response> {
+  const refused = await ended()
+  if (refused !== null) {
+    await response.body?.cancel()
+    return refused
+  }
+  if (
+    response.body === null ||
+    response.headers.get("content-type") !== "text/event-stream"
+  )
+    return response
+  const watched = new TransformStream<Uint8Array, Uint8Array>({
+    async transform(event, controller) {
+      const late = await ended()
+      if (late === null) return controller.enqueue(event)
+      controller.enqueue(
+        new TextEncoder().encode(`event: error\ndata: ${await late.text()}\n\n`)
+      )
+      controller.terminate()
+    },
+  })
+  return new Response(response.body.pipeThrough(watched), response)
 }
 
 /**
@@ -511,7 +548,8 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
   const allowedHosts = new Set(deps.allowedHosts.map((h) => h.toLowerCase()))
   const stops = createAskStops()
 
-  async function route(request: Request): Promise<Response> {
+  /** Refuses what is not for core or not from someone who may ask, then answers. */
+  async function enter(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const host = (request.headers.get("host") ?? url.host).toLowerCase()
     if (!allowedHosts.has(host)) {
@@ -539,8 +577,31 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     const local = routePath(url.pathname, basePath)
     if (local === null) return failure("not_found", "no such route")
     const path = local.replace(/(.)\/$/, "$1")
-    const refused = (await deps.roleGuard?.(request, path)) ?? null
-    if (refused !== null) return refused
+    if (path === HEALTH_PATH && method === "GET") {
+      // For the Mac's own checks, which have no session: that core runs and reaches the gate.
+      await deps.connectorHealth?.()
+      return (await deps.gateOutdated?.()) === true
+        ? failure("gate_unavailable", HALF_UPDATED)
+        : json({ ok: true })
+    }
+    const caller = await deps.admit?.(request, path)
+    if (caller instanceof Response) return caller
+    const role = caller?.role ?? "owner"
+    const response = await route(request, { url, method, path, role })
+    return caller === undefined
+      ? response
+      : whileSignedIn(response, caller.ended)
+  }
+
+  async function route(
+    request: Request,
+    {
+      url,
+      method,
+      path,
+      role,
+    }: { url: URL; method: string; path: string; role: Caller["role"] }
+  ): Promise<Response> {
     const notAllowed = (...methods: string[]): Response => {
       const response = failure("method_not_allowed", "method not allowed")
       response.headers.set("allow", methods.join(", "))
@@ -714,7 +775,6 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         )
           return failure("invalid_transition", "the collection is archived")
       }
-      const role = (await deps.callerRole?.(request)) ?? "owner"
       const { ask } = deps
       const stopping = stops.begin(validation.value.askId)
       if (wantsStream(request)) {
@@ -770,7 +830,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await voiceTurnRoute(
         deps.voiceTurn,
         await readJson(request),
-        (await deps.callerRole?.(request)) ?? "owner",
+        role,
         deps.log ?? (() => undefined),
         request.signal
       )
@@ -980,7 +1040,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         ...validation.value,
         intent: intent.value,
         origin: "reactive",
-        // Core's API has no caller check, so nothing arriving here may run on the auto tier: the
+        // What a page sends here waits for the owner, and nothing of it runs on the auto tier: the
         // gate raises auto to approval for a sensitive proposal.
         sensitivity: "sensitive",
       }
@@ -1450,7 +1510,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
   return async (request) => {
     try {
-      return await route(request)
+      return await enter(request)
     } catch (error) {
       if (error instanceof ProfileError) return profileFailure(error)
       if (error instanceof HttpError) return failure(error.code, error.message)

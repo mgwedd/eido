@@ -4,7 +4,11 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { GateUnavailableError, createIntentClient } from "@eido/gate"
+import {
+  GateUnavailableError,
+  WEB_SESSION_COOKIE,
+  createIntentClient,
+} from "@eido/gate"
 import { DATA_DB_FILE, DATA_PLANE_LOG_FILE, dataPlaneEnv } from "../main"
 
 // Test harness (#42; reused by #43 and #56): starts the gate and the data plane as two real
@@ -53,10 +57,21 @@ export type Planes = {
   inspectControlDb: () => Promise<unknown>
   /** Rejects a pending intent as the owner, through the gate's test tool. */
   rejectInGate: (intentId: string) => Promise<unknown>
+  /** Signs a new device in as the owner, through the gate's test tool. */
+  signIn: () => Promise<SignedInDevice>
+  /** Removes a device as the owner, through the gate's test tool. */
+  removeDevice: (device: string) => Promise<unknown>
   /** Stops the gate process and waits for it to exit. */
   stopGate: () => Promise<void>
   /** Stops both processes. */
   close: () => Promise<void>
+}
+
+export type SignedInDevice = {
+  /** What `removeDevice` takes. */
+  device: string
+  /** The `Cookie` header the device's requests to core carry. */
+  cookie: string
 }
 
 export type SpawnPlanesOptions = {
@@ -219,6 +234,21 @@ export async function spawnPlanes(
       runNode(CORE_HOOKS, PROBE, args, dataPlaneEnv(dataPlaneStartEnv)),
     inspectControlDb: () => tool("inspect", paths.controlDb),
     rejectInGate: (intentId) => tool("reject", paths.controlDb, intentId),
+    signIn: async () => {
+      const signedIn = await tool("sign-in", paths.controlDb)
+      if (
+        typeof signedIn !== "object" ||
+        signedIn === null ||
+        !("device" in signedIn) ||
+        !("webSession" in signedIn)
+      )
+        throw new Error("the gate's test tool started no session")
+      return {
+        device: String(signedIn.device),
+        cookie: `${WEB_SESSION_COOKIE}=${String(signedIn.webSession)}`,
+      }
+    },
+    removeDevice: (device) => tool("remove-device", paths.controlDb, device),
     stopGate: () => stop(gate),
     close: async () => {
       await Promise.all([stop(gate), stop(running)])

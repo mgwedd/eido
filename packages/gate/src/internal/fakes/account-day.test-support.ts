@@ -35,6 +35,7 @@ import {
   socketAddress,
   testAuthenticator,
 } from "../test-fixtures"
+import type { TestAuthenticator } from "../test-fixtures"
 import { FileVault } from "../vault/file-vault"
 import { createFakeGmailApi } from "./fake-gmail-api.test-support"
 import type { FakeGmailApi } from "./fake-gmail-api.test-support"
@@ -98,7 +99,15 @@ export type World = {
   /** The real `fetch`, for calls to loopback servers. */
   realFetch: typeof fetch
   core: CoreProcess | undefined
+  /** The owner, signed in on the phone listener. */
+  owner: Owner
   stop: () => Promise<void>
+}
+
+export type Owner = {
+  key: TestAuthenticator
+  /** The `Cookie` header of the owner's browser: the gate's session and the one core takes. */
+  cookie: string
 }
 
 export type CoreProcess = {
@@ -203,7 +212,10 @@ export async function coreCall(
   if (world.core === undefined) throw new Error("core is not running")
   const response = await world.realFetch(`${world.core.url}${path}`, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      cookie: world.owner.cookie,
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const text = await response.text()
@@ -351,6 +363,7 @@ export async function startWorld(): Promise<World> {
     dataDir: join(dir, "data"),
     realFetch,
     core: undefined,
+    owner: await signInOwner(gate, clock),
     stop: async () => {
       await world.core?.stop()
       await gate.close()
@@ -443,24 +456,31 @@ function send(
   })
 }
 
-/** Signs in on the phone listener as the owner and approves one pending intent. */
-async function approveOnPhone(world: World, intentId: string): Promise<void> {
-  const phone = world.gate.phone
+function phoneOf(gate: RunningGate) {
+  const { phone } = gate
   if (phone === undefined) throw new Error("the phone listener is not running")
-  const headers = {
-    host: `127.0.0.1:${String(phone.port)}`,
-    "content-type": "application/json",
+  return {
+    port: phone.port,
+    headers: {
+      host: `127.0.0.1:${String(phone.port)}`,
+      "content-type": "application/json",
+    },
   }
+}
+
+/** Enrols a passkey for the owner and signs in with it on the phone listener. */
+async function signInOwner(
+  gate: RunningGate,
+  clock: FakeClock
+): Promise<Owner> {
+  const phone = phoneOf(gate)
+  const { headers } = phone
   const auth = testAuthenticator()
   runningGate()
     .db.prepare(
       "INSERT INTO credentials (credential_id, public_key, sign_count, created_at) VALUES (?, ?, 0, ?)"
     )
-    .run(
-      auth.credentialId,
-      auth.publicKey,
-      new Date(world.clock.now()).toISOString()
-    )
+    .run(auth.credentialId, auth.publicKey, new Date(clock.now()).toISOString())
   const options = await send(phone.port, "POST", "/auth/login/options", headers)
   const challenge =
     typeof options.body === "object" &&
@@ -473,7 +493,18 @@ async function approveOnPhone(world: World, intentId: string): Promise<void> {
   })
   if (login.status !== 200)
     throw new Error(`phone sign-in: ${String(login.status)}`)
-  const cookie = login.headers["set-cookie"]?.[0]?.split(";")[0] ?? ""
+  const cookie = [login.headers["set-cookie"] ?? []]
+    .flat()
+    .flatMap((set) => set.split(";").slice(0, 1))
+    .join("; ")
+  return { key: auth, cookie }
+}
+
+/** Approves one pending intent as the owner. */
+async function approveOnPhone(world: World, intentId: string): Promise<void> {
+  const phone = phoneOf(world.gate)
+  const { headers } = phone
+  const { key, cookie } = world.owner
   const prepared = await send(
     phone.port,
     "POST",
@@ -492,7 +523,7 @@ async function approveOnPhone(world: World, intentId: string): Promise<void> {
       decision: "approved",
       nonce: checked.value.nonce,
       assertion: assertion(
-        auth,
+        key,
         deviceChallenge(
           checked.value.payloadHash,
           intentId,

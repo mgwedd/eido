@@ -1,21 +1,29 @@
 import { generateKeyPairSync, sign } from "node:crypto"
 import type { KeyObject } from "node:crypto"
-import { WEB_SESSION_COOKIE } from "@eido/gate"
+import { GateRequestError, WEB_SESSION_COOKIE } from "@eido/gate"
 import { validateCoreApiError } from "@eido/schemas"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
 import {
+  GATE_WAIT_MS,
+  HALF_UPDATED,
   ROLE_COOKIE,
-  createCallerRole,
-  createRoleGuard,
+  SESSION_CHECK_MS,
+  createAdmission,
+  createSessionCheck,
   createWebSessionKey,
   permissionsFor,
   readCookie,
   verifyRoleAssertion,
 } from "./caller-role"
-import type { RoleAssertion } from "./caller-role"
-import type { WebSessionKey } from "./caller-role"
+import type {
+  Admission,
+  Caller,
+  GateSessions,
+  RoleAssertion,
+  SessionState,
+} from "./caller-role"
 import { listenCoreApi } from "./listen"
 import type { CoreApi } from "./listen"
 
@@ -76,6 +84,22 @@ const OWNER = token({
   permissions: ["profile:update", "obligation:resolve", "ask:query"],
 })
 const ASSISTANT = token({})
+
+/** The gate's sessions with its key, and one answer to whether a session still runs. */
+const sessionsThat = (state: SessionState): GateSessions => ({
+  key: () => Promise.resolve(gateKeyRaw),
+  check: () => Promise.resolve(state),
+})
+
+/** The response that refuses a request, or null when it is let in. */
+const refusalOf = async (
+  admit: Admission,
+  request: Request,
+  path: string
+): Promise<Response | null> => {
+  const caller = await admit(request, path)
+  return caller instanceof Response ? caller : null
+}
 
 describe("verifyRoleAssertion", () => {
   it("returns the claims of a token the web app signed", () => {
@@ -215,10 +239,14 @@ describe("permissionsFor", () => {
   })
 })
 
-describe("createRoleGuard", () => {
-  const guard = createRoleGuard(web.publicKey, () => NOW)
+describe("createAdmission with a role assertion", () => {
+  const admit = createAdmission({
+    rolePublicKey: web.publicKey,
+    now: () => NOW,
+  })
   const call = async (method: string, path: string, jwt?: string) =>
-    guard(
+    refusalOf(
+      admit,
       new Request(`http://127.0.0.1:8789${path}`, {
         method,
         headers: jwt === undefined ? {} : { cookie: `${ROLE_COOKIE}=${jwt}` },
@@ -226,8 +254,12 @@ describe("createRoleGuard", () => {
       path
     )
 
-  it("lets a read through with no assertion", async () => {
-    expect(await call("GET", "/profile")).toBeNull()
+  it("lets either role read, and nobody without a valid assertion", async () => {
+    expect(await call("GET", "/profile", OWNER)).toBeNull()
+    expect(await call("GET", "/profile", ASSISTANT)).toBeNull()
+    const forged = token({ role: "owner" }, stranger.privateKey)
+    expect((await call("GET", "/profile", forged))?.status).toBe(401)
+    expect((await call("GET", "/profile"))?.status).toBe(401)
   })
 
   it("keeps the to-do names behind waiting approvals to the owner", async () => {
@@ -296,15 +328,18 @@ describe("createRoleGuard", () => {
   })
 })
 
-describe("createRoleGuard with the gate's web session", () => {
-  const key: WebSessionKey = () => Promise.resolve(gateKeyRaw)
-  const guard = createRoleGuard(web.publicKey, () => NOW, key)
+describe("createAdmission with the gate's session", () => {
+  const admitting = (sessions: GateSessions) =>
+    createAdmission({ rolePublicKey: web.publicKey, sessions, now: () => NOW })
+  const admit = admitting(sessionsThat("runs"))
   const call = async (
     method: string,
     path: string,
-    cookies: Record<string, string>
+    cookies: Record<string, string>,
+    by: Admission = admit
   ) =>
-    guard(
+    refusalOf(
+      by,
       new Request(`http://127.0.0.1:8789${path}`, {
         method,
         headers: {
@@ -370,20 +405,180 @@ describe("createRoleGuard with the gate's web session", () => {
     ).toBe(401)
   })
 
-  it("answers 401 when the gate's key cannot be had, even for a genuine session", async () => {
-    const unavailable = createRoleGuard(
-      web.publicKey,
-      () => NOW,
-      () => Promise.resolve(null)
+  it("invariant: refuses every request of a session that has ended, reads included", async () => {
+    const ended = admitting(sessionsThat("ended"))
+    const cookies = { [WEB_SESSION_COOKIE]: sessionToken() }
+    for (const [method, path] of [
+      ["GET", "/profile"],
+      ["GET", "/mail"],
+      ["GET", "/no-such-route"],
+      ["POST", "/ask"],
+      ["POST", "/proposals"],
+      ["POST", "/mail/archive"],
+    ] as const) {
+      const refused = await call(method, path, cookies, ended)
+      expect([path, refused?.status]).toEqual([path, 401])
+    }
+  })
+
+  it.each([
+    ["its key", { ...sessionsThat("runs"), key: () => Promise.resolve(null) }],
+    ["the session", sessionsThat("unknown")],
+  ])(
+    "invariant: lets nobody in on a session while the gate cannot be asked about %s",
+    async (_what, sessions) => {
+      const refused = await call(
+        "GET",
+        "/profile",
+        { [WEB_SESSION_COOKIE]: sessionToken() },
+        admitting(sessions)
+      )
+      expect(refused?.status).toBe(503)
+      expect(await refused?.json()).toEqual({
+        error: {
+          code: "gate_unavailable",
+          message:
+            "the gate is not answering, so your sign-in cannot be checked; try again in a moment",
+        },
+      })
+    }
+  )
+
+  it("says that eido is half updated when the gate is older than core, and lets nobody in", async () => {
+    const refused = await call(
+      "GET",
+      "/profile",
+      { [WEB_SESSION_COOKIE]: sessionToken() },
+      admitting(sessionsThat("outdated"))
     )
-    const response = await unavailable(
-      new Request("http://127.0.0.1:8789/ask", {
-        method: "POST",
-        headers: { cookie: `${WEB_SESSION_COOKIE}=${sessionToken()}` },
-      }),
-      "/ask"
-    )
-    expect(response?.status).toBe(401)
+    expect(refused?.status).toBe(503)
+    expect(await refused?.json()).toEqual({
+      error: { code: "gate_unavailable", message: HALF_UPDATED },
+    })
+    expect(HALF_UPDATED).toContain("pnpm stack:update")
+  })
+
+  describe("while the gate does not answer", () => {
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+
+    /** Each question takes its two seconds to fail for the first `seconds`, then the gate says `then`. */
+    const heldUpFor = (seconds: number, then: SessionState): GateSessions => {
+      const from = performance.now()
+      return {
+        ...sessionsThat(then),
+        check: async () => {
+          if (performance.now() - from >= seconds * 1000) return then
+          await new Promise((resolve) => setTimeout(resolve, 2000))
+          return "unknown"
+        },
+      }
+    }
+    /** What `work` comes to, and the whole seconds it took. */
+    const timed = async <T>(work: Promise<T>) => {
+      const from = performance.now()
+      let end: { result: T; seconds: number } | undefined
+      void work.then((result) => {
+        const seconds = Math.floor((performance.now() - from) / 1000)
+        end = { result, seconds }
+      })
+      while (end === undefined) await vi.advanceTimersByTimeAsync(50)
+      return end
+    }
+    const request = (sessions: GateSessions) =>
+      admitting(sessions)(
+        new Request("http://127.0.0.1:8789/profile", {
+          headers: { cookie: `${WEB_SESSION_COOKIE}=${sessionToken()}` },
+        }),
+        "/profile"
+      )
+    const statusOf = async (work: Promise<Caller | Response | null>) => {
+      const { result, seconds } = await timed(work)
+      return {
+        status: result instanceof Response ? result.status : 200,
+        seconds,
+      }
+    }
+
+    it("lets a request in once a gate that was held up says that its session runs", async () => {
+      const { status, seconds } = await statusOf(request(heldUpFor(10, "runs")))
+      expect(status).toBe(200)
+      expect(seconds).toBeLessThan(13)
+    })
+
+    it("invariant: lets nobody in before a yes, and refuses as soon as it hears a no", async () => {
+      const { status, seconds } = await statusOf(request(heldUpFor(1, "ended")))
+      expect([status, seconds]).toEqual([401, 2])
+      expect((await statusOf(request(heldUpFor(60, "runs")))).status).toBe(503)
+    })
+
+    it("refuses within two seconds when the gate is not running", async () => {
+      const { status, seconds } = await statusOf(
+        request(sessionsThat("unknown"))
+      )
+      expect(status).toBe(503)
+      expect(seconds).toBeLessThan(2)
+    })
+
+    it("waits for the gate's key as well", async () => {
+      let asked = 0
+      const key = () => Promise.resolve((asked += 1) < 5 ? null : gateKeyRaw)
+      const sessions = { ...sessionsThat("runs"), key }
+      expect((await statusOf(request(sessions))).status).toBe(200)
+    })
+
+    it("holds an answer that is made for fifteen seconds, and gives it up at once on a no", async () => {
+      let state: SessionState = "runs"
+      const { result: caller } = await timed(
+        request({
+          ...sessionsThat("runs"),
+          check: () => Promise.resolve(state),
+        })
+      )
+      if (caller instanceof Response) throw new Error("not let in")
+      state = "unknown"
+      const given = statusOf(caller.ended())
+      expect(await given).toEqual({ status: 503, seconds: GATE_WAIT_MS / 1000 })
+      const back = statusOf(caller.ended())
+      setTimeout(() => (state = "runs"), 9_000)
+      expect((await back).status).toBe(200)
+      state = "ended"
+      expect(await statusOf(caller.ended())).toEqual({
+        status: 401,
+        seconds: 0,
+      })
+    })
+  })
+
+  it("invariant: without a role key the gate's session is the only way in", async () => {
+    const passkeyOnly = createAdmission({
+      sessions: sessionsThat("runs"),
+      now: () => NOW,
+    })
+    expect(
+      await call(
+        "POST",
+        "/ask",
+        { [WEB_SESSION_COOKIE]: sessionToken() },
+        passkeyOnly
+      )
+    ).toBeNull()
+    const without: Record<string, string>[] = [{}, { [ROLE_COOKIE]: OWNER }]
+    for (const cookies of without)
+      for (const method of ["GET", "POST"])
+        expect(
+          (await call(method, "/proposals", cookies, passkeyOnly))?.status
+        ).toBe(401)
+  })
+
+  it("lets nobody in with neither a role key nor sessions", async () => {
+    const cookies = {
+      [ROLE_COOKIE]: OWNER,
+      [WEB_SESSION_COOKIE]: sessionToken(),
+    }
+    expect(
+      (await call("GET", "/profile", cookies, createAdmission({})))?.status
+    ).toBe(401)
   })
 
   it("lets a valid role cookie decide alone: an assistant is not upgraded by an owner session", async () => {
@@ -404,25 +599,97 @@ describe("createRoleGuard with the gate's web session", () => {
     ).toBeNull()
   })
 
-  it("never asks for the gate's key on a read or when a role cookie suffices", async () => {
+  it("asks the gate nothing when a role cookie suffices or the token is not the gate's", async () => {
     let asked = 0
-    const counting = createRoleGuard(
-      web.publicKey,
-      () => NOW,
+    const counting = admitting({
+      ...sessionsThat("runs"),
+      check: () => {
+        asked += 1
+        return Promise.resolve("runs")
+      },
+    })
+    await call("PATCH", "/profile", { [ROLE_COOKIE]: OWNER }, counting)
+    const forged = sessionToken({}, stranger.privateKey)
+    await call("GET", "/profile", { [WEB_SESSION_COOKIE]: forged }, counting)
+    expect(asked).toBe(0)
+  })
+})
+
+describe("createSessionCheck", () => {
+  it("invariant: asks the gate again within seconds, so a removed device is noticed", async () => {
+    let time = 0
+    let live = true
+    let asked = 0
+    const check = createSessionCheck(
       () => {
         asked += 1
-        return Promise.resolve(gateKeyRaw)
-      }
+        return Promise.resolve(live)
+      },
+      () => time
     )
-    await counting(new Request("http://127.0.0.1:8789/profile"), "/profile")
-    await counting(
-      new Request("http://127.0.0.1:8789/profile", {
-        method: "PATCH",
-        headers: { cookie: `${ROLE_COOKIE}=${OWNER}` },
-      }),
-      "/profile"
+    expect(await check("a")).toBe("runs")
+    live = false
+    time = SESSION_CHECK_MS - 1
+    expect(await check("a")).toBe("runs")
+    expect(asked).toBe(1)
+    time = SESSION_CHECK_MS
+    expect(await check("a")).toBe("ended")
+    expect(SESSION_CHECK_MS).toBeLessThanOrEqual(5_000)
+  })
+
+  it("asks once for requests that arrive together, and for each session apart", async () => {
+    const asked: string[] = []
+    const check = createSessionCheck((token) => {
+      asked.push(token)
+      return Promise.resolve(token === "a")
+    })
+    expect(await Promise.all([check("a"), check("a"), check("b")])).toEqual([
+      "runs",
+      "runs",
+      "ended",
+    ])
+    expect(asked).toEqual(["a", "b"])
+  })
+
+  it("does not know while the gate does not answer, and asks again at once", async () => {
+    let up = false
+    const check = createSessionCheck(() =>
+      up ? Promise.resolve(true) : Promise.reject(new Error("gate down"))
     )
-    expect(asked).toBe(0)
+    expect(await check("a")).toBe("unknown")
+    up = true
+    expect(await check("a")).toBe("runs")
+  })
+})
+
+describe("a gate that is older than core", () => {
+  const missing = new GateRequestError(404, "not_found", "not found")
+
+  it("is told apart from one that does not answer or refuses, once each time", async () => {
+    let time = 0
+    let answer = () => Promise.reject<boolean>(missing)
+    let told = 0
+    const check = createSessionCheck(
+      () => answer(),
+      () => time,
+      () => (told += 1)
+    )
+    const next = () => {
+      time += SESSION_CHECK_MS
+      return check("a")
+    }
+    expect([await next(), await next(), told]).toEqual([
+      "outdated",
+      "outdated",
+      1,
+    ])
+    answer = () => Promise.resolve(true)
+    expect(await next()).toBe("runs")
+    answer = () =>
+      Promise.reject(new GateRequestError(400, "invalid_request", "no"))
+    expect(await next()).toBe("unknown")
+    answer = () => Promise.reject(missing)
+    expect([await next(), told]).toEqual(["outdated", 2])
   })
 })
 
@@ -463,71 +730,41 @@ describe("createWebSessionKey", () => {
   })
 })
 
-describe("createCallerRole with the gate's web session", () => {
-  const key: WebSessionKey = () => Promise.resolve(gateKeyRaw)
-  const roleOf = createCallerRole(web.publicKey, () => NOW, key)
-  const withCookie = (cookie: string) =>
-    new Request("http://127.0.0.1:8789/ask", {
-      method: "POST",
-      headers: { cookie },
-    })
-
-  it("reads a valid session as the owner", async () => {
-    expect(
-      await roleOf(withCookie(`${WEB_SESSION_COOKIE}=${sessionToken()}`))
-    ).toBe("owner")
+describe("the caller an admission names", () => {
+  const admit = createAdmission({
+    rolePublicKey: web.publicKey,
+    sessions: sessionsThat("runs"),
+    now: () => NOW,
   })
-
-  it("reads a forged or lapsed session, or none, as the assistant", async () => {
-    expect(
-      await roleOf(
-        withCookie(
-          `${WEB_SESSION_COOKIE}=${sessionToken({}, stranger.privateKey)}`
-        )
-      )
-    ).toBe("assistant")
-    expect(
-      await roleOf(
-        withCookie(
-          `${WEB_SESSION_COOKIE}=${sessionToken({ exp: nowSeconds - 1 })}`
-        )
-      )
-    ).toBe("assistant")
-    expect(await roleOf(withCookie(""))).toBe("assistant")
-  })
-
-  it("keeps a valid assistant role cookie as the assistant despite an owner session", async () => {
-    expect(
-      await roleOf(
-        withCookie(
-          `${ROLE_COOKIE}=${ASSISTANT}; ${WEB_SESSION_COOKIE}=${sessionToken()}`
-        )
-      )
-    ).toBe("assistant")
-  })
-})
-
-describe("createCallerRole", () => {
-  const roleOf = createCallerRole(web.publicKey, () => NOW)
-  const request = (jwt?: string) =>
-    new Request("http://127.0.0.1:8789/ask", {
-      method: "POST",
-      headers: jwt === undefined ? {} : { cookie: `${ROLE_COOKIE}=${jwt}` },
-    })
-
-  it("reads the role from a valid assertion", () => {
-    expect(roleOf(request(OWNER))).toBe("owner")
-    expect(roleOf(request(ASSISTANT))).toBe("assistant")
-  })
-
-  it("reads a missing, forged or lapsed assertion as the assistant", () => {
-    expect(roleOf(request())).toBe("assistant")
-    expect(roleOf(request(token({ role: "owner" }, stranger.privateKey)))).toBe(
-      "assistant"
+  const roleOf = async (cookie: string) => {
+    const caller = await admit(
+      new Request("http://127.0.0.1:8789/profile", { headers: { cookie } }),
+      "/profile"
     )
-    expect(roleOf(request(token({ role: "owner", exp: nowSeconds - 1 })))).toBe(
-      "assistant"
+    return caller instanceof Response ? caller.status : caller.role
+  }
+
+  it("is who the assertion or the session says", async () => {
+    expect(await roleOf(`${ROLE_COOKIE}=${OWNER}`)).toBe("owner")
+    expect(await roleOf(`${ROLE_COOKIE}=${ASSISTANT}`)).toBe("assistant")
+    expect(await roleOf(`${WEB_SESSION_COOKIE}=${sessionToken()}`)).toBe(
+      "owner"
     )
+  })
+
+  it("stays the assistant with a valid assistant cookie beside an owner session", async () => {
+    expect(
+      await roleOf(
+        `${ROLE_COOKIE}=${ASSISTANT}; ${WEB_SESSION_COOKIE}=${sessionToken()}`
+      )
+    ).toBe("assistant")
+  })
+
+  it("is nobody for a forged or lapsed cookie", async () => {
+    const forged = token({ role: "owner" }, stranger.privateKey)
+    const lapsed = sessionToken({ exp: nowSeconds - 1 })
+    expect(await roleOf(`${ROLE_COOKIE}=${forged}`)).toBe(401)
+    expect(await roleOf(`${WEB_SESSION_COOKIE}=${lapsed}`)).toBe(401)
   })
 })
 
@@ -540,7 +777,8 @@ describe("core over HTTP with a role key", () => {
   async function send(
     method: string,
     path: string,
-    jwt?: string
+    jwt?: string,
+    sessions?: GateSessions
   ): Promise<{ status: number; body: string }> {
     const api = await listenCoreApi({
       profile: createProfileStore(openIndex(":memory:"), {
@@ -551,6 +789,7 @@ describe("core over HTTP with a role key", () => {
       basePath: "/api/core",
       allowedHosts: [],
       rolePublicKey: web.publicKey,
+      ...(sessions === undefined ? {} : { sessions }),
     })
     open.push(api)
     const response = await fetch(`http://${api.host}:${api.port}${path}`, {
@@ -595,8 +834,28 @@ describe("core over HTTP with a role key", () => {
     expect(allowed.status).toBe(200)
   })
 
-  it("still serves reads without an assertion", async () => {
-    expect((await send("GET", "/api/core/profile")).status).toBe(200)
+  it("serves a read to any role, and to nobody without one", async () => {
+    expect((await send("GET", "/api/core/profile", live({}))).status).toBe(200)
+    expect((await send("GET", "/api/core/profile")).status).toBe(401)
+  })
+
+  it("answers the health check to anyone, and says nothing in it", async () => {
+    expect(await send("GET", "/api/core/healthz")).toEqual({
+      status: 200,
+      body: '{"ok":true}',
+    })
+  })
+
+  it("fails the health check beside a gate that is older than core, and passes it beside any other", async () => {
+    const health = async (state: SessionState) =>
+      send("GET", "/api/core/healthz", undefined, sessionsThat(state))
+    expect(await health("outdated")).toEqual({
+      status: 503,
+      body: JSON.stringify({
+        error: { code: "gate_unavailable", message: HALF_UPDATED },
+      }),
+    })
+    expect((await health("ended")).status).toBe(200)
   })
 })
 
@@ -608,7 +867,7 @@ describe("core over HTTP with the gate's web session", () => {
 
   async function patchProfile(
     cookie: string,
-    webSessionKey: WebSessionKey
+    sessions: GateSessions = sessionsThat("runs")
   ): Promise<number> {
     const api = await listenCoreApi({
       profile: createProfileStore(openIndex(":memory:"), {
@@ -619,7 +878,7 @@ describe("core over HTTP with the gate's web session", () => {
       basePath: "/api/core",
       allowedHosts: [],
       rolePublicKey: web.publicKey,
-      webSessionKey,
+      sessions,
     })
     open.push(api)
     const response = await fetch(
@@ -645,25 +904,23 @@ describe("core over HTTP with the gate's web session", () => {
       key.privateKey
     )
   }
-  const gateKey: WebSessionKey = () => Promise.resolve(gateKeyRaw)
 
   it("serves an owner's change to the app that carries the gate's session", async () => {
-    expect(await patchProfile(`${WEB_SESSION_COOKIE}=${live()}`, gateKey)).toBe(
-      200
-    )
+    expect(await patchProfile(`${WEB_SESSION_COOKIE}=${live()}`)).toBe(200)
   })
 
   it("refuses the same change when the session is forged", async () => {
     expect(
-      await patchProfile(`${WEB_SESSION_COOKIE}=${live({}, stranger)}`, gateKey)
+      await patchProfile(`${WEB_SESSION_COOKIE}=${live({}, stranger)}`)
     ).toBe(401)
   })
 
   it("refuses the change when the gate's key is unavailable", async () => {
     expect(
-      await patchProfile(`${WEB_SESSION_COOKIE}=${live()}`, () =>
-        Promise.resolve(null)
-      )
-    ).toBe(401)
+      await patchProfile(`${WEB_SESSION_COOKIE}=${live()}`, {
+        ...sessionsThat("runs"),
+        key: () => Promise.resolve(null),
+      })
+    ).toBe(503)
   })
 })

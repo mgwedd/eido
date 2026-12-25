@@ -11,12 +11,14 @@ import { tmpdir } from "node:os"
 import { join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
+import { setTimeout as sleep } from "node:timers/promises"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { SESSION_CHECK_MS } from "../api/caller-role"
 import { ingestBatch } from "../index/ingest"
 import { insertObligation } from "../ledger/store"
 import { DATA_PLANE_ENV, OS_ADDED_ENV } from "../main"
 import { spawnPlanes } from "./spawn-planes"
-import type { Planes } from "./spawn-planes"
+import type { Planes, SignedInDevice } from "./spawn-planes"
 
 // Two real processes (the gate and the data plane) on temp databases and sockets. The data
 // plane's side of each call runs in a data-plane process (probe.ts), so the process boundary is
@@ -84,16 +86,31 @@ function auditChain(): Promise<{ ok: boolean; rows: number }> {
 
 let tmp: string
 let planes: Planes
+let owner: SignedInDevice
 
 beforeAll(async () => {
   tmp = mkdtempSync(join(tmpdir(), "eido-planes-"))
   planes = await spawnPlanes({ tmpDir: tmp, parentEnv: POLLUTED })
+  owner = await planes.signIn()
 }, 60_000)
 
 afterAll(async () => {
   await planes.close()
   rmSync(tmp, { recursive: true, force: true })
 }, 60_000)
+
+/** A request to the running core, from a signed-in device: the owner's unless another is given. */
+const core = (
+  path: string,
+  init: Omit<RequestInit, "headers"> & {
+    headers?: Record<string, string>
+  } = {},
+  device = owner
+): Promise<Response> =>
+  fetch(`${planes.coreUrl}${path}`, {
+    ...init,
+    headers: { ...init.headers, cookie: device.cookie },
+  })
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -235,7 +252,7 @@ describe(
       const before = await auditChain()
       rmSync(vaultPath)
       try {
-        const response = await fetch(`${planes.coreUrl}/entities`, {
+        const response = await core("/entities", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -245,7 +262,7 @@ describe(
           }),
         })
         expect(response.status).toBe(500)
-        const entities = await fetch(`${planes.coreUrl}/entities`)
+        const entities = await core("/entities")
         expect(await entities.text()).not.toContain("Key loss company")
         expect(await auditChain()).toEqual(before)
       } finally {
@@ -260,7 +277,7 @@ describe(
         path: string,
         body?: unknown
       ): Promise<unknown> => {
-        const response = await fetch(`${planes.coreUrl}${path}`, {
+        const response = await core(path, {
           method,
           ...(body === undefined
             ? {}
@@ -331,7 +348,7 @@ describe(
     })
 
     it("audits a local obligation state change in the gate's chain, as hashes only (#104)", async () => {
-      const entity = await fetch(`${planes.coreUrl}/entities`, {
+      const entity = await core("/entities", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -376,8 +393,8 @@ describe(
         ["reopen", "open"],
         ["resolve", "done"],
       ]) {
-        const response = await fetch(
-          `${planes.coreUrl}/obligations/${String(obligationId)}/${change}`,
+        const response = await core(
+          `/obligations/${String(obligationId)}/${change}`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -402,11 +419,32 @@ describe(
       expect(JSON.stringify(control)).not.toContain("Lorem ipsum action")
     })
 
+    it("invariant: a device the owner removes loses core within seconds, and the others keep it", async () => {
+      const other = await planes.signIn()
+      const write = () =>
+        core(
+          "/entities",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          },
+          other
+        )
+      expect((await core("/entities", {}, other)).status).toBe(200)
+      // Let in: refused for its empty body and nothing else.
+      expect((await write()).status).toBe(422)
+
+      expect(await planes.removeDevice(other.device)).toEqual({ ok: true })
+      await sleep(SESSION_CHECK_MS)
+
+      expect((await core("/entities", {}, other)).status).toBe(401)
+      expect((await write()).status).toBe(401)
+      expect((await core("/entities")).status).toBe(200)
+    })
+
     // Last: it stops the gate.
     it("rejects every call within 2 s with GateUnavailableError once the gate is stopped", async () => {
-      const entitiesBefore: unknown = await (
-        await fetch(`${planes.coreUrl}/entities`)
-      ).json()
       await planes.stopGate()
       const controlBefore = await planes.inspectControlDb()
       const dataBefore = rowCounts(planes.paths.dataDb)
@@ -421,19 +459,20 @@ describe(
         expect(Number(field(settled, "ms")), call).toBeLessThan(2000)
       }
 
+      // The gate's last word on the owner's session has lapsed too.
+      await sleep(SESSION_CHECK_MS)
       const started = performance.now()
-      const refused = await fetch(`${planes.coreUrl}/entities`, {
+      const refused = await core("/entities", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind: "personal", name: CLEAR.name, tag: "X" }),
       })
       expect(refused.status).toBe(503)
-      expect(await refused.json()).toEqual({
-        error: { code: "gate_unavailable", message: "gate unavailable" },
+      expect(await refused.json()).toMatchObject({
+        error: { code: "gate_unavailable" },
       })
       expect(performance.now() - started).toBeLessThan(2500)
-      const listed = await fetch(`${planes.coreUrl}/entities`)
-      expect(await listed.json()).toEqual(entitiesBefore)
+      expect((await core("/entities")).status).toBe(503)
 
       expect(await planes.inspectControlDb()).toEqual(controlBefore)
       expect(rowCounts(planes.paths.dataDb)).toEqual(dataBefore)

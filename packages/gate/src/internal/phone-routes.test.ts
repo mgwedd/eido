@@ -147,6 +147,8 @@ type Options = {
   query?: URLSearchParams
   undo?: (id: string) => Promise<ExecutionResult>
   execute?: (id: string) => Promise<ExecutionResult>
+  /** Runs after the request is let in and before its body is here. */
+  whileSending?: () => void
 }
 
 async function call(
@@ -190,7 +192,10 @@ async function call(
       ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
       ...(method === "POST" && contentType !== null ? { contentType } : {}),
     },
-    body: () => Promise.resolve(body),
+    body: () => {
+      options.whileSending?.()
+      return Promise.resolve(body)
+    },
   }
   return handler(request)
 }
@@ -1714,6 +1719,18 @@ describe("phoneHandler: session", () => {
     expect((await call("GET", "/approvals", { cookie })).status).toBe(200)
     at = new Date(START.getTime() + 12 * HOUR)
     expect((await call("GET", "/approvals", { cookie })).status).toBe(401)
+  })
+
+  it("answers 401 when the passkey is revoked while the body is on its way", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    const narrow = (whileSending?: () => void) =>
+      call("POST", "/control/narrow", { cookie, body: {}, whileSending })
+    expect((await narrow()).status).toBe(400)
+    const late = await narrow(() => {
+      revokeCredential(s.db, "admin", auth.credentialId)
+    })
+    expect(late.status).toBe(401)
   })
 
   it("refuses a login signed over a challenge it did not issue", async () => {
@@ -5670,7 +5687,7 @@ describe("phoneHandler: enrolment codes from the web app (#660)", () => {
       cookie,
       body: { approval: first.request },
     })
-    expect(stale.status).toBe(403)
+    expect([stale.status, code(stale)]).toEqual([409, "stale"])
     const used = await call("POST", "/admin/enrolment-codes", {
       cookie,
       body: { approval: second.request },
@@ -5803,6 +5820,20 @@ describe("phoneHandler: Google sign-in (#662)", () => {
     expect(reply.body).toEqual({
       publicKey: getWebSessionPublicKey(s.db),
     })
+  })
+})
+
+describe("GET /auth/web-session", () => {
+  it("invariant: a page can tell that the device behind its cookie was removed", async () => {
+    enrol(auth)
+    const { webSessionToken } = startSession(s.db, auth.credentialId, at)
+    const ask = async (cookie?: string) =>
+      (await call("GET", "/auth/web-session", { cookie })).body
+    const cookie = `a=1; eido_web_session=${webSessionToken}`
+    expect(await ask(cookie)).toEqual({ live: true })
+    expect(await ask()).toEqual({ live: false })
+    s.db.exec(`UPDATE credentials SET revoked_at = '${START.toISOString()}'`)
+    expect(await ask(cookie)).toEqual({ live: false })
   })
 })
 
