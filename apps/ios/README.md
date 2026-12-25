@@ -57,7 +57,7 @@ xcodebuild test -project Eido.xcodeproj -scheme Eido -only-testing:EidoTests \
 
 `CODE_SIGN_IDENTITY=-` signs ad hoc, which the simulator needs for the Keychain. Without `-only-testing` it also runs `EidoUITests`, which walks through the demo and takes much longer: `PictureTests` keeps a picture of each main screen in light, dark and large text, `StorePictureTests` makes the App Store pictures, and `AccessibilityTests` runs Apple's accessibility audit.
 
-`.github/workflows/ios.yml` does all of it for every change here and keeps the pictures with the run. The build is not part of `pnpm verify`.
+`.github/workflows/ios.yml` does all of it for every change here and keeps the pictures with the run, except the App Store pictures. Those it makes on `main`, and for a pull request with the label `store pictures`. The build is not part of `pnpm verify`.
 
 The simulator has no Secure Enclave and no Face ID. The tests use a software key, a fake gate that verifies signatures the way the gate does, and a fake recogniser and synthesizer. Real Face ID, a push, the cover in the app switcher and a spoken exchange can only be checked on an iPhone (#1181, `infra/device-smoke.md`).
 

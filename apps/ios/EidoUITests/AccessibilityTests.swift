@@ -7,11 +7,19 @@ final class AccessibilityTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = true }
 
     func testChatAndCards() throws {
+        try auditCards(["Bills and dates", "What eido did", "Clean a text", "Connections"], alsoChat: true)
+    }
+
+    func testSettingsCards() throws {
+        try auditCards(["Waiting for you", "Look and alerts", "Set up eido", "Update eido", "Is eido healthy"])
+    }
+
+    /// The audit looks at every card that is still in the chat, so a long chat would run out of its time.
+    private func auditCards(_ titles: [String], alsoChat: Bool = false) throws {
         let demo = try DemoApp.launch(.light)
         try demo.enter()
-        try audit("chat", demo)
-        for title in ["Waiting for you", "Bills and dates", "What eido did", "Clean a text", "Connections", "Look and alerts",
-                      "Set up eido", "Update eido", "Is eido healthy"] {
+        if alsoChat { try audit("chat", demo) }
+        for title in titles {
             try demo.open(title)
             try audit(title, demo)
         }
@@ -49,8 +57,24 @@ final class AccessibilityTests: XCTestCase {
 
     private func audit(_ screen: String, _ demo: DemoApp) throws {
         try demo.settle(screen)
+        do {
+            try audit(screen, demo, for: .all)
+        } catch let error as NSError where error.code == Self.ranOutOfTime {
+            // On a slow Mac all checks at once can take longer than the audit gives itself.
+            print("AUDIT once more, check by check: \(screen)")
+            for kind in Self.slowKinds { try audit(screen, demo, for: kind) }
+            try audit(screen, demo, for: .all.subtracting(XCUIAccessibilityAuditType(Self.slowKinds)))
+        }
+    }
+
+    /// "Audit failed to complete in time".
+    private static let ranOutOfTime = -56
+    /// These draw the screen again at other text sizes, or measure its colours.
+    private static let slowKinds: [XCUIAccessibilityAuditType] = [.dynamicType, .textClipped, .contrast]
+
+    private func audit(_ screen: String, _ demo: DemoApp, for kinds: XCUIAccessibilityAuditType) throws {
         let visible = demo.visiblePage
-        try demo.app.performAccessibilityAudit { issue in
+        try demo.app.performAccessibilityAudit(for: kinds) { issue in
             let artefact = Self.artefact(issue, visible: visible)
             // Name the screen and the element, since the log is all there is to go by on CI.
             let verdict = artefact.map { "let by (\($0))" } ?? "failed"

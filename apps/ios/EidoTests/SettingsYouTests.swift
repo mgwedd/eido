@@ -69,7 +69,7 @@ struct SettingsYouTests {
         (#"{"name":"proton-mail","enabled":true,"update":{"manifestHash":"h","added":[],"removed":[]}}"#, "false",
          ["Proton Mail: Proton Mail waits for you before it can send"]),
         (#"{"name":"proton-mail","enabled":false},{"name":"drive","enabled":true}"#, "true", []),
-    ])
+    ] as [(String, String, [String])])
     func sendsFrom(rows: String, googleIsSignedIn: String, lines: [String]) async throws {
         let t = try Self()
         t.reads()

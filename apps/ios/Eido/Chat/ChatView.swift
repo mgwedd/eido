@@ -58,7 +58,6 @@ struct ChatView: View {
                 .padding(.vertical, 12)
             }
             .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .onChange(of: session.chat.cards.last?.id) { _, id in
                 if let id { proxy.scrollTo(ChatModel.Item.ID.card(id), anchor: .top) }
             }
