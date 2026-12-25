@@ -764,6 +764,7 @@ describe("Everything", () => {
       "Documents",
       "Collections",
       "Ask eido: documents",
+      "Search documents: documents",
       "Search past chats: documents",
     ])
     expect(selected()).toBe("Documents")
@@ -788,6 +789,21 @@ describe("Everything", () => {
     expect(asks).toHaveBeenCalledOnce()
     expect(asks.mock.calls[0]?.[1]?.body).toContain('"question":"bills"')
     expect(cards()).toEqual(["day"])
+  })
+
+  test("looks for what is typed in the documents", async () => {
+    await mount()
+    await key("k", { ctrlKey: true })
+    await write(field(), "boiler")
+    expect(options()).toEqual([
+      "Ask eido: boiler",
+      "Search documents: boiler",
+      "Search past chats: boiler",
+    ])
+    await settle(() =>
+      document.querySelector<HTMLElement>("#everything-documents")?.click()
+    )
+    expect(card("documents").textContent).toContain('documents {"q":"boiler"}')
   })
 
   test("while a question runs, another waits in the box", async () => {
