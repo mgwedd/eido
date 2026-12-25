@@ -15,43 +15,41 @@ export function RunningLine({ label }: { label: string }) {
   )
 }
 
-/** What went wrong, to read in ink: only the mark is red. */
+/**
+ * What went wrong, to read in ink: only the mark is red. The one way to say a problem. A warning
+ * that guards a signature is louder and has its own box.
+ */
 export function ProblemLine({
   className,
   children,
-}: {
-  className?: string
-  children: React.ReactNode
-}) {
+  ...props
+}: React.ComponentProps<"span">) {
   return (
     <TraceLine
       role="alert"
       className={cn("items-start text-foreground", className)}
+      {...props}
     >
       <TraceIcon className="mt-0.5 text-destructive">
         <CircleAlert />
       </TraceIcon>
-      <TraceTitle className="whitespace-normal">{children}</TraceTitle>
+      <TraceTitle className="wrap-anywhere whitespace-normal">
+        {children}
+      </TraceTitle>
     </TraceLine>
   )
 }
 
-/** What a step ended in. It wraps, and a failure is announced as an alert. */
+/** What a step ended in, when it did not fail. It wraps. */
 export function OutcomeLine({
-  role,
   icon = <CircleAlert />,
   children,
 }: {
-  role: "status" | "alert"
   icon?: React.ReactNode
   children: React.ReactNode
 }) {
   return (
-    <TraceLine
-      role={role}
-      status={role === "alert" ? "error" : undefined}
-      className="items-start"
-    >
+    <TraceLine role="status" className="items-start">
       <TraceIcon className="mt-0.5">{icon}</TraceIcon>
       <TraceTitle className="whitespace-normal">{children}</TraceTitle>
     </TraceLine>

@@ -718,7 +718,7 @@ describe(SEND, () => {
     })
     await openRow("Kai Mercer")
     expect(page.find(SEND)).toHaveLength(0)
-    expect(page.href("Enroll this device")).toBe(
+    expect(page.href("Set up this device")).toBe(
       `/enroll?next=${encodeURIComponent(`/?open=replies&doc=${DOCS.kai}`)}`
     )
   })

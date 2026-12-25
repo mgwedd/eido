@@ -65,7 +65,7 @@ export function ApproveButton({
         href={enrolUrl(returnTo)}
         className={buttonVariants({ className: ACTION })}
       >
-        Enroll this device
+        Set up this device
       </Link>
     )
   return (

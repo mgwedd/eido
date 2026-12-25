@@ -42,7 +42,7 @@ import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { useReachability } from "@/components/reachability"
 import type { ThingSize } from "@/components/things/context"
 import { FlowLine } from "@/components/things/marks"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import {
@@ -196,7 +196,10 @@ function SwipeHint({ right, left }: { right: string; left?: string }) {
   )
 }
 
-const ACTION = "min-h-11 px-3.5 text-base @md:px-4 @md:text-sm"
+/** In a narrow card the decision has a row to itself, and the other buttons share the next. */
+const ACTION =
+  "min-h-11 flex-1 px-3.5 text-base @md:flex-none @md:px-4 @md:text-sm"
+const DECISION = `${ACTION} basis-full`
 
 /** Which way a touch drags the card. A mouse selects the text instead. */
 function useSwipe({
@@ -604,7 +607,7 @@ function OpenApproval({
   const turnDownButton = (
     <Button
       variant={turnDownFirst ? "default" : "ghost"}
-      className={turnDownFirst ? ACTION : `${ACTION} text-muted-foreground`}
+      className={turnDownFirst ? DECISION : `${ACTION} text-muted-foreground`}
       disabled={!canTurnDown}
       aria-keyshortcuts="r"
       onClick={() => setTurnDownOpen(true)}
@@ -657,9 +660,9 @@ function OpenApproval({
       ) : null}
       {card.status === "mismatch" ? (
         <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">
+          <ProblemLine>
             This does not match what eido stored. Nothing was done.
-          </OutcomeLine>
+          </ProblemLine>
           <Button variant="outline" className="min-h-11" onClick={reload}>
             Read it again
           </Button>
@@ -669,9 +672,7 @@ function OpenApproval({
       {prepared && readable ? (
         <>
           {settled ? (
-            <OutcomeLine role="status" icon={<CircleCheck />}>
-              {settled}
-            </OutcomeLine>
+            <OutcomeLine icon={<CircleCheck />}>{settled}</OutcomeLine>
           ) : null}
           {/* A confirm card goes nowhere: it only asks whether eido read this right. */}
           {isConfirm ? null : <FlowLine from="You" to={act.to} mark="waits" />}
@@ -711,16 +712,16 @@ function OpenApproval({
         />
       ) : null}
       {action.status === "cancelled" ? (
-        <OutcomeLine role="status" icon={<CircleSlash />}>
+        <OutcomeLine icon={<CircleSlash />}>
           Cancelled. Nothing was done.
         </OutcomeLine>
       ) : null}
       {action.status === "error" ? (
-        <OutcomeLine role="alert">{action.message}</OutcomeLine>
+        <ProblemLine>{action.message}</ProblemLine>
       ) : null}
       {action.status === "refused" ? (
         <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">{action.message}</OutcomeLine>
+          <ProblemLine>{action.message}</ProblemLine>
           <Button variant="outline" className="min-h-11" onClick={readAgain}>
             Read it again
           </Button>
@@ -736,7 +737,7 @@ function OpenApproval({
         {turnDownFirst ? turnDownButton : null}
         {isConfirm ? (
           <Button
-            className={ACTION}
+            className={DECISION}
             disabled={!canConfirm}
             aria-keyshortcuts="c"
             onClick={() => void confirm()}
@@ -749,7 +750,7 @@ function OpenApproval({
             strength={strength}
             action={act.verb}
             variant={turnDownFirst ? "outline" : "default"}
-            className={ACTION}
+            className={DECISION}
             disabled={!canApprove}
             aria-describedby={
               strength === "tap" ? `effect-${intent.id}` : undefined
@@ -760,9 +761,9 @@ function OpenApproval({
         ) : (
           <Link
             href={enrolUrl(thingHref("waiting", { intent: intent.id }))}
-            className={`${buttonVariants()} ${ACTION}`}
+            className={buttonVariants({ className: DECISION })}
           >
-            Enroll this device
+            Set up this device
           </Link>
         )}
         {isConfirm ? (

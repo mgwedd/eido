@@ -9,7 +9,7 @@ import { AlteredApproval } from "@/components/altered-approval"
 import { ReadProblem } from "@/components/day-section"
 import { Exact } from "@/components/exact"
 import { Dot, ThingRow } from "@/components/things/marks"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { ProblemLine, RunningLine } from "@/components/trace-lines"
 import { signedOut } from "@/hooks/use-read"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
@@ -128,7 +128,7 @@ function NotRunItem({
           detail={
             <>
               <span
-                className={copy.canSettle ? "text-wait" : "text-destructive"}
+                className={copy.canSettle ? "text-wait" : "text-foreground"}
               >
                 {copy.label}
               </span>
@@ -164,20 +164,14 @@ function NotRunItem({
           )}
           {retrying ? <RunningLine label="Retrying…" /> : null}
           {ui?.phase === "answered" && ui.execution === "refused" ? (
-            <OutcomeLine role="alert">
-              Retried. It still did not run.
-            </OutcomeLine>
+            <ProblemLine>Retried. It still did not run.</ProblemLine>
           ) : null}
           {settling ? <RunningLine label="Saving your answer…" /> : null}
           {ui?.phase === "unsettled" ? (
-            <OutcomeLine role="alert">
-              {SETTLE_FAILURE_TEXT[ui.reason]}
-            </OutcomeLine>
+            <ProblemLine>{SETTLE_FAILURE_TEXT[ui.reason]}</ProblemLine>
           ) : null}
           {ui?.phase === "failed" ? (
-            <OutcomeLine role="alert">
-              {RETRY_FAILURE_TEXT[ui.reason]}
-            </OutcomeLine>
+            <ProblemLine>{RETRY_FAILURE_TEXT[ui.reason]}</ProblemLine>
           ) : null}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {outcome === "refused" && !altered ? (

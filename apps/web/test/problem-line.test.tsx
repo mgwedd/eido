@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test } from "vitest"
 import { TurnReply } from "../components/ask-reply"
 import { ReadProblem } from "../components/day-section"
 import { LoadMore } from "../components/list-parts"
+import { Note } from "../components/replies/parts"
+import { NoticeLine } from "../components/settings-parts"
 import { UnlockCard } from "../components/unlock-view"
 
 ;(
@@ -50,6 +52,18 @@ test.each<[string, ReactNode, string]>([
     "a list that failed",
     <LoadMore key="list" more="error" hasNext onLoadMore={noop} />,
     "Couldn't load more.",
+  ],
+  [
+    "a setting that was not saved",
+    <NoticeLine key="setting" notice={{ role: "alert", text: "Not saved." }} />,
+    "Not saved.",
+  ],
+  [
+    "a reply that did not go",
+    <Note key="reply" alert>
+      Not sent.
+    </Note>,
+    "Not sent.",
   ],
   [
     "an unlock that was refused",

@@ -4,7 +4,6 @@ import * as React from "react"
 import Link from "next/link"
 import {
   Calendar,
-  CircleAlert,
   CircleCheck,
   FileText,
   Mail,
@@ -15,7 +14,6 @@ import type {
   AskSettingsProposal,
   GateFileRootsRequest,
 } from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import {
   Item,
@@ -42,7 +40,7 @@ import {
 } from "@/components/request-box"
 import { ReadProblem } from "@/components/day-section"
 import { Dot } from "@/components/things/marks"
-import { ProblemLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import {
   actionableFollowUps,
   MODEL_DOWN_TEXT,
@@ -179,18 +177,11 @@ function SettingsConfirmation({
       {(state?.status === "signing" || ended) && (
         <ItemFooter>
           {ended ? (
-            <TraceLine
-              role={ended.role}
-              status={ended.role === "alert" ? "error" : undefined}
-              className="items-start"
-            >
-              <TraceIcon className="mt-0.5">
-                <CircleAlert />
-              </TraceIcon>
-              <TraceTitle className="whitespace-normal">
-                {ended.text}
-              </TraceTitle>
-            </TraceLine>
+            ended.role === "alert" ? (
+              <ProblemLine>{ended.text}</ProblemLine>
+            ) : (
+              <OutcomeLine>{ended.text}</OutcomeLine>
+            )
           ) : (
             <RunningLine label={strength === "tap" ? "Saving…" : "Signing…"} />
           )}
@@ -283,31 +274,33 @@ function Dropped({
   if (shown === "checking")
     return <RunningLine label="Connection dropped. Looking for the answer…" />
   return (
-    <Alert role={shown === "working" ? "status" : "alert"}>
-      <AlertDescription>
-        <p>{DROPPED_MESSAGE[shown]}</p>
-        <div className="flex flex-wrap gap-2">
-          {shown !== "missing" && (
-            <Button
-              variant="outline"
-              className="min-h-11"
-              disabled={offline}
-              onClick={onCheck}
-            >
-              Check again
-            </Button>
-          )}
+    <div className="flex flex-col gap-2">
+      {shown === "working" ? (
+        <OutcomeLine>{DROPPED_MESSAGE[shown]}</OutcomeLine>
+      ) : (
+        <ProblemLine>{DROPPED_MESSAGE[shown]}</ProblemLine>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {shown !== "missing" && (
           <Button
             variant="outline"
             className="min-h-11"
             disabled={offline}
-            onClick={onAskAgain}
+            onClick={onCheck}
           >
-            Ask again
+            Check again
           </Button>
-        </div>
-      </AlertDescription>
-    </Alert>
+        )}
+        <Button
+          variant="outline"
+          className="min-h-11"
+          disabled={offline}
+          onClick={onAskAgain}
+        >
+          Ask again
+        </Button>
+      </div>
+    </div>
   )
 }
 

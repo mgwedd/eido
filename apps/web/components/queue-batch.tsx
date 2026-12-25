@@ -17,7 +17,7 @@ import {
   Selection,
   type Reviewed,
 } from "@/components/queue-batch-parts"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import {
   BATCH_MIN,
   batchStrength,
@@ -312,7 +312,7 @@ function QueueBatch({
         className="flex flex-col items-start gap-3"
       >
         <div {...BATCH_FOCUS} className="outline-none">
-          <OutcomeLine role="alert">{phase.message}</OutcomeLine>
+          <ProblemLine>{phase.message}</ProblemLine>
         </div>
         <Button variant="outline" className="min-h-11" onClick={onClose}>
           Back to the list
@@ -406,15 +406,15 @@ function QueueBatch({
             className="outline-none empty:hidden"
           >
             {cancelled ? (
-              <OutcomeLine role="status" icon={<CircleSlash />}>
+              <OutcomeLine icon={<CircleSlash />}>
                 Cancelled. Nothing was approved.
               </OutcomeLine>
             ) : null}
             {stop === undefined ? null : (
-              <OutcomeLine role="alert">{stopText(name, stop.why)}</OutcomeLine>
+              <ProblemLine>{stopText(name, stop.why)}</ProblemLine>
             )}
             {problem === undefined ? null : (
-              <OutcomeLine role="alert">{problem}</OutcomeLine>
+              <ProblemLine>{problem}</ProblemLine>
             )}
           </div>
           <NotShown />
@@ -430,7 +430,7 @@ function QueueBatch({
                     ? `Approve ${String(going)}`
                     : `Approve the other ${going === 1 ? "one" : String(going)}`
                 }
-                className="min-h-11 px-4"
+                className="min-h-11 flex-1 basis-full px-4 @md:flex-none"
                 busy={busy}
                 disabled={offline}
                 onConfirm={() => approve(goes)}
@@ -439,7 +439,7 @@ function QueueBatch({
             {stop?.look === undefined ? null : (
               <Button
                 variant="outline"
-                className="min-h-11 px-4"
+                className="min-h-11 flex-1 px-4 @md:flex-none"
                 disabled={busy || offline}
                 onClick={() => void look(phase, stop)}
               >
@@ -448,7 +448,7 @@ function QueueBatch({
             )}
             <Button
               variant="outline"
-              className="min-h-11 px-4"
+              className="min-h-11 flex-1 px-4 @md:flex-none"
               disabled={busy}
               onClick={() => setPhase({ step: "selecting" })}
             >
@@ -509,7 +509,7 @@ function QueueBatch({
       />
       {preparing ? <RunningLine label="Loading…" /> : null}
       {phase.step === "selecting" && phase.problem ? (
-        <OutcomeLine role="alert">{phase.problem}</OutcomeLine>
+        <ProblemLine>{phase.problem}</ProblemLine>
       ) : null}
       <div className="flex flex-wrap gap-2">
         <Button

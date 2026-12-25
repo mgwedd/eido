@@ -11,6 +11,7 @@ import { PasswordRemindersOff } from "@/components/password-notice"
 import { UNREACHABLE } from "@/components/settings-parts"
 import { AccessEditorSkeleton } from "@/components/skeletons"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useWorkChanged } from "@/hooks/use-work-changed"
@@ -105,9 +106,7 @@ export default function AccessCard({
     case "expired":
       return (
         <div className="flex flex-wrap items-center gap-x-3 px-4 py-3">
-          <p role="alert" className="text-sm">
-            Your session ended.
-          </p>
+          <ProblemLine>Your session ended.</ProblemLine>
           <SignInLink />
         </div>
       )

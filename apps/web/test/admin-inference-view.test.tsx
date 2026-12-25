@@ -1017,6 +1017,18 @@ describe("vendor keys", () => {
     )
   })
 
+  /** Presses "Set key" beside the note that names what is missing. */
+  const setMissingKey = () =>
+    act(async () => {
+      const note = [...container.querySelectorAll('[role="status"]')].find(
+        (one) => one.textContent?.includes("key is set.")
+      )
+      const button = note?.parentElement?.querySelector("button")
+      expect(button?.textContent).toBe("Set key")
+      button?.click()
+      await tick(10)
+    })
+
   it("opens the key form from the editor's missing-key note", async () => {
     stubGate()
     await render()
@@ -1024,12 +1036,7 @@ describe("vendor keys", () => {
     await click(container, "Vendor")
     await openVendors()
     await chooseVendor("Gemini")
-    const note = container.querySelector<HTMLElement>('[role="status"] button')
-    expect(note?.textContent).toBe("Set key")
-    await act(async () => {
-      note?.click()
-      await tick(10)
-    })
+    await setMissingKey()
     expect(container.textContent).toContain("New Gemini key")
   })
 
@@ -1052,10 +1059,7 @@ describe("vendor keys", () => {
     await click(container, "Vendor")
     await openVendors()
     await chooseVendor("OpenAI")
-    await act(async () => {
-      container.querySelector<HTMLElement>('[role="status"] button')?.click()
-      await tick(10)
-    })
+    await setMissingKey()
     expect(keyField()).not.toBeNull()
     expect(text()).toContain("Vendor keys")
   })

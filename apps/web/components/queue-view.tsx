@@ -563,13 +563,11 @@ export function QueueView({
         />
       ) : null}
       {notice !== null ? (
-        <OutcomeLine role="status" icon={<CircleAlert />}>
-          {notice}
-        </OutcomeLine>
+        <OutcomeLine icon={<CircleAlert />}>{notice}</OutcomeLine>
       ) : null}
       {gone && !batching ? (
         <div className="flex flex-wrap items-center gap-x-3">
-          <OutcomeLine role="status" icon={<CircleAlert />}>
+          <OutcomeLine icon={<CircleAlert />}>
             That one is no longer waiting.
           </OutcomeLine>
           <Button
@@ -582,7 +580,7 @@ export function QueueView({
         </div>
       ) : null}
       {offline && count > 0 ? (
-        <OutcomeLine role="status" icon={<CircleAlert />}>
+        <OutcomeLine icon={<CircleAlert />}>
           Can&apos;t reach your Mac, so nothing here can be approved. This is
           from {clock(now)}.
         </OutcomeLine>

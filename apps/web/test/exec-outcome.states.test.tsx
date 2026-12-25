@@ -122,7 +122,7 @@ describeStates("What did not run", [
       />
     ),
     role: "status",
-    selector: "[data-outcome] button span.text-destructive",
+    selector: "[data-outcome] button span.text-foreground",
     message: "Did not go through",
   },
   {

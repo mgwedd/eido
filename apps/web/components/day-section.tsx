@@ -36,20 +36,27 @@ export function DaySection({
 }
 
 /**
- * What could not be loaded, in every card, and Retry. The alert is the message alone, so Retry is
+ * What could not be loaded or done, in every card, and Retry. The alert is the message alone, so Retry is
  * not read as part of it.
  */
 export function ReadProblem({
   text,
   onRetry,
+  disabled = false,
 }: {
   text: string
   onRetry: () => void
+  disabled?: boolean
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <ProblemLine>{text}</ProblemLine>
-      <Button variant="outline" onClick={onRetry} className="min-h-11">
+      <Button
+        variant="outline"
+        disabled={disabled}
+        onClick={onRetry}
+        className="min-h-11"
+      >
         Retry
       </Button>
     </div>

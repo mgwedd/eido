@@ -33,6 +33,7 @@ import {
 import { Textarea } from "@eido/ui/components/textarea"
 import { SignInLink } from "@/components/access/access-bar"
 import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import type { AccessTry } from "@/lib/access/api"
 import {
   areasFor,
@@ -246,7 +247,7 @@ function Result({
         {problem !== null ? (
           problem === "expired" ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p role="alert">{PROBLEMS[problem]}</p>
+              <ProblemLine>{PROBLEMS[problem]}</ProblemLine>
               <SignInLink />
             </div>
           ) : (
