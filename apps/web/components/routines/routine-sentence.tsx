@@ -11,7 +11,7 @@ import { cn } from "@eido/ui/lib/utils"
 import { Exact } from "@/components/exact"
 import { samePlace, type Place } from "@/lib/routines/edit"
 import type { Gap } from "@/lib/routines/gaps"
-import { listened, shownRoutine } from "@/lib/routines/shown"
+import { listened, moreTimes, shownRoutine } from "@/lib/routines/shown"
 
 export const PLACE_NAMES: Readonly<Record<RoutineBlank | "name", string>> = {
   name: "Name",
@@ -102,6 +102,7 @@ function Listened({ routine }: { routine: GateRoutine }) {
 export function RoutineSentence({
   routine,
   named,
+  more,
   gaps,
   open,
   panelId,
@@ -110,6 +111,8 @@ export function RoutineSentence({
   routine: GateRoutine
   /** Whether the name stands here, to be changed like the rest. */
   named: boolean
+  /** Whether it ran before its end began to count, and not since. */
+  more: boolean
   gaps: readonly Gap[]
   open: Place | null
   panelId: string
@@ -126,7 +129,12 @@ export function RoutineSentence({
       onOpen={onOpen}
     />
   )
-  const parts = routineSentence(shownRoutine(routine))
+  const { ends } = routine
+  const parts = routineSentence(shownRoutine(routine)).map((part) =>
+    more && ends?.type === "runs" && "blank" in part && part.blank === "ends"
+      ? { ...part, text: moreTimes(ends.runs) }
+      : part
+  )
   return (
     <div className="flex flex-col gap-1">
       {named ? (

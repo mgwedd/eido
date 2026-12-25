@@ -79,7 +79,7 @@ export function emptyEnds(type: Ends["type"], today: string): Ends {
 }
 
 /** One routine with every blank still to fill in. */
-export const emptyRoutine = (): GateRoutine => ({
+const emptyRoutine = (): GateRoutine => ({
   id: uniquePart(),
   name: "",
   on: true,
@@ -126,7 +126,8 @@ export const withRoutine = (
     : [...routines, routine]
 
 /** Whether two values say the same, whatever the order their fields were written down in. */
-function same(a: unknown, b: unknown): boolean {
+export function same<T>(a: T, b: T): boolean
+export function same(a: unknown, b: unknown): boolean {
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return a === b
   const fields = new Map(Object.entries(a))
   const others = Object.entries(b)
@@ -138,12 +139,57 @@ function same(a: unknown, b: unknown): boolean {
   )
 }
 
-export const sameRoutine: (a: GateRoutine, b: GateRoutine) => boolean = same
+/** What the owner makes of a routine, and the routine they made it from. */
+export type Change = { from: GateRoutine; routine: GateRoutine }
 
-export const sameRoutines: (
-  a: readonly GateRoutine[],
-  b: readonly GateRoutine[]
-) => boolean = same
+/**
+ * A change over the routine as it is now, which may have changed elsewhere since: the parts the
+ * owner left alone are as they are now. `from` is then the routine as it is now, but for the parts
+ * that changed on both sides and not to the same.
+ */
+export function carriedOver(
+  { from, routine }: Change,
+  now: GateRoutine
+): Change {
+  type Part = Exclude<keyof GateRoutine, "id">
+  const own = (part: Part): boolean =>
+    !same(routine[part], from[part]) && !same(routine[part], now[part])
+  const both = (part: Part): boolean =>
+    own(part) && !same(now[part], from[part])
+  /** The routine as it is now, with some parts of another. */
+  const nowWith = (
+    other: GateRoutine,
+    takes: (part: Part) => boolean
+  ): GateRoutine => {
+    const of = (part: Part) => (takes(part) ? other : now)
+    return withEnds(
+      {
+        id: now.id,
+        name: of("name").name,
+        on: of("on").on,
+        when: of("when").when,
+        steps: of("steps").steps,
+        alert: of("alert").alert,
+      },
+      of("ends").ends
+    )
+  }
+  return { from: nowWith(from, both), routine: nowWith(routine, own) }
+}
+
+/**
+ * The list with a change in it, or undefined when the owner has to look first: the routine is gone,
+ * or a part of it changed on both sides.
+ */
+export function withChange(
+  routines: readonly GateRoutine[],
+  change: Change
+): GateRoutine[] | undefined {
+  const now = routines.find(({ id }) => id === change.routine.id)
+  if (now === undefined) return undefined
+  const { from, routine } = carriedOver(change, now)
+  return same(from, now) ? withRoutine(routines, routine) : undefined
+}
 
 /** Eight characters that make an id nobody else has. */
 const uniquePart = (): string => crypto.randomUUID().slice(0, 8)

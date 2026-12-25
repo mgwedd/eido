@@ -170,7 +170,10 @@ export const proposals: readonly GateRoutineProposal[] = [
     state: "pending",
   }),
   proposal(rentNote.id, "2026-12-01", {}),
-  proposal(rentNote.id, "2026-11-01", { state: "rejected", reason: "lapsed_replaced" }),
+  proposal(rentNote.id, "2026-11-01", {
+    state: "rejected",
+    reason: "lapsed_replaced",
+  }),
   proposal(rentNote.id, "2026-10-01", {}),
 ]
 
@@ -228,7 +231,10 @@ export const routineRuns: CoreApiRoutines = {
       runs: 9,
       history: [
         run("2026-12-21", "13", [{ do: "todo", outcome: "proposed" }]),
-        run("2026-12-14", "13", [], { state: "skipped" }),
+        run("2026-12-14", "13", [], {
+          state: "skipped",
+          leftOut: "asleep",
+        }),
       ],
     },
     {

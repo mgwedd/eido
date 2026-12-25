@@ -51,7 +51,10 @@ function Notes({ routine }: { routine: GateRoutine }) {
       {does.has("todo") ? (
         <li className="flex items-center gap-3">
           <MarkColumn mark="so" />
-          <span className="min-w-0">Your rules decide each to-do.</span>
+          <span className="min-w-0">
+            Your rules decide each{" "}
+            <span className="whitespace-nowrap">to-do</span>.
+          </span>
           <InfoTip label="What a routine may do">
             A tap saves this routine, because it has no access of its own.
             Change your rules and it follows them the next time.
@@ -118,6 +121,7 @@ export function RoutineBody({
   date,
   place,
   named = false,
+  more = false,
   action,
   aside,
   children,
@@ -137,6 +141,8 @@ export function RoutineBody({
   place: Place | null
   /** Whether its name stands over the sentence. */
   named?: boolean
+  /** Whether it ran before its end began to count, and not since. */
+  more?: boolean
   /** What saving it is called. Absent when there is nothing to save. */
   action?: string
   /** The other buttons beside it. */
@@ -195,6 +201,7 @@ export function RoutineBody({
       <RoutineSentence
         routine={routine}
         named={named}
+        more={more}
         gaps={gaps}
         open={place}
         panelId={`${id}-panel`}

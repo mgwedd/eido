@@ -31,6 +31,8 @@ export type PastRun = {
   at: string
   state: CoreApiRoutineRun["state"]
   late: boolean
+  /** Why it was left out, when it was. */
+  leftOut?: CoreApiRoutineRun["leftOut"]
   label: string
   mark: Mark
   steps: readonly StepOutcome[]
@@ -73,7 +75,7 @@ function outcomeOf(
 const WEIGHT: readonly Mark[] = ["stopped", "waits", "so", "past"]
 
 function runOf(
-  { slot, at, state, late, steps }: CoreApiRoutineRun,
+  { slot, at, state, late, leftOut, steps }: CoreApiRoutineRun,
   proposals: readonly GateRoutineProposal[]
 ): PastRun {
   const outcomes = steps.map((step, place) =>
@@ -86,7 +88,8 @@ function runOf(
     outcomes.find((one) => one.mark === mark)
   ).find((one) => one !== undefined) ?? { label: "Done", mark: "so" as const }
   const run = { slot, at, state, late: late === true, steps: outcomes }
-  if (state === "skipped") return { ...run, label: "Left out", mark: "past" }
+  if (state === "skipped")
+    return { ...run, leftOut, label: "Left out", mark: "past" }
   if (state === "running") return { ...run, label: "Running", mark: "so" }
   return { ...run, label: shown.label, mark: shown.mark }
 }
@@ -106,7 +109,10 @@ export const pastRuns = (
     )
     .reverse()
 
-/** The coming runs there is a date for: each time, or the next bill core knows of. */
+/**
+ * The coming runs there is a date for, from core's next one on where it says one. Before a change is
+ * saved core knows of none for it, so its times are worked out here.
+ */
 export function comingRuns(
   routine: GateRoutine,
   {
@@ -114,14 +120,17 @@ export function comingRuns(
     now,
     runs = 0,
     next,
+    had = [],
     count,
   }: {
     timezone: string
     now: Date
-    /** How often it ran already. */
+    /** How many of its runs its end counts already. */
     runs?: number
-    /** Core's word for a routine a bill starts. */
-    next?: string
+    /** When core runs it next, for as long as it starts as core knows it. */
+    next?: string | undefined
+    /** The runs it had: a date has one at most, whatever time the routine is moved to. */
+    had?: readonly Pick<PastRun, "slot">[]
     count: number
   }
 ): Date[] {
@@ -129,7 +138,12 @@ export function comingRuns(
   if (when.type === "mail") return []
   if (when.type === "bill") return next === undefined ? [] : [new Date(next)]
   const coming: Date[] = []
-  for (let from = now; coming.length < count;) {
+  // `nextRun` answers with the one after a moment, and core's own is the first.
+  let from =
+    next === undefined
+      ? now
+      : new Date(Math.max(now.getTime(), Date.parse(next) - 1))
+  while (coming.length < count) {
     const run = nextRun(when, timezone, from)
     const before = runs + coming.length
     if (
@@ -137,7 +151,7 @@ export function comingRuns(
       endedBy(routine, { date: run.date, runs: before }) !== undefined
     )
       break
-    coming.push(run.at)
+    if (!had.some(({ slot }) => slot === run.date)) coming.push(run.at)
     from = run.at
   }
   return coming

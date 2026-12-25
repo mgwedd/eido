@@ -9,6 +9,7 @@ import { Textarea } from "@eido/ui/components/textarea"
 import { SaveNotice, type BarNotice } from "@/components/access/access-bar"
 import { RoutineBody, type Write } from "@/components/routines/routine-body"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
+import { useUnsavedWork } from "@/components/things/context"
 import { RunningLine } from "@/components/trace-lines"
 import type { Routines } from "@/hooks/use-routines"
 import { draftRoutine } from "@/lib/routines/api"
@@ -53,10 +54,11 @@ export function UnsavedRoutine({
   onSaved: (routine: GateRoutine) => void
 }) {
   const [place, setPlace] = React.useState<Place | null>(null)
+  const others = routines.view.routines.map(({ routine }) => routine)
   return (
     <RoutineBody
       write={write}
-      others={routines.view.routines.map(({ routine }) => routine)}
+      others={others}
       routines={routines}
       saver={saver}
       now={now}
@@ -69,10 +71,13 @@ export function UnsavedRoutine({
       onPlace={setPlace}
       onSave={(routine) => {
         const made = { ...finish(routine), on: true }
+        const has = (list: readonly GateRoutine[]) =>
+          list.some(({ id }) => id === made.id)
         return saver.save(
-          (list) => withRoutine(list, made),
-          `${made.name} is on.`,
-          () => onSaved(made)
+          // One that was turned on elsewhere meanwhile is looked at first.
+          (list) =>
+            has(list) && !has(others) ? undefined : withRoutine(list, made),
+          { said: `${made.name} is on.`, done: () => onSaved(made) }
         )
       }}
     >
@@ -117,6 +122,7 @@ export function RoutineSentenceForm({
   const running = React.useRef<AbortController>(null)
   React.useEffect(() => () => running.current?.abort(), [])
   const writing = asked.status === "writing"
+  useUnsavedWork(text.trim() !== "")
 
   const submit = async () => {
     const controller = new AbortController()

@@ -6,12 +6,13 @@ import {
   type GateRoutineProposal,
 } from "@eido/schemas"
 import {
-  emptyRoutine,
+  carriedOver,
   routineId,
-  sameRoutine,
+  same,
   startOf,
   swapSteps,
   withAccount,
+  withChange,
   withEnds,
   withRoutine,
 } from "../lib/routines/edit"
@@ -63,7 +64,7 @@ describe("what is left to fill in", () => {
   })
 
   test("an empty one says each thing that is not there", () => {
-    expect(gapsOf(emptyRoutine(), [])).toEqual([
+    expect(gapsOf(startOf({}).routine, [])).toEqual([
       { place: { blank: "name" }, text: "Give it a name", missing: true },
       {
         place: { blank: "do", step: 0 },
@@ -169,10 +170,67 @@ describe("a drafted routine", () => {
 
 test("a routine is the same whatever the order of its fields, and no other is", () => {
   const { id, name, ...rest } = everything
-  expect(sameRoutine(everything, { ...rest, name, id })).toBe(true)
-  expect(sameRoutine(everything, { ...everything, on: false })).toBe(false)
-  expect(sameRoutine(everything, withEnds(everything, undefined))).toBe(false)
-  expect(sameRoutine(everything, swapSteps(everything, 0))).toBe(false)
+  expect(same(everything, { ...rest, name, id })).toBe(true)
+  expect(same(everything, { ...everything, on: false })).toBe(false)
+  expect(same(everything, withEnds(everything, undefined))).toBe(false)
+  expect(same(everything, swapSteps(everything, 0))).toBe(false)
+})
+
+describe("a change over a routine that changed elsewhere meanwhile", () => {
+  const over = (routine: GateRoutine, now: GateRoutine) =>
+    carriedOver({ from: rentNote, routine }, now)
+
+  test("keeps each part the owner left alone as it is now", () => {
+    const now: GateRoutine = {
+      ...rentNote,
+      name: "Rent",
+      on: false,
+      when: plants.when,
+      steps: plants.steps,
+      ends: { type: "runs", runs: 3 },
+    }
+    expect(over({ ...rentNote, alert: false }, now)).toEqual({
+      from: now,
+      routine: { ...now, alert: false },
+    })
+    expect(over(rentNote, now)).toEqual({ from: now, routine: now })
+  })
+
+  test("takes an end away on the side that did", () => {
+    const ends = { type: "runs", runs: 3 } as const
+    const from = { ...rentNote, ends }
+    const quiet = { ...from, alert: false }
+    expect(carriedOver({ from, routine: rentNote }, quiet).routine).toEqual({
+      ...rentNote,
+      alert: false,
+    })
+    expect(carriedOver({ from, routine: quiet }, rentNote).routine).toEqual({
+      ...rentNote,
+      alert: false,
+    })
+  })
+
+  test("a part both changed is the owner's, and what it was is kept to say so", () => {
+    const now = { ...rentNote, name: "Rent", alert: false }
+    const mine = { ...rentNote, name: "Note to Rowan" }
+    const once = over(mine, now)
+    expect(once).toEqual({
+      from: { ...now, name: rentNote.name },
+      routine: { ...now, name: "Note to Rowan" },
+    })
+    expect(carriedOver(once, now)).toEqual(once)
+    expect(withChange([plants, now], once)).toBeUndefined()
+    // To the same is no difference.
+    expect(withChange([plants, now], { from: rentNote, routine: now })).toEqual(
+      [plants, now]
+    )
+  })
+
+  test("one that is gone is not put back", () => {
+    expect(
+      withChange([plants], { from: rentNote, routine: rentNote })
+    ).toBeUndefined()
+  })
 })
 
 test("a routine keeps its place in the list, and a new one goes last", () => {
@@ -271,6 +329,32 @@ describe("runs", () => {
     ])
     expect(at({ type: "runs", runs: 10 }, 9)).toHaveLength(1)
     expect(at({ type: "date", date: "2027-01-05" }, 0)).toHaveLength(2)
+  })
+
+  test("to come start with core's own next one, and a day that had one has no second", () => {
+    const daily: GateRoutine = {
+      ...plants,
+      when: {
+        type: "time",
+        time: "18:00",
+        repeat: { every: "week", days: [1, 2, 3, 4, 5, 6, 7], step: 1 },
+        missed: "skip",
+      },
+    }
+    const options = { timezone: NEW_YORK, now: ROUTINES_NOW, count: 2 }
+    const dates = (over: Partial<Parameters<typeof comingRuns>[1]>) =>
+      comingRuns(daily, { ...options, ...over }).map((at) => at.toISOString())
+    const [today, tomorrow, after] = [24, 25, 26].map(
+      (day) => `2026-12-${String(day)}T23:00:00.000Z`
+    )
+    expect(dates({})).toEqual([today, tomorrow])
+    expect(dates({ next: tomorrow })).toEqual([tomorrow, after])
+    expect(dates({ had: [{ slot: "2026-12-24" }] })).toEqual([tomorrow, after])
+    // What core said a while ago can be past by now.
+    expect(dates({ next: "2026-12-23T23:00:00.000Z" })).toEqual([
+      today,
+      tomorrow,
+    ])
   })
 
   test("nothing but core knows when the next bill is due", () => {

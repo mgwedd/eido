@@ -35,7 +35,7 @@ What keeps this true is in the gate and not on the card: `inputOf` in `packages/
 
 The gate keeps the list, in one row that the control checkpoint covers. With each routine the row says since when it counts, and since when its end does, so those times are covered as the routines are. A new routine, one that is resumed and one that starts differently count from the change. Another end alone counts from the change too, and leaves the rest as it was.
 
-A change names the list it was made from, and one made from an older list is refused. A row that does not verify counts for nothing: the owner sees the morning brief alone and that the list could not be verified, and can save a new one. Core is told that the routines are unavailable. It goes on with the list it had, and since the gate proposes nothing meanwhile, its open runs wait.
+A change names the list it was made from, and one made from an older list is refused. The card then makes the same change to the newer list. What the owner did not touch stays as it is there, in this routine and in the others. Where the same part changed on both sides, or the routine is gone, the card says so and saves nothing until the owner taps again. A row that does not verify counts for nothing: the owner sees the morning brief alone and that the list could not be verified, and can save a new one. Core is told that the routines are unavailable. It goes on with the list it had, and since the gate proposes nothing meanwhile, its open runs wait.
 
 ### 4. The gate holds it, core runs it
 

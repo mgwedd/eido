@@ -15,7 +15,7 @@ import { callGate } from "@/lib/admin/gate"
 import { loadView, type ViewLoad } from "@/lib/owner-settings"
 import { loadChoices } from "@/lib/queue/edit-choices"
 import { parseMailAccount } from "@/lib/queue/mail-account"
-import { sameRoutines } from "@/lib/routines/edit"
+import { same } from "@/lib/routines/edit"
 import { tracedFetch } from "@/lib/traced-fetch"
 
 // The card's side of the routes for routines (ADR 0026). The gate keeps the list, and takes a new
@@ -55,7 +55,7 @@ async function lookedUp(
     return { status: "unknown", check: () => lookedUp(value, unchanged) }
   const { view } = now
   const held = view.routines.map(({ routine }) => routine)
-  if (view.verified && sameRoutines(held, value.routines))
+  if (view.verified && same(held, value.routines))
     return { status: "saved", view }
   return view.hash === value.replaces
     ? failed(unchanged)

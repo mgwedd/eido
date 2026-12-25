@@ -62,6 +62,10 @@ export function shownRoutine(routine: GateRoutine): GateRoutine {
   }
 }
 
+/** "12 more times": how the sentence says a number of runs that counts from now on. */
+export const moreTimes = (runs: number): string =>
+  runs === 1 ? "once more" : `${String(runs)} more times`
+
 /** A name in the sentence, and what counts as theirs: whole addresses, and domains for everyone there. */
 type Listened = { name: string; counts: readonly string[] }
 
