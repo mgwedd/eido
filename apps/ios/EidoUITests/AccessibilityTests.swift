@@ -138,10 +138,6 @@ final class AccessibilityTests: XCTestCase {
             return "a button in the navigation bar"
         }
 
-        // In the largest sizes the chat's own bar has no room for this name, so its symbol stands alone. A
-        // long press shows the name large, as in a navigation bar.
-        if issue.auditType == .dynamicType, element.label == "Everything" { return "a button in the chat's bar" }
-
         // An amount or a web address by itself. VoiceOver reads both as they are meant.
         if issue.auditType == .sufficientElementDescription,
            element.label.wholeMatch(of: /\$[0-9,]+\.[0-9]{2}|[a-z0-9-]+(\.[a-z0-9-]+)+/) != nil {
