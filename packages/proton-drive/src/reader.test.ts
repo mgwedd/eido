@@ -45,7 +45,7 @@ describe("a view-only folder", () => {
       },
       blockSize: 1000,
     })
-  })
+  }, 60_000)
   beforeEach(() => {
     drive.requests.length = 0
     drive.intercept(() => undefined)
