@@ -312,6 +312,26 @@ describe("one routine", () => {
     expect(page.text()).toContain("this routine leaves such a run out")
   })
 
+  test.each([
+    ["ended", "The routine had ended by then."],
+    ["newer", "A newer run came before this one could start."],
+  ])("a run left out as %s says that", async (leftOut, why) => {
+    const at = "2026-12-14T13:00:04.000Z"
+    const history = [
+      { slot: "2026-12-14", at, state: "skipped", leftOut, steps: [] },
+    ]
+    serve(undefined, {
+      "/api/core/routines": {
+        timezone: "America/New_York",
+        routines: [{ id: plants.id, runs: 0, history }],
+      },
+    })
+    await show({ routine: plants.id })
+    await page.press("Dec 14, Left out")
+    expect(page.text()).toContain(`December 14, 2026 at 8:00 AM. ${why}`)
+    expect(page.text()).not.toContain("asleep")
+  })
+
   test("a past run says what its steps were then, whatever the routine does now", async () => {
     serve(
       routinesView([
@@ -737,6 +757,72 @@ describe("changing a routine", () => {
     ])
   })
 
+  test("a number of times counts from now on once it has run, and says so", async () => {
+    let view = routinesView()
+    serve(undefined, { "/api/gate/routines": () => view })
+    const ends = async (from: string) => {
+      await openBlank(from)
+      await page.press("A number of times")
+    }
+    await show({ routine: rentNote.id })
+    await ends("until I stop it")
+    expect(sentence()).toMatch(/, 12 more times\.$/)
+    await fill("Times", "1")
+    expect(sentence()).toMatch(/, once more\.$/)
+    // Only the runs since then count, so one is still to come though it ran three times.
+    expect(page.find("Jan 1, Next")).toHaveLength(1)
+    expect(page.find("Feb 1")).toEqual([])
+    await page.press("Discard")
+    // Some of these are used up, so it says the number the owner chose.
+    view = routinesView([{ ...rentNote, ends: { type: "runs", runs: 12 } }])
+    await page.comeBack()
+    expect(sentence()).toMatch(/, 12 times\.$/)
+    // This one has not run yet.
+    await page.show(<RoutineDraft draft={{ routine: rentNote }} />)
+    await ends("until I stop it")
+    expect(sentence()).toMatch(/, 12 times\.$/)
+  })
+
+  test("another time on a day it already ran is for the days after", async () => {
+    const [, , core] = routineRuns.routines
+    const today = "2026-12-24"
+    const daily: GateRoutine = {
+      ...plants,
+      when: {
+        type: "time",
+        time: "08:00",
+        repeat: { every: "week", days: [1, 2, 3, 4, 5, 6, 7], step: 1 },
+        missed: "skip",
+      },
+    }
+    serve(routinesView([daily]), {
+      "/api/core/routines": {
+        timezone: "America/New_York",
+        routines: [
+          {
+            ...core,
+            next: "2026-12-25T13:00:00.000Z",
+            history: [
+              {
+                slot: today,
+                at: `${today}T13:00:04.000Z`,
+                state: "done",
+                steps: [],
+              },
+            ],
+          },
+        ],
+      },
+    })
+    await show({ routine: daily.id })
+    expect(page.find("Dec 25, Next")).toHaveLength(1)
+    await openBlank("Every day at 8:00 AM")
+    await fill("Time", "18:00")
+    expect(sentence()).toContain("Every day at 6:00 PM")
+    expect(page.find("Dec 24, Next")).toEqual([])
+    expect(page.find("Dec 25, Next")).toHaveLength(1)
+  })
+
   test("Discard brings back what is in force", async () => {
     const { saves } = serve()
     await show({ routine: rentNote.id })
@@ -787,60 +873,182 @@ describe("the focus stays where the owner is", () => {
 })
 
 describe("saving", () => {
-  test("over a list changed elsewhere keeps what was written, and the next tap saves it into that one", async () => {
-    const elsewhere = [rentNote, { ...plants, on: false }]
+  /** A gate whose list the test can change between two reads, as another device does. */
+  function shared() {
     let view = routinesView()
-    const bodies: unknown[] = []
+    const saves: unknown[] = []
     serve(undefined, {
       "/api/gate/routines": () => view,
       "/api/gate/routines/save": ({ body }: Asked) => {
-        bodies.push(body)
-        if (bodies.length === 1) {
-          view = routinesView(elsewhere)
+        const { routines, replaces } = body as {
+          routines: GateRoutine[]
+          replaces: string
+        }
+        saves.push(routines)
+        if (replaces !== view.hash)
           return Response.json(
             { code: "stale", message: "your routines changed" },
             { status: 409 }
           )
-        }
-        return routinesView((body as { routines: GateRoutine[] }).routines)
+        view = routinesView(routines)
+        return view
       },
     })
-    await show({ routine: rentNote.id })
+    return {
+      saves,
+      inForce: () => view.routines.map(({ routine }) => routine),
+      elsewhere: (
+        routines: readonly GateRoutine[],
+        over?: Partial<GateRoutinesView>
+      ) => {
+        view = routinesView(routines, over)
+      },
+    }
+  }
+  const CHANGED =
+    "Your routines changed somewhere else, so this was not saved. What you wrote is still here. Look at it and try again."
+  const quietly = async () => {
     await openBlank("alert me")
     await page.press("Show it quietly")
+  }
+  const rename = async (name: string) => {
+    await page.press("Rename, pause or delete")
+    await page.press("Rename")
+    await fill("Name", name)
+    await page.press("Done")
+  }
+
+  test("over a list changed elsewhere keeps what changed there, with one tap", async () => {
+    const { inForce, elsewhere } = shared()
+    await show({ routine: rentNote.id })
+    await quietly()
+    const others = [{ ...plants, on: false }, roundUp]
+    elsewhere([{ ...rentNote, name: "Rent", on: false }, ...others])
     await page.press("Save")
-    await waitUntil(() => page.alert() !== null, "nothing was said")
-    expect(page.alert()).toBe(
-      "Your routines changed somewhere else, so this was not saved. What you wrote is still here. Look at it and try again."
-    )
-    expect(sentence()).toContain("show it quietly")
-    await page.press("Save")
-    expect(bodies[1]).toEqual({
-      routines: [{ ...rentNote, alert: false }, elsewhere[1]],
-      replaces: routinesHash(elsewhere),
-    })
+    await waitUntil(() => said() === "Saved.", "it was not saved")
+    expect(inForce()).toEqual([
+      { ...rentNote, name: "Rent", on: false, alert: false },
+      ...others,
+    ])
   })
 
-  test("a routine deleted elsewhere while it was changed can be turned on again", async () => {
-    let view = routinesView()
-    serve(undefined, {
-      "/api/gate/routines": () => view,
-      "/api/gate/routines/save": () => {
-        view = routinesView([plants])
-        return Response.json(
-          { code: "stale", message: "your routines changed" },
-          { status: 409 }
-        )
-      },
-    })
+  test("what changed elsewhere stands in the sentence beside what the owner wrote", async () => {
+    const { saves, elsewhere } = shared()
     await show({ routine: rentNote.id })
-    await openBlank("alert me")
-    await page.press("Show it quietly")
+    await quietly()
+    const ends = { type: "date", date: "2027-12-31" } as const
+    elsewhere([{ ...rentNote, ends }])
+    await page.comeBack()
+    expect(sentence()).toMatch(
+      /then show it quietly, until December 31, 2027\.$/
+    )
+    await page.press("Save")
+    expect(saves).toEqual([[{ ...rentNote, ends, alert: false }]])
+  })
+
+  test.each([
+    ["read before the tap", true],
+    ["met by the tap", false],
+  ])(
+    "a part that changed on both sides, %s, is said and takes a second one",
+    async (_, read) => {
+      const { inForce, elsewhere } = shared()
+      await show({ routine: rentNote.id })
+      await rename("Rent for Rowan")
+      await quietly()
+      const theirs = { ...rentNote, name: "Landlord", on: false }
+      elsewhere([theirs, plants])
+      if (read) await page.comeBack()
+      await page.press("Save")
+      await waitUntil(() => page.alert() !== null, "nothing was said")
+      expect(page.alert()).toBe(CHANGED)
+      expect(inForce()).toEqual([theirs, plants])
+      expect(sentence()).toContain("show it quietly")
+      await page.press("Save")
+      expect(inForce()).toEqual([
+        { ...theirs, name: "Rent for Rowan", alert: false },
+        plants,
+      ])
+    }
+  )
+
+  test("a list that came between and cannot be read is not replaced by itself", async () => {
+    const { saves, elsewhere } = shared()
+    await show({ routine: rentNote.id })
+    await quietly()
+    elsewhere([BRIEF_ROUTINE], { verified: false })
+    await page.press("Save")
+    await waitUntil(() => page.alert() !== null, "nothing was said")
+    expect(saves).toHaveLength(1)
+    expect(page.text()).toContain("eido could not read your saved routines")
+    expect(page.text()).toContain(CHANGED)
+    expect(page.text()).not.toContain("somewhere else. Turn it on")
+  })
+
+  test("pause, resume and delete leave what changed elsewhere", async () => {
+    const { inForce, elsewhere } = shared()
+    await show({ routine: rentNote.id })
+    const theirs = { ...rentNote, name: "Rent", alert: false }
+    elsewhere([theirs, plants])
+    await page.press("Rename, pause or delete")
+    await page.press("Pause")
+    await waitUntil(() => said() === "It is paused.", "it was not paused")
+    expect(inForce()).toEqual([{ ...theirs, on: false }, plants])
+    const later = { ...theirs, name: "Rent note", on: false }
+    elsewhere([later, plants])
+    await page.press("Resume")
+    await waitUntil(() => said() === "It goes on.", "it did not go on")
+    expect(inForce()).toEqual([{ ...later, on: true }, plants])
+    elsewhere([later, { ...plants, alert: true }])
+    await page.press("Rename, pause or delete")
+    await page.press("Delete")
+    await page.press("Delete")
+    await waitUntil(() => page.rows("Routines").length === 1, "it is there")
+    expect(inForce()).toEqual([{ ...plants, alert: true }])
+  })
+
+  test("a routine deleted elsewhere while it was changed comes back only when turned on", async () => {
+    const { saves, inForce, elsewhere } = shared()
+    await show({ routine: rentNote.id })
+    await quietly()
+    elsewhere([plants])
     await page.press("Save")
     await waitUntil(() => page.find("Turn on").length > 0, "it was lost")
+    expect(page.alert()).toBe(
+      "Not saved, because this routine was deleted somewhere else."
+    )
+    expect(page.text()).toContain("Turn it on to have it back.")
     expect(sentence()).toContain("show it quietly")
-    await page.press("Discard")
+    expect(saves).toHaveLength(1)
+    await page.press("Turn on")
+    expect(inForce()).toEqual([plants, { ...rentNote, alert: false }])
+  })
+
+  test("one deleted elsewhere is not there to be paused, and says so", async () => {
+    const { inForce, elsewhere } = shared()
+    await show({ routine: rentNote.id })
+    elsewhere([plants])
+    await page.press("Rename, pause or delete")
+    await page.press("Pause")
+    await waitUntil(() => page.rows("Routines").length === 1, "it is there")
+    expect(said()).toBe(
+      "Not saved, because this routine was deleted somewhere else."
+    )
+    expect(page.text()).not.toContain("no longer here")
+    expect(inForce()).toEqual([plants])
+  })
+
+  test("one deleted elsewhere while it was looked at leads back to the list", async () => {
+    const { elsewhere } = shared()
+    await show({ routine: rentNote.id })
+    elsewhere([plants])
+    await page.comeBack()
+    expect(page.text()).toContain("That routine is no longer here.")
     expect(page.rows("Routines")).toHaveLength(1)
+    // It is not opened again by itself when it is back.
+    elsewhere([plants, rentNote])
+    await page.comeBack()
+    expect(page.rows("Routines")).toHaveLength(2)
   })
 
   test("what the gate finds wrong stands beside the button", async () => {
@@ -1171,6 +1379,22 @@ describe("a suggestion", () => {
     ])
     expect(page.title()).toBe("Reply to the surveyor")
     expect(said()).toBe("Reply to the surveyor is on.")
+  })
+
+  test("turned on elsewhere is that routine, with what the owner wrote here", async () => {
+    let view = routinesView([plants], { suggested: [suggestedRoutine] })
+    const { saves } = serve(undefined, { "/api/gate/routines": () => view })
+    await show({ suggested: suggestedRoutine.id })
+    await openBlank("show it quietly")
+    await page.press("Alert me")
+    const theirs = { ...suggestedRoutine.routine, name: "Surveyor" }
+    view = routinesView([plants, theirs])
+    await page.comeBack()
+    expect(page.title()).toBe("Surveyor")
+    await page.press("Save")
+    expect(saves()).toMatchObject([
+      { routines: [plants, { ...theirs, alert: true }] },
+    ])
   })
 
   test("turned down is gone, and the list stays", async () => {

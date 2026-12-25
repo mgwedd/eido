@@ -113,8 +113,8 @@ export function RoutineList({
   routines: Routines
   saver: RoutineSaver
   now: Date
-  /** The ids of those with changes the owner has not saved. */
-  unsaved: ReadonlySet<string>
+  /** Whether it has changes the owner has not saved. */
+  unsaved: (id: string) => boolean
   onSuggested: (suggestion: GateRoutineSuggestion) => void
   onRoutine: (id: string) => void
   onNew: () => void
@@ -157,7 +157,7 @@ export function RoutineList({
                 name={name}
                 detail={capital(whenInWords(when))}
                 side={
-                  unsaved.has(id)
+                  unsaved(id)
                     ? "Not saved"
                     : sideWords(standing, held, core, timezone, now)
                 }

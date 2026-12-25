@@ -13,7 +13,7 @@ import {
   RoutineSentenceForm,
   UnsavedRoutine,
 } from "@/components/routines/routine-new"
-import { RoutineOne } from "@/components/routines/routine-one"
+import { RoutineOne, type Draft } from "@/components/routines/routine-one"
 import { RoutinesState, Unverified } from "@/components/routines/routines-state"
 import {
   useRoutineSave,
@@ -23,7 +23,7 @@ import { useThingTitle, type ThingProps } from "@/components/things/context"
 import { useNow } from "@/hooks/use-now"
 import { useRoutines, type Routines } from "@/hooks/use-routines"
 import { momentInWords } from "@/lib/routines/dates"
-import { sameRoutine } from "@/lib/routines/edit"
+import { carriedOver, same } from "@/lib/routines/edit"
 
 type View =
   { at: "list" } | { at: "one" | "suggested"; id: string } | { at: "new" }
@@ -118,7 +118,7 @@ function Ready({
   const saver = useRoutineSave(routines)
   const [at, setAt] = React.useState<View>(() => startView(routines, params))
   /** What the owner wrote and did not save, by routine, so that looking at another loses none. */
-  const [drafts, setDrafts] = React.useState<ReadonlyMap<string, Write>>(
+  const [drafts, setDrafts] = React.useState<ReadonlyMap<string, Draft>>(
     new Map()
   )
   /** The link was to one that is no longer there, which the list says until the owner moves on. */
@@ -128,23 +128,38 @@ function Ready({
   const root = React.useRef<HTMLDivElement>(null)
   const { view } = routines
 
-  const setDraft = (id: string, draft: Write | undefined) =>
+  const setDraft = (id: string, draft: Draft | undefined) =>
     setDrafts((current) => {
       const next = new Map(current)
       if (draft === undefined) next.delete(id)
       else next.set(id, draft)
       return next
     })
-  const held =
-    at.at === "one"
-      ? view.routines.find(({ routine }) => routine.id === at.id)
-      : undefined
+  const heldAs = (id: string) =>
+    view.routines.find(({ routine }) => routine.id === id)
+  /** What the owner wrote, over the routine as it is now; one that says what is in force is none. */
+  const draftOf = (id: string): Draft | undefined => {
+    const draft = drafts.get(id)
+    const now = heldAs(id)?.routine
+    if (draft === undefined || now === undefined) return draft
+    const change = carriedOver(draft, now)
+    return same(change.routine, now) ? undefined : { ...draft, ...change }
+  }
+  // A suggestion that was turned on elsewhere is a routine like any other.
+  const held = "id" in at ? heldAs(at.id) : undefined
   const suggestion =
     at.at === "suggested"
       ? view.suggested.find(({ id }) => id === at.id)
       : undefined
-  const draft =
-    at.at === "list" ? undefined : drafts.get(at.at === "new" ? NEW : at.id)
+  const key = at.at === "list" ? undefined : at.at === "new" ? NEW : at.id
+  const draft = key === undefined ? undefined : draftOf(key)
+  /** Back to the list, when what was open is there no more. */
+  const leave = (without: boolean) => {
+    setGone(without)
+    setAt({ at: "list" })
+  }
+  const lost = "id" in at && held === undefined && suggestion === undefined
+  if (lost && draft === undefined) leave(true)
 
   // The focus goes where the owner went: into what opened, or back to the row it opened from. What
   // a save came to takes it itself.
@@ -164,7 +179,7 @@ function Ready({
   React.useEffect(() => {
     if (mounted.current) moved()
     mounted.current = true
-  }, [at])
+  }, [at, lost])
 
   const go = (to: View) => {
     saver.say(null)
@@ -208,18 +223,10 @@ function Ready({
           saver={saver}
           now={now}
           back={back}
-          // One that says what is in force is no draft: it would undo a change made elsewhere.
-          onDraft={(next) =>
-            setDraft(
-              held.routine.id,
-              next === undefined || sameRoutine(next.routine, held.routine)
-                ? undefined
-                : next
-            )
-          }
+          onDraft={(next) => setDraft(held.routine.id, next)}
           onDeleted={() => {
             setDraft(held.routine.id, undefined)
-            setAt({ at: "list" })
+            leave(false)
           }}
         >
           <Unverified view={view} />
@@ -235,32 +242,35 @@ function Ready({
           saver={saver}
           now={now}
           back={back}
-          onDraft={(next) => setDraft(suggestion.id, next)}
+          onDraft={(next) =>
+            setDraft(suggestion.id, { ...next, from: suggestion.routine })
+          }
           onSaved={() => shown(suggestion.id, suggestion.id)}
           onDeclined={() => {
             setDraft(suggestion.id, undefined)
-            setAt({ at: "list" })
+            leave(false)
             saver.say({ role: "status", text: "Turned down." })
           }}
         />
       )
-    // One that is gone from the list, with what the owner wrote in it, can be turned on again.
-    if (draft !== undefined)
+    if (key !== undefined && draft !== undefined)
       return (
         <UnsavedRoutine
           write={draft}
           routines={routines}
           saver={saver}
           now={now}
-          onWrite={(next) => setDraft("id" in at ? at.id : NEW, next)}
-          onSaved={({ id }) => shown(id, "id" in at ? at.id : NEW)}
+          // One that had an id keeps it.
+          {...(lost ? { finish: (made) => made } : {})}
+          onWrite={(next) => setDraft(key, { ...next, from: draft.from })}
+          onSaved={({ id }) => shown(id, key)}
           aside={
             <Button
               variant="outline"
               className="min-h-11"
               disabled={saver.busy}
               onClick={() => {
-                setDraft("id" in at ? at.id : NEW, undefined)
+                setDraft(key, undefined)
                 go(at.at === "new" ? { at: "new" } : { at: "list" })
               }}
             >
@@ -270,6 +280,12 @@ function Ready({
         >
           {back}
           <Unverified view={view} />
+          {lost && view.verified ? (
+            <ListNote>
+              This routine was removed somewhere else. Turn it on to have it
+              back.
+            </ListNote>
+          ) : null}
         </UnsavedRoutine>
       )
     if (at.at === "new")
@@ -278,7 +294,7 @@ function Ready({
           {back}
           <RoutineSentenceForm
             onStart={(write) => {
-              setDraft(NEW, write)
+              setDraft(NEW, { ...write, from: write.routine })
               go({ at: "new" })
             }}
           />
@@ -287,12 +303,14 @@ function Ready({
     return (
       <>
         <Unverified view={view} />
-        {gone ? <ListNote>That routine is no longer here.</ListNote> : null}
+        {gone && !said ? (
+          <ListNote>That routine is no longer here.</ListNote>
+        ) : null}
         <RoutineList
           routines={routines}
           saver={saver}
           now={now}
-          unsaved={new Set(drafts.keys())}
+          unsaved={(id) => draftOf(id) !== undefined}
           onSuggested={({ id }) => go({ at: "suggested", id })}
           onRoutine={(id) => go({ at: "one", id })}
           onNew={() => go({ at: "new" })}

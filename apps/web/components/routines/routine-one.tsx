@@ -6,7 +6,9 @@ import { Ellipsis } from "lucide-react"
 import {
   localParts,
   type CoreApiRoutines,
+  type GateRoutine,
   type GateRoutineInForce,
+  type GateRoutinesView,
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
@@ -15,7 +17,13 @@ import { RoutineBody, type Write } from "@/components/routines/routine-body"
 import { RoutineRuns, startRun } from "@/components/routines/routine-runs"
 import type { RoutineSaver } from "@/components/routines/use-routine-save"
 import type { Routines } from "@/hooks/use-routines"
-import { sameRoutine, withRoutine, type Place } from "@/lib/routines/edit"
+import {
+  carriedOver,
+  same,
+  withChange,
+  type Change,
+  type Place,
+} from "@/lib/routines/edit"
 import { comingRuns, pastRuns } from "@/lib/routines/runs"
 
 /** How many coming runs the line shows. */
@@ -131,6 +139,9 @@ function More({
   )
 }
 
+/** A changed routine that is not saved yet, and the one it was made from. */
+export type Draft = Write & Change
+
 /** One routine in force: its runs, its sentence, and what the owner is changing in it. */
 export function RoutineOne({
   held,
@@ -144,35 +155,40 @@ export function RoutineOne({
   onDeleted,
 }: {
   held: GateRoutineInForce
-  /** What the owner has changed and not saved. */
-  draft: Write | undefined
+  /** What the owner has changed and not saved, over the routine as it is now. */
+  draft: Draft | undefined
   routines: Routines
   saver: RoutineSaver
   now: Date
   back: React.ReactNode
   children?: React.ReactNode
-  onDraft: (draft: Write | undefined) => void
+  onDraft: (draft: Draft | undefined) => void
   onDeleted: () => void
 }) {
   const { routine: saved } = held
   const { view, runs, timezone, refresh } = routines
   const [place, setPlace] = React.useState<Place | null>(null)
   const [picked, setPicked] = React.useState<string>()
-  const write = draft ?? { routine: saved, open: [] }
-  const { routine } = write
-  const changed = !sameRoutine(routine, saved)
+  const changed = draft !== undefined
+  const write = draft ?? { from: saved, routine: saved, open: [] }
+  const { from, routine } = write
   const core = runs?.routines.find(({ id }) => id === saved.id)
 
   const past = pastRuns(saved.id, core, view.proposals)
   const ended = changed ? undefined : core?.ended
+  // Another start makes core count anew, and so does another end.
+  const starts = same(routine.when, saved.when)
+  const counted =
+    starts && same(routine.ends, saved.ends) ? (core?.runs ?? 0) : 0
   const coming =
     ended === undefined
       ? comingRuns(routine, {
           timezone,
           now,
           count: COMING_SHOWN,
-          ...(core === undefined ? {} : { runs: core.runs }),
-          ...(core?.next === undefined ? {} : { next: core.next }),
+          runs: counted,
+          next: starts ? core?.next : undefined,
+          had: past,
         })
       : []
   const comes =
@@ -192,13 +208,21 @@ export function RoutineOne({
   const day =
     coming.find((at) => at.toISOString() === selected) ?? coming[0] ?? now
 
-  /** Saves the routine in force with only this changed, and leaves what is being written. */
+  /** The routine in a newer list. It is said when that has it no more. */
+  const standing = (newer: GateRoutinesView): GateRoutine | undefined => {
+    const now = newer.routines.find((one) => one.routine.id === saved.id)
+    if (now === undefined && newer.verified)
+      saver.say({
+        role: "alert",
+        text: "Not saved, because this routine was deleted somewhere else.",
+      })
+    return now?.routine
+  }
+  /** Saves the routine with only this changed, and leaves what is being written. */
   const turn = (on: boolean) =>
     saver.save(
-      (list) => withRoutine(list, { ...saved, on }),
-      on ? "It goes on." : "It is paused.",
-      () =>
-        onDraft(changed ? { ...write, routine: { ...routine, on } } : undefined)
+      (list) => withChange(list, { from: saved, routine: { ...saved, on } }),
+      { said: on ? "It goes on." : "It is paused.", stale: standing }
     )
 
   return (
@@ -212,6 +236,7 @@ export function RoutineOne({
       now={now}
       date={localParts(day, timezone).date}
       place={place}
+      more={counted === 0 && past.some(({ state }) => state !== "skipped")}
       {...(changed ? { action: "Save" } : saved.on ? {} : { action: "Resume" })}
       aside={
         changed ? (
@@ -229,18 +254,24 @@ export function RoutineOne({
           </Button>
         ) : undefined
       }
-      onWrite={onDraft}
+      onWrite={(next) => onDraft({ ...next, from })}
       onPlace={setPlace}
       onSave={(next) =>
         changed
-          ? saver.save(
-              (list) => withRoutine(list, next),
-              "Saved.",
-              () => {
+          ? saver.save((list) => withChange(list, { from, routine: next }), {
+              said: "Saved.",
+              done: () => {
                 setPlace(null)
                 onDraft(undefined)
-              }
-            )
+              },
+              // They were told of what changed on both sides, so theirs goes over it the next time.
+              stale: (newer) => {
+                const now = standing(newer)
+                if (now === undefined) return
+                const change = carriedOver({ from, routine: next }, now)
+                onDraft({ ...write, ...change, from: now })
+              },
+            })
           : turn(true)
       }
     >
@@ -253,11 +284,10 @@ export function RoutineOne({
           onRename={() => setPlace({ blank: "name" })}
           onPause={() => turn(false)}
           onDelete={() =>
-            saver.save(
-              (list) => list.filter(({ id }) => id !== saved.id),
-              `${saved.name} is deleted.`,
-              onDeleted
-            )
+            saver.save((list) => list.filter(({ id }) => id !== saved.id), {
+              said: `${saved.name} is deleted.`,
+              done: onDeleted,
+            })
           }
         />
       </div>

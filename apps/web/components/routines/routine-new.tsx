@@ -53,10 +53,11 @@ export function UnsavedRoutine({
   onSaved: (routine: GateRoutine) => void
 }) {
   const [place, setPlace] = React.useState<Place | null>(null)
+  const others = routines.view.routines.map(({ routine }) => routine)
   return (
     <RoutineBody
       write={write}
-      others={routines.view.routines.map(({ routine }) => routine)}
+      others={others}
       routines={routines}
       saver={saver}
       now={now}
@@ -69,10 +70,13 @@ export function UnsavedRoutine({
       onPlace={setPlace}
       onSave={(routine) => {
         const made = { ...finish(routine), on: true }
+        const has = (list: readonly GateRoutine[]) =>
+          list.some(({ id }) => id === made.id)
         return saver.save(
-          (list) => withRoutine(list, made),
-          `${made.name} is on.`,
-          () => onSaved(made)
+          // One that was turned on elsewhere meanwhile is looked at first.
+          (list) =>
+            has(list) && !has(others) ? undefined : withRoutine(list, made),
+          { said: `${made.name} is on.`, done: () => onSaved(made) }
         )
       }}
     >

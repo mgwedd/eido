@@ -21,6 +21,11 @@ import {
 } from "@/lib/routines/api"
 import { deviceTimezone } from "@/lib/routines/dates"
 
+/** A new list made from the one in force, or undefined when the owner has to look at that first. */
+export type ListChange = (
+  routines: readonly GateRoutine[]
+) => GateRoutine[] | undefined
+
 /** What the cards of the routines work with once the gate's list is there. */
 export type Routines = {
   view: GateRoutinesView
@@ -32,10 +37,11 @@ export type Routines = {
   accounts: readonly MailAccount[] | null | undefined
   /** Reads everything again, behind what is on screen. */
   refresh: () => void
-  /** Puts in force what `change` makes of the list on screen. */
-  save: (
-    change: (routines: readonly GateRoutine[]) => GateRoutine[]
-  ) => Promise<RoutinesSave>
+  /**
+   * Puts in force what `change` makes of the list there is. Without an answer from it nothing is
+   * sent, and the save is stale.
+   */
+  save: (change: ListChange) => Promise<RoutinesSave>
   /** Takes a suggestion away; false when that was not recorded. */
   decline: (id: string) => Promise<boolean>
 }
@@ -105,6 +111,19 @@ export function useRoutines(): { load: Load; retry: () => void } {
     readAgain()
     changed()
   }
+  /** Sends the list that `change` makes of this one, and once more over a newer one it can read. */
+  const send = async (
+    change: ListChange,
+    over: GateRoutinesView,
+    again: boolean
+  ): Promise<RoutinesSave> => {
+    const routines = change(over.routines.map(({ routine }) => routine))
+    if (routines === undefined) return { status: "stale", view: over }
+    const outcome = await saveRoutines({ routines, replaces: over.hash })
+    return again && outcome.status === "stale" && outcome.view.verified
+      ? send(change, outcome.view, false)
+      : outcome
+  }
   const settled = (outcome: RoutinesSave): RoutinesSave => {
     if (outcome.status === "saved" || outcome.status === "stale")
       adopt(outcome.view)
@@ -127,12 +146,7 @@ export function useRoutines(): { load: Load; retry: () => void } {
         refresh: readAgain,
         save: async (change) => {
           sent.current += 1
-          return settled(
-            await saveRoutines({
-              routines: change(view.routines.map(({ routine }) => routine)),
-              replaces: view.hash,
-            })
-          )
+          return settled(await send(change, view, true))
         },
         decline: async (id) => {
           sent.current += 1

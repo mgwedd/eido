@@ -78,6 +78,7 @@ When someone wrote a password down in a mail, a text or a note, My day says so i
 A routine is something eido does by itself: at a time that repeats, when mail from someone arrives or answers you, or before a bill is due (`docs/adr/0026-routines.md`). The morning brief is the one it starts with.
 
 - **Turning one on, changing, pausing and deleting it take a tap**, since a routine opens nothing.
+- **Changed on two devices:** a save keeps what you changed elsewhere meanwhile. If the same part changed in both places, the card says so and waits for a second tap. A routine that was deleted elsewhere does not come back unless you turn it on.
 - **A routine may do no more than eido may.** Each change it wants is decided by your access rules at that moment. A to-do runs if you let eido add those. An email waits for your passkey every single time. Anything the model wrote waits for you too.
 - **Emails and to-dos in your own words stay your words.** Only dates are filled in, such as {month} or {next 5}. Nothing from a mail or a file gets into them.
 - **It runs once for each day, mail or bill it is for**, however often the Mac restarts. Mail or bills start one at most 20 times a day, and what is more waits for the next day.

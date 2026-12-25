@@ -118,6 +118,7 @@ export function RoutineBody({
   date,
   place,
   named = false,
+  more = false,
   action,
   aside,
   children,
@@ -137,6 +138,8 @@ export function RoutineBody({
   place: Place | null
   /** Whether its name stands over the sentence. */
   named?: boolean
+  /** Whether it ran before its end began to count, and not since. */
+  more?: boolean
   /** What saving it is called. Absent when there is nothing to save. */
   action?: string
   /** The other buttons beside it. */
@@ -195,6 +198,7 @@ export function RoutineBody({
       <RoutineSentence
         routine={routine}
         named={named}
+        more={more}
         gaps={gaps}
         open={place}
         panelId={`${id}-panel`}
