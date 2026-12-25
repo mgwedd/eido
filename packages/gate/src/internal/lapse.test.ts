@@ -305,6 +305,39 @@ describe("invariant: a proposal waits no longer than its kind has", () => {
   })
 })
 
+describe("invariant: a status never says when an event begins that the owner may hide", () => {
+  it("tells of a change to an event only that it lapsed", () => {
+    openRules(s.db, 1)
+    const id = waiting(sample("calendar.delete"), {
+      party: "claude",
+      eventStart: from(5 * HOUR),
+    })
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
+    wait(5 * HOUR)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
+  })
+
+  it("tells the time of an event it proposed itself, until the owner changed it", () => {
+    openRules(s.db, 1)
+    const event = (hours: number) =>
+      sample("calendar.create", {
+        start: from(hours * HOUR),
+        end: from((hours + 1) * HOUR),
+      })
+    const id = waiting(event(5), { party: "claude" })
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
+      state: "pending",
+      lapsesAt: from(5 * HOUR),
+    })
+    const edited = editIntent(s.db, s.policy, id, event(3), "approver")
+    expect(edited.ok).toBe(true)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
+      state: "pending",
+      edited: true,
+    })
+  })
+})
+
 describe("invariant: a lapsed proposal is never signed, tapped, edited or run", () => {
   it("refuses a signature that comes too late, and says why", async () => {
     const id = waiting(email())

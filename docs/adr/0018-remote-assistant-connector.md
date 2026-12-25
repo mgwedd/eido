@@ -86,7 +86,7 @@ Every proposing tool requires a `request_key`, made up by the client before its 
 
 A proposal lapses when nobody decides it in the time its kind has, when the event it changes begins, or when someone writes in the conversation it answers (`docs/gate-executor.md`). `proposal_status` says `lapsed` with a reason code, and `lapsesAt` for one that waits.
 
-What leaves the Mac by this: the time at which a proposal lapses, and that the conversation a party's own reply answers has moved on or that the event of its own change has begun. No content, and nothing about a proposal of another party. Rejected: keys the server makes up (a client that lost the answer never saw it), and matching by content alone (two like changes can both be wanted).
+What leaves the Mac by this: the time at which a proposal lapses, that the conversation a party's own reply answers has moved on or that the event it proposed has begun, and, with the reason `restored`, that eido was put back from a backup, so that nothing is proposed twice. When an event that is there already begins may be hidden from the party, so of a change to one neither the time nor the reason is said, only that it lapsed. No content, and nothing about a proposal of another party. Rejected: keys the server makes up (a client that lost the answer never saw it), and matching by content alone (two like changes can both be wanted).
 
 ## Amendment: one call after a break
 
@@ -100,3 +100,12 @@ After the Mac or the connection was away, the assistant had to call every read t
 - **Dates that are hidden.** Items come in the order they changed, so those whose date is hidden come last, as in the lists. That one changed since the last call is what the call is for, and it is said of these too.
 
 The boundary changes: a keyed name for each item given, that an item given before is gone, and for each source that is still syncing in an open area its name and when it was last read, can now reach the assistant.
+
+## Amendment: proposals as a group, and one status answer
+
+After an outage a client also has several changes to propose, and no way to tell why nothing answered (#1477).
+
+- **`propose_group`** takes up to ten proposals. Each names a proposing tool, its arguments and a `request_key`, and goes through that tool as if it had come alone: the same checks, rules, tier and audit row, and an approval of its own. The group counts as that many calls. Whether they all fit is settled before the first one runs, so a group is never cut in half by a limit. One that is refused stops none of the others, and the whole group can be sent again: its keys find what was proposed.
+- **`connector_health`** also says when core last read each source, whether it is still catching up, how many changes wait in the areas open to the party, and when eido was last away and why, in one word: it was stopped, it crashed, the Mac slept or restarted, or the relay was out of reach. The gate notes each minute that it is awake (`outages`, `gate_awake`); the reason is worked out from that and from when the Mac started.
+
+What leaves the Mac by this: the times at which sources were read, and when and why eido was last away. That says when the Mac is awake, which a client that calls every minute can tell already. Rejected: one approval for a whole group, since the owner decides on each change.

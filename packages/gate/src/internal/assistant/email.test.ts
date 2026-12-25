@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
 import { simpleParser } from "mailparser"
 import { batchEligible } from "../batch-kinds"
+import { COPY_MARK } from "../control-db"
 import { createExecutor } from "../executor"
 import { gmailWriteTransport } from "../gmail-transport"
 import { GMAIL_WRITERS } from "../gmail-writers"
@@ -17,6 +18,7 @@ import {
   transition,
 } from "../intents"
 import type { ProposeInput } from "../intents"
+import { settleRestored } from "../restored"
 import { mailSenders } from "../mail-senders"
 import type { MailSender } from "../mail-senders"
 import { mailsSentUnasked } from "../mail-unasked"
@@ -536,6 +538,18 @@ describe("the email rules", () => {
     expect(m.gmail.sent).toHaveLength(1)
   })
 
+  it("invariant: never send unasked what was approved before the database was put back from a backup", async () => {
+    const m = await made(1)
+    decidePending(m.s.db, (await m.email()).id, "approved", "approver")
+    m.sign(1, { allow: ["example.com"] })
+    expect((await m.email({ subject: "First" })).state).toBe("executed")
+    m.s.db.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
+    expect(settleRestored(m.s.db)).toBe(1)
+    const again = await m.email()
+    expect(again.state).toBe("pending")
+    expect(m.note(again.id)).toContain("already sent once")
+  })
+
   it("never send what the owner turned down or changed before, however it is written again", async () => {
     const m = await made(1, { allow: ["example.com"] })
     expect((await m.email({ subject: "First" })).state).toBe("executed")
@@ -553,7 +567,9 @@ describe("the email rules", () => {
     ]) {
       const { id, state } = await m.email(again)
       expect(state).toBe("pending")
-      expect(m.note(id)).toContain("You turned down or changed an email")
+      expect(m.note(id)).toContain(
+        "You turned down, changed or did not answer an email"
+      )
     }
     expect((await m.email({ subject: "Third" })).state).toBe("executed")
     expect(m.gmail.sent).toHaveLength(2)

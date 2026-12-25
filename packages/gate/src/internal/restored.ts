@@ -1,8 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
-import { COPY_MARK } from "./control-db"
-import { RESTORED_ACTION, letGo, unfinished } from "./intents"
+import { COPY_MARK, RESTORED_ACTION, RESTORED_REASON } from "./control-db"
+import { letGo, unfinished } from "./intents"
 import { atomically } from "./transaction"
 
 // After a restore from a backup the database stands where it stood when the backup was made. What
@@ -10,9 +10,6 @@ import { atomically } from "./transaction"
 // twice. So everything that waits is let go, and the sessions of that day end. The backup marks
 // each copy it makes of this file (infra/backup/copy-database.ts), and a marked file is one that
 // was put back. What ended before the backup is not offered again either (`endedBeforeRestore`).
-
-/** Why a proposal ended: the reason on its last history row. */
-export const RESTORED_REASON = "restored"
 
 /** Settles a database that came out of a backup. Answers how many proposals it let go. */
 export function settleRestored(db: DatabaseSync): number | undefined {
