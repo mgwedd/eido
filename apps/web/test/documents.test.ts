@@ -40,6 +40,13 @@ describe("documents lib", () => {
       "Gmail"
     )
     expect(
+      formatDocumentSource(
+        "gmail",
+        "Rental",
+        "application/x-eido-mail-not-read"
+      )
+    ).toBe("Gmail")
+    expect(
       formatDocumentSource("proton-mail", "Rental", "application/pdf")
     ).toBe("Proton attachment")
     expect(formatDocumentSource("google-drive")).toBe("Drive")
@@ -52,6 +59,7 @@ describe("documents lib", () => {
     expect(type("application/x-eido-things-todo")).toBe("To-do")
     expect(type("application/x-eido-calendar-event")).toBe("Event")
     expect(type("application/x-eido-message")).toBe("Text message")
+    expect(type("application/x-eido-mail-not-read")).toBe("Email, not read")
     expect(type("application/pdf")).toBe("application/pdf")
     expect(type("application/x-eido-things-todo", "invoice")).toBe("invoice")
   })

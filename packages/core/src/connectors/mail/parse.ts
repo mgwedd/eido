@@ -37,13 +37,22 @@ export type ParsedMessage = {
   attachments: ParsedAttachment[]
 }
 
+// Every word of a name is stored to find it by, with the whole name, and an address without a name is
+// its own. No address that mail can be sent to is as long.
+const MAX_NAME_CHARS = 200
+const MAX_ADDRESS_CHARS = 320
+const MAX_MAILBOXES = 1000
+
 function mailboxes(addresses: Address[] | Address | undefined): Mailbox[] {
   const list = addresses === undefined ? [] : [addresses].flat()
-  return list.flatMap((a) =>
-    a.group !== undefined
-      ? mailboxes(a.group)
-      : [{ ...(a.name === "" ? {} : { name: a.name }), address: a.address }]
-  )
+  return list
+    .flatMap((a): Mailbox[] => {
+      if (a.group !== undefined) return mailboxes(a.group)
+      const name = a.name.slice(0, MAX_NAME_CHARS)
+      const address = a.address.length > MAX_ADDRESS_CHARS ? "" : a.address
+      return [{ ...(name === "" ? {} : { name }), address }]
+    })
+    .slice(0, MAX_MAILBOXES)
 }
 
 function bytes(content: ArrayBuffer | Uint8Array | string): Uint8Array {
@@ -96,6 +105,47 @@ export async function parseMessage(
       mime: a.mimeType,
       content: bytes(a.content),
     })),
+  }
+}
+
+/** The kind of a message whose text could not be read. No part of Eido takes it for mail to act on. */
+export const UNREAD_MIME = "application/x-eido-mail-not-read"
+const UNREAD_TEXT =
+  "Eido could not read this message. Open it in your mail app."
+
+const MAX_HEAD_BYTES = 256 * 1024
+const MAX_HEAD_LINES = 1000
+
+/** The header lines of `raw`, as a message with no body. */
+function headOf(raw: Uint8Array): Uint8Array {
+  const lines = Buffer.from(raw.subarray(0, MAX_HEAD_BYTES))
+    .toString("latin1")
+    .split("\n", MAX_HEAD_LINES)
+  // Without a blank line there is no telling whether the last one is whole, and it is left out.
+  const end = lines.findIndex((line) => line.trim() === "")
+  return Buffer.from(`${lines.slice(0, end).join("\n")}\n\n`, "latin1")
+}
+
+export type ReadMessage = {
+  parsed: ParsedMessage
+  /** `message/rfc822`, or `UNREAD_MIME` for one that is known by its headers alone. */
+  mime: string
+}
+
+/**
+ * Reads a message a sync brought in, whatever it holds. One that cannot be parsed, because it nests
+ * its parts without end for example, keeps its headers and says so in place of its text: a sync that
+ * stopped at it would never read the mail after it.
+ */
+export async function readMessage(raw: Uint8Array): Promise<ReadMessage> {
+  try {
+    return { parsed: await parseMessage(raw), mime: "message/rfc822" }
+  } catch {
+    const parsed = await parseMessage(headOf(raw))
+    return {
+      parsed: { ...parsed, text: UNREAD_TEXT, attachments: [] },
+      mime: UNREAD_MIME,
+    }
   }
 }
 

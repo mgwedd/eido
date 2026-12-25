@@ -10,7 +10,7 @@ import { CONNECTOR_NAME } from "./manifest"
 import {
   isPdfMime,
   isTextMime,
-  parseMessage,
+  readMessage,
   attachmentText,
 } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
@@ -102,7 +102,7 @@ async function toDocuments(
   knownDomains: ReadonlySet<string>,
   parserFor: (messageId: string | undefined) => Parser | undefined
 ): Promise<IndexedDocument[]> {
-  const parsed = await parseMessage(raw)
+  const { parsed, mime } = await readMessage(raw)
   // Chosen once the Message-ID is known, so a message the sync skips never costs a PDF parse.
   const parser = parserFor(parsed.messageId)
   // The owner's own mail is not checked: a reply quoting a phishing mail would be flagged as one.
@@ -118,7 +118,7 @@ async function toDocuments(
     sha256: contentHash,
     source: CONNECTOR,
     sourceRef: key,
-    mime: "message/rfc822",
+    mime,
     entityId,
     body: parsed.text,
     title: parsed.subject,

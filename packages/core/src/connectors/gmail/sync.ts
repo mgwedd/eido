@@ -5,7 +5,7 @@ import type { IndexedDocument } from "../../index/index"
 import { ingestEntityId } from "../ingest-entity"
 import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount } from "../ingest-entity"
-import { isPdfMime, attachmentText, parseMessage } from "../mail/parse"
+import { isPdfMime, attachmentText, readMessage } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
 import {
   GMAIL_SENT_LABEL,
@@ -69,7 +69,7 @@ async function toDocuments(
   parser: Parser | undefined,
   mailboxId: string
 ): Promise<IndexedDocument[]> {
-  const parsed = await parseMessage(message.raw)
+  const { parsed, mime } = await readMessage(message.raw)
   const contentHash = sha256(message.raw)
   const occurredAt =
     parsed.date ??
@@ -81,7 +81,7 @@ async function toDocuments(
     source: GMAIL_SOURCE,
     // Gmail's message id: stable for the life of the message, and what write verbs take.
     sourceRef: message.id,
-    mime: "message/rfc822",
+    mime,
     entityId,
     title: parsed.subject,
     body: parsed.text,

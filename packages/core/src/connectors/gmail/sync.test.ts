@@ -228,6 +228,35 @@ describe("initial sync", () => {
     expect(cursor()).toEqual({ historyId: "1003" })
   })
 
+  test("keeps a message it cannot read by its headers and stores the rest", async () => {
+    seedInbox(gmail, 1)
+    gmail.add({
+      id: "gm-bad",
+      threadId: "th-bad",
+      labelIds: ["INBOX"],
+      raw: [
+        "From: ada@example.com",
+        "Subject: Nested",
+        ...Array.from({ length: 300 }, (_, i) => [
+          `Content-Type: multipart/mixed; boundary="b${String(i)}"`,
+          "",
+          `--b${String(i)}`,
+        ]).flat(),
+        "",
+        "hi",
+      ].join("\r\n"),
+    })
+    seedInbox(gmail, 1, 2)
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    expect(storedIds()).toEqual(["gm-001", "gm-002", "gm-bad"])
+    expect(search(db, { text: "nested" })).toMatchObject([
+      { sourceRef: "gm-bad", title: "Nested" },
+    ])
+    expect(
+      db.prepare("SELECT mime FROM documents WHERE source_ref = 'gm-bad'").get()
+    ).toEqual({ mime: "application/x-eido-mail-not-read" })
+  })
+
   test("stops at a message the gate could not fetch, without moving the cursor", async () => {
     seedInbox(gmail, 2)
     gmail.failOnce(
