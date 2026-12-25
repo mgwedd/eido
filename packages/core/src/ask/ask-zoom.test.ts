@@ -63,6 +63,7 @@ function deps(
   extra: Partial<AskDeps> = {}
 ): AskDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue: m.queue,
     budgetTokens: 3000,

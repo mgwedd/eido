@@ -78,7 +78,8 @@ test("no text names a page that is gone", () => {
           .map((text) => `${relative(repo, path)}: ${text}`)
       )
   ).toEqual([])
-})
+  // It reads every file of the app, which takes a busy machine a while.
+}, 30_000)
 
 test("the texts of a file are what it writes out, and not its code or comments", () => {
   expect(

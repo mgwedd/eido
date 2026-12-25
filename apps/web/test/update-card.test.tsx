@@ -2,6 +2,7 @@
 import { beforeEach, expect, test, vi } from "vitest"
 import type { StackUpdate } from "@eido/schemas"
 import UpdateCard from "@/components/update/update-card"
+import { updateFollowed } from "@/lib/update/watch"
 import {
   json,
   offline,
@@ -343,6 +344,8 @@ test("an update that went back is told on this page, and marked as seen once sho
   }
   const gate = await open(table)
   expect(title()).toBe("Going back to the version before")
+  // The banner and the page's own reload leave the page to this card for as long.
+  expect(updateFollowed()).toBe(true)
   table["/update"] = json(
     update({
       last: last({
@@ -359,6 +362,7 @@ test("an update that went back is told on this page, and marked as seen once sho
   // What it would have brought is not here, so it is not told as new.
   expect(card.text()).not.toContain("Bills in view")
   expect(replace).not.toHaveBeenCalled()
+  expect(updateFollowed()).toBe(false)
   expect(gate.posted("/update/seen")).toEqual([{}])
   expect(card.button("Look for updates")).toBeDefined()
 })

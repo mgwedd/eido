@@ -178,13 +178,46 @@ describe("proposing an Apple event or reminder create", () => {
     expect(h.gate.proposals).toEqual([])
   })
 
-  test("what could be proposed stands when an app could not be read", async () => {
+  test("what could be proposed stands, and the app that could not be read is named", async () => {
     const h = await setup([reply([TODO])], {
       client: fakeClient({
         listReminderLists: () => Promise.reject(new Error("helper down")),
       }),
     })
     const result = await run(h, "Remind me and add a todo to call Cleo")
+    expect(result).toMatchObject({
+      status: "proposed",
+      reason: "reminders_unread",
+    })
+  })
+
+  test.each([
+    ["Reminders", "listReminderLists", EVENT, "reminders_unread"],
+    ["Calendar", "listCalendars", REMINDER, "calendar_unread"],
+  ] as const)(
+    "a request for both with %s down proposes the other and names it",
+    async (_name, list, intent, reason) => {
+      const h = await setup([reply([intent]), choice("1")], {
+        client: fakeClient({
+          [list]: () => Promise.reject(new Error("helper down")),
+        }),
+      })
+      const result = await run(
+        h,
+        "Add lunch with Cleo to my calendar and remind me to call her"
+      )
+      expect(result).toMatchObject({ status: "proposed", reason })
+      expect(h.gate.proposals.map((p) => p.intent)).toEqual([intent])
+    }
+  )
+
+  test("a request that needs only the app that answers says nothing of the other", async () => {
+    const h = await setup([reply([REMINDER])], {
+      client: fakeClient({
+        listCalendars: () => Promise.reject(new Error("helper down")),
+      }),
+    })
+    const result = await run(h, "Remind me about the meeting with Cleo")
     expect(result.status).toBe("proposed")
     expect(result.reason).toBeUndefined()
   })

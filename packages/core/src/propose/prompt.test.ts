@@ -4,6 +4,7 @@ import { COMPACTION_LEGEND } from "../context/compact"
 import type { ContextPack } from "../context/pack-store"
 import { fence, plainContent, toMaterial } from "../inference/fence"
 import {
+  ownersTimesNote,
   buildProposalRequest,
   PROPOSE_SYSTEM_PROMPT,
   replySchemaFor,
@@ -12,6 +13,8 @@ import {
   APPLE_REMINDER_COMPLETE_NOTE,
   TODO_ARG_ORDER_NOTE,
 } from "./prompt"
+
+const NOW = new Date("2030-06-01T12:00:00Z")
 
 const pack: ContextPack = {
   id: "cp_0123456789abcdef0123456789abcdef",
@@ -64,6 +67,8 @@ describe("buildProposalRequest", () => {
 
   test("keeps request text and pack out of the stable prefix", () => {
     const request = buildProposalRequest({
+      timezone: "Etc/UTC",
+      now: NOW,
       request: "Dolor sit",
       pack,
       referable: [],
@@ -84,6 +89,8 @@ describe("buildProposalRequest", () => {
         "",
         "Intent kinds offered for this request: (none)",
         "",
+        "It is now Saturday, June 1, 2030, 12:00 PM (Etc/UTC).",
+        "",
         "Owner request:\nDolor sit",
       ].join("\n")
     )
@@ -91,7 +98,14 @@ describe("buildProposalRequest", () => {
 
   test("the retry note comes last, after the owner request", () => {
     const request = buildProposalRequest(
-      { request: "Dolor sit", pack, referable: [], kinds: ["mail.send"] },
+      {
+        timezone: "Etc/UTC",
+        now: NOW,
+        request: "Dolor sit",
+        pack,
+        referable: [],
+        kinds: ["mail.send"],
+      },
       [{ code: "schema_mismatch", path: "$.intents" }]
     )
     const text = plainContent(request.messages[0]?.content ?? "", "B")
@@ -100,6 +114,8 @@ describe("buildProposalRequest", () => {
         '</material id="B">',
         "",
         "Intent kinds offered for this request: mail.send",
+        "",
+        "It is now Saturday, June 1, 2030, 12:00 PM (Etc/UTC).",
         "",
         "Owner request:\nDolor sit",
         "",
@@ -110,6 +126,8 @@ describe("buildProposalRequest", () => {
 
   test("the system prefix carries the legend once and the pack block does not", () => {
     const request = buildProposalRequest({
+      timezone: "Etc/UTC",
+      now: NOW,
       request: "x",
       pack,
       referable: [],
@@ -207,6 +225,8 @@ describe("replySchemaFor", () => {
 
   test("a request with a Todos block carries the narrowed schema", () => {
     const request = buildProposalRequest({
+      timezone: "Etc/UTC",
+      now: NOW,
       request: "Update the dentist todo.",
       pack,
       referable: [],
@@ -218,6 +238,8 @@ describe("replySchemaFor", () => {
 
   test("a request without a Todos block carries the full schema", () => {
     const request = buildProposalRequest({
+      timezone: "Etc/UTC",
+      now: NOW,
       request: "Archive it.",
       pack,
       referable: [],
@@ -228,6 +250,8 @@ describe("replySchemaFor", () => {
 
   test("a request with a Todos block gets the args-order note right after the owner request", () => {
     const request = buildProposalRequest({
+      timezone: "Etc/UTC",
+      now: NOW,
       request: "Update the dentist todo.",
       pack,
       referable: [],
@@ -245,6 +269,8 @@ describe("replySchemaFor", () => {
 
   test("a request without a Todos block gets no args-order note, and the stable prefix never carries it", () => {
     const request = buildProposalRequest({
+      timezone: "Etc/UTC",
+      now: NOW,
       request: "Archive it.",
       pack,
       referable: [],
@@ -262,6 +288,8 @@ describe("buildProposalRequest apple event update note", () => {
     const build = (kinds: string[]) =>
       plainContent(
         buildProposalRequest({
+          timezone: "Etc/UTC",
+          now: NOW,
           request: "Move the dentist appointment.",
           pack,
           referable: [],
@@ -271,7 +299,7 @@ describe("buildProposalRequest apple event update note", () => {
       )
     const offered = build(["apple.event_update"])
     expect(offered.slice(offered.indexOf("Owner request:"))).toBe(
-      `Owner request:\nMove the dentist appointment.\n\n${APPLE_EVENT_UPDATE_NOTE}`
+      `Owner request:\nMove the dentist appointment.\n\n${ownersTimesNote(NOW, "Etc/UTC")}\n\n${APPLE_EVENT_UPDATE_NOTE}`
     )
     expect(build(["calendar.edit"])).not.toContain(APPLE_EVENT_UPDATE_NOTE)
     expect(PROPOSE_SYSTEM_PROMPT).not.toContain(APPLE_EVENT_UPDATE_NOTE)
@@ -286,6 +314,8 @@ describe("buildProposalRequest apple reminder complete", () => {
   const build = (kinds: string[], withBlock = true) =>
     plainContent(
       buildProposalRequest({
+        timezone: "Etc/UTC",
+        now: NOW,
         request: "Mark the passport reminder as done.",
         pack,
         referable: [],

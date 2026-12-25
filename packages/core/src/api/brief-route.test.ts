@@ -65,7 +65,8 @@ function stored(forDate: string, over: Partial<Brief> = {}): Brief {
       windowEnd: `${forDate}T06:00:00.000Z`,
       skipped: 0,
     },
-    coverageLine: "Read 212 new messages and 5 of 6 documents since yesterday.",
+    coverageLine:
+      "Looked through 212 new messages and 5 of 6 documents since yesterday.",
     ...over,
   }
 }
@@ -305,7 +306,7 @@ describe("GET /brief/latest", () => {
     expect(validateCoreApiBrief(body).ok).toBe(true)
     expect(body.lines).toEqual([])
     expect(body.coverageLine).toBe(
-      "Everything in this brief is settled. Read 0 new messages and 0 documents."
+      "Everything in this brief is settled. Looked through 0 new messages and 0 documents."
     )
   })
 

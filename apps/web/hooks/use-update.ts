@@ -8,6 +8,7 @@ import { loadUpdate, markSeen } from "@/lib/update/update"
 import {
   asked,
   followDelay,
+  followHere,
   forgetRun,
   remembered,
   rememberRun,
@@ -45,6 +46,8 @@ export function useUpdate(reload: () => void): {
     if (isFollowing(next)) rememberRun(Date.now())
     else forgetRun()
   }, [])
+  const following = isFollowing(watch)
+  React.useEffect(() => (following ? followHere() : undefined), [following])
 
   const read = React.useCallback(
     async (signal: AbortSignal) => {
@@ -62,7 +65,7 @@ export function useUpdate(reload: () => void): {
     read,
     (now, tries) => {
       if (now.status === "failed" && now.why === "expired") return null
-      if (isFollowing(watch)) return followDelay(tries)
+      if (following) return followDelay(tries)
       if (now.status === "failed") return gentle(tries)
       if (now.status !== "ready") return null
       if (now.missedSince !== null) return gentle(tries)

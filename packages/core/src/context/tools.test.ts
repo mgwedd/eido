@@ -8,6 +8,7 @@ import type { ToolDef } from "../inference/types"
 import {
   ID_DEPENDENT_THINGS_KINDS,
   detectAreas,
+  asksForEvent,
   namesEventCreation,
   namesReminderCompletion,
   namesReminderCreation,
@@ -299,6 +300,27 @@ describe("selectTools", () => {
     const reversed = names(selectTools(request, [...CATALOG].reverse()))
     expect(reversed).toEqual(forward)
     expect(forward).toEqual([...forward].sort())
+  })
+})
+
+describe("asksForEvent", () => {
+  test.each([
+    ["add lunch with Cleo to my calendar and remind me to call her", true],
+    ["remind me to call Cleo and put lunch on my calendar", true],
+    ["create a reminder to call Cleo, then schedule lunch", true],
+    ["schedule lunch with Cleo", true],
+    ["remind me about the meeting", false],
+    ["remind me to book the dentist appointment", false],
+    ["add a new reminder to check my calendar", false],
+    ["email Cleo about the meeting", false],
+    ["email Cleo about the new meeting", false],
+    ["remind me about the meeting and email Cleo the new agenda", false],
+    ["remind me about the meeting and make copies of the slides", false],
+    ["schedule the passport to-do for Friday", false],
+    ["add a to-do to plan the meeting", false],
+    ["schedule lunch with Cleo and complete the passport to-do", true],
+  ])("%s: %s", (text, asks) => {
+    expect(asksForEvent(text)).toBe(asks)
   })
 })
 

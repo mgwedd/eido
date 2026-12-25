@@ -91,6 +91,26 @@ export function forgetRun(): void {
 export const updateRuns = (): boolean =>
   remembered(Date.now()).kind === "running"
 
+let followers = 0
+const followListeners = new Set<() => void>()
+const setFollowers = (count: number) => {
+  followers = count
+  for (const listener of followListeners) listener()
+}
+
+/** A card on this page follows an update, and loads the new app itself. Returns what ends that. */
+export function followHere(): () => void {
+  setFollowers(followers + 1)
+  return () => setFollowers(followers - 1)
+}
+
+export const updateFollowed = (): boolean => followers > 0
+
+export function subscribeFollowed(listener: () => void): () => void {
+  followListeners.add(listener)
+  return () => followListeners.delete(listener)
+}
+
 /** The watch a freshly loaded page starts with. */
 export function remembered(now: number): Watch {
   try {

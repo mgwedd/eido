@@ -4,9 +4,18 @@ import { RefreshCw, Unplug, WifiOff } from "lucide-react"
 import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { useBackendsDown, useReachability } from "@/components/reachability"
+import { Button } from "@eido/ui/components/button"
+import {
+  useBackendsDown,
+  useNewerBuild,
+  useReachability,
+} from "@/components/reachability"
 import type { BackendsDown } from "@/lib/backends"
-import { updateRuns } from "@/lib/update/watch"
+import {
+  subscribeFollowed,
+  updateFollowed,
+  updateRuns,
+} from "@/lib/update/watch"
 
 /** What does not work while part of Eido is down. The rest of the page still does. */
 const DOWN_TEXT: Readonly<Record<Exclude<BackendsDown, "none">, string>> = {
@@ -27,6 +36,13 @@ function ConnectionBanner() {
     () => false
   )
   const away = reachability === "unreachable" || down !== "none"
+  // The card that follows an update loads the new app itself, once the Mac says that it is in.
+  const followed = React.useSyncExternalStore(
+    subscribeFollowed,
+    updateFollowed,
+    () => false
+  )
+  const updated = useNewerBuild() !== null && !followed
 
   return (
     <div role="status">
@@ -44,7 +60,26 @@ function ConnectionBanner() {
             Can&apos;t reach eido. Check that Tailscale is connected.
           </AlertDescription>
         </Alert>
-      ) : down === "none" ? null : (
+      ) : down === "none" ? (
+        updated ? (
+          <Alert
+            role={undefined}
+            className="items-center rounded-none border-x-0 border-t-0"
+          >
+            <RefreshCw aria-hidden />
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-x-3">
+              eido was updated.
+              <Button
+                variant="outline"
+                className="min-h-11"
+                onClick={() => window.location.reload()}
+              >
+                Reload
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : null
+      ) : (
         <Alert role={undefined} className="rounded-none border-x-0 border-t-0">
           <Unplug aria-hidden />
           <AlertDescription>{DOWN_TEXT[down]}</AlertDescription>

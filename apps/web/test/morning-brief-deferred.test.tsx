@@ -279,7 +279,7 @@ test("deferred section sits above the coverage line", () => {
     text.indexOf("Lorem ipsum dolor sit amet.")
   )
   expect(text.indexOf("Put off")).toBeLessThan(
-    text.indexOf("Read 4 new messages")
+    text.indexOf("Looked through 4 new messages")
   )
 })
 

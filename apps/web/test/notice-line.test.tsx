@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
-import { fact } from "@eido/schemas"
-import { beforeEach, describe, expect, test, vi } from "vitest"
+import { fact, type StackUpdate } from "@eido/schemas"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { ConnectionBanner } from "@/components/connection-banner"
+import { ReachabilityProvider } from "@/components/reachability"
 import { NoticeLine } from "@/components/setup/notice-line"
+import { ServerFactsProvider } from "@/components/things/server-facts"
 import { putDefaultsOff } from "@/hooks/use-access-review"
+import { BUILD_HEADER } from "@/lib/settings"
 import { firstCard, setupWasShown } from "@/lib/setup/first-card"
 import {
   cardPerTest,
@@ -15,6 +19,7 @@ import {
 import {
   changed,
   fresh,
+  last,
   offer,
   problem,
   run,
@@ -119,6 +124,46 @@ describe("the line at the chat's start", () => {
     table["/setup"] = json(settled)
     await card.pass(60_000)
     expect(card.box().innerHTML).toBe("")
+  })
+})
+
+describe("what a page from before an update says of it", () => {
+  const NOW = "b".repeat(40)
+  const open = async (last: StackUpdate["last"], from: string) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "0.0.1")
+    stubGate({
+      "/healthz": () =>
+        new Response(null, {
+          status: 204,
+          headers: { [BUILD_HEADER]: NOW.slice(0, 12) },
+        }),
+      "/setup": json(settled),
+      "/update": json(update({ last })),
+    })
+    await card.render(
+      <ReachabilityProvider>
+        <ServerFactsProvider value={{ runningCommit: from, devPanel: false }}>
+          <ConnectionBanner />
+          <NoticeLine active={undefined} />
+        </ServerFactsProvider>
+      </ReachabilityProvider>
+    )
+  }
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  test("is said once: first that it can load the new app, then what is new", async () => {
+    await open(last(), "a".repeat(40))
+    expect(card.text()).toBe("eido was updated.Reload")
+    await card.render(null)
+    await open(last(), NOW)
+    expect(card.text()).toBe("eido is updated. See what's new")
+  })
+
+  test("never hides that an update did not go in", async () => {
+    await open(last({ result: "stuck", why: "disk_full" }), "a".repeat(40))
+    expect(card.region("notice")).toBe("The last update did not go in")
   })
 })
 

@@ -87,7 +87,7 @@ The directory under `apps/web` the web app is served from.
 
 ### `EIDO_RUNNING_COMMIT`
 
-The commit the running web app was started from, shown in "Is eido healthy". A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs. During an update the gate and core get it too, and name it in their answer to `GET /trial` (ADR 0025).
+The commit the running web app was started from, shown in "Is eido healthy" and named on `/healthz`, where an open page sees that eido was updated. A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs. During an update the gate and core get it too, and name it in their answer to `GET /trial` (ADR 0025).
 
 - Default: set by the stack, from the commit it records at each start.
 - Values: a git commit.
@@ -96,7 +96,7 @@ The commit the running web app was started from, shown in "Is eido healthy". A b
 
 ### `EIDO_TRIAL`
 
-`1` starts the gate or core as a trial of a new version (ADR 0025): it opens and migrates its database, checks its settings, answers `GET /trial` on its own loopback port with 503 to everything else, and does nothing more.
+`1` starts the gate or core as a trial of a new version (ADR 0025): it opens and migrates its database, checks its settings, answers `GET /trial` on its own loopback port with 503 to everything else, and does nothing more. The web app gets it too, and then does not name its version on `/healthz`, so that an open page does not load itself from a version that may not stay.
 
 - Default: unset, a live start.
 - Values: `1` or unset. Any other value stops the start, so a misspelled trial never goes live.
@@ -951,12 +951,12 @@ Tunes triage.
 
 ### `EIDO_EXTRACTION_BACKFILL_CONFIG`
 
-Controls the extraction backfill (`infra/connectors.md`).
+Controls the extraction backfill (`infra/connectors.md`), which always reads the documents of the last 30 days that were not read when they came in.
 
-- Default: off.
-- Values: a JSON object with optional `enabled` (boolean, default false), `perTick` (1 to 100, default 5) and `maxAgeDays` (1 to 3650, default 30). Unknown keys are refused. A tick runs every five minutes, one document at a time; a failing document is skipped for 2^failures ticks, up to 96.
+- Default: unset, which leaves older documents alone.
+- Values: a JSON object with optional `enabled` (boolean, default false; true reads older documents too), `perTick` (1 to 100, default 5) and `maxAgeDays` (1 to 3650, default 30). Unknown keys are refused. A tick runs every five minutes, one document at a time; a failing document is skipped for 2^failures ticks, up to 96.
 - Change: `stack.env` (restart).
-- Risk: medium; backfill uses the local model and takes time.
+- Risk: medium; reading older documents uses the local model and takes time.
 
 ### `EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES`
 

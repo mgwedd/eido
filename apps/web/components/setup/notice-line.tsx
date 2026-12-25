@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
+import { useNewerBuild } from "@/components/reachability"
 import { Bullet } from "@/components/setup/marks"
 import { useLate, useLive, type Live } from "@/hooks/use-live"
 import { defaultsPutOff } from "@/hooks/use-access-review"
@@ -54,6 +55,7 @@ export function NoticeLine({ active }: { active: ThingKind | undefined }) {
     if (run !== undefined) return SOON_MS
     return offer !== undefined || last?.seen === false ? LATER_MS : null
   })
+  const old = useNewerBuild() !== null
   if (setup.live.status === "loading" || update.live.status === "loading")
     return null
   const known = valueOf(setup.live)
@@ -63,6 +65,8 @@ export function NoticeLine({ active }: { active: ThingKind | undefined }) {
   )
   if (notice === null || !fitsOver(notice, active, known, defaultsPutOff()))
     return null
+  // The banner says that eido was updated and offers the new app, which then says what is new.
+  if (old && notice.mark === "so") return null
   return (
     <div role="status" data-region="notice" className="px-4 md:px-5">
       <Link

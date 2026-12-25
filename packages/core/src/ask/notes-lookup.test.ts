@@ -209,6 +209,7 @@ describe("directNoteLookup", () => {
     seedNotes(db, now.toISOString())
 
     const deps: AskDeps = {
+      timezone: "Etc/UTC",
       db,
       queue: explodingQueue(),
       budgetTokens: 2000,
@@ -259,6 +260,7 @@ describe("directNoteLookup", () => {
     const now = new Date("2026-11-07T12:00:00Z")
     // Notes root is not approved and not indexed
     const deps: AskDeps = {
+      timezone: "Etc/UTC",
       db,
       queue: explodingQueue(),
       budgetTokens: 2000,
@@ -281,6 +283,7 @@ describe("directNoteLookup", () => {
     const now = new Date("2026-11-07T12:00:00Z")
     // Approved notes root exists but has never synced
     const deps: AskDeps = {
+      timezone: "Etc/UTC",
       db,
       queue: explodingQueue(),
       budgetTokens: 2000,
@@ -302,6 +305,7 @@ describe("directNoteLookup", () => {
     seedNotes(db, now.toISOString())
 
     const deps: AskDeps = {
+      timezone: "Etc/UTC",
       db,
       queue: explodingQueue(),
       budgetTokens: 2000,
@@ -326,6 +330,7 @@ describe("directNoteLookup", () => {
     seedNotes(db, staleTime)
 
     const deps: AskDeps = {
+      timezone: "Etc/UTC",
       db,
       queue: explodingQueue(),
       budgetTokens: 2000,
@@ -382,6 +387,7 @@ describe("directNoteLookup", () => {
     )
 
     const deps: AskDeps = {
+      timezone: "Etc/UTC",
       db,
       queue: explodingQueue(),
       budgetTokens: 2000,
@@ -407,6 +413,7 @@ describe("directNoteLookup", () => {
     ])
 
     const deps: AskDeps = {
+      timezone: "Etc/UTC",
       db,
       queue: model.queue,
       budgetTokens: 3000,
