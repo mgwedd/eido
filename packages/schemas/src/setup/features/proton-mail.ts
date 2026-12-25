@@ -110,7 +110,7 @@ export const protonMail = defineFeature({
       id: "trust",
       version: 1,
       title: "Trust the Bridge on this Mac",
-      tip: "eido remembers this Bridge's certificate, so no other program on the Mac can pretend to be it.",
+      tip: "eido remembers this Bridge's certificate, and gives your Bridge password to no other.",
       only: { platform: "darwin" },
       action: trust,
       done: { check: "proton-mail.account", codes: ["set"] },
@@ -213,7 +213,7 @@ export const protonMail = defineFeature({
         "certificate-changed": {
           level: "warn",
           says: "Bridge shows a new certificate, so eido stopped trusting it.",
-          means: `This happens after Bridge is installed again. ${lost}`,
+          means: `This happens after Bridge is installed again. ${lost} When you trust it, eido deletes the old Bridge password, and you enter the new one.`,
           fix: trust,
         },
       },

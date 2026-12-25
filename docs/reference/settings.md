@@ -14,7 +14,7 @@ How a setting is changed depends on where the process that reads it gets its env
 
 - **`stack.env`**: a file of `KEY=value` lines in the stack directory (mode 0600). It is written by `pnpm stack:setup`, by `llama use <id>` and by the supervisor settings endpoint; you can also edit it by hand. Only allowlisted keys are accepted, and an environment variable of the same name wins over the file. `pnpm stack:setup` repairs a file that cannot be read, and keeps a copy of it. Secrets never go in it: client secrets, the Bridge password and tokens stay in the gate vault, and the Auth0 values stay in `apps/web/.env.local`. A change applies when the process that reads it restarts.
 - **Supervisor settings endpoint**: `GET /settings` and `POST /settings` on the supervisor's local socket. A write must carry the current `expectedSha256` (otherwise `409 stale_settings`), each key is validated, and an empty value removes the key. No page in the web app writes settings in general. The gate reads the file for the Ask panel through `GET /settings/stack` on its data-plane listener: each key as set or unset, and a value only for a port, a flag, a count, a time of day or a fixed word (ADR 0015). The only gate caller is the Bridge pin flow, which writes `EIDO_BRIDGE_CERT_SHA256` after a signed approval.
-- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_PASS_CLI_PATH`, `EIDO_PASS_CLI_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_STACK_PLANE`, `EIDO_CORE_ROLE_PUBLIC_KEY`, and the five that say what the signature on an update is checked against (ADR 0025): `EIDO_GATE_DATA_DIR`, `EIDO_GATE_CONTROL_SOCKET`, `EIDO_TAILNET_HOST`, `EIDO_WEBAUTHN_ORIGIN` and `EIDO_WEBAUTHN_RP_ID`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
+- **Refused by the API**: these keys can be written only by a command in a terminal on the Mac or by hand, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_PASS_CLI_PATH`, `EIDO_PASS_CLI_SHA256`, `EIDO_OP_CLI_PATH`, `EIDO_OP_CLI_SHA256`, `EIDO_OP_ACCOUNT_HOST`, `EIDO_BWS_CLI_PATH`, `EIDO_BWS_CLI_SHA256`, `EIDO_BWS_SERVER_URL`, `EIDO_FILE_HELPER_PATH`, `EIDO_FILE_HELPER_SHA256`, `EIDO_LLAMA_SERVER_BIN`, `EIDO_MODEL_LOCK`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_GATE_KEYCHAIN_PATH`, `EIDO_STACK_PLANE`, `EIDO_CORE_ROLE_PUBLIC_KEY`, and the six that say what the signature on an update is checked against (ADR 0025): `EIDO_GATE_DATA_DIR`, `EIDO_GATE_CONTROL_SOCKET`, `EIDO_TAILNET_HOST`, `EIDO_EDGE_PORT`, `EIDO_WEBAUTHN_ORIGIN` and `EIDO_WEBAUTHN_RP_ID`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
 - **Shell environment only**: names that are not in the `stack.env` allowlist are read from the environment of the process that runs the code. The login agent passes only `PATH` and `EIDO_STACK_DIR`, so these work only for a stack or tool started from a shell that exports them.
 - **Set by the stack**: the stack computes the value and passes it to the child process; you do not set it.
 
@@ -64,7 +64,7 @@ The HTTPS port `tailscale serve` exposes on the tailnet.
 
 - Default: 8443.
 - Values: a port.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: low; it must be free on the Mac.
 
 ### `EIDO_WEB_PORT`
@@ -239,7 +239,7 @@ The macOS keychain file that holds the gate vault.
 
 - Default: set by `pnpm stack:setup` when the Keychain vault is used.
 - Values: an absolute path. Exactly one of this and `EIDO_GATE_VAULT_FILE` is set.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. It is where every token lives; see `infra/keychain-vault.md`.
 
 ### `EIDO_GATE_KEYCHAIN_UNLOCK`
@@ -753,7 +753,7 @@ The path of the native file helper the gate uses for file reads (ADR 0006).
 
 - Default: unset.
 - Values: an absolute path; set it together with `EIDO_FILE_HELPER_SHA256`. `pnpm install:file-helper` writes both to `stack.env`.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. The gate runs this binary; the pin makes that safe.
 
 ### `EIDO_FILE_HELPER_SHA256`
@@ -762,7 +762,7 @@ The pin of the file helper binary.
 
 - Default: unset.
 - Values: 64 lowercase hex characters.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: the gate refuses a binary that does not match.
 
 ### `EIDO_PASS_CLI_PATH`
@@ -890,7 +890,7 @@ The lock file that records the pinned build and model hashes.
 
 - Default: `infra/model.lock` in the checkout.
 - Values: an absolute path.
-- Change: `stack.env`.
+- Change: `stack.env`, on the Mac only; the settings endpoint refuses it.
 - Risk: medium. It is what makes the model install verifiable.
 
 ### `EIDO_LLAMA_SERVER_BIN`
@@ -899,7 +899,7 @@ The llama-server binary.
 
 - Default: `<stack dir>/llama.cpp/<build>/llama-server` (`llama-server.exe` on Windows).
 - Values: an absolute path.
-- Change: `stack.env`; the injection eval also reads it.
+- Change: `stack.env`, on the Mac only; the settings endpoint refuses it. The injection eval also reads it.
 - Risk: medium. The gate allowlist and pf rules expect the pinned build.
 
 ### `EIDO_HEADROOM_URL`

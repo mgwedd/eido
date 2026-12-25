@@ -2,7 +2,9 @@ import {
   chmodSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -19,7 +21,9 @@ import {
 
 const dirs: string[] = []
 function temp(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), "eido-install-helper-"))
+  const dir = realpathSync.native(
+    mkdtempSync(path.join(tmpdir(), "eido-install-helper-"))
+  )
   dirs.push(dir)
   return dir
 }
@@ -57,6 +61,21 @@ describe("install-file-helper", () => {
     expect(second.sha256).not.toBe(first.sha256)
     expect(readFileSync(second.path, "utf8")).toBe("abd")
   })
+
+  test.skipIf(process.platform === "win32")(
+    "pins the place itself when the directory is reached through a link",
+    () => {
+      const work = temp()
+      const source = path.join(work, "built")
+      writeFileSync(source, "abc")
+      const link = path.join(work, "link")
+      symlinkSync(temp(), link)
+      const install = installFileHelper(source, path.join(link, "bin"), "linux")
+      expect(install.path).toBe(
+        path.join(dirs.at(-1) ?? "", "bin", "eido-file-helper")
+      )
+    }
+  )
 
   test("refuses a relative install directory", () => {
     const work = temp()

@@ -3,6 +3,7 @@
 // a power cut and done again.
 import {
   chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -18,7 +19,7 @@ import { GATE_AUDIT_READ_ACTIONS, type GateAuditAction } from "@eido/schemas"
 import { CONTROL_DB_FILE, DATA_DB_FILE } from "../backup/config.ts"
 import { copyDatabase } from "../backup/copy-database.ts"
 import type { ProcessName, ProcessSpec } from "../stack/config.ts"
-import { syncPath } from "./files.ts"
+import { isFull, syncPath } from "./files.ts"
 import type { DatabaseState } from "./journal.ts"
 
 export type Database = {
@@ -56,12 +57,64 @@ export const databasePaths = (
     })
   )
 
+/**
+ * The room an update needs for the databases at `paths` beside what they take up now: a copy of
+ * each, and as much again for what a migration writes next to it.
+ */
+export const roomForDatabases = (paths: readonly string[]): number =>
+  2 *
+  paths
+    .flatMap((path) => [path, `${path}-wal`])
+    .reduce(
+      (sum, path) =>
+        sum + (statSync(path, { throwIfNoEntry: false })?.size ?? 0),
+      0
+    )
+
 const hasTable = (db: DatabaseSync, name: string): boolean =>
   db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
     .get(name) !== undefined
 
-/** The schema version of the database at `path`, and the newest row of its audit log if it has one. */
+/**
+ * How core keeps what the owner took out of sight there: an uploaded file, a document in a
+ * collection, a collection. The gate's audit log holds none of it. A conversation is not here,
+ * because core cannot delete one.
+ */
+const HIDDEN: readonly { table: string; sql: string }[] = [
+  {
+    table: "document_heads",
+    sql: "SELECT count(*) AS n, max(updated_at) AS at FROM document_heads WHERE source = 'upload' AND sha256 IS NULL",
+  },
+  {
+    table: "collection_members",
+    sql: "SELECT count(removed_at) AS n, max(removed_at) AS at FROM collection_members",
+  },
+  {
+    table: "collections",
+    sql: "SELECT count(archived_at) AS n, max(archived_at) AS at FROM collections",
+  },
+]
+
+/** One text that differs once the owner hid something more; undefined in a database that has none of it. */
+function hiddenIn(db: DatabaseSync): string | undefined {
+  const marks = HIDDEN.flatMap(({ table, sql }) => {
+    if (!hasTable(db, table)) return []
+    try {
+      const { n, at } = db.prepare(sql).get() ?? {}
+      return [`${String(n)}:${String(at ?? "")}`]
+    } catch {
+      // A newer version keeps it in another way, and an update never fails over that.
+      return []
+    }
+  })
+  return marks.length === 0 ? undefined : marks.join(" ")
+}
+
+/**
+ * The schema version of the database at `path`, the newest row of its audit log if it has one, and
+ * what the owner took out of sight if it holds that.
+ */
 export function databaseState(path: string): DatabaseState {
   if (!existsSync(path)) return { path, there: false, schema: "0" }
   const db = new DatabaseSync(path, { readOnly: true, timeout: 5_000 })
@@ -80,6 +133,7 @@ export function databaseState(path: string): DatabaseState {
           )
           .get()
       : undefined
+    const hidden = hiddenIn(db)
     return {
       path,
       there: true,
@@ -89,6 +143,7 @@ export function databaseState(path: string): DatabaseState {
         : {
             head: [row["seq"], row["detail_hash"], row["prev_hash"]].join(":"),
           }),
+      ...(hidden === undefined ? {} : { hidden }),
     }
   } finally {
     db.close()
@@ -200,8 +255,21 @@ export function restoreDatabase(
   const temp = join(dirname(path), ".eido-restore.tmp")
   rmSync(temp, { force: true })
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  // On a Mac's own disk (APFS) this shares the copy's blocks and needs no room of its own.
+  const duplicate = () => {
+    copyFileSync(copy, temp, constants.COPYFILE_FICLONE)
+  }
   try {
-    copyFileSync(copy, temp)
+    try {
+      duplicate()
+    } catch (error) {
+      if (!isFull(error)) throw error
+      // What the new version left at `path` is thrown away in any case. It takes about the room
+      // that is missing, and the copy is whole: it was checked when it was made.
+      rmSync(temp, { force: true })
+      rmSync(path, { force: true })
+      duplicate()
+    }
     chmodSync(temp, mode)
     syncPath(temp)
     renameSync(temp, path)

@@ -1,7 +1,7 @@
 import { createServer, type Server, type ServerResponse } from "node:http"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
@@ -13,9 +13,15 @@ let server: Server
 let reply: (response: ServerResponse) => void
 let asked: string[]
 
+/** Where a gate listens: a socket in the directory, or on Windows a pipe of the same name. */
+const address = (name: string): string =>
+  process.platform === "win32"
+    ? `\\\\.\\pipe\\${basename(dir)}-${name}`
+    : join(dir, name)
+
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "eido-control-"))
-  socket = join(dir, "gate.sock")
+  socket = address("gate.sock")
   asked = []
   server = createServer((request, response) => {
     asked.push(`${request.method} ${request.url}`)
@@ -61,7 +67,7 @@ describe("askGateFacts", () => {
   })
 
   it("takes a gate that is not there for no answer", async () => {
-    expect(await askGateFacts(join(dir, "none.sock"))).toBeUndefined()
+    expect(await askGateFacts(address("none.sock"))).toBeUndefined()
   })
 })
 

@@ -158,9 +158,9 @@ function isEd25519Spki(value: string): boolean {
 
 /**
  * Settings the supervisor's `POST /settings` refuses. They choose where the gate's secrets
- * live, weaken its transport checks or say what the supervisor checks an update's signature
- * against, so only the setup command (a local terminal) may write
- * them. No web admin page sets them.
+ * live, weaken its transport checks, name a program this Mac runs or say what the supervisor checks
+ * an update's signature against, so only a command in a terminal on the Mac may write them. No web
+ * admin page sets them.
  */
 export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
   // These choose executable code run with the gate's identity.
@@ -172,11 +172,18 @@ export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
   "EIDO_OP_CLI_SHA256",
   "EIDO_BWS_CLI_PATH",
   "EIDO_BWS_CLI_SHA256",
+  "EIDO_FILE_HELPER_PATH",
+  "EIDO_FILE_HELPER_SHA256",
+  // The model server: its program, and the file that says which one is fetched and how it is known.
+  "EIDO_LLAMA_SERVER_BIN",
+  "EIDO_MODEL_LOCK",
   // These choose where a password manager's access token is sent, and which host may be reached.
   "EIDO_BWS_SERVER_URL",
   "EIDO_OP_ACCOUNT_HOST",
   "EIDO_DEV_VAULT",
   "EIDO_GATE_VAULT_FILE",
+  // The gate's secrets, and the record its control database is held to, are in this keychain.
+  "EIDO_GATE_KEYCHAIN_PATH",
   // Moving the gate between the owner's login and the plane's daemons is a host change.
   "EIDO_STACK_PLANE",
   // Trusting a replacement key or clearing it changes who may write to core.
@@ -187,6 +194,7 @@ export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
   "EIDO_WEBAUTHN_ORIGIN",
   "EIDO_WEBAUTHN_RP_ID",
   "EIDO_TAILNET_HOST",
+  "EIDO_EDGE_PORT",
   "EIDO_GATE_CONTROL_SOCKET",
 ])
 

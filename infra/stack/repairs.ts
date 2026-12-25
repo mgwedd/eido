@@ -2,7 +2,8 @@
 // The app and `pnpm stack:doctor --fix` run one when asked. The supervisor's minute timer runs two
 // without asking: a crashed process (`heal`, cli.ts) and old versions. Serve routes that are gone wait
 // for the button, since nothing tells a route Tailscale lost from one the owner took away. None runs
-// while an update does, or after `pnpm stack:stop`.
+// while an update does. After `pnpm stack:stop` only the one that starts nothing does: the copies an
+// update left hold what the owner may have deleted since, and their week ends whether eido runs or not.
 import type { Repair } from "@eido/schemas"
 
 import {
@@ -37,11 +38,14 @@ export type Repairs = {
   file: SetupFileDeps
 }
 
+/** What the timer repairs without asking. None starts anything, so a stopped eido gets them too. */
+const BY_ITSELF: readonly Repair[] = ["clean-old-versions"]
+
 /** Runs one repair and remembers it when it changed something. */
 export async function repair(deps: Repairs, name: Repair): Promise<boolean> {
   if (deps.updating())
     throw new RepairRefused("busy", "an update is running; it starts eido")
-  if (deps.stopped())
+  if (deps.stopped() && !BY_ITSELF.includes(name))
     throw new RepairRefused(
       "stack_not_running",
       "eido is stopped; start it with pnpm stack:prod --background"
@@ -53,8 +57,6 @@ export async function repair(deps: Repairs, name: Repair): Promise<boolean> {
 
 /** After a repair that failed, how long the timer leaves it alone, so it does not try every minute. */
 export const RETRY_MS = 15 * 60_000
-
-const BY_ITSELF: readonly Repair[] = ["clean-old-versions"]
 
 /**
  * The timer's repairs besides `heal`, as a function to call each minute; `now` reads the settings
@@ -68,7 +70,7 @@ export function repairsByItself(
   return async () => {
     const deps = now()
     for (const name of BY_ITSELF) {
-      if (deps.updating() || deps.stopped()) return
+      if (deps.updating()) return
       const failed = failedAt.get(name)
       if (failed !== undefined && deps.file.now() - failed < RETRY_MS) continue
       try {

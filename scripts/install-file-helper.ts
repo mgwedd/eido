@@ -11,6 +11,7 @@ import {
   copyFileSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
 } from "node:fs"
@@ -38,6 +39,7 @@ export function helperFileName(platform: NodeJS.Platform): string {
  * Copies `source` into `installDir` and returns its location and SHA-256. Refuses a relative
  * directory, and on POSIX a directory that group or others can write, since the pin only covers
  * the file at rest (ADR 0006). On Windows the directory must get a gate/admin-only ACL instead.
+ * The location is the one without links: the gate does not start with a helper behind a link.
  */
 export function installFileHelper(
   source: string,
@@ -51,7 +53,10 @@ export function installFileHelper(
     throw new Error(
       "the install directory is writable by group or others; fix its mode first"
     )
-  const target = path.join(installDir, helperFileName(platform))
+  const target = path.join(
+    realpathSync.native(installDir),
+    helperFileName(platform)
+  )
   // Copy beside the target and rename, so the gate never sees a half-written binary.
   const staged = `${target}.new`
   copyFileSync(source, staged)

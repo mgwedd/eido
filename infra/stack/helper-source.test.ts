@@ -55,7 +55,9 @@ it("is recorded beside the binary, readable by the owner alone", () => {
   expect(readFileSync(`${binary}.source`, "utf8")).toBe(
     `${helperSourceHash(root, "eido-file-helper")}\n`
   )
-  expect(statSync(`${binary}.source`).mode & 0o777).toBe(0o600)
+  // Windows has no mode bits.
+  if (process.platform !== "win32")
+    expect(statSync(`${binary}.source`).mode & 0o777).toBe(0o600)
 })
 
 it("names sources that are in the repo, for every helper", () => {

@@ -38,6 +38,7 @@ import {
   databaseState,
   nothingDecided,
   restoreDatabase,
+  roomForDatabases,
   saveDatabase,
   takeLock,
 } from "./databases.ts"
@@ -73,8 +74,8 @@ import {
   webSettings,
 } from "./version.ts"
 
-/** Room for one more version with its packages, and a copy of the databases. */
-export const NEEDED_BYTES = 6 * 1024 ** 3
+/** Room for one more version with its packages; the databases come on top. */
+export const VERSION_BYTES = 6 * 1024 ** 3
 const INSTALL_MS = 20 * 60_000
 const BUILD_MS = 30 * 60_000
 /** A migration of a large database, then three starts. */
@@ -183,6 +184,19 @@ export function realSource(
     removeTree,
     clearStaleLocks: () => clearStaleLocks(layout.repo, Date.now()),
   })
+}
+
+/** Whether the disk of `dir` has too little room for an update; false when nobody can say. */
+export function tooFull(
+  stack: Pick<Deps, "freeBytes">,
+  dir: string,
+  databases: Readonly<Record<string, string>>
+): boolean {
+  const free = stack.freeBytes(dir)
+  return (
+    free !== undefined &&
+    free < VERSION_BYTES + roomForDatabases(Object.values(databases))
+  )
 }
 
 /** Removes the copies of the databases that `history` does not name; whether there were any. */
@@ -392,10 +406,7 @@ export function realMac(options: MacOptions): Mac {
     },
     current: () => installedVersion(layout, uid),
     setCurrent: (commit) => pointCurrent(layout, commit),
-    diskFull: () => {
-      const free = stack.freeBytes(layout.app)
-      return free !== undefined && free < NEEDED_BYTES
-    },
+    diskFull: () => tooFull(stack, layout.app, databasePaths(config())),
     withdrawn: async (journal) =>
       journal.kind === "app" && journal.from !== undefined
         ? await stillGood(

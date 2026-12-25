@@ -27,6 +27,8 @@ export type DatabaseState = {
   schema: string
   /** The newest entry of the gate's audit log. */
   head?: string
+  /** What the owner took out of sight, as only core writes it down (`databaseState`). */
+  hidden?: string
 }
 /** Every database of the update, by name. The gate's is always one: its audit log decides. */
 export type DatabaseStates = { gate: DatabaseState } & Record<
@@ -102,13 +104,20 @@ const oneOf = <T extends string>(
 
 function parseState(value: unknown): DatabaseState | undefined {
   if (!isRecord(value)) return undefined
-  const { path, there, schema, head } = value
+  const { path, there, schema, head, hidden } = value
   // Going back writes to this path, or removes what is there.
   if (typeof path !== "string" || !isAbsolute(path) || normalize(path) !== path)
     return undefined
   if (typeof there !== "boolean" || typeof schema !== "string") return undefined
   if (head !== undefined && typeof head !== "string") return undefined
-  return { path, there, schema, ...(head === undefined ? {} : { head }) }
+  if (hidden !== undefined && typeof hidden !== "string") return undefined
+  return {
+    path,
+    there,
+    schema,
+    ...(head === undefined ? {} : { head }),
+    ...(hidden === undefined ? {} : { hidden }),
+  }
 }
 
 export const DATABASE_NAME = /^[a-z][a-z0-9-]{0,40}$/
