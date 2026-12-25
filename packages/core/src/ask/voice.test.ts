@@ -19,6 +19,7 @@ import { createRoutedClient } from "../inference/router"
 import type { InferenceRequest, ModelClient } from "../inference/types"
 import { openIndex } from "../index/schema"
 import { createGateSettingsToolkit } from "../mcp"
+import { fakeModel, fakeStore, promptOf } from "../memory/capture.test-support"
 import { ingestMatching } from "./ask.test-support"
 import type { AskResult } from "./types"
 import {
@@ -391,6 +392,92 @@ describe("voiceQueue", () => {
       assistant: 1,
       background: 2,
     })
+  })
+})
+
+describe("memories in a voice turn", () => {
+  const MEMORY = "I like answers in rhyme"
+  const speak = async (
+    transcript: string,
+    caller: VoiceTurnCaller
+  ): Promise<{
+    spoken: string
+    requests: InferenceRequest[]
+    saved: number
+  }> => {
+    ingestMatching(db, 1, "lease")
+    const model = fakeModel({
+      "voice.turn": [
+        JSON.stringify({ terms: ["lease"], wants: "find" }),
+        "It is attached [M1].",
+      ],
+    })
+    const store = fakeStore([MEMORY])
+    const { spoken } = await voiceTurn(transcript, caller, {
+      db,
+      queue: model.queue,
+      budgetTokens: 3000,
+      memory: {
+        known: () => ({ memories: store.list() }),
+        remember: () => {
+          throw new Error("a voice turn saves nothing")
+        },
+      },
+      settings: {
+        role: caller.role,
+        toolkit: () => {
+          throw new Error("no settings turn here")
+        },
+      },
+    })
+    return { spoken, requests: model.requests, saved: store.writes.length }
+  }
+
+  it.each([false, true])(
+    "shape the owner's answer, on the Mac, and are never saved (read-only: %s)",
+    async (readOnly) => {
+      const { spoken, requests } = await speak(
+        "I like tea. Where is the lease",
+        {
+          role: "owner",
+          readOnly,
+        }
+      )
+      expect(spoken).toBe("It is attached.")
+      expect(requests.map((r) => promptOf(r).includes(MEMORY))).toEqual([
+        false,
+        true,
+      ])
+      expect(requests[1]?.onMac).toBe(true)
+    }
+  )
+
+  it("are kept from anyone but the owner", async () => {
+    const { requests } = await speak("Where is the lease", {
+      role: "assistant",
+      readOnly: false,
+    })
+    expect(requests).toHaveLength(2)
+    expect(requests.some((r) => promptOf(r).includes(MEMORY))).toBe(false)
+  })
+
+  it.each([
+    [
+      "remember that I like tea",
+      "I can’t save that by voice. Tell me in the chat and I’ll remember it.",
+    ],
+    [
+      "forget that I like rhymes",
+      "I can’t delete a memory by voice. You can do that in Memories, in the chat.",
+    ],
+  ])("%j is only answered", async (transcript, answer) => {
+    const { spoken, requests, saved } = await speak(transcript, {
+      role: "owner",
+      readOnly: false,
+    })
+    expect(spoken).toBe(answer)
+    expect(requests).toEqual([])
+    expect(saved).toBe(0)
   })
 })
 

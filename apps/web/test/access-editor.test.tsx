@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import {
+  ACCESS_AREAS,
   ACCESS_PARTIES,
   opensAccess,
   type GateAccessLine,
@@ -217,11 +218,15 @@ describe("the graph answers both questions", () => {
   test("a line is as thick as what gets through, with an arrow back where it may act", () => {
     render(accessView({ rules: accessRules({ dial: 0, lines: [] }) }))
     const lines = all<SVGGElement>("[data-line]")
-    expect(lines).toHaveLength(9)
+    expect(lines).toHaveLength(10)
     expect(lines.every((line) => line.dataset["line"] === "closed")).toBe(true)
     expect(all("[data-arrow]")).toHaveLength(0)
     key(slider("Main dial"), "End")
+    // No setting opens Memories, not even this one.
     expect(all("[data-line=open]")).toHaveLength(9)
+    expect(node("area:memories").getAttribute("aria-label")).toBe(
+      "Memories, Nothing"
+    )
     // At Relay, Claude acts in Email and To-dos, asks in Calendar, and changes nothing elsewhere.
     // The three groups are looked at in Email.
     expect(
@@ -987,6 +992,7 @@ describe("the sentence", () => {
       "documents",
       "the calendar",
       "to-dos",
+      "memories",
     ])
     await pickIn("area", "documents")
     expect(sentence()).toContain("every word of documents that looks to be")
@@ -1010,17 +1016,18 @@ describe("the sentence", () => {
     render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await pickIn("area", "anything")
     expect(sentence()).toMatch(/^Claude gets every word of anything/)
-    expect(changes()[0]).toBe("This opens 4 things.")
-    await click(button("See all 4"))
+    expect(changes()[0]).toBe("This opens 5 things.")
+    await click(button("See all 5"))
     expect(
       changes()
-        .slice(0, 4)
+        .slice(0, 5)
         .map((one) => one?.split(":")[0])
     ).toEqual([
       "Garden in texts for Claude",
       "Garden in money for Claude",
       "Garden in the calendar for Claude",
       "Garden in to-dos for Claude",
+      "Garden in memories for Claude",
     ])
   })
 
@@ -1061,8 +1068,10 @@ describe("the sentence", () => {
       "group:garden",
       "group:seedlings+kai-mercer",
     ])
-    // A new topic is looked for everywhere to start with.
-    expect(draft().groups.at(-1)?.areas).toHaveLength(6)
+    // A new topic is looked for everywhere to start with, but not in what the owner told eido.
+    expect(draft().groups.at(-1)?.areas).toEqual(
+      ACCESS_AREAS.filter((area) => area !== "memories")
+    )
   })
 
   test("where nobody sends anything, the sentence does not ask from whom", () => {
@@ -1102,7 +1111,8 @@ describe("groups", () => {
     expect(document.activeElement?.textContent).toBe("What do you want to add?")
     await click(button("Topic"))
     type(field("Name"), "Seedlings")
-    // It starts with every area on.
+    // It starts with every area on but memories.
+    expect(choice("Memories").getAttribute("aria-pressed")).toBe("false")
     for (const area of [
       "Email",
       "Texts",
@@ -1146,8 +1156,8 @@ describe("groups", () => {
       name: `Person ${String(n)}`,
     }))
     render(accessView({ rules: accessRules({ groups, lines: [] }) }))
-    // Six areas, five groups and two parties.
-    expect(all("[data-node]")).toHaveLength(13)
+    // Seven areas, five groups and two parties.
+    expect(all("[data-node]")).toHaveLength(14)
     await click(button("295 more"))
     const find = document.querySelector<HTMLInputElement>(
       '[aria-label="Find a person, topic or area"]'
@@ -1164,7 +1174,7 @@ describe("groups", () => {
     )
     key(find, "Enter")
     expect(node("group:person-29").getAttribute("aria-pressed")).toBe("true")
-    expect(all("[data-node]")).toHaveLength(13)
+    expect(all("[data-node]")).toHaveLength(14)
     expect(document.querySelector('[aria-label="People"]')).toBeNull()
   })
 
@@ -1345,7 +1355,7 @@ describe("joining by tapping", () => {
         rules: accessRules({ dial: 0, groups: [NEW], lines: [] }),
       })
     )
-    tap(port(6))
+    tap(port(ACCESS_AREAS.length))
     await click(node("claude"))
     expect(said()).toBe(
       "Claude can’t get more from Someone I’ve never written to than the area gives."
@@ -1413,6 +1423,7 @@ describe("the graph's question and its room", () => {
         ["Documents", "A short summary"],
         ["Calendar", "Most · asks first"],
         ["To-dos", "Every word · some without asking"],
+        ["Memories", "Nothing"],
       ])
       expect(node("group:garden").textContent).toBe(
         "GardenEvery word · asks first"

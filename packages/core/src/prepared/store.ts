@@ -8,6 +8,8 @@ import { writeQueueFor } from "../db/write-queue"
 import { sha256Hex } from "../digest/fingerprint"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InjectionReason } from "../inference/fence"
+import { stillKnown } from "../memory/known"
+import type { KnownMemories } from "../memory/types"
 import { REPLY_PREPARATION_VERSION } from "./prompt"
 
 export type FailureReason = NonNullable<
@@ -31,7 +33,7 @@ export interface StoredPreparation {
   injectionReasons: InjectionReason[]
   /** The thread content it was written for. */
   fingerprint: string
-  /** `preparationKey` of the content, prompt version and model that made it. */
+  /** `preparationKey` of the content, prompt version, model and memories that made it. */
   key: string
 }
 
@@ -49,8 +51,28 @@ export interface PreparationRow {
   failure?: StoredFailure
 }
 
-export const preparationKey = (fingerprint: string, modelId: string): string =>
-  sha256Hex(JSON.stringify([fingerprint, REPLY_PREPARATION_VERSION, modelId]))
+type Memories = KnownMemories["memories"]
+
+/** Without memories the key is what it was before there were any. */
+export const preparationKey = (
+  fingerprint: string,
+  modelId: string,
+  memories: Memories = []
+): string =>
+  sha256Hex(
+    JSON.stringify([
+      fingerprint,
+      REPLY_PREPARATION_VERSION,
+      modelId,
+      ...(memories.length === 0 ? [] : [memories.map(memorySource)]),
+    ])
+  )
+
+const MEMORY_SOURCE = "memory:"
+
+/** A memory in `sources_json`: named with its words, so a changed one is another source. */
+const memorySource = ({ id, text }: Memories[number]): string =>
+  `${MEMORY_SOURCE}${id}:${sha256Hex(text)}`
 
 function parseResult(
   value: unknown
@@ -121,16 +143,22 @@ export function readPreparation(
 
 /**
  * Stores a preparation over the thread's row and clears its failure. `sources` are the documents it
- * was written from. False, with nothing stored, when the text of one was purged while the model
- * worked: the preparation would outlive it.
+ * was written from, and `memories` what the owner told eido that shaped it. False, with nothing
+ * stored, when the text of one was purged, or a memory changed or deleted, while the model worked:
+ * the preparation would outlive it.
  */
 export function writePreparation(
   db: DatabaseSync,
   threadRef: string,
   stored: StoredPreparation,
-  sources: readonly string[]
+  sources: readonly string[],
+  memories: { used: Memories; known: () => KnownMemories } = {
+    used: [],
+    known: () => ({ memories: [] }),
+  }
 ): Promise<boolean> {
   return writeQueueFor(db).run(() => {
+    if (!stillKnown(memories.used, memories.known())) return false
     // Only messages are ever purged; a mail may have no text of its own.
     const purged = db
       .prepare(
@@ -152,7 +180,7 @@ export function writePreparation(
         preparation: stored.preparation,
         injectionReasons: stored.injectionReasons,
       }),
-      JSON.stringify(sources)
+      JSON.stringify([...sources, ...memories.used.map(memorySource)])
     )
     return true
   })
@@ -200,5 +228,24 @@ export function prunePreparations(
     db.prepare(
       "DELETE FROM reply_preparations WHERE thread_ref NOT IN (SELECT value FROM json_each(?))"
     ).run(JSON.stringify(owedRefs))
+  })
+}
+
+/**
+ * Drops every preparation written with a memory that is not in `known` as it was: it was changed
+ * or deleted, and what it shaped goes with it. The thread is then prepared again. Call it when a
+ * memory changes; a run does it first as well, in case eido stopped in between.
+ */
+export function dropStalePreparations(
+  db: DatabaseSync,
+  known: KnownMemories
+): Promise<void> {
+  return writeQueueFor(db).run(() => {
+    db.prepare(
+      `DELETE FROM reply_preparations WHERE EXISTS (
+         SELECT 1 FROM json_each(sources_json)
+         WHERE substr(value, 1, ${String(MEMORY_SOURCE.length)}) = '${MEMORY_SOURCE}'
+           AND value NOT IN (SELECT value FROM json_each(?)))`
+    ).run(JSON.stringify(known.memories.map(memorySource)))
   })
 }

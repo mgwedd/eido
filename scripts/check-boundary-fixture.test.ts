@@ -13,6 +13,7 @@ const LINES = [
   "error test-support-is-test-only: packages/gate/src/internal/bad-test-support-import.ts → packages/gate/src/internal/fake.test-support.ts",
   "error core-imports-no-apps-or-ui: packages/core/src/bad-ui-import.ts → packages/ui/src/index.ts",
   "error mail-and-keychain-libs-are-gate-only: packages/core/src/bad-mail-import.ts → node_modules/imapflow",
+  "error memories-come-from-the-owner: packages/core/src/connectors/bad-memory-import.ts → packages/core/src/memory/store.ts",
   "error infra-uses-public-entry-points-only: infra/bad-core-internals.ts → packages/core/src/bad.ts",
 ]
 

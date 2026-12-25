@@ -29,6 +29,7 @@ const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
   "ask.settings": true,
   "ask.route": true,
   "ask.chat": true,
+  "ask.remember": true,
   "choice.resolve": true,
   "conversation.compact": true,
   "digest.summarize": true,

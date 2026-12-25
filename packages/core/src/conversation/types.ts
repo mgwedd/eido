@@ -55,6 +55,8 @@ export type CompactErrorKind =
   | "does_not_fit"
   /** The model call failed, was refused as too large, or answered something unusable. */
   | "model_failed"
+  /** A turn was left out while the summary of it was written, so there is none. */
+  | "left_out"
   /** The model server gave no answer, or is still loading. This says nothing about the turns. */
   | "model_away"
 

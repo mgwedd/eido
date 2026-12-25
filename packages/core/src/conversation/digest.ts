@@ -11,6 +11,8 @@ export type ConversationConfig = { digestIdleTtlMinutes?: number }
 
 export type DigestSweepDeps = {
   queue: CompactDeps["queue"]
+  /** The queue for a summary of these turns, when what they hold limits where it may run. */
+  queueFor?: (turns: readonly Turn[]) => CompactDeps["queue"]
   now: () => Date
   failures: DigestFailures
   config?: ConversationConfig
@@ -37,8 +39,8 @@ export type DigestSweepResult = {
 
 /**
  * The old digest's summary when it covers a leading run of `turns` unchanged, so a resumed
- * conversation's rebuild sends only the turns added since. Raw turns are append-only, so this
- * holds unless the stored digest came from other turns.
+ * conversation's rebuild sends only the turns added since. Turns are only ever added or left out,
+ * and leaving one out deletes the digest, so this holds unless the digest came from other turns.
  */
 function resumable(
   store: ConversationStore,
@@ -56,7 +58,8 @@ function resumable(
 }
 
 /**
- * The conversation's digest as the summary its next question starts from (`compactConversation`).
+ * The conversation's digest as the summary its next question starts from (`compactConversation`),
+ * over the turns `turnsForModel` gives.
  * A summary made for a question covers the older turns only; the idle job later folds the rest
  * in, since its fingerprint is not that of the whole transcript.
  */
@@ -76,14 +79,21 @@ export function storedSummary(
         { summary, coveredTurns: covered.length }
       )
     },
+    inUse: (turns) => {
+      const ids = new Set(
+        store.turnsForModel(conversationId).map(({ id }) => id)
+      )
+      return turns.filter(({ id }) => ids.has(id))
+    },
   }
 }
 
 /**
- * The idle job: every conversation idle past the TTL with no digest of its current raw
- * transcript gets its final compaction through the background lane, stored as its one digest
+ * The idle job: every conversation idle past the TTL with no digest of its current turns for
+ * the model gets its final compaction through the background lane, stored as its one digest
  * (superseding an older one). A digest is stamped with the fingerprint of the turns it
- * summarized, so a turn that arrives mid-build leaves it stale rather than wrong. A rebuild
+ * summarized, so a turn that arrives mid-build leaves it stale rather than wrong. One left out
+ * mid-build ends the build, and the next run makes it from what remains. A rebuild
  * folds only the turns added since into the old digest's summary, which may be one that a
  * question in a long conversation left behind (`storedSummary`).
  *
@@ -98,18 +108,23 @@ export async function runDigestSweep(
     deps.config?.digestIdleTtlMinutes ?? DEFAULT_DIGEST_IDLE_TTL_MINUTES
   const result: DigestSweepResult = { built: [], failed: [] }
   for (const conversationId of store.dueForDigest(deps.now(), ttl)) {
-    const turns = store.getTurns(conversationId)
+    const turns = store.turnsForModel(conversationId)
     const fingerprint = fingerprintTurns(turns)
     const failure = deps.failures.get(conversationId)
     const before = failure?.fingerprint === fingerprint ? failure : undefined
     if (before !== undefined && deps.now().getTime() < before.retryAt) continue
     const summarized = await summarizeTurns(
       turns,
-      { queue: deps.queue, lane: "background" },
+      {
+        queue: deps.queueFor?.(turns) ?? deps.queue,
+        lane: "background",
+        stored: storedSummary(store, conversationId, deps.now),
+      },
       DEFAULT_SUMMARY_CHUNK_TOKENS,
       resumable(store, conversationId, turns)
     )
     if (!summarized.ok) {
+      if (summarized.error.kind === "left_out") continue
       result.failed.push({ conversationId, error: summarized.error })
       if (summarized.error.kind === "model_away") break
       const waitMinutes = Math.min(
@@ -124,14 +139,14 @@ export async function runDigestSweep(
       continue
     }
     deps.failures.delete(conversationId)
-    await store.putDigest(
+    const stored = await store.putDigest(
       conversationId,
       summarized.text,
       fingerprint,
       deps.now().toISOString(),
       { summary: summarized.summary, coveredTurns: turns.length }
     )
-    result.built.push(conversationId)
+    if (stored !== undefined) result.built.push(conversationId)
   }
   return result
 }

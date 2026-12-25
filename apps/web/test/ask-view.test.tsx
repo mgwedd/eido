@@ -1027,7 +1027,7 @@ test("a dropped question whose answer core stored shows it, without asking twice
   ).toHaveLength(1)
   expect(container.textContent).not.toContain("Connection dropped")
   expect(asked()).toBe(1)
-  expect(readTextDraft("ask")).toBe("")
+  expect(readTextDraft("ask").text).toBe("")
 })
 
 test("a dropped question core still works on says so, and Check again finds the answer", async () => {
@@ -1064,7 +1064,7 @@ test("a dropped question core never stored is kept for a reload and can be asked
   expect(container.textContent).toContain(
     "Connection dropped. eido never got this question."
   )
-  expect(readTextDraft("ask")).toBe("Find invoice")
+  expect(readTextDraft("ask").text).toBe("Find invoice")
   const input = await fill("Another thing")
   await click("Ask again")
   expect(asked()).toBe(2)

@@ -29,8 +29,8 @@ import {
 } from "./text"
 
 // The items the owner's access rules are about (ADR 0023), read from the index: one mail, one
-// file, one transaction, or one day of a text conversation (a single text says too little to judge
-// or to sum up). Everything here is a fact from the stored rows. A unit that cannot name everyone
+// file, one transaction, one memory, or one day of a text conversation (a single text says too
+// little to judge or to sum up). Everything here is a fact from the stored rows. A unit that cannot name everyone
 // on it is left out, because then nobody could tell whether a line about one of them applies.
 
 /** The most people one item may have: what the gate's answer can name (the schema's `maxItems`). */
@@ -53,6 +53,7 @@ export type UnitRef =
   | { kind: "document"; sha256: string }
   | { kind: "texts"; chat: string; day: string }
   | { kind: "transaction"; transaction: string }
+  | { kind: "memory"; memory: string }
 
 export interface AccessUnit {
   area: AccessArea
@@ -108,13 +109,17 @@ export interface AccessUnit {
   material: MaterialSource
 }
 
+/** The version of a memory that says this. */
+export const memoryVersion = (text: string): string =>
+  sha256Hex(`memory\0${text}`)
+
 /** One item across versions and areas, as the caches key it. */
 export const unitKey = (unit: Pick<AccessUnit, "area" | "id">): string =>
   `${unit.area}:${unit.id}`
 
 export interface UnitQuery {
   area: AccessArea
-  /** The first instant covered. */
+  /** The first instant covered, for every area but memories: those are never too old. */
   since: Date
   /** The most places wanted; without it, all there are. */
   limit?: number
@@ -689,6 +694,27 @@ export function createUnitReader(
     }
   }
 
+  const SELECT_MEMORY = "SELECT id, text, saved_at, changed_at FROM memories"
+
+  const memoryRow = (id: string): Row | undefined =>
+    db.prepare(`${SELECT_MEMORY} WHERE id = ?`).get(id)
+
+  function memoryUnit(row: Row): AccessUnit {
+    const raw = String(row["text"])
+    const when = string(row["changed_at"]) ?? String(row["saved_at"])
+    return {
+      area: "memories",
+      id: String(row["id"]),
+      version: memoryVersion(raw),
+      ref: { kind: "memory", memory: String(row["id"]) },
+      sources: [],
+      ...NOBODY,
+      when,
+      ...safeText(raw),
+      material: "document",
+    }
+  }
+
   function liveDocument(sha256: string | undefined): Row | undefined {
     if (sha256 === undefined) return undefined
     return db
@@ -698,13 +724,14 @@ export function createUnitReader(
       .get(sha256)
   }
 
-  /** Reads what a place holds: a document, a day of a conversation or a transaction. */
+  /** Reads what a place holds: a document, a day of a conversation, a transaction or a memory. */
   function at<Read>(
     ref: UnitRef,
     by: {
       document: (row: Row) => Read
       texts: (chat: string, day: string) => Read
       transaction: (row: Row) => Read
+      memory: (row: Row) => Read
     }
   ): Read | undefined {
     if (ref.kind === "texts") return by.texts(ref.chat, ref.day)
@@ -713,6 +740,10 @@ export function createUnitReader(
         .prepare(`${SELECT_TRANSACTION} WHERE t.id = ?`)
         .get(ref.transaction)
       return row === undefined ? undefined : by.transaction(row)
+    }
+    if (ref.kind === "memory") {
+      const row = memoryRow(ref.memory)
+      return row === undefined ? undefined : by.memory(row)
     }
     const row = liveDocument(ref.sha256)
     if (row === undefined) return undefined
@@ -733,6 +764,7 @@ export function createUnitReader(
       document: documentUnit,
       texts: textsUnit,
       transaction: transactionUnit,
+      memory: memoryUnit,
     })
   const placed = (ref: UnitRef): PlacedUnit | undefined =>
     at<PlacedUnit | undefined>(ref, {
@@ -745,6 +777,7 @@ export function createUnitReader(
           named: [unit.who ?? "", unit.about ?? ""],
         }
       },
+      memory: (row) => ({ ...factsOnly(memoryUnit(row)), named: [] }),
     })
   const ofDocument = (sha256: string): AccessUnit | undefined =>
     read({ kind: "document", sha256 })
@@ -780,6 +813,19 @@ export function createUnitReader(
     const most = limit === undefined ? -1 : limit * 2
     const from = since.toISOString()
     const words = searchWords(about)
+    // What the owner likes holds until they say otherwise, so an old memory counts like a new one.
+    if (area === "memories")
+      return db
+        .prepare(
+          `${SELECT_MEMORY} ORDER BY COALESCE(changed_at, saved_at) DESC, rowid DESC LIMIT ?`
+        )
+        .all(most)
+        .filter(
+          (row) =>
+            words.length === 0 ||
+            wordsHeld(words, { names: "", text: String(row["text"]) }) > 0
+        )
+        .map((row) => ({ kind: "memory", memory: String(row["id"]) }))
     const wanted = words.length === 0 ? [] : heldBy(words)
     if (area === "money")
       return db
@@ -898,6 +944,10 @@ export function createUnitReader(
       if (unit.ref.kind === "transaction") return []
       if (unit.ref.kind === "texts")
         return passwordsAround(unit.ref.chat, unit.ref.day)
+      if (unit.ref.kind === "memory") {
+        const text = string(memoryRow(unit.ref.memory)?.["text"])
+        return text === undefined ? [] : secretsOf([{ text }])
+      }
       const row = liveDocument(unit.ref.sha256)
       return row === undefined ? [] : passwordsWith(row)
     },

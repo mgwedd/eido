@@ -564,6 +564,7 @@ export function createLook(deps: LookDeps): Look {
           ? await orNothing(deps.model(), deadline)
           : undefined
         const items: Text[] = []
+        const given = new Map<string, AccessUnit>()
         const passwords = new Set<string>()
         for (const asked of job.items) {
           await breathe()
@@ -578,16 +579,28 @@ export function createLook(deps: LookDeps): Look {
             items.push({ id: asked.id, later: true })
             continue
           }
+          given.set(asked.id, unit)
           for (const word of reader.passwordsOf(unit)) passwords.add(word)
           items.push(await textOf(asked, unit, model, deadline))
         }
+        const written = await fitted(
+          withoutPasswords(items, [...passwords]),
+          new Map(job.items.map(({ id, hide }) => [id, hide]))
+        )
         signal.throwIfAborted()
-        return {
-          items: await fitted(
-            withoutPasswords(items, [...passwords]),
-            new Map(job.items.map(({ id, hide }) => [id, hide]))
-          ),
-        }
+        // Nothing waits from here on, so what goes out is what is stored as it goes: an item that
+        // was deleted or changed while the model wrote is not given as it was.
+        const current = written.flatMap((item): Text[] => {
+          const unit = given.get(item.id)
+          if (unit === undefined) return [item]
+          const { version } = reader.read(unit.ref) ?? {}
+          return version === undefined
+            ? []
+            : version === unit.version
+              ? [item]
+              : [{ id: item.id, later: true }]
+        })
+        return { items: current }
       }),
   }
 }

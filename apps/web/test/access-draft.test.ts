@@ -501,21 +501,32 @@ describe("advice", () => {
     ],
     // That it leaves the Mac is said beside the passkey.
     ["a summary of mail", "area:email", "claude", 45, undefined],
+    [
+      "what the owner said about themselves, however little of it",
+      "area:memories",
+      "claude",
+      5,
+      "eido keeps these to itself unless you open them. It’s your choice.",
+    ],
+    ["memories closed again", "area:memories", "claude", 0, undefined],
+    ["eido's own memories", "area:memories", "eido", 100, undefined],
     ["a sender that only takes away", "group:new", "claude", 45, undefined],
   ])("%s", (_, thing, party, see, text) => {
     const rules = saveGroup(bare(), NEW)
     expect(adviceFor(rules, { thing, party }, { see })).toBe(text)
   })
 
-  test("a guess that opens Money is not recommended, at any depth or from anyone", () => {
-    const rules = saveGroup(saveGroup(bare(), WRITTEN), {
-      ...GARDEN,
-      areas: ["money", "texts"],
-    })
-    for (const thing of ["group:garden", "group:texts/garden+written"])
-      expect(adviceFor(rules, { thing, party: "claude" }, { see: 15 })).toMatch(
-        /^Not recommended/
-      )
+  test("a guess that opens Money or Memories is not recommended, at any depth or from anyone", () => {
+    for (const area of ["money", "memories"] as const) {
+      const rules = saveGroup(saveGroup(bare(), WRITTEN), {
+        ...GARDEN,
+        areas: [area, "texts"],
+      })
+      for (const thing of ["group:garden", "group:texts/garden+written"])
+        expect(
+          adviceFor(rules, { thing, party: "claude" }, { see: 15 })
+        ).toMatch(/^Not recommended/)
+    }
   })
 })
 

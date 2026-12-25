@@ -51,7 +51,7 @@ A test changes one hidden thing at a time, under random rules, and checks that n
 ### 2. Parties and areas
 
 - **A party** is who receives or changes something. There are two today. `eido` is eido's own proposals: its reading cannot be set, because it reads what the owner connected. `claude` is the remote assistant connector (ADR 0018), and one connection is one party. A new party is a row in `ACCESS_PARTIES`. A party that no rule names gets nothing.
-- **An area** is a part of the owner's life: email, texts, money, documents, calendar and to-dos. To-dos include Apple Reminders. Google Drive, Proton Drive, uploads and folders on the Mac are documents.
+- **An area** is a part of the owner's life: email, texts, money, documents, calendar, to-dos and memories. To-dos include Apple Reminders. Memories are what the owner told eido about themselves (ADR 0026); no edition of the dial names them, so only a line of the owner's opens them. Google Drive, Proton Drive, uploads and folders on the Mac are documents.
 
 A stranger to the rules is closed by default. A document source that no area lists is given to nobody, and a kind of change that names no party under "runs unasked" always asks.
 
@@ -236,7 +236,7 @@ No engine was adopted. An engine answers yes or no, and eido needs how much, wit
 - **A step that the owner approved and then closed** before it ran reads to the assistant as one that failed, with the code of an app that did not answer. "What eido did" says that it was closed.
 - **What a to-do is kept in is checked when a change is proposed.** Just before it runs, the gate decides again by the to-do itself and by where the change puts it, not by where the to-do was.
 - **A private item still leaves an outline.** To hide a sensitive event, the answer says that a private one is there and when. Whether an email went or waited hints at whether the owner wrote to that address before.
-- **One item is one day of a text conversation**, one mail, one file or one transaction. A mail that names more people than eido can check is left out. In a group conversation eido knows only the people who ever wrote there, so a line for someone who only reads along does not apply.
+- **One item is one day of a text conversation**, one mail, one file, one transaction or one memory. A mail that names more people than eido can check is left out. In a group conversation eido knows only the people who ever wrote there, so a line for someone who only reads along does not apply.
 - **A line for one item beats every other line**, the more private ones too. The owner drew it for that item.
 - **On a database without the protected record** (the development vault), a closing is checked against the audit chain alone (ADR 0005).
 

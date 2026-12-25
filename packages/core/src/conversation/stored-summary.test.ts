@@ -11,6 +11,7 @@ import {
 import type { StoreFixture, StubModel } from "./conversation.test-support"
 import { runDigestSweep, storedSummary } from "./digest"
 import { fingerprintTurns } from "./fingerprint"
+import { leaveOutTurns } from "./left-out"
 import type { CompactResult, RawTurn } from "./types"
 
 // A long conversation's summary is kept between questions (`storedSummary`): the next question
@@ -44,6 +45,80 @@ function ask(
 }
 
 const ids = (result: CompactResult): string[] => result.turns.map((t) => t.id)
+
+const leaveOut = (...turns: string[]): void => {
+  leaveOutTurns(fixture.db, turns)
+}
+const holds = (model: StubModel, text: string): boolean[] =>
+  model.requests.map((request) => contentOf(request).includes(text))
+
+describe("a turn left out while the conversation is summed up", () => {
+  it("is in no request sent after that, and in no summary", async () => {
+    fixture = storeFixture()
+    await say(1, 11)
+    // Two turns a request, so the summary takes several.
+    const model: StubModel = stubModel((request) => {
+      if (model.requests.length === 1) leaveOut("t2")
+      return JSON.stringify({
+        summary: contentOf(request).includes("2:x")
+          ? "Said 2"
+          : "Said the rest",
+      })
+    })
+    const result = await compactConversation(
+      fixture.store.getTurns("c1"),
+      { thresholdTokens: 60, keepRecentTokens: 40, summaryChunkTokens: 20 },
+      {
+        queue: model.queue,
+        stored: storedSummary(fixture.store, "c1", () => NOW),
+      }
+    )
+    expect(holds(model, "2:x")).toEqual([true, false, false, false])
+    expect(holds(model, "Said 2")).not.toContain(true)
+    expect(result.turns.map(({ text }) => text).join("\n")).not.toContain(
+      "Said 2"
+    )
+    expect(result.compacted).toBe(true)
+  })
+
+  it("is not in one that waited its turn meanwhile", async () => {
+    fixture = storeFixture()
+    await say(1, 11)
+    const model = summarizingModel("S")
+    let release: () => void = () => undefined
+    const released = new Promise<void>((resolve) => (release = resolve))
+    const busy = model.queue.run("foreground", () => released)
+    const asking = ask(model)
+    leaveOut("t2")
+    release()
+    await busy
+    await asking
+    expect(holds(model, "2:x")).not.toContain(true)
+  })
+
+  it("ends an idle digest, which is no failure", async () => {
+    fixture = storeFixture()
+    for (const n of [1, 2])
+      await fixture.store.appendTurn(
+        "c1",
+        rawTurn(n, `${String(n)} ${words(900)}`)
+      )
+    const model: StubModel = stubModel(() => {
+      leaveOut("t1")
+      return JSON.stringify({ summary: "S" })
+    })
+    const sweep = () =>
+      runDigestSweep(fixture.store, {
+        queue: model.queue,
+        now: () => NOW,
+        failures: new Map(),
+      })
+    expect(await sweep()).toEqual({ built: [], failed: [] })
+    expect(model.requests).toHaveLength(1)
+    expect(await sweep()).toEqual({ built: ["c1"], failed: [] })
+    expect(holds(model, "1 x")).toEqual([true, false])
+  })
+})
 
 describe("a long conversation's stored summary", () => {
   it("serves the next questions with no model call until the turns no longer fit", async () => {

@@ -30,6 +30,10 @@ import {
   validateCoreApiDefaultEntityRequest,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
+  validateCoreApiMemoryChange,
+  validateCoreApiMemoryDelete,
+  validateCoreApiMemoryRequest,
+  validateCoreApiMemoryUndo,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
@@ -114,7 +118,7 @@ import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import { CONFIRM_CARD_PATH } from "./confirm-card-route"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import { PROPOSALS_PATH } from "./proposal-route"
-import type { ProposalOutcome, Proposer } from "./proposal-route"
+import type { ProposalOutcome, ProposalPicks } from "./proposal-route"
 import {
   PREPARED_REPLIES_PATH,
   preparedRepliesRoute,
@@ -150,6 +154,18 @@ import {
   conversationCreateRoute,
   conversationListRoute,
 } from "./collections-route"
+import {
+  MEMORIES_PATH,
+  MEMORY_PATH,
+  MEMORY_UNDO_PATH,
+  memoryChangeRoute,
+  memoryCreateRoute,
+  memoryDeleteRoute,
+  memoryUndoRoute,
+  memoryListRoute,
+} from "./memories-route"
+import type { MemoryRouteResult } from "./memories-route"
+import type { MemoryStore } from "../memory/types"
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
@@ -206,7 +222,15 @@ export interface ApiDeps {
        * accepted a change it proposed: that one ends and is stored as any other.
        */
       signal: AbortSignal
-      /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
+      /**
+       * Set when a composer saw the whole question being typed (`CoreApiAskRequest.typed`). No
+       * memory is saved from any other.
+       */
+      typed?: true
+      /**
+       * The thread this question continues: `"ask"` (the default thread) or one from
+       * `POST /conversations`. Only the owner's continues it; any other stands alone.
+       */
       conversationId: string
     }
   ) => Promise<AskResult>
@@ -216,10 +240,15 @@ export interface ApiDeps {
    */
   draftReply?: ReplyDrafter
   /**
-   * Proposes intents for the owner's request text (`createProposer`). When absent (no model
-   * configured), `/proposals` is not served.
+   * Proposes intents for the request text (`createProposer`). Only the owner's own request is
+   * shaped by their memories, so the caller's role goes along. When absent (no model configured),
+   * `/proposals` is not served.
    */
-  proposeFromText?: Proposer
+  proposeFromText?: (
+    text: string,
+    picks: ProposalPicks,
+    role: "owner" | "assistant"
+  ) => Promise<ProposalOutcome>
   /**
    * Opens the confirm card for a deferred extraction line (`createConfirmCardResolver`). When
    * absent, `/extractions/confirm-card` is not served.
@@ -245,6 +274,8 @@ export interface ApiDeps {
   ) => Promise<AccessTryAnswer>
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
+  /** What the owner told eido about how they like things (ADR 0026). When absent, `/memories` is not served. */
+  memories?: MemoryStore
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
   /** Told that the app reads its conversations, which it does when it opens. */
@@ -257,8 +288,8 @@ export interface ApiDeps {
    */
   roleGuard?: RoleGuard
   /**
-   * The caller's role, for `/ask`: the assistant role is offered read settings tools only (ADR
-   * 0015). Absent (single-owner mode): the caller is the owner.
+   * The caller's role, for each route that reaches a model: the assistant role is offered read
+   * settings tools only (ADR 0015), and no memory or earlier turn of the owner's. Absent (single-owner mode): the caller is the owner.
    */
   callerRole?: CallerRole
   /**
@@ -703,19 +734,22 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
       const { ask } = deps
+      const from = {
+        role,
+        conversationId,
+        ...(validation.value.typed === true ? { typed: true as const } : {}),
+      }
       const stopping = stops.begin(validation.value.askId)
       if (wantsStream(request)) {
         const { signal } = stopping
         return askEventStream(signal, (hears) =>
-          ask(question, { role, ...hears, signal, conversationId }).finally(
-            stopping.end
-          )
+          ask(question, { ...from, ...hears, signal }).finally(stopping.end)
         )
       }
       const signal = AbortSignal.any([stopping.signal, request.signal])
       let result: AskResult
       try {
-        result = await ask(question, { role, signal, conversationId })
+        result = await ask(question, { ...from, signal })
       } catch {
         if (signal.aborted) return stopped()
         return failure("busy", "ask is temporarily unavailable")
@@ -828,7 +862,8 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         result = await deps.draftReply(
           validation.value.obligationId,
           validation.value.body,
-          validation.value.send
+          validation.value.send,
+          (await deps.callerRole?.(request)) ?? "owner"
         )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
@@ -869,10 +904,14 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       let outcome: ProposalOutcome
       try {
         const { text, connector, picks } = validation.value
-        outcome = await deps.proposeFromText(text, {
-          ...(connector === undefined ? {} : { connector }),
-          ...picks,
-        })
+        outcome = await deps.proposeFromText(
+          text,
+          {
+            ...(connector === undefined ? {} : { connector }),
+            ...picks,
+          },
+          (await deps.callerRole?.(request)) ?? "owner"
+        )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "proposing is temporarily unavailable")
@@ -1050,6 +1089,66 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           method === "PUT" ? "add" : "remove",
           validation.value
         )
+      }
+      if (result.ok) return json(result.body, result.status)
+      return failure(
+        result.code,
+        result.message,
+        result.fields ? { fields: result.fields } : {}
+      )
+    }
+
+    const memoryUndo = MEMORY_UNDO_PATH.exec(path)
+    if (memoryUndo !== null && deps.memories !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiMemoryUndo(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const refused = await memoryUndoRoute(
+        deps.memories,
+        memoryUndo[1] ?? "",
+        validation.value
+      )
+      if (refused !== undefined) return failure(refused.code, refused.message)
+      return new Response(null, {
+        status: 204,
+        headers: { "cache-control": "no-store" },
+      })
+    }
+
+    const memoryMatch = MEMORY_PATH.exec(path)
+    if (
+      (path === MEMORIES_PATH || memoryMatch !== null) &&
+      deps.memories !== undefined
+    ) {
+      const { memories } = deps
+      const id = memoryMatch?.[1]
+      const refuse = (errors: readonly string[]): Response =>
+        failure("invalid", "invalid input", { fields: toFieldErrors(errors) })
+      let result: MemoryRouteResult
+      if (id === undefined) {
+        if (method === "GET") return json(memoryListRoute(memories))
+        if (method !== "POST") return notAllowed("GET", "POST")
+        const asked = validateCoreApiMemoryRequest(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        result = await memoryCreateRoute(memories, asked.value)
+      } else if (method === "DELETE") {
+        const asked = validateCoreApiMemoryDelete(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        const refused = await memoryDeleteRoute(memories, id, asked.value)
+        if (refused !== undefined) return failure(refused.code, refused.message)
+        return new Response(null, {
+          status: 204,
+          headers: { "cache-control": "no-store" },
+        })
+      } else {
+        if (method !== "PATCH") return notAllowed("PATCH", "DELETE")
+        const asked = validateCoreApiMemoryChange(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        result = await memoryChangeRoute(memories, id, asked.value)
       }
       if (result.ok) return json(result.body, result.status)
       return failure(

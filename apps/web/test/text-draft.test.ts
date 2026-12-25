@@ -8,24 +8,40 @@ afterEach(() => {
   clearUserCaches()
 })
 
-test("the box keeps its words, in session storage so a reload finds them", async () => {
-  saveTextDraft("ask", "When does the lease end?")
-  expect(window.sessionStorage.getItem("eido.ask.draft")).toBe(
-    "When does the lease end?"
-  )
-  // A reload starts the module over.
+const LEASE = { text: "When does the lease end?", typed: true }
+/** A reload starts the module over. */
+async function afterReload() {
   vi.resetModules()
-  const reloaded = await import("../lib/text-draft")
-  expect(reloaded.readTextDraft("ask")).toBe("When does the lease end?")
+  return (await import("../lib/text-draft")).readTextDraft("ask")
+}
+
+test("the box keeps its words and whether they were typed, so a reload finds both", async () => {
+  saveTextDraft("ask", LEASE)
+  expect(await afterReload()).toEqual(LEASE)
+  saveTextDraft("ask", { ...LEASE, typed: false })
+  expect(await afterReload()).toEqual({ ...LEASE, typed: false })
 })
 
+test.each([
+  "When does the lease end?",
+  "42",
+  "null",
+  '{"text":7,"typed":true}',
+])(
+  "a stored draft that says nothing of typing is not typed: %s",
+  async (text) => {
+    window.sessionStorage.setItem("eido.ask.draft", text)
+    expect(await afterReload()).toEqual({ text, typed: false })
+  }
+)
+
 test("an emptied box and an ended session leave nothing behind", () => {
-  saveTextDraft("ask", "When does the lease end?")
-  saveTextDraft("ask", "")
+  saveTextDraft("ask", LEASE)
+  saveTextDraft("ask", { text: "", typed: true })
   expect(window.sessionStorage.length).toBe(0)
-  saveTextDraft("ask", "Remind me to call the plumber")
+  saveTextDraft("ask", { text: "Remind me to call the plumber", typed: true })
   clearUserCaches()
-  expect(readTextDraft("ask")).toBe("")
+  expect(readTextDraft("ask").text).toBe("")
   expect(window.sessionStorage.length).toBe(0)
 })
 
@@ -35,7 +51,7 @@ test("blocked storage still keeps the words while the page is open", () => {
   }
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked)
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked)
-  expect(readTextDraft("ask")).toBe("")
-  saveTextDraft("ask", "When does the lease end?")
-  expect(readTextDraft("ask")).toBe("When does the lease end?")
+  expect(readTextDraft("ask").text).toBe("")
+  saveTextDraft("ask", LEASE)
+  expect(readTextDraft("ask")).toEqual(LEASE)
 })

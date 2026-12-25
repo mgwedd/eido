@@ -6,7 +6,9 @@ import { AccessEditor } from "../components/access/access-editor"
 import { ProtonDriveView } from "../components/proton-drive-view"
 import { QueueEditForm } from "../components/queue-edit-sheet"
 import { UnsavedWorkProvider } from "../components/things/context"
+import MemoriesCard from "../components/things/memories"
 import { accessView } from "./fixtures/access"
+import { memoriesCore } from "./memories-core"
 import { json, stubOwnerGate } from "./owner-gate"
 
 ;(
@@ -112,4 +114,14 @@ test("a settings form that something was typed in, a secret too", async () => {
   expect(unsaved.size).toBe(0)
   type('input[type="password"]', "own words")
   expect(unsaved.size).toBe(1)
+})
+
+test("a memory being written, until the box is empty again", async () => {
+  memoriesCore()
+  await show(<MemoriesCard params={{}} size="card" />)
+  expect(unsaved.size).toBe(0)
+  type("input", "I like tea")
+  expect(unsaved.size).toBe(1)
+  type("input", "")
+  expect(unsaved.size).toBe(0)
 })

@@ -21,28 +21,22 @@ import { isInjectionSuspected } from "@/lib/injection"
 export const MODEL_DOWN_TEXT = "The AI model is not answering. Check the Mac."
 
 /** A turn in flight, one that was stopped or failed, or one whose connection dropped. */
-export type PendingAsk =
+export type PendingAsk = {
+  question: string
+  /** The owner typed all of it, which still holds when it is asked again. */
+  typed?: boolean
+} & (
   | {
       status: "running"
-      question: string
       text?: string
       /** What the search found, shown before the words. */
       found?: readonly FoundItem[]
     }
   /** The owner stopped it after some of its answer was on screen. */
-  | {
-      status: "stopped"
-      question: string
-      text: string
-      found?: readonly FoundItem[]
-    }
-  | { status: "error"; question: string; reason: "busy" | "other" }
-  | {
-      status: "dropped"
-      question: string
-      askedAt: number
-      check: DroppedCheck
-    }
+  | { status: "stopped"; text: string; found?: readonly FoundItem[] }
+  | { status: "error"; reason: "busy" | "other" }
+  | { status: "dropped"; askedAt: number; check: DroppedCheck }
+)
 
 /** Where a question stands: nothing asked yet, one in flight, a failure, or its answer. */
 export type AskState =
@@ -64,14 +58,16 @@ export type AskLoad =
  * was found and the provisional text as it is written, and the returned value is the checked
  * answer, which replaces whatever the stream showed. A plain JSON answer is read without it.
  * A question goes to the Main thread unless `conversationId` names another thread. `askId`, a
- * random UUID, is the name `stopAnswer` stops it by.
+ * random UUID, is the name `stopAnswer` stops it by. `typed` says that the owner typed the whole
+ * question into the box.
  */
 export async function loadAnswer(
   question: string,
   signal: AbortSignal,
   hearing?: AskHearing,
   conversationId?: string,
-  askId?: string
+  askId?: string,
+  typed = false
 ): Promise<AskLoad> {
   const request = validateCoreApiAskRequest({
     question: question.trim(),
@@ -79,6 +75,7 @@ export async function loadAnswer(
       ? {}
       : { conversationId }),
     ...(askId === undefined ? {} : { askId }),
+    ...(typed ? { typed } : {}),
   })
   if (!request.ok) return { status: "error", reason: "other" }
   try {

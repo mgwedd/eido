@@ -72,6 +72,11 @@ export interface InferenceRequest {
   messages: ChatMessage[]
   /** Names the material's source when it may leave the Mac. The local client ignores it. */
   origin?: MaterialOrigin
+  /**
+   * It holds what the owner told eido about themselves (ADR 0026), so it runs on the local model
+   * whatever bucket its kind has: no vendor and not the on-device Apple model either.
+   */
+  onMac?: true
   /** JSON-schema mode: the server turns the schema into a grammar. */
   jsonSchema?: Record<string, unknown>
   /** Defaults to `maxReplyTokens`. */

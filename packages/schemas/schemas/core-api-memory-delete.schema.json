@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMemoryDelete",
+  "description": "Deletes a memory. was is what it said on screen: nothing happens once it says something else.",
+  "type": "object",
+  "properties": {
+    "was": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "\\S"
+    }
+  },
+  "required": ["was"],
+  "additionalProperties": false
+}

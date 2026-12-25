@@ -29,7 +29,6 @@ import type { CollectionDeps } from "../collections/collections"
 import { MAX_UPLOAD_BYTES } from "../uploads/uploads"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import type { PendingApprovals } from "./brief-route"
-import type { Proposer } from "./proposal-route"
 import type { MailDeps } from "./mail-route"
 import type { ReplyDrafter } from "./reply-draft-route"
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
@@ -107,7 +106,9 @@ export type CoreApiOptions = {
   /** The drafter behind `POST /replies/draft`; unset without a local model. */
   draftReply?: ReplyDrafter
   /** The proposer behind `POST /proposals`; unset without a local model. */
-  proposeFromText?: Proposer
+  proposeFromText?: ApiDeps["proposeFromText"]
+  /** What the owner told eido about how they like things, behind `/memories`. */
+  memories?: ApiDeps["memories"]
   /** The resolver behind `POST /extractions/confirm-card`. */
   confirmCard?: ConfirmCardResolver
   propose?: IntentClient["propose"]
@@ -198,6 +199,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       obligations: options.obligations,
       documents: options.documents,
       conversations: options.conversations,
+      ...(options.memories === undefined ? {} : { memories: options.memories }),
       onOpened: options.onOpened,
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
       ...(options.mail === undefined ? {} : { mail: options.mail }),

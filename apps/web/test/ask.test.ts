@@ -55,6 +55,22 @@ describe("Ask HTTP client", () => {
       '{"question":"Find the invoice"}',
     ])
   })
+  test("says that a question was typed only when it was", async () => {
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json(answered))
+    )
+    vi.stubGlobal("fetch", fetcher)
+    const ask = (typed?: boolean) =>
+      loadAnswer("I like tea", signal(), undefined, undefined, undefined, typed)
+    await ask(true)
+    await ask(false)
+    await ask()
+    expect(fetcher.mock.calls.map((call) => call[1]?.body)).toEqual([
+      '{"question":"I like tea","typed":true}',
+      '{"question":"I like tea"}',
+      '{"question":"I like tea"}',
+    ])
+  })
   test("asks for an event stream when it wants the text as it is written, and returns the checked final answer", async () => {
     const encoder = new TextEncoder()
     const events = [

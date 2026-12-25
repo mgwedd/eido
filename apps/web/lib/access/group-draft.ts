@@ -23,13 +23,16 @@ export type GroupDraft = {
   sender?: string
 }
 
-/** A general rule goes further than one for a name, so a kind of sender comes first. */
+/**
+ * A general rule goes further than one for a name, so a kind of sender comes first. A topic is
+ * looked for everywhere to start with but in memories: those open only where the owner says so.
+ */
 export const EMPTY_GROUP: GroupDraft = {
   kind: "sender",
   name: "",
   match: "",
   about: "",
-  areas: ACCESS_AREAS,
+  areas: ACCESS_AREAS.filter((area) => area !== "memories"),
 }
 
 export const draftOf = (group: GateAccessGroup): GroupDraft => ({

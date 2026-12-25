@@ -327,7 +327,7 @@ describe("UnlockView", () => {
     "after %s what was typed is kept or gone",
     async (_why, expired, over, left) => {
       window.localStorage.setItem(TRANSACTIONS_CACHE_KEY, "{}")
-      saveTextDraft("ask", "Half a question")
+      saveTextDraft("ask", { text: "Half a question", typed: true })
       setup({
         status: {
           enrolled: true,
@@ -338,7 +338,7 @@ describe("UnlockView", () => {
         },
       })
       await render("/", expired)
-      expect(readTextDraft("ask")).toBe(left)
+      expect(readTextDraft("ask").text).toBe(left)
       expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
       clearTextDrafts()
     }

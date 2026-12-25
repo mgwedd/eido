@@ -1,6 +1,7 @@
 import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { normalize, tokenize } from "../index/text"
 import { normalizeMaterial } from "../inference/fence"
+import { digitsOf, numbersIn } from "../memory/words"
 import { parseAddress } from "../propose/draft-recipients"
 import { MAX_OPTIONS } from "./prompt"
 import type { ReplyPrompt } from "./prompt"
@@ -28,7 +29,6 @@ const MAX_GAPS = 20
 const GAP = /\[\[([^[\]]+)\]\]/gu
 const LINK = /\bhttps?:|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/iu
 const ADDRESS = /[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+/gu
-const NUMBER = /\d+(?:[.,:/-]\d+)*/gu
 /** Days the model may not make up. "May" and "march" are left out: they are ordinary words too. */
 const DAY_WORDS = new Set(
   "monday tuesday wednesday thursday friday saturday sunday january february april june july august september october november december tomorrow tonight".split(
@@ -74,13 +74,6 @@ const clean = (value: unknown): string | undefined =>
 
 const squeeze = (value: string): string =>
   normalize(value).replace(/\s+/gu, " ").trim()
-
-/** The digits of a number, so that 1,250.00 and 1250 are the same. */
-const digitsOf = (value: string): string =>
-  value.replace(/[.,]0{1,2}$/u, "").replace(/\D/gu, "")
-
-const numbersIn = (value: string): string[] =>
-  [...value.matchAll(NUMBER)].map((match) => match[0])
 
 /** Whether every number and day in `body` is in `shown`, comparing numbers by their digits. */
 function factsAreShown(body: string, shown: string): boolean {

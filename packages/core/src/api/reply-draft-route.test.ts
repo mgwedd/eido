@@ -29,6 +29,7 @@ import { writePreparation } from "../prepared/store"
 import { createProposalLimiter } from "../propose/limiter"
 import { fakeGate } from "../propose/propose.test-support"
 import type { GateAnswer } from "../propose/propose.test-support"
+import type { AskRole } from "../ask/types"
 import type { ProfileStore } from "../profile/store"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
@@ -176,9 +177,10 @@ async function drafterDeps(
   }
 }
 
-function handlerFor(deps: ReplyDraftDeps): ApiHandler {
+function handlerFor(deps: ReplyDraftDeps, role?: AskRole): ApiHandler {
   return createApiHandler({
     profile,
+    ...(role === undefined ? {} : { callerRole: () => role }),
     allowedHosts: ["core.test"],
     draftReply: createReplyDrafter(deps),
   })
@@ -247,6 +249,41 @@ describe("POST /replies/draft", () => {
     expect(storedDrafts()).toEqual([
       { thread_key: "key-t-1", obligation_id: id, intent_id: "int_7" },
     ])
+  })
+
+  test("a draft is written with the owner's wishes and nothing else they told", async () => {
+    const id = await owedThread()
+    const gate = gateWith()
+    const handle = handlerFor({
+      ...(await drafterDeps([reply([DRAFT])], gate)),
+      memory: {
+        known: () => ({
+          memories: [
+            { id: "m1", text: "My sister Dana pays my rent" },
+            { id: "m2", text: "I like short mails" },
+          ],
+        }),
+      },
+    })
+    const response = await post(handle, { obligationId: id })
+    expect(response.status).toBe(201)
+    expect(lastPrompt()).toContain("I like short mails")
+    expect(lastPrompt()).not.toContain("Dana")
+    expect(gate.proposals.map((p) => p.intent)).toEqual([
+      { ...DRAFT, connector: "gmail" },
+    ])
+  })
+
+  test("a draft another role asks for is written without the owner's memories", async () => {
+    const id = await owedThread()
+    const deps = await drafterDeps([reply([DRAFT])], gateWith())
+    const memory = {
+      known: () => ({ memories: [{ id: "m1", text: "I like short mails" }] }),
+    }
+    const handle = handlerFor({ ...deps, memory }, "assistant")
+    expect((await post(handle, { obligationId: id })).status).toBe(201)
+    expect(lastPrompt()).toContain("Lease renewal")
+    expect(lastPrompt()).not.toContain("short mails")
   })
 
   test("the Activity link escapes the intent id", async () => {

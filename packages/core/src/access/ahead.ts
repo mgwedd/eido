@@ -208,9 +208,9 @@ export function createAhead(deps: AheadDeps): Ahead {
   async function dropNow(judge: boolean): Promise<void> {
     const rules = layers
     if (rules === undefined) return
-    for (const { item, version, sha256 } of summarized(db)) {
+    for (const { item, version, ref } of summarized(db)) {
       await breathe()
-      const unit = reader.placed({ kind: "document", sha256 })
+      const unit = reader.placed(ref)
       const open =
         unit === undefined || unit.version !== version
           ? { to: [], missing: [] }

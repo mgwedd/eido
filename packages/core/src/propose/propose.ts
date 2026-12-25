@@ -41,6 +41,15 @@ import { fence, INJECTION_REASONS, toMaterial } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
 import type { ToolDef } from "../inference/types"
+import {
+  NO_MEMORIES,
+  memoryBlock,
+  memoryBudget,
+  noteUsed,
+} from "../memory/prompt"
+import type { PromptMemories } from "../memory/prompt"
+import { stillKnown } from "../memory/known"
+import { wishesOf } from "../memory/wishes"
 import { carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
 import { draftBounds } from "./draft-recipients"
@@ -162,6 +171,12 @@ export interface ProposeDeps {
    * Inbox, and any project or area the reply named is dropped.
    */
   things?: ThingsListReader
+  /**
+   * What the owner told eido about how they like things. Its wishes about writing and times shape
+   * what is proposed (`wishesOf`). A reply is written again without them when one was deleted or
+   * changed before it reached the gate.
+   */
+  memory?: PromptMemories
   /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
   onProposed?: (intent: ProposedIntent) => void
   now?: () => Date
@@ -610,6 +625,7 @@ export async function proposeIntents(
     ...input.reminders,
     ...input.appleTargets,
   ])
+  const { budgetTokens, charsPerToken } = deps.config
   const sources = {
     contextPackId: pack.id,
     documentIds: pack.members.map((m) => m.sha256),
@@ -620,17 +636,43 @@ export async function proposeIntents(
   const codes = new Set<string>()
   let failures: ProposalFailure[] = []
   let limited = 0
+  // The memories that the reply at hand was written with.
+  let memories = NO_MEMORIES
+  // Once set, no later try has any: there is none left to go out of date.
+  let without = false
+  let tries = 2
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < tries; attempt++) {
     const retried = attempt > 0
-    const inference = buildProposalRequest(input, failures)
+    const complete = async (): Promise<string> => {
+      const { text } = await deps.queue.run("foreground", (client) => {
+        // Read when the prompt is built and not before the wait, so a deleted one is not in it.
+        memories =
+          without || deps.memory === undefined
+            ? NO_MEMORIES
+            : memoryBlock(
+                wishesOf(deps.memory.known()),
+                memoryBudget(budgetTokens),
+                charsPerToken
+              )
+        return client.complete(
+          buildProposalRequest({ ...input, memories: memories.text }, failures)
+        )
+      })
+      return text
+    }
     let text: string
     try {
-      text = (
-        await deps.queue.run("foreground", (client) =>
-          client.complete(inference)
+      text = await complete().catch((error: unknown) => {
+        // The material and the request come first: with no room for both, the memories go.
+        if (
+          !(error instanceof PromptTooLargeError) ||
+          memories.used.length === 0
         )
-      ).text
+          throw error
+        without = true
+        return complete()
+      })
     } catch (error) {
       if (!(error instanceof PromptTooLargeError)) throw error
       return {
@@ -643,6 +685,7 @@ export async function proposeIntents(
     }
 
     const checked = checkReply(text, context, deps.config.maxIntentsPerRequest)
+    let stale = false
     failures = checked.ok ? [] : checked.failures
     if (checked.ok) {
       const chosen = checked.intents.slice(0, deps.config.maxIntentsPerRequest)
@@ -710,6 +753,27 @@ export async function proposeIntents(
       for (const [index, intent] of kept.entries()) {
         const key = JSON.stringify(intent)
         if (stored.has(key)) continue
+        // Settling the lists and the gate take time, and the owner may delete one meanwhile.
+        stale =
+          deps.memory !== undefined &&
+          !stillKnown(memories.used, deps.memory.known())
+        if (stale) {
+          // What the gate has may have run, and written again it could come out in other words and
+          // be proposed twice. So the rest is left for the owner to ask for again.
+          if (stored.size === 0) break
+          return {
+            intents: [...stored.values()],
+            retried,
+            limited:
+              limited +
+              failures.length +
+              kept
+                .slice(index)
+                .filter((left) => !stored.has(JSON.stringify(left))).length,
+            status: "proposed",
+          }
+        }
+        noteUsed(deps.memory, memories)
         try {
           const proposed = await deps.gate.propose({
             intent,
@@ -735,7 +799,7 @@ export async function proposeIntents(
           failures.push(...gateFailures(error, index))
         }
       }
-      if (failures.length === 0) {
+      if (failures.length === 0 && !stale) {
         const intents = [...stored.values()]
         if (intents.length === 0 && unread.size > 0)
           return {
@@ -754,6 +818,11 @@ export async function proposeIntents(
       }
     }
     for (const failure of failures) codes.add(failure.code)
+    if (stale) {
+      // Written without them it always gets a try. That happens once at most.
+      without = true
+      tries = attempt + 2
+    }
   }
 
   await recordProposalFailure(deps.db, {

@@ -1704,12 +1704,15 @@ describe("a reply that is half written", () => {
   })
 
   test("what is stored reads as nothing when it is not a reply", async () => {
-    saveTextDraft("replies", '{"12":{"edits":{"0":7}},"13":4}')
+    saveTextDraft("replies", {
+      text: '{"12":{"edits":{"0":7}},"13":4}',
+      typed: false,
+    })
     await card()
     await openRow("Kai Mercer")
     expect(field().value).toBe(YES)
     await page.show(null)
-    saveTextDraft("replies", "{")
+    saveTextDraft("replies", { text: "{", typed: false })
     await openAgain()
     expect(field().value).toBe(YES)
   })

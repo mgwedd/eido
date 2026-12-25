@@ -83,7 +83,7 @@
                   },
                   "area": {
                     "type": "string",
-                    "enum": ["email", "texts", "money", "docs"]
+                    "enum": ["email", "texts", "money", "docs", "memories"]
                   },
                   "about": {
                     "type": "string",

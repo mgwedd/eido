@@ -200,7 +200,17 @@ describe("permissionsFor", () => {
     ["PATCH", "/collections/c1/members", []],
     ["POST", "/conversations", ["ask:query"]],
     ["PATCH", "/conversations", []],
+    ["GET", "/conversations", ["approval:decide"]],
+    ["GET", "/conversations/", ["approval:decide"]],
+    ["GET", "/conversations/ask", ["approval:decide"]],
+    ["GET", "/conversations/search", ["approval:decide"]],
     ["GET", "/things/todos", ["approval:decide"]],
+    ["GET", "/memories", ["approval:decide"]],
+    ["POST", "/memories", ["approval:decide"]],
+    ["PATCH", "/memories/m1", ["approval:decide"]],
+    ["DELETE", "/memories/m1", ["approval:decide"]],
+    ["POST", "/memories/m1/undo", ["approval:decide"]],
+    ["POST", "/memories/m1/more", []],
     ["POST", "/access/try", ["approval:decide"]],
     ["GET", "/password-notice", ["approval:decide"]],
     ["POST", "/password-notice", ["approval:decide"]],
@@ -234,6 +244,21 @@ describe("createRoleGuard", () => {
     expect(await call("GET", "/things/todos", decider)).toBeNull()
     expect((await call("GET", "/things/todos", ASSISTANT))?.status).toBe(403)
     expect((await call("GET", "/things/todos"))?.status).toBe(401)
+  })
+
+  it("keeps the owner's memories to the owner, reading them included", async () => {
+    const decider = token({ role: "owner", permissions: ["approval:decide"] })
+    for (const [method, path] of [
+      ["GET", "/memories"],
+      ["POST", "/memories"],
+      ["PATCH", "/memories/m1"],
+      ["DELETE", "/memories/m1"],
+      ["POST", "/memories/m1/undo"],
+    ] as const) {
+      expect(await call(method, path, decider)).toBeNull()
+      expect((await call(method, path, ASSISTANT))?.status).toBe(403)
+      expect((await call(method, path))?.status).toBe(401)
+    }
   })
 
   it("answers 401 to a change with no cookie", async () => {

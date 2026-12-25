@@ -6,6 +6,7 @@ import {
   CONVERSATION_SCHEMA_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
 } from "../conversation/schema"
+import { MEMORIES_SCHEMA_SQL } from "../memory/schema"
 import { TRIAGE_SCHEMA_SQL } from "../triage/schema"
 
 /**
@@ -299,6 +300,8 @@ BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
   ASK_LEANINGS_RESET_SQL,
   // The prepared reply of each thread with an open owed reply (#1417).
   REPLY_PREPARATIONS_SQL,
+  // What the owner told eido about how they like things, and the turns made with it (ADR 0026).
+  MEMORIES_SCHEMA_SQL,
 ]
 
 export const LEDGER_SCHEMA_VERSION = LEDGER_MIGRATIONS.length

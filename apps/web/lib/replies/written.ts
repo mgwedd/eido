@@ -52,22 +52,22 @@ function subscribe(listener: () => void): () => void {
 }
 
 function save(replies: WrittenReplies): void {
-  saveTextDraft(
-    "replies",
-    replies.size === 0 ? "" : JSON.stringify(Object.fromEntries(replies))
-  )
+  saveTextDraft("replies", {
+    text: replies.size === 0 ? "" : JSON.stringify(Object.fromEntries(replies)),
+    typed: false,
+  })
   for (const listener of [...listeners]) listener()
 }
 
 /** Changes what is written in one conversation. */
 export function write(id: string, change: (now: Written) => Written): void {
-  const replies = parse(readTextDraft("replies"))
+  const replies = parse(readTextDraft("replies").text)
   save(new Map(replies).set(id, change(replies.get(id) ?? NOTHING_WRITTEN)))
 }
 
 /** The reply went out or was turned down: nothing of it is kept. */
 export function forgetWritten(id: string): void {
-  const replies = new Map(parse(readTextDraft("replies")))
+  const replies = new Map(parse(readTextDraft("replies").text))
   if (replies.delete(id)) save(replies)
 }
 
@@ -78,7 +78,7 @@ export function forgetWritten(id: string): void {
 export function useWritten(): WrittenReplies {
   const kept = React.useSyncExternalStore(
     subscribe,
-    () => readTextDraft("replies"),
+    () => readTextDraft("replies").text,
     () => ""
   )
   return React.useMemo(() => parse(kept), [kept])

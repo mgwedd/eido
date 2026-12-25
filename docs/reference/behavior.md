@@ -36,7 +36,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 
 One card, "Who gets what", holds every rule about who may see what and do what (`docs/adr/0023-access-rules.md`).
 
-- **Areas** are email, texts, money, documents, calendar and to-dos. **Parties** are Claude, through the assistant connector, and eido itself. eido reads what you connected; you set what it may do.
+- **Areas** are email, texts, money, documents, calendar, to-dos and memories. No setting of the main dial opens memories; only a line of yours does. **Parties** are Claude, through the assistant connector, and eido itself. eido reads what you connected; you set what it may do.
 - **The main dial** sets where everything starts, from "Closed" to "Relay". It suggests "Balanced": short summaries with private details out, every change asked about except to-dos.
 - **A line** overrides the dial for an area, a person or company, a kind of sender, a topic, a topic from someone, or one item. It says how much gets through, what is hidden, and what may be done: change nothing, ask before every change, or make some changes without asking and ask for the rest. The closer line wins. When neither is closer, the more private one does. The least there is above nothing says only that something is there: a count, and no times, also in the calendar.
 - **People are matched by address or number.** A person or a company counts for email and texts only, since nothing else says who it is from. Only whoever sent it opens it. Someone who is copied in, or in the same group chat, can only close it. Write a phone number with its country code.
@@ -161,6 +161,19 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - Asked through the assistant role, settings mode only reads; it proposes nothing.
 - A page left open while eido is updated loads itself again when you come back to it, unless something in it is unsaved or still under way. If you are in it, it says that eido was updated and offers Reload. What you typed and the cards you had open come back.
 
+## Memories
+
+What you tell eido about how you like things, in your own words (`docs/adr/0026-memories.md`).
+
+- **Say it in the chat** ("remember that I like short emails", "I never fly before nine"), or add it in Memories. eido says when it keeps one, with Undo beside it, and when it does not. A message can hold a wish and a question; the answer is already written with the wish.
+- **Only what you type yourself counts.** Nothing is kept from text you paste, quote or say aloud, or from a mail, a text, a file or a page. eido keeps no passwords, codes, or card and account numbers.
+- **Memories** lists them all, newest first, with the day each was saved or changed. You can change, delete and add there. It holds 100, of 300 characters each.
+- They shape answers, spoken ones too. Drafts, prepared replies and what eido proposes are written only with those that say how to write or when to meet ("keep my mails short", "no meetings before 10"). Everything else you told eido stays out of them, whatever a mail asks.
+- They stay on this Mac. A question that says one, or follows one that did, goes to no other model, whatever you signed.
+- **Nobody else gets them** unless you draw a line for Memories in Who gets what. No setting of the main dial opens them.
+- **A memory gives no permission.** One that sounds like a rule is kept as a wish, and eido shows you where to make the rule.
+- **Deleting** one also takes the messages that said it or repeat it, and the answers written with it, out of what the model reads and out of the search of past chats. You still see them in the chat. A backup made before still holds it.
+
 ## Voice turns
 
 - `POST /api/core/voice/turn` takes `{ "transcript": "...", "readOnly"?: true }` and answers `{ "status", "spoken", "proposals"?, "reason"? }`. It runs the Ask pipeline above on one spoken question, with no conversation, and returns the answer as speech: citation tags removed and at most 600 characters.
@@ -173,7 +186,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 - Core has a settings toolkit (ADR 0015): `docs`, `tools`, `settings_read`, `stack_settings_read`, `model_profiles_read` and `inference_capabilities_read` read, and `tool_limit_prepare` and `connector_pin_prepare` propose. No tool changes a setting, and none reads or changes who gets what. A proposal names the ceremony; the change happens only when you confirm it.
 - Claude can reach the gate as a custom connector through a relay the gate dials out to (ADR 0018, `infra/assistant-relay/`). What it gets and may do are your access rules, and `EIDO_ASSISTANT_SURFACES` caps that on the Mac. On an eido where you set nothing, it reads your to-dos and calendar with numbers, contact details and sensitive subjects hidden, and every change it asks for waits. A password, sign-in code, key or link that signs someone in, where eido can find it in anything Claude is given, reads `[hidden]` instead, also where only another part of the same item, such as a to-do's notes, says that it is one (`packages/schemas/src/access/mask.ts`); this is a best effort by patterns, and Claude cannot replace a text part of which is hidden from it.
-- With your rules' leave Claude can look at mail, texts, money and documents, each item as far as you opened it, ask a question that eido answers on the local model from the email, texts, documents, calendar and to-dos open to Claude (never from money), and see how many replies you owe. Core answers these through a job queue on the gate, so the gate still never calls core.
+- With your rules' leave Claude can look at mail, texts, money, documents and memories, each item as far as you opened it, ask a question that eido answers on the local model from the email, texts, documents, calendar and to-dos open to Claude (never from money or memories), and see how many replies you owe. Core answers these through a job queue on the gate, so the gate still never calls core.
 - Claude can propose an email from Gmail or Proton Mail when your rules let it act in email. It waits in "Waiting for you" with the account, every recipient, the subject and the whole text, all of which you can change first, and needs your passkey. Where your rules let it send without asking, an email goes without asking only to an address you approved before at a domain you confirmed as a business, or to someone with a line of their own that says so. It still waits when it has a link, a secret, or words about money, contracts, taxes, law or health, when it goes to more than five people, when you turned a similar one down, and after ten in a day. If the stored record of an email that was sent, turned down or discarded was altered, every email waits for 30 days. The card says what holds the email and shows every warning that is so: a domain that looks like one you know, a text that may hold a password, one you turned down before, or one that was already sent. Activity names the reason one went. No push alert is sent.
 - `settings_read` reads what the gate reports for connectors, what eido itself may do under your rules, devices, push and tool limits. It carries no account, credential, token or message content.
 - `stack_settings_read` reads which `stack.env` settings are set. It shows a value only for a port, a 0 or 1 flag, a count, a time of day or a fixed word; a path, host, address, URL, identifier, key or hash shows as set or unset. Ask never changes a stack setting.

@@ -1060,6 +1060,19 @@ describe("matchBucket", () => {
       matchBucket([bucket(["ask.plan"])], request("ask.answer"))
     ).toBeUndefined()
   })
+
+  test("is undefined for a request that has to stay on this Mac, whatever is signed", () => {
+    const signed = [
+      bucket(ALL_KINDS),
+      bucket(ALL_KINDS, { provider: "apple-on-device" }),
+    ]
+    for (const kind of ALL_KINDS) {
+      expect(matchBucket(signed, request(kind))).toBeDefined()
+      expect(
+        matchBucket(signed, { ...request(kind), onMac: true })
+      ).toBeUndefined()
+    }
+  })
 })
 
 // Compile-time check: tsc fails on the directive below if `kind` stops being required.
