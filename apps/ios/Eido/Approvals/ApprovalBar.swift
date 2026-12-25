@@ -6,11 +6,14 @@ struct ApprovalBar: View {
     let session: Session
     /// The next proposal that waits.
     let next: String?
+    /// How many still wait after this one, once that is known.
+    let left: Int?
     let turnDownFirst: Bool
     let turnDown: () -> Void
     let edit: () -> Void
     let open: (String) -> Void
     let close: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -21,9 +24,9 @@ struct ApprovalBar: View {
             case .loading: EmptyView()
             case .ready: if !model.isConfirm { ready }
             case .blocked(let problem): blocked(problem)
-            case .decided(let outcome): decided(outcome)
-            case .gone(let problem): gone(problem)
-            case .unconfirmed(let text): unconfirmed(text)
+            case .decided(let outcome): after { decided(outcome) }
+            case .gone(let problem): after { gone(problem) }
+            case .unconfirmed(let text): after { unconfirmed(text) }
             }
         }
         .padding(.horizontal, 20)
@@ -136,42 +139,106 @@ struct ApprovalBar: View {
 
     // MARK: - After
 
+    /// What came of it, then the one next thing, then the rest.
+    private func after<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) { content() }.transition(.arriving(reduceMotion))
+    }
+
     @ViewBuilder
     private func decided(_ outcome: ApprovalOutcome) -> some View {
-        note(outcome.text, state: outcome.state, isProblem: outcome.hasMore && !outcome.isRunning)
-        if outcome.hasMore { activity }
-        onward
+        EndingNote(
+            text: outcome.text, state: outcome.state, isRunning: outcome.isRunning, isProblem: outcome.needsLook,
+            isDrawn: true, isLast: left == 0 && !outcome.needsLook)
+        if outcome.needsLook {
+            activity(.primary)
+            onward(.outline)
+        } else {
+            onward(.primary)
+            if outcome.hasMore { activity(.quiet) }
+        }
     }
 
     @ViewBuilder
     private func gone(_ problem: ApprovalProblem) -> some View {
-        note(problem.message, state: .stopped, isProblem: false)
+        EndingNote(text: problem.message, state: .stopped, isLast: left == 0)
         if let edited = session.waiting.items.first(where: { $0.editedFrom == model.intentId }) {
-            Button("Open the edited one") { open(edited.id) }.buttonStyle(.outlineWide)
+            Button("Open the edited one") { open(edited.id) }.buttonStyle(.primaryWide)
+            onward(.outline)
+        } else {
+            onward(.primary)
         }
-        onward
     }
 
     @ViewBuilder
     private func unconfirmed(_ text: String) -> some View {
-        note(text, state: .stopped, isProblem: true)
-        activity
+        EndingNote(text: text, state: .stopped, isProblem: true)
+        activity(.primary)
         Button("Check again") { Task { await model.reload() } }.buttonStyle(.outlineWide)
-        onward
+        onward(.quiet)
     }
 
-    private var activity: some View {
+    private func activity(_ weight: EidoButtonStyle.Weight) -> some View {
         Button("Open What eido did") { session.chat.show(ThingRef(.done, ["intent": model.intentId])) }
-            .buttonStyle(.outlineWide)
+            .buttonStyle(EidoButtonStyle(weight: weight, wide: true))
+    }
+
+    private var nextTitle: String {
+        if let left { "Next, \(left) left" } else { "Next" }
     }
 
     /// Goes on to the next one, or back to the chat when nothing else waits.
     @ViewBuilder
-    private var onward: some View {
-        if let next {
-            Button("Next") { open(next) }.buttonStyle(.primaryWide)
-        } else {
-            Button("Back to the chat", action: close).buttonStyle(.primaryWide)
+    private func onward(_ weight: EidoButtonStyle.Weight) -> some View {
+        Group {
+            if let next {
+                Button(nextTitle) { open(next) }
+            } else {
+                Button("Back to the chat", action: close)
+            }
         }
+        .buttonStyle(EidoButtonStyle(weight: weight, wide: true))
+    }
+}
+
+/// How a decision ended, at the end of a short line: what happened large, and what else there is to
+/// know under it.
+struct EndingNote: View {
+    private let head: String
+    private let rest: String?
+    private let state: FlowState
+    private let isRunning: Bool
+    private let isProblem: Bool
+    private let isLast: Bool
+    /// The state on screen. It starts from waiting where the line is drawn to its end.
+    @State private var shown: FlowState
+
+    /// `isDrawn` for an ending that came just now, `isLast` when it is known that nothing else waits.
+    init(
+        text: String, state: FlowState, isRunning: Bool = false, isProblem: Bool = false, isDrawn: Bool = false,
+        isLast: Bool = false
+    ) {
+        let sentences = ApprovalOutcome.sentences(text)
+        head = sentences.first
+        rest = sentences.rest
+        self.state = state
+        self.isRunning = isRunning
+        self.isProblem = isProblem
+        self.isLast = isLast
+        _shown = State(initialValue: isDrawn && !isRunning ? .waiting : state)
+    }
+
+    var body: some View {
+        FlowEnd(state: shown, isOpen: isRunning) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: head)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(isProblem ? Palette.stopped : Palette.ink)
+                if let rest { Text(verbatim: rest).foregroundStyle(isProblem ? Palette.stopped : Palette.secondary) }
+                if isLast { Text("Nothing else waits for you.").foregroundStyle(Palette.secondary) }
+            }
+            .multilineTextAlignment(.leading)
+        }
+        .accessibilityElement(children: .combine)
+        .onAppear { shown = state }
     }
 }

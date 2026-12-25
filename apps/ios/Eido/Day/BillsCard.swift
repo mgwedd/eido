@@ -26,13 +26,21 @@ struct BillsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let chosen = model.chosen {
-                Loaded(loader: chosen) { _ in chosenRow }.reads(chosen, in: session)
-            }
-            // While the one asked for can't be read, one note says so for both.
-            if model.chosen == nil || model.chosen?.value != nil {
-                Loaded(loader: model.list) { list in listed(isCut: list.isCut) }
+                Loaded(loader: chosen, others: [model.list], rows: 1) { _ in
+                    chosenRow
+                    if let list = model.list.value {
+                        listed(isCut: list.isCut)
+                    } else if model.list.problem == nil {
+                        LoadingRows(count: 3, isSlow: model.list.isSlow)
+                    }
+                }
+                .reads(chosen, in: session)
+            } else {
+                Loaded(loader: model.list, rows: 4) { list in listed(isCut: list.isCut) }
             }
         }
+        .settles(on: opened)
+        .settles(on: showsAll)
         .frame(maxWidth: .infinity, alignment: .leading)
         .reads(model.list, in: session)
     }
@@ -52,9 +60,7 @@ struct BillsCard: View {
         let rows = model.rows
         if let today {
             if rows.isEmpty {
-                Text(model.chosenItem == nil ? "Nothing is due." : "Nothing else is due.")
-                    .foregroundStyle(Palette.muted)
-                    .frame(minHeight: 44)
+                EmptyNote(text: model.chosenItem == nil ? "Nothing is due." : "Nothing else is due.", isDone: true)
             } else {
                 line(rows, today)
                 ThingRows {
@@ -157,9 +163,7 @@ private struct BillRow: View {
                 }
                 .padding(.bottom, stacks ? 8 : 0)
             }
-            if let problem {
-                Text(problem).font(.subheadline).foregroundStyle(Palette.stopped).padding(.bottom, 8)
-            }
+            if let problem { ProblemNote(text: problem).padding(.bottom, 8) }
             if isOpen { details }
         }
     }

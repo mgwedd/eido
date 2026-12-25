@@ -19,12 +19,14 @@ struct HealthCard: View {
     private var reading: Reading { Reading(revision: session.revision, round: model.round) }
 
     var body: some View {
-        Loaded(loader: model.loader, awayNote: model.restart.note) { page in
+        Loaded(loader: model.loader, awayNote: model.restart.note, rows: 4) { page in
             VStack(alignment: .leading, spacing: 16) {
                 if page.isMacAway { macAway }
                 problems(page.wrong, opensFirst: true)
                 problems(page.notes, opensFirst: false)
-                proof
+                // With the Mac out of reach these only say again that they could not be read. A record that
+                // does not add up is said whenever it is known.
+                if model.loader.problem != .offline || model.proof.value?.isRecordBroken == true { proof }
                 parts
                 if !page.repaired.isEmpty { repaired(page.repaired) }
                 checkNow
@@ -37,9 +39,9 @@ struct HealthCard: View {
 
     private var macAway: some View {
         VStack(alignment: .leading, spacing: 14) {
-            MarkedLine(
-                mark: .stopped, text: "The part that keeps eido running is not answering on your Mac.",
-                detail: "Some checks are missing here.", isHeadline: false)
+            ProblemNote(
+                text: "The part that keeps eido running is not answering on your Mac.",
+                detail: "Some checks are missing here.")
             LookInTerminal()
         }
     }
@@ -157,7 +159,7 @@ private struct ProblemRow: View {
             MarkDot(mark: SetupMark(problem.level))
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: problem.title).font(.subheadline).foregroundStyle(Palette.muted)
-                Text(verbatim: problem.says).foregroundStyle(problem.level == .stop ? Palette.stopped : Palette.ink)
+                Text(verbatim: problem.says).foregroundStyle(Palette.ink)
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)

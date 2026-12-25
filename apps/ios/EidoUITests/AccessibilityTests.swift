@@ -6,6 +6,16 @@ import XCTest
 final class AccessibilityTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = true }
 
+    func testFirstOpen() throws {
+        let demo = try DemoApp.launch(.light)
+        try audit("welcome", demo)
+        for (button, title) in [("Set up with your Mac", "Set up this iPhone"), ("Lost your devices? Recover", "Recover")] {
+            try demo.openPage(button, title: title)
+            try audit(title, demo)
+            try demo.goBack(from: title)
+        }
+    }
+
     func testChatAndCards() throws {
         try auditCards(["Bills and dates", "What eido did", "Clean a text", "Connections"], alsoChat: true)
     }

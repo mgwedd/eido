@@ -9,16 +9,9 @@ struct VoiceButton: View {
         Button {
             Task { await voice.toggle() }
         } label: {
-            Image(systemName: voice.isActive ? "waveform" : "mic")
-                .font(.body.weight(.medium))
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(voice.isActive ? Palette.background : Palette.ink)
-                .frame(width: 36, height: 36)
-                .background(voice.isActive ? Palette.ink : .clear, in: Circle())
-                .frame(width: 44, height: 46)
-                .contentShape(Rectangle())
+            ComposerMark(symbol: voice.isActive ? "waveform" : "mic", isFilled: voice.isActive)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
         .accessibilityLabel(voice.isActive ? "Stop talking" : "Talk")
         .accessibilityShowsLargeContentViewer {
             Label(voice.isActive ? "Stop talking" : "Talk", systemImage: voice.isActive ? "waveform" : "mic")
@@ -43,21 +36,23 @@ struct VoiceStatus: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.top, 8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
         } else if voice.isActive {
-            HStack {
-                if voice.state == .thinking { ProgressView() }
+            HStack(spacing: 10) {
+                if voice.state == .thinking { WorkingMark() }
                 Text(Self.label(voice.state, hearsOverSpeech: voice.hearsOverSpeech))
+                    .foregroundStyle(Palette.ink)
                     // Of a long question the newest words show. The chat has all of it once it is asked.
                     .lineLimit(isHearing ? 3 : nil)
                     .truncationMode(.head)
-                Spacer()
-                Button("Stop", action: voice.stop).buttonStyle(.quiet)
+                Spacer(minLength: 0)
+                // Its words end where the composer does.
+                Button("Stop", action: voice.stop).buttonStyle(.quiet).padding(.trailing, -10)
             }
             .accessibilityElement(children: .combine)
-            .padding(.horizontal)
-            .padding(.top, 8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
         }
     }
 

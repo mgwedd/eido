@@ -111,17 +111,22 @@ private struct ActivityListView: View {
             content
         case .full:
             ScrollView { content.padding(20) }
+                .pullsToRead { await loader.refresh() }
                 .navigationDestination(item: $opened) { opening in
                     ActivityPushedView(session: session, opening: opening)
                 }
                 .task { if chain.value == nil { await chain.refresh() } }
+                // Once the Mac answers again, a check that did not reach it is made again.
+                .onChange(of: loader.readAt) {
+                    if chain.problem != nil { Task { await chain.refresh() } }
+                }
         }
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
             if size == .full { ActivityBrokenRecord(chain: chain) }
-            Loaded(loader: loader) { _ in
+            Loaded(loader: loader, rows: 4) { _ in
                 VStack(alignment: .leading, spacing: 20) {
                     needs
                     days
@@ -170,7 +175,7 @@ private struct ActivityListView: View {
 
     private var moreIssues: some View {
         ThingRow(
-            title: "\(issues.count - shownIssues.count) more", detailColor: Palette.stopped, opens: true,
+            title: "\(issues.count - shownIssues.count) more", opens: true,
             spokenState: FlowState.stopped.spoken, action: { session.chat.show(ThingRef(.done)) }
         ) {
             StateDot(state: .stopped)
@@ -212,9 +217,12 @@ private struct ActivityListView: View {
         } else if log.more == .loading {
             LoadingNote(isSlow: false)
         } else if log.more == .failed {
-            ProblemNote(
-                text: "Earlier days could not be loaded.",
-                action: ("Try again", { Task { await log.showEarlier() } }))
+            // While the whole card can't be read, the note over it speaks for this too.
+            if loader.problem == nil {
+                ProblemNote(
+                    text: "Earlier days could not be loaded.",
+                    action: ("Try again", { Task { await log.showEarlier() } }))
+            }
         } else if log.cursor != nil {
             Button("Show earlier") { Task { await log.showEarlier() } }.buttonStyle(.outline)
         }
@@ -231,7 +239,7 @@ private struct ActivityListView: View {
                 }
                 .buttonStyle(.outline)
             }
-            ActivityRecordCheck(chain: chain)
+            if loader.problem != .offline || chain.problem != .offline { ActivityRecordCheck(chain: chain) }
         }
     }
 
@@ -282,7 +290,9 @@ private struct ActivityBrokenRecord: View {
 
     var body: some View {
         if let found = chain.value, !found.ok {
-            ProblemNote(text: ActivityRecordWords.broken(found), action: ("Check again", { Task { await chain.refresh() } }))
+            ProblemNote(
+                text: ActivityRecordWords.broken(found), isWarning: true,
+                action: ("Check again", { Task { await chain.refresh() } }))
         }
     }
 }

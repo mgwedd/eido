@@ -66,6 +66,26 @@ struct WaitingListTests {
         #expect(waiting.items.map { WaitingQueue.badge($0)?.spoken } == ["Needs Face ID"])
     }
 
+    @Test("what is left after a decision is known only once the list came back without it")
+    func left() async throws {
+        let t = try Self()
+        #expect(t.waiting.left(after: ["a-1"]) == nil)
+        t.gate.configure(pending: ["a-1", "a-2", "a-3"])
+        await t.waiting.refresh()
+        #expect(t.waiting.left(after: ["a-1"]) == nil)
+        t.gate.configure(pending: ["a-2", "a-3"])
+        await t.waiting.refresh()
+        #expect(t.waiting.left(after: ["a-1"]) == 2)
+        #expect(t.waiting.left(after: ["a-1", "a-3"]) == nil)
+        t.gate.configure(pending: [])
+        await t.waiting.refresh()
+        #expect(t.waiting.left(after: ["a-1", "a-3"]) == 0)
+        // An old list says nothing about what waits now.
+        t.gate.configure(reachable: false)
+        await t.waiting.refresh()
+        #expect(t.waiting.left(after: ["a-1"]) == nil)
+    }
+
     @Test("a refused session clears the list and asks the app to check the session")
     func refusedSession() async throws {
         let t = try Self()

@@ -131,6 +131,64 @@ struct DayModelTests {
         #expect(t.model.dueItems(Date()) { $0 == 1 }.map(\.id) == [4])
     }
 
+    private func due(_ day: String?) {
+        let entry = day.map {
+            #"{"id":1,"entity":{"id":"e","kind":"personal","name":"Me","tag":"me"},"action":"A","party":null,"dueAt":"\#($0)","direction":null,"source":{"documentId":"d","span":{"start":0,"end":1}}}"#
+        } ?? ""
+        server.answer("/api/core/today/due-soon", """
+        {"timezone":"America/New_York","fromDate":"2026-10-18","throughDate":"2027-01-15","nextOffset":null,"entries":[\(entry)]}
+        """)
+    }
+
+    @Test("a day is clear only when nothing is late or due by tomorrow, and all of it is known", arguments: [
+        (nil, true), ("2026-10-20", true), ("2026-10-19", false), ("2026-10-18", false), ("2026-10-15", false),
+    ] as [(String?, Bool)])
+    func clear(day: String?, isClear: Bool) async throws {
+        let t = try Self()
+        t.calendar()
+        t.due(day)
+        await t.model.events.refresh()
+        #expect(!t.model.isClear(Date(), waits: 0))
+        await t.model.due.refresh()
+        #expect(t.model.isClear(Date(), waits: 0) == isClear)
+        #expect(!t.model.isClear(Date(), waits: 1))
+        #expect(!t.model.isClear(Date(), waits: nil))
+    }
+
+    @Test("one note speaks for every read that failed, and one refresh makes them all again")
+    func trouble() async throws {
+        let t = try Self()
+        let paths = ["/api/core/today/events", "/api/core/today/due-soon", "/api/gate/connector-settings",
+                     "/api/gate/audit", "/api/gate/executions/not-run"]
+        func answerAll() {
+            t.calendar()
+            t.due(nil)
+            t.server.answer("/api/gate/connector-settings", #"{"connectors":[]}"#)
+            t.server.answer("/api/gate/audit", #"{"entries":[],"nextBefore":null}"#)
+            t.server.answer("/api/gate/executions/not-run", #"{"items":[]}"#)
+        }
+        answerAll()
+        await t.model.refresh()
+        #expect(t.model.trouble(waiting: nil) == nil)
+        #expect(t.model.answers == 6)
+        let readAt = try #require(t.model.due.readAt)
+
+        t.server.answer("/api/core/today/due-soon", "{}", status: 503)
+        await t.model.refresh()
+        #expect(t.model.trouble(waiting: nil)?.text
+            == "What is due could not be loaded. That part is from \(DayWords.clock(readAt, t.model.zone)).")
+        #expect(t.model.trouble(waiting: .offline)?.text
+            == "Can't reach your Mac. This is from \(DayWords.clock(readAt, t.model.zone)).")
+        #expect(t.model.trouble(waiting: .offline)?.help != nil)
+
+        for path in paths { t.server.answer(path, "{}", status: 503) }
+        await t.model.refresh()
+        #expect(t.model.trouble(waiting: nil)?.text.hasPrefix("Some of your day could not be loaded.") == true)
+        answerAll()
+        await t.model.refresh()
+        #expect(t.model.trouble(waiting: nil) == nil)
+    }
+
     @Test("a day that is over is read again once")
     func newDay() async throws {
         let t = try Self()

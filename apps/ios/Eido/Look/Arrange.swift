@@ -87,7 +87,7 @@ struct RowOrStack: Layout {
 
 /// A page that scrolls, above a foot that stays in reach. The foot takes at most half the height and
 /// then scrolls by itself, so at the largest text sizes the page stays readable and no button is cut off.
-struct FootedPage<Page: View, Foot: View>: View {
+struct ReadingPage<Page: View, Foot: View>: View {
     /// Another place starts from its top.
     let place: String
     @ViewBuilder let page: Page

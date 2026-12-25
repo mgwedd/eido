@@ -20,7 +20,7 @@ struct ApprovalEditor: View {
 
     var body: some View {
         NavigationStack {
-            FootedPage(place: "form") {
+            ReadingPage(place: "form") {
                 VStack(alignment: .leading, spacing: 24) {
                     ForEach(EditSection.of(model.fields)) { section in
                         EditSectionView(model: model, section: section)

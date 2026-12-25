@@ -60,6 +60,14 @@ enum DayLayout {
             case .run: 1
             }
         }
+
+        /// How many events it holds.
+        var count: Int {
+            switch self {
+            case .cluster(let cluster): cluster.rows.count + cluster.more.count
+            case .run(let events): events.count
+            }
+        }
     }
 
     /// An event with the part of it that lies in the day, which is what the line draws.
@@ -208,7 +216,9 @@ struct DayPlan: Equatable, Sendable {
         ahead = DayLayout.groups(timed.filter { !Self.isOver($0, now) }, in: day)
     }
 
-    var isEmpty: Bool { allDay.isEmpty && past.isEmpty && ahead.isEmpty }
+    /// Nothing is going on or still to come.
+    var isOver: Bool { allDay.isEmpty && ahead.isEmpty }
+    var pastCount: Int { past.map(\.count).reduce(0, +) }
     /// The most things at once anywhere on the line, which sets where the words begin.
     var tracks: Int { (past + ahead).map(\.tracks).max() ?? 1 }
 

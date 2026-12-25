@@ -10,8 +10,8 @@ struct EntryView: View {
             MyMessage(text: entry.question)
             switch entry.state {
             case .pending:
-                LoadingNote(isSlow: false)
                 found
+                WorkingNote()
             case .streaming(let text):
                 found
                 AnswerText(text, session: session)
@@ -68,6 +68,7 @@ private struct AnswerView: View {
     let answer: AskAnswer
     let session: Session
     @State private var showsSources = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -95,27 +96,46 @@ private struct AnswerView: View {
                 .font(.footnote)
                 .foregroundStyle(Palette.waiting)
         }
-        DisclosureGroup(isExpanded: $showsSources) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(answer.citations, id: \.tag) { citation in
-                    SourceRow(citation: citation) {
-                        session.chat.show(ThingRef(.document, ["id": citation.documentId]))
-                    }
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(Motion.settle(reduceMotion)) { showsSources.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(answer.citations.isEmpty ? answer.coverage.label : answer.citations.count == 1 ? "1 source" : "\(answer.citations.count) sources")
+                        .multilineTextAlignment(.leading)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .rotationEffect(.degrees(showsSources ? 180 : 0))
+                        .accessibilityHidden(true)
                 }
-                ForEach(AskPresentation.computedFigures(of: answer), id: \.key) { figure in
-                    LabeledContent(AskPresentation.label(for: figure.key), value: "\(figure.value)")
-                }
-                Text(answer.coverage.label).foregroundStyle(Palette.muted)
-            }
-            .font(.footnote)
-            .padding(.top, 6)
-        } label: {
-            Text(answer.citations.isEmpty ? answer.coverage.label : answer.citations.count == 1 ? "1 source" : "\(answer.citations.count) sources")
                 .font(.footnote)
                 .foregroundStyle(Palette.muted)
-                .frame(minHeight: 44, alignment: .leading)
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .accessibilityValue(showsSources ? "Expanded" : "Collapsed")
+            if showsSources { sourceList }
         }
-        .tint(Palette.muted)
+    }
+
+    private var sourceList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !answer.citations.isEmpty {
+                ThingRows {
+                    ForEach(answer.citations, id: \.tag) { citation in
+                        SourceRow(citation: citation) {
+                            session.chat.show(ThingRef(.document, ["id": citation.documentId]))
+                        }
+                    }
+                }
+            }
+            ForEach(AskPresentation.computedFigures(of: answer), id: \.key) { figure in
+                LabeledContent(AskPresentation.label(for: figure.key), value: "\(figure.value)")
+            }
+            Text(answer.coverage.label).foregroundStyle(Palette.muted)
+        }
+        .font(.footnote)
     }
 
     private var styled: AttributedString {
@@ -141,7 +161,7 @@ private struct SourceRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(citation.tag).foregroundStyle(Palette.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(AskPresentation.label(for: citation)).foregroundStyle(Palette.ink)
+                    Text(AskPresentation.label(for: citation)).font(.subheadline).foregroundStyle(Palette.ink)
                     if let date = citation.occurredAt.flatMap(ISODate.parse) {
                         Text(date, format: .dateTime.day().month().year()).foregroundStyle(Palette.muted)
                     }
@@ -150,10 +170,11 @@ private struct SourceRow: View {
                 Image(systemName: "chevron.right").foregroundStyle(Palette.muted).accessibilityHidden(true)
             }
             .multilineTextAlignment(.leading)
+            .padding(.vertical, 6)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
     }
 }
 
@@ -166,18 +187,22 @@ private struct FollowUpsView: View {
 
     var body: some View {
         let followUps = AskPresentation.followUps(of: answer)
-        ForEach(followUps.indices, id: \.self) { index in
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    StateDot(state: state(entry.proposals[index]))
-                    Text(followUps[index].label).foregroundStyle(Palette.ink)
+        if !followUps.isEmpty {
+            ThingRows {
+                ForEach(followUps.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            StateDot(state: state(entry.proposals[index]))
+                            Text(followUps[index].label).foregroundStyle(Palette.ink)
+                        }
+                        .accessibilityElement(children: .combine)
+                        control(for: entry.proposals[index], index: index)
+                    }
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .accessibilityElement(children: .combine)
-                control(for: entry.proposals[index], index: index)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.border) }
+            .settles(on: entry.proposals)
         }
     }
 
@@ -201,7 +226,7 @@ private struct FollowUpsView: View {
             }
             .buttonStyle(.outline)
         case .proposing:
-            LoadingNote(isSlow: false)
+            WorkingNote()
         case .waiting(let intent):
             Button("Review") { session.chat.show(ThingRef(.waiting, ["intent": intent])) }.buttonStyle(.primary)
         case .ran(let intent):

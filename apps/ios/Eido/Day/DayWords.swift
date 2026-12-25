@@ -75,6 +75,14 @@ enum DayWords {
         return formatter.string(from: names) ?? names.joined(separator: ", ")
     }
 
+    /// What stands where the events ahead would be when there are none. A day with nothing due and
+    /// nothing waiting either `isClear`.
+    static func free(_ plan: DayPlan, isClear: Bool) -> String? {
+        guard plan.isOver else { return nil }
+        if isClear { return "Nothing is due and Apple Calendar is clear." }
+        return plan.past.isEmpty ? "No events today in Apple Calendar." : nil
+    }
+
     // MARK: What is behind
 
     /// "3 done", or nothing when nothing was.
@@ -135,11 +143,17 @@ enum DayWords {
 
     /// What could not be read, in one line. When the Mac can't be reached at all, that is the one
     /// thing to say.
-    static func problem(_ reads: [(what: String, problem: LoadProblem?)]) -> String? {
-        let failed = reads.compactMap { read in read.problem.map { (what: read.what, problem: $0) } }
-        guard !failed.isEmpty else { return nil }
+    static func problem(
+        _ reads: [(what: String, problem: LoadProblem?)], locale: Locale = .current
+    ) -> String? {
+        let failed = reads.filter { $0.problem != nil }
+        guard let first = failed.first else { return nil }
         if failed.contains(where: { $0.problem == .offline }) { return LoadProblem.offline.message }
-        return failed.map { "\($0.what) could not be loaded." }.joined(separator: " ")
+        if failed.count > 2 { return "Some of your day could not be loaded." }
+        let others = failed.dropFirst().map { read -> String in
+            read.what.prefix(1).lowercased() + String(read.what.dropFirst())
+        }
+        return "\(list([first.what] + others, locale: locale)) could not be loaded."
     }
 }
 

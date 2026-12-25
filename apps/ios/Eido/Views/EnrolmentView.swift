@@ -1,136 +1,178 @@
 import SwiftUI
 
+/// The way in for an iPhone that is not set up: what eido is, then setup with the Mac, the demo or
+/// recovery.
 struct EnrolmentView: View {
-    let model: AppModel
-    @State private var server = ""
-    @State private var code = ""
-    @FocusState private var focus: Field?
+    enum Step: Hashable { case setup, recovery }
 
-    private enum Field { case server, code }
+    let model: AppModel
+    @State private var path: [Step]
+
+    init(model: AppModel) {
+        self.model = model
+        _path = State(initialValue: Self.opening(model))
+    }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let message = Self.lossMessage(model.loss) {
-                    Section { Text(message).foregroundStyle(Palette.stopped) }
-                        .accessibilityLabel("Enrolment problem: \(message)")
-                }
-                Section("Eido address") {
-                    TextField("eido.tailnet-name.ts.net:8443", text: $server)
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.next)
-                        .focused($focus, equals: .server)
-                        .onSubmit { focus = .code }
-                }
-                Section {
-                    TextField("XXXX-XXXX-XXXX-XXXX", text: $code)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-                        .submitLabel(.go)
-                        .focused($focus, equals: .code)
-                        .onSubmit(enrol)
-                } header: {
-                    Text("One-time code from the Mac")
-                } footer: {
-                    Text("Expires 10 minutes after it is shown. Single use.")
-                }
-                if let message = Self.failureMessage(model.enrolmentFailure) {
-                    Section {
-                        Text(message).foregroundStyle(Palette.stopped)
-                    }
-                    .accessibilityLabel("Enrolment problem: \(message)")
-                }
-                if model.unsettled != nil { SetupCheck(model: model) }
-                Section {
-                    Button(action: enrol) {
-                        HStack {
-                            Text("Enrol with Face ID")
-                            if model.isBusy { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(model.isBusy || server.isEmpty || code.isEmpty)
-                }
-                Section {
-                    NavigationLink("Recover with your recovery key") { RecoveryView(model: model) }
-                } footer: {
-                    Text("For when no enrolled device can make a code.")
-                }
-                Section {
-                    Button("Try the demo", action: model.openDemo)
-                } footer: {
-                    Text("Made-up data on this iPhone only. No Mac needed.")
-                }
-            }
-            .navigationTitle("Set up this iPhone")
-            .toolbar {
-                if model.isReplacingKey {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Back", action: model.keepKey).disabled(model.isBusy)
+        NavigationStack(path: $path) {
+            WelcomeView(model: model) { path = [$0] }
+                .navigationDestination(for: Step.self) { step in
+                    switch step {
+                    case .setup: SetupForm(model: model) { path.append(.recovery) }
+                    case .recovery: RecoveryView(model: model)
                     }
                 }
-            }
-            .onAppear { if server.isEmpty, let origin = model.origin { server = origin.string } }
-            .onChange(of: model.enrolmentFailure) { _, failure in
-                if let said = Self.failureMessage(failure) { AccessibilityNotification.Announcement(said).post() }
-            }
+        }
+        // The answer can come after the owner went back to the first screen.
+        .onChange(of: model.enrolmentFailure) { _, failure in
+            if failure != nil, path.isEmpty { path = [.setup] }
+            if let said = Self.failureMessage(failure) { AccessibilityNotification.Announcement(said).post() }
         }
     }
 
-    private func enrol() {
-        focus = nil
-        Task { await model.enrol(server: server, code: code) }
+    /// Whoever was here before lands on the form, which says what happened or what is left to do.
+    static func opening(_ model: AppModel) -> [Step] {
+        let hasNews = model.loss != nil || model.enrolmentFailure != nil
+        return hasNews || model.unsettled != nil || model.isReplacingKey ? [.setup] : []
     }
 
     static func lossMessage(_ loss: EnrolmentLoss?) -> String? {
         switch loss {
         case nil: nil
-        case .revoked: "This device was revoked. Re-enrol it from the Mac."
+        case .revoked: "This iPhone was removed from eido. Set it up again with a new code from your Mac."
         case .keyLost:
-            "Face ID changed on this iPhone, so Eido's key no longer works. Re-enrol this device from the Mac."
+            "Face ID changed on this iPhone, so its key for eido no longer works. Set it up again with a new code from your Mac."
         }
     }
 
     static func failureMessage(_ failure: EnrolmentFailure?) -> String? {
         switch failure {
         case nil: nil
-        case .invalidServer: "That is not an Eido address. Use the https address from your tailnet, port included."
-        case .invalidCode: "Enter the 16-character code from the Mac."
-        case .codeRejected: "Code not accepted. That code has expired or was already used. Make a new one on the Mac."
-        case .offline: "Can't reach Eido. Check that Tailscale is connected."
+        case .invalidServer: "That is not an eido address. Use the https address your Mac shows, port included."
+        case .invalidCode: "Enter the 16-character code from your Mac."
+        case .codeRejected:
+            "Code not accepted. It may be mistyped, used already or expired. Check it, or make a new one on your Mac."
+        case .offline: "Can't reach eido. Check that Tailscale is connected."
         case .secureEnclaveUnavailable:
-            "This device cannot make a Secure Enclave key. Eido needs an iPhone with Face ID and a passcode."
-        case .cancelled: "Face ID was cancelled. This device is not enrolled."
-        case .biometryFailed: "Face ID did not match. This device is not enrolled."
+            "This device can't make a Secure Enclave key. eido needs an iPhone with Face ID and a passcode."
+        case .cancelled: "Face ID was cancelled. This iPhone is not set up."
+        case .biometryFailed: "Face ID did not match. This iPhone is not set up."
         case .unconfirmed: SetupCheck.unconfirmed
         case .notSetUp: SetupCheck.notSetUp
-        case .failed: "Enrolment failed. Make a new code on the Mac and try again."
+        case .failed: "Setup failed. Make a new code on your Mac and try again."
+        }
+    }
+
+    /// Where on the form a failure is said: beside what caused it.
+    static func place(of failure: EnrolmentFailure) -> SetupPlace {
+        switch failure {
+        case .invalidServer, .offline: .address
+        case .invalidCode, .codeRejected: .secret
+        case .secureEnclaveUnavailable, .cancelled, .biometryFailed, .unconfirmed, .notSetUp, .failed: .page
         }
     }
 }
 
-/// The way out when the answer to a new key was lost: a login with it says whether the Mac took it.
-struct SetupCheck: View {
+/// Setup with the address and the one-time code from the Mac.
+private struct SetupForm: View {
     let model: AppModel
-
-    static let unconfirmed =
-        "It is not known yet whether this iPhone was set up. Check again when your Mac can be reached. You need no new code for that. If it still does not work, set it up with a new code from your Mac."
-    static let notSetUp = "The answer was lost, and your Mac does not know this iPhone. It was not set up, so start again."
+    let recover: () -> Void
+    @State private var server = ""
+    @State private var code = ""
+    @State private var isSettingUp = false
+    @FocusState private var focus: SetupPlace?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Section {
-            Button {
-                Task { await model.checkSetup() }
-            } label: {
-                HStack {
-                    Text("Check again with Face ID")
-                    if model.isBusy { Spacer(); ProgressView() }
+        ScrollViewReader { proxy in
+            FootedPage {
+                VStack(alignment: .leading, spacing: 16) {
+                    about.id(SetupPlace.page)
+                    AddressField(text: $server, problem: problem(at: .address), focus: $focus)
+                    codeField
+                    // The others passed the way to recovery on the first screen.
+                    if model.loss != nil || model.isReplacingKey {
+                        Button("Can't get a code? Use your recovery key", action: recover)
+                            .buttonStyle(.quiet)
+                            .padding(.leading, -10)
+                    }
+                }
+            } foot: {
+                if model.unsettled != nil { SetupCheck(model: model) }
+                SetupButton(
+                    title: "Set up with Face ID", isWorking: isSettingUp, isMain: model.unsettled == nil, model: model,
+                    action: setUp)
+            }
+            .onChange(of: model.enrolmentFailure) { _, failure in
+                guard let failure else { return }
+                withAnimation(Motion.settle(reduceMotion)) {
+                    proxy.scrollTo(EnrolmentView.place(of: failure), anchor: .center)
                 }
             }
-            .disabled(model.isBusy)
+        }
+        .navigationTitle("Set up this iPhone")
+        .navigationBarTitleDisplayMode(.inline)
+        // A key being replaced goes back to the lock screen it came from.
+        .navigationBarBackButtonHidden(model.isReplacingKey)
+        .toolbar {
+            if model.isReplacingKey {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Back", action: model.keepKey).disabled(model.isBusy)
+                }
+            }
+        }
+        .onAppear { if server.isEmpty, let origin = model.origin { server = origin.string } }
+    }
+
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let message = EnrolmentView.lossMessage(model.loss) { SetupTrouble(text: message) }
+            if let message = problem(at: .page) { SetupTrouble(text: message) }
+            if model.isReplacingKey {
+                Text("The new key replaces the one on this iPhone.").foregroundStyle(Palette.secondary)
+            } else if model.loss == nil, model.unsettled == nil {
+                Text("First set up eido on your Mac. At the end it shows an address and a code for this iPhone.")
+                    .foregroundStyle(Palette.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var codeField: some View {
+        SetupField(
+            title: "One-time code",
+            tip: "For a new code, open Passkeys and devices in eido on a device that is set up. Without one, run pnpm stack:gate enrol-code in Terminal, in eido's folder on your Mac.",
+            note: "16 letters and digits. It works once, for 10 minutes after your Mac shows it.",
+            problem: problem(at: .secret)
+        ) {
+            TextField("One-time code", text: $code, prompt: Text(verbatim: ""))
+            .keyboardType(.asciiCapable)
+            .textInputAutocapitalization(.characters)
+            .font(.body.monospaced())
+            .submitLabel(.go)
+            .focused($focus, equals: .secret)
+            .onSubmit(setUp)
+            .onChange(of: code) { _, typed in code = SetupText.grouped(typed) }
+        }
+        .onTapGesture { focus = .secret }
+        .id(SetupPlace.secret)
+    }
+
+    private func problem(at place: SetupPlace) -> String? {
+        if let failure = model.enrolmentFailure, EnrolmentView.place(of: failure) == place {
+            return EnrolmentView.failureMessage(failure)
+        }
+        // Still so while it is being checked, and beside a mistyped code.
+        return place == .page && model.unsettled != nil ? SetupCheck.unconfirmed : nil
+    }
+
+    private func setUp() {
+        guard !model.isBusy else { return }
+        focus = nil
+        Task {
+            isSettingUp = true
+            await model.enrol(server: SetupText.address(server), code: SetupText.plain(code))
+            isSettingUp = false
         }
     }
 }

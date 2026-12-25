@@ -25,7 +25,13 @@ final class PictureTests: XCTestCase {
     }
 
     private func screens(_ demo: DemoApp) throws {
-        try keep("setup", demo)
+        try keepAll("welcome", demo)
+        try demo.openPage("Set up with your Mac", title: "Set up this iPhone")
+        try keepAll("setup", demo)
+        try demo.goBack(from: "Set up this iPhone")
+        try demo.openPage("Lost your devices? Recover", title: "Recover")
+        try keepAll("recover", demo)
+        try demo.goBack(from: "Recover")
         try demo.enter()
         XCTAssertTrue(demo.app.buttons["Open full size"].firstMatch.isHittable, "The day does not open at its top")
         try keep("chat", demo)
@@ -46,6 +52,11 @@ final class PictureTests: XCTestCase {
         try demo.expectMark("approving several")
         try demo.settle("Approve several")
         try keepAll("approve-several", demo)
+        try demo.close()
+
+        try demo.open("Waiting for you")
+        try demo.decide()
+        try keep("decided", demo)
         try demo.close()
 
         for (title, name) in [("Bills and dates", "bills"), ("Replies you owe", "replies"), ("Documents", "documents"),

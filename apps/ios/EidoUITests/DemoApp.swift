@@ -23,7 +23,7 @@ struct DemoApp {
 
     let app: XCUIApplication
 
-    /// Starts the app at its setup screen.
+    /// Starts the app at its first screen.
     static func launch(_ look: Look) throws -> DemoApp {
         XCUIDevice.shared.appearance = look == .dark ? .dark : .light
         let app = XCUIApplication()
@@ -37,15 +37,34 @@ struct DemoApp {
         }
         app.launch()
         let demo = DemoApp(app: app)
-        try demo.expect(app.navigationBars["Set up this iPhone"], "the setup screen")
+        try demo.expect(app.buttons["Try the demo"], "the first screen")
         return demo
     }
 
-    /// Opens the demo from the setup screen. The day is the first card in the chat.
-    func enter() throws {
-        let button = app.buttons["Try the demo"]
-        try reach(button, "Try the demo, on the setup screen", in: app.collectionViews.firstMatch)
+    /// Taps a button of the first screen. In large text it can be further down.
+    private func tapFirst(_ title: String) throws {
+        let button = app.buttons[title]
+        try reach(button, "\(title), on the first screen", in: app.scrollViews.firstMatch)
         button.tap()
+    }
+
+    /// Opens a page from the first screen, and waits for its title.
+    func openPage(_ button: String, title: String) throws {
+        try tapFirst(button)
+        try expect(app.navigationBars[title], title)
+        try settle(title)
+    }
+
+    /// Back to the first screen from the page with this title.
+    func goBack(from title: String) throws {
+        app.navigationBars[title].buttons.firstMatch.tap()
+        try expect(app.buttons["Try the demo"], "the first screen, after \(title)")
+        try settle("the first screen")
+    }
+
+    /// Opens the demo from the first screen. The day is the first card in the chat.
+    func enter() throws {
+        try tapFirst("Try the demo")
         try expect(app.buttons["Open full size"].firstMatch, "the day, in the demo's chat")
         try settle("the day")
     }
@@ -121,6 +140,21 @@ struct DemoApp {
 
     /// What opens over the chat at full size says that it is the demo.
     func expectMark(_ screen: String) throws { try expect(app.staticTexts["Demo"], "the demo mark on \(screen)") }
+
+    /// Approves the email that waits, and leaves the screen as that ends.
+    func decide() throws {
+        guard let index = try waitingRows().firstIndex(where: { $0.localizedCaseInsensitiveContains("email") }) else {
+            throw Stuck("no email waits")
+        }
+        try openRow(index)
+        // The chat behind it has a Send of its own, out of reach.
+        guard let send = app.buttons.matching(identifier: "Send").allElementsBoundByIndex.last(where: \.isHittable)
+        else { throw Stuck("the email can't be approved") }
+        send.tap()
+        let next = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Next, '")).firstMatch
+        try expect(next, "what is left after a decision")
+        try settle("the end of a decision")
+    }
 
     /// Asks a question and waits for the answer to be written out.
     func ask(_ question: String) throws {
@@ -200,7 +234,7 @@ struct DemoApp {
 
     /// Holds at the end of the drag, so the page stops where it was let go.
     private func scroll(_ surface: XCUIElement, back: Bool = false) {
-        let low = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        let low = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         let high = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
         let (from, to) = back ? (high, low) : (low, high)
         from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.1)
@@ -210,8 +244,14 @@ struct DemoApp {
     var visiblePage: CGRect {
         let page = app.scrollViews.firstMatch.frame
         let bar = app.navigationBars.firstMatch
-        let top = bar.exists ? max(page.minY, bar.frame.maxY) : page.minY
-        return CGRect(x: page.minX, y: top, width: page.width, height: page.maxY - top)
+        guard !bar.exists else {
+            let top = max(page.minY, bar.frame.maxY)
+            return CGRect(x: page.minX, y: top, width: page.width, height: page.maxY - top)
+        }
+        // The chat scrolls under its own bars.
+        let head = app.buttons["Everything"], foot = app.scrollViews["Shortcuts"]
+        guard head.exists, foot.exists else { return page }
+        return CGRect(x: page.minX, y: head.frame.maxY, width: page.width, height: foot.frame.minY - head.frame.maxY)
     }
 
     private func scene() throws -> Scene { Scene(try app.snapshot()) }

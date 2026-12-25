@@ -20,7 +20,7 @@ You need a Mac with Xcode 26 or later (CI builds with 26.6), an Apple Developer 
 
 4. Connect the iPhone, pick it beside the Eido scheme and press Run. The first time, iOS asks for Developer Mode (Settings > Privacy & Security > Developer Mode). Xcode makes the certificate and the profile, and registers the iPhone and the bundle id `dev.eido.Eido` with your team.
 5. Get a one-time code: Add a device on the Passkeys and devices card, or `pnpm stack:gate enrol-code` on the Mac when no device is set up yet.
-6. In the app, enter the address of the web app, port included (`https://eido.example.ts.net:8443`), and the code, and tap Enrol with Face ID. The first device of a gate shows the recovery key once: store it, then continue.
+6. In the app, tap Set up with your Mac, enter the address of the web app, port included (`https://eido.example.ts.net:8443`), and the code, and tap Set up with Face ID. The first device of a gate shows the recovery key once: store it, then continue.
 
 The project and `Config/Local.xcconfig` are ignored by git: run `xcodegen` again after a pull. The address has to be the one the web app is served from, because the gate compares it in every signed message.
 
@@ -69,7 +69,7 @@ The simulator has no Secure Enclave and no Face ID. The tests use a software key
 - **Requests.** A question that asks for a change comes back with what was proposed, or with the one thing core has to know first, such as which list. The pick goes with your words to `POST /api/core/proposals`. A request that came to nothing can be kept as a to-do in your own words. "Propose this" under an answer sends a follow-up to `POST /api/core/intents`. Proposing never approves.
 - **Approvals.** A proposal is shown in full, as the message, event or change it is, and is approved, turned down or edited. Two to ten that the gate says go together can be approved at once (see Approving).
 - **Everything else is a card too:** your day, bills and dates, replies you owe, documents, transactions, past chats, what eido did (with undo for one change or a whole run, stop, try again and settle), the text cleaner, connections, your profile, devices, look and alerts, recovery, setup, updates and health.
-- **The demo.** "Try the demo" on the setup screen opens the whole app on made-up data, answered inside the app by `Demo/DemoServer.swift`. It connects to nothing, says that it is a demo in the chat and at the top of everything opened over it at full size, every approval among them, and drops its data when you leave.
+- **The demo.** "Try the demo" on the first screen opens the whole app on made-up data, answered inside the app by `Demo/DemoServer.swift`. It connects to nothing, says that it is a demo in the chat and at the top of everything opened over it at full size, every approval among them, and drops its data when you leave.
 - **"Ask Eido" in Siri and Shortcuts** speaks eido's answer to one question. It sends `readOnly: true` to `POST /api/core/voice/turn`, so a request to change something is answered in words only. The iPhone itself has to be unlocked, whatever an Apple Watch says, and the device key has to be there. Core is asked only after the gate's status (`GET /api/gate/passkey/status`) says that this iPhone's session is running. Otherwise, also when the gate can't be reached, the answer is "Open Eido to sign in, then ask again." It asks for no Face ID of its own.
 
 A card whose routes an older eido does not have says that it could not be loaded, and the rest works.
@@ -82,10 +82,10 @@ Core takes the gate's `eido_web_session` cookie, which the app gets at sign-in, 
 
 For a lost or replaced iPhone when no other device is enrolled. Recovery only enrols a new Secure Enclave key; voice and a passphrase never unlock anything.
 
-1. On the enrolment screen tap Recover with your recovery key, enter the server address and the recovery key, and tap Start recovery (`POST /api/gate/passkey/recover/start`). The gate starts a 24-hour delay and pushes a `recovery_started` alert to the enrolled devices.
+1. On the first screen tap Lost your devices? Recover, enter the server address and the recovery key, and tap Start recovery (`POST /api/gate/passkey/recover/start`). The gate starts a 24-hour delay and pushes a `recovery_started` alert to the enrolled devices.
 2. The screen shows when the recovery started, when it is ready and when it ends (`GET /api/gate/passkey/status`). If the app is closed, enter the same address and key again: a recovery already pending is picked up, not restarted.
 3. To cancel, use the Recovery card on any enrolled device. This screen cannot cancel; when it next checks the status (Check status, or on returning to the app) it says the recovery is no longer pending.
-4. After the delay and before the window ends, tap Complete recovery with Face ID. The app makes a new Secure Enclave key and registers it (`POST /api/gate/passkey/recover/options`, then `.../recover/complete`). In one transaction the gate consumes the recovery key, stores the device key, starts the session and returns a new recovery key, which is shown once.
+4. After the delay and before the window ends, tap Finish recovery with Face ID. The app makes a new Secure Enclave key and registers it (`POST /api/gate/passkey/recover/options`, then `.../recover/complete`). In one transaction the gate consumes the recovery key, stores the device key, starts the session and returns a new recovery key, which is shown once.
 
 The gate answers every refusal (wrong, used or replaced key, too early, too late, cancelled) with the same 403, and the app says so in one message. A Face ID cancel or a refusal deletes the key the app just made.
 
