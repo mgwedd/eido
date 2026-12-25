@@ -18,7 +18,7 @@ import { RemindersOff, usePasswordNotice } from "@/components/password-notice"
 import { Note } from "@/components/replies/parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, Rest, ThingRow, ThingRows } from "@/components/things/marks"
-import { useSecondPressOver } from "@/hooks/use-second-press"
+import { useSecondPressOver, useStillFirst } from "@/hooks/use-second-press"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { formatDocumentDate } from "@/lib/documents"
 import {
@@ -334,8 +334,11 @@ export function MovePassword({ id }: { id: string }) {
   /** The button that had the focus is gone, so the line that says it worked takes it. */
   const done = React.useRef<HTMLParagraphElement>(null)
   const pressed = React.useRef(false)
-  const [moved, setMoved] = React.useState(false)
   const isOpen = load.status === "ready" && load.open
+  // Also when it was put away elsewhere: the clean-up then comes up where the steps were.
+  const still = useStillFirst(
+    load.status === "ready" ? String(load.open) : undefined
+  )
   React.useEffect(() => {
     if (isOpen || !pressed.current) return
     pressed.current = false
@@ -401,7 +404,6 @@ export function MovePassword({ id }: { id: string }) {
           onSaving={setSaving}
           onDone={() => {
             pressed.current = true
-            setMoved(true)
             setLoad({ ...load, open: false })
             setSaving(false)
           }}
@@ -411,7 +413,7 @@ export function MovePassword({ id }: { id: string }) {
           <p ref={done} tabIndex={-1} className="text-sm outline-none">
             Done. eido will not raise this one again.
           </p>
-          <TidyUp id={id} item={item} cameUp={moved} />
+          <TidyUp id={id} item={item} cameUp={!still} />
         </>
       )}
     </div>

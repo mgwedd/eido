@@ -16,6 +16,7 @@ import { fakeGate } from "../propose/propose.test-support"
 import { createApiHandler } from "./handler"
 
 const SECRET = "Maple7Lantern"
+const WORD = "velvetorchard"
 const FROM = "ada@example.invalid"
 
 let fixture: LedgerFixture
@@ -362,6 +363,51 @@ describe("POST /password-notice/tidy", () => {
     const one = await handled("GET", `/documents/${sha("file")}`)
     expect(one.body).toMatchObject({ linked: { documents: [{}] } })
     expect(JSON.stringify(one.body)).toContain("Cabin [hidden]")
+  })
+
+  test.each([
+    {
+      where: "an attachment",
+      mail: { subject: `Cabin ${WORD}`, body: "Attached." },
+      file: { title: "codes.txt", body: `password: ${WORD}` },
+      names: ["Cabin [hidden]", "codes.txt"],
+    },
+    {
+      where: "the mail",
+      mail: { subject: "Cabin", body: `The password is ${WORD}.` },
+      file: { title: `${WORD}.pdf`, body: "A map." },
+      names: ["Cabin", "[hidden].pdf"],
+    },
+  ])(
+    "invariant: a password of letters only that $where gives away is in neither name",
+    async ({ mail, file, names }) => {
+      await found({ id: "a", ...mail })
+      addDocs(db, [
+        {
+          sha256: sha("file"),
+          source: "gmail",
+          sourceRef: "a#1",
+          mime: "text/plain",
+          entityId: fixture.property.id,
+          headers: { attachmentOf: "a" },
+          ...file,
+        },
+      ])
+      await find()
+      const ids = ["a", "file"].map(sha).join(",")
+      const list = await handled("GET", `/documents?ids=${ids}`)
+      expect(JSON.stringify(list.body)).not.toContain(WORD)
+      for (const name of names)
+        expect(JSON.stringify(list.body)).toContain(JSON.stringify(name))
+    }
+  )
+
+  test("invariant: a long title is not cut inside a password", async () => {
+    const subject = `${"cabin ".repeat(49)}${WORD}`
+    await found({ id: "a", subject, body: `The password is ${WORD}.` })
+    const title = (await notice("a")).items[0]?.title ?? ""
+    expect(title).toMatch(/^cabin /u)
+    expect(title).not.toContain("velvet")
   })
 
   test("invariant: proposes nothing for mail no password was found in", async () => {

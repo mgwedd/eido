@@ -7,7 +7,7 @@ import type {
 } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { HIDDEN, MAX_TEXT, partsOf, withoutSecrets } from "./text"
+import { HIDDEN, MAX_TEXT, cutToWords, partsOf, withoutSecrets } from "./text"
 
 // Notices when someone wrote a password down in a mail, a text or a note (ADR 0023), for one calm
 // reminder that a password manager is a safer place. Only which item it was and when are kept:
@@ -21,6 +21,8 @@ const SOURCES = ["gmail", "proton", "messages", "files", "things"]
 const PER_READ = 100
 const MAX_ITEMS = 5
 const MAX_TITLE = 300
+/** More of a title than this is never read. */
+const MAX_READ_TITLE = 1000
 const MAX_DATE = 40
 
 const isOff = (db: DatabaseSync): boolean =>
@@ -139,18 +141,20 @@ type Told = readonly string[] | undefined
 const remembered = new WeakMap<DatabaseSync, Map<string, { told: Told }>>()
 const MOST_REMEMBERED = 1000
 
-function toldBy(db: DatabaseSync, documentId: string, title: string): Told {
+function toldBy(db: DatabaseSync, documentId: string): Told {
   const all = remembered.get(db) ?? new Map<string, { told: Told }>()
   remembered.set(db, all)
   const known = all.get(documentId)
   if (known !== undefined) return known.told
   const row = db
     .prepare(
-      "SELECT d.source, t.body FROM documents d JOIN document_text t ON t.sha256 = d.sha256 WHERE d.sha256 = ?"
+      "SELECT d.source, t.title, t.body FROM documents d JOIN document_text t ON t.sha256 = d.sha256 WHERE d.sha256 = ?"
     )
     .get(documentId)
-  const body = String(row?.["body"] ?? "")
-  const own = row?.["source"] === "files" || row?.["source"] === "things"
+  if (row === undefined) return []
+  const title = titleOf(row).slice(0, MAX_READ_TITLE)
+  const body = String(row["body"])
+  const own = row["source"] === "files" || row["source"] === "things"
   const told =
     body.length > (own ? MAX_TEXT : MAX_SENT) || POINTS_AT_TITLE.test(body)
       ? undefined
@@ -163,14 +167,18 @@ function toldBy(db: DatabaseSync, documentId: string, title: string): Told {
   return told
 }
 
-/** Whether a password was found in an item, or in what is attached to it, or what it is attached to. */
-const NEAR_A_FIND = `SELECT 1 FROM documents d LEFT JOIN document_text t ON t.sha256 = d.sha256
-  WHERE d.sha256 = ?1 AND (
-    EXISTS (SELECT 1 FROM documents f JOIN password_finds p ON p.document_id = f.sha256
-      WHERE f.source = d.source AND f.source_ref IN (d.source_ref, t.attachment_of))
-    OR EXISTS (SELECT 1 FROM document_text a JOIN documents f ON f.sha256 = a.sha256
-      JOIN password_finds p ON p.document_id = f.sha256
-      WHERE a.attachment_of = d.source_ref AND f.source = d.source))`
+const MOST_NEAR = 5
+/** What a password was found in: an item, what is attached to it, or what it is attached to. */
+const NEAR_FINDS = `SELECT f.sha256 FROM documents d LEFT JOIN document_text t ON t.sha256 = d.sha256
+    CROSS JOIN documents f ON f.source_ref IN (d.source_ref, t.attachment_of) AND f.source = d.source
+    CROSS JOIN password_finds p ON p.document_id = f.sha256
+  WHERE d.sha256 = ?1
+  UNION
+  SELECT f.sha256 FROM documents d CROSS JOIN document_text a ON a.attachment_of = d.source_ref
+    CROSS JOIN documents f ON f.sha256 = a.sha256 AND f.source = d.source
+    CROSS JOIN password_finds p ON p.document_id = f.sha256
+  WHERE d.sha256 = ?1
+  LIMIT ${String(MOST_NEAR + 1)}`
 
 /**
  * A word that could be a password: letters with a digit or a sign among them, or a number that is no
@@ -180,23 +188,35 @@ const COULD_BE_ONE =
   /(?<!\S)(?=\S{4,})(?!(?:19|20)\d{2}(?!\S)|\d{1,4}(?:[-/.]\d{1,4}){1,2}(?!\S))(?=\S*\d|\S*\p{L}[!@#$%^&*+=_~]\S*\p{L})\S+/gu
 
 /**
- * The name to list an item by: its title. Where a password was found, that is without what its text
- * gives away and without every word that could be one, or null when that is not enough.
+ * The name to list an item by: its title. Where a password was found, in it or in the mail or an
+ * attachment it belongs with, that is without what they give away and without every word that could
+ * be one, or null when that is not enough.
  */
 export function documentName(
   db: DatabaseSync,
   documentId: string,
   title: string | null
 ): string | null {
-  if (title === null || db.prepare(NEAR_A_FIND).get(documentId) === undefined)
-    return title
-  const short = title.slice(0, MAX_TITLE)
-  const given = toldBy(db, documentId, short)
-  return given === undefined
-    ? null
-    : withoutSecrets(short, { given }).replace(COULD_BE_ONE, (word) =>
-        word.includes(HIDDEN) ? word : HIDDEN
-      )
+  if (title === null) return null
+  const near = db
+    .prepare(NEAR_FINDS)
+    .all(documentId)
+    .map((row) => String(row["sha256"]))
+  if (near.length === 0) return title
+  if (near.length > MOST_NEAR) return null
+  const given: string[] = []
+  for (const one of new Set([documentId, ...near])) {
+    const told = toldBy(db, one)
+    if (told === undefined) return null
+    given.push(...told)
+  }
+  return cutToWords(
+    withoutSecrets(title.slice(0, MAX_READ_TITLE), { given }).replace(
+      COULD_BE_ONE,
+      (word) => (word.includes(HIDDEN) ? word : HIDDEN)
+    ),
+    MAX_TITLE
+  )
 }
 
 export interface PasswordMessage {
@@ -247,7 +267,7 @@ function toItem(
   return {
     documentId,
     source: String(row["source"]),
-    ...(title === "" ? {} : { title: title.slice(0, MAX_TITLE) }),
+    ...(title === "" ? {} : { title }),
     ...(typeof row["occurred_at"] === "string"
       ? { occurredAt: row["occurred_at"].slice(0, MAX_DATE) }
       : {}),

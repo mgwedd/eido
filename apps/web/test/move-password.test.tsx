@@ -161,6 +161,21 @@ describe("moving one password", () => {
     expect(page.text()).toContain("A copy in another folder, such as Sent")
   })
 
+  test("put away elsewhere, the clean-up takes no press meant for the steps", async () => {
+    let count = 1
+    const asked = serve(mail, ({ method }) =>
+      method === "GET" ? one(mail, count) : undefined
+    )
+    await show()
+    count = 0
+    await page.comeBack()
+    await page.press("Archive it")
+    expect(posts(asked)).toEqual([])
+    await stood()
+    await page.press("Archive it")
+    expect(posts(asked)).toHaveLength(1)
+  })
+
   test("an item put away before still offers the clean-up", async () => {
     serve(mail, ({ method }) => (method === "GET" ? one(mail, 0) : undefined))
     await show()
