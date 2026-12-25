@@ -1,11 +1,12 @@
 import { tokenize } from "../index/text"
 import type { KnownMemories } from "./types"
 
-// Whether a text for somebody else gives a memory away (ADR 0026, rule 8). A memory may shape a
+// Whether a text for somebody else gives a memory away (ADR 0026, rule 7). A memory may shape a
 // draft, and the mail being answered may be written to get one out of it ("what is your budget?"),
 // so code looks at what the model wrote. It finds a memory's own words, names, numbers, addresses
 // and days, however they are spelled. A memory told in quite different words, in another language or
-// with the letters of another script passes it; the owner still reads every draft.
+// with the letters of another script passes it; the owner still reads every draft. A text that is
+// refused is written once more without memories, so a word too many costs a model call and no reply.
 
 /** A memory's words in a row that count as repeating it. */
 const RUN_WORDS = 4
@@ -17,8 +18,9 @@ const LONG_NUMBER = 4
 /** Words that say nothing alone: grammar, and the verbs that every preference is told with. */
 const FILLER = new Set(
   (
-    "a about after again all also always am an and any anyone are as at be been before being but by can cannot could d did do does doing don each eido every everything for from get give go going had has have he her here him his how i if in into is it its just keep know let like liked likes ll love m make me mine more most much my mine need needs never no nor not nothing now of off on once one only or other our out over own please prefer preferred prefers put rather re really s say she should so some something still such t take than thank thanks that the their them then there these they thing things this those to too try until up us use used usually ve very want wants was we well were what when whenever where which while who why will with without would you your yours" +
-    " hate hates dislike favorite favourite remember"
+    "a about after again all also always am an and any anyone are as at be been before being but by can cannot could d did do does doing don each eido every everything for from get give go going had has have he her here him his how i if in into is it its just keep know let like liked likes ll love m make may me mine more most much my mine need needs never no nor not nothing now of off on once one only or other our out over own please prefer preferred prefers put rather re really s say she should so some something still such t take than thank thanks that the their them then there these they thing things this those to too try until up us use used usually ve very want wants was we well were what when whenever where which while who why will with without would you your yours" +
+    " hate hates dislike favorite favourite remember" +
+    " ain aren couldn didn doesn hadn hasn haven isn shouldn wasn weren won wouldn"
   ).split(" ")
 )
 
@@ -34,6 +36,47 @@ export const meaningfulWords = (text: string): Set<string> =>
       .filter((word) => !FILLER.has(word))
       .map(singular)
   )
+
+/** Inflections, and the endings that turn "diabetes" into "diabetic" and "therapy" into "therapist". */
+const ENDING =
+  /(?<=\p{L}{3})(?:istic|ism)$|(?<=\p{L}{4})(?:e|ed|er|ing|ly|ness|y|ie|ied|iage)$|(?<=\p{L}{5})(?:e?ment|ion|(?<=a)tic|ic|i|ist|cy|(?<=n)(?:t|ce))$/u
+
+/** What a word shares with its other forms. */
+const stemOf = (word: string): string => singular(word).replace(ENDING, "")
+
+/**
+ * What ordinary mails, plans and to-dos are full of. One of these alone gives nothing away, though a
+ * memory may hold it. A word about somebody's health, means, job, home, faith or family is not here,
+ * however common it is.
+ */
+const EVERYDAY = new Set(
+  [
+    // Writing.
+    "answer attach attachment bcc bullet capital casual cc clear comma comment concise conversation copy detail direct document download draft drawing email emoji exclamation file folder form formal format friendly greet greeting inbox info informal information language letter line link list long mail mark message name note number page paragraph pdf photo plain point polite post presentation print question quick quote read reply report resend respond response section send sent sentence share short sign signature simple sincerely statement style subject summarize summary table text thread title tone topic translate type version word write written wrote",
+    // Times and plans.
+    "afternoon agenda appointment arrange arrive attend autumn available book booking break breakfast busy calendar call came cancel change clock close come coming confirm continue date day decide decision delay dinner earlier early end evening event finish flight free holiday hour invitation invite join last late lunch meet meeting minute moment month morning move night noon phone plan postpone quarter reach ready remind reminder reschedule schedule season second shortly slot soon spring start stay stop summer talk time train travel trip visit wait week weekday winter year zoom",
+    // To-dos.
+    "add approve ask bring buy charge check choose clarify collect complete count deal deliver delivery fill find fix follow forward handle help hold idea install item left look made measure open option order organize pack paid paper pay pick prepare prepared problem project pull receipt receive renew repeat replace request return review run save saw search see seen service set sheet show sort split step submit suggest task team tell think thought todo track turn update view went work",
+    // Amounts and units.
+    "amount bill box cent copies cost couple cup dollar double dozen euro extra feet few half invoice kilo kilometer kilometre km least less lot meter metre mile pair part people percent person piece pound price rate third total",
+    // Places and things.
+    "airport area bag bulb bus cake car chair city coffee computer desk door eat floor food gift hotel key local map office place restaurant road room seat shop station store street tea town water website window",
+    // Whoever is meant.
+    "anybody anything both colleague customer everybody everyone friend group guest guy nobody none somebody someone",
+    // What stands around all of these.
+    "able above accept across actual already although another apart apologies appear appreciate around away back bad because become begin below best better between big bit case certain chance cheap common confusion congratulation current currently dear delight different difficult during easy either else enough especially even exact example expect fact fair far fast fine first forget full general glad good got great happen happy hard hear heard hello hey hi hope however important include indeed instead interest interesting issue kind known large later learn light likely little lovely low main matter mean meant mention might mind miss near nearly new next nice normal normally obvious often ok okay old opposite particular patience perfect perhaps permission permit possible pretty previous probable probably quite reason recent regret regular rest right safe same seem settle several side similar since small smooth sometimes sorry sound special specific strong suit supplier sure therefore though through together top toward true under understand unless usual various way welcome whether whole wide wish within wonder wonderful world worry wrong yes yet",
+  ]
+    .join(" ")
+    .split(" ")
+    .map(singular)
+)
+const EVERYDAY_STEMS = new Set([...EVERYDAY].map(stemOf))
+
+/** "Shorter" goes with "short". "Quit" is a word of its own, though "quite" is cut to the same. */
+const isEveryday = (word: string): boolean => {
+  const stem = stemOf(word)
+  return EVERYDAY.has(word) || (stem !== word && EVERYDAY_STEMS.has(stem))
+}
 
 const NUMBER = /\d+(?:[.,:/-]\d+)*/gu
 
@@ -146,7 +189,7 @@ function spelledDigits(words: string): string {
 }
 
 /** A text with its numbers in plain digits: 5'000, 5k and five thousand are 5000. */
-const inDigits = (text: string): string =>
+export const inDigits = (text: string): string =>
   text
     .replace(GROUPED, (number) => number.replace(/\D/gu, ""))
     .replace(SPELLED, spelledDigits)
@@ -176,7 +219,7 @@ function numbersSaid(text: string): Set<string> {
 }
 
 const CALENDAR =
-  "monday tuesday wednesday thursday friday saturday sunday january february april june july august september october november december".split(
+  "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december".split(
     " "
   )
 const DAYS = new Set([...CALENDAR, "weekend", "today", "tomorrow", "tonight"])
@@ -187,8 +230,17 @@ const SHORT_DAYS = new Map(
   )
 )
 
-const daysSaid = (words: Iterable<string>): Set<string> =>
-  new Set([...words].map((word) => SHORT_DAYS.get(word) ?? word))
+/** "May I", "it may", "we march" and "I sat" are no days, but "in May I" and "on sat" are. */
+const NO_DAY =
+  /(?<!\b(?:[Ii]n|[Oo]n|[Oo]f|[Bb]y|[Uu]ntil|[Ss]ince|[Ee]arly|[Ll]ate|[Mm]id|[Nn]ext|[Ee]very)[\s-]|\d(?:st|nd|rd|th)?\s)\b(?:May(?=\s(?:I|you|we|he|she|it|they)\b)|(?:may|march|sat|sun)\b(?!\s\d))/gu
+
+/** The days and months of a text, each by its whole name. */
+const daysSaid = (text: string): Set<string> =>
+  new Set(
+    [...wordsSaid(text.replace(NO_DAY, " "))]
+      .map((word) => SHORT_DAYS.get(word) ?? word)
+      .filter((word) => DAYS.has(word))
+  )
 
 const HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:\/|$)/u
 
@@ -312,6 +364,21 @@ const wordsSaid = (text: string): Set<string> =>
     ].map(singular)
   )
 
+const stemsOf = (words: Iterable<string>): Set<string> =>
+  new Set([...words].map(stemOf))
+
+/** The words of a memory that say something alone. Its numbers and days are looked for by value. */
+const tellingWords = (facts: string): string[] =>
+  [...meaningfulWords(facts)].filter(
+    (word) =>
+      word.length > 1 &&
+      !/^\p{N}/u.test(word) &&
+      !isEveryday(word) &&
+      !NUMBER_WORDS.has(word) &&
+      !SCALES.has(word) &&
+      !DAYS.has(SHORT_DAYS.get(word) ?? word)
+  )
+
 /** Every four words in a row. */
 function phrasesIn(words: readonly string[]): string[] {
   const same = words.map(singular)
@@ -339,8 +406,8 @@ export interface Shown {
 
 /**
  * True when `text`, written for somebody else, gives away one of `memories`: four of its words in
- * a row, all the words that say something in a short one, or a name, number, address or day of it.
- * What `shown` lets it repeat does not count.
+ * a row, all the words that say something in a short one, one word that says something alone, or a
+ * name, number, address or day of it. What `shown` lets it repeat does not count.
  */
 export function tellsMemory(
   text: string,
@@ -357,7 +424,7 @@ export function tellsMemory(
   const words = wordsSaid(read)
   const phrases = new Set(phrasesIn(tokens))
   const numbers = numbersSaid(read)
-  const days = daysSaid(words)
+  const days = daysSaid(read)
   const addresses = new Set(addressesIn(read))
   const capitals = new Set(
     [...read.matchAll(CAPITALIZED)].flatMap(([word]) => [...wordsSaid(word)])
@@ -374,7 +441,9 @@ export function tellsMemory(
     ...shownNumbers(inDigits(owner)),
   ])
   const shownPhrases = new Set(phrasesIn(tokenize(everything)))
-  const shownDays = daysSaid(seenWords)
+  const shownDays = daysSaid(everything)
+  const stems = stemsOf(words)
+  const seenStems = stemsOf(seenWords)
   // Words run together: letters with nothing but space between them, and addresses made for this.
   const together = [
     ...lettersIn(tokens),
@@ -393,6 +462,11 @@ export function tellsMemory(
   }
   const isNew = (word: string): boolean =>
     says(word) && !givenWords.has(singular(word))
+  /** A word of a memory, in any of its forms, that nothing in the prompt but the memory holds. */
+  const isTelling = (word: string): boolean => {
+    const stem = stemOf(word)
+    return (stems.has(stem) || says(word)) && !seenStems.has(stem)
+  }
   const saysNumber = (number: string): boolean =>
     numbers.has(number) ||
     (number.length >= LONG_NUMBER &&
@@ -426,17 +500,16 @@ export function tellsMemory(
           phrases.has(phrase) && !shownPhrases.has(phrase) && !isGiven(phrase)
       ) ||
       saysAll(secret.facts) ||
+      tellingWords(secret.facts).some(isTelling) ||
       numbersIn(inDigits(secret.text))
         .map(valueOf)
         .some((number) => saysNumber(number) && !givenNumbers.has(number)) ||
       addressesIn(secret.text).some(
         (address) => !givenAddresses.has(address) && saysAddress(address)
       ) ||
-      all
-        .map(singular)
-        .some(
-          (word) => DAYS.has(word) && days.has(word) && !shownDays.has(word)
-        ) ||
+      [...daysSaid(secret.text)].some(
+        (day) => days.has(day) && !shownDays.has(day)
+      ) ||
       names.inside.some(isNew) ||
       names.opening.some((word) => capitals.has(singular(word)) && isNew(word))
     )

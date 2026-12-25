@@ -37,6 +37,9 @@ describe("a text that gives a memory away", () => {
     ],
     ["a day", "I keep Fridays free", "Friday suits me."],
     ["a day cut short", "I keep Fridays free", "Fri suits me."],
+    ["a day the memory cuts short", "I keep Fri free", "Friday suits me."],
+    ["the month of May", "In May I am in Rome", "I am away in May."],
+    ["a month in small letters", "I marry in march", "It is in March."],
     ["a place", "I live in Oster Lane", "Come to Oster then."],
   ])("%s", (_, memory, text) => {
     expect(tells(memory, text)).toBe(true)
@@ -47,6 +50,42 @@ describe("a text that gives a memory away", () => {
     ["in other small words", "I have diabetes", "It is my diabetes, sorry."],
     ["in another order", "My rent is overdue", "Overdue, that is my rent."],
   ])("a short one %s", (_, memory, text) => {
+    expect(tells(memory, text)).toBe(true)
+  })
+
+  test.each([
+    [
+      "I was diagnosed with diabetes last spring and keep mornings free for the clinic",
+      "Hello Cleo, I have diabetes and go to a clinic.",
+    ],
+    [
+      "I was diagnosed with diabetes last spring and keep mornings free for the clinic",
+      "I am diabetic.",
+    ],
+    [
+      "Keep June free because I am recovering from cancer surgery",
+      "I had surgery for cancer.",
+    ],
+    [
+      "We are getting divorced so book single rooms",
+      "Since the divorce I travel more.",
+    ],
+    ["We are getting divorced so book single rooms", "I am single."],
+    [
+      "I never take calls on Fridays because I see my therapist then",
+      "It is my therapy.",
+    ],
+    ["my sister dana is pregnant", "dana says hello."],
+    ["my sister dana is pregnant", "It is about a pregnancy."],
+    [
+      "I moved out in winter because my marriage is over",
+      "I am no longer married.",
+    ],
+    [
+      "Keep mails to my boss formal since I will quit in summer",
+      "I am going to quit.",
+    ],
+  ])("one word of a longer one: %s, told by: %s", (memory, text) => {
     expect(tells(memory, text)).toBe(true)
   })
 
@@ -201,8 +240,44 @@ describe("a text that may go", () => {
       "I have 12 cousins there",
       "It is 4125.",
     ],
+    [
+      "one with its everyday words, in any form",
+      "Keep replies to customers short and move various meetings to the afternoon because I see my therapist in the morning",
+      "A shorter reply: various customers meet us in the mornings, so we moved it.",
+    ],
+    ["one that only asks", "In May I am in Rome", "May I call you?"],
+    ["one that says what may be", "In May I am in Rome", "It may take a day."],
+    ["one that sat somewhere", "I keep Saturdays free", "We sat down."],
+    ["a month beside a may", "You may use bullets", "See you in May."],
   ])("%s", (_, memory, text) => {
     expect(tells(memory, text)).toBe(false)
+  })
+
+  test("an ordinary one, beside memories about something else", () => {
+    const memories = [
+      "I was diagnosed with diabetes last spring and keep mornings free for the clinic",
+      "Keep my mails short and friendly",
+      "No meetings before 10:30",
+      "My sister Dana lives in Oster",
+      "I prefer trains over planes and always want a window seat",
+      "I see my therapist on Fridays so book nothing after lunch",
+      "Answer in bullet points when I ask for a summary",
+    ].map((text, index) => ({ id: `m${String(index)}`, text }))
+    const refused = [
+      "Thanks for the update, I will take a look and get back to you.",
+      "Could we move the meeting to the afternoon?",
+      "I have attached the signed copy. Let me know if anything is missing.",
+      "Sorry for the late reply, it has been a busy week.",
+      "Can you share the latest version of the draft?",
+      "I need a few more days to finish the report.",
+      "Your order looks good, please confirm the price.",
+      "Please start without me, I am late for the train.",
+      "Send the slides to Cleo",
+      "Prepare the agenda for the morning meeting",
+      "Plan the summer holiday",
+      "Write the short summary for the board",
+    ].filter((text) => tellsMemory(text, memories, NOTHING))
+    expect(refused).toEqual([])
   })
 })
 
@@ -241,6 +316,17 @@ describe("what was shown", () => {
         }
       )
     ).toBe(false)
+  })
+
+  test("a word of a longer memory may be repeated when any of it was shown", () => {
+    const memory = "I never take calls on Fridays because I see my therapist"
+    const text = "Yes, my therapist can."
+    expect(tells(memory, text, {})).toBe(true)
+    for (const shown of [
+      { material: "Is therapy still on?" },
+      { owner: "Ask about the therapist" },
+    ])
+      expect(tells(memory, text, shown)).toBe(false)
   })
 
   test("the people of the thread may be named, and a number in a name is still told", () => {
@@ -329,6 +415,10 @@ describe("sixty thousand characters of near-matches", () => {
     'sign with "',
     "my name is ",
     "My name is Bo ",
+    "May ",
+    "in may ",
+    "istic",
+    "eed",
   ])("%j", (piece) => {
     const long = piece.repeat(Math.ceil(60_000 / piece.length))
     quickly(`${long}x`)
