@@ -97,7 +97,7 @@ Enrolment and recovery both end with one POST that hands the gate the new key. F
 - The session is the gate's cookie pair, kept by `URLSession` in the system cookie storage. The app sends no bearer token. It reads the cookies only to end their session after it has deleted them.
 - No redirect is followed. A 3xx is a failed request, so a server can't turn a harmless request into an approval or send it to another host.
 - `UserDefaults` holds the server address, whether the device is enrolled, why it is not (revoked, key lost, or an answer that was lost), whether you locked the app, and the light or dark look you chose. None of it is secret.
-- The chat and every card live in memory and are dropped when the session ends or the app locks: `Session` holds them, and one is made per unlock. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and hands the answer to Siri or the shortcut that asked.
+- The chat and every card live in memory and are dropped when the session ends or the app locks: `Session` holds them, and one is made per unlock. Nothing of them is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and hands the answer to Siri or the shortcut that asked.
 - The recovery key lives in memory on its own screen, until you confirm you stored it. The key typed for recovery stays in that screen's field; it is never stored, and the app keeps only the pending window's times.
 - A recovery key and a restored text can't be selected, because the system's Copy sends what it takes to your other devices. Their Copy buttons, and the one of a reply, use a clipboard entry that stays on this iPhone and goes after 10 minutes.
 - An open session and a recovery key are covered while the app is not in front, by a window above every sheet and card. The setup screen is covered only in the background, so that Face ID and a question for permission don't hide the form. A screen recording or a mirrored screen shows what you see.
@@ -133,6 +133,20 @@ The steps, checks, words and buttons of these three cards come from the Mac. The
 - The iPhone app itself updates through the App Store or TestFlight.
 
 The backup and the record of every step come from `GET /api/gate/backup/status` and `GET /api/gate/audit/chain`, and the parts that run from `GET /api/gate/admin/stack`.
+
+## The copy on this iPhone
+
+`Pocket/` keeps an encrypted copy of what eido has indexed, so it can be read and searched while the Mac is out of reach, and takes drafts and decisions for when it is back. It is off until the owner turns it on: the iPhone asks with its own signature, and a passkey on the Mac allows it. The app talks only to the Mac, as ever. `Pocket` is what the screens use.
+
+- **Three keys, each with a Face ID of its own.** The device key signs. The copy key opens the copy, and the draft key opens the outbox. The last two are P-256 key agreement keys in the Secure Enclave with `.biometryCurrentSet`, and no match is ever used for two of them. A key made for a Face ID that is no longer set up counts as gone.
+- **At rest there are only sealed bytes,** in Application Support/Pocket, readable after the first unlock and in no backup. A ticket fetches them and opens none, so iOS can bring the copy up to date while the iPhone is locked (`PocketVisits`). It has no push for this.
+- **What is opened lives in memory.** Each part is a SQLite file that is read with `sqlite3_deserialize`: read-only, checked page by page, and only when its schema is the one of the format to the letter. An authorizer refuses everything but the app's own reads. All of it is dropped when the app locks or leaves the screen, and the parts when iOS asks for memory.
+- **It says how old it is, and closes** after the days the owner chose without the Mac, or when this iPhone's clock is behind the last time they met. A list older than the one opened last is refused.
+- **A newer copy replaces the open one at once.** Parts that are no longer in it are deleted before anything new arrives.
+- **Only the Mac ends a copy, or the owner here.** That is the end of its own ticket (`pocket_off`), or the gate saying that it is off or that another one is on. A session that is over, a refusal, a Mac that is busy or away, and a new Face ID erase nothing.
+- **The outbox** (`PocketOutbox`) seals each draft and decision on its own. Writing asks for no Face ID, reading does. Turning the copy off leaves it alone. A new Face ID ends its key, and the app then says that what was in it is lost.
+- **A yes given away from the Mac** is the same signature over the same checked payload as any other (see Approving), over a nonce that came with the copy. The gate checks it when it arrives, by its own clock. It runs once, or the entry says why it did not. Before anything is sent, the app shows the gate the newest row of its log that it has seen (`POST /api/gate/pocket/meet`). A gate that no longer has that row runs from an older copy of its database, and gets no yes from before.
+- **From the moment an entry leaves it can't be changed or taken back.** When its answer is lost the app asks by sending it again, which the Mac answers without doing it twice. With no Mac to ask, the entry says that it may have run.
 
 ## Wire format
 

@@ -165,6 +165,7 @@ final class PocketOutbox {
     @ObservationIgnored private let now: @Sendable () -> Date
     /// Goes up when it closes, so that an opening that was under way stays closed.
     @ObservationIgnored private var turn = 0
+    @ObservationIgnored private var isOpening = false
 
     init(folder: URL, key: any PocketKey, now: @escaping @Sendable () -> Date = { Date() }) {
         self.folder = folder
@@ -175,12 +176,14 @@ final class PocketOutbox {
 
     // MARK: - Opening
 
-    /// Face ID, unless there is nothing in it. Throws `DeviceKeyError`.
+    /// Face ID, unless there is nothing in it. Throws `DeviceKeyError`. A second call while the first one
+    /// waits for Face ID does nothing.
     func open() async throws {
-        guard !isOpen else { return }
+        guard !isOpen, !isOpening else { return }
+        isOpening = true
+        defer { isOpening = false }
         look()
-        let files = names
-        if files.isEmpty {
+        guard count > 0 else {
             show([], damaged: [])
             return
         }
@@ -193,20 +196,28 @@ final class PocketOutbox {
             isLost = true
             throw DeviceKeyError.keyMissing
         }
-        let folder = folder
-        let read = await Task.detached {
-            defer { opener.close() }
-            return files.map { name -> (String, PocketEntry?) in (name, PocketOutbox.read(folder.appending(path: name), with: opener)) }
-        }.value
+        defer { opener.close() }
+        var files: [String]
+        var read: [(name: String, entry: PocketEntry?)]
+        repeat {
+            files = names
+            read = await Self.read(files, in: folder, with: opener)
+            // Something may have been written meanwhile, which needs no Face ID.
+        } while files != names
         guard started == turn else { throw PocketError.closed }
-        // Something may have been written meanwhile, which needs no Face ID.
-        guard files == names else { return try await open() }
-        if read.allSatisfy({ $0.1 == nil }) {
+        if read.allSatisfy({ $0.entry == nil }) {
             // Not one opens, so it is the key.
             isLost = true
             throw DeviceKeyError.keyMissing
         }
-        show(Self.latest(read.compactMap { $0.1 }), damaged: read.filter { $0.1 == nil }.map { $0.0 })
+        show(Self.latest(read.compactMap { $0.entry }), damaged: read.filter { $0.entry == nil }.map { $0.name })
+    }
+
+    /// Off the main actor: the Secure Enclave takes its time for each.
+    private nonisolated static func read(
+        _ names: [String], in folder: URL, with opener: any PocketOpener
+    ) async -> [(name: String, entry: PocketEntry?)] {
+        names.map { ($0, read(folder.appending(path: $0), with: opener)) }
     }
 
     private func show(_ entries: [PocketEntry], damaged: [String]) {
