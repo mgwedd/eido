@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  stepInWords,
   validateGateRoutine,
   validateGateRoutineList,
   validateRoutineWhy,
@@ -42,8 +43,6 @@ interface NewRun {
   at: Date
   state: RunState
   late?: boolean
-  /** One too many that day: every step of it is written down as not run. */
-  limited?: boolean
 }
 
 const string = (row: Row, key: string): string | undefined =>
@@ -99,24 +98,18 @@ export async function keepList(
 
 /** Writes a run down unless its slot has one. Call it inside `inTransaction`. */
 export function insertRun(db: DatabaseSync, run: NewRun): void {
-  const { routine, slot, at, state, late = false, limited = false } = run
-  const { changes } = db
-    .prepare(
-      `INSERT OR IGNORE INTO routine_runs (routine_id, slot, state, at, late, limited, routine_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      routine.id,
-      slot,
-      state,
-      at.toISOString(),
-      late ? 1 : 0,
-      limited ? 1 : 0,
-      JSON.stringify(routine)
-    )
-  if (changes === 0 || !limited) return
-  for (const step of routine.steps.keys())
-    putResult(db, routine.id, slot, step, { outcome: "not_run", why: "limit" })
+  const { routine, slot, at, state, late = false } = run
+  db.prepare(
+    `INSERT OR IGNORE INTO routine_runs (routine_id, slot, state, at, late, routine_json)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    routine.id,
+    slot,
+    state,
+    at.toISOString(),
+    late ? 1 : 0,
+    JSON.stringify(routine)
+  )
 }
 
 export const hasRun = (db: DatabaseSync, id: string, slot: string): boolean =>
@@ -124,40 +117,51 @@ export const hasRun = (db: DatabaseSync, id: string, slot: string): boolean =>
     .prepare("SELECT 1 FROM routine_runs WHERE routine_id = ? AND slot = ?")
     .get(id, slot) !== undefined
 
-/** The newest date a routine with a time has run on, or was skipped on. */
-export function newestDate(db: DatabaseSync, id: string): string | undefined {
+/**
+ * The newest date that a routine with a time has run on by now, or was skipped on. A run from later
+ * than now was written while the clock was ahead, and holds no date before its own up.
+ */
+export function newestDate(
+  db: DatabaseSync,
+  id: string,
+  now: Date
+): string | undefined {
   const row = db
     .prepare(
       `SELECT max(slot) AS slot FROM routine_runs
-       WHERE routine_id = ? AND slot GLOB '[0-9]*'`
+       WHERE routine_id = ? AND slot GLOB '[0-9]*' AND at <= ?`
     )
-    .get(id)
+    .get(id, now.toISOString())
   return row === undefined ? undefined : string(row, "slot")
 }
 
-/** How often it has run since then: a skipped run, or one too many that day, is none. */
+/** How often it has run since then: a skipped run is none. */
 export function countRuns(db: DatabaseSync, id: string, since: Date): number {
   return Number(
     db
       .prepare(
         `SELECT count(*) AS n FROM routine_runs
-         WHERE routine_id = ? AND at >= ? AND state <> 'skipped' AND limited = 0`
+         WHERE routine_id = ? AND at >= ? AND state <> 'skipped'`
       )
       .get(id, since.toISOString())?.["n"]
   )
 }
 
-/** Whether a run too many was already told about since then. */
-export const limitedSince = (
-  db: DatabaseSync,
-  id: string,
-  since: Date
-): boolean =>
-  db
-    .prepare(
-      "SELECT 1 FROM routine_runs WHERE routine_id = ? AND at > ? AND limited = 1 LIMIT 1"
-    )
-    .get(id, since.toISOString()) !== undefined
+/**
+ * How many of its runs count for the time since then: those still open, and those done since. The
+ * gate counts a run from when it proposed something, so one that waited long counts later than it
+ * began, and the gate never has more of them than there are here.
+ */
+export function countBusy(db: DatabaseSync, id: string, since: Date): number {
+  return Number(
+    db
+      .prepare(
+        `SELECT count(*) AS n FROM routine_runs WHERE routine_id = ?
+         AND (state = 'running' OR (state = 'done' AND coalesce(done_at, at) >= ?))`
+      )
+      .get(id, since.toISOString())?.["n"]
+  )
+}
 
 function resultOf(row: Row): StepResult | undefined {
   const outcome = string(row, "outcome")
@@ -288,20 +292,34 @@ export async function endStep(
   await writeQueueFor(db).run(() => putResult(db, id, slot, step, result))
 }
 
-const settle =
-  (state: "done" | "skipped") =>
-  async (db: DatabaseSync, id: string, slot: string): Promise<void> => {
-    await writeQueueFor(db).run(() =>
-      db
-        .prepare(
-          "UPDATE routine_runs SET state = ? WHERE routine_id = ? AND slot = ?"
-        )
-        .run(state, id, slot)
-    )
-  }
+export async function endRun(
+  db: DatabaseSync,
+  id: string,
+  slot: string,
+  at: Date
+): Promise<void> {
+  await writeQueueFor(db).run(() =>
+    db
+      .prepare(
+        "UPDATE routine_runs SET state = 'done', done_at = ? WHERE routine_id = ? AND slot = ?"
+      )
+      .run(at.toISOString(), id, slot)
+  )
+}
 
-export const endRun = settle("done")
-export const skipRun = settle("skipped")
+export async function skipRun(
+  db: DatabaseSync,
+  id: string,
+  slot: string
+): Promise<void> {
+  await writeQueueFor(db).run(() =>
+    db
+      .prepare(
+        "UPDATE routine_runs SET state = 'skipped' WHERE routine_id = ? AND slot = ?"
+      )
+      .run(id, slot)
+  )
+}
 
 /**
  * Puts an end to what is left of a routine's older dates, because a newer one has come. A run that
@@ -336,11 +354,11 @@ export function dropOlder(db: DatabaseSync, id: string, date: string): void {
 export interface Watch {
   /** The last document that needs no second look. */
   scanned: number
-  /** When a mail ended the routine. */
+  /** When the routine was seen to have ended. */
   endedAt?: string
 }
 
-/** How far the mail was looked through for this version of a routine. */
+/** How far the mail was looked through for a routine that counts from `since`. */
 export function readWatch(db: DatabaseSync, id: string, since: string): Watch {
   const row = db
     .prepare("SELECT * FROM routine_watch WHERE routine_id = ? AND since = ?")
@@ -365,6 +383,69 @@ export function writeWatch(
      ON CONFLICT (routine_id) DO UPDATE SET since = excluded.since,
        scanned = excluded.scanned, ended_at = excluded.ended_at`
   ).run(id, since, scanned, endedAt ?? null)
+}
+
+/** How a routine stands under the times it has now. */
+export interface Standing extends Watch {
+  /** From when on things start it. */
+  begins: Date
+}
+
+/**
+ * How a routine stands. Things start it from when it was turned on. When the owner gave it another
+ * end after it had ended, they do from that change on: what came in between starts nothing. An end
+ * from before the change is none any more.
+ */
+export function standingOf(
+  db: DatabaseSync,
+  entry: GateRoutineInForce
+): Standing {
+  const row = db
+    .prepare("SELECT since, ended_at FROM routine_watch WHERE routine_id = ?")
+    .get(entry.routine.id)
+  const since = new Date(entry.since)
+  const begun = new Date(String(row?.["since"]))
+  if (!(begun >= since)) return { begins: since, scanned: 0 }
+  const changed = new Date(entry.endsSince)
+  const endedAt = row === undefined ? undefined : string(row, "ended_at")
+  return endedAt !== undefined && new Date(endedAt) < changed
+    ? { begins: changed, scanned: 0 }
+    : {
+        begins: begun,
+        ...readWatch(db, entry.routine.id, begun.toISOString()),
+      }
+}
+
+/** Whether a mail ended a routine. */
+export const endedByMail = (
+  db: DatabaseSync,
+  entry: GateRoutineInForce
+): boolean =>
+  entry.routine.ends?.type === "mail" &&
+  standingOf(db, entry).endedAt !== undefined
+
+/** Whether the owner was told since then that more came than the routine may run for. */
+export const toldSince = (db: DatabaseSync, id: string, since: Date): boolean =>
+  db
+    .prepare(
+      "SELECT 1 FROM routine_watch WHERE routine_id = ? AND told_at >= ?"
+    )
+    .get(id, since.toISOString()) !== undefined
+
+export async function writeTold(
+  db: DatabaseSync,
+  id: string,
+  since: Date,
+  at: Date
+): Promise<void> {
+  await writeQueueFor(db).run(() =>
+    db
+      .prepare(
+        `INSERT INTO routine_watch (routine_id, since, told_at) VALUES (?, ?, ?)
+         ON CONFLICT (routine_id) DO UPDATE SET told_at = excluded.told_at`
+      )
+      .run(id, since.toISOString(), at.toISOString())
+  )
 }
 
 /** How many of its last runs a routine shows. */
@@ -396,7 +477,9 @@ export function history(db: DatabaseSync, id: string): CoreApiRoutineRun[] {
           ...(row["late"] === 1 ? { late: true } : {}),
           steps: routine.value.steps.flatMap((step, place) => {
             const result = results.get(place)
-            return result === undefined ? [] : [{ do: step.do, ...result }]
+            return result === undefined
+              ? []
+              : [{ do: step.do, words: stepInWords(step), ...result }]
           }),
         },
       ]

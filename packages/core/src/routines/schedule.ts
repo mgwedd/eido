@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { isDeepStrictEqual } from "node:util"
 import { endedBy, lastRun, localParts, parseSlot } from "@eido/schemas"
 import type { GateRoutine, GateRoutineInForce } from "@eido/schemas"
 import { billEvents, createMailReader, mailEvents } from "./events"
@@ -6,19 +7,24 @@ import type { MailReader } from "./events"
 import { routinesInForce } from "./list"
 import { carryOn, laterToday } from "./run"
 import type { RunDeps } from "./run"
+import { isDown } from "./steps"
 import {
+  countBusy,
   countRuns,
   dropOlder,
+  endedByMail,
   inTransaction,
   insertRun,
-  limitedSince,
   newestDate,
   openRuns,
-  readWatch,
   skipRun,
+  standingOf,
+  toldSince,
+  writeTold,
   writeWatch,
 } from "./store"
 import type { Run } from "./store"
+import type { RoutineGate } from "./types"
 
 export const ROUTINE_TICK_MS = 60_000
 /** A longer gap between two ticks means the Mac slept. */
@@ -29,7 +35,7 @@ export const HOLD_MS = 10 * 60_000
 const LATE_MS = 15 * 60_000
 /** How often mail or bills may start one routine in a day. */
 const RUNS_A_DAY = 20
-const DAY_MS = 86_400_000
+const dayBefore = (now: Date): Date => new Date(now.getTime() - 86_400_000)
 
 export interface RoutineSchedulerDeps extends Omit<
   RunDeps,
@@ -75,13 +81,6 @@ const reads = ({ steps }: GateRoutine): boolean =>
 const needsInputs = (routine: GateRoutine): boolean =>
   routine.ends?.type === "mail" || reads(routine)
 
-/** When a mail ended this version of a routine. */
-const endedByMail = (
-  db: DatabaseSync,
-  { routine, since }: GateRoutineInForce
-): string | undefined =>
-  readWatch(db, routine.id, new Date(since).toISOString()).endedAt
-
 /** Whether a mail ended the routine before a run at a set time began. A mail that starts a run may end it too. */
 const endedMeanwhile = (
   db: DatabaseSync,
@@ -90,24 +89,24 @@ const endedMeanwhile = (
 ): boolean =>
   parseSlot(slot).type === "time" &&
   results.size === 0 &&
-  endedByMail(db, entry) !== undefined
+  endedByMail(db, entry)
 
 /** Writes down the run of a routine with a time, when one is due. */
 async function startTimed(
   db: DatabaseSync,
-  routine: GateRoutine,
-  since: Date,
+  entry: GateRoutineInForce,
   timezone: string,
   now: Date
 ): Promise<void> {
+  const { routine } = entry
   const { when } = routine
   if (when.type !== "time") return
-  const due = lastRun(when, timezone, now, since)
+  const due = lastRun(when, timezone, now, standingOf(db, entry).begins)
   if (due === undefined) return
   // By date and not by instant: neither a clock that is put back nor a trip west makes a second one.
-  const newest = newestDate(db, routine.id)
+  const newest = newestDate(db, routine.id, now)
   if (newest !== undefined && newest >= due.date) return
-  const runs = countRuns(db, routine.id, since)
+  const runs = countRuns(db, routine.id, new Date(entry.since))
   if (endedBy(routine, { date: due.date, runs }) !== undefined) return
   const late = now.getTime() - due.at.getTime() > LATE_MS
   const skipped =
@@ -127,47 +126,86 @@ async function startTimed(
   })
 }
 
-/** Writes down a run for each mail or bill that starts a routine now. */
+/**
+ * Writes down a run for each mail or bill that starts a routine now, oldest first. Answers with the
+ * first one that is too many for the day, if any: it and those after it have no run yet, so they
+ * are found again until they do.
+ */
 async function startEvents(
   db: DatabaseSync,
   reader: MailReader,
-  entry: { routine: GateRoutine; since: Date },
+  entry: GateRoutineInForce,
+  timezone: string,
+  now: Date
+): Promise<string | undefined> {
+  const { routine } = entry
+  const { when, ends } = routine
+  const { begins, ...before } = standingOf(db, entry)
+  const looks = when.type === "mail" || ends?.type === "mail"
+  const times = { routine, since: begins, endsSince: new Date(entry.endsSince) }
+  const mail = looks ? mailEvents(db, reader, times, now) : undefined
+  const slots = [
+    ...(mail?.slots ?? []),
+    ...billEvents(db, times, timezone, now),
+  ]
+  const { watch } = mail ?? {}
+  const moved = watch !== undefined && !isDeepStrictEqual(watch, before)
+  if (slots.length === 0 && !moved) return undefined
+  const { date } = localParts(now, timezone)
+  return inTransaction(db, () => {
+    if (watch !== undefined)
+      writeWatch(db, routine.id, begins.toISOString(), watch)
+    for (const slot of slots) {
+      const runs = countRuns(db, routine.id, new Date(entry.since))
+      if (endedBy(routine, { date, runs }) !== undefined) return undefined
+      if (countBusy(db, routine.id, dayBefore(now)) >= RUNS_A_DAY) return slot
+      insertRun(db, { routine, slot, at: now, state: "running" })
+    }
+    return undefined
+  })
+}
+
+/** Tells the owner, once in a day, that more came than a routine may run for. */
+async function tellLimit(
+  db: DatabaseSync,
+  gate: Pick<RoutineGate, "alert">,
+  entry: GateRoutineInForce,
+  slot: string,
+  now: Date,
+  onError: (error: unknown) => void
+): Promise<void> {
+  const { id } = entry.routine
+  if (toldSince(db, id, dayBefore(now))) return
+  try {
+    await gate.alert(id, { slot, about: "not_run" })
+  } catch (error) {
+    if (isDown(error)) return
+    onError(error)
+  }
+  await writeTold(db, id, standingOf(db, entry).begins, now)
+}
+
+/**
+ * Notes when a routine had its last date or its last run. The owner may give it another end later,
+ * and what came in between is then known to have come while it had ended.
+ */
+async function noteEnd(
+  db: DatabaseSync,
+  entry: GateRoutineInForce,
   timezone: string,
   now: Date
 ): Promise<void> {
-  const { routine, since } = entry
-  const { when, ends } = routine
-  const looks = when.type === "mail" || ends?.type === "mail"
-  const mail = looks ? mailEvents(db, reader, entry, now) : undefined
-  const slots = [
-    ...(mail?.slots ?? []),
-    ...billEvents(db, entry, timezone, now),
-  ]
-  const version = since.toISOString()
-  const before = readWatch(db, routine.id, version)
-  const { watch } = mail ?? {}
-  const moved =
-    watch !== undefined &&
-    (watch.scanned !== before.scanned || watch.endedAt !== before.endedAt)
-  if (slots.length === 0 && !moved) return
+  const { routine } = entry
+  const { begins, scanned, endedAt } = standingOf(db, entry)
+  if (endedAt !== undefined) return
   const { date } = localParts(now, timezone)
-  const day = new Date(now.getTime() - DAY_MS)
+  const runs = countRuns(db, routine.id, new Date(entry.since))
+  if (endedBy(routine, { date, runs }) === undefined) return
   await inTransaction(db, () => {
-    if (watch !== undefined) writeWatch(db, routine.id, version, watch)
-    for (const slot of slots) {
-      const runs = countRuns(db, routine.id, since)
-      if (endedBy(routine, { date, runs }) !== undefined) return
-      const limited = countRuns(db, routine.id, day) >= RUNS_A_DAY
-      insertRun(db, {
-        routine,
-        slot,
-        at: now,
-        // The first one too many still has to be told about, and the others of that day do not.
-        state:
-          limited && limitedSince(db, routine.id, day) ? "done" : "running",
-        limited,
-      })
-    }
+    writeWatch(db, routine.id, begins.toISOString(), {
+      scanned,
+      endedAt: now.toISOString(),
+    })
   })
 }
 
@@ -212,12 +250,13 @@ export function scheduleRoutines(
     timezone: string,
     at: Date
   ): Promise<void> => {
-    const { routine } = entry
-    if (!routine.on || endedByMail(db, entry) !== undefined) return
-    const since = new Date(entry.since)
-    await startEvents(db, reader, { routine, since }, timezone, at)
-    if (endedByMail(db, entry) === undefined)
-      await startTimed(db, routine, since, timezone, at)
+    if (!entry.routine.on || endedByMail(db, entry)) return
+    const tooMany = await startEvents(db, reader, entry, timezone, at)
+    if (tooMany !== undefined)
+      await tellLimit(db, gate, entry, tooMany, at, onError)
+    if (endedByMail(db, entry)) return
+    await startTimed(db, entry, timezone, at)
+    await noteEnd(db, entry, timezone, at)
   }
 
   const tick = async (): Promise<void> => {

@@ -199,5 +199,5 @@ export async function carryOn(run: Run, deps: RunDeps): Promise<void> {
     [...results.values()],
     deps
   )
-  if (waits === "told") await endRun(db, routine.id, slot)
+  if (waits === "told") await endRun(db, routine.id, slot, deps.now())
 }

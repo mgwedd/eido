@@ -128,7 +128,11 @@ export function createMailReader(
 export function mailEvents(
   db: DatabaseSync,
   reader: MailReader,
-  { routine, since }: { routine: GateRoutine; since: Date },
+  {
+    routine,
+    since,
+    endsSince,
+  }: { routine: GateRoutine; since: Date; endsSince: Date },
   now: Date
 ): { slots: string[]; watch: Watch } {
   const before = readWatch(db, routine.id, since.toISOString())
@@ -136,7 +140,10 @@ export function mailEvents(
   const mails = reader.since(before.scanned, since).filter((mail) => !mail.old)
   const last = ends?.type === "mail" ? ends.people : undefined
   const ended =
-    last !== undefined && mails.some((mail) => reader.from(mail, last))
+    last !== undefined &&
+    reader
+      .since(before.scanned, endsSince)
+      .some((mail) => !mail.old && reader.from(mail, last))
   const slots =
     when.type !== "mail"
       ? []

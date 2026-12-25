@@ -127,7 +127,7 @@ import { isOutgoingMail, ownerAddresses } from "./connectors/mail/sent"
 import type { IndexedDocument } from "./index/ingest"
 import { DEFAULT_SECTION_TOKENS } from "./digest/types"
 import { secureDataDir, secureDataFiles } from "./data-perms"
-import { coreLog } from "./log"
+import { coreLog, errorLabel } from "./log"
 import { createBrokerClient } from "./parsers/broker-client"
 import { createParser } from "./parsers/index"
 import type { Parser } from "./parsers/index"
@@ -2047,9 +2047,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           work: () => [extractionScheduling, replyScheduling, triageScheduling],
         }),
         onError: (error) =>
-          log("routine_failed", {
-            reason: error instanceof Error ? error.message : "unknown error",
-          }),
+          log("routine_failed", { reason: errorLabel(error) }),
       })
   // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
   const assistantWork = startAssistantWork({

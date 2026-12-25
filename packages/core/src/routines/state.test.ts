@@ -39,6 +39,8 @@ const stateOf = (over: Partial<GateRoutine> = {}, now = NOW) => {
   return state.routines[0]
 }
 
+const TODO_WORDS = "add the to-do “Check the rent for {month}”"
+
 test("says when a routine runs next, and what its last runs came to", async () => {
   const gate = fakeRoutineGate(
     inForce(routine({ when: DAILY, steps: [TODO, TODO] }))
@@ -58,8 +60,8 @@ test("says when a routine runs next, and what its last runs came to", async () =
         state: "done",
         late: true,
         steps: [
-          { do: "todo", outcome: "not_run", why: "rules" },
-          { do: "todo", outcome: "not_run", why: "rules" },
+          { do: "todo", words: TODO_WORDS, outcome: "not_run", why: "rules" },
+          { do: "todo", words: TODO_WORDS, outcome: "not_run", why: "rules" },
         ],
       },
       {
@@ -67,12 +69,24 @@ test("says when a routine runs next, and what its last runs came to", async () =
         at: "2027-02-08T14:00:00.000Z",
         state: "done",
         steps: [
-          { do: "todo", outcome: "proposed" },
-          { do: "todo", outcome: "proposed" },
+          { do: "todo", words: TODO_WORDS, outcome: "proposed" },
+          { do: "todo", words: TODO_WORDS, outcome: "proposed" },
         ],
       },
     ],
   })
+})
+
+test("a run keeps the words of what it did after the owner changed the routine", async () => {
+  const gate = fakeRoutineGate(inForce(routine({ when: DAILY, steps: [TODO] })))
+  const h = scheduled(db, gate, "2027-02-08T14:00:00.000Z")
+  await h.settled()
+  const steps = [{ do: "todo" as const, title: "Call Rowan" }]
+  gate.routines = [inForce(routine({ when: DAILY, steps }))]
+  await h.at("2027-02-09T14:00:00.000Z")
+  expect(
+    stateOf({ when: DAILY, steps })?.history.map((run) => run.steps[0]?.words)
+  ).toEqual(["add the to-do “Call Rowan”", TODO_WORDS])
 })
 
 test("one that is paused, has ended or waits for mail has no next time", () => {

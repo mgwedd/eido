@@ -33,31 +33,39 @@ Opening access takes the passkey (ADR 0023). A routine opens nothing, so turning
 
 What keeps this true is in the gate and not on the card: `inputOf` in `packages/gate/src/internal/routines/run.ts` marks every email as one that waits. If a routine's email should ever go by itself, that needs a rule the owner signs, and not a routine.
 
-The gate keeps the list, in one row that the control checkpoint covers. A change names the list it was made from, and one made from an older list is refused. A row that does not verify counts for nothing, and the morning brief alone is then in force.
+The gate keeps the list, in one row that the control checkpoint covers. With each routine the row says since when it counts, and since when its end does, so those times are covered as the routines are. A new routine, one that is resumed and one that starts differently count from the change. Another end alone counts from the change too, and leaves the rest as it was.
+
+A change names the list it was made from, and one made from an older list is refused. A row that does not verify counts for nothing: the owner sees the morning brief alone and that the list could not be verified, and can save a new one. Core is told that the routines are unavailable. It goes on with the list it had, and since the gate proposes nothing meanwhile, its open runs wait.
 
 ### 4. The gate holds it, core runs it
 
 Core has the clock, the mail and the model, so it decides when a run is due. It then asks the gate for one step of one run. The gate looks the step up in its own list, fills in the owner's words itself, and checks what core could have wrong:
 
 - the routine is there, is on, has not ended, and has this step;
-- the date is one it runs on, not before it was turned on and not in the future;
+- the date is one it runs on, not before it was turned on, not in the future, and the newest that is due;
+- the bill is not past due, and not due later than the routine says;
 - mail or a bill started it at most 20 times in a day.
+
+The gate does not know the owner's time zone, so a date is refused only when it would be wrong in every one. It counts a routine's runs by what they proposed: a run that only looked something up is known to core alone. So is mail that ended a routine, which the gate cannot see.
 
 Core sends no text for an `email` or `todo` step, and the gate refuses any. So neither core nor anything it has read can change whom an email goes to or what it says.
 
 ### 5. A run has a name, and happens once
 
-A run is named by what it is for: its date in the owner's time zone, the mail, or the bill and its due date. Core writes the run down before its first step. The gate keeps one proposal for each routine, run and step. After a crash core asks again under the same name and gets the same proposal back.
+A run is named by what it is for: its date in the owner's time zone, the mail, or the bill and its due date. Core writes the run down before its first step. The gate keeps one proposal for each routine, run and step. After a crash core asks again under the same name and gets the same proposal back. One that was let go and never started runs then only if the routine still has the same steps.
 
 - A time follows the owner's time zone, and a day has one run even when its hour comes twice.
 - A run missed while the Mac slept happens once after it wakes, or is left out, as the routine says. Only the last one missed counts.
+- A run written down while the clock was ahead holds up no date before its own, and its own date has no second one.
+- What is more than 20 in a day has no run yet. The owner is told once that day, and it runs on the next, oldest first: a bill until it is due, a mail until it has run.
+- A mail ends a routine only if it came after the routine was given that end. When the owner gives another end to one that had ended, it goes on, and what came in between starts nothing.
 - When a run makes a new proposal, what the last one still had waiting about the same thing lapses first, so there are never two to answer.
 
 ### 6. Mail can start one, and nothing more
 
-The owner chooses the sender. Core starts a run only for mail whose sender it can vouch for, that arrived after the routine was turned on. The text of the mail is read by `ask` and `write` as anything else eido reads, and never fills a blank.
+The owner chooses the sender, by a whole address or by a domain that is somebody's own: not one of a mail provider, nor one that names are given out under, like `co.uk`. The gate takes an entry only as it is matched, in plain small letters and with nothing beside it, so what the owner reads is what counts. Core starts a run only for mail whose sender it can vouch for, that arrived after the routine was turned on. The text of the mail is read by `ask` and `write` as anything else eido reads, and never fills a blank.
 
-No tool, mail, message or file can store, change or start a routine. A remote assistant can suggest one (`propose_routine`). A suggestion is kept apart from the list, shows on My day with no alert, and does nothing until the owner turns it on. The chat can write one from the owner's own sentence. It opens as a card, and nothing is saved until the owner taps.
+No tool, mail, message or file can store, change or start a routine. A remote assistant can suggest one (`propose_routine`). A suggestion is kept apart from the list, shows on My day with no alert, and does nothing until the owner turns it on. One that was turned down is not taken again for 30 days, whatever its name, and after three in 24 hours the assistant can suggest none until one of them is a day old. The chat can write one from the owner's own sentence. It opens as a card, and nothing is saved until the owner taps.
 
 ### 7. One schedule
 

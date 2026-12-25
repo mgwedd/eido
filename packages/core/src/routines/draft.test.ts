@@ -225,12 +225,23 @@ describe("invariant: people and dates come from the owner's sentence", () => {
       routine: { when: { people: { name: "someone", match: ["someone"] } } },
       needs: [{ what: "when" }],
     })
-    // Everyone at a mail provider is nobody in particular.
+    // Everyone at a mail provider, or in a country, is nobody in particular.
+    for (const domain of ["gmail.com", "co.uk"])
+      expect(
+        (
+          await draft(
+            `When mail from ${domain} arrives add a to-do`,
+            filling(mailForm(domain))
+          )
+        ).needs
+      ).toEqual([{ what: "when" }])
+    // An address that eido could not listen for as it is is left to the owner.
     expect(
       (
         await draft(
-          "When mail from gmail.com arrives add a to-do",
-          filling(mailForm("gmail.com"))
+          "When Rowan Hill writes, add a to-do to water the plants",
+          filling(mailForm("Rowan Hill")),
+          { addressesOf: () => ["rowan@h\u00edll.example"] }
         )
       ).needs
     ).toEqual([{ what: "when" }])

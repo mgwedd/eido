@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { stepInWords } from "@eido/schemas"
 import type { GateRoutine } from "@eido/schemas"
 import { fakeModel } from "../access/access.test-support"
 import type { FakeModel } from "../access/access.test-support"
@@ -86,12 +87,17 @@ async function ran(
   deps: Partial<RoutineSchedulerDeps> = {},
   at = AT
 ) {
+  const asked = gate.routines[0]?.routine.steps ?? []
   const h = scheduled(db, gate, at, {
     ...(using === undefined ? {} : { model: reached(using) }),
     ...deps,
   })
   await h.settled()
-  return history(db, "rent-note")[0]?.steps
+  // A step says what it was, whatever became of it.
+  return history(db, "rent-note")[0]?.steps.map(({ words, ...step }, place) => {
+    expect(words).toBe(asked.map(stepInWords)[place])
+    return step
+  })
 }
 
 describe("looking something up", () => {

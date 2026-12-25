@@ -14,8 +14,8 @@ export interface RoutinesInForce {
 }
 
 /**
- * The routines the owner saved, as the gate gives them. While it does not answer they are the last
- * ones it gave, and before it ever did, the morning brief: a gate that is down keeps no brief from
+ * The routines the owner saved, as the gate gives them. While it does not answer, or cannot say what
+ * the owner saved, they are the last ones it gave, and before it ever did, the morning brief: a gate that is down keeps no brief from
  * being made. Nothing here lets a routine do more: the gate checks each change again.
  */
 export async function routinesInForce(
@@ -30,7 +30,11 @@ export async function routinesInForce(
       live: false,
       routines:
         readList(db) ??
-        FIRST_ROUTINES.map((routine) => ({ routine, since: FIRST_SINCE })),
+        FIRST_ROUTINES.map((routine) => ({
+          routine,
+          since: FIRST_SINCE,
+          endsSince: FIRST_SINCE,
+        })),
     }
   }
   await keepList(db, routines)

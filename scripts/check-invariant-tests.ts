@@ -188,6 +188,14 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a run cut off at any point happens once, and all of it",
   ],
   [
+    "packages/core/src/routines/limit.test.ts",
+    "invariant: mail that came while a routine had ended starts nothing when it goes on",
+  ],
+  [
+    "packages/core/src/main.test.ts",
+    "invariant: a step that goes wrong is logged by what kind of error it was, and never in its words",
+  ],
+  [
     "packages/core/src/routines/steps.test.ts",
     "invariant: no text creates, changes or starts a routine",
   ],
@@ -389,6 +397,10 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/routines/run.test.ts",
     "invariant: a data-plane call can neither store, change nor start a routine that is not in force",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: a step that was stored and never started runs only as its routine is now",
   ],
   [
     "packages/gate/src/internal/assistant/routines.test.ts",

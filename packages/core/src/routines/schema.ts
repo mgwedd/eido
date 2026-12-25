@@ -2,10 +2,12 @@
  * What core keeps of the owner's routines (ADR 0026).
  * `routine_list`: the last list the gate gave, so the morning brief comes while the gate is down.
  * `routine_runs`: one row per run, written before anything of it happens, so that no restart makes
- *     a second one. `routine_json` is the routine as it was then. `limited` is a run that was one
- *     too many that day: nothing of it happened.
+ *     a second one. `routine_json` is the routine as it was then. `done_at` is when its last step
+ *     had an outcome.
  * `routine_run_steps`: a step without an outcome was begun and not finished.
- * `routine_watch`: how far the mail was looked through for a routine, and when a mail ended it.
+ * `routine_watch`: from when on things start a routine (`since`), how far the mail was looked
+ *     through for it, when it ended, and when the owner was last told that more came in a day than
+ *     it may run for.
  * The briefs made before routines are runs of the first one, so an update on the day repeats none.
  */
 export const ROUTINES_SCHEMA_SQL = `
@@ -19,7 +21,7 @@ CREATE TABLE routine_runs (
   state TEXT NOT NULL CHECK (state IN ('running', 'done', 'skipped')),
   at TEXT NOT NULL,
   late INTEGER NOT NULL DEFAULT 0 CHECK (late IN (0, 1)),
-  limited INTEGER NOT NULL DEFAULT 0 CHECK (limited IN (0, 1)),
+  done_at TEXT,
   routine_json TEXT NOT NULL CHECK (json_valid(routine_json)),
   PRIMARY KEY (routine_id, slot)
 );
@@ -41,7 +43,8 @@ CREATE TABLE routine_watch (
   routine_id TEXT PRIMARY KEY,
   since TEXT NOT NULL,
   scanned INTEGER NOT NULL DEFAULT 0,
-  ended_at TEXT
+  ended_at TEXT,
+  told_at TEXT
 );
 INSERT INTO routine_runs (routine_id, slot, state, at, routine_json)
   SELECT 'morning-brief', for_date, 'done', generated_at,

@@ -3,6 +3,7 @@ import {
   isCalendarDate,
   isPersonalDomain,
   localParts,
+  mailEntryProblem,
   matchEntry,
   nextRun,
   routineProblem,
@@ -294,28 +295,33 @@ function said(sentence: string) {
 
 type Said = ReturnType<typeof said>
 
-/** The address or domain that a person in the form stands for, or their name when nobody knows it. */
+/**
+ * The address that a person in the form stands for, or their name when nobody knows it. For someone
+ * whose mail a routine listens for it may be a domain too, and has to be one eido can listen for.
+ */
 function resolved(
   who: string,
   sentence: Said,
   { addressesOf }: Pick<DraftDeps, "addressesOf">,
-  domains: boolean
+  listens: boolean
 ): { known: boolean; text: string } {
   const name = who.trim()
+  const usable = (text: string): boolean =>
+    !listens || mailEntryProblem(text) === undefined
   const entry = matchEntry(name)
   if (entry !== undefined) {
     const written =
       "address" in entry
         ? entry.address
-        : "domain" in entry && domains && !isPersonalDomain(entry.domain)
+        : "domain" in entry && listens
           ? entry.domain
           : undefined
-    if (written !== undefined && sentence.text(written))
+    if (written !== undefined && usable(written) && sentence.text(written))
       return { known: true, text: written }
   }
   if (!sentence.name(name)) return { known: false, text: SOMEONE }
   const [address, ...others] = addressesOf(name)
-  return address === undefined || others.length > 0
+  return address === undefined || others.length > 0 || !usable(address)
     ? { known: false, text: name.padEnd(3) }
     : { known: true, text: address }
 }
@@ -416,7 +422,9 @@ function grounded(
     })
   const filled = (list: GateRoutinePeople): GateRoutinePeople => ({
     ...list,
-    match: somebody(list.match),
+    match: list.match.map((text) =>
+      mailEntryProblem(text) === undefined ? text : NOBODY
+    ),
   })
   const problem = routineProblem({
     ...routine,

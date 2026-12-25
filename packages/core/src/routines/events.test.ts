@@ -158,19 +158,20 @@ describe("mail that arrives", () => {
     expect(gate.alerts).toEqual([
       { routineId: "rent-note", slot: `mail:${sha("m21")}`, about: "not_run" },
     ])
-    expect(runsOf(db)[0]).toEqual({
-      slot: `mail:${sha("m24")}`,
-      state: "done",
-      steps: ["not_run: limit"],
-    })
+    // Nothing is written down for the ones too many: they wait for the next day.
+    expect(runsOf(db)[0]?.slot).toBe(`mail:${sha("m20")}`)
     const h = scheduled(db, gate, "2027-01-11T17:02:00.000Z")
     await h.settled()
+    expect(slots().slice(20)).toEqual(
+      ["m21", "m22", "m23", "m24"].map((id) => `mail:${sha(id)}`)
+    )
     arrives(
       { id: "next", date: "2027-01-11T17:02:00.000Z" },
       "2027-01-11T17:02:30.000Z"
     )
     await h.at("2027-01-11T17:03:00.000Z")
-    expect(gate.proposals).toHaveLength(21)
+    expect(gate.proposals).toHaveLength(25)
+    expect(gate.alerts).toHaveLength(1)
   })
 
   test("ends a routine after so many runs, also when more arrive at once", async () => {
@@ -235,6 +236,42 @@ describe("a routine that ends with a mail", () => {
     arrives({ id: "m2" })
     await tick()
     expect(slots()).toEqual([`mail:${sha("m1")}`])
+  })
+
+  test("goes on when the owner gave it another end after that mail, which ends it no more", async () => {
+    gate.routines = [inForce(routine(until), "2027-01-10T00:00:00.000Z")]
+    arrives({ id: "m1" })
+    await tick()
+    const CHANGED = "2027-01-11T18:00:00.000Z"
+    gate.routines = [
+      inForce(routine(until), "2027-01-10T00:00:00.000Z", CHANGED),
+    ]
+    const h = scheduled(db, gate, "2027-01-11T18:01:00.000Z")
+    await h.settled()
+    // Noon on the 11th passed while it had ended.
+    expect(slots()).toEqual([])
+    await h.at("2027-01-12T17:00:00.000Z")
+    expect(slots()).toEqual(["2027-01-12"])
+    arrives(
+      { id: "m2", date: "2027-01-12T18:00:00.000Z" },
+      "2027-01-12T18:01:00.000Z"
+    )
+    await h.at("2027-01-13T17:00:00.000Z")
+    expect(slots()).toEqual(["2027-01-12"])
+  })
+
+  test("is ended by no mail from before it had that end, however late it is read", async () => {
+    gate.routines = [
+      inForce(
+        routine(until),
+        "2027-01-09T00:00:00.000Z",
+        "2027-01-10T16:59:00.000Z"
+      ),
+    ]
+    arrives({ id: "m1" })
+    const h = scheduled(db, gate, "2027-01-10T17:01:00.000Z")
+    await h.settled()
+    expect(slots()).toEqual(["2027-01-10"])
   })
 
   test("goes on when the owner turned it on again after that mail", async () => {

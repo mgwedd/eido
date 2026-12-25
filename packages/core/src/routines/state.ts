@@ -2,24 +2,23 @@ import type { DatabaseSync } from "node:sqlite"
 import { endedBy, localParts, nextRun } from "@eido/schemas"
 import type { CoreApiRoutines, GateRoutineInForce } from "@eido/schemas"
 import { nextBill } from "./events"
-import { countRuns, history, readWatch } from "./store"
+import { countRuns, endedByMail, history } from "./store"
 
 type State = CoreApiRoutines["routines"][number]
 
 function stateOf(
   db: DatabaseSync,
-  { routine, since: version }: GateRoutineInForce,
+  entry: GateRoutineInForce,
   timezone: string,
   now: Date
 ): State {
-  const since = new Date(version)
+  const { routine } = entry
   const { id, when, on } = routine
-  const runs = countRuns(db, id, since)
+  const runs = countRuns(db, id, new Date(entry.since))
   const { date } = localParts(now, timezone)
-  const ended =
-    readWatch(db, id, since.toISOString()).endedAt === undefined
-      ? endedBy(routine, { date, runs })
-      : "mail"
+  const ended = endedByMail(db, entry)
+    ? "mail"
+    : endedBy(routine, { date, runs })
   let next: Date | undefined
   if (on && ended === undefined)
     if (when.type === "time") {

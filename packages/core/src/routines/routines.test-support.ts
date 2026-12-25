@@ -67,8 +67,9 @@ export const routine = (over: Partial<GateRoutine> = {}): GateRoutine => ({
 export const SINCE = "2027-01-05T12:00:00.000Z"
 export const inForce = (
   one: GateRoutine,
-  since = SINCE
-): GateRoutineInForce => ({ routine: one, since })
+  since = SINCE,
+  endsSince = since
+): GateRoutineInForce => ({ routine: one, since, endsSince })
 
 type Proposal = GateRoutineProposeRequest & { routineId: string; id: string }
 

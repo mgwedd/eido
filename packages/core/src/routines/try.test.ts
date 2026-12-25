@@ -20,6 +20,7 @@ import {
   TODO,
   contents,
   fakeRoutineGate,
+  inForce,
   reached,
   receive,
   refusalOf,
@@ -334,9 +335,7 @@ test("a routine that could not be saved is not tried", async () => {
 })
 
 test("the list the gate gave is kept in the file and read again", async () => {
-  gate.routines = [
-    { routine: routine({ id: "kept" }), since: "2027-02-01T00:00:00.000Z" },
-  ]
+  gate.routines = [inForce(routine({ id: "kept" }), "2027-02-01T00:00:00.000Z")]
   await routines()
   current?.stop()
   gate.down = true

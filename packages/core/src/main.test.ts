@@ -4915,7 +4915,11 @@ describe("runDataPlane routines", () => {
     at: string,
     extra: Record<string, string>,
     routineGate: FakeRoutineGate | undefined,
-    run: (plane: ReturnType<typeof runDataPlane>, port: number) => Promise<void>
+    run: (
+      plane: ReturnType<typeof runDataPlane>,
+      port: number,
+      logged: () => string
+    ) => Promise<void>
   ): Promise<void> {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
     vi.setSystemTime(new Date(at))
@@ -4941,7 +4945,7 @@ describe("runDataPlane routines", () => {
     const plane = runDataPlane(config, env)
     const api = await serveDataPlane(plane, config.api)
     try {
-      await run(plane, api.port)
+      await run(plane, api.port, () => readFileSync(config.logPath, "utf8"))
     } finally {
       vi.useRealTimers()
       await api.close()
@@ -4994,6 +4998,38 @@ describe("runDataPlane routines", () => {
         ],
       })
     })
+  })
+
+  it("invariant: a step that goes wrong is logged by what kind of error it was, and never in its words", async () => {
+    const gate = fakeRoutineGate(
+      inForce(routine({ when: DAILY, steps: [TODO] }))
+    )
+    const PRIVATE = "Rent for Rowan at hill.example"
+    const errors = [
+      new Error(PRIVATE),
+      Object.assign(new TypeError(PRIVATE), { code: "ERR_MADE_UP" }),
+      PRIVATE,
+    ]
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    gate.propose = () => Promise.reject(errors.shift())
+    await served(
+      "2027-02-10T14:00:00.000Z",
+      {},
+      gate,
+      async (plane, _port, logged) => {
+        for (let tick = 1; tick < 3; tick += 1) {
+          await plane.routines?.whenIdle()
+          vi.advanceTimersByTime(ROUTINE_TICK_MS)
+        }
+        await plane.routines?.whenIdle()
+        const lines = logged()
+          .split("\n")
+          .filter((line) => line.includes('"routine_failed"'))
+          .map((line) => (JSON.parse(line) as { reason: string }).reason)
+        expect(lines).toEqual(["Error", "ERR_MADE_UP", "unknown"])
+        expect(logged()).not.toContain("Rowan")
+      }
+    )
   })
 
   it("drafts one from a sentence in the chat on the model of this Mac, and saves none", async () => {

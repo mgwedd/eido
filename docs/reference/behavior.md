@@ -77,15 +77,15 @@ When someone wrote a password down in a mail, a text or a note, My day says so i
 
 A routine is something eido does by itself: at a time that repeats, when mail from someone arrives or answers you, or before a bill is due (`docs/adr/0026-routines.md`). The morning brief is the one it starts with.
 
-- **Turning one on, changing it or resuming it takes your passkey. Pausing and deleting take a tap.**
+- **Turning one on, changing, pausing and deleting it take a tap**, since a routine opens nothing.
 - **A routine may do no more than eido may.** Each change it wants is decided by your access rules at that moment. A to-do runs if you let eido add those. An email waits for your passkey every single time. Anything the model wrote waits for you too.
 - **Emails and to-dos in your own words stay your words.** Only dates are filled in, such as {month} or {next 5}. Nothing from a mail or a file gets into them.
-- **It runs once for each day, mail or bill it is for**, however often the Mac restarts. Mail or bills start one at most 20 times a day.
+- **It runs once for each day, mail or bill it is for**, however often the Mac restarts. Mail or bills start one at most 20 times a day, and what is more waits for the next day.
 - **Only the newest waits.** When a routine runs again before you answered, the older change is let go, and What eido did says so. The same happens when you change what a routine does, or delete it. Pausing keeps what waits.
-- The approval says which routine asked, and when its last one was carried out.
+- The approval says which routine asked, and when the same was last carried out. When you changed what the routine does since, it says that instead.
 - **You hear of it** when something waits for you or a step did not run. When it only has something to show, you choose. The alert names no routine.
-- Claude can suggest a routine, if your rules let it ask for what is in it. It does nothing until you turn it on, and at most five wait.
-- If the stored routines cannot be verified, only the morning brief runs until you sign them again.
+- Claude can suggest a routine, if your rules let it ask for what is in it. It does nothing until you turn it on, and at most five wait. One you turned down does not come back for 30 days under another name, and after three in 24 hours Claude can suggest none for the rest of them.
+- If the stored routines cannot be verified, Routines shows only the morning brief and says so. Nothing they want to change goes through until you save your routines again.
 
 ## What eido did and "Done automatically"
 
@@ -153,13 +153,14 @@ Core keeps the clock of the routines you signed (`packages/core/src/routines/`, 
 - **Once for each day, mail or bill.** The run is written down before its first step, and each step before the next, so a restart goes on where it stopped and does nothing twice.
 - **Missed while the Mac slept or was off:** the routine says whether it runs once when the Mac is back, however many times it missed, or skips it. A run that comes more than 15 minutes after its time is shown as late. A daily brief missed on an earlier day is not made up for: today's takes its place.
 - **What it reads is fresh.** After a start or a sleep of more than about 3 minutes, a run that reads your mail or files waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
-- **Mail starts one** only when it came in after you turned the routine on, and only from a sender eido can vouch for. Mail that failed the sender's own checks (SPF, DKIM or DMARC), that names two senders, or that was already in a mailbox when eido first read it, starts and ends nothing. An automatic reply is no answer. A mail that answers you is told from the thread of a mail you sent.
+- **Mail starts one** only when it came in after you turned the routine on, and only from a sender eido can vouch for. Mail that failed the sender's own checks (SPF, DKIM or DMARC), that names two senders, or that was already in a mailbox when eido first read it, starts and ends nothing. Write a sender as one address or as a company's own domain, in small letters; a mail provider's domain, or one like `co.uk`, is nobody's own. An automatic reply is no answer. A mail that answers you is told from the thread of a mail you sent.
 - **A bill** starts one the days before it is due that you chose, or as soon as eido learns of it when that is later. Dated to-dos of Things are no bills.
-- Mail and bills start a routine at most 20 times a day. What comes after that is written down as not run.
+- Mail and bills start a routine at most 20 times in 24 hours. What comes after that waits, you are told once that day, and it runs when there is room again, oldest first: a bill until it is due, a mail until it has run.
+- **An end** counts from when you set it: mail from before does not end the routine. Give a routine that has ended another end and it goes on from then; what came in between starts nothing. Its number of runs still counts from when it was turned on.
 - **Looking something up** and **writing something new** use the model on the Mac and nothing else, whatever you allow other models. What it reads has passwords taken out. An answer is text: nothing in a mail, a text message or a file can make, change or start a routine.
 - **When a step cannot run,** the reason is written down and you are told, and the next steps still run. While the gate is down a run waits for it, until the next one is due. A step that fails for another reason is tried once a minute, 10 times.
 - **Changing** when a routine runs or what it does stops a run that is under way and starts its count again. A new name does not.
-- While the gate cannot be reached, core goes on with the list it last read.
+- While the gate cannot be reached, or cannot verify the routines, core goes on with the list it last read, and what they want to change waits.
 - **Try it** does each step for real except the changes: the gate says what would become of each. **A sentence in the chat** such as "every month on the 1st email Rowan that the rent goes out on the 5th" comes back as a filled-in card. Neither saves anything. The model only fills in the form: an address has to be in your sentence or belong to the one person of that name you have written to, and a date has to be in the sentence. What is missing the card asks for.
 - `GET /routines` on core's API says when each runs next and what its last runs came to. `POST /routines/try` and `POST /routines/draft` are the two above. All three are for the owner alone.
 

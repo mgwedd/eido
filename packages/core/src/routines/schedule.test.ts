@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateRoutine } from "@eido/schemas"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { fakeModel } from "../access/access.test-support"
 import { ledgerFixture } from "../ledger/ledger.test-support"
@@ -6,6 +7,7 @@ import {
   DAILY,
   EMAIL,
   MONTHLY,
+  NEW_YORK,
   SINCE,
   TODO,
   fakeRoutineGate,
@@ -19,6 +21,7 @@ import {
 import type { FakeRoutineGate } from "./routines.test-support"
 import { scheduleRoutines } from "./schedule"
 import { STEP_TRIES } from "./run"
+import { routinesState } from "./state"
 import { insertRun } from "./store"
 
 let db: DatabaseSync
@@ -196,6 +199,76 @@ describe("a routine with a time", () => {
     await h.at("2027-02-03T14:00:00.000Z")
     expect(slots()).toEqual(["2027-02-02 0"])
   })
+})
+
+describe("a routine whose end the owner changed", () => {
+  const daily = (ends: GateRoutine["ends"]) =>
+    routine({ when: DAILY, ...(ends === undefined ? {} : { ends }) })
+  const FROM = "2027-02-01T00:00:00.000Z"
+  const CHANGED = "2027-02-05T15:00:00.000Z"
+
+  test.each<[string, GateRoutine["ends"], GateRoutine["ends"]]>([
+    [
+      "its last date",
+      { type: "date", date: "2027-02-02" },
+      { type: "date", date: "2027-02-06" },
+    ],
+    ["its last run", { type: "runs", runs: 2 }, { type: "runs", runs: 3 }],
+  ])(
+    "goes on after %s, and not for what passed in between",
+    async (_what, before, after) => {
+      gate.routines = [inForce(daily(before), FROM)]
+      const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
+      await h.settled()
+      for (const day of ["02", "03", "04", "05"])
+        await h.at(`2027-02-${day}T14:00:00.000Z`)
+      gate.routines = [inForce(daily(after), FROM, CHANGED)]
+      for (const at of ["05T15:01", "06T14:00", "07T14:00", "08T14:00"])
+        await h.at(`2027-02-${at}:00.000Z`)
+      expect(slots()).toEqual(["2027-02-01 0", "2027-02-02 0", "2027-02-06 0"])
+      expect(
+        routinesState(db, gate.routines, NEW_YORK, new Date(CHANGED))
+          .routines[0]?.runs
+      ).toBe(3)
+    }
+  )
+
+  test("that had not ended misses nothing", async () => {
+    gate.routines = [inForce(daily(undefined), FROM)]
+    const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
+    await h.settled()
+    // Asleep on the 2nd until 10:01, a minute after the owner set an end from the phone.
+    gate.routines = [
+      inForce(
+        daily({ type: "runs", runs: 9 }),
+        FROM,
+        "2027-02-02T15:00:00.000Z"
+      ),
+    ]
+    await h.at("2027-02-02T15:01:00.000Z")
+    expect(slots()).toEqual(["2027-02-01 0", "2027-02-02 0"])
+  })
+})
+
+test("a day when the clock was ahead holds no other up, and has no second run", async () => {
+  gate.routines = [
+    inForce(routine({ when: DAILY }), "2027-01-31T00:00:00.000Z"),
+  ]
+  const ahead = scheduled(db, gate, "2027-02-04T14:00:00.000Z")
+  await ahead.settled()
+  ahead.s.stop()
+  const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
+  await h.settled()
+  for (const day of ["02", "03", "04", "05"])
+    await h.at(`2027-02-${day}T14:00:00.000Z`)
+  expect(slots()).toEqual([
+    "2027-02-04 0",
+    "2027-02-01 0",
+    "2027-02-02 0",
+    "2027-02-03 0",
+    "2027-02-05 0",
+  ])
+  expect(gate.asked).toBe(5)
 })
 
 describe("a step that does not run", () => {
