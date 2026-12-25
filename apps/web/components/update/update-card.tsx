@@ -74,7 +74,7 @@ function NewsList({
               ) : (
                 <li
                   key={item.title}
-                  className="flex min-h-9 items-center text-sm"
+                  className="flex min-h-9 items-center gap-1 text-sm"
                 >
                   <span className="min-w-0">{item.title}</span>
                   <InfoTip label={`About: ${item.title}`}>{item.text}</InfoTip>
@@ -220,7 +220,10 @@ function Ending({
       {fix === undefined ? null : (
         <ActionButton action={fix} onDone={onAsked} />
       )}
-      <News news={last.news} size={size} />
+      {/* Of a version that is not in, nothing is new here. */}
+      {last.result === "installed" ? (
+        <News news={last.news} size={size} />
+      ) : null}
     </div>
   )
 }
@@ -489,9 +492,11 @@ function Standing({
     >
       {looking
         ? "Looking…"
-        : update.lookedAt === undefined && update.lookProblem === undefined
-          ? "Look for updates"
-          : "Look again"}
+        : wentBackFrom !== undefined
+          ? "Look for a newer one"
+          : update.lookedAt === undefined && update.lookProblem === undefined
+            ? "Look for updates"
+            : "Look again"}
     </Button>
   )
   return (
