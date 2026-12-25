@@ -11,6 +11,7 @@
     "ask.chat",
     "ask.remember",
     "choice.resolve",
+    "clean.names",
     "conversation.compact",
     "digest.summarize",
     "extraction.fields",

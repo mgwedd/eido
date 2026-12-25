@@ -44,6 +44,7 @@ describe("inference task kinds", () => {
       "digest.summarize",
       "extraction.fields",
       "extraction.document_type",
+      "clean.names",
       "propose.intents",
       "propose.sensitivity",
       "reply.prepare",

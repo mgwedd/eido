@@ -170,6 +170,12 @@ import type { MemoryStore } from "../memory/types"
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
+import {
+  CLEAN_NAMES_BODY_BYTES,
+  CLEAN_NAMES_PATH,
+  cleanNamesRoute,
+} from "./clean-names-route"
+import type { CleanNamer } from "./clean-names-route"
 import { VOICE_TURN_PATH, voiceTurnRoute } from "./voice-turn-route"
 import type { VoiceTurner } from "./voice-turn-route"
 
@@ -298,6 +304,8 @@ export interface ApiDeps {
    * task kind. When absent (no model configured), `/voice/turn` is not served.
    */
   voiceTurn?: VoiceTurner
+  /** Looks for the names in a text the owner is cleaning. Absent: `/clean/names` is not served. */
+  cleanNames?: CleanNamer
   /** Route-level events (`voice.turn` outcome). Absent: nothing is logged here. */
   log?: Logger
 }
@@ -801,6 +809,18 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       if (result.code === "busy") {
         return failure("busy", "voice is temporarily unavailable")
       }
+      return failure("invalid", "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
+    }
+
+    if (path === CLEAN_NAMES_PATH && deps.cleanNames !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const result = await cleanNamesRoute(
+        deps.cleanNames,
+        await readJson(request, CLEAN_NAMES_BODY_BYTES)
+      )
+      if (result.ok) return json(result.body)
       return failure("invalid", "invalid input", {
         fields: toFieldErrors(result.issues),
       })

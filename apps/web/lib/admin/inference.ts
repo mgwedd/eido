@@ -54,6 +54,7 @@ export const KIND_NAMES: Readonly<Record<InferenceTaskKind, string>> = {
   "propose.sensitivity": "Spotting private words",
   "reply.prepare": "Preparing replies",
   "voice.turn": "Voice",
+  "clean.names": "Names in a text you clean",
 }
 
 /** "Planning a search, Voice": several kinds as the owner reads them. */

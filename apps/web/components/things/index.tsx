@@ -18,6 +18,7 @@ export const THING_CODE: Readonly<
   done: () => import("@/components/things/done"),
   chats: () => import("@/components/things/chats"),
   access: () => import("@/components/things/access"),
+  clean: () => import("@/components/clean/clean-card"),
   connections: () => import("@/components/things/connections"),
   folders: () => import("@/components/things/folders"),
   "folders-review": () => import("@/components/things/folders-review"),

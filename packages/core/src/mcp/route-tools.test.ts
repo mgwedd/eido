@@ -113,6 +113,7 @@ describe("inference_routes_read", () => {
         "propose.sensitivity",
         "reply.prepare",
         "voice.turn",
+        "clean.names",
       ],
     }
     if (result.type !== "text") throw new Error("expected text")

@@ -11,6 +11,7 @@ import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
 import type { AssistantSurface } from "@eido/schemas"
+import type { CleanStore } from "../clean/store"
 import type { PassReaders } from "../pass/reader"
 import type { PassCommandStates } from "../pass/routes"
 import type { DriveReader } from "../proton-drive/reader"
@@ -65,4 +66,6 @@ export type PhoneState = {
   passCommands?: PassCommandStates
   /** Reads the owner's signed Proton Drive folders (ADR 0022). */
   drive?: DriveReader
+  /** The text cleaner's saved way back; undefined without a gate vault to seal it. */
+  clean?: CleanStore
 }
