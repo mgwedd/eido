@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { endedBy, localParts, nextRun } from "@eido/schemas"
 import type { CoreApiRoutines, GateRoutineInForce } from "@eido/schemas"
 import { nextBill } from "./events"
-import { countRuns, endedByMail, history } from "./store"
+import { countRuns, datePassed, endedByMail, history } from "./store"
 
 type State = CoreApiRoutines["routines"][number]
 
@@ -14,7 +14,7 @@ function stateOf(
 ): State {
   const { routine } = entry
   const { id, when, on } = routine
-  const runs = countRuns(db, id, new Date(entry.since))
+  const runs = countRuns(db, id, new Date(entry.endsSince))
   const { date } = localParts(now, timezone)
   const ended = endedByMail(db, entry)
     ? "mail"
@@ -22,7 +22,10 @@ function stateOf(
   let next: Date | undefined
   if (on && ended === undefined)
     if (when.type === "time") {
-      const run = nextRun(when, timezone, now)
+      let run = nextRun(when, timezone, now)
+      // A day has one run: none comes again when the time moved to later, or the owner went west.
+      while (run !== undefined && datePassed(db, id, run.date, now))
+        run = nextRun(when, timezone, run.at)
       if (
         run !== undefined &&
         endedBy(routine, { date: run.date, runs }) === undefined

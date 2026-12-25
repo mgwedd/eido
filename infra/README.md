@@ -258,7 +258,7 @@ Bridge's certificate is self-signed. Export it from Bridge's settings ("Export T
 
 ### Capture the Authentication-Results header (#468)
 
-Core trusts a sender-authentication verdict only from the topmost `Authentication-Results` header, and only when its authserv-id matches `TRUSTED_AUTHSERV_IDS` in `packages/core/src/connectors/mail/auth-results.ts`. That list is a guess until it is checked against mail served by a real Bridge (#197). Mail with no trusted verdict starts no routine (ADR 0026). This is the owner's check, on the Mac, with the Bridge job loaded and logged in. Record the findings in #812 (Proton Bridge section); #468 moved there.
+Core counts a failed check from the topmost `Authentication-Results` header. It lets a check vouch for a sender only from the headers that stand one after the other right above the first `Received` header, when that one is by a host of `PROTON_RECEIVERS`. Either way the authserv-id has to match `TRUSTED_AUTHSERV_IDS`. Both lists are in `packages/core/src/connectors/mail/auth-results.ts`, and are a guess until they are checked against mail served by a real Bridge (#197). Mail with no trusted verdict starts no routine (ADR 0026). This is the owner's check, on the Mac, with the Bridge job loaded and logged in. Record the findings in #812 (Proton Bridge section); #468 moved there.
 
 1. Pick one message in INBOX that came from outside Proton and that you do not mind reading in your terminal. If you can, pick a second one that failed or lacked SPF or DKIM.
 2. Open a STARTTLS session to Bridge's IMAP port (`EIDO_BRIDGE_IMAP_PORT`, from `info`). `-quiet` keeps the session readable; it does not check the certificate, which is acceptable only because the host is `127.0.0.1`:
@@ -272,21 +272,22 @@ Core trusts a sender-authentication verdict only from the topmost `Authenticatio
    ```text
    a1 LOGIN <bridge username> <bridge password>
    a2 SELECT INBOX
-   a3 FETCH <n> (BODY.PEEK[HEADER.FIELDS (AUTHENTICATION-RESULTS)])
+   a3 FETCH <n> (BODY.PEEK[HEADER.FIELDS (AUTHENTICATION-RESULTS RECEIVED)])
    a4 LOGOUT
    ```
 
-   `BODY.PEEK` leaves the message unread. The fetch asks for the `Authentication-Results` lines only, in message order, so the first one printed is the topmost.
+   `BODY.PEEK` leaves the message unread. The fetch asks for the `Authentication-Results` and `Received` lines only, in message order, so the first one printed is the topmost.
 
 4. From the output, write down only:
    - how many `Authentication-Results` headers there are, and which one is first;
+   - whether the first `Received` header comes right after them, and the domain of the host after its `by`;
    - the authserv-id, the first token of the first header's value, and whether it ends in `protonmail.ch` or `proton.me`;
    - the method results, for example `spf=pass`, `dkim=pass`, `dmarc=pass`, and the names of the properties after them (`header.from`, `header.d`, `smtp.mailfrom`), without their values.
 
    If Bridge serves no `Authentication-Results` header at all, that is the finding.
 
-5. Before pasting anything, redact every email address and every `header.*` or `smtp.*` property (`header.from=`, `header.d=`, `smtp.mailfrom=` and the like). Paste no message content, subject, or recipient. Never paste the Bridge username or password.
-6. Open one pull request that updates `TRUSTED_AUTHSERV_IDS` and its comment to what the capture showed, and adds a test with a header of that shape, with the authserv-id's hostname replaced by a synthetic one such as `mx.example.invalid`.
+5. Before pasting anything, redact every email address, everything else in the `Received` lines, and every `header.*` or `smtp.*` property (`header.from=`, `header.d=`, `smtp.mailfrom=` and the like). Paste no message content, subject, or recipient. Never paste the Bridge username or password.
+6. Open one pull request that updates `TRUSTED_AUTHSERV_IDS`, `PROTON_RECEIVERS` and their comments to what the capture showed, and adds a test with a header of that shape, with the authserv-id's hostname replaced by a synthetic one such as `mx.example.invalid`.
 
 ### Upgrades
 

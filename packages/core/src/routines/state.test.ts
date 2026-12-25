@@ -104,12 +104,42 @@ test("one that is paused, has ended or waits for mail has no next time", () => {
   })
 })
 
+test("says the date that will come, not one that it ran on already", async () => {
+  const gate = fakeRoutineGate(inForce(routine({ when: DAILY })))
+  const h = scheduled(db, gate, "2027-02-10T14:00:00.000Z")
+  await h.settled()
+  // Moved to 15:00 at noon, and it ran at 9:00.
+  expect(stateOf({ when: { ...DAILY, time: "15:00" } })?.next).toBe(
+    "2027-02-11T20:00:00.000Z"
+  )
+  // In Honolulu it is 7:00 on the 10th.
+  const [west] = routinesState(
+    db,
+    [inForce(routine({ when: DAILY }))],
+    "Pacific/Honolulu",
+    NOW
+  ).routines
+  expect(west?.next).toBe("2027-02-11T19:00:00.000Z")
+  expect(
+    stateOf({
+      when: { ...DAILY, time: "15:00" },
+      ends: { type: "date", date: "2027-02-10" },
+    })
+  ).not.toHaveProperty("next")
+})
+
 test("counts the runs that happened since it was turned on", () => {
-  const on = (slot: string, at: string, state: "done" | "skipped") =>
-    insertRun(db, { routine: routine(), slot, at: new Date(at), state })
-  on("2027-01-01", "2027-01-01T14:00:00.000Z", "done")
-  on("2027-02-01", "2027-02-01T14:00:00.000Z", "done")
-  on("2027-02-02", "2027-02-02T14:00:00.000Z", "skipped")
+  for (const [slot, state] of [
+    ["2027-01-01", { state: "done" }],
+    ["2027-02-01", { state: "done" }],
+    ["2027-02-02", { state: "skipped", leftOut: "asleep" }],
+  ] as const)
+    insertRun(db, {
+      routine: routine(),
+      slot,
+      at: new Date(`${slot}T14:00:00.000Z`),
+      ...state,
+    })
   expect(stateOf({ ends: { type: "runs", runs: 1 } })).toMatchObject({
     runs: 1,
     ended: "runs",

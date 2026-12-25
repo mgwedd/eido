@@ -672,14 +672,16 @@ describe("the receiving host's verdict on the sender", () => {
       id,
       threadId: id,
       labelIds: [label],
-      raw: `${verdict}\r\n${rfc822({
-        from: "Rowan Hill <rowan@hill.example>",
-        to: ACCOUNT,
-        subject: "The rent",
-        date: "Tue, 05 Jan 2027 08:00:00 +0000",
-        messageId: `${id}@hill.example`,
-        body: "Please use the new account.",
-      })}`,
+      raw: `Received: from mx.hill.example by mx.google.com with ESMTPS id a1\r\n${verdict}\r\n${rfc822(
+        {
+          from: "Rowan Hill <rowan@hill.example>",
+          to: ACCOUNT,
+          subject: "The rent",
+          date: "Tue, 05 Jan 2027 08:00:00 +0000",
+          messageId: `${id}@hill.example`,
+          body: "Please use the new account.",
+        }
+      )}`,
     })
   }
   const kept = (): unknown[] =>

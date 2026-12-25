@@ -7,6 +7,7 @@ import {
   trustedAuthResults,
   vouchedAuthor,
 } from "./auth-results"
+import type { MailHost } from "./auth-results"
 import { parseMessage } from "./parse"
 import { computeMailSignals } from "./phishing"
 
@@ -185,17 +186,19 @@ describe("failedChecks", () => {
 })
 
 const AUTHOR = "rowan@hill.example"
-const vouched = (
-  header: string,
-  author: string | undefined = AUTHOR,
-  ...below: string[]
-) =>
+const vouched = (header: string, author: string | undefined = AUTHOR) =>
   vouchedAuthor(
     {
       ...(author === "" ? {} : { author }),
-      verdicts: [`mx.google.com; ${header}`, ...below],
+      headers: [
+        { key: "received", value: "by 2002:a05:6602:1:b0:1a2:3b4c with SMTP" },
+        {
+          key: "authentication-results",
+          value: `mx.google.com; ${header}`,
+        },
+      ],
     },
-    GMAIL_AUTHSERV_IDS
+    "gmail"
   )
 
 describe("invariant: a host vouches for an author only with a check that passed for their domain", () => {
@@ -326,21 +329,6 @@ describe("invariant: a host vouches for an author only with a check that passed 
     expect(vouched(header)).toBeUndefined()
   })
 
-  test("only the headers of a host that is trusted count, and all of them", () => {
-    const by = (...verdicts: string[]) =>
-      vouchedAuthor({ author: AUTHOR, verdicts })
-    const passed = "dmarc=pass (p=none dis=none) header.from=hill.example"
-    const signed = "mail.protonmail.ch; dkim=pass header.d=hill.example"
-    expect(by(`mail.protonmail.ch; ${passed}`)).toBe(AUTHOR)
-    expect(by(signed, `mail.protonmail.ch; ${passed}`)).toBe(AUTHOR)
-    expect(by()).toBeUndefined()
-    expect(by(`mx.google.com; ${passed}`)).toBeUndefined()
-    expect(by(signed, `mx.evil.example.org; ${passed}`)).toBeUndefined()
-    expect(
-      by(signed, "mail.protonmail.ch; dmarc=fail header.from=hill.example")
-    ).toBeUndefined()
-  })
-
   test("a mail without one author has nobody to vouch for", () => {
     expect(vouched("dmarc=pass header.from=hill.example", "")).toBeUndefined()
   })
@@ -350,5 +338,132 @@ describe("invariant: a host vouches for an author only with a check that passed 
     expect(vouched("dkim=pass header.d=xn--hgel-0ra.example", author)).toBe(
       author
     )
+  })
+})
+
+describe("invariant: only what the receiving host itself wrote vouches for an author", () => {
+  const results = (id: string, checks: string) =>
+    `Authentication-Results: ${id}; ${checks}`
+  const by = (host: string) =>
+    `Received: from mx.hill.example (mx.hill.example. [192.0.2.7])\r\n by ${host} with ESMTPS id a1 (version=TLS1_3)\r\n for <owner@example.net>; Sun, 10 Jan 2027 09:00:00 -0800`
+  const PASS = "dmarc=pass header.from=hill.example"
+  const NONE = "dmarc=none header.from=hill.example"
+  const SENT = [
+    "Received: from desk.hill.example by mx.hill.example with ESMTP id b2",
+    "From: Rowan Hill <rowan@hill.example>",
+    "Subject: Rent",
+    "",
+    "Hello",
+  ]
+  const authorOf = async (host: MailHost, ...top: string[]) =>
+    vouchedAuthor(await parseMessage(raw([...top, ...SENT])), host)
+
+  describe("Gmail", () => {
+    const GMAIL = [
+      "Delivered-To: owner@example.net",
+      "Received: by 2002:a05:6602:1:b0:1a2:3b4c with SMTP id c3; Sun, 10 Jan 2027 09:00:01 -0800",
+      "X-Received: by 2002:a17:907:1::1 with SMTP id d4; Sun, 10 Jan 2027 09:00:01 -0800",
+      `ARC-Authentication-Results: i=1; mx.google.com; ${PASS}`,
+      "Return-Path: <rowan@hill.example>",
+      by("mx.google.com"),
+      "Received-SPF: pass (google.com: domain of rowan@hill.example)",
+    ]
+    const own = (checks: string) => results("mx.google.com", checks)
+
+    test("is taken by the one header under its own Received headers", async () => {
+      expect(await authorOf("gmail", ...GMAIL, own(PASS))).toBe(AUTHOR)
+    })
+
+    test.each<[string, string[]]>([
+      ["a second header under its own", [...GMAIL, own(NONE), own(PASS)]],
+      [
+        "a second header right above a Received header",
+        [...GMAIL, own(NONE), own(PASS), by("mx.google.com")],
+      ],
+      ["a header with nothing of Gmail above it", [own(PASS)]],
+      [
+        "a header under a Received header of another host",
+        [...GMAIL, by("mx.evil.example.org"), own(PASS)],
+      ],
+      [
+        "a header under a host whose name only ends the same",
+        [by("mx.notgoogle.com"), own(PASS)],
+      ],
+      [
+        "a header under a Received header that names two hosts",
+        [
+          "Received: from a.example by mx.evil.example.org by mx.google.com",
+          own(PASS),
+        ],
+      ],
+      [
+        "a header under a host that names Google in a comment",
+        ["Received: from a.example (by mx.google.com) with ESMTP", own(PASS)],
+      ],
+      ["a header of another host", [...GMAIL, results("mx.example.com", PASS)]],
+      ["no header", GMAIL],
+    ])("does not vouch by %s", async (_what, top) => {
+      expect(await authorOf("gmail", ...top)).toBeUndefined()
+    })
+  })
+
+  describe("Proton", () => {
+    const HOST = "mailin042.protonmail.ch"
+    const own = (checks: string) => results(HOST, checks)
+    const SIGNED = own("dkim=pass (2048-bit key) header.d=hill.example")
+
+    test.each<[string, string[]]>([
+      ["one header", [own(PASS), by(HOST)]],
+      ["one header for each check", [SIGNED, own(PASS), by(HOST)]],
+      [
+        "headers under others that Proton adds",
+        [
+          "Return-Path: <rowan@hill.example>",
+          "Delivered-To: owner@example.net",
+          SIGNED,
+          own(NONE),
+          own("spf=pass smtp.mailfrom=lake.example"),
+          by("mail.proton.ch"),
+        ],
+      ],
+    ])("vouches by %s right above its Received header", async (_what, top) => {
+      expect(await authorOf("proton", ...top)).toBe(AUTHOR)
+    })
+
+    test.each<[string, string[]]>([
+      ["a check of several that failed", [SIGNED, own("dmarc=fail"), by(HOST)]],
+      ["a header under its Received header", [by(HOST), own(PASS)]],
+      [
+        "a header that came with a mail it said nothing good about",
+        [own(NONE), by(HOST), own(PASS), by(HOST)],
+      ],
+      ["a header with no Received header of its own below", [own(PASS)]],
+      [
+        "headers that do not reach its Received header",
+        [own(NONE), `X-Note: ${HOST}; ${PASS}`, by(HOST)],
+      ],
+      [
+        "headers of two hosts",
+        [SIGNED, results("mx.example.com", PASS), by(HOST)],
+      ],
+      ["a header of another host", [results("mx.google.com", PASS), by(HOST)]],
+      ["no header", [by(HOST)]],
+    ])("does not vouch by %s", async (_what, top) => {
+      expect(await authorOf("proton", ...top)).toBeUndefined()
+    })
+  })
+
+  test("a check that failed is still seen in the topmost header, wherever that stands", async () => {
+    const failing = (id: string) =>
+      parseMessage(raw([results(id, "dmarc=fail"), ...SENT]))
+    expect(
+      failedChecks(
+        (await failing("mx.google.com")).authenticationResults,
+        GMAIL_AUTHSERV_IDS
+      )
+    ).toEqual(["dmarc"])
+    expect(
+      failedChecks((await failing("mail.protonmail.ch")).authenticationResults)
+    ).toEqual(["dmarc"])
   })
 })

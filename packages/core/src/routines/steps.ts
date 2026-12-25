@@ -277,23 +277,13 @@ export function runWrite(
       if (result.status === "empty") return { outcome: "nothing" }
       if (result.status !== "proposed")
         return notRun(NOT_WRITTEN[result.status])
-      const [intent] = result.intents
-      return intent?.status === "rejected"
-        ? notRun(rejectedWhy(intent.reason))
-        : { outcome: "proposed" }
+      return { outcome: "proposed" }
     } catch (error) {
       if (error instanceof StepRefused) return notRun(error.why)
       throw error
     }
   })
 }
-
-const CONNECTION_REASON = /^connector_/
-
-const rejectedWhy = (reason: string | undefined): RoutineWhy =>
-  reason !== undefined && CONNECTION_REASON.test(reason)
-    ? "connection"
-    : "rules"
 
 /** Whether the gate cannot answer now, such as while it is locked. */
 export const isDown = (error: unknown): boolean =>
@@ -317,15 +307,17 @@ export function whyOf(raw: unknown): RoutineWhy {
     : "failed"
 }
 
-/** What became of a change in the owner's own words, which the gate fills in itself. */
+/**
+ * What became of a change in the owner's own words, which the gate fills in itself. It refuses what
+ * the rules forbid before it stores anything, so one it holds was proposed, also when it was turned
+ * down or replaced before core heard of it. What became of it since is the gate's to say.
+ */
 export async function runChange(
   propose: () => Promise<GateProposeResult>
 ): Promise<StepResult> {
   try {
-    const { state, reason } = await propose()
-    return state === "rejected"
-      ? notRun(rejectedWhy(reason))
-      : { outcome: "proposed" }
+    await propose()
+    return { outcome: "proposed" }
   } catch (raw) {
     const error = gateError(raw)
     if (error instanceof StepRefused) return notRun(error.why)

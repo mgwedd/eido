@@ -339,6 +339,18 @@ describe("having a change written", () => {
     expect(using.requests).toHaveLength(1)
   })
 
+  test("a change that was replaced before core heard of it was proposed all the same", async () => {
+    const { propose } = gate
+    gate.propose = async (id, request) => ({
+      ...(await propose(id, request)),
+      state: "rejected",
+    })
+    expect(await ran(model("", intent))).toEqual([
+      { do: "write", outcome: "proposed" },
+    ])
+    expect(gate.alerts).toEqual([])
+  })
+
   test("a change that is no valid one is written again once, and then failed", async () => {
     gate.refusal = refusalOf("invalid_payload", 422)
     const using = model("", intent)

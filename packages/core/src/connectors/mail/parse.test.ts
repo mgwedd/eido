@@ -299,35 +299,3 @@ describe("the author of a message", () => {
     ])
   })
 })
-
-describe("the verdicts of the host that received a message", () => {
-  const verdictsOf = async (...headers: string[]) =>
-    (await parseMessage(raw([...headers, "Subject: Rent", "", "Hello"])))
-      .verdicts
-  const own = [
-    "Authentication-Results: mail.protonmail.ch; dkim=pass",
-    "Authentication-Results: mail.protonmail.ch; dmarc=none",
-  ]
-  const received = "Received: from mx.hill.example by mail.protonmail.ch"
-  const came = "Authentication-Results: mail.protonmail.ch; dmarc=pass"
-
-  test("are all that stand right above its Received header", async () => {
-    expect(
-      await verdictsOf("Return-Path: <rowan@hill.example>", ...own, received)
-    ).toEqual([
-      "mail.protonmail.ch; dkim=pass",
-      "mail.protonmail.ch; dmarc=none",
-    ])
-  })
-
-  test("are none of those that came with the message", async () => {
-    expect(await verdictsOf(...own, received, came)).toHaveLength(2)
-    expect(await verdictsOf(received, own[0] ?? "", "X-Any: 1", came)).toEqual([
-      "mail.protonmail.ch; dkim=pass",
-    ])
-    expect(await verdictsOf(own[0] ?? "", came)).toEqual([
-      "mail.protonmail.ch; dkim=pass",
-    ])
-    expect(await verdictsOf(received)).toEqual([])
-  })
-})

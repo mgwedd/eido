@@ -1,16 +1,19 @@
 import type { DatabaseSync } from "node:sqlite"
 import { BRIEF_ROUTINE } from "@eido/schemas"
+import type { GateRoutine } from "@eido/schemas"
 import { beforeEach, describe, expect, test, vi } from "vitest"
+import { fakeModel } from "../access/access.test-support"
 import { generateBrief, getBrief, getLatestBrief } from "../brief/index"
 import { CONFIG, NOW, fixture } from "../brief/brief.test-support"
 import {
   DAILY,
   fakeRoutineGate,
   inForce,
+  reached,
+  runsOf,
   scheduled,
 } from "./routines.test-support"
 import type { FakeRoutineGate } from "./routines.test-support"
-import { runsOf } from "./routines.test-support"
 import type { RoutineSchedulerDeps } from "./schedule"
 
 // The morning brief is a routine like any other, and still comes as it did when it had a clock of its
@@ -77,7 +80,12 @@ describe("the morning brief", () => {
     await h.settled()
     expect(count()).toBe(0)
     expect(runsOf(db, "morning-brief")).toEqual([
-      { slot: "2026-11-01", state: "skipped", steps: [] },
+      {
+        slot: "2026-11-01",
+        state: "skipped",
+        leftOut: "newer",
+        steps: [],
+      },
     ])
     await h.run("2026-11-02T05:58:00.000Z", "2026-11-02T06:00:00.000Z")
     expect(madeAt()).toBe("2026-11-02T06:00:00.000Z")
@@ -132,6 +140,96 @@ describe("the morning brief", () => {
     })
     await h.settled()
     expect(made).toEqual(["2026-11-02T06:00:00.000Z"])
+  })
+
+  test("comes at its time while the model still works on what came before it", async () => {
+    await yesterdays()
+    const ask: GateRoutine = {
+      id: "ask",
+      name: "Ask",
+      on: true,
+      when: { ...DAILY, time: "06:59" },
+      steps: [
+        { do: "todo", title: "Water the plants" },
+        { do: "ask", question: "What came in?" },
+        { do: "todo", title: "Feed the cat" },
+      ],
+      alert: false,
+    }
+    gate.routines = [
+      inForce(ask, "2026-11-02T00:00:00.000Z"),
+      inForce(
+        {
+          ...ask,
+          id: "todo",
+          when: { ...DAILY, time: "07:00", missed: "skip" },
+          steps: [{ do: "todo", title: "Open the door" }],
+        },
+        "2026-11-02T00:00:00.000Z"
+      ),
+      // It asks too, but only after the brief is there.
+      inForce(
+        {
+          ...BRIEF_ROUTINE,
+          steps: [{ do: "brief" }, { do: "ask", question: "What came in?" }],
+        },
+        "2026-11-02T00:00:00.000Z"
+      ),
+    ]
+    const asked = vi.fn()
+    const h = zurich("2026-11-02T05:58:00.000Z", {
+      model: reached(
+        fakeModel({
+          before: (_request, options) =>
+            new Promise((_resolve, reject) => {
+              asked()
+              options?.signal?.addEventListener("abort", () =>
+                reject(new Error("cut"))
+              )
+            }),
+        })
+      ),
+    })
+    await h.settled()
+    h.nudge("2026-11-02T05:59:00.000Z")
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled())
+    for (let minute = 0; minute <= 20; minute += 1) {
+      h.nudge(`2026-11-02T06:${String(minute).padStart(2, "0")}:00.000Z`)
+      await vi.waitFor(() =>
+        expect(runsOf(db, "todo")).toEqual([
+          { slot: "2026-11-02", state: "done", steps: ["proposed"] },
+        ])
+      )
+    }
+    expect(madeAt()).toBe("2026-11-02T06:00:00.000Z")
+    // One question at a time, and one worker for each run.
+    expect(asked).toHaveBeenCalledTimes(1)
+    const titles = () =>
+      gate.proposals.map(
+        ({ routineId, step }) => `${routineId} ${String(step)}`
+      )
+    expect(titles()).toEqual(["ask 0", "todo 0"])
+    h.s.stop()
+    await h.settled()
+    expect(h.errors).toEqual([])
+
+    const again = zurich("2026-11-02T06:21:00.000Z", {
+      model: reached(
+        fakeModel({
+          reply: () => JSON.stringify({ terms: ["roof"], wants: "find" }),
+        })
+      ),
+    })
+    await again.settled()
+    await again.at("2026-11-02T06:22:00.000Z")
+    expect(titles()).toEqual(["ask 0", "todo 0", "ask 2"])
+    expect(gate.asked).toBe(3)
+    expect(count()).toBe(2)
+    for (const id of ["ask", "morning-brief"])
+      expect(runsOf(db, id)[0]).toMatchObject({
+        slot: "2026-11-02",
+        state: "done",
+      })
   })
 
   test("that fails is tried again the next minute", async () => {
@@ -255,7 +353,36 @@ describe("after a start or a wake the brief", () => {
     await vi.waitFor(() => expect(answers).toHaveLength(1))
     h.nudge("2026-11-02T10:00:00.000Z")
     answers[0]?.(true)
-    await h.settled()
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
     expect(madeAt()).toBeUndefined()
+    answers[1]?.(true)
+    await h.settled()
+    expect(madeAt()).toBe("2026-11-02T10:00:00.000Z")
+  })
+
+  test("and a question that waited for the same inputs both go on", async () => {
+    gate.routines = [
+      inForce(BRIEF_ROUTINE, FROM_THE_START),
+      inForce(
+        {
+          ...BRIEF_ROUTINE,
+          id: "ask",
+          steps: [{ do: "ask", question: "What came in?" }],
+        },
+        FROM_THE_START
+      ),
+    ]
+    const answers: ((ready: boolean) => void)[] = []
+    const h = zurich("2026-11-02T08:00:00.000Z", {
+      inputsReady: () => new Promise((resolve) => answers.push(resolve)),
+    })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    h.nudge("2026-11-02T08:01:00.000Z")
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    answers[0]?.(true)
+    await vi.waitFor(() => expect(madeAt()).toBe("2026-11-02T08:01:00.000Z"))
+    answers[1]?.(true)
+    await h.settled()
+    expect(runsOf(db, "ask")[0]?.state).toBe("done")
   })
 })

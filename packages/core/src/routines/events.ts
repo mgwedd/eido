@@ -1,16 +1,21 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  EVENT_RUNS_A_DAY,
   addDays,
   fromPeople,
   localInstant,
   localParts,
+  mailEntryProblem,
+  parseSlot,
   routineSlot,
 } from "@eido/schemas"
 import type { GateRoutine, GateRoutinePeople } from "@eido/schemas"
 import { authorReader, bareId, vouchedReader } from "../access/senders"
+import { domainOf } from "../connectors/mail/auth-results"
 import { MAIL_SOURCES } from "../connectors/mail/sent"
 import { sha256Hex } from "../digest/fingerprint"
 import { billAmounts } from "../ledger/looks-paid"
+import { parseAddress } from "../propose/draft-recipients"
 import { hasRun, readWatch } from "./store"
 import type { Watch } from "./store"
 
@@ -29,10 +34,48 @@ type BillWhen = Extract<GateRoutine["when"], { type: "bill" }>
  */
 const LOOK_AGAIN_MS = 86_400_000
 
+/** How often a day one sender may start one routine. */
+const SENDER_RUNS_A_DAY = 5
+
+/** A mail or a bill that starts a routine and has no run yet. */
+export interface RoutineEvent {
+  slot: string
+  /** When it came: a mail, or the time to run for a bill. */
+  at: Date
+  /** Whose mail brought it, as an address. The owner's own files have no sender. */
+  sender?: string
+}
+
+/**
+ * Which of the events that wait, in the order they came, get their run now. `today` is who brought
+ * those that ran in the last day. Senders take turns, whoever had the fewest runs first, so one who
+ * writes a lot holds no other up.
+ */
+export function takeTurns(
+  waiting: readonly RoutineEvent[],
+  today: readonly (string | undefined)[]
+): RoutineEvent[] {
+  const had = new Map<string, number>()
+  const turnOf = (sender: string | undefined): number => {
+    if (sender === undefined) return 0
+    const turn = had.get(sender) ?? 0
+    had.set(sender, turn + 1)
+    return turn
+  }
+  today.forEach(turnOf)
+  const taken = waiting
+    .map((event) => ({ event, turn: turnOf(event.sender) }))
+    .filter(({ turn }) => turn < SENDER_RUNS_A_DAY)
+    .sort((a, b) => a.turn - b.turn)
+    .slice(0, Math.max(0, EVENT_RUNS_A_DAY - today.length))
+    .map(({ event }) => event)
+  return waiting.filter((event) => taken.includes(event))
+}
+
 const string = (row: Row, key: string): string | undefined =>
   typeof row[key] === "string" ? row[key] : undefined
 
-const NEW_MAIL = `SELECT d.rowid AS place, d.sha256, t.message_id, t.occurred_at, t.in_reply_to, t.references_json
+const NEW_MAIL = `SELECT d.rowid AS place, d.sha256, d.ingested_at, t.message_id, t.occurred_at, t.in_reply_to, t.references_json
   FROM documents d JOIN document_text t ON t.sha256 = d.sha256
   WHERE d.rowid > ? AND d.ingested_at >= ? AND d.source IN ('gmail', 'proton')
     AND d.mime = 'message/rfc822' AND t.attachment_of IS NULL
@@ -40,12 +83,15 @@ const NEW_MAIL = `SELECT d.rowid AS place, d.sha256, t.message_id, t.occurred_at
 
 /** Whether a mail from these people counts for a routine. */
 export interface MailReader {
-  /** The mails stored after a document, since a time and dated after it, oldest first. */
+  /** The mails stored after a document, since a time and dated after it, in the order they came. */
   since: (scanned: number, since: Date) => Mail[]
   from: (mail: Mail, people: GateRoutinePeople) => boolean
   /** The same message in every mailbox it was read from, itself among them. */
   copies: (mail: Mail) => string[]
-  /** Whether it answers a mail in the owner's sent folder. An away note answers nothing. */
+  /**
+   * Whether it answers a mail in the owner's sent folder, as someone that mail went to or a colleague
+   * of theirs. An away note answers nothing.
+   */
   answersOwner: (mail: Mail) => boolean
 }
 
@@ -53,6 +99,8 @@ export interface Mail {
   sha256: string
   /** Where it stands in the order in which documents were stored. */
   place: number
+  /** When it was sent, as far as it says, and no later than eido stored it. */
+  at: Date
   /** Its Message-ID, without the angle brackets. */
   id?: string
   /** It was there before eido first read its mailbox. */
@@ -97,13 +145,14 @@ export function createMailReader(
   const named = db.prepare(
     "SELECT sha256 FROM document_text WHERE message_id IN (?, ?)"
   )
-  const ownersMail = db.prepare(
-    `SELECT 1 FROM document_text t JOIN mail_sent s ON s.sha256 = t.sha256
-     WHERE t.message_id IN (SELECT value FROM json_each(?)) LIMIT 1`
+  const wroteTo = db.prepare(
+    `SELECT a.address FROM document_text t JOIN mail_sent s ON s.sha256 = t.sha256
+     JOIN mail_addresses a ON a.sha256 = t.sha256 AND a.role IN ('to', 'cc', 'bcc')
+     WHERE t.message_id IN (SELECT value FROM json_each(?))`
   )
   return {
-    since: (scanned, since) => {
-      const mails = stored.all(scanned, since.toISOString()).flatMap((row) => {
+    since: (scanned, since) =>
+      stored.all(scanned, since.toISOString()).flatMap((row) => {
         const sha256 = String(row["sha256"])
         const dated = Date.parse(string(row, "occurred_at") ?? "")
         // Written the other way round, so that a mail with no date counts as old.
@@ -117,8 +166,8 @@ export function createMailReader(
         return {
           sha256,
           place: Number(row["place"]),
+          at: new Date(Math.min(dated, Date.parse(String(row["ingested_at"])))),
           ...(id === "" ? {} : { id }),
-          dated,
           old: dated < firstRead(sha256),
           author,
           answered: [
@@ -126,9 +175,7 @@ export function createMailReader(
             ...(Array.isArray(references) ? (references as unknown[]) : []),
           ].filter((id): id is string => typeof id === "string"),
         }
-      })
-      return mails.sort((a, b) => a.dated - b.dated || a.place - b.place)
-    },
+      }),
     // The author has to be the same too: anyone can put the Message-ID of another mail on theirs.
     copies: ({ sha256, id, author }) => [
       sha256,
@@ -137,22 +184,33 @@ export function createMailReader(
         .filter((copy) => copy !== sha256 && authorOf(copy) === author),
     ],
     from: (mail, people) => fromPeople(people, { addresses: [mail.author] }),
-    answersOwner: ({ sha256, answered }) => {
+    answersOwner: ({ sha256, author, answered }) => {
       if (automatic.get(sha256) !== undefined) return false
       const ids = answered.flatMap((id) => [bareId(id), `<${bareId(id)}>`])
-      return ownersMail.get(JSON.stringify(ids)) !== undefined
+      const domain = domainOf(author)
+      return wroteTo.all(JSON.stringify(ids)).some((row) => {
+        const address = parseAddress(String(row["address"]))
+        return (
+          address !== null &&
+          !own().has(address) &&
+          (address === author ||
+            // A domain that a routine could listen to: anyone can have an address at another.
+            (domainOf(address) === domain &&
+              mailEntryProblem(domain) === undefined))
+        )
+      })
     },
   }
 }
 
-export interface MailEvents {
+interface MailEvents {
   /**
-   * The mails that start the routine and have no run yet, oldest first, each message once however
-   * many mailboxes it came to. One that gets no run now is here again on every later look, for as
-   * many days as it takes. A row in `routine_runs`, of any state, is what takes it out for good.
+   * The mails that start the routine and have no run yet, in the order they came, each message once
+   * however many mailboxes it came to. One that gets no run now is here again on every later look,
+   * for as many days as it takes. A row in `routine_runs`, of any state, is what takes it out for good.
    */
-  slots: string[]
-  /** Where the next look begins: never past a mail in `slots`, whether or not it gets its run now. */
+  events: RoutineEvent[]
+  /** Where the next look begins: never past a mail in `events`, whether or not it gets its run now. */
   watch: Watch
 }
 
@@ -205,7 +263,11 @@ export function mailEvents(
     )
     .get(before.scanned, new Date(now.getTime() - LOOK_AGAIN_MS).toISOString())
   return {
-    slots: waiting.map(({ sha256 }) => routineSlot.mail(sha256)),
+    events: waiting.map(({ sha256, at, author }) => ({
+      slot: routineSlot.mail(sha256),
+      at,
+      sender: author,
+    })),
     watch: {
       scanned: Math.min(
         Number(settled?.["last"] ?? before.scanned),
@@ -228,23 +290,27 @@ const OPEN_BILLS = `SELECT o.id, o.due_at, o.updated_at, d.sha256, d.source, t.a
   ORDER BY o.due_at, o.id`
 
 /**
- * Whether a document may bring a bill. The owner put their files where eido reads them, but anyone
- * can send mail, so a mail, and what is attached to one, needs a sender who is vouched for.
+ * Who a document that may bring a bill is from. The owner put their files where eido reads them,
+ * and those have no sender. Anyone can send mail, so a mail, and what is attached to one, needs one
+ * who is vouched for: without, it brings no bill, and the answer is undefined.
  */
-function billSource(db: DatabaseSync): (document: Row) => boolean {
+function billSource(
+  db: DatabaseSync
+): (document: Row) => Pick<RoutineEvent, "sender"> | undefined {
   const vouched = vouchedReader(db)
   const mails = db.prepare(
     "SELECT sha256 FROM documents WHERE source = ? AND source_ref = ?"
   )
   return (document) => {
     const source = String(document["source"])
-    if (!MAIL_SOURCES.some((mail) => mail === source)) return true
+    if (!MAIL_SOURCES.some((mail) => mail === source)) return {}
     const parent = string(document, "attachment_of")
     const from = parent === undefined ? [document] : mails.all(source, parent)
-    return (
-      from.length > 0 &&
-      from.every((mail) => vouched(String(mail["sha256"])) !== undefined)
-    )
+    const senders = from.map((mail) => vouched(String(mail["sha256"])))
+    const [sender] = senders
+    return sender === undefined || senders.includes(undefined)
+      ? undefined
+      : { sender }
   }
 }
 
@@ -254,18 +320,21 @@ function openBills(
   when: BillWhen,
   timezone: string,
   now: Date
-): { slot: string; at: Date; learnt: Date }[] {
+): (RoutineEvent & { learnt: Date })[] {
   const dated = db.prepare(OPEN_BILLS).all(localParts(now, timezone).date)
   const amounts = billAmounts(
     db,
     dated.map((row) => Number(row["id"]))
   )
-  const mayBring = billSource(db)
+  const sourceOf = billSource(db)
   return dated
-    .filter((row) => amounts.has(Number(row["id"])) && mayBring(row))
-    .map((row) => {
+    .filter((row) => amounts.has(Number(row["id"])))
+    .flatMap((row) => {
+      const source = sourceOf(row)
+      if (source === undefined) return []
       const due = String(row["due_at"])
       return {
+        ...source,
         slot: routineSlot.bill(Number(row["id"]), due),
         at: localInstant(addDays(due, -when.daysBefore), when.time, timezone),
         learnt: new Date(string(row, "updated_at") ?? 0),
@@ -274,26 +343,47 @@ function openBills(
 }
 
 /**
- * The bills whose time has come and that have no run yet, earliest due first. One that eido learnt
- * of, or whose date changed, after its time comes at once, until the day it is due. One that gets no
- * run now is here again on every later look until that day.
+ * The bills whose time has come and that have no run yet, the one whose time came first in front.
+ * One that eido learnt of, or whose date changed, after its time comes at once, until the day it is
+ * due. One that gets no run now is here again on every later look until that day.
  */
 export function billEvents(
   db: DatabaseSync,
   { routine, since }: { routine: GateRoutine; since: Date },
   timezone: string,
   now: Date
-): string[] {
+): RoutineEvent[] {
   const { when } = routine
   if (when.type !== "bill") return []
   return openBills(db, when, timezone, now)
-    .filter(
-      ({ slot, at, learnt }) =>
-        at.getTime() <= now.getTime() &&
-        Math.max(at.getTime(), learnt.getTime()) >= since.getTime() &&
-        !hasRun(db, routine.id, slot)
-    )
-    .map(({ slot }) => slot)
+    .filter(({ slot, at }) => at <= now && !hasRun(db, routine.id, slot))
+    .map(({ learnt, at, ...bill }) => ({
+      ...bill,
+      at: learnt > at ? learnt : at,
+    }))
+    .filter(({ at }) => at >= since)
+    .sort((a, b) => a.at.getTime() - b.at.getTime())
+}
+
+/** Reads whose mail brought the mail or the bill of a run, as `RoutineEvent` has it. */
+export function senderReader(
+  db: DatabaseSync,
+  own: () => ReadonlySet<string>
+): (slot: string) => string | undefined {
+  const authorOf = authorReader(db, own)
+  const sourceOf = billSource(db)
+  const bills = db.prepare(
+    `SELECT d.sha256, d.source, t.attachment_of FROM obligations o
+     JOIN documents d ON d.sha256 = o.doc_id
+     LEFT JOIN document_text t ON t.sha256 = o.doc_id WHERE o.id = ?`
+  )
+  return (slot) => {
+    const parsed = parseSlot(slot)
+    if (parsed.type === "mail") return authorOf(parsed.sha256)
+    if (parsed.type === "time") return undefined
+    const document = bills.get(Number(parsed.obligation))
+    return document === undefined ? undefined : sourceOf(document)?.sender
+  }
 }
 
 /** The slot of the open bill that is due first. */

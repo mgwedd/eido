@@ -80,7 +80,7 @@ async function toDocuments(
     label === GMAIL_SENT_LABEL
       ? []
       : authSignals(parsed.authenticationResults, GMAIL_AUTHSERV_IDS)
-  const vouched = vouchedAuthor(parsed, GMAIL_AUTHSERV_IDS)
+  const vouched = vouchedAuthor(parsed, "gmail")
   const contentHash = sha256(message.raw)
   const occurredAt =
     parsed.date ??

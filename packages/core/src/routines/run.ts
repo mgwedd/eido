@@ -25,16 +25,21 @@ import type { RoutineGate } from "./types"
  * a Mac that just woke is still loading its model. A gate that is down is waited for as long as it
  * takes, since it is also the one that tells the owner.
  */
-export const STEP_TRIES = 10
+const STEP_TRIES = 10
 
 export interface RunDeps extends Omit<ModelStepDeps, "store"> {
   gate: RoutineGate
   inForce: () => Promise<RoutinesInForce>
   timezone: string
+  /** Whether the model is free for this run. Without it the run goes as far as the first step that needs it. */
+  usesModel: boolean
   /** Aborted when core stops. What was not finished goes on after the start. */
   signal: AbortSignal
   onError: (error: unknown) => void
 }
+
+export const needsModel = ({ do: what }: GateRoutineStep): boolean =>
+  what === "ask" || what === "write"
 
 /** Whether a routine still says when to run and what to do as it did. */
 const sameWork = (a: GateRoutine, b: GateRoutine): boolean =>
@@ -173,7 +178,7 @@ async function tell(
   return "told"
 }
 
-/** Goes on with a run until it is finished or has to wait for the next minute. */
+/** Goes on with a run until it is finished or has to wait, for the model or the next minute. */
 export async function carryOn(run: Run, deps: RunDeps): Promise<void> {
   const { db, signal } = deps
   const { routine, slot } = run
@@ -181,7 +186,7 @@ export async function carryOn(run: Run, deps: RunDeps): Promise<void> {
   let told = routine
   for (const [place, step] of routine.steps.entries()) {
     if (results.has(place)) continue
-    if (signal.aborted) return
+    if (signal.aborted || (!deps.usesModel && needsModel(step))) return
     // Asked before every step: the owner may have stopped the routine during the last one.
     const { routines, live } = await deps.inForce()
     const now = routines.find((one) => one.routine.id === routine.id)?.routine

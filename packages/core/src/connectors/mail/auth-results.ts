@@ -1,10 +1,11 @@
 // Sender authentication from the Authentication-Results header (RFC 8601). Mail passes through
 // many hosts and each can add its own header, so a sender can plant one that says everything
-// passed. Only the topmost header, the one the receiving host added last, is read, and only when
-// its authserv-id names a host we trust. Any other header is ignored.
+// passed. A header counts only when its authserv-id names a host we trust.
 //
-// A failed check raises a signal on the mail. Only a check that passed, and that speaks for the
-// domain of the author, vouches for one (`vouchedAuthor`): no verdict is no proof.
+// A failed check in the topmost header raises a signal on the mail. Only a check that passed, and
+// that speaks for the domain of the author, vouches for one (`vouchedAuthor`), and only in a header
+// that stands where the host that received the mail puts its own (`verdictsOf`): no verdict is no
+// proof.
 
 import { domainToASCII } from "node:url"
 import type { ParsedMessage } from "./parse"
@@ -26,6 +27,16 @@ export const TRUSTED_AUTHSERV_IDS: readonly string[] = [
 /** The host that receives the owner's Gmail, and writes its own verdicts at the top of each mail. */
 export const GMAIL_AUTHSERV_IDS: readonly string[] = ["mx.google.com"]
 
+/** Whose mailbox a mail was read from. */
+export type MailHost = "gmail" | "proton"
+
+/** The names under which Proton's servers say that they received a mail. */
+const PROTON_RECEIVERS: readonly string[] = ["protonmail.ch", "proton.ch"]
+
+/** The same for Google's. Inside Google that is an address of its own network, 10.0.0.0/8 as 6to4. */
+const GOOGLE_RECEIVER =
+  /^(?:(?:[a-z0-9-]+\.)*google\.com|2002:a[0-9a-f]{2}:[0-9a-f:]+)$/
+
 /** One `method=result` of the header, with the properties that say what was checked. */
 interface Statement {
   method: string
@@ -44,10 +55,13 @@ const STATEMENT =
   /^([a-z0-9-]+)(?:\s*\/\s*\d+)?(?:\s*=\s*([a-z0-9-]+))?([\s\S]*)$/i
 
 /**
- * Reads the header into statements, without its comments (RFC 5322), which may nest and may sit
- * anywhere. `escapes` is whether a backslash takes the meaning from the character after it.
+ * The parts of a header between its semicolons, without its comments (RFC 5322), which may nest and
+ * may sit anywhere. `escapes` is whether a backslash takes the meaning from the character after it.
  */
-function readHeader(value: string, escapes = true): Reading {
+function partsOf(
+  value: string,
+  escapes: boolean
+): { parts: string[]; sound: boolean } {
   const parts = [""]
   const add = (text: string): void => {
     parts.push(`${parts.pop() ?? ""}${text}`)
@@ -78,7 +92,16 @@ function readHeader(value: string, escapes = true): Reading {
       add(char)
     }
   }
-  const [head = "", ...statements] = parts.map((part) => part.trim())
+  return {
+    parts: parts.map((part) => part.trim()),
+    sound: sound && !quoted && depth === 0,
+  }
+}
+
+/** Reads the header into statements. */
+function readHeader(value: string, escapes = true): Reading {
+  const { parts, sound } = partsOf(value, escapes)
+  const [head = "", ...statements] = parts
   return {
     authservId: (head.split(/\s+/)[0] ?? "").toLowerCase(),
     statements: statements.flatMap((text) => {
@@ -91,7 +114,7 @@ function readHeader(value: string, escapes = true): Reading {
             properties,
           }
     }),
-    sound: sound && !quoted && depth === 0,
+    sound,
   }
 }
 
@@ -160,6 +183,57 @@ export function failedChecks(
   )
 }
 
+/** The one host that says in a Received header that it took the mail, in lower case, or nothing. */
+function receiverOf(received: string): string {
+  const { parts, sound } = partsOf(received, true)
+  const [by, ...more] = (parts[0] ?? "").matchAll(/(?:^|\s)by\s+(\S+)/gi)
+  return sound && more.length === 0 ? (by?.[1] ?? "").toLowerCase() : ""
+}
+
+type Headers = ParsedMessage["headers"]
+type HeaderLine = Headers[number]
+
+const isResults = ({ key }: HeaderLine): boolean =>
+  key === "authentication-results"
+const isReceived = ({ key }: HeaderLine): boolean => key === "received"
+
+/**
+ * Gmail writes one header, above all that came with the mail, and its own servers' Received headers
+ * above that one.
+ */
+function gmailVerdicts(headers: Headers): string[] {
+  const place = headers.findIndex(
+    (header) =>
+      isResults(header) &&
+      trusts(readHeader(header.value).authservId, GMAIL_AUTHSERV_IDS)
+  )
+  if (place === -1) return []
+  const above = headers.slice(0, place).filter(isReceived)
+  return above.length > 0 &&
+    above.every(({ value }) => GOOGLE_RECEIVER.test(receiverOf(value)))
+    ? headers.slice(place, place + 1).map(({ value }) => value)
+    : []
+}
+
+/** Proton writes one header for each check, one after the other right above its Received header. */
+function protonVerdicts(headers: Headers): string[] {
+  const start = headers.findIndex(isResults)
+  const received = headers.findIndex(isReceived)
+  if (start === -1 || received < start) return []
+  const run = headers.slice(start, received)
+  return run.every(isResults) &&
+    trusts(receiverOf(headers[received]?.value ?? ""), PROTON_RECEIVERS)
+    ? run.map(({ value }) => value)
+    : []
+}
+
+/**
+ * The Authentication-Results headers that the host wrote as it received the mail. None when they do
+ * not stand where that host puts them: one that came with the mail says nothing.
+ */
+const verdictsOf = (headers: Headers, host: MailHost): string[] =>
+  host === "gmail" ? gmailVerdicts(headers) : protonVerdicts(headers)
+
 export const domainOf = (address: string): string =>
   address
     .slice(address.lastIndexOf("@") + 1)
@@ -196,20 +270,21 @@ const speaksFor = (checked: string | undefined, domain: string): boolean =>
   (domain === checked || domain.endsWith(`.${checked}`))
 
 /**
- * The author of a mail, when the trusted host says that their domain is behind it: DMARC passed for
- * it, or, where the domain has no DMARC policy, a DKIM signature or the SPF check of the envelope
- * sender passed for it. Undefined for anything else, a header that is not well formed among it.
+ * The author of a mail, when the host that received it says that their domain is behind it: DMARC
+ * passed for it, or, where the domain has no DMARC policy, a DKIM signature or the SPF check of the
+ * envelope sender passed for it. Undefined for anything else, a header that is not well formed
+ * among it.
  */
 export function vouchedAuthor(
-  { author, verdicts }: Pick<ParsedMessage, "author" | "verdicts">,
-  trustedAuthservIds: readonly string[] = TRUSTED_AUTHSERV_IDS
+  { author, headers }: Pick<ParsedMessage, "author" | "headers">,
+  host: MailHost
 ): string | undefined {
-  const readings = verdicts.map((header) => readHeader(header))
+  const trusted = host === "gmail" ? GMAIL_AUTHSERV_IDS : TRUSTED_AUTHSERV_IDS
+  const readings = verdictsOf(headers, host).map((value) => readHeader(value))
   if (
     author === undefined ||
     readings.some(
-      ({ sound, authservId }) =>
-        !sound || !trusts(authservId, trustedAuthservIds)
+      ({ sound, authservId }) => !sound || !trusts(authservId, trusted)
     )
   )
     return undefined
