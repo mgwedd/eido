@@ -34,6 +34,16 @@ export {
   validateGateConnectorConnectRequest,
   validateGateConnectorHealth,
   validateGateConnectorRemoved,
+  validateGateCleanFindRequest,
+  validateGateCleanFound,
+  validateGateCleanSaveRequest,
+  validateGateCleanShares,
+  validateGateCleanDeleteRequest,
+  validateGateCleanRestoreRequest,
+  validateGateCleanRestored,
+  validateCoreApiCleanNamesRequest,
+  validateCoreApiCleanNames,
+  validateGateCleanItem,
   validateGateConnectorSettings,
   validateGateControlDenyReason,
   validateGateControlNarrow,
@@ -102,6 +112,8 @@ export {
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
+  validatePasswordTidyRequest,
+  validatePasswordTidyResponse,
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
@@ -425,6 +437,18 @@ export type {
   LoggerOptions,
   RecordOptions,
 } from "./log/record"
+export { CLEAN_DIAL_MAX, CLEAN_KINDS, cleanDetails } from "./access/details"
+export type { CleanDetailOptions } from "./access/details"
+export {
+  PASSWORD_REMOVED,
+  cleanItems,
+  cleanText,
+  lettersApart,
+  newLetters,
+  restoreText,
+  standIn,
+} from "./access/stand-ins"
+export type { CleanTable, RestoredText } from "./access/stand-ins"
 export {
   ACCESS_AREAS,
   ACCESS_DIAL,

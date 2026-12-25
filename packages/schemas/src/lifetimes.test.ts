@@ -56,13 +56,19 @@ describe("lapseOf", () => {
     ).toEqual({ at: AT + 14 * DAY, reason: "lapsed_waited" })
   })
 
-  it("ends a calendar change when its event begins, however far off that is", () => {
-    for (const days of [1, 60])
+  it.each([
+    [1, 1, "lapsed_event_began"],
+    [28, 28, "lapsed_event_began"],
+    [60, 28, "lapsed_waited"],
+  ])(
+    "ends a change to an event %s days off after %s days",
+    (days, after, reason) => {
       expect(lapseOf(event(iso(AT + days * DAY)), AT)).toEqual({
-        at: AT + days * DAY,
-        reason: "lapsed_event_began",
+        at: AT + after * DAY,
+        reason,
       })
-  })
+    }
+  )
 
   it("takes the earlier of the event's start now and its new one", () => {
     const later = event(iso(AT + 9 * DAY))

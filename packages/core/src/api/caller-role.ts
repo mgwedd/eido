@@ -140,6 +140,12 @@ const ROUTE_PERMISSIONS: readonly {
   },
   // A voice turn is an ask: it runs no write, and its proposals still need the owner's signature.
   { methods: ["POST"], path: /^\/voice\/turn$/, anyOf: ["ask:query"] },
+  // The text cleaner answers with names from the owner's mail, so only the owner may ask.
+  {
+    methods: ["POST"],
+    path: /^\/clean\/names$/,
+    anyOf: ["approval:decide"],
+  },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },
   { methods: ["POST"], path: /^\/mail\/archive$/, anyOf: ["draft:create"] },
   {
@@ -220,6 +226,12 @@ const ROUTE_PERMISSIONS: readonly {
   {
     methods: ["POST"],
     path: /^\/routines\/(try|draft)$/,
+    anyOf: ["approval:decide"],
+  },
+  // Only proposes; the owner still approves it at the gate.
+  {
+    methods: ["POST"],
+    path: /^\/password-notice\/tidy$/,
     anyOf: ["approval:decide"],
   },
   // An owner-only read: the names of the to-dos waiting approvals are about. Only the person who

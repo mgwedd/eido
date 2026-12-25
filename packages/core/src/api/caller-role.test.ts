@@ -208,6 +208,7 @@ describe("permissionsFor", () => {
     ["POST", "/routines", []],
     ["GET", "/password-notice", ["approval:decide"]],
     ["POST", "/password-notice", ["approval:decide"]],
+    ["POST", "/password-notice/tidy", ["approval:decide"]],
   ])("%s %s needs %j", (method, path, needed) => {
     expect(permissionsFor(method, path)).toEqual(needed)
   })

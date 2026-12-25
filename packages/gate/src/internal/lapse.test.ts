@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  ACCESS_AREAS,
   KIND_LIFETIME,
   LAPSE_REASONS,
   validateGateNotRunList,
@@ -22,6 +23,7 @@ import type { Handler, Reply } from "./http"
 import {
   decidePending,
   editIntent,
+  expireAllClosed,
   expireAllLapsed,
   expireLapsed,
   intentHistory,
@@ -31,11 +33,14 @@ import {
   pendingByKind,
   pendingIntents,
   propose,
+  rejectWithoutWriter,
   renewIntent,
   remoteIntentStatus,
 } from "./intents"
 import type { ProposeInput } from "./intents"
+import { COPY_MARK } from "./control-db"
 import { NothingSentError } from "./mail-send"
+import { settleRestored } from "./restored"
 import {
   prepareMessagesAllowlist,
   setMessagesAllowlist,
@@ -51,6 +56,7 @@ import { HOST, signIn } from "./phone-undo-harness"
 import type { IntentKind } from "./policy"
 import {
   shownNow,
+  signedAccess,
   CALENDAR_OPS,
   MAIL_OPS,
   THINGS_OPS,
@@ -157,6 +163,26 @@ afterEach(() => {
   s.cleanup()
   vi.useRealTimers()
 })
+
+/** Ends all that waits at once. */
+function endAll(how: "closed" | "restored" | "without a writer"): void {
+  if (how === "closed") {
+    const lines = ACCESS_AREAS.flatMap((area) =>
+      ["claude", "eido"].map((party) => ({
+        party,
+        thing: `area:${area}`,
+        see: 100,
+        hide: ["when" as const],
+        act: 0 as const,
+      }))
+    )
+    signedAccess(s.db, { lines })
+    expireAllClosed(s.db)
+  } else if (how === "restored") {
+    s.db.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
+    settleRestored(s.db)
+  } else rejectWithoutWriter(s.db, { ...s.policy, hasWriter: () => false })
+}
 
 function waiting(intent: Intent, extra: Partial<ProposeInput> = {}): string {
   const result = propose(s.db, s.policy, {
@@ -329,11 +355,27 @@ describe("invariant: a status never says when an event begins that the owner may
     expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
   })
 
-  it.each([[3], [13], [17.3], [21], [undefined]])(
-    "says the same of a change to an event whenever it begins, %s days on",
-    (days) => {
+  it.each([
+    [3, undefined],
+    [13, undefined],
+    [17.3, undefined],
+    [40, undefined],
+    [undefined, undefined],
+    [3, 40],
+    [-1, 40],
+    [40, 60],
+  ])(
+    "says the same of a change to an event whenever it begins, %s days on, or is moved to, %s days on",
+    (days, to) => {
       openRules(s.db, 1)
-      const id = waiting(sample("calendar.delete"), {
+      const change =
+        to === undefined
+          ? sample("calendar.delete")
+          : sample("calendar.edit", {
+              start: from(to * DAY),
+              end: from(to * DAY + HOUR),
+            })
+      const id = waiting(change, {
         party: "claude",
         ...(days === undefined ? {} : { eventStart: from(days * DAY) }),
       })
@@ -345,6 +387,103 @@ describe("invariant: a status never says when an event begins that the owner may
       }
     }
   )
+
+  it("says the same when eido was off as the event began", () => {
+    openRules(s.db, 1)
+    const id = waiting(sample("calendar.delete"), {
+      party: "claude",
+      eventStart: from(6 * DAY),
+    })
+    wait(29 * DAY)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
+  })
+
+  it.each(["closed", "restored", "without a writer"] as const)(
+    "ends with those that still wait when all of them are %s",
+    (how) => {
+      openRules(s.db, 1, { hide: ["when"] })
+      const [over, live] = [5, 50].map((hours) =>
+        waiting(sample("calendar.delete", { eventUid: `e${String(hours)}` }), {
+          party: "claude",
+          eventStart: from(hours * HOUR),
+        })
+      ) as [string, string]
+      wait(6 * HOUR)
+      expireAllLapsed(s.db, Date.now())
+      const told = () =>
+        [over, live].map((id) => remoteIntentStatus(s.db, id, "claude"))
+      expect(told()).toEqual([{ state: "pending" }, { state: "pending" }])
+      endAll(how)
+      const [first, second] = told()
+      expect(first).toMatchObject({ state: "rejected" })
+      expect(first).toEqual(second)
+      expect(verifyChain(s.db).ok).toBe(true)
+    }
+  )
+
+  it.each([
+    ["restored", { state: "rejected", reason: "restored" }],
+    ["without a writer", { state: "lapsed" }],
+    ["closed", { state: "lapsed" }],
+  ] as const)(
+    "tells no more of one that was over before everything was %s",
+    (how, told) => {
+      openRules(s.db, 1, { hide: ["when"] })
+      const [over, live] = [5, 60 * 24].map((at) =>
+        waiting(sample("calendar.delete", { eventUid: `e${String(at)}` }), {
+          party: "claude",
+          eventStart: from(at * HOUR),
+        })
+      ) as [string, string]
+      wait(6 * HOUR)
+      expireAllLapsed(s.db, Date.now())
+      wait(29 * DAY)
+      endAll(how)
+      expect(remoteIntentStatus(s.db, live, "claude")).toEqual(told)
+      expect(remoteIntentStatus(s.db, over, "claude")).toEqual(told)
+    }
+  )
+
+  it.each(["restored", "without a writer", "closed"] as const)(
+    "counts none of eido's own once everything is %s",
+    (how) => {
+      openRules(s.db, 1)
+      for (const at of [5, 50])
+        waiting(sample("calendar.delete", { eventUid: `e${String(at)}` }), {
+          eventStart: from(at * HOUR),
+        })
+      waiting(
+        sample("calendar.create", {
+          start: from(5 * HOUR),
+          end: from(6 * HOUR),
+        })
+      )
+      const counted = () =>
+        pendingByKind(s.db, Date.now(), "claude", () => ({
+          count: true,
+          when: false,
+        })).reduce((sum, { count }) => sum + count, 0)
+      wait(6 * HOUR)
+      expireAllLapsed(s.db, Date.now())
+      expect(counted()).toBe(3)
+      endAll(how)
+      expect(counted()).toBe(0)
+    }
+  )
+
+  it("leaves what the party was told of its own event as it was", () => {
+    openRules(s.db, 1, { hide: ["when"] })
+    const id = waiting(
+      sample("calendar.create", { start: from(5 * HOUR), end: from(6 * HOUR) }),
+      { party: "claude" }
+    )
+    wait(6 * HOUR)
+    expireAllLapsed(s.db, Date.now())
+    const told = remoteIntentStatus(s.db, id, "claude")
+    expect(told).toMatchObject({ reason: "lapsed_event_began" })
+    endAll("restored")
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual(told)
+  })
 
   it("names one that was put up again by the first id, and says no new time for it", () => {
     openRules(s.db, 1, { hide: ["when"] })
