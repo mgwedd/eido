@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+import { actInWords } from "../access/words"
 
 import {
   fact,
@@ -275,4 +276,13 @@ test("no step waits for a check that only a later step can pass", () => {
     })
   )
   expect(stuck).toEqual([])
+})
+
+test("the step for Claude's to-do changes names what the rule's own sentence says", () => {
+  const tip = features
+    .find(({ id }) => id === "things")
+    ?.steps.find(({ id }) => id === "claude")?.tip
+  const [unasked] = actInWords("claude", "todos", 2).split(";")
+  expect(tip).toContain(`"${actInWords("claude", "todos", 1)}"`)
+  expect(tip).toContain(`"${String(unasked)}"`)
 })

@@ -61,7 +61,7 @@ const unread = (load: SectionLoad<unknown> | null): string | null =>
     : load.status === "ready"
       ? null
       : load.status === "offline"
-        ? "Can't reach the gate to check"
+        ? "No answer from your Mac"
         : "Could not be checked"
 
 function backupLine(load: RecordState["backup"]): {

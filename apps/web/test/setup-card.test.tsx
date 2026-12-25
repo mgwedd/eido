@@ -413,6 +413,27 @@ test.each([
   }
 )
 
+test("a mark waits for the person only where a step does", async () => {
+  const left = step("later", { state: "skipped" })
+  const done = step("done", { state: "done" })
+  await open({
+    "/setup": json(
+      setup({
+        features: [
+          feature("now", "off", [step("todo")], { needed: true }),
+          feature("put-off", "part", [done, left]),
+          feature("used", "part", [done, step("todo")]),
+        ],
+      })
+    ),
+  })
+  expect(
+    card
+      .all('[aria-label="Not done yet"] [data-mark]')
+      .map((mark) => mark.getAttribute("data-mark"))
+  ).toEqual(["waits", "past", "waits"])
+})
+
 test("full size shows everything at once", async () => {
   stubGate({ "/setup": json(settled) })
   await card.render(<SetupCard params={none} size="full" />)

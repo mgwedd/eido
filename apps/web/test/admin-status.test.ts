@@ -181,6 +181,9 @@ describe("the title", () => {
     expect(healthTitle(setup(), stopped, whole)).toBe("Part of eido is off")
     // A model that was never set up is something to do, not something that went off.
     expect(healthTitle(setup(), llamaOnly, whole)).toBe("eido needs a look")
+    expect(
+      healthTitle(setup({ problems: [problem()] }), llamaOnly, whole)
+    ).toBe("eido works, with one thing to look at")
     expect(healthTitle(setup({ mac: "not-answering" }), undefined, whole)).toBe(
       "Part of eido is off"
     )

@@ -97,8 +97,8 @@ export function openSteps(feature: SetupFeature): StepAt[] {
 
 /**
  * Where the person is. `within` is what they are working through: "you" for what the Mac says
- * needs them, "later" for what they left, or one feature. `key` is the step on screen, or null for
- * the list.
+ * needs them, "changed" for what an update changed of that, "later" for what they left, or one
+ * feature. `key` is the step on screen, or null for the list.
  */
 export type Position = {
   within: string
@@ -117,11 +117,16 @@ export type Position = {
 
 const YOU = "you"
 const LATER = "later"
+const CHANGED = "changed"
+
+const isChanged = ({ step }: StepAt): boolean => step.state === "changed"
 
 function openWithin(setup: GateSetup, within: string): StepAt[] {
   const feature = setup.features.find(({ id }) => id === within)
   if (feature !== undefined) return openSteps(feature)
-  return within === LATER ? leftForLater(setup) : forPerson(setup)
+  if (within === LATER) return leftForLater(setup)
+  const mine = forPerson(setup)
+  return within === CHANGED ? mine.filter(isChanged) : mine
 }
 
 const nextKey = (
@@ -133,12 +138,17 @@ const nextKey = (
   null
 
 /**
- * Opens one feature at its next step, or, with none named, what needs this person: when nothing
- * does, what they left for later once they ask for it.
+ * Opens one feature at its next step, or, with none named, what needs this person. What an update
+ * changed comes by itself, as the chat's line promises, and the rest once the person goes on.
  */
 export function startAt(setup: GateSetup, feature?: string): Position {
   const known = setup.features.some(({ id }) => id === feature)
-  const within = feature !== undefined && known ? feature : YOU
+  const within =
+    feature !== undefined && known
+      ? feature
+      : forPerson(setup).some(isChanged)
+        ? CHANGED
+        : YOU
   return {
     within,
     key: nextKey(setup, within, []),
