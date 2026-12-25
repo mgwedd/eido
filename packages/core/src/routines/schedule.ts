@@ -140,6 +140,13 @@ async function startEvents(
 ): Promise<string | undefined> {
   const { routine } = entry
   const { when, ends } = routine
+  const { date } = localParts(now, timezone)
+  const ended = (): boolean => {
+    const runs = countRuns(db, routine.id, new Date(entry.since))
+    return endedBy(routine, { date, runs }) !== undefined
+  }
+  // What comes after its end is not kept to look at again.
+  if (ended()) return undefined
   const { begins, ...before } = standingOf(db, entry)
   const looks = when.type === "mail" || ends?.type === "mail"
   const times = { routine, since: begins, endsSince: new Date(entry.endsSince) }
@@ -151,13 +158,11 @@ async function startEvents(
   const { watch } = mail ?? {}
   const moved = watch !== undefined && !isDeepStrictEqual(watch, before)
   if (slots.length === 0 && !moved) return undefined
-  const { date } = localParts(now, timezone)
   return inTransaction(db, () => {
     if (watch !== undefined)
       writeWatch(db, routine.id, begins.toISOString(), watch)
     for (const slot of slots) {
-      const runs = countRuns(db, routine.id, new Date(entry.since))
-      if (endedBy(routine, { date, runs }) !== undefined) return undefined
+      if (ended()) return undefined
       if (countBusy(db, routine.id, dayBefore(now)) >= RUNS_A_DAY) return slot
       insertRun(db, { routine, slot, at: now, state: "running" })
     }

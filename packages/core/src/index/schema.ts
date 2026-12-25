@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 28
+export const SCHEMA_VERSION = 29
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -582,6 +582,12 @@ CREATE TABLE mail_sent (
 );
 DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
   OR (connector = 'proton' AND stream = 'Sent');
+`,
+  // v29: the author of a mail, when the host that received it vouched for their domain. NULL when it
+  // did not, and for mail stored before this: nothing is inferred for it, and a mail that is read
+  // again keeps the facts it has.
+  `
+ALTER TABLE mail_message_facts ADD COLUMN vouched_author TEXT CHECK (length(vouched_author) > 0);
 `,
 ]
 

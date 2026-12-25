@@ -259,3 +259,75 @@ describe("stripInvisible", () => {
     ).toBe("notes")
   })
 })
+
+describe("the author of a message", () => {
+  const authorOf = async (...from: string[]) =>
+    (await parseMessage(raw([...from, "Subject: Rent", "", "Hello"]))).author
+
+  test.each([
+    ["Rowan Hill <Rowan@Hill.example>"],
+    ['"Hill, Rowan (office)" <rowan@hill.example>'],
+    ["Hill, Rowan <rowan@hill.example>"],
+    ["=?utf-8?Q?Rowan_H=2C?= <rowan@hill.example>"],
+    ["rowan@hill.example (Rowan)"],
+    ['"eve@evil.example.org" <rowan@hill.example>'],
+  ])("is the one address of its From header: %s", async (from) => {
+    expect(await authorOf(`From: ${from}`)).toBe("rowan@hill.example")
+  })
+
+  test.each([
+    ["rowan@hill.example, eve@evil.example.org"],
+    ["rowan@hill.example, Eve <eve@evil.example.org>"],
+    ["Rowan <rowan@hill.example>, Eve <eve@evil.example.org>"],
+    ["<rowan@hill.example> <eve@evil.example.org>"],
+    ["<rowan@hill.example eve@evil.example.org>"],
+    ["rowan@hill.example eve@evil.example.org"],
+    ["Hill: rowan@hill.example, eve@evil.example.org;"],
+    ["Rowan Hill"],
+    [""],
+  ])("is nobody when that is not one address: %s", async (from) => {
+    expect(await authorOf(`From: ${from}`)).toBeUndefined()
+  })
+
+  test("is nobody when there is no From header or more than one", async () => {
+    expect(await authorOf()).toBeUndefined()
+    const two = ["From: rowan@hill.example", "FROM: eve@hill.example"]
+    expect(await authorOf(...two)).toBeUndefined()
+    // What is shown is still the first.
+    expect((await parseMessage(raw([...two, "", "Hello"]))).from).toEqual([
+      { address: "rowan@hill.example" },
+    ])
+  })
+})
+
+describe("the verdicts of the host that received a message", () => {
+  const verdictsOf = async (...headers: string[]) =>
+    (await parseMessage(raw([...headers, "Subject: Rent", "", "Hello"])))
+      .verdicts
+  const own = [
+    "Authentication-Results: mail.protonmail.ch; dkim=pass",
+    "Authentication-Results: mail.protonmail.ch; dmarc=none",
+  ]
+  const received = "Received: from mx.hill.example by mail.protonmail.ch"
+  const came = "Authentication-Results: mail.protonmail.ch; dmarc=pass"
+
+  test("are all that stand right above its Received header", async () => {
+    expect(
+      await verdictsOf("Return-Path: <rowan@hill.example>", ...own, received)
+    ).toEqual([
+      "mail.protonmail.ch; dkim=pass",
+      "mail.protonmail.ch; dmarc=none",
+    ])
+  })
+
+  test("are none of those that came with the message", async () => {
+    expect(await verdictsOf(...own, received, came)).toHaveLength(2)
+    expect(await verdictsOf(received, own[0] ?? "", "X-Any: 1", came)).toEqual([
+      "mail.protonmail.ch; dkim=pass",
+    ])
+    expect(await verdictsOf(own[0] ?? "", came)).toEqual([
+      "mail.protonmail.ch; dkim=pass",
+    ])
+    expect(await verdictsOf(received)).toEqual([])
+  })
+})

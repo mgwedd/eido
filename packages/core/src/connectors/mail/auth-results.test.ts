@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest"
 import { raw } from "../proton/memory-source.test-support"
-import { parseAuthenticationResults, trustedAuthResults } from "./auth-results"
+import {
+  GMAIL_AUTHSERV_IDS,
+  failedChecks,
+  parseAuthenticationResults,
+  trustedAuthResults,
+  vouchedAuthor,
+} from "./auth-results"
 import { parseMessage } from "./parse"
 import { computeMailSignals } from "./phishing"
 
@@ -31,6 +37,14 @@ describe("parseAuthenticationResults", () => {
       "mx.example.com; dkim=pass header.i=@b; dkim=fail header.i=@a"
     expect(parseAuthenticationResults(failFirst).results.dkim).toBe("pass")
     expect(parseAuthenticationResults(passFirst).results.dkim).toBe("pass")
+  })
+
+  test("a backslash takes the meaning from the character after it", () => {
+    expect(
+      parseAuthenticationResults(
+        String.raw`mx.example.com; spf=pass smtp.mailfrom="a\"b"@example.com; dkim=pass (a \) dkim=fail) header.d=example.com; dmarc=fail`
+      ).results
+    ).toEqual({ spf: "pass", dkim: "pass", dmarc: "fail" })
   })
 
   test("an empty value has no verdicts", () => {
@@ -141,5 +155,200 @@ describe("a message as Proton Bridge hands it over", () => {
         "Authentication-Results: protonmail.ch.example.com; dmarc=fail"
       expect(await signalKinds([notProton, ...body])).toEqual([])
     })
+  })
+})
+
+describe("failedChecks", () => {
+  const failed = (header: string) =>
+    failedChecks([`mx.google.com; ${header}`], GMAIL_AUTHSERV_IDS)
+
+  test.each([
+    [
+      "after a quoted local part with an escaped quote",
+      String.raw`spf=pass smtp.mailfrom="a\"b"@evil.example.org; dmarc=fail`,
+    ],
+    [
+      "after a backslash that its host did not mean as an escape",
+      String.raw`spf=pass smtp.mailfrom="a\"; dmarc=fail`,
+    ],
+    ["before a quote that never ends", 'dmarc=fail reason="the policy'],
+  ])("finds a check that failed %s", (_where, header) => {
+    expect(failed(header)).toEqual(["dmarc"])
+  })
+
+  test("finds none without a header, or in one of another host", () => {
+    expect(failedChecks([], GMAIL_AUTHSERV_IDS)).toEqual([])
+    expect(
+      failedChecks(["mx.example.invalid; dmarc=fail"], GMAIL_AUTHSERV_IDS)
+    ).toEqual([])
+  })
+})
+
+const AUTHOR = "rowan@hill.example"
+const vouched = (
+  header: string,
+  author: string | undefined = AUTHOR,
+  ...below: string[]
+) =>
+  vouchedAuthor(
+    {
+      ...(author === "" ? {} : { author }),
+      verdicts: [`mx.google.com; ${header}`, ...below],
+    },
+    GMAIL_AUTHSERV_IDS
+  )
+
+describe("invariant: a host vouches for an author only with a check that passed for their domain", () => {
+  test.each([
+    [
+      "what Gmail writes for a domain with a policy",
+      'dkim=pass header.i=@hill.example header.s=s1 header.b="AbC/1+="; spf=pass (google.com: domain of rowan@hill.example designates 192.0.2.7 as permitted sender) smtp.mailfrom=rowan@hill.example; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=hill.example',
+    ],
+    ["DMARC for the domain", "dmarc=pass header.from=hill.example"],
+    ["DMARC in other letters", "DMARC=Pass header.from=Hill.Example."],
+    [
+      "a signature by the domain, where DMARC is not named",
+      "dkim=pass header.d=hill.example",
+    ],
+    [
+      "a signature for an address of it, as Gmail names it",
+      "dkim=pass header.i=ada@hill.example",
+    ],
+    [
+      "one signature of several",
+      "dkim=fail header.d=hill.example; dkim=pass header.d=lake.example; dkim=pass header.d=hill.example",
+    ],
+    [
+      "the envelope sender of the domain",
+      "spf=pass smtp.mailfrom=hill.example",
+    ],
+    [
+      "a signature by the domain, where the host says that it has no DMARC policy",
+      "dmarc=none (p=none dis=none) header.from=hill.example; dkim=pass header.d=hill.example",
+    ],
+    [
+      "an envelope sender that is quoted as a whole",
+      'spf=pass smtp.mailfrom="b+1=2@hill.example"',
+    ],
+  ])("%s", (_what, header) => {
+    expect(vouched(header)).toBe(AUTHOR)
+  })
+
+  test("a check of the domain above the author's speaks for it", () => {
+    const author = "office@mail.hill.example"
+    expect(vouched("dmarc=pass header.from=hill.example", author)).toBe(author)
+    expect(vouched("dkim=pass header.d=hill.example", author)).toBe(author)
+  })
+
+  test.each([
+    ["a header that says nothing", "none"],
+    ["DMARC for another domain", "dmarc=pass header.from=evil.example.org"],
+    ["DMARC that names no domain", "dmarc=pass"],
+    [
+      "DMARC that names two",
+      "dmarc=pass header.from=hill.example header.from=evil.example.org",
+    ],
+    [
+      "DMARC that failed, whatever else passed",
+      "dmarc=fail header.from=hill.example; dkim=pass header.d=hill.example; spf=pass smtp.mailfrom=hill.example",
+    ],
+    [
+      "one DMARC statement of two that failed",
+      "dmarc=pass header.from=hill.example; dmarc=fail header.from=hill.example",
+    ],
+    [
+      "a domain that has no DMARC policy, and nothing else that passed",
+      "dmarc=none header.from=hill.example; dkim=pass header.d=evil.example.org",
+    ],
+    [
+      "DMARC with no result",
+      "dmarc header.from=hill.example; dkim=pass header.d=hill.example",
+    ],
+    ["a signature of someone else", "dkim=pass header.d=evil.example.org"],
+    [
+      "a signature of someone else for an address of the domain",
+      "dkim=pass header.d=evil.example.org header.i=@hill.example",
+    ],
+    ["a signature of a domain below", "dkim=pass header.d=shop.hill.example"],
+    ["a signature of the top level", "dkim=pass header.d=example"],
+    ["a domain that ends the same", "dkim=pass header.d=ill.example"],
+    [
+      "an envelope sender elsewhere",
+      "spf=pass smtp.mailfrom=eve@evil.example.org",
+    ],
+    ["the name a server greets with", "spf=pass smtp.helo=hill.example"],
+    ...["fail", "softfail", "neutral", "none", "temperror", "permerror"].map(
+      (result): [string, string] => [
+        `checks that came to ${result}`,
+        `dkim=${result} header.d=hill.example; spf=${result} smtp.mailfrom=hill.example`,
+      ]
+    ),
+  ])("not %s", (_what, header) => {
+    expect(vouched(header)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "a quoted local part",
+      'spf=pass smtp.mailfrom="x; dmarc=pass header.from=hill.example; y"@evil.example.org',
+    ],
+    [
+      "a quoted local part with an escaped quote",
+      String.raw`spf=pass smtp.mailfrom="x\"; dmarc=pass header.from=hill.example; y=\""@evil.example.org`,
+    ],
+    [
+      "a local part that names a property",
+      'spf=pass smtp.mailfrom="x smtp.mailfrom=a@hill.example"@evil.example.org',
+    ],
+    [
+      "a local part with an address in it",
+      'spf=pass smtp.mailfrom="x@hill.example"@evil.example.org',
+    ],
+    [
+      "a comment",
+      "spf=pass (domain of dmarc=pass header.from=hill.example) smtp.mailfrom=eve@evil.example.org",
+    ],
+    [
+      "a comment that an address in it ends",
+      'spf=pass (google.com: domain of "x); dmarc=pass header.from=hill.example; y=("@evil.example.org) smtp.mailfrom=evil.example.org',
+    ],
+    [
+      "a quote that never ends",
+      'dmarc=pass header.from=hill.example reason="x',
+    ],
+    ["a comment that never ends", "dmarc=pass header.from=hill.example (x"],
+    ["a comment that never began", "dmarc=pass header.from=hill.example x)"],
+    [
+      "a header that ends in a backslash",
+      "dmarc=pass header.from=hill.example (x\\",
+    ],
+  ])("nothing that stands in %s counts", (_where, header) => {
+    expect(vouched(header)).toBeUndefined()
+  })
+
+  test("only the headers of a host that is trusted count, and all of them", () => {
+    const by = (...verdicts: string[]) =>
+      vouchedAuthor({ author: AUTHOR, verdicts })
+    const passed = "dmarc=pass (p=none dis=none) header.from=hill.example"
+    const signed = "mail.protonmail.ch; dkim=pass header.d=hill.example"
+    expect(by(`mail.protonmail.ch; ${passed}`)).toBe(AUTHOR)
+    expect(by(signed, `mail.protonmail.ch; ${passed}`)).toBe(AUTHOR)
+    expect(by()).toBeUndefined()
+    expect(by(`mx.google.com; ${passed}`)).toBeUndefined()
+    expect(by(signed, `mx.evil.example.org; ${passed}`)).toBeUndefined()
+    expect(
+      by(signed, "mail.protonmail.ch; dmarc=fail header.from=hill.example")
+    ).toBeUndefined()
+  })
+
+  test("a mail without one author has nobody to vouch for", () => {
+    expect(vouched("dmarc=pass header.from=hill.example", "")).toBeUndefined()
+  })
+
+  test("a domain in another script is told by the name it is registered under", () => {
+    const author = "rowan@hügel.example"
+    expect(vouched("dkim=pass header.d=xn--hgel-0ra.example", author)).toBe(
+      author
+    )
   })
 })

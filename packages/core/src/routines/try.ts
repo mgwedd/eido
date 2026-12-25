@@ -38,6 +38,7 @@ interface TryDeps extends Omit<ModelStepDeps, "store"> {
 const LOOK_BACK_MS = 90 * 86_400_000
 /** Stands for a mail when none of the last months would have started it. */
 const NO_MAIL = "0".repeat(64)
+const NO_BILL = Number.MAX_SAFE_INTEGER
 
 /** A run to try: the next time, the last mail that would have started it, or the next bill. */
 function sampleSlot(
@@ -51,7 +52,9 @@ function sampleSlot(
     case "time":
       return nextRun(when, timezone, at)?.date ?? date
     case "bill":
-      return soonestBill(db, when, timezone, at) ?? routineSlot.bill(0, date)
+      return (
+        soonestBill(db, when, timezone, at) ?? routineSlot.bill(NO_BILL, date)
+      )
     case "mail": {
       const reader = createMailReader(db, own)
       const mail = reader

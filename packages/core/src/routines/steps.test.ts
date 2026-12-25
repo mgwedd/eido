@@ -8,12 +8,12 @@ import { sha } from "../context/context.test-support"
 import { syncTexts, text } from "../connectors/messages/messages.test-support"
 import { ingestBatch } from "../index/ingest"
 import { InferenceError } from "../inference/errors"
-import { insertObligation } from "../ledger/index"
 import { ledgerFixture } from "../ledger/ledger.test-support"
 import {
   EVE,
   fakeRoutineGate,
   inForce,
+  owe,
   reached,
   receive,
   refusalOf,
@@ -305,14 +305,7 @@ describe("having a change written", () => {
 
   test("about a bill reads its document and can name the date it is due", async () => {
     mail("water", "Amount due for water.")
-    const id = await insertObligation(db, {
-      entityId,
-      action: "Pay the water bill",
-      dueAt: "2027-02-03",
-      status: "open",
-      docId: sha("water"),
-      span: { start: 0, end: 6 },
-    })
+    const id = await owe(db, entityId, sha("water"), "2027-02-03")
     gate.routines = [
       inForce(
         routine({

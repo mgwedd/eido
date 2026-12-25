@@ -1,9 +1,13 @@
-import type { DatabaseSync } from "node:sqlite"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GateRoutine } from "@eido/schemas"
 import { sha } from "../context/context.test-support"
-import { insertObligation } from "../ledger/index"
+import { MIGRATIONS, openIndex } from "../index/schema"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import { createMailReader, mailEvents, billEvents } from "./events"
 import {
   DAILY,
   EMAIL,
@@ -14,6 +18,7 @@ import {
   TODO,
   fakeRoutineGate,
   inForce,
+  owe,
   receive,
   routine,
   runsOf,
@@ -21,6 +26,7 @@ import {
   send,
 } from "./routines.test-support"
 import type { FakeRoutineGate, Letter } from "./routines.test-support"
+import { insertRun, readWatch, writeWatch } from "./store"
 
 let db: DatabaseSync
 let entityId: string
@@ -145,6 +151,50 @@ describe("mail that arrives", () => {
     expect(slots()).toEqual([`mail:${sha("m1")}`, `mail:${sha("m2")}`])
   })
 
+  test("read from two mailboxes starts one run, together or days apart", async () => {
+    const copy = (id: string, of: string, at?: string) =>
+      arrives(
+        {
+          id,
+          messageId: `${of}@example.invalid`,
+          source: "proton",
+          mailbox: "owner@example.org",
+        },
+        at
+      )
+    receive(db, entityId, "2026-12-02T08:00:00.000Z", {
+      id: "first-proton",
+      source: "proton",
+      mailbox: "owner@example.org",
+      date: "2026-12-01T08:00:00.000Z",
+    })
+    arrives({ id: "m1" })
+    copy("m1-copy", "m1")
+    await tick()
+    expect(slots()).toEqual([`mail:${sha("m1")}`])
+    copy("m1-late", "m1", "2027-01-13T17:00:00.000Z")
+    const h = scheduled(db, gate, "2027-01-13T17:01:00.000Z")
+    await h.settled()
+    await h.at("2027-01-15T17:01:00.000Z")
+    expect(slots()).toEqual([`mail:${sha("m1")}`])
+  })
+
+  test("invariant: another mail with the same Message-ID does not hold a mail back", async () => {
+    const messageId = "<m1@example.invalid>"
+    arrives({ id: "taken", from: "eve@hill.example", messageId })
+    arrives({ id: "claimed", messageId, vouched: false })
+    arrives({ id: "m1", messageId })
+    await tick()
+    expect(slots()).toEqual([`mail:${sha("taken")}`, `mail:${sha("m1")}`])
+  })
+
+  test("without a Message-ID each counts for itself", async () => {
+    arrives({ id: "m1", messageId: "" })
+    arrives({ id: "m2", messageId: "" })
+    await tick()
+    expect(slots()).toEqual([`mail:${sha("m1")}`, `mail:${sha("m2")}`])
+  })
+
   test("runs 20 times a day, tells once that it was more, and starts again the next day", async () => {
     const day = (from: number, to: number) => {
       for (let n = from; n <= to; n += 1) arrives({ id: `m${String(n)}` })
@@ -189,6 +239,62 @@ describe("mail that arrives", () => {
     await tick()
     expect(gate.proposals).toHaveLength(2)
     expect(runsOf(db)).toHaveLength(2)
+  })
+})
+
+describe("mail that got no run on the day it came", () => {
+  const entry = {
+    routine: routine({ when: FROM_ROWAN, steps: [TODO] }),
+    since: new Date(SINCE),
+    endsSince: new Date(SINCE),
+  }
+  const version = entry.since.toISOString()
+  /** A look that writes down a run for the first so many mails and leaves the others. */
+  function look(at: string, runs: number): string[] {
+    const reader = createMailReader(db, () => new Set([OWNER]))
+    const { slots: found, watch } = mailEvents(db, reader, entry, new Date(at))
+    writeWatch(db, entry.routine.id, version, watch)
+    for (const slot of found.slice(0, runs))
+      insertRun(db, {
+        routine: entry.routine,
+        slot,
+        at: new Date(at),
+        state: "done",
+      })
+    return found
+  }
+  const named = (...ids: string[]) => ids.map((id) => `mail:${sha(id)}`)
+
+  test("is found again, oldest first, for as many days as it takes", () => {
+    arrives({ id: "late", date: "2027-01-10T16:59:00.000Z" })
+    arrives({ id: "early", date: "2027-01-10T09:00:00.000Z" })
+    arrives({ id: "middle", date: "2027-01-10T12:00:00.000Z" })
+    expect(look(NOON, 1)).toEqual(named("early", "middle", "late"))
+    expect(look("2027-01-13T17:00:00.000Z", 1)).toEqual(named("middle", "late"))
+    arrives({ id: "new" }, "2027-01-16T17:00:00.000Z")
+    expect(look("2027-01-20T17:00:00.000Z", 0)).toEqual(named("new", "late"))
+    expect(look("2027-01-20T17:01:00.000Z", 2)).toEqual(named("new", "late"))
+    expect(look("2027-01-20T17:02:00.000Z", 0)).toEqual([])
+  })
+
+  test("keeps the next look from starting after it, and nothing else does", () => {
+    arrives({ id: "other", from: "ada@lake.example" })
+    arrives({ id: "m1" })
+    arrives({ id: "m2" })
+    const place = (id: string) =>
+      Number(
+        db
+          .prepare("SELECT rowid FROM documents WHERE sha256 = ?")
+          .get(sha(id))?.["rowid"]
+      )
+    const scanned = () => readWatch(db, entry.routine.id, version).scanned
+    look("2027-01-13T17:00:00.000Z", 1)
+    expect(scanned()).toBe(place("other"))
+    look("2027-01-13T17:01:00.000Z", 0)
+    expect(scanned()).toBe(place("m1"))
+    look("2027-01-13T17:02:00.000Z", 1)
+    look("2027-01-13T17:03:00.000Z", 0)
+    expect(scanned()).toBe(place("m2"))
   })
 })
 
@@ -285,6 +391,32 @@ describe("a routine that ends with a mail", () => {
   })
 })
 
+describe("when the end of a routine changed", () => {
+  const entry = {
+    routine: routine({
+      when: DAILY,
+      steps: [TODO],
+      ends: { type: "mail", people: HILL },
+    }),
+    since: new Date(SINCE),
+  }
+  const endedAt = (endsSince: string, at: string) =>
+    mailEvents(
+      db,
+      createMailReader(db, () => new Set([OWNER])),
+      { ...entry, endsSince: new Date(endsSince) },
+      new Date(at)
+    ).watch.endedAt
+
+  test("only mail from then on ends it", () => {
+    arrives({ id: "m1" })
+    expect(endedAt(SINCE, NOON)).toBe(NOON)
+    expect(endedAt("2027-01-10T18:00:00.000Z", NOON)).toBeUndefined()
+    writeWatch(db, entry.routine.id, SINCE, { scanned: 0, endedAt: NOON })
+    expect(endedAt(SINCE, "2027-01-11T17:00:00.000Z")).toBe(NOON)
+  })
+})
+
 describe("invariant: a routine starts only for a sender eido can vouch for", () => {
   beforeEach(() => {
     gate.routines = [
@@ -311,6 +443,7 @@ describe("invariant: a routine starts only for a sender eido can vouch for", () 
     ["one that DMARC gives away", { signals: ["dmarc_fail"] }],
     ["a From with two people in it", { from: [ROWAN, EVE] }],
     ["a mail that says it is from the owner", { from: OWNER }],
+    ["one whose host does not vouch for its sender", { vouched: false }],
   ])("%s starts nothing and ends nothing", async (_what, spec) => {
     arrives({ id: "m1", inReplyTo: "<mine@example.invalid>", ...spec })
     await tick()
@@ -337,6 +470,49 @@ describe("invariant: a routine starts only for a sender eido can vouch for", () 
 })
 
 describe("invariant: old mail starts nothing", () => {
+  test("mail stored before eido kept who is vouched for, and the update loses nothing", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-events-")), "data.db")
+    const before = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 28)) before.exec(migration)
+    before.exec("PRAGMA user_version = 28")
+    before
+      .prepare(
+        `INSERT INTO documents (sha256, source, source_ref, mime, ingested_at)
+         VALUES (?, 'gmail', 'm1', 'message/rfc822', ?)`
+      )
+      .run(sha("m1"), NOON)
+    before
+      .prepare(
+        `INSERT INTO document_text (sha256, body, occurred_at) VALUES (?, 'Hello', ?)`
+      )
+      .run(sha("m1"), NOON)
+    before
+      .prepare(
+        "INSERT INTO mail_addresses (sha256, role, position, address) VALUES (?, 'from', 0, ?)"
+      )
+      .run(sha("m1"), ROWAN)
+    before
+      .prepare(
+        `INSERT INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence)
+         VALUES (?, 1, 'no', 'bulk')`
+      )
+      .run(sha("m1"))
+    before.close()
+    const after = openIndex(path)
+    expect({
+      ...after.prepare("SELECT * FROM mail_message_facts").get(),
+    }).toEqual({
+      sha256: sha("m1"),
+      list_unsubscribe: 1,
+      auto_submitted: "no",
+      precedence: "bulk",
+      vouched_author: null,
+    })
+    const reader = createMailReader(after, () => new Set([OWNER]))
+    expect(reader.since(0, new Date(SINCE))).toEqual([])
+    after.close()
+  })
+
   test("mail from before the routine, read by a first sync after it", async () => {
     arrives({ id: "m1", date: "2027-01-05T11:59:00.000Z" })
     arrives({ id: "m2", date: "2019-03-01T08:00:00.000Z" })
@@ -391,29 +567,32 @@ describe("a bill that comes due", () => {
   async function bill(
     due: string,
     learnt = "2027-01-01T08:00:00.000Z",
-    over: { direction?: "owed"; source?: string } = {}
+    over: Parameters<typeof owe>[4] = {}
   ): Promise<number> {
     docs += 1
-    vi.setSystemTime(new Date(learnt))
-    const [docId = ""] = addDocs(db, [
+    const id = `bill-${String(docs)}`
+    receive(db, entityId, learnt, {
+      id,
+      from: "billing@water.example",
+      date: learnt,
+    })
+    return owe(db, entityId, sha(id), due, over)
+  }
+
+  /** A file, from the owner or attached to a mail. */
+  function file(id: string, source: string, attachmentOf?: string): string {
+    addDocs(db, [
       {
-        sha256: sha(`bill-${String(docs)}`),
-        source: over.source ?? "gmail",
-        sourceRef: `bill-${String(docs)}`,
-        mime: "message/rfc822",
+        sha256: sha(id),
+        source,
+        sourceRef: id,
+        mime: "application/pdf",
         entityId,
         body: "Amount due",
+        ...(attachmentOf === undefined ? {} : { headers: { attachmentOf } }),
       },
     ])
-    return insertObligation(db, {
-      entityId,
-      action: "Pay the water bill",
-      dueAt: due,
-      status: "open",
-      docId,
-      span: { start: 0, end: 6 },
-      ...(over.direction === undefined ? {} : { direction: over.direction }),
-    })
+    return sha(id)
   }
 
   beforeEach(() => {
@@ -472,8 +651,89 @@ describe("a bill that comes due", () => {
 
   test("a reply that is owed, or a dated to-do that a routine may have added, is no bill", async () => {
     await bill("2027-01-11", undefined, { direction: "owed" })
-    await bill("2027-01-11", undefined, { source: "things" })
+    await owe(db, entityId, file("todo", "things"), "2027-01-11")
     await tick()
     expect(slots()).toEqual([])
+  })
+
+  test("a date without an amount is no bill", async () => {
+    await bill("2027-01-11", undefined, { amount: null })
+    await bill("2027-01-11", undefined, { amount: "a lot" })
+    await bill("2027-01-11", undefined, { amount: "$0.00" })
+    await tick()
+    expect(slots()).toEqual([])
+  })
+
+  test("is found again until the day it is due, earliest due first", async () => {
+    const [last, first, middle] = [
+      await bill("2027-01-13"),
+      await bill("2027-01-11"),
+      await bill("2027-01-12"),
+    ]
+    const found = (at: string) =>
+      billEvents(
+        db,
+        {
+          routine: routine({ when: BILL, steps: [TODO] }),
+          since: new Date("2027-01-01T00:00:00.000Z"),
+        },
+        "America/New_York",
+        new Date(at)
+      )
+    const all = [
+      `bill:${String(first)}:2027-01-11`,
+      `bill:${String(middle)}:2027-01-12`,
+      `bill:${String(last)}:2027-01-13`,
+    ]
+    expect(found(NOON)).toEqual(all)
+    expect(found("2027-01-12T17:00:00.000Z")).toEqual(all.slice(1))
+  })
+
+  describe("invariant: a bill counts only from the owner's files or a sender eido can vouch for", () => {
+    test("one that came by mail from anyone else starts nothing", async () => {
+      const at = "2027-01-01T08:00:00.000Z"
+      const water = { from: "billing@water.example", date: at }
+      receive(db, entityId, at, { ...water, id: "real" })
+      receive(db, entityId, at, { ...water, id: "no-word", vouched: false })
+      receive(db, entityId, at, {
+        ...water,
+        id: "failed",
+        signals: ["dkim_fail"],
+      })
+      const due = "2027-01-11"
+      const good = await owe(db, entityId, sha("real"), due)
+      const attached = await owe(
+        db,
+        entityId,
+        file("real#0", "gmail", "real"),
+        due
+      )
+      for (const mail of ["no-word", "failed", "nowhere"]) {
+        if (mail !== "nowhere") await owe(db, entityId, sha(mail), due)
+        await owe(db, entityId, file(`${mail}#0`, "gmail", mail), due)
+      }
+      await tick()
+      expect(slots()).toEqual([
+        `bill:${String(good)}:${due}`,
+        `bill:${String(attached)}:${due}`,
+      ])
+    })
+
+    test.each(["upload", "file", "drive", "proton-drive"])(
+      "one from the owner's own files (%s) needs no sender",
+      async (source) => {
+        const id = await owe(db, entityId, file("scan", source), "2027-01-11")
+        await tick()
+        expect(slots()).toEqual([`bill:${String(id)}:2027-01-11`])
+      }
+    )
+
+    test("none counts from a document that a model was to be steered by", async () => {
+      const doc = file("scan", "upload")
+      await owe(db, entityId, doc, "2027-01-11")
+      await owe(db, entityId, doc, "2027-01-12", { suspected: true })
+      await tick()
+      expect(slots()).toEqual([])
+    })
   })
 })

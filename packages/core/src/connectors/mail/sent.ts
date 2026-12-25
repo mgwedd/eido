@@ -9,7 +9,7 @@ export const GMAIL_SENT_LABEL = "SENT"
 export const PROTON_SENT_FOLDER = "Sent"
 
 /** The connectors (and document sources) whose mail has a sent stream. */
-const MAIL_SOURCES = ["gmail", "proton"] as const
+export const MAIL_SOURCES = ["gmail", "proton"] as const
 const MAIL_SOURCE_LIST = MAIL_SOURCES.map((source) => `'${source}'`).join(", ")
 
 const COMPLETE_STREAM = "sent-complete"

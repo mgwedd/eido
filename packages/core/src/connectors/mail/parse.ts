@@ -1,5 +1,6 @@
-import PostalMime from "postal-mime"
-import type { Address, PostalMimeOptions } from "postal-mime"
+import PostalMime, { addressParser } from "postal-mime"
+import type { Address, Header, PostalMimeOptions } from "postal-mime"
+import { parseAddress } from "../../propose/draft-recipients"
 import { htmlToText, stripInvisible } from "./html-text"
 
 // Raw bytes from the gate are untrusted mail. postal-mime does the MIME work (multipart, transfer
@@ -19,7 +20,10 @@ export type ParsedMessage = {
   references: string[]
   subject: string
   date?: string
+  /** Of the first From header alone, for what is shown. `author` is the one to rely on. */
   from: Mailbox[]
+  /** The address in the From header, in lower case, when there is one header with one address. */
+  author?: string
   replyTo: Mailbox[]
   to: Mailbox[]
   cc: Mailbox[]
@@ -30,6 +34,8 @@ export type ParsedMessage = {
   precedence?: string
   /** Every Authentication-Results header, in message order, top first. */
   authenticationResults: string[]
+  /** Those of them that the receiving host wrote as the mail came in (`verdictsOf`). */
+  verdicts: string[]
   /** The HTML part as sent, for link checks only; never indexed. */
   html?: string
   /** The text part when there is one, otherwise the HTML part reduced to text. */
@@ -52,12 +58,43 @@ function bytes(content: ArrayBuffer | Uint8Array | string): Uint8Array {
     : new Uint8Array(content)
 }
 
+/**
+ * Who a mail says it is from, or null when it does not name one address. Both readers have to
+ * agree: one takes the first address of several without a comma, the other the last one with a name.
+ */
+function authorOf(headers: readonly Header[]): string | null {
+  const [from, ...more] = headers.filter(({ key }) => key === "from")
+  return from === undefined ||
+    more.length > 0 ||
+    addressParser(from.value).length !== 1
+    ? null
+    : parseAddress(from.value)
+}
+
+const AUTHENTICATION_RESULTS = "authentication-results"
+
+/**
+ * The Authentication-Results headers of the host that received the mail last. Proton writes one for
+ * each check, one after the other and right above its own Received header, below which everything
+ * came with the mail. Anywhere else only the topmost one is surely the host's.
+ */
+function verdictsOf(headers: readonly Header[]): string[] {
+  const start = headers.findIndex(({ key }) => key === AUTHENTICATION_RESULTS)
+  if (start === -1) return []
+  const rest = headers.slice(start)
+  const length = rest.findIndex(({ key }) => key !== AUTHENTICATION_RESULTS)
+  return rest
+    .slice(0, rest[length]?.key === "received" ? length : 1)
+    .map(({ value }) => value)
+}
+
 /** `options` are postal-mime's own limits (nesting depth, part count); its defaults apply without them. */
 export async function parseMessage(
   raw: Uint8Array,
   options?: PostalMimeOptions
 ): Promise<ParsedMessage> {
   const email = await PostalMime.parse(raw, options)
+  const author = authorOf(email.headers)
   const text =
     email.text ?? (email.html === undefined ? "" : htmlToText(email.html))
   return {
@@ -67,6 +104,7 @@ export async function parseMessage(
     subject: stripInvisible(email.subject ?? ""),
     ...(email.date === undefined ? {} : { date: email.date }),
     from: mailboxes(email.from),
+    ...(author === null ? {} : { author }),
     replyTo: mailboxes(email.replyTo),
     to: mailboxes(email.to),
     cc: mailboxes(email.cc),
@@ -87,8 +125,9 @@ export async function parseMessage(
       return value === undefined ? {} : { precedence: value }
     })(),
     authenticationResults: email.headers
-      .filter((header) => header.key === "authentication-results")
+      .filter((header) => header.key === AUTHENTICATION_RESULTS)
       .map((header) => header.value),
+    verdicts: verdictsOf(email.headers),
     ...(email.html === undefined ? {} : { html: email.html }),
     text: stripInvisible(text).trim(),
     attachments: email.attachments.map((a, index) => ({

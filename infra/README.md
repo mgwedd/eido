@@ -258,7 +258,7 @@ Bridge's certificate is self-signed. Export it from Bridge's settings ("Export T
 
 ### Capture the Authentication-Results header (#468)
 
-Core trusts a sender-authentication verdict only from the topmost `Authentication-Results` header, and only when its authserv-id matches `TRUSTED_AUTHSERV_IDS` in `packages/core/src/connectors/mail/auth-results.ts`. That list is a guess until it is checked against mail served by a real Bridge (#197). This is the owner's check, on the Mac, with the Bridge job loaded and logged in. Record the findings in #812 (Proton Bridge section); #468 moved there.
+Core trusts a sender-authentication verdict only from the topmost `Authentication-Results` header, and only when its authserv-id matches `TRUSTED_AUTHSERV_IDS` in `packages/core/src/connectors/mail/auth-results.ts`. That list is a guess until it is checked against mail served by a real Bridge (#197). Mail with no trusted verdict starts no routine (ADR 0026). This is the owner's check, on the Mac, with the Bridge job loaded and logged in. Record the findings in #812 (Proton Bridge section); #468 moved there.
 
 1. Pick one message in INBOX that came from outside Proton and that you do not mind reading in your terminal. If you can, pick a second one that failed or lacked SPF or DKIM.
 2. Open a STARTTLS session to Bridge's IMAP port (`EIDO_BRIDGE_IMAP_PORT`, from `info`). `-quiet` keeps the session readable; it does not check the certificate, which is acceptable only because the host is `127.0.0.1`:
@@ -281,7 +281,7 @@ Core trusts a sender-authentication verdict only from the topmost `Authenticatio
 4. From the output, write down only:
    - how many `Authentication-Results` headers there are, and which one is first;
    - the authserv-id, the first token of the first header's value, and whether it ends in `protonmail.ch` or `proton.me`;
-   - the method results, for example `spf=pass`, `dkim=pass`, `dmarc=pass`, without the properties after them.
+   - the method results, for example `spf=pass`, `dkim=pass`, `dmarc=pass`, and the names of the properties after them (`header.from`, `header.d`, `smtp.mailfrom`), without their values.
 
    If Bridge serves no `Authentication-Results` header at all, that is the finding.
 

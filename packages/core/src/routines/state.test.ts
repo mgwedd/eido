@@ -4,7 +4,6 @@ import { validateCoreApiRoutines } from "@eido/schemas"
 import type { GateRoutine } from "@eido/schemas"
 import { openIndex } from "../index/schema"
 import { activateDataLedger } from "../ledger/db"
-import { insertObligation } from "../ledger/index"
 import { LEDGER_MIGRATIONS } from "../ledger/migration"
 import { addDocs, ledgerFixture, sha } from "../ledger/ledger.test-support"
 import {
@@ -15,6 +14,7 @@ import {
   TODO,
   fakeRoutineGate,
   inForce,
+  owe,
   refusalOf,
   routine,
   runsOf,
@@ -122,22 +122,15 @@ test("a bill gives the next time of a routine that waits for one", async () => {
   const [docId = ""] = addDocs(db, [
     {
       sha256: sha("water"),
-      source: "gmail",
+      source: "upload",
       sourceRef: "water",
-      mime: "message/rfc822",
+      mime: "application/pdf",
       entityId,
       body: "Amount due",
     },
   ])
   for (const dueAt of ["2027-02-20", "2027-02-12", "2027-02-25"])
-    await insertObligation(db, {
-      entityId,
-      action: `Pay by ${dueAt}`,
-      dueAt,
-      status: "open",
-      docId,
-      span: { start: 0, end: 6 },
-    })
+    await owe(db, entityId, docId, dueAt)
   expect(stateOf({ when })?.next).toBe("2027-02-17T14:00:00.000Z")
 })
 

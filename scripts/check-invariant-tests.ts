@@ -184,6 +184,22 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: old mail starts nothing",
   ],
   [
+    "packages/core/src/routines/events.test.ts",
+    "invariant: another mail with the same Message-ID does not hold a mail back",
+  ],
+  [
+    "packages/core/src/routines/events.test.ts",
+    "invariant: a bill counts only from the owner's files or a sender eido can vouch for",
+  ],
+  [
+    "packages/core/src/routines/draft.test.ts",
+    "invariant: a name that a mail gave itself says nothing",
+  ],
+  [
+    "packages/core/src/connectors/mail/auth-results.test.ts",
+    "invariant: a host vouches for an author only with a check that passed for their domain",
+  ],
+  [
     "packages/core/src/routines/crash.test.ts",
     "invariant: a run cut off at any point happens once, and all of it",
   ],
