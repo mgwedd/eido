@@ -25,6 +25,7 @@ import { WriteRefusedError } from "./executor"
 import type { UpstreamResult, WriteRequest, WriteTransport } from "./executor"
 import {
   neverConnected,
+  NothingSentError,
   sendOutcomeUnknown,
   sentFromApproved,
 } from "./mail-send"
@@ -53,6 +54,8 @@ type Options = {
   now?: () => number
   random?: () => number
   sleep?: (ms: number) => Promise<void>
+  /** Told of each change Gmail took. */
+  onChanged?: () => void
 }
 
 const sleep = (ms: number): Promise<void> =>
@@ -186,7 +189,10 @@ async function call(
         return upstream
       },
     })
-    if (response.ok) return response
+    if (response.ok) {
+      if (init.method !== "GET") options.onChanged?.()
+      return response
+    }
     const body = response.status === 403 ? await response.text() : ""
     void response.body?.cancel().catch(() => undefined)
     if (isRateLimited(response.status, body) && retry < MAX_WRITE_RETRIES) {
@@ -670,65 +676,82 @@ export function gmailConversation(options: Options): ConversationCheck {
 }
 
 export function gmailWriteTransport(options: Options): WriteTransport {
-  return async (request: WriteRequest): Promise<UpstreamResult> => {
-    if (
-      request.intentKind === "email.draft" ||
-      request.intentKind === "email.send"
-    )
-      return sendMail(options, request)
-    if (
-      request.intentKind === "email.reply" ||
-      request.intentKind === "email.forward"
-    )
-      return sendReplyOrForward(options, request)
-    const ids = await requestedIds(request)
-    const write = () =>
-      call(options, request.url, request.connector, {
-        method: request.method,
-        body: request.body,
-      })
-    switch (request.intentKind) {
-      case "email.markRead": {
-        const prior = await labelsBefore(options, request.connector, ids)
-        await write()
-        const previouslyUnread = ids.filter((id) => prior[id]?.includes(UNREAD))
-        return { upstreamRef: null, result: { previouslyUnread } }
-      }
-      case "email.label":
-      case "email.archive":
-      case "email.trash": {
-        const priorLabels = await labelsBefore(options, request.connector, ids)
-        await write()
-        return { upstreamRef: null, result: { priorLabels } }
-      }
-      case "email.untrash": {
-        const body: unknown = JSON.parse(request.body)
-        if (!isRecord(body) || !Array.isArray(body["restores"]))
-          throw new Error("invalid Gmail untrash request")
-        for (const entry of body["restores"]) {
-          if (
-            !isRecord(entry) ||
-            typeof entry["messageId"] !== "string" ||
-            !Array.isArray(entry["labels"]) ||
-            !entry["labels"].every((label) => typeof label === "string")
-          )
-            throw new Error("invalid Gmail untrash request")
-          const labels = entry["labels"]
-          const wasTrashed = labels.includes("TRASH")
-          await call(options, request.url, request.connector, {
-            method: "POST",
-            body: JSON.stringify({
-              ids: [entry["messageId"]],
-              addLabelIds: labels,
-              ...(wasTrashed ? {} : { removeLabelIds: ["TRASH"] }),
-            }),
-          })
-        }
-        return { upstreamRef: null, result: {} }
-      }
-      default:
-        await write()
-        return { upstreamRef: null, result: {} }
+  return async (request) => {
+    let changed = false
+    try {
+      return await write(
+        { ...options, onChanged: () => (changed = true) },
+        request
+      )
+    } catch (error) {
+      throw neverConnected(error) && !changed
+        ? new NothingSentError(error)
+        : error
     }
+  }
+}
+
+async function write(
+  options: Options,
+  request: WriteRequest
+): Promise<UpstreamResult> {
+  if (
+    request.intentKind === "email.draft" ||
+    request.intentKind === "email.send"
+  )
+    return sendMail(options, request)
+  if (
+    request.intentKind === "email.reply" ||
+    request.intentKind === "email.forward"
+  )
+    return sendReplyOrForward(options, request)
+  const ids = await requestedIds(request)
+  const send = () =>
+    call(options, request.url, request.connector, {
+      method: request.method,
+      body: request.body,
+    })
+  switch (request.intentKind) {
+    case "email.markRead": {
+      const prior = await labelsBefore(options, request.connector, ids)
+      await send()
+      const previouslyUnread = ids.filter((id) => prior[id]?.includes(UNREAD))
+      return { upstreamRef: null, result: { previouslyUnread } }
+    }
+    case "email.label":
+    case "email.archive":
+    case "email.trash": {
+      const priorLabels = await labelsBefore(options, request.connector, ids)
+      await send()
+      return { upstreamRef: null, result: { priorLabels } }
+    }
+    case "email.untrash": {
+      const body: unknown = JSON.parse(request.body)
+      if (!isRecord(body) || !Array.isArray(body["restores"]))
+        throw new Error("invalid Gmail untrash request")
+      for (const entry of body["restores"]) {
+        if (
+          !isRecord(entry) ||
+          typeof entry["messageId"] !== "string" ||
+          !Array.isArray(entry["labels"]) ||
+          !entry["labels"].every((label) => typeof label === "string")
+        )
+          throw new Error("invalid Gmail untrash request")
+        const labels = entry["labels"]
+        const wasTrashed = labels.includes("TRASH")
+        await call(options, request.url, request.connector, {
+          method: "POST",
+          body: JSON.stringify({
+            ids: [entry["messageId"]],
+            addLabelIds: labels,
+            ...(wasTrashed ? {} : { removeLabelIds: ["TRASH"] }),
+          }),
+        })
+      }
+      return { upstreamRef: null, result: {} }
+    }
+    default:
+      await send()
+      return { upstreamRef: null, result: {} }
   }
 }

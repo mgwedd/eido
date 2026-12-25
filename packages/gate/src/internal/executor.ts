@@ -19,6 +19,7 @@ import { createHash, randomUUID } from "node:crypto"
 import type { FileHelper } from "./files/file-helper"
 import { approvedFileRoot } from "./files/file-roots"
 import { createFile, moveFile, trashFile } from "./files/file-ops"
+import { NothingSentError } from "./mail-send"
 import { outcomeUnknown, sentNothing } from "./session-bridge/client"
 import { append } from "./audit"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./bridge/config"
@@ -664,6 +665,15 @@ export function createExecutor(
       return refuse(id, direction, "session_unavailable")
     })
 
+  /** As `unsent`, for a write whose service was never reached: the owner can retry it. */
+  const unreached = (id: string, direction: Direction): ExecutionResult =>
+    atomically(db, () => {
+      db.prepare(
+        "DELETE FROM execution_attempts WHERE intent_id=? AND direction=?"
+      ).run(id, direction)
+      return refuse(id, direction, "connector_unavailable")
+    })
+
   /**
    * The request was sent and the gate gave up waiting for the answer (#893): the write may have
    * happened. It is recorded as outcome unknown, not as failed; the claim stays, so it is never
@@ -712,17 +722,19 @@ export function createExecutor(
   ): ExecutionResult =>
     sentNothing(error)
       ? unsent(id, direction, connector)
-      : outcomeUnknown(error)
-        ? unknown(id, direction)
-        : direction === "undo" &&
-            error instanceof WriteRefusedError &&
-            ["item_changed", "item_unreadable"].includes(error.code)
-          ? nothingUndone(id, error)
-          : fail(
-              id,
-              direction,
-              error instanceof WriteRefusedError ? error.code : code
-            )
+      : error instanceof NothingSentError
+        ? unreached(id, direction)
+        : outcomeUnknown(error)
+          ? unknown(id, direction)
+          : direction === "undo" &&
+              error instanceof WriteRefusedError &&
+              ["item_changed", "item_unreadable"].includes(error.code)
+            ? nothingUndone(id, error)
+            : fail(
+                id,
+                direction,
+                error instanceof WriteRefusedError ? error.code : code
+              )
 
   /**
    * The answer for a step that may not run now. One whose proposer the owner has since closed ends

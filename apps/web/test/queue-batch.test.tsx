@@ -148,7 +148,7 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       "the lapsed one never left"
     )
     expect(container.querySelector("[role=alert]")?.textContent).toBe(
-      "A proposal lapsed (Things · Add a to-do). Nothing was approved."
+      "Things · Add a to-do is no longer waiting, so nothing was approved yet."
     )
   })
 

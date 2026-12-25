@@ -9,6 +9,7 @@ import {
   bridgeConfig,
 } from "./internal/bridge/config"
 import type { BridgeConfig } from "./internal/bridge/config"
+import { settleRestored } from "./internal/restored"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
 import {
@@ -837,6 +838,9 @@ export async function runGate(
     log("keychain_unlocked")
   }
   const db: DatabaseSync = openControlDb(join(config.dataDir, CONTROL_DB_FILE))
+  // Before anything can be approved or run: what waited in a backup may have run since.
+  const restored = settleRestored(db)
+  if (restored !== undefined) log("database_restored", { letGo: restored })
   if (config.googleDailyRequests !== undefined)
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.

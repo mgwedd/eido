@@ -10,7 +10,13 @@ import type { Vault, VaultKey } from "../vault/vault"
 import { PROTON_CONNECTOR } from "./config"
 import type { BridgeConfig } from "./config"
 import { sendOutcomeUnknown } from "../mail-send"
-import { BridgeError, imapError, smtpError, smtpRefused } from "./errors"
+import {
+  BridgeError,
+  imapError,
+  notOpened,
+  smtpError,
+  smtpRefused,
+} from "./errors"
 
 // The gate's Proton Bridge adapter (#195): IMAP through imapflow, SMTP through nodemailer, both
 // to the configured loopback host and ports only. It exposes exactly the operations below:
@@ -352,7 +358,7 @@ export function createProtonBridge({
       await client.connect()
     } catch (error) {
       client.close()
-      throw await remember(imapError(error), secret)
+      throw await remember(notOpened(imapError(error)), secret)
     }
     try {
       return await work(client)
@@ -841,7 +847,7 @@ export function createProtonBridge({
         // on its way proves neither outcome.
         if (started && !smtpRefused(error))
           throw sendOutcomeUnknown("Bridge broke off during a send")
-        throw await remember(smtpError(error), secret)
+        throw await remember(notOpened(smtpError(error)), secret)
       } finally {
         transport.close()
       }

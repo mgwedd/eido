@@ -161,6 +161,9 @@ function QueueBatch({
     if (!prepared.ok) {
       const { code } = prepared.error
       if (code === "unauthenticated") return onUnauthenticated()
+      const gone =
+        code === "already_decided" || code === "not_found" || code === "lapsed"
+      if (gone) onSettled([])
       const intent = intents.find((i) => i.id === prepared.intentId)
       const name = intent
         ? exact(pendingLabel(intent, now, todos).title)
@@ -172,9 +175,7 @@ function QueueBatch({
             ? NO_CONNECTION
             : code === "payload_changed"
               ? `${name} does not match what Eido stored. Nothing was approved.`
-              : code === "already_decided" ||
-                  code === "not_found" ||
-                  code === "lapsed"
+              : gone
                 ? stopText(name, "gone")
                 : `${name} could not be loaded. Nothing was approved.`,
       })

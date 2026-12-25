@@ -351,22 +351,10 @@ describe("propose_email", () => {
     }
   )
 
-  it.each([
-    ["Gmail refused it", () => new Response("", { status: 400 })],
-    [
-      "the connection never opened",
-      () =>
-        new TypeError("fetch failed", {
-          cause: Object.assign(new Error("no"), {
-            code: "ECONNREFUSED",
-            syscall: "connect",
-          }),
-        }),
-    ],
-  ])("says that it was not sent when %s", async (_, answer) => {
+  it("says that it was not sent when Gmail refused it", async () => {
     const m = await made()
     const { id } = await m.email()
-    m.gmail.answer = answer
+    m.gmail.answer = () => new Response("", { status: 400 })
     m.approve(id)
     expect((await m.execute(id)).ok).toBe(false)
     expect(await m.status(id)).toEqual({
@@ -374,6 +362,31 @@ describe("propose_email", () => {
         { proposalId: id, state: "failed", reason: "upstream_error" },
       ],
     })
+  })
+
+  it("keeps the approval when the connection never opened, and sends it once on the retry", async () => {
+    const m = await made()
+    const { id } = await m.email()
+    m.gmail.answer = () =>
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("no"), {
+          code: "ECONNREFUSED",
+          syscall: "connect",
+        }),
+      })
+    m.approve(id)
+    expect(await m.execute(id)).toEqual({
+      ok: false,
+      code: "connector_unavailable",
+    })
+    expect(await m.status(id)).toEqual({
+      proposals: [{ proposalId: id, state: "approved" }],
+    })
+    m.gmail.answer = () => Response.json({ id: "sent-1" })
+    expect((await m.execute(id)).ok).toBe(true)
+    expect((await m.execute(id)).ok).toBe(true)
+    // The try that never left the Mac, and the one that went.
+    expect(m.gmail.sent).toHaveLength(2)
   })
 
   it("answers a repeated proposal with the one that waits", async () => {
@@ -482,6 +495,21 @@ describe("the email rules", () => {
       "intent.email_rule.known_address"
     )
     expect((await m.email({ to: ["new@example.com"] })).state).toBe("pending")
+  })
+
+  it("name an email that went already by the new key too, so the key makes no second one later", async () => {
+    const m = await made(2)
+    const first = await m.email()
+    m.approve(first.id)
+    await m.execute(first.id)
+    const key = { request_key: "a-new-key-0001" }
+    expect(await m.email(key)).toMatchObject({ id: first.id, duplicate: true })
+    vi.setSystemTime(START + 90 * HOUR)
+    expect(await m.email(key)).toMatchObject({
+      id: first.id,
+      state: "executed",
+    })
+    expect(m.gmail.sent).toHaveLength(1)
   })
 
   it("never send the same email twice without the owner, however long ago it went", async () => {

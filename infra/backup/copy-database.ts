@@ -35,11 +35,22 @@ export function applyOwnership(
 }
 
 /**
+ * The `application_id` a copy of the gate's database carries. The gate reads it as "this file came
+ * out of a backup" and lets go of what waited then (packages/gate/src/internal/restored.ts names
+ * the same number: infra may not import gate internals).
+ */
+export const COPY_MARK = 0x6569646f
+
+/**
  * Copies `source` to `dest` and checks the copy. Never creates `source`: a missing database
  * is an error, not an empty copy. Replaces an existing `dest`. The copy keeps the source's
- * owner, group and mode.
+ * owner, group and mode. `mark` writes COPY_MARK into the copy, never into the source.
  */
-export function copyDatabase(source: string, dest: string): void {
+export function copyDatabase(
+  source: string,
+  dest: string,
+  { mark = false }: { mark?: boolean } = {}
+): void {
   if (!existsSync(source))
     throw new BackupError(`database not found: ${source}`)
   rmSync(dest, { force: true })
@@ -52,8 +63,9 @@ export function copyDatabase(source: string, dest: string): void {
   } finally {
     live.close()
   }
-  const copy = new DatabaseSync(dest, { readOnly: true })
+  const copy = new DatabaseSync(dest)
   try {
+    if (mark) copy.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
     const result = integrityCheck(copy)
     if (result !== "ok")
       throw new BackupError(

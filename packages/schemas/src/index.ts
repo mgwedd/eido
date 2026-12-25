@@ -502,6 +502,7 @@ export {
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
 export {
+  APPROVAL_LASTS_MS,
   KIND_LIFETIME,
   LAPSE_REASONS,
   isLapseReason,

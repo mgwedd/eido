@@ -156,6 +156,7 @@ const LABELS = {
   "recovery.completed": "Account recovery finished",
   "recovery.complete_refused": "Refused to finish account recovery",
   "recovery.cancelled": "You cancelled an account recovery",
+  "control.restored": "eido was restored from a backup, and what waited was let go",
   "control.epoch_established": "Signed settings were started afresh",
   "control.keychain_locked": "The Mac's keychain was locked",
   "control.keychain_lock_cleared": "The Mac's keychain was unlocked",

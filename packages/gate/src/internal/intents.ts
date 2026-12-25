@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import {
   appleEventDatesError,
+  APPROVAL_LASTS_MS,
   isLapseReason,
   KIND_ACCESS,
   lapseOf,
@@ -208,9 +209,10 @@ const EDGES: Readonly<
   },
   pending: { approved: ["approver"], rejected: ["approver", "system"] },
   // The owner's answer for a write with an unknown outcome (#981) takes the same two edges.
+  // The gate itself ends one that never began to run (`letGo`).
   approved: {
     executed: ["executor", "approver"],
-    failed: ["executor", "approver"],
+    failed: ["executor", "approver", "system"],
   },
   rejected: {},
   executed: {},
@@ -1148,18 +1150,25 @@ export function lapseFor(
 ): { at: number; reason: GateLapseReason } | undefined {
   const row = db
     .prepare(
-      "SELECT payload_json, created_at, event_start FROM intents WHERE id = ?"
+      `SELECT i.payload_json, i.created_at, i.event_start,
+         (SELECT MAX(a.ts) FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
+          WHERE e.intent_id = i.id AND i.state = 'approved' AND i.tier = 'approval'
+            AND e.to_state = 'approved') AS approved_at
+       FROM intents i WHERE i.id = ?`
     )
     .get(intentId)
   if (row === undefined) return undefined
   const checked = check(JSON.parse(String(row["payload_json"])))
-  return checked.ok
-    ? lapseOf(
-        checked.intent,
-        Date.parse(String(row["created_at"])),
-        optionalText(row["event_start"]) ?? undefined
-      )
-    : undefined
+  if (!checked.ok) return undefined
+  const lapse = lapseOf(
+    checked.intent,
+    Date.parse(String(row["created_at"])),
+    optionalText(row["event_start"]) ?? undefined
+  )
+  const approvedAt = optionalText(row["approved_at"])
+  const until =
+    approvedAt === null ? NaN : Date.parse(approvedAt) + APPROVAL_LASTS_MS
+  return until < lapse.at ? { at: until, reason: "lapsed_approval_old" } : lapse
 }
 
 /** Why an intent has lapsed by `now` on its own time, or undefined while it has not. */
@@ -1172,18 +1181,55 @@ export function lapsedBy(
   return lapse !== undefined && lapse.at <= now ? lapse.reason : undefined
 }
 
-/** Lets go of a waiting intent whose time is up, and says why, or undefined when it still waits. */
+/** Approved, and no run has claimed it: nothing of it was sent. A field's answer never runs. */
+const NOT_BEGUN = `state = 'approved' AND kind <> 'confirm.field' AND NOT EXISTS (
+  SELECT 1 FROM execution_attempts t WHERE t.intent_id = intents.id AND t.direction = 'execute')`
+
+/** Everything that waits, for the owner's yes or, once they gave it, for a chance to run. */
+export function unfinished(db: DatabaseSync): string[] {
+  return db
+    .prepare(
+      `SELECT id FROM intents WHERE state = 'pending' OR (${NOT_BEGUN}) ORDER BY created_at, rowid`
+    )
+    .all()
+    .map((row) => String(row["id"]))
+}
+
+/** Ends an intent that has not begun to run, whether or not the owner had approved it. */
+export function letGo(
+  db: DatabaseSync,
+  intentId: string,
+  reason: string
+): boolean {
+  return atomically(db, () => {
+    if (
+      decidePending(db, intentId, "rejected", "system", { reason }) !==
+      undefined
+    )
+      return true
+    if (
+      db
+        .prepare(`SELECT 1 FROM intents WHERE id = ? AND ${NOT_BEGUN}`)
+        .get(intentId) === undefined
+    )
+      return false
+    transition(db, intentId, "failed", "system", reason)
+    return true
+  })
+}
+
+/**
+ * Lets go of an intent whose time is up before it ran, and says why, or undefined when it still
+ * waits, has begun to run, or is over.
+ */
 export function expireLapsed(
   db: DatabaseSync,
   intentId: string,
   now: number
 ): GateLapseReason | undefined {
   return atomically(db, () => {
-    if (stored(db, intentId)?.state !== "pending") return undefined
     const reason = lapsedBy(db, intentId, now)
-    return reason !== undefined &&
-      decidePending(db, intentId, "rejected", "system", { reason }) !==
-        undefined
+    return reason !== undefined && letGo(db, intentId, reason)
       ? reason
       : undefined
   })
@@ -1191,10 +1237,7 @@ export function expireLapsed(
 
 /** `expireLapsed` for everything that waits: before it is listed or counted, and every minute. */
 export function expireAllLapsed(db: DatabaseSync, now: number): number {
-  return db
-    .prepare("SELECT id FROM intents WHERE state = 'pending'")
-    .all()
-    .filter((row) => expireLapsed(db, String(row["id"]), now) !== undefined)
+  return unfinished(db).filter((id) => expireLapsed(db, id, now) !== undefined)
     .length
 }
 
