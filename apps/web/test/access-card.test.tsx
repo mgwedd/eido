@@ -297,6 +297,14 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
 })
 
+test("a link to one rule is not answered with the list of all new defaults, which stays one press away", async () => {
+  openGate(due)
+  await show({ thing: "area:todos", party: "claude" })
+  expect(container.textContent).not.toContain("Let Claude have this?")
+  await press("See the new defaults")
+  expect(container.textContent).toContain("Let Claude have this?")
+})
+
 test("coming back reads the rules again, and a draft stays over them", async () => {
   const worker = new EventTarget()
   vi.stubGlobal("navigator", { serviceWorker: worker, userAgent: "" })

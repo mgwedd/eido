@@ -50,8 +50,8 @@ export default function AccessCard({
   const open = useOpenThing()
   const [load, setLoad] = React.useState<Load>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
-  /** Whether the list shows: what the link asked, until it is answered or put off. */
-  const [listed, setListed] = React.useState(true)
+  /** The list of new defaults: shown when it is due, asked for from the rules, or answered or put off. */
+  const [listed, setListed] = React.useState<"due" | "asked" | "closed">("due")
   /** What the owner's answer to the list came to, said over the rules. */
   const [answered, setAnswered] = React.useState<BarNotice>()
   /** Counts the changes sent, so that a read from before one is not taken for what is in force. */
@@ -109,8 +109,12 @@ export default function AccessCard({
       const adopt = (next: GateAccessView) =>
         setLoad({ status: "ready", view: next })
       const asked = params["review"] === "1"
-      const due = listed && view.verified && (asked || view.review)
       const start = startAt(view, params)
+      // Someone who came for one row gets that row; the list of new defaults is one press away.
+      const due =
+        view.verified &&
+        (listed === "asked" ||
+          (listed === "due" && (asked || (view.review && start === undefined))))
       if (
         due &&
         accessOffers(
@@ -130,10 +134,10 @@ export default function AccessCard({
                   ? savedNotice("passkey")
                   : { role: "status", text: "Kept as it was." }
               )
-              setListed(false)
+              setListed("closed")
             }}
             onStale={adopt}
-            onSkip={() => setListed(false)}
+            onSkip={() => setListed("closed")}
           />
         )
       return (
@@ -153,7 +157,7 @@ export default function AccessCard({
               ? {
                   onReview: () => {
                     setAnswered(undefined)
-                    setListed(true)
+                    setListed("asked")
                   },
                 }
               : {})}
