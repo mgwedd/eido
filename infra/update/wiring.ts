@@ -37,6 +37,7 @@ import { logFrom, startRunner } from "./runner.ts"
 import { readUpdateState } from "./state.ts"
 import { terminalUpdate } from "./terminal.ts"
 import { trial } from "./trial.ts"
+import { runnerRoot } from "./version.ts"
 
 const layoutOf = (stack: Deps): AppLayout =>
   appLayout(
@@ -137,7 +138,7 @@ const createJournal =
 
 const start = (stack: Deps, layout: AppLayout, fresh: boolean): number =>
   startRunner({
-    repoRoot: stack.repoRoot,
+    repoRoot: runnerRoot(stack.repoRoot, layout.current),
     nodePath: stack.nodePath,
     layout,
     // `pnpm stack:update` puts the checkout's own commands first on it.

@@ -65,6 +65,16 @@ export const hasParts = (dir: string): boolean =>
   ) &&
   (!isFinished(dir) || existsSync(join(dir, "apps", "web", WEB_LIVE_DIR)))
 
+/**
+ * Where the runner is started from by code at `repoRoot`: there, unless that is a version which is not
+ * whole. It is being made again then, and `current` names a whole one until that is done.
+ */
+export const runnerRoot = (repoRoot: string, current: string): string =>
+  versionOf(repoRoot) === undefined ||
+  (isFinished(repoRoot) && hasParts(repoRoot))
+    ? repoRoot
+    : current
+
 /** Whether `dir` was built to its end, with the web settings as they are now. */
 export const isBuilt = (dir: string, webEnv: string): boolean =>
   readText(markOf(dir))?.trim() === webSettings(webEnv)

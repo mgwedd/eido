@@ -137,6 +137,7 @@ set -e
 [ "$(cat "$HOME/held-back-packages" 2>/dev/null)" != "$(git rev-parse HEAD)" ] || { echo "no answer from the registry" >&2; exit 1; }
 case "$1" in
   install)
+    while [ "$(cat "$HOME/held-install" 2>/dev/null)" = "$(git rev-parse HEAD)" ]; do sleep 0.1; done
     mkdir -p node_modules infra/node_modules/@eido apps/web/node_modules/next/dist/bin
     ln -sfn "${REPO}/packages/schemas" infra/node_modules/@eido/schemas
     ln -sfn "${REPO}/packages/gate" infra/node_modules/@eido/gate
@@ -531,6 +532,13 @@ export async function createRehearsal() {
     startable: () =>
       existsSync(join(app, "current", "apps", "web", ".next-live")) &&
       existsSync(join(app, "current", "infra", "stack", "bin.ts")),
+    /** Damages the settings as a typing error does; returns what puts them right. */
+    breakSettings: () => {
+      const path = join(stackDir, "stack.env")
+      const text = readFileSync(path, "utf8")
+      writeFileSync(path, `${text}EIDO_ASSISTANT_SURFACES='status\n`)
+      return () => writeFileSync(path, text)
+    },
     webEnv: (text: string) =>
       write(join(stackDir, "web.env.local"), text, 0o600),
     /** Whether launchd has the login agent's job. */
@@ -558,11 +566,11 @@ export async function createRehearsal() {
         ? /"phase":"([a-z-]+)"/.exec(readFileSync(path, "utf8"))?.[1]
         : undefined
     },
-    /** Has the build of a commit, or the tidying after an update, wait until it is let go. */
-    hold: (what: "build" | "tidy", commit = "") =>
+    /** Has the packages or the build of a commit, or the tidying after an update, wait until it is let go. */
+    hold: (what: "install" | "build" | "tidy", commit = "") =>
       write(join(home, `held-${what}`), commit),
     letGo: () => {
-      for (const what of ["build", "tidy"])
+      for (const what of ["install", "build", "tidy"])
         rmSync(join(home, `held-${what}`), { force: true })
     },
     plist: () =>

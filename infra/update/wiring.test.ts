@@ -23,7 +23,9 @@ import { makeApp, pointCurrent, writeWhole } from "./files.ts"
 import { EMPTY_HISTORY, formatHistory } from "./history.ts"
 import { formatJournal, type Journal } from "./journal.ts"
 import { appLayout, versionDir } from "./layout.ts"
+import { until } from "./rehearsal.test-support.ts"
 import { ID, NEW, OLD } from "./test-support.ts"
+import { markBuilt, markUnfinished, webSettings } from "./version.ts"
 import {
   commitAtStart,
   readCredential,
@@ -212,6 +214,43 @@ posix("the supervisor's part", () => {
     expect(isCurrent(versionDir(layout, NEW))).toBe(true)
     expect(isCurrent(versionDir(layout, OLD))).toBe(false)
     expect(isCurrent("/checkout")).toBe(false)
+  })
+
+  it("goes on with an update from a version that is whole, while its own is made again", async () => {
+    const { stack, layout } = stackOn()
+    makeApp(layout)
+    const own = versionDir(layout, OLD)
+    for (const commit of [OLD, NEW]) {
+      const version = versionDir(layout, commit)
+      mkdirSync(join(version, "infra", "stack"), { recursive: true })
+      writeFileSync(join(version, "infra", "stack", "bin.ts"), "")
+      mkdirSync(join(version, "apps", "web", ".next-live"), { recursive: true })
+      mkdirSync(join(version, "node_modules"))
+      markBuilt(version, webSettings(layout.webEnv))
+    }
+    pointCurrent(layout, NEW)
+    const nodePath = join(dir, "node")
+    const ran = join(dir, "ran")
+    writeFileSync(nodePath, `#!/bin/sh\necho "$@" > "${ran}"\n`, {
+      mode: 0o755,
+    })
+    const startsFrom = async (repoRoot: string) => {
+      rmSync(ran, { force: true })
+      supervisorUpdates({
+        stack: { ...stack, repoRoot, nodePath },
+        uid,
+        log: () => undefined,
+      }).recover()
+      const args = () => (existsSync(ran) ? readFileSync(ran, "utf8") : "")
+      await until("the runner", 10_000, () => args().endsWith("\n"))
+      return args().split(" ").at(-1)?.trim()
+    }
+    const runner = (root: string) => join(root, "infra/update/runner-main.ts")
+    expect(await startsFrom(own)).toBe(runner(own))
+    expect(await startsFrom("/checkout")).toBe(runner("/checkout"))
+    // Its packages are being installed again.
+    markUnfinished(own)
+    expect(await startsFrom(own)).toBe(runner(layout.current))
   })
 
   it("removes old versions, but never while an update runs", async () => {

@@ -37,6 +37,13 @@ const over = (result: string) =>
     }
   )
 
+/** The runner and its parent die at once. */
+function killRunner() {
+  for (const pid of mac.processes())
+    if (mac.commandLine(pid).includes("runner-main"))
+      process.kill(pid, "SIGKILL")
+}
+
 /** Looks for a newer version; a supervisor asks GitHub once a minute at most, so a new one does. */
 async function look() {
   mac.restartSupervisor()
@@ -362,6 +369,32 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     expect(mac.query("gate", "PRAGMA user_version")).toBe(schema)
   }, 120_000)
 
+  it("finishes making that version again when everything that did is killed", async () => {
+    const good = mac.current() ?? ""
+    mac.lose("apps/web/node_modules")
+    const bad = mac.commit(
+      { schema: 4, gate: "fails", third: 7 },
+      "fix: worse than ever"
+    )
+    mac.checks.set(bad, "success")
+    mac.hold("install", good)
+    expect((await approve()).answer.status).toBe(202)
+    const inHome = (what: string) =>
+      mac.processes().filter((pid) => mac.commandLine(pid).includes(what))
+    const installs = () => inHome("/bin/pnpm\0install")
+    await until(
+      "its packages again",
+      60_000,
+      () => mac.current() === bad && installs().length > 0
+    )
+    killRunner()
+    for (const pid of installs()) process.kill(pid, "SIGKILL")
+    mac.letGo()
+    await over("went_back")
+    expect(mac.current()).toBe(good)
+    expect(await mac.served()).toBe(good)
+  }, 120_000)
+
   it("stops a part of the trial that nothing says is running before it puts the databases back", async () => {
     const good = mac.current()
     const schema = mac.query("gate", "PRAGMA user_version")
@@ -424,9 +457,18 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     await until("the login agent in the trial", 30_000, () => {
       return mac.phase() === "trying" && mac.agentLoaded()
     })
-    for (const pid of mac.processes())
-      if (mac.commandLine(pid).includes("runner-main"))
-        process.kill(pid, "SIGKILL")
+    const putRight = mac.breakSettings()
+    killRunner()
+    // The end of the update starts eido, so nobody is told that it stays stopped.
+    const stopped = mac.stack("stop")
+    expect(stopped.code, stopped.text).toBe(1)
+    expect(stopped.text).toContain("pnpm stack:update to finish it")
+    // Nobody can finish it without the settings, and those who tried do not pile up meanwhile.
+    const before = mac.log().length
+    await until("the end of those who tried", 40_000, () =>
+      mac.log().slice(before).includes("the login agent goes on with it")
+    )
+    putRight()
     await over("went_back")
     expect(await mac.served()).toBe(good)
     expect(mac.query("gate", "PRAGMA user_version")).toBe(3)

@@ -2,13 +2,13 @@
 // it. Start it only through `startRunner`.
 import { spawn, type ChildProcess } from "node:child_process"
 
-import { withStackSettings } from "../stack/cli.ts"
+import { withStackSettings, type Deps } from "../stack/cli.ts"
 import { logDirOf, stackDirOf } from "../stack/config.ts"
 import { stackEffects } from "../stack/effects.ts"
 import { realMac } from "./effects.ts"
-import { appLayout, versionOf } from "./layout.ts"
+import { appLayout } from "./layout.ts"
 import { FRESH, runnerArgs, watchWorker, work, WORKER } from "./runner.ts"
-import { hasParts } from "./version.ts"
+import { runnerRoot } from "./version.ts"
 
 const uid = process.getuid?.()
 if (process.platform === "win32" || uid === undefined) {
@@ -31,17 +31,16 @@ const layout = appLayout(
   stackDirOf(platform, env, home),
   logDirOf(platform, env, home)
 )
-const theMac = () =>
-  realMac({
-    stack: withStackSettings(stackEffects()),
-    layout,
-    uid,
-    signal: abort.signal,
-  })
+const macOf = (stack: Deps) =>
+  realMac({ stack, layout, uid, signal: abort.signal })
 
 if (process.argv.includes(WORKER)) {
   // A command that never ends would otherwise keep the process after the update is over.
-  process.exit(await work(theMac(), fresh, onStop, () => abort.abort()))
+  process.exit(
+    await work(macOf(withStackSettings(stackEffects())), fresh, onStop, () =>
+      abort.abort()
+    )
+  )
 }
 
 let worker: ChildProcess | undefined
@@ -54,10 +53,7 @@ process.exit(
         worker = spawn(
           process.execPath,
           runnerArgs(
-            // Its own version may be half made again, and then `current` names a whole one.
-            versionOf(repoRoot) === undefined || hasParts(repoRoot)
-              ? repoRoot
-              : layout.current,
+            runnerRoot(repoRoot, layout.current),
             WORKER,
             ...(first ? [FRESH] : [])
           ),
@@ -66,7 +62,9 @@ process.exit(
         worker.once("error", () => resolve(1))
         worker.once("exit", (code) => resolve(code))
       }),
-    handOver: () => theMac().loadAgent(),
+    // Without the settings: while those are damaged the worker dies, and this must not wait for them
+    // too, since the login agent's supervisor starts another one all the while.
+    handOver: () => macOf(stackEffects()).loadAgent(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     out: (line) => console.log(line),
   })
