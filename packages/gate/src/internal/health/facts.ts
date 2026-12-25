@@ -14,6 +14,7 @@ import type { Vault, VaultKey } from "../vault/vault"
 import { accessFacts } from "./access"
 import { connectionFacts } from "./connections"
 import type { CoreFacts } from "./core-facts"
+import { inboxFacts } from "./inbox"
 import {
   activityFacts,
   alertFacts,
@@ -195,6 +196,7 @@ export async function healthFacts(input: HealthSources): Promise<Fact[]> {
       })
     ),
     area("companies", () => companyFacts(db, stored, seen)),
+    area("inbox", () => inboxFacts(db, configured.gmail.write)),
     area("claude", () => claudeFacts(seen, configured.assistant)),
     area("access", () => accessFacts(db, configured.assistant)),
   ])

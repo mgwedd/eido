@@ -871,6 +871,24 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
       )
       .get(RESTORED_ACTION, id, began) !== undefined
 
+  /**
+   * Makes a job that another process left behind this one's own. The audit line keeps an update that
+   * fails from putting back the database from before it (ADR 0025): that copy would not know which
+   * messages were changed since, and so could not undo them.
+   */
+  function takeOver(id: string): void {
+    db.prepare("UPDATE mail_sort_runs SET runner = ? WHERE intent_id = ?").run(
+      runner,
+      id
+    )
+    append(db, {
+      actor: "executor",
+      action: "mail.sort.resumed",
+      target: id,
+      detailHash: payloadHash({ resumed: true }),
+    })
+  }
+
   /** The checks before a run starts, and its row. Returns what to work on, or how it already ended. */
   function begin(id: string): Work | ExecutionResult {
     const run = readRun(db, id)
@@ -890,9 +908,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
         return finishRun(id, RESTORED_REASON)
       const from = workOf(id)
       if ("ok" in from) return finishRun(id, from.code)
-      db.prepare(
-        "UPDATE mail_sort_runs SET runner = ? WHERE intent_id = ?"
-      ).run(runner, id)
+      takeOver(id)
       return from
     }
     if (stored.state !== "approved")
@@ -1018,10 +1034,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
         ? errorOf(RESTORED_REASON)
         : workOf(id)
       if ("ok" in known) finishUndo(id, known.code)
-      else
-        db.prepare(
-          "UPDATE mail_sort_runs SET runner = ? WHERE intent_id = ?"
-        ).run(runner, id)
+      else takeOver(id)
       return known
     })
     if (!("ok" in from)) void launch(id, "undo", from)

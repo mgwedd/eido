@@ -128,6 +128,8 @@ describe("healthFacts", () => {
       "ai-companies.rules": "off",
       "files.folders": "none",
       "messages.conversations": "off",
+      "inbox.mailbox": "off",
+      "inbox.batch": "none",
     })
     expect(facts.filter(({ check }) => sourceOf(check) !== "gate")).toEqual([])
     expect(new Set(facts.map(({ check }) => check)).size).toBe(facts.length)

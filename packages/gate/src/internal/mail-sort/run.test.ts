@@ -468,6 +468,43 @@ describe("a gate that stops in the middle", () => {
   })
 })
 
+describe("a gate that starts again", () => {
+  it("writes down that it took a clearing over, and an undo, once each", async () => {
+    const w = open(45, 10)
+    const id = approved(w, twoGroups(45, 5))
+    w.box.at = (step) => (step === "changed" ? never() : undefined)
+    void w.gate().execute(id)
+    await settled()
+    expect(actions(w, id)).toEqual(["execute.started"])
+
+    w.box.at = () => undefined
+    const next = w.gate()
+    next.resume()
+    next.resume()
+    await next.execute(id)
+    expect(actions(w, id)).toEqual([
+      "execute.started",
+      "mail.sort.resumed",
+      "execute",
+    ])
+
+    w.box.at = (step) => (step === "undo" ? never() : undefined)
+    expect(next.undo(id).ok).toBe(true)
+    await settled()
+    w.box.at = () => undefined
+    const last = w.gate()
+    last.resume()
+    await settled()
+    expect(statusOf(last, id).state).toBe("undone")
+    expect(actions(w, id).slice(3)).toEqual([
+      "undo.started",
+      "mail.sort.resumed",
+      "undo",
+    ])
+    await last.close()
+  })
+})
+
 describe("a mailbox that does not answer", () => {
   it("is asked again until it does, with longer and longer waits", async () => {
     const wanted = await undisturbed(45, 10)

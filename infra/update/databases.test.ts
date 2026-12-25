@@ -91,6 +91,16 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     expect(databaseState(path)).toEqual({ path, there: true, schema: "4.12" })
   })
 
+  it("counts a clearing of the inbox that the new version went on with", () => {
+    change(GATE)
+    change("ALTER TABLE audit_log ADD COLUMN action TEXT")
+    change("ALTER TABLE audit_log ADD COLUMN actor TEXT")
+    change(
+      "INSERT INTO audit_log VALUES (2, 'c', 'd', 'mail.sort.resumed', 'executor')"
+    )
+    expect(nothingDecided(path, "1:a:b")).toBe(false)
+  })
+
   it("knows a start from anything the owner or eido decided since", () => {
     const log = (seq: number, action: string, actor = "system") =>
       change(
@@ -246,6 +256,8 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
           "collection_members",
           "mail_sender_marks",
           "message_clears",
+          "catch_up_groups",
+          "catch_up_senders",
           "password_finds",
           "password_notice",
           "document_types",
@@ -285,6 +297,9 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
       "INSERT INTO mail_sender_marks VALUES ('news@example.com', 't2')",
       "INSERT INTO message_clears VALUES ('c', 't2', 1, '[]')",
       "UPDATE message_clears SET through_at = 't3'",
+      "INSERT INTO catch_up_groups VALUES ('news', NULL, 0, NULL)",
+      "UPDATE catch_up_groups SET name = 'Newsletters'",
+      "INSERT INTO catch_up_senders VALUES ('news@example.com', 'news', 't2')",
       "UPDATE password_finds SET seen_at = 't2'",
       "UPDATE password_notice SET off_at = 't2'",
       "INSERT INTO ask_leanings_reset VALUES (1, 't2')",

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { hasHidden, plainName } from "@eido/schemas"
-import type { CoreApiCatchUp, Logger } from "@eido/schemas"
+import type { CheckCode, CoreApiCatchUp, Logger } from "@eido/schemas"
 import type { ConnectorHealthReader } from "../connectors/health-aware-sync"
 import { connectorProbeDue } from "../connectors/health"
 import { InferenceError } from "../inference/errors"
@@ -72,6 +72,8 @@ export interface EmailCatchUpDeps {
 }
 
 export interface EmailCatchUp extends CatchUpArea {
+  /** How the last read went, for the doctor (ADR 0025); undefined without a mail account. */
+  health: () => CheckCode<"inbox.read"> | undefined
   /** Asks the gate about the batches that have not ended yet. */
   tick: () => Promise<void>
   /** Resolves once nothing runs in the background. */
@@ -134,6 +136,8 @@ export function createEmailCatchUp(deps: EmailCatchUpDeps): EmailCatchUp {
   const log = deps.log ?? (() => undefined)
   const abort = new AbortController()
   const problems = new Map<string, Problem>()
+  /** The accounts whose last read failed although the gate could reach them. */
+  const broken = new Set<string>()
   let snapshot: Snapshot | undefined
   /** The owner asked for the read that is going on, or it is the first. */
   let asked = false
@@ -237,8 +241,10 @@ export function createEmailCatchUp(deps: EmailCatchUpDeps): EmailCatchUp {
       if (problem !== null) return
       const listing = await account.readInbox(onProgress, abort.signal)
       await storeInbox(db, account, listing, startedAt)
+      broken.delete(key)
     } catch (error) {
       problems.set(key, "unreachable")
+      if (!abort.signal.aborted) broken.add(key)
       failed("catch_up_read_failed", account, error)
       return
     }
@@ -524,6 +530,16 @@ export function createEmailCatchUp(deps: EmailCatchUpDeps): EmailCatchUp {
         : updateSender(sender)
     },
     clear: (request) => clearGroups(batchDeps, current().groups, request),
+    health: () => {
+      const known = new Set(deps.accounts().map(accountKey))
+      if (known.size === 0) return undefined
+      if ([...broken].some((key) => known.has(key))) return "failing"
+      return inboxReads(db).some(({ source, mailbox }) =>
+        known.has(accountKey({ source, id: mailbox }))
+      )
+        ? "read"
+        : "never"
+    },
     tick: () => follow("open"),
     idle: async () => {
       await following

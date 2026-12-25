@@ -2242,6 +2242,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         },
         pickedFolders: async () => (await files.roots()).roots.length,
         connections: gate.getConnectorHealth,
+        ...(catchUp === undefined ? {} : { inbox: catchUp.health }),
         ...(simplefin === undefined ? {} : { accounts: simplefin.accounts }),
       }),
       log,

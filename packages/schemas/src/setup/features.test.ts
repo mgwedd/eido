@@ -134,6 +134,7 @@ const CARDS = [
   "devices",
   "drive",
   "folders",
+  "inbox",
   "messages",
   "model",
   "pass",

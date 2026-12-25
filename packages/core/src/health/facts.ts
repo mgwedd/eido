@@ -93,6 +93,8 @@ export type CoreHealthInput = {
   reads: { calendars: boolean; folders: boolean }
   pickedFolders: () => Promise<number>
   connections: () => Promise<GateConnectorHealth["connectors"]>
+  /** How the last read of the inbox went; undefined while there is none to read. */
+  inbox?: () => CheckCode<"inbox.read"> | undefined
   /** Bank accounts, when SimpleFIN is on. */
   accounts?: () => { stored: number; waiting: number; bankProblem: boolean }
   now?: () => number
@@ -156,6 +158,7 @@ export function createCoreHealth(
     const waiting = input.waitingFiles()
     const model = input.model()
     const accounts = input.accounts?.()
+    const inbox = input.inbox?.()
     return [
       ...facts,
       ...(await readingFacts()),
@@ -173,6 +176,7 @@ export function createCoreHealth(
           ? fact("search.index", "behind", String(waiting))
           : fact("search.index", "ok"),
       ...(model === undefined ? [] : [fact("model.use", model)]),
+      ...(inbox === undefined ? [] : [fact("inbox.read", inbox)]),
       ...(accounts === undefined || accounts.stored === 0
         ? []
         : [

@@ -11,6 +11,7 @@ import { clean } from "./clean"
 import { files } from "./files"
 import { gmail } from "./gmail"
 import { googleDrive } from "./google-drive"
+import { inbox } from "./inbox"
 import { iphone } from "./iphone"
 import { mac } from "./mac"
 import { messages } from "./messages"
@@ -42,6 +43,7 @@ export const FEATURES = [
   protonMail,
   protonCalendar,
   gmail,
+  inbox,
   googleDrive,
   apple,
   things,

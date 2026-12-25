@@ -178,6 +178,17 @@
     "title": "Sign in to draft, send and archive"
   },
   {
+    "step": "inbox/mailbox",
+    "version": 1,
+    "title": "Let eido clear your inbox"
+  },
+  {
+    "step": "inbox/first-read",
+    "version": 1,
+    "title": "Look over your inbox in groups",
+    "optional": true
+  },
+  {
     "step": "google-drive/google-project",
     "version": 1,
     "title": "Turn on Drive in your Google project"

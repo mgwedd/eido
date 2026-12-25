@@ -124,6 +124,15 @@ describe("createCoreHealth", () => {
     })
   })
 
+  test("says how the last read of the inbox went, when there is a mailbox", async () => {
+    expect(await health({ inbox: () => undefined })()).not.toHaveProperty(
+      "inbox.read"
+    )
+    expect(await health({ inbox: () => "failing" })()).toMatchObject({
+      "inbox.read": "failing",
+    })
+  })
+
   test("names every sync by its own check", async () => {
     syncs = [
       "gmail",
