@@ -117,7 +117,7 @@ test("Look again asks for everything again and says when", async () => {
   const look = card
     .all("button")
     .find((b) => b.textContent?.includes("Look again"))
-  expect(look?.textContent).toMatch(/^Look againLooked at \d/)
+  expect(look?.textContent).toMatch(/^Look again Looked at \d/)
   look?.click()
   await card.render(<HealthCard params={{}} size="card" />)
   expect(card.region("health")).toBe("One thing needs you")
@@ -250,17 +250,33 @@ test("closing the prompt changes nothing and says nothing", async () => {
 test("a stopped part opens the list, says why, and offers to turn it on; a refusal is told", async () => {
   await open({
     ...well,
-    "/admin/stack": json(
-      parts({ state: "stopped", message: "It ran out of memory." })
-    ),
+    "/admin/stack": json(parts({ state: "stopped", message: "exited 137" })),
     "/admin/stack/start": () => refusal(503, "busy", "another job is running"),
   })
   expect(card.text()).toContain("Mail, calendar and files is off")
   expect(rows(PARTS)[2]).toBe(
-    "Mail, calendar and filesOff. It ran out of memory.Turn on"
+    "Mail, calendar and filesOff. The last try did not work.Turn on"
   )
   await card.press("Turn on Mail, calendar and files")
   expect(card.alert()).toBe("Something else is starting or stopping.")
+})
+
+test("a model that was never set up does not open the list: nothing there can be pressed for it", async () => {
+  await open({
+    ...well,
+    "/admin/stack": json(
+      parts(
+        {},
+        {
+          state: "unavailable",
+          message: "com.example is not installed; run a script",
+        }
+      )
+    ),
+  })
+  expect(rows(PARTS)).toEqual([])
+  await card.press("AI on this Mac is not set up")
+  expect(rows(PARTS)[3]).toBe("AI on this MacNot set up")
 })
 
 test("several parts away are counted", async () => {

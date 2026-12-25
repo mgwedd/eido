@@ -19,10 +19,10 @@ import { ActionButton } from "@/components/setup/action-button"
 import {
   CardFailed,
   CardLoading,
-  CheckInTerminal,
   NotHeard,
 } from "@/components/setup/card-state"
 import { Headline } from "@/components/setup/marks"
+import { CheckInTerminal } from "@/components/setup/terminal-command"
 import {
   useThingTitle,
   type ThingProps,
@@ -183,20 +183,21 @@ function Health({ size }: { size: ThingSize }) {
   return (
     <div className="flex flex-col gap-3">
       <UnlockedFor />
-      <div className="flex min-h-11 items-center justify-between gap-2">
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
         <div role="status" data-region="health">
           <Headline mark={top.mark}>{top.text}</Headline>
         </div>
         <Button
           variant="ghost"
           disabled={looking && setup.reading}
+          focusableWhenDisabled
           onClick={() => {
             setLooking(true)
             again()
           }}
-          className="-mr-2 h-auto min-h-11 flex-col gap-0 px-3 py-1"
+          className="-mr-2 h-auto min-h-11 flex-col gap-0 px-3 py-1 aria-disabled:opacity-50"
         >
-          {looking && setup.reading ? "Looking…" : "Look again"}
+          {looking && setup.reading ? "Looking…" : "Look again"}{" "}
           <span className="text-xs font-normal text-muted-foreground">
             Looked at {formatTime(new Date(at).toISOString())}
           </span>

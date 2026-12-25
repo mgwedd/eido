@@ -4,8 +4,14 @@ import { Check, Copy } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
+import { InfoTip } from "@/components/info-tip"
 
 const COPIED_MS = 3_000
+
+const ANYWHERE =
+  "Terminal is an app on every Mac. A copy made on an iPhone with your Apple account can be pasted on a Mac close by."
+const IN_FOLDER =
+  "Type cd and a space, drag eido's folder into Terminal, press Return, then paste this. A copy made on an iPhone with your Apple account can be pasted on a Mac close by."
 
 /** One command for Terminal on the Mac, copied with one press. */
 function TerminalCommand({
@@ -32,7 +38,8 @@ function TerminalCommand({
   }
 
   // eido's own commands only work from the folder it was cloned into.
-  const where = command.startsWith("pnpm ")
+  const inFolder = /(^|[\s;&])pnpm /.test(command)
+  const where = inFolder
     ? "Terminal on the Mac, in eido's folder"
     : "Terminal on the Mac"
   return (
@@ -42,7 +49,12 @@ function TerminalCommand({
       )}
       <div className="flex items-center gap-1 rounded-xl border bg-muted/50 py-1 pr-1 pl-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-1.5">
-          <span className="text-xs text-muted-foreground">{where}</span>
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            {where}
+            <InfoTip label="About Terminal on the Mac">
+              {inFolder ? IN_FOLDER : ANYWHERE}
+            </InfoTip>
+          </span>
           <code className="font-mono text-sm break-words">{command}</code>
         </div>
         <Button
@@ -72,4 +84,14 @@ function TerminalCommand({
   )
 }
 
-export { TerminalCommand }
+/** The way on when the part that would help is the part that is down, or when a repair did not help. */
+function CheckInTerminal() {
+  return (
+    <TerminalCommand
+      label="Find out why, on the Mac:"
+      command="pnpm stack:doctor"
+    />
+  )
+}
+
+export { CheckInTerminal, TerminalCommand }

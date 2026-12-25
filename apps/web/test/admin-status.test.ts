@@ -178,7 +178,9 @@ describe("the title", () => {
 
   test("healthy needs every part on, no problem, a backup that is not old and a whole record", () => {
     expect(healthTitle(setup(), running, whole)).toBe("eido is healthy")
-    expect(healthTitle(setup(), llamaOnly, whole)).toBe("Part of eido is off")
+    expect(healthTitle(setup(), stopped, whole)).toBe("Part of eido is off")
+    // A model that was never set up is something to do, not something that went off.
+    expect(healthTitle(setup(), llamaOnly, whole)).toBe("eido needs a look")
     expect(healthTitle(setup({ mac: "not-answering" }), undefined, whole)).toBe(
       "Part of eido is off"
     )

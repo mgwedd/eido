@@ -8,8 +8,13 @@ import { MAC_PANES, type SetupActionView } from "@eido/schemas"
 import { buttonVariants } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { PRESS } from "@/components/setup/marks"
 import { SettingForm } from "@/components/setup/setting-form"
-import { TerminalCommand } from "@/components/setup/terminal-command"
+import {
+  CheckInTerminal,
+  TerminalCommand,
+} from "@/components/setup/terminal-command"
+import { useLate } from "@/hooks/use-live"
 import { askRepair } from "@/lib/setup/setup"
 import { isThingKind, thingHref } from "@/lib/things"
 
@@ -37,6 +42,9 @@ function MacSetting({ action }: { action: Of<"mac"> }) {
   )
 }
 
+/** The slowest repair, starting the model, is done by then. */
+const REPAIR_MS = 2 * 60_000
+
 function RepairButton({
   action,
   primary,
@@ -48,9 +56,13 @@ function RepairButton({
 }) {
   const [state, setState] = React.useState<"idle" | "busy" | "asked">("idle")
   const [refusal, setRefusal] = React.useState<string | null>(null)
+  const [askedAt, setAskedAt] = React.useState<number | null>(null)
+  // What was wrong is still on screen, so it did not help.
+  const late = useLate(askedAt, REPAIR_MS)
   async function repair() {
     setState("busy")
     setRefusal(null)
+    setAskedAt(null)
     const outcome = await askRepair(action.repair)
     if (outcome.status === "failed") {
       setRefusal(outcome.message)
@@ -58,9 +70,14 @@ function RepairButton({
       return
     }
     setState("asked")
+    setAskedAt(Date.now())
     onDone()
   }
-  const line = { idle: "", busy: "Asking the Mac…", asked: "On it." }[state]
+  const line = {
+    idle: "",
+    busy: "Asking the Mac…",
+    asked: late ? "That did not put it right." : "On it.",
+  }[state]
   return (
     <div className="flex flex-col gap-2">
       <ConfirmButton
@@ -68,8 +85,9 @@ function RepairButton({
         action={action.label}
         variant={primary ? "default" : "outline"}
         busy={state === "busy"}
+        focusableWhenDisabled
         onConfirm={repair}
-        className="h-11 self-start px-4"
+        className={PRESS}
       />
       <p
         role="status"
@@ -78,6 +96,7 @@ function RepairButton({
       >
         {line}
       </p>
+      {late ? <CheckInTerminal /> : null}
       {refusal === null ? null : (
         <p role="alert" className="text-sm text-destructive">
           {refusal}
@@ -102,7 +121,7 @@ function ActionButton({
 }) {
   const button = cn(
     buttonVariants({ variant: primary ? "default" : "outline" }),
-    "h-11 self-start px-4"
+    PRESS
   )
   switch (action.kind) {
     case "open":

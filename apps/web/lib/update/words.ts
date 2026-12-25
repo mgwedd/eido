@@ -16,7 +16,7 @@ export const PHASES = [
 
 export const PHASE_WORDS: Record<UpdateRun["phase"], string> = {
   getting: "Getting the new version",
-  building: "Building it. eido keeps working.",
+  building: "Building the new version",
   stopping: "Stopping the old version",
   copying: "Copying your data, to be able to go back",
   trying: "Trying the new version",
@@ -24,16 +24,32 @@ export const PHASE_WORDS: Record<UpdateRun["phase"], string> = {
   "going-back": "Going back to the version before",
 }
 
+/** While eido still answers, it can be used, and nobody has to wait on this page. */
+export const KEEPS_WORKING: ReadonlySet<UpdateRun["phase"]> = new Set([
+  "getting",
+  "building",
+])
+
 export const LOOK_PROBLEM: Record<
   NonNullable<StackUpdate["lookProblem"]>,
   string
 > = {
-  offline: "The Mac could not reach GitHub.",
-  github_refused: "GitHub did not answer. It limits how often anyone may ask.",
-  checks_waiting: "A newer version is still being tested. Look again later.",
-  checks_failed: "The newest version did not pass its tests, so it is held.",
+  offline: "The Mac could not reach GitHub",
+  github_refused: "GitHub gave no answer it could use",
+  checks_waiting: "A newer version is still being tested",
+  checks_failed: "The newest version did not pass its tests",
+  not_on_main: "The version on this Mac is not a released one",
+}
+
+/** What that means, and what to do about it. */
+export const LOOK_MEANS: typeof LOOK_PROBLEM = {
+  offline: "Check the Mac's internet, then look again.",
+  github_refused:
+    "It limits how often anyone may ask. Look again in an hour or so.",
+  checks_waiting: "Look again later. That can take an hour.",
+  checks_failed: "It is not offered. The next one that passes will be.",
   not_on_main:
-    "The version on this Mac is not one eido was released with, so it cannot be updated here.",
+    "eido cannot update it here. Update it in Terminal on the Mac, the way it was installed.",
 }
 
 const KINDS = [

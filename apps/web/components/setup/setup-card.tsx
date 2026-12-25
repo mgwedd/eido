@@ -15,19 +15,23 @@ import {
 } from "@/components/setup/card-state"
 import { Fold } from "@/components/setup/fold"
 import { Headline, StepLine } from "@/components/setup/marks"
-import { useThingTitle, type ThingProps } from "@/components/things/context"
+import type { ThingProps } from "@/components/things/context"
 import { Dot, type Mark } from "@/components/things/marks"
+import { useKeptFocus } from "@/hooks/use-kept-focus"
 import { gentle, useLive } from "@/hooks/use-live"
 import {
+  broken,
   findStep,
   forPerson,
   goBack,
   goOn,
+  leftForLater,
   loadSteps,
+  progress,
   recordStep,
   refusalLine,
-  sortProblems,
   startAt,
+  startLater,
   takeIn,
   type Position,
   type SetupFeature,
@@ -42,60 +46,95 @@ const FEATURE_MARK: Record<SetupFeature["state"], Mark> = {
   off: "past",
 }
 
+type HeadingRef = React.Ref<HTMLHeadingElement>
+
 /** Nothing on the page moves by itself unless the Mac can prove the step. */
 const waitsForMac = ({ step }: StepAt): boolean =>
   !step.ticks && step.state !== "done"
 
+/** Where this step stands: its feature, how many there are, and a line in as many pieces. */
+function Place({ setup, position }: { setup: GateSetup; position: Position }) {
+  const { place, steps } = progress(setup, position)
+  const feature = steps[place - 1]?.feature
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-start justify-between gap-3 text-sm text-muted-foreground">
+        <span className="flex min-w-0 items-start gap-1">
+          <span className="min-w-0 break-words">{feature?.title}</span>
+          {feature === undefined ? null : (
+            <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
+          )}
+        </span>
+        {steps.length > 1 ? (
+          <span className="shrink-0 tabular-nums">
+            <span className="sr-only">Step </span>
+            {place} of {steps.length}
+          </span>
+        ) : null}
+      </div>
+      {steps.length > 1 ? (
+        <StepLine
+          marks={steps.map(({ key, step }) =>
+            step.state === "done"
+              ? "so"
+              : key === position.key
+                ? "waits"
+                : "past"
+          )}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/** Why a saved setting did not stick, for the step that would save it again. */
+const putBack = (setup: GateSetup, { step }: StepAt) =>
+  step.action.kind === "setting" && step.state !== "done"
+    ? setup.problems.find(
+        ({ check, code }) => check === "mac.settings" && code === "put-back"
+      )
+    : undefined
+
 function StepView({
+  setup,
+  position,
   at,
   busy,
+  heading,
   onDone,
   onLater,
   onNext,
   onBack,
   onAsked,
 }: {
+  setup: GateSetup
+  position: Position
   at: StepAt
   busy: boolean
+  heading: HeadingRef
   onDone: () => void
   onLater: () => void
   onNext: () => void
   onBack: () => void
   onAsked: () => void
 }) {
-  const { feature, step } = at
+  const { step } = at
   const title = React.useId()
-  const place = feature.steps.findIndex(({ id }) => id === step.id) + 1
-  const total = feature.steps.length
   const done = step.state === "done"
   const elsewhere =
     waitsForMac(at) && ["terminal", "mac", "link"].includes(step.action.kind)
+  const undone = putBack(setup, at)
   return (
     <section aria-labelledby={title} className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
-          <span className="flex min-w-0 items-center">
-            <span className="truncate">{feature.title}</span>
-            <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
-          </span>
-          {total > 1 ? (
-            <span className="shrink-0 tabular-nums">
-              {place} of {total}
-            </span>
-          ) : null}
-        </div>
-        {total > 1 ? (
-          <StepLine
-            label={`Step ${String(place)} of ${String(total)}`}
-            marks={feature.steps.map(({ id, state }) =>
-              state === "done" ? "so" : id === step.id ? "waits" : "past"
-            )}
-          />
-        ) : null}
-      </div>
+      <Place setup={setup} position={position} />
       <div className="flex flex-col gap-1.5">
         <div className="flex items-start gap-1">
-          <h3 id={title} className="font-heading text-base font-medium">
+          <h3
+            ref={heading}
+            id={title}
+            tabIndex={-1}
+            className="min-w-0 font-heading text-base font-medium outline-none"
+          >
             {step.title}
           </h3>
           {step.tip === undefined ? null : (
@@ -108,6 +147,11 @@ function StepView({
           <p className="text-sm">{step.changed}</p>
         )}
       </div>
+      {undone === undefined ? null : (
+        <p role="alert" className="text-sm">
+          {undone.says} {undone.means}
+        </p>
+      )}
       {step.opens === undefined ? null : (
         <ul
           aria-label="What this allows"
@@ -135,7 +179,8 @@ function StepView({
           eido notices when this is done.
         </p>
       ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+      {/* Each button keeps its place from step to step, so a second tap never lands on another. */}
+      <div className="flex items-center gap-2 border-t pt-3">
         <Button
           variant="ghost"
           onClick={onBack}
@@ -144,34 +189,36 @@ function StepView({
           <ChevronLeft aria-hidden />
           Back
         </Button>
-        <div className="flex gap-2">
-          {done ? (
-            <Button variant="outline" onClick={onNext} className="h-11 px-4">
-              Next
-            </Button>
-          ) : (
-            <>
-              <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={onLater}
-                className="h-11 px-3 text-muted-foreground"
-              >
-                Later
-              </Button>
-              {step.ticks ? (
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={onDone}
-                  className="h-11 px-4"
-                >
-                  Done
-                </Button>
-              ) : null}
-            </>
-          )}
-        </div>
+        {done ? null : (
+          <Button
+            variant="ghost"
+            disabled={busy}
+            focusableWhenDisabled
+            onClick={onLater}
+            className="h-11 px-3 text-muted-foreground aria-disabled:opacity-50"
+          >
+            Later
+          </Button>
+        )}
+        {done ? (
+          <Button
+            variant="outline"
+            onClick={onNext}
+            className="ml-auto h-11 px-4"
+          >
+            Next
+          </Button>
+        ) : step.ticks ? (
+          <Button
+            variant="outline"
+            disabled={busy}
+            focusableWhenDisabled
+            onClick={onDone}
+            className="ml-auto h-11 px-4 aria-disabled:opacity-50"
+          >
+            Done
+          </Button>
+        ) : null}
       </div>
     </section>
   )
@@ -197,8 +244,8 @@ function FeatureRow({
   return (
     <li className="flex min-h-12 items-center gap-2.5 py-0.5">
       <Dot mark={FEATURE_MARK[feature.state]} />
-      <span className="flex min-w-0 flex-1 items-center">
-        <span className="truncate text-sm">{feature.title}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-1">
+        <span className="min-w-0 text-sm break-words">{feature.title}</span>
         <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
       </span>
       {open ? (
@@ -239,19 +286,33 @@ function FeatureList({
   )
 }
 
+/** What is left, and never that all is done while something was only put off. */
+function standing(left: number, later: number): { text: string; mark: Mark } {
+  if (left > 0) return { text: `${count(left, "step")} left`, mark: "waits" }
+  return later > 0
+    ? { text: `${count(later, "step")} left for later`, mark: "past" }
+    : { text: "Setup is done", mark: "so" }
+}
+
 function Overview({
   setup,
   size,
+  heading,
   onContinue,
+  onLater,
   onOpen,
 }: {
   setup: GateSetup
   size: ThingProps["size"]
+  heading: HeadingRef
   onContinue: () => void
+  onLater: () => void
   onOpen: (id: string) => void
 }) {
   const left = forPerson(setup).length
-  const wrong = sortProblems(setup).wrong.length
+  const later = leftForLater(setup).length
+  const now = standing(left, later)
+  const wrong = broken(setup).length
   const on = setup.features.filter(({ state }) => state === "on")
   const begun = setup.features.filter(
     ({ state, needed }) => state === "part" || (state === "off" && needed)
@@ -259,8 +320,6 @@ function Overview({
   const could = setup.features.filter(
     ({ state, needed }) => state === "off" && !needed
   )
-  // What is left to do comes first; what could be turned on waits until it is done.
-  const folded = size === "card" && left > 0
   const offer = (
     <FeatureList features={could} label="Not in use" onOpen={onOpen} />
   )
@@ -268,19 +327,23 @@ function Overview({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
-        <Headline mark={left === 0 ? "so" : "waits"}>
-          {left === 0 ? "All set" : `${count(left, "step")} left`}
+        <Headline ref={heading} mark={now.mark}>
+          {now.text}
         </Headline>
-        {left === 0 ? null : (
+        {left > 0 ? (
           <Button onClick={onContinue} className="h-11 px-4">
             Continue
           </Button>
-        )}
+        ) : later > 0 ? (
+          <Button variant="outline" onClick={onLater} className="h-11 px-4">
+            Continue
+          </Button>
+        ) : null}
       </div>
       {wrong === 0 ? null : (
         <Link
           href={thingHref("health")}
-          className="-my-2 flex min-h-11 items-center gap-2.5 text-sm"
+          className="-my-2 flex min-h-11 items-center gap-2.5 rounded-lg text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <Dot mark="waits" />
           <span className="flex-1">
@@ -292,7 +355,8 @@ function Overview({
       {begun.length === 0 ? null : (
         <FeatureList features={begun} label="Not done yet" onOpen={onOpen} />
       )}
-      {could.length === 0 ? null : folded ? (
+      {/* In the chat the long lists wait behind one press each; full size shows everything. */}
+      {could.length === 0 ? null : size === "card" ? (
         <Fold title={`${String(could.length)} more you could use`}>
           {offer}
         </Fold>
@@ -314,8 +378,6 @@ export default function SetupCard({ params, size }: ThingProps) {
   const [position, setPosition] = React.useState<Position | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string | null>(null)
-  /** The person has moved here, so taking the focus does not take it from the chat. */
-  const moved = React.useRef(false)
 
   const { live, refresh } = useLive(
     loadSteps,
@@ -334,21 +396,7 @@ export default function SetupCard({ params, size }: ThingProps) {
       )
   )
 
-  // Moving on takes away the button that was pressed; the keyboard then goes on from the card.
-  const box = React.useRef<HTMLDivElement>(null)
-  const shown = position?.key
-  React.useEffect(() => {
-    if (moved.current && document.activeElement === document.body)
-      box.current?.focus()
-  }, [shown])
-
-  const onScreen =
-    live.status === "ready" && position?.key != null
-      ? findStep(live.value, position.key)
-      : undefined
-  useThingTitle(
-    onScreen === undefined ? null : `Set up: ${onScreen.feature.title}`
-  )
+  const { box, heading, tell } = useKeptFocus(position?.key ?? "")
 
   if (live.status === "failed")
     return <CardFailed why={live.why} onRetry={refresh} />
@@ -368,7 +416,7 @@ export default function SetupCard({ params, size }: ThingProps) {
       setProblem(refused)
       return
     }
-    moved.current = true
+    tell("moved")
     setPosition((now) =>
       // Its check may have passed meanwhile, and the next step be on screen already.
       now?.key === step.key
@@ -378,13 +426,13 @@ export default function SetupCard({ params, size }: ThingProps) {
     refresh()
   }
   const move = (next: Position) => {
-    moved.current = true
+    tell("moved")
     setProblem(null)
     setPosition(next)
   }
 
   return (
-    <div ref={box} tabIndex={-1} className="flex flex-col gap-3 outline-none">
+    <div {...box} className="flex flex-col gap-3">
       <p role="status" data-region="setup" className="sr-only">
         {position.said}
       </p>
@@ -392,18 +440,26 @@ export default function SetupCard({ params, size }: ThingProps) {
         <Overview
           setup={setup}
           size={size}
+          heading={heading}
           onContinue={() => move(startAt(setup))}
+          onLater={() => move(startLater(setup))}
           onOpen={(id) => move(startAt(setup, id))}
         />
       ) : (
         <StepView
+          setup={setup}
+          position={position}
           at={at}
           busy={busy}
+          heading={heading}
           onDone={() => void record(at, "done")}
           onLater={() => void record(at, "skipped")}
           onNext={() => move(goOn(setup, position, "next"))}
           onBack={() => move(goBack(setup, position))}
-          onAsked={refresh}
+          onAsked={() => {
+            tell("asked")
+            refresh()
+          }}
         />
       )}
       {problem === null ? null : (

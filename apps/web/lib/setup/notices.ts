@@ -1,6 +1,6 @@
 import type { GateSetup, StackUpdate } from "@eido/schemas"
 import type { Mark } from "@/components/things/marks"
-import { forPerson, sortProblems, type StepAt } from "@/lib/setup/setup"
+import { broken, forPerson, type StepAt } from "@/lib/setup/setup"
 import { count } from "@/lib/setup/words"
 
 /** One calm line for the start of the chat, and the card that has the rest. */
@@ -18,8 +18,8 @@ const worthALine = (steps: readonly StepAt[]): readonly StepAt[] =>
   steps.every(({ key }) => key === ON_THE_DAY) ? [] : steps
 
 /**
- * At most one line, the one that matters most: what stops eido, how an update ended, what to look
- * at after it, what is broken, what is new, what is left to set up. Null when all is well. Leave
+ * At most one line, the one that matters most: what stops eido, how an update ended, what it
+ * changed for this person, what is broken, what is new, what is left to set up. Null when all is well. Leave
  * out what could not be read; a card says that better.
  */
 export function notices(
@@ -28,7 +28,7 @@ export function notices(
 ): Notice | null {
   if (update?.run !== undefined)
     return { text: "eido is updating", thing: "update", mark: "busy" }
-  const { wrong } = setup === undefined ? { wrong: [] } : sortProblems(setup)
+  const wrong = setup === undefined ? [] : broken(setup)
   const [worst] = wrong
   const more = wrong.length > 1 ? ` (${String(wrong.length - 1)} more)` : ""
   const problem: Notice | null =
@@ -56,14 +56,12 @@ export function notices(
     }
 
   const mine = setup === undefined ? [] : forPerson(setup)
-  const afterUpdate = worthALine(
-    last?.result === "installed" && !last.seen
-      ? mine
-      : mine.filter(({ step }) => step.state === "changed")
+  const changed = worthALine(
+    mine.filter(({ step }) => step.state === "changed")
   )
-  if (afterUpdate.length > 0)
+  if (changed.length > 0)
     return {
-      text: `${count(afterUpdate.length, "thing")} to look at after the update`,
+      text: `${count(changed.length, "thing")} to look at after the update`,
       thing: "setup",
       mark: "waits",
     }

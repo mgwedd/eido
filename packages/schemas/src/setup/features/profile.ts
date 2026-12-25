@@ -8,7 +8,7 @@ const aboutYou = {
 
 export const profile = defineFeature({
   id: "profile",
-  title: "About you",
+  title: "Who you are",
   group: "start",
   needed: true,
   tip: "eido files everything it reads under a person or a company, so your own accounts and those of a business stay apart.",

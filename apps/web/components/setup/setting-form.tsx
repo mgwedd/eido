@@ -5,10 +5,12 @@ import * as React from "react"
 import { Field, FieldError, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { PRESS } from "@/components/setup/marks"
 import {
   readFields,
   refusedField,
   saveSettings,
+  typedHint,
   type SettingAction,
 } from "@/lib/setup/setup"
 
@@ -89,13 +91,15 @@ function SettingForm({
               id={input}
               name={field.key}
               value={typed[field.key] ?? ""}
-              placeholder={field.hint}
+              placeholder={typedHint(field.hint)}
+              inputMode={field.hint?.includes("@") ? "email" : undefined}
               maxLength={300}
               autoComplete="off"
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              disabled={busy}
+              // Not disabled: that would take the keyboard away from it.
+              readOnly={busy}
               aria-invalid={problem !== undefined}
               aria-describedby={
                 problem === undefined ? undefined : `${input}-problem`
@@ -118,7 +122,8 @@ function SettingForm({
         action={action.label}
         variant={primary ? "default" : "outline"}
         busy={busy}
-        className="h-11 self-start px-4"
+        focusableWhenDisabled
+        className={PRESS}
       />
       <p
         role="status"

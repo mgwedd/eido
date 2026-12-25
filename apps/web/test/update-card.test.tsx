@@ -36,6 +36,9 @@ const install = async () => {
   )
 }
 const status = () => card.box().querySelector('[role="status"]')?.textContent
+const title = () => card.box().querySelector("h3")?.textContent
+const AWAY =
+  "eido is away for a momentIt restarts during an update, for about a minute. This page comes back by itself."
 
 // The payload of `offer()`, its hash and its challenge, from Python's hashlib over the same bytes.
 const payload = `{"action":"update.install","commit":"${NEWER}","expiresAt":"2099-01-01T00:00:00.000Z","from":"${"a".repeat(40)}","offer":"${"O".repeat(43)}"}`
@@ -76,9 +79,9 @@ test("shows what is new by kind, the smaller changes folded, and what has to be 
   expect(
     card.all('[aria-label="Before you install"] li').map((li) => li.textContent)
   ).toEqual([
-    "eido is away for about a minute while it restarts.",
+    "It takes a few minutes. eido is away for about one of them.",
     "This version stores your data in a new form. A copy is made first, so eido can go back.",
-    "Tests not run: phone app, helper.",
+    "Tests not run: phone app, helper. ",
   ])
   expect(card.text()).toContain("Allow the example helper")
 })
@@ -111,7 +114,7 @@ test("Look for updates asks once, shows that it looks, and then what it found", 
   await card.press("Look for updates")
   expect(gate.posted("/update/look")).toEqual([{}])
   expect(status()).toBe("Looking for updates…")
-  expect(card.button("Looking…")?.disabled).toBe(true)
+  expect(card.button("Looking…")?.getAttribute("aria-disabled")).toBe("true")
   table["/update"] = json(update({ lookedAt: "2026-12-24T08:00:00.000Z" }))
   await card.pass(2_000)
   expect(status()).toBe("eido is up to date")
@@ -148,7 +151,7 @@ test("the passkey signs exactly the offer on screen, then the card follows the u
       },
     },
   ])
-  expect(status()).toBe("The Mac is starting the update")
+  expect(title()).toBe("The Mac is starting the update")
 })
 
 test.each([
@@ -253,23 +256,21 @@ test("eido goes away and comes back: no fault is shown, and the new version is l
   vi.useFakeTimers()
   const table: Table = { "/update": json(update({ run: run("building") })) }
   const gate = await open(table)
-  expect(status()).toBe("Building it. eido keeps working.")
+  expect(title()).toBe("Building the new version")
   expect(
     card.box().querySelector('[role="img"]')?.getAttribute("aria-label")
   ).toBe("Part 2 of 6")
 
   table["/update"] = json(update({ run: run("stopping") }))
   await card.pass(2_000)
-  expect(status()).toBe("Stopping the old version")
+  expect(title()).toBe("Stopping the old version")
 
   // The gate is gone first, then the web server with it.
   table["/update"] = () => new Response("", { status: 502 })
   await card.pass(10_000)
   table["/update"] = offline
   await card.pass(60_000)
-  expect(status()).toBe(
-    "Stopping the old versioneido is away for about a minute. This comes back by itself."
-  )
+  expect(status()).toBe(AWAY)
   expect(card.alert()).toBeUndefined()
 
   table["/update"] = json(update({ last: last() }))
@@ -289,9 +290,7 @@ test("away far too long says so, and what to do", async () => {
   await card.pass(4 * 60_000)
   expect(card.all("code")).toEqual([])
   await card.pass(2 * 60_000)
-  expect(status()).toBe(
-    "Trying the new versionThis takes longer than it should."
-  )
+  expect(title()).toBe("This takes longer than it should")
   expect(card.all("code").map((c) => c.textContent)).toEqual([
     "pnpm stack:doctor",
   ])
@@ -306,9 +305,7 @@ test("a page loaded during the gap stays calm, and one loaded without an update 
   await open(table)
   table["/update"] = offline
   await card.render(<UpdateCard key="loaded again" params={{}} size="card" />)
-  expect(status()).toBe(
-    "eido is updatingeido is away for about a minute. This comes back by itself."
-  )
+  expect(status()).toBe(AWAY)
   sessionStorage.clear()
   await card.render(<UpdateCard key="another day" params={{}} size="card" />)
   expect(card.alert()).toBe("eido is not answering on the Mac.")
@@ -330,7 +327,7 @@ test("an update that went back is told on this page, and marked as seen once sho
     "/update/seen": json({}),
   }
   const gate = await open(table)
-  expect(status()).toBe("Going back to the version before")
+  expect(title()).toBe("Going back to the version before")
   table["/update"] = json(
     update({ last: last({ result: "went_back", why: "did_not_start" }) })
   )
@@ -362,6 +359,54 @@ test("a version eido went back from comes back only when it is asked for", async
   expect(card.button("Install with passkey")).toBeDefined()
 })
 
+test("a version eido went back from says so again before it is signed", async () => {
+  const went = last({ result: "went_back", why: "did_not_start", seen: true })
+  await open({ "/update": json({ ...offered(), last: went }) })
+  const before = () =>
+    card.all('[aria-label="Before you install"] li').map((li) => li.textContent)
+  expect(before()[0]).toBe(
+    "eido went back from this version last time. Nothing was lost. The new version did not start."
+  )
+  // Another version has nothing to do with it.
+  await open({
+    "/update": json({ ...offered({ commit: "c".repeat(40) }), last: went }),
+  })
+  await card.render(<UpdateCard key="newer" params={{}} size="card" />)
+  expect(before()).toEqual([
+    "It takes a few minutes. eido is away for about one of them.",
+  ])
+})
+
+test("the keyboard goes on from the title when the pressed button is gone", async () => {
+  vi.useFakeTimers()
+  const table: Table = { "/update": json(update()) }
+  await open(table)
+  table["/update/look"] = () => {
+    table["/update"] = json(update({ looking: true }))
+    return Response.json({}, { status: 202 })
+  }
+  card.button("Look for updates")?.focus()
+  await card.press("Look for updates")
+  // While it looks the button keeps the focus, though it takes no second press.
+  expect(document.activeElement?.textContent).toBe("Looking…")
+  table["/update"] = json(offered())
+  await card.pass(2_000)
+  expect(document.activeElement?.textContent).toBe("A newer eido is ready")
+})
+
+test("a gap while it builds is not called building", async () => {
+  vi.useFakeTimers()
+  const table: Table = { "/update": json(update({ run: run("building") })) }
+  await open(table)
+  table["/update"] = offline
+  await card.pass(10_000)
+  expect(status()).toBe(AWAY)
+  // It has at least come to the part eido is stopped for.
+  expect(
+    card.box().querySelector('[role="img"]')?.getAttribute("aria-label")
+  ).toBe("Part 3 of 6")
+})
+
 test("a signed update that never starts gives the offer back", async () => {
   vi.useFakeTimers()
   stubPasskey(() => Promise.resolve(new FakeCredential()))
@@ -373,7 +418,7 @@ test("a signed update that never starts gives the offer back", async () => {
     "/update/complete": offline,
   })
   await install()
-  expect(status()).toBe("The Mac is starting the update")
+  expect(title()).toBe("The Mac is starting the update")
   await card.pass(2 * 60_000)
   expect(card.button("Install with passkey")).toBeDefined()
 })
@@ -405,6 +450,7 @@ test("an update that is stuck keeps its card until it is not, with the one comma
     "pnpm stack:update",
   ])
   expect(card.all("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+    "About Terminal on the Mac",
     "Copy the command",
   ])
 })

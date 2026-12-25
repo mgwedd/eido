@@ -78,7 +78,13 @@ describeStates("SetupCard", [
     "Do connect",
     headline
   ),
-  state("all set", setupCard, { "/setup": json(settled) }, "All set", headline),
+  state(
+    "done",
+    setupCard,
+    { "/setup": json(settled) },
+    "Setup is done",
+    headline
+  ),
   state("the gate is away", setupCard, { "/setup": offline }, AWAY, alert),
   state(
     "the part that runs eido is away",
@@ -181,6 +187,9 @@ const ended = (
     updating({ last: last({ result, ...(why === undefined ? {} : { why }) }) }),
     message
   )
+const MEANWHILE =
+  "This takes a few minutes. eido keeps working, and you can leave this page."
+const GONE = "eido is away for about a minute. This page comes back by itself."
 const WENT_BACK =
   "The last update did not work, so eido went back to the version before it.Nothing was lost."
 const NOTHING = "The last update stopped before it changed anything."
@@ -217,31 +226,31 @@ describeStates("UpdateCard", [
     "offline",
     updateCard,
     updating({ lookProblem: "offline" }),
-    "The Mac could not reach GitHub."
+    "The Mac could not reach GitHubCheck the Mac's internet, then look again."
   ),
   state(
     "GitHub refused",
     updateCard,
     updating({ lookProblem: "github_refused" }),
-    "GitHub did not answer. It limits how often anyone may ask."
+    "GitHub gave no answer it could useIt limits how often anyone may ask. Look again in an hour or so."
   ),
   state(
     "still tested",
     updateCard,
     updating({ lookProblem: "checks_waiting" }),
-    "A newer version is still being tested. Look again later."
+    "A newer version is still being testedLook again later. That can take an hour."
   ),
   state(
     "did not pass",
     updateCard,
     updating({ lookProblem: "checks_failed" }),
-    "The newest version did not pass its tests, so it is held."
+    "The newest version did not pass its testsIt is not offered. The next one that passes will be."
   ),
   state(
     "not a released version",
     updateCard,
     updating({ lookProblem: "not_on_main" }),
-    "The version on this Mac is not one eido was released with, so it cannot be updated here."
+    "The version on this Mac is not a released oneeido cannot update it here. Update it in Terminal on the Mac, the way it was installed."
   ),
   blocked(
     "split_plane",
@@ -260,13 +269,13 @@ describeStates("UpdateCard", [
   ),
   ...(
     [
-      ["getting", "Getting the new version"],
-      ["building", "Building it. eido keeps working."],
-      ["stopping", "Stopping the old version"],
-      ["copying", "Copying your data, to be able to go back"],
-      ["trying", "Trying the new version"],
-      ["starting", "Starting the new version"],
-      ["going-back", "Going back to the version before"],
+      ["getting", `Getting the new version${MEANWHILE}`],
+      ["building", `Building the new version${MEANWHILE}`],
+      ["stopping", `Stopping the old version${GONE}`],
+      ["copying", `Copying your data, to be able to go back${GONE}`],
+      ["trying", `Trying the new version${GONE}`],
+      ["starting", `Starting the new version${GONE}`],
+      ["going-back", `Going back to the version before${GONE}`],
     ] as const
   ).map(([phase, message]) =>
     state(
