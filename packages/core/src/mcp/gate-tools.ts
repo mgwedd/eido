@@ -1,3 +1,4 @@
+import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
 import { isForbiddenSettingsTool } from "@eido/schemas"
 import type { GateSettingsTools } from "@eido/schemas"
@@ -317,6 +318,7 @@ export function createToolLimitPrepareTool(deps: {
             target: "settings-tools",
             route: "/permissions/tools/prepare",
             payload,
+            replaces: payloadHash(signed),
           },
         },
       }

@@ -127,12 +127,14 @@ export const checkPass = (): Promise<ElevatedResult<GatePassCheck>> =>
 
 export const signPass = (
   settings: GatePassSettings,
+  replaces: string,
   readToken?: () => string
 ): Promise<ToolLimitOutcome> =>
   signSettings({
     path: PASS_PATH,
     target: "proton-pass",
     settings,
+    replaces,
     validatePrepared: validateGatePassPrepared,
     ...(readToken === undefined
       ? {}

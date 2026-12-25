@@ -128,6 +128,7 @@ describe("Core API Ask response metadata", () => {
       payload: {
         tools: [{ name: "settings_read", enabled: false, approval: "none" }],
       },
+      replaces: "a".repeat(64),
     },
   }
 
@@ -151,6 +152,18 @@ describe("Core API Ask response metadata", () => {
         ],
       }).ok
     ).toBe(true)
+  })
+
+  test("rejects a tool-limit proposal that does not say which table it was made from", () => {
+    const { payload, purpose, route, target } = toolProposal.ceremony
+    expect(
+      validateCoreApiAskResponse({
+        ...response,
+        proposals: [
+          { ...toolProposal, ceremony: { payload, purpose, route, target } },
+        ],
+      }).ok
+    ).toBe(false)
   })
 
   test("rejects a proposal whose ceremony mixes purpose and route", () => {

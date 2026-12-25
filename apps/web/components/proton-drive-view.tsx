@@ -37,6 +37,7 @@ import {
   outcomeMessage,
   type ToolLimitOutcome,
 } from "@/lib/ask-settings"
+import { settingHash } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
@@ -324,10 +325,9 @@ function useProtonDrive() {
     // A removed folder's card is gone, so its line is shown under the form.
     setNotice({ at: done ? "add" : at, ...outcomeMessage(outcome) })
     setBusy(false)
-    if (done) {
-      setAttempt((n) => n + 1)
-      connectionsChanged()
-    }
+    if (done) connectionsChanged()
+    // The folders in force are not the ones shown.
+    if (done || outcome.status === "stale") setAttempt((n) => n + 1)
   }
 
   return {
@@ -341,17 +341,21 @@ function useProtonDrive() {
       read: () => { key: string; password?: string }
     ) => {
       const id = folderId(folder.name, folders)
-      return save("add", "Signing…", () =>
-        signDrive({ folders: [...folders, { id, ...folder }] }, () => [
-          { id, ...read() },
-        ])
+      return save("add", "Signing…", async () =>
+        signDrive(
+          { folders: [...folders, { id, ...folder }] },
+          await settingHash({ folders }),
+          () => [{ id, ...read() }]
+        )
       )
     },
     onRemove: (id: string) =>
-      void save(id, "Removing…", () =>
-        closeSetting("proton-drive", {
-          folders: folders.filter((folder) => folder.id !== id),
-        })
+      void save(id, "Removing…", async () =>
+        closeSetting(
+          "proton-drive",
+          { folders: folders.filter((folder) => folder.id !== id) },
+          await settingHash({ folders })
+        )
       ),
     onLook: async (id: string) => {
       setBusy(true)

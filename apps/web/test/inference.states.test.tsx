@@ -68,6 +68,20 @@ describeStates("Admin Inference page states", [
     message: null,
   },
   {
+    state: "another list came in force: the edit is still there to look at",
+    render: () =>
+      body(ready({ sign: { phase: "stale" }, draft: draft.slice(1) })),
+    role: "alert",
+    message:
+      "The routes changed somewhere else, so nothing was saved. Look at your change again.",
+  },
+  {
+    state: "another list came in force, and it is what was wanted",
+    render: () => body(ready({ sign: { phase: "stale" } })),
+    role: "alert",
+    message: "The routes changed somewhere else. Your change is in them.",
+  },
+  {
     state: "sign refused: the gate's reason, with the list unchanged",
     render: () =>
       body(
