@@ -190,10 +190,25 @@ describe("EnrollView", () => {
     expect(button()?.disabled).toBe(false)
   })
 
+  it("a code that is refused comes with the command for a new one, and the field stays", async () => {
+    setup({ enrol: () => json(403, { code: "verification_failed" }) })
+    await render()
+    expect(container.querySelector("code")).toBeNull()
+    await type("AAAA-AAAA-AAAA-AAAA")
+    await submit()
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(
+      "That code did not work. It may be mistyped, already used or too old. Check it, or make a new one."
+    )
+    expect(container.querySelector("code")?.textContent).toBe(
+      "pnpm stack:gate enrol-code"
+    )
+    expect(container.querySelector("input")?.value).toBe("AAAA-AAAA-AAAA-AAAA")
+  })
+
   it("shows the gate's error and does not retry on its own", async () => {
     setup({
       enrol: () =>
-        json(403, { code: "verification_failed", message: "Passkey exists." }),
+        json(409, { code: "already_decided", message: "Passkey exists." }),
     })
     await render()
     await type("ABCD")

@@ -88,9 +88,9 @@ describeStates("Enroll states", [
   },
   {
     state: "gate refused the enrollment",
-    render: card({ status: "rejected", message: "the enrollment was refused" }),
+    render: card({ status: "rejected", message: "That code did not work." }),
     role: "alert",
-    message: "the enrollment was refused",
+    message: "That code did not work.",
   },
   {
     state: "gate unreachable while enrolling",
