@@ -296,6 +296,43 @@ describe("changes", () => {
     ])
   })
 
+  it("gives the items at the places it is asked for, in that order, and none that moved on", async () => {
+    const [a, b, c] = letters({ id: "a" }, { id: "b" }, { id: "c" })
+    drive("f1", "v1")
+    const { run } = setUp()
+    const first = await run({
+      areas: [{ area: "email" }, { area: "docs" }],
+    })
+    const seqs = new Map(page(first).items.map(({ id, seq }) => [id, seq]))
+    const [file] = page(first, 1).items
+    const at = (...asked: (string | undefined)[]) =>
+      asked.map((id = "") => seqs.get(id) ?? 0)
+    const { upTo } = page(first)
+    const answer = await run({
+      areas: [
+        { area: "email", after: upTo, again: at(c, a) },
+        // Of its own area alone.
+        { area: "docs", after: upTo, again: [...at(b), file?.seq ?? 0] },
+      ],
+    })
+    expect(ids(answer)).toEqual([c, a])
+    expect(page(answer)).toMatchObject({ upTo, more: true, again: 2 })
+    expect(ids(answer, 1)).toEqual([file?.id])
+    expect(page(answer, 1).again).toBe(2)
+
+    drive("f1", "v2")
+    const later = await run({
+      areas: [{ area: "docs", after: upTo, again: [file?.seq ?? 0] }],
+    })
+    expect(page(later)).toMatchObject({ items: [], again: 1 })
+    const few = await run({
+      areas: [{ area: "email", after: upTo, again: at(a, b, c) }],
+      limit: 2,
+    })
+    expect(ids(few)).toEqual([a, b])
+    expect(page(few).again).toBe(2)
+  })
+
   it("reports what look_texts then gives, by the same id", async () => {
     await syncTexts(db, entityId, [
       text("g1", "2030-01-09T09:00:00Z", "Are you there?"),

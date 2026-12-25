@@ -47,7 +47,7 @@ import {
   UNAVAILABLE,
 } from "./look"
 import type { AskCore, Decided, LookArea, Text } from "./look"
-import { datedFirst, datesIn } from "./shown"
+import { datedFirst } from "./shown"
 import type { AssistantContext, ToolResult } from "./types"
 
 // `changes_since` (#1477): one call after a break that gives each item that changed since the last
@@ -76,6 +76,8 @@ export const EVENTS_AHEAD_MS = 14 * DAY_MS
 /** Beyond this, events that ended since the last read are no longer told from deleted ones. */
 export const EVENTS_BACK_MS = 28 * DAY_MS
 const TOKEN_MAX = 200
+/** How many of those that waited core is asked for at a time. */
+const AGAIN_MOST = 100
 
 export const LIVE_TIMEOUT_MS = 20_000
 /** What another page of facts, and the texts after it, need at least to be worth starting. */
@@ -145,13 +147,20 @@ type Source = GateAssistantChanges["sources"][number]
 /** What core reported of one area in this call. */
 type AreaRead = {
   area: FeedArea
+  /** Where the bookmark is in it: 0 when the area starts afresh. */
+  from: number
   /** Where the next page begins; undefined when the area starts afresh. */
   next: Omit<Place, "held"> | undefined
   held: Held | undefined
+  /** How many of those that waited core looked for, in the order of their names, and what it found. */
+  looked: number
+  waited: Map<number, Entry>
   /** The span in which only recent items count, while the first read is not through it. */
   window: GateAssistantChangesWindow | undefined
   /** By id: an item that changed again between two pages counts where it is last. */
   entries: Map<string, Entry>
+  /** Whether core said anything of it, and whether it has more, as far as anyone knows. */
+  answered: boolean
   more: boolean
 }
 
@@ -183,13 +192,17 @@ type Sight =
 type Sights = (area: FeedArea, entry: Entry) => Sight
 
 type Due = { entry: Entry; ref: string; seen: Sight }
-/** What of an area is given in this answer, in this order, and what waits until all of it was read. */
+/**
+ * What of an area is given in this answer: those that waited, then what changed since with a date,
+ * then what has none.
+ */
 type Turn = {
+  waited: Due[]
   due: Due[]
   undated: Due[]
+  /** Those that waited are not all read yet, so nothing else of the area is due. */
+  behind: boolean
   /** The ones without a date have to wait. */
-  held: boolean
-  /** Whether they ever do in this area. */
   waits: boolean
 }
 
@@ -206,68 +219,64 @@ const placeOf = (
 const isDated = (seen: Sight): boolean =>
   typeof seen === "object" && ("given" in seen ? seen.dated : datesGiven(seen))
 
-/**
- * Sorts what was read of an area. One without a date waits while there is more of the area to read,
- * unless nothing in it is given with one. In a read of those that waited, nothing else is due.
- */
-function turnOf(
-  context: AssistantContext,
-  refs: ItemRefs,
-  read: AreaRead,
-  sight: Sights
-): Turn {
-  const { area, held } = read
-  const again =
-    held?.until === undefined
-      ? undefined
-      : { refs: new Set(held.refs), until: held.until }
-  const waits = datesIn(context, area) !== "none"
-  const due: Due[] = []
-  const undated: Due[] = []
-  for (const entry of [...read.entries.values()].sort(
-    (a, b) => a.seq - b.seq
-  )) {
-    const ref = refs.ref(area, entry.id)
-    if (
-      again !== undefined &&
-      !(entry.seq <= again.until && again.refs.has(ref))
-    )
-      continue
-    const seen = sight(area, entry)
-    const list = waits && seen !== "nothing" && !isDated(seen) ? undated : due
-    list.push({ entry, ref, seen })
-  }
+/** The names of those whose turn it is, in an order that tells nothing of them. */
+const waitedIn = ({ held }: AreaRead): string[] =>
+  held?.all === true ? Object.keys(held.places).sort() : []
+
+/** Those without a date still wait for the rest of the area. */
+const holds = ({ held }: AreaRead): boolean =>
+  held !== undefined && held.all !== true
+
+/** Sorts what was read of an area. */
+function turnOf(refs: ItemRefs, read: AreaRead, sight: Sights): Turn {
+  const { area, held, entries } = read
+  const names = waitedIn(read)
+  const dueAs = (entry: Entry, ref = refs.ref(area, entry.id)): Due => ({
+    entry,
+    ref,
+    seen: sight(area, entry),
+  })
+  const waited = names.flatMap((ref): Due[] => {
+    const entry = read.waited.get(held?.places[ref] ?? -1)
+    // One that changed again since stands with what is new.
+    return entry === undefined || entries.has(entry.id)
+      ? []
+      : [dueAs(entry, ref)]
+  })
+  const all = [...entries.values()]
+    .sort((a, b) => a.seq - b.seq)
+    .map((entry) => dueAs(entry))
+  const hasNoDate = ({ seen }: Due) => seen !== "nothing" && !isDated(seen)
   return {
-    due,
-    undated,
-    held: again === undefined && (read.more || held !== undefined),
-    waits,
+    waited,
+    due: all.filter((one) => !hasNoDate(one)),
+    undated: all
+      .filter(hasNoDate)
+      .sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)),
+    behind: read.looked < names.length,
+    waits: read.more || holds(read),
   }
 }
 
-const beforeAll = (items: readonly Due[]): number =>
-  Math.min(...items.map(({ entry }) => entry.seq)) - 1
-
-/** What waits with these added. */
-const holding = (
-  held: Held | undefined,
-  items: readonly Due[]
-): Held | undefined =>
-  items.length === 0
-    ? held
-    : {
-        refs: [
-          ...new Set([...(held?.refs ?? []), ...items.map(({ ref }) => ref)]),
-        ],
-        from: Math.min(
-          held === undefined || held.refs.length === 0 ? Infinity : held.from,
-          beforeAll(items)
-        ),
-      }
-
-/** All that is due in this answer. */
-const dueNow = ({ due, undated, held }: Turn): Due[] =>
-  held ? due : [...due, ...undated]
+/**
+ * All that is due in this answer, in its order, and the area that has to be read on before anything
+ * after it is due. What stands later would tell otherwise how much of an earlier area was left out.
+ */
+function dueIn(
+  core: CoreRead,
+  refs: ItemRefs,
+  sight: Sights
+): { due: Due[]; open?: AreaRead } {
+  const due: Due[] = []
+  for (const read of core.areas) {
+    if (!read.answered) continue
+    const turn = turnOf(refs, read, sight)
+    due.push(...turn.waited)
+    if (!turn.behind) due.push(...turn.due, ...(turn.waits ? [] : turn.undated))
+    if (turn.behind || read.more) return { due, open: read }
+  }
+  return { due }
+}
 
 /**
  * The context with the rules as they are now, for a stretch of work that waits for nothing: to read
@@ -376,10 +385,8 @@ export async function changesSince(
         : sum + compare(before, refs, area, read, seen).changes.length,
     0
   )
-  const wanted = core.areas.flatMap((read) =>
-    dueNow(turnOf(before, refs, read, sightBefore))
-  )
-  const texts = await readTexts(core, wanted, CHANGES_MOST - listed)
+  const { due } = dueIn(core, refs, sightBefore)
+  const texts = await readTexts(core, due, CHANGES_MOST - listed)
   if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
   // One that any of these items gives away is hidden in all of them.
   const passwords = passwordsIn(texts.found.values())
@@ -453,7 +460,11 @@ export async function changesSince(
       at: began,
       until: began + EVENTS_AHEAD_MS,
       ...(read.unsure.length > 0 && before !== undefined
-        ? { since: before.since ?? before.at }
+        ? {
+            since: Object.fromEntries(
+              read.unsure.map((ref) => [ref, lastThere(before, ref)])
+            ),
+          }
         : {}),
     }
   }
@@ -497,63 +508,72 @@ export async function changesSince(
     if (!dated && !undatedToo) return "undated"
     return give(area, ref, view, dated) ? "done" : "full"
   }
+  // Nothing of an area comes before all of those ahead of it that is due.
+  let stopped = false
   for (const read of core.areas) {
     const { area, held, window } = read
-    if (read.next === undefined || !isOpen(area)) continue
-    const turn = turnOf(now, refs, read, sight)
-    const list = dueNow(turn)
-    const waiting = turn.held ? [...turn.undated] : []
-    let at = 0
-    for (let one = list[at]; one !== undefined; one = list[at]) {
-      const given = giveEntry(area, one, !turn.waits || at >= turn.due.length)
-      if (given === "full") break
-      if (given === "undated") (turn.held ? waiting : list).push(one)
-      at += 1
-    }
-    const left = list.slice(at)
-    if (held?.until !== undefined) {
-      const { until } = held
-      const met = new Set(list.map(({ ref }) => ref))
-      const again = new Set(left.map(({ ref }) => ref))
-      if (left.length === 0 && read.next.after >= until) {
-        next.places[area] = placeOf(until, window)
-        more ||= [...read.entries.values()].some(
-          (entry) => entry.seq > until && sight(area, entry) !== "nothing"
-        )
-      } else
-        next.places[area] = placeOf(
-          left.length > 0 ? beforeAll(left) : read.next.after,
-          window,
-          {
-            ...held,
-            refs: held.refs.filter((ref) => again.has(ref) || !met.has(ref)),
-          }
-        )
+    if (!read.answered || read.next === undefined || !isOpen(area)) continue
+    if (stopped) {
+      next.places[area] = placeOf(read.from, window, held)
       continue
     }
-    // Without `more` when time ran out in the middle: on a Mac without what is closed it might not
-    // have. The next call goes on from there.
-    const [stopped] = at < turn.due.length ? left : []
-    const after =
-      stopped === undefined ? read.next.after : stopped.entry.seq - 1
-    if (!turn.held) waiting.push(...list.slice(Math.max(at, turn.due.length)))
-    const hold = holding(
-      held,
-      waiting.filter(({ entry }) => entry.seq <= after)
+    const turn = turnOf(refs, read, sight)
+    const names = waitedIn(read)
+    const stop = turn.waited.findIndex(
+      (one) => giveEntry(area, one, true) === "full"
     )
-    if (stopped !== undefined || read.more)
-      next.places[area] = placeOf(
-        after,
-        window,
-        // From now on also without any: on which page the first one is would tell as much.
-        hold ?? (turn.waits ? { refs: [], from: 0 } : undefined)
-      )
-    else if (hold === undefined || hold.refs.length === 0)
-      next.places[area] = placeOf(after, window)
-    else {
-      more = true
-      next.places[area] = placeOf(hold.from, window, { ...hold, until: after })
+    const later = [
+      ...(stop < 0 ? [] : turn.waited.slice(stop).map(({ ref }) => ref)),
+      ...names.slice(read.looked),
+    ]
+    if (later.length > 0) {
+      stopped = more = true
+      next.places[area] = placeOf(read.from, window, {
+        places: placesOf(later, held),
+        all: true,
+      })
+      continue
     }
+
+    const gaveBefore = items.length + onlyCounted
+    const list = [...turn.due, ...(turn.waits ? [] : turn.undated)]
+    const waiting = turn.waits ? [...turn.undated] : []
+    let at = 0
+    for (let one = list[at]; one !== undefined; one = list[at]) {
+      const given = giveEntry(area, one, at >= turn.due.length)
+      if (given === "full") break
+      if (given === "undated") (turn.waits ? waiting : list).push(one)
+      at += 1
+    }
+    const gave = items.length + onlyCounted > gaveBefore
+    stopped = at < list.length || read.more
+    if (at < list.length && !gave && !holds(read)) {
+      // Nothing of it is in this answer, so it begins in the next one.
+      next.places[area] = placeOf(read.from, window)
+      continue
+    }
+    const first = at < turn.due.length ? list[at] : undefined
+    const after = first === undefined ? read.next.after : first.entry.seq - 1
+    waiting.push(...list.slice(Math.max(at, turn.due.length)))
+    const places = new Map(
+      holds(read) ? Object.entries(held?.places ?? {}) : []
+    )
+    // One that changed again stands where it is now.
+    for (const { id } of read.entries.values())
+      places.delete(refs.ref(area, id))
+    for (const { ref, entry } of waiting)
+      if (entry.seq <= after) places.set(ref, entry.seq)
+    const waits = { places: Object.fromEntries(places) }
+    // An area that takes more than one answer ends with a turn of those that waited, also of none:
+    // whether there is one would tell as much. Without `more` when time ran out in the middle: on a
+    // Mac without what is closed it might not have. The next call goes on from there.
+    const several = holds(read) || gave || places.size > 0
+    if (first !== undefined || read.more)
+      next.places[area] = placeOf(after, window, several ? waits : undefined)
+    else if (holds(read) || places.size > 0) {
+      more = true
+      next.places[area] = placeOf(after, window, { ...waits, all: true })
+    } else next.places[area] = placeOf(after, window)
   }
 
   const stillSyncing = behind(
@@ -644,10 +664,11 @@ function sightOf(
   area: FeedArea,
   entry: Entry
 ): Sight {
-  // There is nothing left to decide it by but that it was the party's to know.
+  // There is nothing left to decide it by but that it was the party's to know. Nor is it known whether
+  // its date was shown, so it has none: where it went among the others could tell it.
   if (entry.gone === true)
     return wasShown(context.db, context.party, refs.ref(area, entry.id), rules)
-      ? { given: { gone: true }, dated: true }
+      ? { given: { gone: true }, dated: false }
       : "nothing"
   if (area === "todos") {
     if (entry.todo === undefined || todos === undefined) return "nothing"
@@ -671,6 +692,21 @@ function sightOf(
 const datesGiven = ({ fact, level }: Decided): boolean =>
   datesShown(level) && !(fact.sensitive && level.hide.includes("sensitive"))
 
+/** The places of the next of those that waited, if there are any. */
+function againOf(read: AreaRead): { again?: number[] } {
+  const names = waitedIn(read).slice(read.looked, read.looked + AGAIN_MOST)
+  return names.length === 0
+    ? {}
+    : { again: names.map((ref) => read.held?.places[ref] ?? 0) }
+}
+
+/** Where these stand, of those that wait. */
+const placesOf = (
+  names: readonly string[],
+  held: Held | undefined
+): Record<string, number> =>
+  Object.fromEntries(names.map((ref) => [ref, held?.places[ref] ?? 0]))
+
 /**
  * Asks core for the next page of these areas; false when it gave none that can be used. Only the
  * first page can come from another list of changes than the bookmark.
@@ -688,7 +724,11 @@ async function readPage(
       {
         kind: "changes",
         ...(core.feed === undefined ? {} : { feed: core.feed }),
-        areas: asked.map(({ area, next }) => ({ area, ...next })),
+        areas: asked.map((read) => ({
+          area: read.area,
+          ...read.next,
+          ...againOf(read),
+        })),
         days: FIRST_DAYS,
         limit: CHANGES_MOST,
         party: context.party,
@@ -703,6 +743,7 @@ async function readPage(
     if (!first) return false
     core.otherFeed = true
     for (const read of core.areas) {
+      read.from = 0
       read.next = undefined
       read.held = undefined
       read.window = undefined
@@ -714,8 +755,14 @@ async function readPage(
       core.sources.set(source.connector, source)
   for (const read of asked) {
     const found = answer.value.areas.find(({ area }) => area === read.area)
-    read.more = found?.more ?? false
     if (found === undefined) continue
+    read.answered = true
+    if (found.again !== undefined) {
+      for (const entry of found.items) read.waited.set(entry.seq, entry)
+      read.looked += found.again
+      continue
+    }
+    read.more = found.more
     // A page can be cut before the end of what core scanned, so the span is kept here as well.
     read.window ??=
       found.window ??
@@ -741,11 +788,15 @@ async function readCore(
       const { held, ...next } = stored?.places[area] ?? { after: undefined }
       return {
         area,
+        from: next.after ?? 0,
         next: next.after === undefined ? undefined : next,
         held,
+        looked: 0,
+        waited: new Map(),
         window: "window" in next ? next.window : undefined,
         entries: new Map(),
-        more: false,
+        answered: false,
+        more: true,
       }
     }),
     sources: new Map(),
@@ -767,31 +818,14 @@ async function readFurther(
   left: () => number,
   sights: (at: AssistantContext) => Sights
 ): Promise<void> {
-  const enough = (): boolean => {
-    const at = asNow(context)
-    const sight = sights(at)
-    const due = core.areas.flatMap((read) =>
-      dueNow(turnOf(at, refs, read, sight))
-    )
-    return (
-      due.filter(({ seen }) => typeof seen === "object").length > CHANGES_MOST
-    )
-  }
-  // A read of what waited ends where that does.
-  const goesOn = ({ more, held, next }: AreaRead): boolean =>
-    more && (next?.after ?? 0) < (held?.until ?? Infinity)
-  let asked = core.areas.filter(goesOn)
-  while (
-    asked.length > 0 &&
-    !enough() &&
-    left() >= PAGE_LEAST_MS + TEXTS_LEAST_MS
-  ) {
-    const before = new Map(asked.map((read) => [read, read.next?.after]))
+  while (left() >= PAGE_LEAST_MS + TEXTS_LEAST_MS) {
+    const { due, open } = dueIn(core, refs, sights(asNow(context)))
+    const given = due.filter(({ seen }) => typeof seen === "object").length
+    if (open === undefined || given > CHANGES_MOST) return
+    const was = [open.looked, open.next?.after, open.more].join()
     const timeout = Math.min(FACTS_TIMEOUT_MS, left() - TEXTS_LEAST_MS)
-    if (!(await readPage(context, core, asked, timeout))) return
-    asked = asked.filter(
-      (read) => goesOn(read) && read.next?.after !== before.get(read)
-    )
+    if (!(await readPage(context, core, [open], timeout))) return
+    if ([open.looked, open.next?.after, open.more].join() === was) return
   }
 }
 
@@ -840,6 +874,10 @@ function knownTo(
   return refs.filter((ref) => wasShown(db, party, ref, rules))
 }
 
+/** When an item of a list was there last. */
+const lastThere = (before: Seen, ref: string): number =>
+  before.since?.[ref] ?? before.at
+
 async function readEvents(
   context: AssistantContext,
   live: LiveTools,
@@ -863,16 +901,18 @@ async function readEvents(
         ((item.start ?? NaN) >= now || (item.modifiedAt ?? NaN) > before.at))
   )
   if (before === undefined) return { items, gone: [], unsure: [] }
-  const last = before.since ?? before.at
   const lookedTo = (dated: boolean) =>
     dated ? before.until : live.weeks(before.at).to
   const found = new Set(read.items.map(({ id }) => refs.ref("calendar", id)))
-  const lost = missing(context, before, found)
-  if (lost.length === 0 || now - last > EVENTS_BACK_MS)
-    return { items, gone: [], unsure: [], lookedTo }
+  const lost = missing(context, before, found).filter(
+    (ref) => now - lastThere(before, ref) <= EVENTS_BACK_MS
+  )
+  if (lost.length === 0) return { items, gone: [], unsure: [], lookedTo }
   // One that ended since then is not gone: it is still in the calendar.
   let { incomplete } = read
-  let { from } = live.weeks(last)
+  let { from } = live.weeks(
+    Math.min(...lost.map((ref) => lastThere(before, ref)))
+  )
   for (; from < weeks.from; from += EVENTS_AHEAD_MS) {
     const to = Math.min(weeks.from, from + EVENTS_AHEAD_MS)
     const past = await live.events(context, { from, to })
@@ -933,6 +973,7 @@ function compare(
   const same: string[] = []
   const closed: string[] = []
   const met = new Set<string>()
+  const rules = accessHash(context.access().layers)
   for (const item of items) {
     const ref = refs.ref(area, item.id)
     if (met.has(ref)) continue
@@ -947,13 +988,15 @@ function compare(
     if (view === "count") closed.push(ref)
     const digest = refs.digest(ref, view)
     const was = before?.digests[ref]
-    // The days moved on and it came into view. Nobody changed it.
+    // The days moved on and it came into view. Nobody changed it. One the party had is told again: it
+    // was moved further off before, and the party was told that it is gone.
     const onlyNearer =
       was === undefined &&
       before !== undefined &&
       item.start !== undefined &&
       item.start >= (lookedTo?.(item.dated(context)) ?? 0) &&
-      !((item.modifiedAt ?? NaN) > before.at)
+      !((item.modifiedAt ?? NaN) > before.at) &&
+      !wasShown(context.db, context.party, ref, rules)
     // One that is only counted is counted once.
     if (
       was === digest ||
@@ -976,7 +1019,13 @@ function compare(
   for (const ref of knownTo(context, gone)) {
     const was = before?.digests[ref]
     if (was !== undefined)
-      changes.push({ ref, view: { gone: true }, dated: true, was })
+      changes.push({
+        ref,
+        view: { gone: true },
+        // Among those with a date it would tell when it was.
+        dated: false,
+        was,
+      })
   }
   return {
     digests,

@@ -241,6 +241,17 @@
                         },
                         "window": {
                           "$ref": "gate-assistant-changes-window.schema.json"
+                        },
+                        "again": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "description": "Only the items at these places of the list, in this order, and none after `after`: what the gate held back. One that changed since stands somewhere else, and is left out."
                         }
                       },
                       "required": ["area"],

@@ -295,6 +295,42 @@ export function createChanges(deps: ChangesDeps): Changes {
 
     const items: Change[] = []
     let upTo = after
+    /** Puts the item in the answer; false when there is no room for it. */
+    const add = async (row: ChangeRow): Promise<boolean> => {
+      // Reading an item is synchronous: let the API answer in between.
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      signal.throwIfAborted()
+      const found = await changeOf(
+        area,
+        row,
+        backlog.since,
+        job,
+        model,
+        deadline
+      )
+      const size = found === undefined ? 0 : bytes(found.change) + 1
+      if (found === undefined || room.never(size)) return true
+      if (!room.take(size, items.length === 0)) return false
+      items.push(found.change)
+      found.report?.()
+      return true
+    }
+    if (from.again !== undefined && !starts) {
+      const { again } = from
+      const rows = new Map(
+        changesAfter(db, area, 0, last, again.length, backlog, again).map(
+          (row) => [row.seq, row]
+        )
+      )
+      let looked = 0
+      for (const seq of again) {
+        if (items.length === job.limit || late.aborted) break
+        const row = rows.get(seq)
+        if (row !== undefined && !(await add(row))) break
+        looked += 1
+      }
+      return { ...page(after, true, items), again: looked }
+    }
     if (late.aborted)
       return page(
         after,
@@ -307,24 +343,7 @@ export function createChanges(deps: ChangesDeps): Changes {
       for (const row of rows) {
         if (items.length === job.limit || (late.aborted && upTo > after))
           return page(upTo, true, items)
-        // Reading an item is synchronous: let the API answer in between.
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        signal.throwIfAborted()
-        const found = await changeOf(
-          area,
-          row,
-          backlog.since,
-          job,
-          model,
-          deadline
-        )
-        const size = found === undefined ? 0 : bytes(found.change) + 1
-        if (found !== undefined && !room.never(size)) {
-          if (!room.take(size, items.length === 0))
-            return page(upTo, true, items)
-          items.push(found.change)
-          found.report?.()
-        }
+        if (!(await add(row))) return page(upTo, true, items)
         upTo = row.seq
       }
       // Nothing of this area is left up to the last change, whatever that was.

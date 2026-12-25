@@ -89,7 +89,8 @@ const DATED: Readonly<
 /**
  * The next changes of an area after `after`, up to `last`. Those of the backlog from a day before
  * its `since` are left out; the caller checks the time. One with no date stays in. Where all items
- * of an area are from one source, the place of that source counts for all of them.
+ * of an area are from one source, the place of that source counts for all of them. With `only`, just
+ * the ones at those places.
  */
 export function changesAfter(
   db: DatabaseSync,
@@ -97,7 +98,8 @@ export function changesAfter(
   after: number,
   last: number,
   limit: number,
-  backlog?: Backlog
+  backlog?: Backlog,
+  only?: readonly number[]
 ): ChangeRow[] {
   const { join, date, source } = DATED[area]
   const { upTo = 0, since = "", sources = [] } = backlog ?? {}
@@ -119,6 +121,7 @@ export function changesAfter(
       `SELECT c.seq, c.key, ${old} AS backlog
        FROM item_changes c ${backlog === undefined ? "" : join}
        WHERE +c.area = ? AND c.seq > ? AND c.seq <= ?
+         ${only === undefined ? "" : `AND c.seq IN (${only.map(() => "?").join(", ")})`}
          ${backlog === undefined ? "" : `AND (NOT ${old} OR ${date} IS NULL OR substr(${date}, 1, ${String(DAY)}) >= ?)`}
        ORDER BY c.seq LIMIT ?`
     )
@@ -127,6 +130,7 @@ export function changesAfter(
       area,
       after,
       last,
+      ...(only ?? []),
       ...(backlog === undefined ? [] : [...bounds, since.slice(0, DAY)]),
       limit
     )

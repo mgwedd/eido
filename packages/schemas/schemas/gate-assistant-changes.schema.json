@@ -30,6 +30,12 @@
           "window": {
             "$ref": "gate-assistant-changes-window.schema.json"
           },
+          "again": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "For an area asked for by its places: how many of those were looked at."
+          },
           "items": {
             "type": "array",
             "maxItems": 150,
