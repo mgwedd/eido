@@ -20,6 +20,7 @@ const PRIVACY = "Privacy & Security"
 export const MAC_PANES = {
   automation: [PRIVACY, "Automation"],
   calendars: [PRIVACY, "Calendars"],
+  contacts: [PRIVACY, "Contacts"],
   reminders: [PRIVACY, "Reminders"],
   "full-disk-access": [PRIVACY, "Full Disk Access"],
   "login-items": ["General", "Login Items & Extensions"],
