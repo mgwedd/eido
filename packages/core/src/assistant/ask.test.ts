@@ -48,7 +48,10 @@ describe("assistantAsk", () => {
       queue,
       budgetTokens: 3000,
     })
-    expect(reply).toEqual({ status: "answered", answer: "It was paid [M1]." })
+    expect(reply).toMatchObject({
+      status: "answered",
+      answer: "It was paid [M1].",
+    })
     expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
   })
 
@@ -134,9 +137,11 @@ describe("assistantAsk holds back a verbatim repeat", () => {
         queue,
         budgetTokens: 3000,
       })
-    ).toEqual({
+    ).toMatchObject({
       status: "answered",
       answer: "The venue sent its options with the invoice.",
+      // The gate checks the answer against this, so it holds the mail the model read.
+      material: expect.stringContaining(BODY) as string,
     })
   })
 })

@@ -136,6 +136,22 @@ function excerptOf(item: Candidate, near: string): string {
   return flat.slice(start, start + EXCERPT_CHARS)
 }
 
+/**
+ * The passage of a related item that a prompt showed, read again from its stored `detail`.
+ * Undefined when the document is no longer there.
+ */
+export function relatedExcerpt(
+  db: DatabaseSync,
+  entityId: string | null,
+  documentId: string,
+  detail: string
+): string | undefined {
+  const item = reader(db, entityId)(documentId)
+  return item === undefined
+    ? undefined
+    : [item.title ?? "", item.date ?? "", excerptOf(item, detail)].join(" | ")
+}
+
 const digitsOf = (value: string): string => value.replace(/\D/gu, "")
 
 /** The end of a phone number, which is the same with and without its country code. */

@@ -146,6 +146,10 @@ describe("enabledTools", () => {
     expect(names(["reminders"])).toEqual(["reminders_list"])
     expect(names(["replies"])).toEqual(["reply_tracking"])
     expect(names(["answers"])).toEqual(["ask_local"])
+    expect(names(["mail_summaries"])).toEqual([
+      "summarize_mail",
+      "needs_attention",
+    ])
     expect(names(["proposals"])).toEqual([
       "proposal_status",
       "propose_things_todo",
@@ -161,7 +165,7 @@ describe("enabledTools", () => {
     ])
   })
 
-  it("marks every tool low sensitivity except reply tracking, local answers and email, which stay off until signed on", () => {
+  it("marks every tool low sensitivity except reply tracking, local answers, the mail tools and email, which stay off until signed on", () => {
     expect(
       ASSISTANT_TOOLS.filter((tool) => tool.sensitivity !== "low").map(
         (tool) => [tool.name, tool.sensitivity]
@@ -169,13 +173,15 @@ describe("enabledTools", () => {
     ).toEqual([
       ["reply_tracking", "sensitive"],
       ["ask_local", "sensitive"],
+      ["summarize_mail", "sensitive"],
+      ["needs_attention", "sensitive"],
       ["propose_email", "sensitive"],
     ])
   })
 
-  it("never offers a tool for money, deletes or files, nor one for mail but propose_email", () => {
+  it("never offers a tool for money, deletes or files, nor one that names mail but the summary and propose_email", () => {
     for (const tool of ASSISTANT_TOOLS)
-      if (tool.name !== "propose_email")
+      if (!["propose_email", "summarize_mail"].includes(tool.name))
         expect(tool.name).not.toMatch(/mail|file|delete|pay|money|send/)
   })
 })

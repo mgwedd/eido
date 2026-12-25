@@ -27,6 +27,7 @@ export const ASSISTANT_SURFACES = [
   "replies",
   "answers",
   "email",
+  "mail_summaries",
 ] as const
 export type AssistantSurface = (typeof ASSISTANT_SURFACES)[number]
 export const DEFAULT_ASSISTANT_SURFACES: readonly AssistantSurface[] =

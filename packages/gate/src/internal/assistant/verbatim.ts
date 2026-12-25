@@ -1,7 +1,7 @@
 // A remote assistant gets an answer, never the owner's mail (ADR 0018). An answer that repeats a
-// long run of the material it was drawn from is a copy, whatever the question asked for, so core
-// withholds it before it reaches the gate. The gate cannot run this check: it never holds the
-// material.
+// long run of the material it was drawn from is a copy, whatever the question asked for. Core
+// checks this before it answers the gate, and the gate checks it again, against the material core
+// sends beside the answer.
 
 /** Consecutive words an answer may share with its material; one more is a verbatim repeat. */
 export const VERBATIM_RUN_WORDS = 12

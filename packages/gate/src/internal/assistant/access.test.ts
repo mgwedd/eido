@@ -98,7 +98,13 @@ describe("defaults", () => {
     expect(names(db)).toEqual(
       ASSISTANT_TOOLS.filter(
         (tool) =>
-          !["reply_tracking", "ask_local", "propose_email"].includes(tool.name)
+          ![
+            "reply_tracking",
+            "ask_local",
+            "summarize_mail",
+            "needs_attention",
+            "propose_email",
+          ].includes(tool.name)
       ).map((tool) => tool.name)
     )
     for (const grant of grantedTools(db, ALL))
@@ -320,12 +326,14 @@ describe("a tool whose connector is off", () => {
   })
 
   it("names a connector on every tool that reads or proposes through one", () => {
-    // Status tools and proposal_status read the gate's own tables; reply tracking and answers
-    // ask core.
+    // Status tools and proposal_status read the gate's own tables; reply tracking, answers and
+    // the mail summaries ask core.
     for (const tool of ASSISTANT_TOOLS)
       expect(tool.connector === undefined).toBe(
         tool.name === "proposal_status" ||
-          ["status", "replies", "answers"].includes(tool.surface)
+          ["status", "replies", "answers", "mail_summaries"].includes(
+            tool.surface
+          )
       )
   })
 })

@@ -55,6 +55,8 @@ export type { InferenceClient } from "./internal/inference/client"
 export { containsAddress, normalizeText } from "./internal/address"
 // How long the gate waits for core's answer to a remote question; core stops its work by then.
 export { ASK_TIMEOUT_MS } from "./internal/assistant/answers"
+// The copied-text check the gate applies to a remote answer; core runs it first, before it answers.
+export { repeatsMaterial } from "./internal/assistant/verbatim"
 // The trace id the data plane carries per request; the clients above send it as `x-eido-trace`.
 export { currentTrace, withTrace } from "./internal/trace"
 

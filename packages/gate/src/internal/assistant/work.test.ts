@@ -142,6 +142,26 @@ describe("assistant work channel", () => {
     await Promise.all([...asks, other])
   })
 
+  it("counts a mail summary as a question, since both hold the local model", async () => {
+    const work = broker()
+    const asks = Array.from({ length: MAX_PENDING_ASKS }, () =>
+      work.ask({ kind: "ask", question: "q" }).catch(() => undefined)
+    )
+    await expect(
+      work.ask({ kind: "mail_summary", subject: "venue" })
+    ).rejects.toThrow("too many questions wait")
+    const other = work
+      .ask({ kind: "needs_attention", limit: 5 })
+      .catch(() => undefined)
+    expect((await poll(work)).map((entry) => entry.job.kind)).toEqual([
+      "ask",
+      "ask",
+      "needs_attention",
+    ])
+    work.stop()
+    await Promise.all([...asks, other])
+  })
+
   it("fails a job core does not answer in time, and refuses its late answer", async () => {
     const work = broker(20, 10)
     const asked = work

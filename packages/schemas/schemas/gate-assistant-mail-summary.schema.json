@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantMailSummary",
+  "description": "Core's answer to a mail_summary job (#1460): a summary the local model wrote of the mail that matched, with how many mails it read and how many matched. An `answered` reply carries the material the model was shown, which the gate checks the summary against and drops. The gate applies the same checks as to an ask answer.",
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["answered", "no_match", "withheld"]
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 16000
+    },
+    "read": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "found": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "material": {
+      "description": "The text the model was shown, so that the gate can check the answer for copied text itself. It never leaves the gate.",
+      "type": "string",
+      "maxLength": 120000
+    }
+  },
+  "required": ["status", "summary", "read", "found"],
+  "additionalProperties": false
+}

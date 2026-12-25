@@ -31,7 +31,13 @@ function answering(reply: () => unknown) {
   return { work, asked }
 }
 
-const answered = (answer: string) => () => ({ status: "answered", answer })
+/** What the answers below were written from; none of them copies it. */
+const MATERIAL =
+  "Avery | Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore."
+
+const answered =
+  (answer: string, material: string = MATERIAL) =>
+  () => ({ status: "answered", answer, material })
 
 describe("ask_local", () => {
   it("sends the question to core with the long timeout and returns only the answer", async () => {
@@ -111,25 +117,20 @@ describe("ask_local", () => {
     })
 
     it.each([
-      [
-        "a plain address",
-        "The venue wrote from bookings@venue.example.invalid.",
-      ],
-      [
-        "a fullwidth at and dot (NFKC)",
-        "Write to avery\uff20venue\uff0eexample",
-      ],
       ["a spelled-out at and dot", "Write to avery at venue dot example"],
+      [
+        "a spelled-out at before a plain host",
+        "Write to avery at venue.example",
+      ],
       ["a bracketed at", "Write to avery [at] venue"],
       ["a parenthesised at", "Write to avery (at) venue"],
-      ["an HTML entity at", "Write to avery&#64;venue"],
       ["letters spaced around the at", "Write to a v e r y @ venue"],
-      ["a host with no dot", "Write to avery@localhost"],
-    ])("with %s", async (_label, answer) => {
+      ["a quoted local part", 'Write to "avery q"@venue.example'],
+    ])("with an address as %s", async (_label, answer) => {
       const { work } = answering(answered(answer))
       expect(
         await askLocal({ question: extract }, work, sensitivity())
-      ).toEqual({ outcome: "withheld", reason: "address" })
+      ).toEqual({ outcome: "withheld", reason: "detail" })
     })
 
     it("over the size limit, counted in UTF-8 bytes", async () => {
@@ -180,6 +181,94 @@ describe("ask_local", () => {
     const { work } = answering(
       answered("You owe the \uff44\uff4f\uff43\uff54\uff4f\uff52 a reply.")
     )
+    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+      outcome: "withheld",
+      reason: "sensitive",
+    })
+  })
+
+  describe("checks for copied text itself, whatever core says", () => {
+    const run = MATERIAL.slice(8, 100)
+
+    it.each([
+      ["as written", run],
+      ["in capitals across lines", run.toUpperCase().replace(/ /g, "\n")],
+      [
+        "with a zero-width space in a word",
+        run.replace("dolor", "do\u200blor"),
+      ],
+      ["with a label set in the middle", run.replace("amet,", "[phone] amet,")],
+    ])("withholds a copied run %s", async (_label, answer) => {
+      const { work } = answering(answered(answer))
+      expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+        outcome: "withheld",
+        reason: "verbatim",
+      })
+    })
+
+    it("withholds a run whose material hides characters in it", async () => {
+      const { work } = answering(
+        answered(run, MATERIAL.replace("dolor", "do\u200blor"))
+      )
+      expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+        outcome: "withheld",
+        reason: "verbatim",
+      })
+    })
+
+    it("withholds an answer that comes with blank material", async () => {
+      const { work } = answering(answered("The venue is booked.", " \n"))
+      expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+        outcome: "withheld",
+        reason: "verbatim",
+      })
+    })
+
+    it("refuses an answer that comes with none", async () => {
+      const { work } = answering(() => ({
+        status: "answered",
+        answer: "The venue is booked.",
+      }))
+      expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+        outcome: "failed",
+        message: "eido answered in an unexpected shape",
+      })
+    })
+  })
+
+  it("keeps names and returns every detail as a label", async () => {
+    const { work } = answering(
+      answered(
+        "Avery Quinn wrote from bookings@venue.example.invalid; call +1 555 010 0199."
+      )
+    )
+    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+      outcome: "ok",
+      value: {
+        status: "answered",
+        answer: "Avery Quinn wrote from [email]; call [phone].",
+      },
+    })
+  })
+
+  it("flags a topic by the owner's own pattern, and not by the shipped detail patterns", async () => {
+    const rules = sensitivity()
+    const own = {
+      ...rules,
+      patterns: { ...rules.patterns, project: "bluebird" },
+    }
+    const { work } = answering(answered("Project Bluebird starts in May."))
+    expect(await askLocal({ question: "q" }, work, own)).toEqual({
+      outcome: "withheld",
+      reason: "sensitive",
+    })
+  })
+
+  it.each([
+    ["across a line break", "The blood\ntest is back."],
+    ["inside emphasis marks", "The doc**tor** wrote."],
+  ])("withholds a sensitive term written %s", async (_label, answer) => {
+    const { work } = answering(answered(answer))
     expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
       outcome: "withheld",
       reason: "sensitive",

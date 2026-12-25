@@ -45,14 +45,18 @@ export type WorkOptions = {
 /** Jobs waiting at once; a remote client cannot queue more than this. */
 export const MAX_PENDING = 8
 /**
- * Ask jobs waiting at once. Each holds the local model for up to a minute, so a remote client's
- * questions cannot fill MAX_PENDING and starve the quicker jobs.
+ * Jobs that run the local model, waiting at once. Each holds it for up to a minute, so a remote
+ * client's questions cannot fill MAX_PENDING and starve the quicker jobs.
  */
 export const MAX_PENDING_ASKS = 2
 /** Jobs handed to core in one poll answer (the poll schema's maxItems). */
 export const MAX_PER_POLL = 4
-/** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
-export const MAX_ANSWER_BYTES = 64 * 1024
+const MODEL_JOBS: ReadonlySet<WorkJob["kind"]> = new Set([
+  "ask",
+  "mail_summary",
+])
+/** Core's answer with the material the gate checks it against; anything larger is refused unread. */
+export const MAX_ANSWER_BYTES = 512 * 1024
 
 const NO_JOBS: Reply = { status: 200, body: { jobs: [] } }
 
@@ -107,8 +111,8 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     if (pending.size >= MAX_PENDING)
       return Promise.reject(new WorkUnavailable("too many requests wait"))
     if (
-      job.kind === "ask" &&
-      [...pending.values()].filter((entry) => entry.job.kind === "ask")
+      MODEL_JOBS.has(job.kind) &&
+      [...pending.values()].filter((entry) => MODEL_JOBS.has(entry.job.kind))
         .length >= MAX_PENDING_ASKS
     )
       return Promise.reject(new WorkUnavailable("too many questions wait"))

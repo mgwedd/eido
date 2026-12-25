@@ -45,6 +45,53 @@
                 },
                 "required": ["kind", "question"],
                 "additionalProperties": false
+              },
+              {
+                "title": "GateAssistantMailSummaryJob",
+                "description": "Mail to summarize on the local model only (#1460): by words of the subject, a person, a range of days, or several of these. Core turns them into the search in code; they never reach a prompt.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "mail_summary"
+                  },
+                  "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "person": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "from": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "to": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  }
+                },
+                "required": ["kind"],
+                "additionalProperties": false
+              },
+              {
+                "title": "GateAssistantAttentionJob",
+                "description": "The mail that waits for a reply, from the summaries core already stored (#1460). No model runs.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "needs_attention"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  }
+                },
+                "required": ["kind", "limit"],
+                "additionalProperties": false
               }
             ]
           }

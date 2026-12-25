@@ -26,7 +26,11 @@ import {
 } from "./mcp"
 import type { JsonRpcResponse } from "./mcp"
 import type { AssistantWork } from "./work"
-import { ASK_LOCAL_PER_HOUR, WITHHELD_MESSAGE } from "./answers"
+import { ASK_LOCAL_PER_HOUR } from "./answers"
+import {
+  NEEDS_ATTENTION_PER_HOUR,
+  SUMMARIZE_MAIL_PER_HOUR,
+} from "./mail-summaries"
 
 let current: Setup | undefined
 afterEach(() => {
@@ -324,7 +328,7 @@ describe("local answers", () => {
   const work: AssistantWork = {
     ask: (job) => {
       asked.push(job)
-      return Promise.resolve({ status, answer })
+      return Promise.resolve({ status, answer, material: "Lorem ipsum." })
     },
     route: () => undefined,
     stop: () => undefined,
@@ -391,17 +395,17 @@ describe("local answers", () => {
     expect(loggedText(db)).not.toContain("paste the last mail")
   })
 
-  // Every reason reads the same to the remote client, so the reply tells it nothing about what
-  // is on the Mac; only the local audit row says which one it was.
+  // Every reason but a flagged topic reads the same to the remote client, so the reply tells it
+  // nothing about what is on the Mac; only the local audit row says which one it was.
   it.each([
     ["no match", "no_match", "", "no_match"],
     ["a declined question", "refused", "lorem ipsum from the mail", "declined"],
     ["a verbatim repeat core held back", "withheld", "", "verbatim"],
     [
-      "an address",
+      "an address no label covers",
       "answered",
-      "Write to avery@venue.example.invalid",
-      "address",
+      "Write to avery at venue dot example",
+      "detail",
     ],
     ["a mail header", "answered", "Subject: Venue options", "mail_header"],
     ["an answer too long", "answered", "lorem ".repeat(1000), "too_long"],
@@ -414,7 +418,12 @@ describe("local answers", () => {
       answer = coreAnswer
       const reply = result(await call(s))
       expect(reply).toEqual({
-        content: [{ type: "text", text: WITHHELD_MESSAGE }],
+        content: [
+          {
+            type: "text",
+            text: "eido has no answer it can send for that question",
+          },
+        ],
         isError: true,
       })
       expect(auditRows(db).at(-1)?.action).toBe(
@@ -422,6 +431,20 @@ describe("local answers", () => {
       )
     }
   )
+
+  it("says only that a flagged answer is sensitive", async () => {
+    const { server: s, db } = server(["status", "answers"], { work })
+    signOn(db)
+    answer = "Avery's doctor moved the appointment."
+    expect(result(await call(s))).toEqual({
+      content: [{ type: "text", text: "withheld as sensitive" }],
+      isError: true,
+    })
+    expect(auditRows(db).at(-1)?.action).toBe(
+      "assistant.tool_call.withheld.sensitive"
+    )
+    expect(loggedText(db)).not.toContain("doctor")
+  })
 
   it("does not count calls with bad arguments against either limit", async () => {
     const { server: s, db } = server(["status", "answers"], { work })
@@ -456,6 +479,128 @@ describe("local answers", () => {
         )
       )["isError"]
     ).toBeUndefined()
+  })
+})
+
+describe("mail tools", () => {
+  const asked: unknown[] = []
+  const replies: Record<string, unknown> = {
+    mail_summary: {
+      status: "answered",
+      summary: "Avery Quinn offers two dates; call +1 555 010 0199.",
+      read: 2,
+      found: 3,
+      material: "Lorem ipsum.",
+    },
+    needs_attention: {
+      owed: 1,
+      threads: [
+        {
+          person: "Avery Quinn",
+          subject: "Riverside dates",
+          days: 2,
+          summary: ["Avery waits for a date."],
+          ask: null,
+          material: "Lorem ipsum.",
+        },
+      ],
+    },
+  }
+  const work: AssistantWork = {
+    ask: (job) => {
+      asked.push(job)
+      return Promise.resolve(replies[job.kind])
+    },
+    route: () => undefined,
+    stop: () => undefined,
+  }
+  const signOn = (db: Setup["db"], ...names: string[]) => {
+    const table = { tools: names.map((name) => ({ name, enabled: true })) }
+    setAssistantAccess(
+      db,
+      table,
+      controlAuthorization(db, prepareAssistantAccess(db, table))
+    )
+  }
+  const listed = async (s: ReturnType<typeof server>["server"]) => {
+    const tools = result(await s.handle(request(1, "tools/list")))["tools"]
+    if (!Array.isArray(tools)) throw new Error("no tools")
+    return tools
+      .map((tool: { name: unknown }) => tool.name)
+      .filter((name) => name === "summarize_mail" || name === "needs_attention")
+  }
+  const ARGS: Record<string, unknown> = {
+    summarize_mail: { subject: "Riverside" },
+    needs_attention: {},
+  }
+  const call = (s: ReturnType<typeof server>["server"], name: string, id = 2) =>
+    s.handle(request(id, "tools/call", { name, arguments: ARGS[name] }))
+
+  afterEach(() => {
+    asked.length = 0
+  })
+
+  it("are neither listed nor callable until signed on, each on its own", async () => {
+    const { server: s, db } = server(["status", "mail_summaries"], { work })
+    expect(await listed(s)).toEqual([])
+    for (const name of ["summarize_mail", "needs_attention"])
+      expect(await call(s, name)).toMatchObject({
+        error: { code: INVALID_PARAMS, message: `Unknown tool: ${name}` },
+      })
+    signOn(db, "needs_attention")
+    expect(await listed(s)).toEqual(["needs_attention"])
+    expect(await call(s, "summarize_mail")).toMatchObject({
+      error: { code: INVALID_PARAMS },
+    })
+    expect(asked).toEqual([])
+  })
+
+  it("stay off outside the ceiling, even when signed on", async () => {
+    const { server: s, db } = server(["status", "answers"], { work })
+    signOn(db, "summarize_mail", "needs_attention")
+    expect(await listed(s)).toEqual([])
+    expect(await call(s, "summarize_mail")).toMatchObject({
+      error: { code: INVALID_PARAMS },
+    })
+    expect(asked).toEqual([])
+  })
+
+  it("leave an audit row per call, with none of the mail or the question in it", async () => {
+    const { server: s, db } = server(["status", "mail_summaries"], { work })
+    signOn(db, "summarize_mail", "needs_attention")
+    expect(
+      result(await call(s, "summarize_mail"))["structuredContent"]
+    ).toEqual({
+      summary: "Avery Quinn offers two dates; call [phone].",
+      read: 2,
+      found: 3,
+    })
+    await call(s, "needs_attention")
+    expect(
+      auditRows(db)
+        .slice(-2)
+        .map(({ action, target }) => [action, target])
+    ).toEqual([
+      ["assistant.tool_call.ok", "summarize_mail"],
+      ["assistant.tool_call.ok", "needs_attention"],
+    ])
+    for (const word of ["Avery", "Riverside", "555"])
+      expect(loggedText(db)).not.toContain(word)
+  })
+
+  it.each([
+    ["summarize_mail", SUMMARIZE_MAIL_PER_HOUR],
+    ["needs_attention", NEEDS_ATTENTION_PER_HOUR],
+  ])("limits %s per hour", async (name, perHour) => {
+    const { server: s, db } = server(["status", "mail_summaries"], { work })
+    signOn(db, name)
+    for (let i = 0; i < perHour; i += 1)
+      expect(result(await call(s, name, i))["isError"]).toBeUndefined()
+    expect(result(await call(s, name, 999))["isError"]).toBe(true)
+    expect(asked).toHaveLength(perHour)
+    expect(auditRows(db).at(-1)?.action).toBe(
+      "assistant.tool_call.rate_limited"
+    )
   })
 })
 
@@ -647,7 +792,11 @@ describe("refusals a client can act on", () => {
     const fourth = ask(4)
     expect(answers).toHaveLength(3)
     for (const answer of answers.slice(1))
-      answer({ status: "answered", answer: "Friday." })
+      answer({
+        status: "answered",
+        answer: "Friday.",
+        material: "Lorem ipsum.",
+      })
     expect(result(await fourth)["isError"]).toBeUndefined()
     await second
   })

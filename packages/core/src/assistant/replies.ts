@@ -21,7 +21,7 @@ const text = (row: Row, key: string): string | null =>
   typeof row[key] === "string" ? row[key] : null
 
 /** Whole days from `occurredAt` to `now`, or null when it is missing or unreadable. */
-function ageDays(occurredAt: string | null, now: Date): number | null {
+export function ageDays(occurredAt: string | null, now: Date): number | null {
   if (occurredAt === null) return null
   const at = Date.parse(occurredAt)
   if (!Number.isFinite(at)) return null

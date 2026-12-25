@@ -31,17 +31,19 @@ const LABEL_LENGTH = 6
 const LABEL =
   /\b(?:LINK|EMAIL|PHONE|NUMBER|CODE|ADDRESS|PERSON|OTHER)_[A-Z]{6}\b/g
 
-const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu
-const EMAIL = /[^\s<>()[\]"',;:&]+@[^\s<>()[\]"',;:&]+/gu
-const INTERNATIONAL_PHONE = /\+\d[\d\s().-]{6,}\d/g
-const STREET =
+// The patterns are shared with the remote assistant's redaction (assistant/redact.ts).
+export const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu
+export const EMAIL = /[^\s<>()[\]"',;:&]+@[^\s<>()[\]"',;:&]+/gu
+export const INTERNATIONAL_PHONE = /\+\d[\d\s().-]{6,}\d/g
+export const STREET =
   /\b\d{1,6}\s+(?:[\p{Lu}\d][\p{L}\d.'’-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle)\b\.?/giu
 /** Capitals and digits together, as in a booking or tracking code. */
-const CODE = /\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{4,}\b/g
-const LONG_NUMBER = /\b\d{5,}\b/g
+export const CODE =
+  /\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{4,}\b/g
+export const LONG_NUMBER = /\b\d{5,}\b/g
 
 /** The label for a pattern of the owner's sensitivity config, by the names the shipped one uses. */
-const PATTERN_KINDS: Readonly<Record<string, LabelKind>> = {
+export const PATTERN_KINDS: Readonly<Record<string, LabelKind>> = {
   email: "EMAIL",
   phone: "PHONE",
   longDigits: "NUMBER",

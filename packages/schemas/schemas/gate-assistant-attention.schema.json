@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantAttention",
+  "description": "Core's answer to a needs_attention job (#1460): how many mail threads wait for the owner's reply, and the stored summary of the first of them. Person and subject are written by others. Each thread carries the material its summary was written from, which the gate checks against and drops. Drafts, deadlines quoted from the mail, addresses and text conversations are never included.",
+  "type": "object",
+  "properties": {
+    "owed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "threads": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "title": "GateAssistantAttentionThread",
+        "type": "object",
+        "properties": {
+          "person": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "ask": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "material": {
+            "description": "The text the model was shown, so that the gate can check the answer for copied text itself. It never leaves the gate.",
+            "type": "string",
+            "maxLength": 120000,
+            "minLength": 1
+          }
+        },
+        "required": ["person", "subject", "days", "summary", "ask", "material"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["owed", "threads"],
+  "additionalProperties": false
+}

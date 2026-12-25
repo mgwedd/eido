@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import { validateGateAssistantWorkPoll } from "@eido/schemas"
 import type {
   GateAssistantAskAnswer,
+  GateAssistantAttention,
+  GateAssistantMailSummary,
   GateAssistantReplyTracking,
   GateAssistantWorkFailure,
   GateAssistantWorkPoll,
@@ -20,7 +22,11 @@ const ANSWER_TIMEOUT_MS = 2000
 
 export type AssistantWorkJob = GateAssistantWorkPoll["jobs"][number]
 export type AssistantWorkAnswer =
-  GateAssistantReplyTracking | GateAssistantAskAnswer | GateAssistantWorkFailure
+  | GateAssistantReplyTracking
+  | GateAssistantAskAnswer
+  | GateAssistantMailSummary
+  | GateAssistantAttention
+  | GateAssistantWorkFailure
 
 export type AssistantWorkClient = {
   /**

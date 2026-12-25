@@ -18,6 +18,8 @@ import {
 } from "@eido/gate"
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
 import { assistantAsk } from "./assistant/ask"
+import { needsAttention } from "./assistant/attention"
+import { mailSummary } from "./assistant/mail-summary"
 import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
@@ -1954,6 +1956,14 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     }
   )
   // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
+  const assistantBudget = (): number =>
+    Math.max(
+      1,
+      Math.min(
+        ASK_CONTEXT_BUDGET_TOKENS,
+        Math.floor(model.getContextTokens() / 2)
+      )
+    )
   const assistantWork = startAssistantWork({
     client: createAssistantWorkClient({ socketPath: config.gateSocket }),
     handle: async (job, signal) => {
@@ -1968,16 +1978,24 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               db,
               queue: await model.getLocalQueue(),
-              budgetTokens: Math.max(
-                1,
-                Math.min(
-                  ASK_CONTEXT_BUDGET_TOKENS,
-                  Math.floor(model.getContextTokens() / 2)
-                )
-              ),
+              budgetTokens: assistantBudget(),
             },
             { signal }
           )
+        case "mail_summary":
+          return mailSummary(
+            job,
+            {
+              db,
+              queue: await model.getLocalQueue(),
+              budgetTokens: assistantBudget(),
+              timezone: (await profile.getProfile())?.timezone ?? "Etc/UTC",
+              now: new Date(),
+            },
+            { signal }
+          )
+        case "needs_attention":
+          return needsAttention(db, job.limit, new Date())
       }
     },
     log,
