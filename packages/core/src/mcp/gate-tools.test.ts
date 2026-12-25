@@ -620,6 +620,24 @@ describe("connector_pin_prepare", () => {
     })
   })
 
+  it("says that something else changed where no tool did", async () => {
+    const moved = VIEW.connectors.map((entry) =>
+      entry.drift === undefined
+        ? entry
+        : { ...entry, drift: { added: [], removed: [] } }
+    )
+    const gate = fakeGate()
+    gate.client.view = () => Promise.resolve({ ...VIEW, connectors: moved })
+    const result = await connect(gate).callTool("connector_pin_prepare", {
+      connector: "notes",
+    })
+    expect(result.structuredContent).toMatchObject({
+      proposal: {
+        to: "current manifest (the same tools, other hosts, routes or limits), connector on",
+      },
+    })
+  })
+
   it("proposes nothing for a connector without drift", async () => {
     const result = await connect(fakeGate()).callTool("connector_pin_prepare", {
       connector: "mail",
