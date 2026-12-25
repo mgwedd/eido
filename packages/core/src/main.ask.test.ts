@@ -354,6 +354,11 @@ describe("what the owner told eido", () => {
             body: JSON.stringify(body),
           }),
     })
+  /** Deletes a memory as the list does, with the words that it shows. */
+  const forget = (id: string) =>
+    memories(`/${id}`, "DELETE", {
+      was: plane.memories?.list().find((one) => one.id === id)?.text,
+    })
   const prompts = () =>
     model.completions().map((c) => c.turns.map((t) => t.content).join("\n"))
 
@@ -371,7 +376,7 @@ describe("what the owner told eido", () => {
 
     await post("/ask", { question: "Why is the sky blue?" })
     expect(prompts().at(-1)).toContain(MEMORY)
-    expect((await memories(`/${memory?.id ?? ""}`, "DELETE")).status).toBe(204)
+    expect((await forget(memory?.id ?? "")).status).toBe(204)
     expect(await (await memories()).json()).toMatchObject({ memories: [] })
 
     // Not the memory, nor the turns that said it or were written with it.
@@ -491,7 +496,7 @@ describe("what the owner told eido", () => {
       const id = await longThread()
       onRequest = async ({ kind }) => {
         if (kind !== during || plane.memories?.list().length === 0) return
-        expect((await memories(`/${id}`, "DELETE")).status).toBe(204)
+        expect((await forget(id)).status).toBe(204)
       }
       await post("/ask", { question: "Why is the sky blue?" })
       const at = requests.findIndex(({ kind }) => kind === during)
@@ -545,7 +550,7 @@ describe("what the owner told eido", () => {
         await serve([...before, "They are legumes.", CHAT, "Scattering."])
         const id = await known()
         await post("/ask", { question })
-        expect((await memories(`/${id}`, "DELETE")).status).toBe(204)
+        expect((await forget(id)).status).toBe(204)
         const asked = requests.length
         await post("/ask", { question: "Why is the sky blue?" })
         for (const { messages } of requests.slice(asked))
@@ -564,7 +569,7 @@ describe("what the owner told eido", () => {
         ["ask.chat", undefined],
       ])
       const id = await known()
-      await memories(`/${id}`, "DELETE")
+      await forget(id)
       await post("/ask", { question: "Why is the sky blue?" })
       expect(prompts().slice(2).join()).toContain("sky")
       expect(prompts().slice(2).join()).not.toMatch(/peanuts|satay/u)
