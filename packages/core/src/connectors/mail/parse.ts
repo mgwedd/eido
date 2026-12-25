@@ -164,6 +164,47 @@ export async function parseMessage(
   }
 }
 
+/** The kind of a message whose text could not be read. No part of Eido takes it for mail to act on. */
+export const UNREAD_MIME = "application/x-eido-mail-not-read"
+const UNREAD_TEXT =
+  "Eido could not read this message. Open it in your mail app."
+
+const MAX_HEAD_BYTES = 256 * 1024
+const MAX_HEAD_LINES = 1000
+
+/** The header lines of `raw`, as a message with no body. */
+function headOf(raw: Uint8Array): Uint8Array {
+  const lines = Buffer.from(raw.subarray(0, MAX_HEAD_BYTES))
+    .toString("latin1")
+    .split("\n", MAX_HEAD_LINES)
+  // Without a blank line there is no telling whether the last one is whole, and it is left out.
+  const end = lines.findIndex((line) => line.trim() === "")
+  return Buffer.from(`${lines.slice(0, end).join("\n")}\n\n`, "latin1")
+}
+
+export type ReadMessage = {
+  parsed: ParsedMessage
+  /** `message/rfc822`, or `UNREAD_MIME` for one that is known by its headers alone. */
+  mime: string
+}
+
+/**
+ * Reads a message a sync brought in, whatever it holds. One that cannot be parsed, because it nests
+ * its parts without end for example, keeps its headers and says so in place of its text: a sync that
+ * stopped at it would never read the mail after it.
+ */
+export async function readMessage(raw: Uint8Array): Promise<ReadMessage> {
+  try {
+    return { parsed: await parseMessage(raw), mime: "message/rfc822" }
+  } catch {
+    const parsed = await parseMessage(headOf(raw))
+    return {
+      parsed: { ...parsed, text: UNREAD_TEXT, attachments: [] },
+      mime: UNREAD_MIME,
+    }
+  }
+}
+
 const TEXT_TYPES = new Set([
   "application/json",
   "application/xml",

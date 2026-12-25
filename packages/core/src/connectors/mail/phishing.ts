@@ -1,9 +1,8 @@
 import { domainToASCII, domainToUnicode } from "node:url"
 import { isTag, isText, type ChildNode } from "domhandler"
-import { parseDocument } from "htmlparser2"
 import type { MailSignal } from "../../index/mail-signals"
 import { trustedAuthResults } from "./auth-results"
-import { stripInvisible } from "./html-text"
+import { parseHtml, stripInvisible } from "./html-text"
 import type { Mailbox } from "./parse"
 
 // Pure checks on one parsed message: does it lie about who sent it or where a link goes. Every
@@ -36,10 +35,13 @@ const domainOf = (address: string): string =>
 const sameSite = (a: string, b: string): boolean =>
   a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
 
+/** Longer than anything a reader takes in; what follows is not looked at. */
+const MAX_SHOWN = 2000
+
 const ADDRESS_IN_TEXT = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi
 
 function displayNameSignals(from: Mailbox): MailSignal[] {
-  const shown = from.name?.match(ADDRESS_IN_TEXT) ?? []
+  const shown = from.name?.slice(0, MAX_SHOWN).match(ADDRESS_IN_TEXT) ?? []
   const actual = from.address.toLowerCase()
   const other = shown.find((a) => a.toLowerCase() !== actual)
   return other === undefined
@@ -193,32 +195,57 @@ function hostOf(value: string): string | undefined {
   }
 }
 
-function textOf(nodes: ChildNode[]): string {
-  return nodes
-    .map((node) =>
-      isText(node) ? node.data : isTag(node) ? textOf(node.children) : ""
-    )
-    .join("")
-}
+/** A link to a site, and the text in it. */
+type Anchor = { text: string; target: string }
 
-function anchors(nodes: ChildNode[]): { text: string; href: string }[] {
-  return nodes.flatMap((node) => {
-    if (!isTag(node)) return []
-    const href = node.attribs["href"]
-    const own =
-      node.name === "a" && href !== undefined
-        ? [{ text: textOf(node.children), href }]
-        : []
-    return [...own, ...anchors(node.children)]
-  })
+/** A link inside a link gives its text to this many of the links around it, the outermost one too. */
+const MAX_AROUND = 8
+
+/**
+ * Every link to a site and the text in it, in the order they start. It keeps its own stack, since a message
+ * can nest further than the call stack goes.
+ */
+function anchors(nodes: ChildNode[]): Anchor[] {
+  const found: Anchor[] = []
+  type Level = { nodes: ChildNode[]; next: number; around: Anchor[] }
+  const levels: Level[] = [{ nodes, next: 0, around: [] }]
+  for (let level = levels.at(-1); level !== undefined; level = levels.at(-1)) {
+    const node = level.nodes[level.next]
+    level.next += 1
+    if (node === undefined) {
+      levels.pop()
+      continue
+    }
+    if (isText(node)) for (const link of level.around) link.text += node.data
+    if (!isTag(node)) continue
+    let { around } = level
+    const target =
+      node.name === "a"
+        ? hostOf((node.attribs["href"] ?? "").trim())
+        : undefined
+    if (target !== undefined) {
+      const link = { text: "", target }
+      found.push(link)
+      around = [
+        link,
+        ...around.slice(0, MAX_AROUND - 2),
+        ...around.slice(MAX_AROUND - 2).slice(-1),
+      ]
+    }
+    levels.push({ nodes: node.children, next: 0, around })
+  }
+  return found
 }
 
 function linkSignals(html: string): MailSignal[] {
-  const found = new Set<string>()
-  for (const { text, href } of anchors(parseDocument(html).children)) {
-    const shown = URL_TEXT.exec(stripInvisible(text).trim())?.[1]
-    const target = hostOf(href.trim())
-    if (shown === undefined || target === undefined) continue
+  const { doc, cut } = parseHtml(html)
+  // No real message is cut, and a link in the rest would go unseen.
+  const found = new Set<string>(cut ? ["too much markup to check"] : [])
+  for (const { text, target } of anchors(doc.children)) {
+    const shown = URL_TEXT.exec(
+      stripInvisible(text).trim().slice(0, MAX_SHOWN)
+    )?.[1]
+    if (shown === undefined) continue
     const shownHost = hostOf(`http://${shown}`)
     if (shownHost !== undefined && !sameSite(shownHost, target))
       found.add(`${shownHost} -> ${target}`.slice(0, MAX_DETAIL))

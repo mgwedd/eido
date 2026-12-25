@@ -36,6 +36,7 @@ const TYPE_LABELS: Readonly<Record<string, string>> = {
   "application/x-eido-calendar-event": "Event",
   "application/x-eido-message": "Text message",
   "application/x-eido-proton-skipped": "Email, not read",
+  "application/x-eido-mail-not-read": "Email, not read",
   "message/rfc822": "Email",
 }
 
@@ -73,7 +74,11 @@ export function formatDocumentSource(
     return entityName ? `Files/${entityName}` : "Files"
   }
   if (source === "gmail") {
-    return mime && mime !== "message/rfc822" ? "Gmail attachment" : "Gmail"
+    return mime &&
+      mime !== "message/rfc822" &&
+      mime !== "application/x-eido-mail-not-read"
+      ? "Gmail attachment"
+      : "Gmail"
   }
   if (source === "proton-mail") {
     return mime && mime !== "message/rfc822"

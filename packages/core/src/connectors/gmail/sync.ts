@@ -7,8 +7,8 @@ import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount } from "../ingest-entity"
 import { GMAIL_AUTHSERV_IDS, senderVouched } from "../mail/auth-results"
 import { correspondentDomains } from "../mail/correspondents"
-import { isPdfMime, attachmentText, parseMessage } from "../mail/parse"
-import type { ParsedMessage } from "../mail/parse"
+import { isPdfMime, attachmentText, readMessage } from "../mail/parse"
+import type { ReadMessage } from "../mail/parse"
 import { computeMailSignals } from "../mail/phishing"
 import { pdfAttachmentText } from "../mail/pdf-text"
 import {
@@ -71,7 +71,7 @@ function readCursor(db: DatabaseSync, label: string): StreamCursor | undefined {
 /** The mail itself as a document, without its attachments. */
 function mailDocument(
   message: RawMessage,
-  parsed: ParsedMessage,
+  { parsed, mime }: ReadMessage,
   entityId: string,
   mailboxId: string,
   knownDomains: ReadonlySet<string>
@@ -93,7 +93,7 @@ function mailDocument(
     source: GMAIL_SOURCE,
     // Gmail's message id: stable for the life of the message, and what write verbs take.
     sourceRef: message.id,
-    mime: "message/rfc822",
+    mime,
     entityId,
     title: parsed.subject,
     body: parsed.text,
@@ -125,7 +125,8 @@ function mailDocument(
     addresses: extractAddresses(parsed),
     mailboxId,
     ...(mailSignals.length === 0 ? {} : { mailSignals }),
-    senderVouched: senderVouched(parsed, "gmail"),
+    // Headers alone may be cut before the one that says otherwise.
+    senderVouched: mime === "message/rfc822" && senderVouched(parsed, "gmail"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
       ...(parsed.autoSubmitted === undefined
@@ -146,8 +147,9 @@ async function toDocuments(
   mailboxId: string,
   knownDomains: ReadonlySet<string>
 ): Promise<IndexedDocument[]> {
-  const parsed = await parseMessage(message.raw)
-  const mail = mailDocument(message, parsed, entityId, mailboxId, knownDomains)
+  const read = await readMessage(message.raw)
+  const { parsed } = read
+  const mail = mailDocument(message, read, entityId, mailboxId, knownDomains)
   const attachments: IndexedDocument[] = []
   for (const [index, attachment] of parsed.attachments.entries()) {
     // A PDF's text and pages come from the sandboxed parser. If parsing fails, it has no
@@ -260,7 +262,7 @@ async function checkSenders(
           : {
               ...mailDocument(
                 message,
-                await parseMessage(message.raw),
+                await readMessage(message.raw),
                 "",
                 accountRef,
                 knownDomains

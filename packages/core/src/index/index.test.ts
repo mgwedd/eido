@@ -775,6 +775,28 @@ describe("ingestBatch and cursors", () => {
     expect(getCursor(db, "p", "i")).toEqual({ cursor: "2", uidvalidity: "1" })
   })
 
+  test("names without end are stored up to a length and a number", () => {
+    const many = Array.from({ length: 1200 }, () => ({
+      role: "to" as const,
+      name: "Bo",
+    }))
+    ingest([
+      doc("h", {
+        names: [{ role: "from", name: "ada ".repeat(5000) }, ...many],
+      }),
+    ])
+    expect(
+      db
+        .prepare(
+          "SELECT role, count(*) AS n, max(length(name)) AS longest FROM name_keys GROUP BY role ORDER BY role"
+        )
+        .all()
+    ).toEqual([
+      { role: "from", n: 100, longest: 400 },
+      { role: "to", n: 499, longest: 2 },
+    ])
+  })
+
   test("stores headers, entity id, blob path and skips unusable names", () => {
     ingest([
       doc("h", {
