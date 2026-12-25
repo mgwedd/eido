@@ -114,6 +114,7 @@ async function killedAfter(
       "2027-02-01T00:00:00.000Z"
     )
   )
+  gate.now = () => new Date(FIRST)
   const doomed = openDataDb(path)
   const kill = killer(points)
   let first: ReturnType<typeof scheduled> | undefined

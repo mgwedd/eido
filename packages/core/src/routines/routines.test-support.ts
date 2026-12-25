@@ -2,7 +2,19 @@
 // clock the test moves, and invented mail (Rowan Hill, a landlord, at hill.example).
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError, GateUnavailableError } from "@eido/gate"
-import { parseAmountField } from "@eido/schemas"
+import {
+  EVENT_RUNS_A_DAY,
+  FIRST_ZONE,
+  LAST_ZONE,
+  addDays,
+  datesOnEarth,
+  dueEverywhere,
+  endedBy,
+  localInstant,
+  parseAmountField,
+  parseSlot,
+  runsOn,
+} from "@eido/schemas"
 import type {
   CoreApiRoutineRun,
   GateRoutine,
@@ -11,6 +23,7 @@ import type {
   GateRoutineCheckRequest,
   GateRoutineInForce,
   GateRoutineProposeRequest,
+  RoutineWhy,
 } from "@eido/schemas"
 import { vi } from "vitest"
 import { fakeModel } from "../access/access.test-support"
@@ -76,7 +89,10 @@ export const inForce = (
 
 type Proposal = GateRoutineProposeRequest & { routineId: string; id: string }
 
+/** The gate for core's routines. It refuses the runs that the real one does (its `run.ts`). */
 export interface FakeRoutineGate extends RoutineGate {
+  /** Its clock: `scheduled` gives it the one it moves. */
+  now: () => Date
   routines: GateRoutineInForce[]
   /** Out of reach: every call fails, and nothing is stored. */
   down: boolean
@@ -97,7 +113,96 @@ export function fakeRoutineGate(
   const reach = (): void => {
     if (gate.down) throw new GateUnavailableError("the gate is not reachable")
   }
+  const proposedAt = new Map<string, Date>()
+  /** The runs of a routine other than this one that proposed something from then to now. */
+  const others = (routineId: string, slot: string, since: number): string[] => [
+    ...new Set(
+      gate.proposals
+        .filter((one) => {
+          const at = proposedAt.get(one.id)?.getTime() ?? 0
+          return (
+            one.routineId === routineId &&
+            one.slot !== slot &&
+            at >= since &&
+            at <= gate.now().getTime()
+          )
+        })
+        .map((one) => one.slot)
+    ),
+  ]
+  /** Why a run is none that the routine has now. */
+  function runProblem(
+    { routine, since }: GateRoutineInForce,
+    slot: string
+  ): RoutineWhy | "invalid_request" | undefined {
+    const now = gate.now()
+    const { when, ends } = routine
+    const run = parseSlot(slot)
+    if (when.type === "bill" && run.type === "bill") {
+      const { earliest, latest } = datesOnEarth(now)
+      if (run.due < earliest) return "passed"
+      return run.due > addDays(latest, when.daysBefore)
+        ? "invalid_request"
+        : undefined
+    }
+    if (when.type !== "time" || run.type !== "time")
+      return when.type === run.type ? undefined : "stopped"
+    const { date } = run
+    if (!runsOn(when, date)) return "stopped"
+    if (localInstant(date, when.time, FIRST_ZONE) > now)
+      return "invalid_request"
+    if (localInstant(date, when.time, LAST_ZONE) < new Date(since))
+      return "stopped"
+    const until = ends?.type === "date" ? ends.date : undefined
+    return [
+      ...others(routine.id, slot, 0),
+      dueEverywhere(when, now, until) ?? "",
+    ].some((later) => later > date)
+      ? "passed"
+      : undefined
+  }
+  /** Why a step proposes nothing now. */
+  function stepProblem(
+    routineId: string,
+    { slot, step }: GateRoutineProposeRequest
+  ): RoutineWhy | "invalid_request" | undefined {
+    const held = gate.routines.find(({ routine }) => routine.id === routineId)
+    if (held?.routine.on !== true || held.routine.steps[step] === undefined)
+      return "stopped"
+    const now = gate.now()
+    const run = parseSlot(slot)
+    const date =
+      run.type === "time" ? run.date : addDays(datesOnEarth(now).earliest, -1)
+    const runs = others(routineId, slot, Date.parse(held.endsSince)).length
+    if (endedBy(held.routine, { date, runs }) !== undefined) return "passed"
+    return (
+      runProblem(held, slot) ??
+      (run.type !== "time" &&
+      others(routineId, slot, now.getTime() - 86_400_000).length >=
+        EVENT_RUNS_A_DAY
+        ? "limit"
+        : undefined)
+    )
+  }
+  /** Why an alert about a run is not sent. A run whose time passed may still say so. */
+  function alertProblem(
+    routineId: string,
+    { slot, about }: GateRoutineAlertRequest
+  ): RoutineWhy | "invalid_request" | undefined {
+    const held = gate.routines.find(({ routine }) => routine.id === routineId)
+    if (held === undefined) return "stopped"
+    const problem = held.routine.on ? runProblem(held, slot) : "stopped"
+    if (about === "result")
+      return problem ?? (held.routine.alert ? undefined : "stopped")
+    return problem === "passed" ||
+      gate.proposals.some(
+        (one) => one.routineId === routineId && one.slot === slot
+      )
+      ? undefined
+      : problem
+  }
   const gate: FakeRoutineGate = {
+    now: () => new Date(),
     routines,
     down: false,
     refusal: undefined,
@@ -127,14 +232,21 @@ export function fakeRoutineGate(
           one.slot === request.slot &&
           one.step === request.step
       )
-      if (same === undefined && gate.refusal !== undefined) throw gate.refusal
-      const id = same?.id ?? `int_${String(gate.proposals.length + 1)}`
-      if (same === undefined) gate.proposals.push({ ...request, routineId, id })
+      if (same !== undefined)
+        return { id: same.id, tier: "approval", state: "pending" }
+      if (gate.refusal !== undefined) throw gate.refusal
+      const why = stepProblem(routineId, request)
+      if (why !== undefined) throw refusalOf(why)
+      const id = `int_${String(gate.proposals.length + 1)}`
+      gate.proposals.push({ ...request, routineId, id })
+      proposedAt.set(id, gate.now())
       return { id, tier: "approval", state: "pending" }
     },
     async alert(routineId, request) {
       await Promise.resolve()
       reach()
+      const why = alertProblem(routineId, request)
+      if (why !== undefined) throw refusalOf(why)
       if (
         !gate.alerts.some(
           (one) =>
@@ -158,7 +270,7 @@ export const reached =
   () =>
     Promise.resolve({ queue: model.queue, budgetTokens: 3_000 })
 
-/** The scheduler on a clock the test moves. */
+/** The scheduler on a clock the test moves, and the fake gate with it. */
 export function scheduled(
   db: DatabaseSync,
   gate: RoutineGate,
@@ -169,6 +281,7 @@ export function scheduled(
   let tick: () => void = () => undefined
   const errors: unknown[] = []
   const state = { stopped: false }
+  if ("proposals" in gate) Object.assign(gate, { now: () => current })
   const s = scheduleRoutines(db, {
     gate,
     targets: {},
@@ -195,6 +308,10 @@ export function scheduled(
     errors,
     settled: () => s.whenIdle(),
     at,
+    /** Moves the clock without a tick. */
+    set: (to: string): void => {
+      current = new Date(to)
+    },
     /** Moves the clock and starts a tick without waiting for it. */
     nudge: (to: string): void => {
       current = new Date(to)

@@ -7,7 +7,8 @@
  * `routine_run_steps`: a step without an outcome was begun and not finished.
  * `routine_watch`: from when on things start a routine (`since`), how far the mail was looked
  *     through for it, when it ended, and when the owner was last told that more came in a day than
- *     it may run for.
+ *     it may run for. `gap_from` is when the last date of one that ended by its date was over, and
+ *     `gap_to` when the owner gave it another end: what came in between starts nothing.
  * The briefs made before routines are runs of the first one, so an update on the day repeats none.
  */
 export const ROUTINES_SCHEMA_SQL = `
@@ -46,6 +47,8 @@ CREATE TABLE routine_watch (
   since TEXT NOT NULL,
   scanned INTEGER NOT NULL DEFAULT 0,
   ended_at TEXT,
+  gap_from TEXT,
+  gap_to TEXT,
   told_at TEXT
 );
 INSERT INTO routine_runs (routine_id, slot, state, at, routine_json)

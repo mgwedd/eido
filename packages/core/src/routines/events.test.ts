@@ -161,6 +161,42 @@ describe("mail that arrives", () => {
     expect(slots()).toEqual(yes.map((from) => `mail:${sha(from)}`))
   })
 
+  test("200 answers from as many addresses of one company hold up none of another", async () => {
+    gate.routines = [inForce(routine({ when: ANSWERS, steps: [TODO] }))]
+    send(db, entityId, "2027-01-10T15:00:00.000Z", {
+      id: "mine",
+      to: [ROWAN, "ada@lake.example"],
+      date: "2027-01-10T14:00:00.000Z",
+    })
+    const inReplyTo = "<mine@example.invalid>"
+    for (let n = 0; n < 200; n += 1)
+      arrives({
+        id: `h${String(n)}`,
+        from: `desk${String(n)}@hill.example`,
+        inReplyTo,
+      })
+    arrives({ id: "ada", from: "ada@lake.example", inReplyTo })
+    await tick()
+    expect(slots()).toHaveLength(6)
+    expect(slots()).toContain(`mail:${sha("ada")}`)
+  })
+
+  test("an answer counts when the owner wrote to a domain in another script", async () => {
+    gate.routines = [inForce(routine({ when: ANSWERS, steps: [TODO] }))]
+    send(db, entityId, "2027-01-10T15:00:00.000Z", {
+      id: "mine",
+      to: ["Ada <Ada@hügel.example>"],
+      date: "2027-01-10T14:00:00.000Z",
+    })
+    arrives({
+      id: "m1",
+      from: "ada@xn--hgel-0ra.example",
+      inReplyTo: "<mine@example.invalid>",
+    })
+    await tick()
+    expect(slots()).toEqual([`mail:${sha("m1")}`])
+  })
+
   test("an answer is still found when the mail it answers is read from the sent folder later", async () => {
     gate.routines = [
       inForce(routine({ when: { ...ANSWERS, people: HILL }, steps: [TODO] })),
@@ -236,11 +272,19 @@ describe("mail that arrives", () => {
   })
 
   test("runs 20 times a day, tells once that it was more, and starts again the next day", async () => {
+    const desks = Array.from(
+      { length: 6 },
+      (_, n) => `hill${String(n)}.example`
+    )
+    const people = { name: "The street", match: ["hill.example", ...desks] }
+    gate.routines = [
+      inForce(routine({ when: { ...FROM_ROWAN, people }, steps: [TODO] })),
+    ]
     const day = (from: number, to: number) => {
       for (let n = from; n <= to; n += 1)
         arrives({
           id: `m${String(n)}`,
-          from: `desk${String(n % 6)}@hill.example`,
+          from: `desk@hill${String(n % 6)}.example`,
         })
     }
     day(1, 22)
@@ -250,7 +294,7 @@ describe("mail that arrives", () => {
     await tick()
     expect(gate.proposals).toHaveLength(20)
     expect(gate.alerts).toEqual([
-      { routineId: "rent-note", slot: `mail:${sha("m21")}`, about: "not_run" },
+      { routineId: "rent-note", slot: `mail:${sha("m21")}`, about: "more" },
     ])
     // Nothing is written down for the ones too many: they wait for the next day.
     expect(runsOf(db)[0]?.slot).toBe(`mail:${sha("m20")}`)
@@ -324,6 +368,89 @@ describe("whose turn it is", () => {
     expect(
       turns([...many("a", 5), ...many("b", 5), "c1"], ran("-", 15))
     ).toEqual(["a1", "a2", "b1", "b2", "c1"])
+  })
+
+  /** The same with whole addresses, each named by its place. */
+  const turnsOf = (
+    senders: (string | undefined)[],
+    { today = [], room }: { today?: string[]; room?: number } = {}
+  ) =>
+    takeTurns(
+      senders.map((sender, at): RoutineEvent => ({
+        slot: String(at),
+        at: new Date(NOON),
+        ...(sender === undefined ? {} : { sender }),
+      })),
+      today,
+      room
+    ).map(({ slot }) => senders[Number(slot)])
+
+  test.each([
+    [
+      "a company, from however many addresses",
+      "x@hill.example",
+      "y@hill.example",
+    ],
+    [
+      "a company and the names under it",
+      "x@a.hill.example",
+      "x@b.hill.example",
+    ],
+    ["one under a country's suffix", "x@hill.co.uk", "y@mail.hill.co.uk"],
+    [
+      "one in another script",
+      "x@xn--hgel-0ra.example",
+      "y@xn--hgel-0ra.example",
+    ],
+    [
+      "one person at a mail provider with their tags",
+      "x+1@gmail.com",
+      "x+2@gmail.com",
+    ],
+  ])("five a day are for %s", (_who, one, other) => {
+    expect(turnsOf([one, other, one, other, one, other])).toHaveLength(5)
+    expect(turnsOf([one], { today: Array<string>(5).fill(other) })).toEqual([])
+  })
+
+  test.each([
+    ["people at a mail provider", "x@gmail.com", "y@gmail.com"],
+    ["companies under one suffix", "x@hill.co.uk", "x@lake.co.uk"],
+    ["companies", "x@hill.example", "x@lake.example"],
+  ])("two %s have five each", (_who, one, other) => {
+    expect(turnsOf([one, other])).toHaveLength(2)
+    expect(turnsOf([one], { today: Array<string>(5).fill(other) })).toEqual([
+      one,
+    ])
+  })
+
+  test("the owner's own files go before all, and strangers after all", () => {
+    const event = (slot: string, more: Partial<RoutineEvent>) => ({
+      slot,
+      at: new Date(NOON),
+      ...more,
+    })
+    const waiting = [
+      event("stranger", { sender: "x@evil.example.org", stranger: true }),
+      event("known", { sender: "x@hill.example" }),
+      event("file", {}),
+    ]
+    const taken = (room: number, today: string[] = []) =>
+      takeTurns(waiting, today, room).map(({ slot }) => slot)
+    expect(taken(1)).toEqual(["file"])
+    // Somebody the owner wrote to goes first also after four runs that day.
+    expect(taken(2, Array<string>(4).fill("x@hill.example"))).toEqual([
+      "known",
+      "file",
+    ])
+    expect(taken(3)).toEqual(["stranger", "known", "file"])
+  })
+
+  test("within a company whoever had the fewest goes first", () => {
+    expect(
+      turnsOf(["news@hill.example", "rowan@hill.example"], {
+        today: Array<string>(4).fill("news@hill.example"),
+      })
+    ).toEqual(["rowan@hill.example"])
   })
 })
 
@@ -418,6 +545,88 @@ describe("a routine whose last day is over", () => {
     await h.at("2027-01-11T14:01:00.000Z")
     expect(slots()).toEqual([`mail:${sha("m1")}`, `mail:${sha("m2")}`])
     expect(gate.alerts).toEqual([])
+  })
+
+  describe("and that gets another end on the day after", () => {
+    const FROM = "2027-01-10T00:00:00.000Z"
+    const CHANGED = "2027-01-11T18:00:00.000Z"
+    const until = (when: GateRoutine["when"], date: string, endsSince = FROM) =>
+      inForce(
+        routine({ when, steps: [TODO], ends: { type: "date", date } }),
+        FROM,
+        endsSince
+      )
+
+    test("still runs for the mail of the last day, and for none of the time between", async () => {
+      gate.routines = [until(FROM_ROWAN, "2027-01-10")]
+      const h = scheduled(db, gate, "2027-01-11T04:54:00.000Z")
+      await h.settled()
+      await h.at("2027-01-11T05:01:00.000Z")
+      // Found before the change, five of them, so that the one found after it has to wait a day.
+      for (const id of ["1", "2", "3", "4", "5", "6"])
+        arrives({ id, date: EVENING }, "2027-01-11T14:00:00.000Z")
+      arrives(
+        { id: "between", date: "2027-01-11T13:00:00.000Z" },
+        "2027-01-11T14:00:00.000Z"
+      )
+      await h.at("2027-01-11T14:01:00.000Z")
+      const named = (...ids: string[]) => ids.map((id) => `mail:${sha(id)}`)
+      expect(slots()).toEqual(named("1", "2", "3", "4", "5"))
+      gate.routines = [until(FROM_ROWAN, "2027-01-20", CHANGED)]
+      await h.at("2027-01-11T18:01:00.000Z")
+      arrives({ id: "late", date: EVENING }, "2027-01-11T19:00:00.000Z")
+      arrives(
+        { id: "late-between", date: "2027-01-11T17:00:00.000Z" },
+        "2027-01-11T19:00:00.000Z"
+      )
+      arrives(
+        { id: "after", date: "2027-01-11T18:30:00.000Z" },
+        "2027-01-11T19:00:00.000Z"
+      )
+      // Another change of the end leaves nothing out that came since the first.
+      gate.routines = [
+        until(FROM_ROWAN, "2027-01-25", "2027-01-11T19:30:00.000Z"),
+      ]
+      for (const at of ["11T19:31", "12T14:02", "13T14:03"])
+        await h.at(`2027-01-${at}:00.000Z`)
+      expect(slots().slice(5)).toEqual(named("6", "late", "after"))
+      expect(h.errors).toEqual([])
+    })
+
+    test("still runs for the bill of the last day, and for none of the time between", async () => {
+      const bills = { type: "bill" as const, daysBefore: 3, time: "09:00" }
+      receive(db, entityId, "2027-01-06T08:00:00.000Z", {
+        id: "water",
+        from: "billing@water.example",
+        date: "2027-01-06T08:00:00.000Z",
+      })
+      gate.routines = [until(bills, "2027-01-10")]
+      const h = scheduled(db, gate, "2027-01-11T05:01:00.000Z")
+      await h.settled()
+      gate.routines = [until(bills, "2027-01-20", CHANGED)]
+      const owed = async (due: string) =>
+        `bill:${String(await owe(db, entityId, sha("water"), due))}:${due}`
+      vi.setSystemTime(new Date("2027-01-10T14:00:00.000Z"))
+      const last = await owed("2027-01-13")
+      await owed("2027-01-14")
+      const after = await owed("2027-01-15")
+      await h.at("2027-01-11T18:01:00.000Z")
+      expect(slots()).toEqual([last])
+      await h.at("2027-01-12T14:00:00.000Z")
+      expect(slots()).toEqual([last, after])
+    })
+
+    test("runs at no time that passed in between", async () => {
+      gate.routines = [until(DAILY, "2027-01-10")]
+      const h = scheduled(db, gate, "2027-01-10T14:00:00.000Z")
+      await h.settled()
+      await h.at("2027-01-11T14:00:00.000Z")
+      gate.routines = [until(DAILY, "2027-01-20", CHANGED)]
+      await h.at("2027-01-11T18:01:00.000Z")
+      expect(slots()).toEqual(["2027-01-10"])
+      await h.at("2027-01-12T14:00:00.000Z")
+      expect(slots()).toEqual(["2027-01-10", "2027-01-12"])
+    })
   })
 
   test("is over for good when the day after it is", async () => {
@@ -832,6 +1041,71 @@ describe("a bill that comes due", () => {
       ...ids.slice(0, 5),
       `bill:${String(mine)}:2027-01-12`,
     ])
+  })
+
+  test("200 bills from as many addresses of a stranger hold up no other", async () => {
+    const at = "2027-01-10T16:00:00.000Z"
+    const from = async (sender: string, id: string) => {
+      receive(db, entityId, at, { id, from: sender, date: at })
+      return `bill:${String(await owe(db, entityId, sha(id), "2027-01-11"))}:2027-01-11`
+    }
+    for (let n = 0; n < 200; n += 1)
+      await from(
+        `desk${String(n)}@${n % 2 === 0 ? "" : `n${String(n)}.`}evil.example.org`,
+        `e${String(n)}`
+      )
+    vi.setSystemTime(new Date("2027-01-10T16:30:00.000Z"))
+    const water = await from("billing@water.example", "w")
+    const mine = `bill:${String(await owe(db, entityId, file("scan", "upload"), "2027-01-11"))}:2027-01-11`
+    await tick()
+    expect(slots()).toHaveLength(7)
+    expect(slots()).toEqual(expect.arrayContaining([water, mine]))
+  })
+
+  test("a sender the owner has written to goes before those they have not", async () => {
+    const at = "2027-01-10T16:00:00.000Z"
+    for (let n = 0; n < 24; n += 1) {
+      const id = `s${String(n)}`
+      const sender = `billing@shop${String(n)}.example`
+      receive(db, entityId, at, { id, from: sender, date: at })
+      await owe(db, entityId, sha(id), "2027-01-11")
+    }
+    send(db, entityId, "2027-01-02T08:00:00.000Z", {
+      id: "mine",
+      to: ["office@water.example"],
+      date: "2027-01-02T08:00:00.000Z",
+    })
+    vi.setSystemTime(new Date("2027-01-10T16:30:00.000Z"))
+    const ids = []
+    for (const id of ["w1", "w2"]) {
+      receive(db, entityId, "2027-01-10T16:30:00.000Z", {
+        id,
+        from: "billing@water.example",
+        date: at,
+      })
+      ids.push(await owe(db, entityId, sha(id), "2027-01-11"))
+    }
+    await tick()
+    expect(slots()).toHaveLength(20)
+    expect(slots().slice(-2)).toEqual(
+      ids.map((id) => `bill:${String(id)}:2027-01-11`)
+    )
+  })
+
+  test("the owner's own is the one run that a routine has left", async () => {
+    const at = "2027-01-10T16:00:00.000Z"
+    receive(db, entityId, at, { id: "e", from: EVE, date: at })
+    await owe(db, entityId, sha("e"), "2027-01-11")
+    vi.setSystemTime(new Date("2027-01-10T16:30:00.000Z"))
+    const mine = await owe(db, entityId, file("scan", "upload"), "2027-01-11")
+    gate.routines = [
+      inForce(
+        routine({ when: BILL, steps: [TODO], ends: { type: "runs", runs: 1 } })
+      ),
+    ]
+    await tick()
+    expect(slots()).toEqual([`bill:${String(mine)}:2027-01-11`])
+    expect(gate.alerts).toEqual([])
   })
 
   test("is found again until the day it is due, earliest due first", async () => {

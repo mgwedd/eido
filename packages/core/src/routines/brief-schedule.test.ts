@@ -91,6 +91,24 @@ describe("the morning brief", () => {
     expect(madeAt()).toBe("2026-11-02T06:00:00.000Z")
   })
 
+  test("missed on the last date of the routine is made the day after", async () => {
+    await yesterdays()
+    gate.routines = [
+      inForce(
+        { ...BRIEF_ROUTINE, ends: { type: "date", date: "2026-11-02" } },
+        FROM_THE_START
+      ),
+    ]
+    const h = zurich("2026-11-03T08:00:00.000Z")
+    await h.settled()
+    expect(runsOf(db, "morning-brief")[0]).toMatchObject({
+      slot: "2026-11-02",
+      state: "done",
+      steps: ["done"],
+    })
+    expect(madeAt()).toBe("2026-11-03T08:00:00.000Z")
+  })
+
   test("comes at its time while the gate is down, after a restart too", async () => {
     gate.down = true
     const h = zurich("2026-11-02T05:59:00.000Z")
