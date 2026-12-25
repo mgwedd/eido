@@ -25,6 +25,7 @@ import {
   hostProbe,
   isRunning,
   isStopped,
+  lookWithSettings,
   owesStart,
   oweStart,
   repairsOf,
@@ -34,24 +35,24 @@ import {
   type Deps as StackDeps,
 } from "./cli.ts"
 import {
-  pathsFor,
   planeOf,
   runFilePath,
   type Mode,
   type ProcessName,
   type ProcessSpec,
+  type RunFile,
 } from "./config.ts"
 import { hostFacts } from "./facts/index.ts"
-import { repair } from "./repairs.ts"
+import { repair, repairRefusal } from "./repairs.ts"
+import { formatTried, putBackTried, triedBetween } from "./setting-trying.ts"
 import { addRecords, readSetupFile } from "./setup-file.ts"
 import {
   apiSettingProblem,
   applyStackSettings,
-  formatStackSettings,
   isSettingKey,
   readStackSettings,
   stackSettingsPath,
-  wholeSettings,
+  writeStackSettings,
   type StackSettings,
 } from "./settings.ts"
 import { messageOf, parseBody, refuse, type Reply } from "./supervisor-reply.ts"
@@ -108,12 +109,12 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
 
   /** The stack with its settings, and why they could not be read when they could not. */
   function stackNow(): { stack: StackDeps; unreadable?: Error } {
-    try {
-      return { stack: withSettings(settingsNow()) }
-    } catch (error) {
-      const whole = wholeSettings(deps.stack.files, settingsPath())
-      return { stack: withSettings(whole), unreadable: error as Error }
-    }
+    const { deps: stack, unreadable } = lookWithSettings({
+      ...deps.stack,
+      out: deps.log,
+      err: deps.log,
+    })
+    return { stack, ...(unreadable === undefined ? {} : { unreadable }) }
   }
 
   let looked: { at: number; facts: Promise<Fact[]> } | undefined
@@ -225,13 +226,16 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
     return running
   }
 
-  const putBackPath = (stack: StackDeps): string =>
-    runFilePath(configFor(stack, "prod", "localhost"), "setting-put-back")
+  const runFile = (stack: StackDeps, name: RunFile): string =>
+    runFilePath(configFor(stack, "prod", "localhost"), name)
 
   async function changeSettings(body: string): Promise<Reply> {
     const parsed = parseBody(body, validateSetupSettingsRequest)
     if (!parsed.ok) return parsed.reply
     if (deps.stack.updating() || !(await deps.free())) return BUSY
+    const { unreadable } = stackNow()
+    if (unreadable !== undefined)
+      return refuse(409, "unavailable", messageOf(unreadable))
     const path = settingsPath()
     const text = deps.stack.files.read(path)
     const before = settingsNow()
@@ -261,11 +265,9 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
 
     // Somebody else's change came in meanwhile, and writing `next` would undo it.
     if (deps.stack.files.read(path) !== text) return BUSY
+    const files = { ...deps.stack.files, replace: deps.writeSettings }
     const write = () => {
-      deps.stack.files.ensurePrivateDir(
-        pathsFor(deps.stack.platform).dirname(path)
-      )
-      deps.writeSettings(path, formatStackSettings(next))
+      writeStackSettings(files, path, next, deps.stack.platform)
       looked = undefined
       deps.log(
         `setup | changed ${parsed.value.set.map(({ key }) => key).join(", ")}; starting again: ${names.join(", ") || "nothing"}`
@@ -273,10 +275,19 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
     }
     if (names.length === 0) {
       write()
-      forgetPutBack(changed)
+      forget(old, "setting-put-back")
       return await answer(202)
     }
-    return await afterReply(write, async () => {
+    const tried = triedBetween(
+      before,
+      next,
+      parsed.value.set.map(({ key }) => key)
+    )
+    const tryIt = () => {
+      files.replace(runFile(old, "setting-trying"), formatTried(tried))
+      write()
+    }
+    const tryChange = async (): Promise<void> => {
       // `stack:stop` ran since the reply: the settings are read at the next start.
       if (isStopped(old)) return
       // Owed from here on, so a stop, which settles it, is seen at each step.
@@ -285,14 +296,27 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
       if (!owesStart(old)) return
       if (failure === undefined) {
         settleStart(old)
-        forgetPutBack(changed)
+        forget(old, "setting-put-back")
         return
       }
       deps.log(`setup | ${failure}; putting the old settings back`)
-      if (text === undefined) deps.stack.files.remove(path)
-      else deps.writeSettings(path, text)
-      deps.stack.files.write(putBackPath(old), `${failure}\n`)
-      if ((await started(old, names)) === undefined) settleStart(old)
+      let back = old
+      let damaged: Error | undefined
+      try {
+        // Beside whatever else was changed since.
+        putBackTried(files, path, deps.stack.platform, tried)
+        back = withSettings(settingsNow())
+      } catch (error) {
+        damaged = new Error(messageOf(error))
+      }
+      files.write(runFile(old, "setting-put-back"), `${failure}\n`)
+      if ((await started(back, names)) === undefined) settleStart(old)
+      // What ran before starts as it was. The next start takes the setting back.
+      if (damaged !== undefined) throw damaged
+    }
+    return await afterReply(tryIt, async () => {
+      await tryChange()
+      forget(old, "setting-trying")
     })
   }
 
@@ -305,7 +329,11 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
     const release = deps.occupy(async () => {
       if (!begun) return
       await deps.stack.clock.sleep(REPLY_MS)
-      await work()
+      try {
+        await work()
+      } catch (error) {
+        deps.log(`setup | ${messageOf(error)}`)
+      }
       looked = undefined
     })
     if (release === undefined) return BUSY
@@ -318,8 +346,8 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
     }
   }
 
-  const forgetPutBack = (stack: StackDeps): void => {
-    const path = putBackPath(stack)
+  const forget = (stack: StackDeps, name: RunFile): void => {
+    const path = runFile(stack, name)
     if (stack.files.exists(path)) stack.files.remove(path)
   }
 
@@ -339,10 +367,10 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
     const parsed = parseBody(body, validateSetupRepairRequest)
     if (!parsed.ok) return parsed.reply
     const { repair: name } = parsed.value
-    const { stack } = stackNow()
-    const repairs = repairsOf(stack)
-    if (repairs.stopped())
-      return refuse(409, "stack_not_running", "eido is stopped")
+    const { stack, unreadable } = stackNow()
+    const repairs = repairsOf(stack, unreadable)
+    const refusal = repairRefusal(repairs, name)
+    if (refusal !== undefined) return refuse(409, refusal.code, refusal.message)
     if (repairs.updating() || !(await deps.free())) return BUSY
     return await afterReply(
       () => undefined,

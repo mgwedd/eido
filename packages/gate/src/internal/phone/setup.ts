@@ -10,6 +10,7 @@ import {
 import type {
   Fact,
   GateAuditAction,
+  GateSetup,
   SetupFeature,
   SetupSettingsRequest,
   StackSetup,
@@ -19,7 +20,10 @@ import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { SupervisorRequestError } from "../supervisor-client"
+import {
+  SupervisorRequestError,
+  SupervisorUnavailableError,
+} from "../supervisor-client"
 import type { SupervisorClient } from "../supervisor-client"
 import { invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
@@ -52,7 +56,7 @@ async function composed(
   state: PhoneState,
   mac: StackSetup,
   status: number
-): Promise<Reply> {
+): Promise<Reply & { body: GateSetup }> {
   const facts = await (state.facts ?? NO_FACTS)()
   return { status, body: composeSetup(FEATURES, mac, facts) }
 }
@@ -133,6 +137,38 @@ function audit(
   })
 }
 
+/**
+ * Whether the Mac may have done what it was asked although no answer says so: the answer was lost, or
+ * it is not one. A refusal, and a supervisor that was never reached, have changed nothing.
+ */
+const mayHaveRun = (error: unknown): boolean =>
+  error instanceof SupervisorUnavailableError
+    ? error.asked
+    : error instanceof SupervisorRequestError &&
+      (error.code === "bad_response" || error.code === "failed")
+
+/** Has the Mac make a change, and writes the row also when its answer is lost. */
+async function changed(
+  work: () => Promise<StackSetup>,
+  row: () => void
+): Promise<StackSetup> {
+  let mac: StackSetup
+  try {
+    mac = await work()
+  } catch (error) {
+    if (mayHaveRun(error)) row()
+    throw error
+  }
+  row()
+  return mac
+}
+
+/** Whether the step is done now, for all that the Mac, the gate and core say. */
+const isDone = (setup: GateSetup, key: string): boolean =>
+  setup.features.some(({ id, steps }) =>
+    steps.some((step) => `${id}/${step.id}` === key && step.state === "done")
+  )
+
 export async function setupRoute(
   state: PhoneState,
   path: SetupPath,
@@ -153,6 +189,11 @@ export async function setupRoute(
       case "/setup/records": {
         const checked = validateSetupRecordRequest(body.value)
         if (!checked.ok) return invalid("a setup record", checked.errors)
+        if (checked.value.state === "skipped") {
+          // Later is for a step that is open. Over one that is done it would hide what an update asks.
+          const now = await composed(state, await supervisor.setup(), 200)
+          if (isDone(now.body, checked.value.step)) return now
+        }
         return await composed(
           state,
           await supervisor.recordSetup(checked.value),
@@ -167,16 +208,22 @@ export async function setupRoute(
         const refusal = settingsRefusal(checked.value.set)
         if (refusal !== undefined)
           return apiError(400, "invalid_request", refusal)
-        const mac = await supervisor.changeSettings(checked.value)
-        for (const { key } of checked.value.set)
-          audit(state, "setup.setting.changed", key)
+        const mac = await changed(
+          () => supervisor.changeSettings(checked.value),
+          () => {
+            for (const { key } of checked.value.set)
+              audit(state, "setup.setting.changed", key)
+          }
+        )
         return await composed(state, mac, 202)
       }
       case "/setup/repairs": {
         const checked = validateSetupRepairRequest(body.value)
         if (!checked.ok) return invalid("a repair", checked.errors)
-        const mac = await supervisor.repair(checked.value)
-        audit(state, "setup.repair", checked.value.repair)
+        const mac = await changed(
+          () => supervisor.repair(checked.value),
+          () => audit(state, "setup.repair", checked.value.repair)
+        )
         return await composed(state, mac, 202)
       }
     }

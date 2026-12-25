@@ -48,7 +48,8 @@
               "start-model",
               "apply-routes",
               "start-relay-agent",
-              "clean-old-versions"
+              "clean-old-versions",
+              "mend-settings"
             ]
           },
           "at": {

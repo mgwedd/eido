@@ -38,7 +38,18 @@ const stackEnv = settings.stackSettingsPath(
   stack.home,
   stack.platform
 )
-const saved = settings.readStackSettings(stack.files, stackEnv, stack.platform)
+const readSaved = () =>
+  settings.readStackSettings(stack.files, stackEnv, stack.platform)
+const savedOrExit = () => {
+  try {
+    return readSaved()
+  } catch (error) {
+    console.error(
+      `FAIL: ${error instanceof Error ? error.message : String(error)}`
+    )
+    return process.exit(1)
+  }
+}
 
 process.exitCode = await main(process.argv.slice(2), {
   launchctl,
@@ -49,22 +60,25 @@ process.exitCode = await main(process.argv.slice(2), {
     writeFile: (path, text) => writeFileSync(path, text, { mode: 0o644 }),
     remove: (path) => rmSync(path),
   },
-  env: settings.applyStackSettings(process.env, saved),
+  env: settings.applyStackSettings(process.env, savedOrExit()),
   trust: {
     listeners: (port) => listenersOn(stack.exec, port, stack.platform),
     // Apple's own, whatever the path says.
     codesign: (args) => stack.exec("/usr/bin/codesign", args),
     certificate: (port) => startTlsCertificate(port),
+    read: stack.files.read,
     write: stack.files.replace,
+    remove: stack.files.remove,
     certificatePath: join(
       stackDirOf(stack.platform, stack.env, stack.home),
       "bridge-cert.pem"
     ),
+    // Read again: something else can have been saved since this began.
     saveSettings: (changes) =>
       settings.writeStackSettings(
         stack.files,
         stackEnv,
-        settings.validateSettings({ ...saved, ...changes }),
+        settings.validateSettings({ ...readSaved(), ...changes }),
         stack.platform
       ),
     reload: () =>

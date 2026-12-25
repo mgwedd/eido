@@ -4,6 +4,8 @@
 // command loads it; a variable already set in the environment wins. Only allowlisted keys are
 // accepted, so a typo or a secret fails loudly. Secrets never go here: client secrets, the Bridge
 // password and tokens stay in the gate vault, and the Auth0 values stay in apps/web/.env.local.
+// A file that is damaged or cut short starts nothing, since a limit the owner set may be what is
+// missing. What eido last started with is kept beside it, and from that a damaged file is mended.
 import { createPublicKey } from "node:crypto"
 import { posix, win32 } from "node:path"
 import { parseEnv } from "node:util"
@@ -338,52 +340,156 @@ export function validateSettings(
   return settings
 }
 
-/** A line of the file: nothing, a note, or one setting with its value. */
-const LINE = /^\s*(?:#.*|(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.*))?$/
+const HEADER =
+  "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END."
+const END = "# END"
 
-/** Whether the line can be read. Node's parser drops one it cannot read without a word. */
-function isWhole(line: string): boolean {
-  const found = LINE.exec(line)
-  if (found === null) return false
-  const value = found[1] ?? ""
-  const quote = /^["'`]/.exec(value)?.[0]
-  return quote === undefined || value.indexOf(quote, 1) > 0
+/** A line that holds no setting: nothing, or a note. */
+const NOTE = /^\s*(?:#.*)?$/
+const SETTING = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/
+/** What may follow a closing quote. */
+const AFTER = /^\s*(?:#.*)?$/
+
+/** A line eido cannot take a setting from. `key` is the setting it is about, when it still says. */
+export type LostLine = { line: number; key?: string; why: string }
+
+type ReadLines = {
+  settings: StackSettings
+  lost: LostLine[]
+  /** The end is missing, and nothing says which settings went with it. */
+  cut: boolean
 }
 
 const linesOf = (text: string): string[] => text.split(/\r?\n/)
 
-/** Parses `stack.env` text with node's own dotenv parser, then validates it. */
-export function parseStackSettings(text: string): StackSettings {
-  const broken = linesOf(text).findIndex((line) => !isWhole(line))
-  if (broken !== -1) throw new Error(`line ${broken + 1} cannot be read`)
-  return validateSettings(parseEnv(text))
+/** Whether `text` is the start of a file eido wrote, and no more. An empty file is one too. */
+const isCut = (text: string, lines: readonly string[]): boolean =>
+  HEADER.startsWith(text) || (lines[0] === HEADER && !lines.includes(END))
+
+/** Why the value on a line cannot be read, and the quote it opens without closing it. */
+function brokenValue(
+  value: string
+): { why: string; open?: string } | undefined {
+  const quote = /^["'`]/.exec(value)?.[0]
+  if (quote === undefined) return undefined
+  const end = value.indexOf(quote, 1)
+  if (end === -1) return { why: "cannot be read", open: quote }
+  return AFTER.test(value.slice(end + 1))
+    ? undefined
+    : { why: "has text after its closing quote" }
 }
 
-/** Every setting of a damaged file that is still whole, and why each other line is not. */
-function salvage(text: string): { settings: StackSettings; lost: string[] } {
+/** The line that closes `quote`, opened on line `from`; `from` itself when none does. */
+function closedAt(
+  lines: readonly string[],
+  from: number,
+  quote: string
+): number {
+  const at = lines.findIndex(
+    (line, index) => index > from && line.split(quote).length % 2 === 0
+  )
+  return at === -1 ? from : at
+}
+
+/**
+ * Reads the file line by line: every setting that is whole, and each line that is not. Node's own
+ * parser reads each value, but drops a line it cannot read without a word. What stands between an
+ * open quote and the one that closes it may be a part of that value, so it is no setting; and a
+ * later line of a key that is damaged takes the earlier one away, as it would when whole.
+ */
+function readLines(text: string): ReadLines {
+  const lines = linesOf(text)
+  const cut = isCut(text, lines)
   const settings: StackSettings = {}
-  const lost: string[] = []
-  for (const [index, line] of linesOf(text).entries()) {
-    if (!isWhole(line)) {
-      lost.push(`line ${index + 1} cannot be read`)
+  const lost: LostLine[] = []
+  let inside = -1
+  for (const [index, line] of lines.entries()) {
+    const number = index + 1
+    const lose = (key: string | undefined, why: string) => {
+      if (key !== undefined && isSettingKey(key)) delete settings[key]
+      lost.push({ line: number, ...(key === undefined ? {} : { key }), why })
+    }
+    if (NOTE.test(line) && index > inside) continue
+    const [, key, value = ""] = SETTING.exec(line) ?? []
+    if (index <= inside) {
+      if (key !== undefined)
+        lose(key, `${key}: line ${number} is inside another value`)
       continue
     }
-    for (const [key, value = ""] of Object.entries(parseEnv(line))) {
-      const problem = settingProblem(key, value)
-      if (problem === undefined && isSettingKey(key)) settings[key] = value
-      else lost.push(problem ?? `${key} is not a stack setting`)
+    if (key === undefined) {
+      const named = /EIDO_[A-Z0-9_]+/.exec(line)?.[0]
+      const known =
+        named !== undefined && isSettingKey(named) ? named : undefined
+      lose(
+        known,
+        `${known === undefined ? "" : `${known}: `}line ${number} cannot be read`
+      )
+      continue
     }
+    const broken = brokenValue(value)
+    if (broken !== undefined) {
+      lose(key, `${key}: line ${number} ${broken.why}`)
+      if (broken.open !== undefined)
+        inside = closedAt(lines, index, broken.open)
+      continue
+    }
+    // The end of a cut file can be the first half of a value.
+    if (cut && number === lines.length) {
+      lose(key, `${key}: line ${number} is cut short`)
+      continue
+    }
+    const read = parseEnv(line)[key] ?? ""
+    const problem = settingProblem(key, read)
+    if (problem === undefined && isSettingKey(key)) settings[key] = read
+    else lose(key, problem ?? `${key} is not a stack setting`)
   }
-  return { settings, lost }
+  return { settings, lost, cut }
+}
+
+/** Why `stack.env` cannot be used, and what a person has to know to put it right. */
+export class SettingsError extends Error {
+  readonly kind: "open-to-others" | "damaged"
+  /** What of the file is lost: names of settings, and lines that name none. */
+  readonly lost: readonly string[]
+  constructor(
+    kind: SettingsError["kind"],
+    message: string,
+    lost: readonly string[] = []
+  ) {
+    super(message)
+    this.kind = kind
+    this.lost = lost
+  }
+}
+
+/** What looks like the name of a setting, and is short enough to show. */
+const NAME = /^[A-Z][A-Z0-9_]{0,63}$/
+const CUT = "it is cut short, so settings are missing from it"
+
+function damageOf({ lost, cut }: ReadLines): SettingsError | undefined {
+  const why = [...lost.map((line) => line.why), ...(cut ? [CUT] : [])]
+  if (why.length === 0) return undefined
+  const names = lost.map(({ key, line }) =>
+    key !== undefined && NAME.test(key) ? key : `line ${line}`
+  )
+  return new SettingsError("damaged", why.join("; "), [
+    ...new Set([...names, ...(cut ? ["its end"] : [])]),
+  ])
+}
+
+/** The settings in `stack.env` text; throws a SettingsError that names everything it cannot read. */
+export function parseStackSettings(text: string): StackSettings {
+  const read = readLines(text)
+  const damage = damageOf(read)
+  if (damage !== undefined) throw damage
+  return read.settings
 }
 
 const BARE = /^[A-Za-z0-9_./:@+,=-]*$/
 
 /** The file text for `settings`, keys in allowlist order, one `KEY=value` line each. */
 export function formatStackSettings(settings: StackSettings): string {
-  const lines = [
-    "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.",
-  ]
+  const lines = [HEADER]
   for (const key of SETTING_KEYS) {
     const value = settings[key]
     if (value === undefined) continue
@@ -396,7 +502,7 @@ export function formatStackSettings(settings: StackSettings): string {
         : `'${value}'`
     lines.push(`${key}=${quoted}`)
   }
-  const text = `${lines.join("\n")}\n`
+  const text = `${[...lines, END].join("\n")}\n`
   // The next start reads this text, so it has to say what was meant.
   const again = parseStackSettings(text)
   for (const key of SETTING_KEYS)
@@ -419,8 +525,8 @@ export type SettingsFiles = {
   read: (path: string) => string | undefined
   /** lstat: a symlink is not a regular file. Undefined when nothing is at the path. */
   stat: (path: string) => FileStat | undefined
-  /** Writes the file, creating it with mode 0600. */
-  write: (path: string, text: string) => void
+  /** Replaces the file whole or not at all, at mode 0600. */
+  replace: (path: string, text: string) => void
   /** mkdir -p, then chmod 700. */
   ensurePrivateDir: (path: string) => void
 }
@@ -429,7 +535,7 @@ const permissions = (mode: number) => mode & 0o777
 
 /**
  * The settings in `path`, or none when there is no file. Refuses anything but a regular file,
- * a mode other than 0600 (POSIX only), and any key outside the allowlist.
+ * a mode other than 0600 (POSIX only), and a file with anything in it that is not a setting.
  */
 export function readStackSettings(
   files: Pick<SettingsFiles, "read" | "stat">,
@@ -438,74 +544,175 @@ export function readStackSettings(
 ): StackSettings {
   const stat = files.stat(path)
   if (stat === undefined) return {}
-  if (!stat.isFile) throw new Error(`${path} is not a regular file`)
+  if (!stat.isFile)
+    throw new SettingsError("damaged", `${path} is not a regular file`)
   if (platform !== "win32" && permissions(stat.mode) !== 0o600)
-    throw new Error(
+    throw new SettingsError(
+      "open-to-others",
       `${path} has mode ${permissions(stat.mode).toString(8).padStart(4, "0")}, not 0600; fix with: chmod 600 '${path}'`
     )
-  const text = files.read(path) ?? ""
   try {
-    return parseStackSettings(text)
+    return parseStackSettings(files.read(path) ?? "")
   } catch (error) {
-    throw new Error(`${path}: ${(error as Error).message}`)
+    if (!(error instanceof SettingsError)) throw error
+    throw new SettingsError(error.kind, `${path}: ${error.message}`, error.lost)
   }
 }
 
+/** Where the settings eido last started with are kept, as it read them then. */
+const startedPath = (path: string): string => `${path}.last-start`
+
 /**
- * The settings of a file `readStackSettings` refuses, as far as they are whole: for the doctor, which
- * looks at the eido that still runs with them.
+ * Keeps the settings eido has just started with, from which a damaged file is mended. Best effort:
+ * eido runs, whether or not they could be kept.
  */
-export function wholeSettings(
-  files: Pick<SettingsFiles, "read">,
-  path: string
-): StackSettings {
+export function keepStartedSettings(
+  files: SettingsFiles,
+  path: string,
+  platform: Platform
+): void {
   try {
-    return salvage(files.read(path) ?? "").settings
+    if (files.stat(path) === undefined) return
+    const text = formatStackSettings(readStackSettings(files, path, platform))
+    if (files.read(startedPath(path)) !== text)
+      files.replace(startedPath(path), text)
   } catch {
-    return {}
+    // Damaged since the start, or the disk is full: what was kept before stays.
+  }
+}
+
+/** The settings eido last started with, or undefined when none are kept or they are damaged too. */
+function startedSettings(
+  files: Pick<SettingsFiles, "read" | "stat">,
+  path: string,
+  platform: Platform
+): StackSettings | undefined {
+  try {
+    return files.stat(startedPath(path)) === undefined
+      ? undefined
+      : readStackSettings(files, startedPath(path), platform)
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether a damaged file can be mended from what eido last started with. */
+export const canMend = (
+  files: Pick<SettingsFiles, "read" | "stat">,
+  path: string,
+  platform: Platform
+): boolean => startedSettings(files, path, platform) !== undefined
+
+type Mended = {
+  settings: StackSettings
+  /** Settings that are as they were when eido last started. */
+  asBefore: SettingKey[]
+  /** What is still not known: names of settings, and lines that name none. */
+  unknown: string[]
+}
+
+/** What is whole in the file, and the rest as it was when eido last started. */
+function mended(
+  files: Pick<SettingsFiles, "read" | "stat">,
+  path: string,
+  platform: Platform
+): Mended {
+  const read = readLines(files.read(path) ?? "")
+  const { settings, lost, cut } = read
+  const started = startedSettings(files, path, platform)
+  const keys = new Set(lost.map(({ key }) => key))
+  // A loss without a name can be any setting that is not there.
+  const any = cut || lost.some(({ key }) => key === undefined || !KEYS.has(key))
+  const asBefore = SETTING_KEYS.filter(
+    (key) =>
+      settings[key] === undefined &&
+      started?.[key] !== undefined &&
+      (any || keys.has(key))
+  )
+  for (const key of asBefore) settings[key] = started?.[key] ?? ""
+  return {
+    settings,
+    asBefore,
+    unknown: started === undefined ? [...(damageOf(read)?.lost ?? [])] : [],
   }
 }
 
 /**
- * Makes a file `readStackSettings` refuses usable again, for the setup: the owner's alone, and with
- * every setting that is still whole. The file as it was is kept beside it, and what is left out is
- * said.
+ * The settings of a file `readStackSettings` refuses, for whatever only looks at the eido that still
+ * runs with them: never to start a part of it. `unknown` names what they may be missing.
+ */
+export function settingsToLook(
+  files: Pick<SettingsFiles, "read" | "stat">,
+  path: string,
+  platform: Platform
+): Pick<Mended, "settings" | "unknown"> {
+  try {
+    const { settings, unknown } = mended(files, path, platform)
+    return { settings, unknown }
+  } catch {
+    // Not a file at all.
+    return { settings: {}, unknown: [SETTINGS_FILE] }
+  }
+}
+
+export type MendDeps = {
+  files: Pick<SettingsFiles, "read" | "stat" | "replace"> & {
+    setMode: (path: string, mode: number) => void
+  }
+  platform: Platform
+  clock: { now: () => number }
+  out: (line: string) => void
+}
+
+/** How to put a damaged file right by hand, when nothing is kept to mend it from. */
+const byHand = (path: string, platform: Platform, cause: SettingsError) =>
+  new SettingsError(
+    "damaged",
+    `${cause.message}. Nothing was changed, since a limit you set may be what is lost. Open the file${platform === "darwin" ? ` (open -e '${path}')` : ""}, put that right or take it out, and run this again. To begin without any settings, delete the file.`,
+    cause.lost
+  )
+
+/**
+ * Makes a file `readStackSettings` refuses usable again: the owner's alone, with everything in it
+ * that is still whole and the rest as it was when eido last started. The file as it was is kept
+ * beside it. With nothing kept from a start it changes no setting and throws, saying what to do.
  */
 export function mendStackSettings(
-  deps: {
-    files: Pick<SettingsFiles, "read" | "stat"> & {
-      setMode: (path: string, mode: number) => void
-      replace: (path: string, text: string) => void
-    }
-    platform: Platform
-    clock: { now: () => number }
-    out: (line: string) => void
-  },
+  deps: MendDeps,
   path: string
-): StackSettings {
+): { settings: StackSettings; changed: "nothing" | "mode" | "settings" } {
   const { files, platform, out } = deps
   const stat = files.stat(path)
-  if (
+  const open =
     platform !== "win32" &&
     stat?.isFile === true &&
     permissions(stat.mode) !== 0o600
-  ) {
+  if (open) {
     files.setMode(path, 0o600)
     out("Made eido's settings yours alone.")
   }
   try {
-    return readStackSettings(files, path, platform)
-  } catch {
-    // Something in it cannot be read; what can be is carried over.
+    return {
+      settings: readStackSettings(files, path, platform),
+      changed: open ? "mode" : "nothing",
+    }
+  } catch (error) {
+    if (!(error instanceof SettingsError) || stat?.isFile !== true) throw error
+    const { settings, asBefore, unknown } = mended(files, path, platform)
+    if (unknown.length > 0) throw byHand(path, platform, error)
+    const copy = `${path}.damaged-${deps.clock.now()}`
+    files.replace(copy, files.read(path) ?? "")
+    files.replace(path, formatStackSettings(settings))
+    out(`Some of eido's settings could not be read: ${error.lost.join(", ")}.`)
+    if (asBefore.length > 0)
+      out(`As they were when eido last started: ${asBefore.join(", ")}.`)
+    const before: ReadonlySet<string> = new Set(asBefore)
+    const left = error.lost.filter((name) => !before.has(name))
+    if (left.length > 0)
+      out(`Left out, as nothing is known of it: ${left.join(", ")}.`)
+    out(`The file as it was: ${copy}`)
+    return { settings, changed: "settings" }
   }
-  const text = files.read(path) ?? ""
-  const { settings, lost } = salvage(text)
-  const copy = `${path}.damaged-${deps.clock.now()}`
-  files.replace(copy, text)
-  files.replace(path, formatStackSettings(settings))
-  out(`Some of eido's settings could not be read. The file as it was: ${copy}`)
-  for (const why of lost) out(`Left out: ${why}`)
-  return settings
 }
 
 /** Replaces the whole file with `settings`. */
@@ -517,7 +724,7 @@ export function writeStackSettings(
 ): void {
   const text = formatStackSettings(settings)
   files.ensurePrivateDir(pathsFor(platform).dirname(path))
-  files.write(path, text)
+  files.replace(path, text)
 }
 
 /** Sets one key, keeping the rest of the file. An empty value removes the key. */

@@ -9,6 +9,8 @@ import {
 } from "node:fs"
 import path from "node:path"
 import { afterEach, describe, expect, test } from "vitest"
+import { isPlaneSplit } from "./helper-install.ts"
+import { stackHere } from "./helper-install.test-support.ts"
 import type { ReaderReply } from "../infra/stack/messages-reader-client.ts"
 import {
   FULL_DISK_ACCESS_PANE,
@@ -84,7 +86,8 @@ const DENIED = reply({ ok: false, code: "no_full_disk_access" })
 function world(
   options: {
     env?: Record<string, string>
-    files?: Record<string, string>
+    /** What stack.env says; no file when absent. */
+    settings?: string
     /** The reader's answers in order; the last one repeats. */
     answers?: ReaderReply[]
     stackCodes?: number[]
@@ -95,12 +98,7 @@ function world(
   const source = path.join(home, "built")
   writeFileSync(source, "a build")
   const stackDir = path.join(home, "Library/Application Support/eido-dev")
-  const files = new Map(
-    Object.entries(options.files ?? {}).map(([name, text]) => [
-      path.join(stackDir, name),
-      text,
-    ])
-  )
+  const files = new Map<string, string>()
   const commands: string[] = []
   const stack: string[] = []
   const out: string[] = []
@@ -135,6 +133,15 @@ function world(
       },
     },
     env: options.env ?? {},
+    split: () =>
+      isPlaneSplit(
+        stackHere({
+          env: options.env ?? {},
+          ...(options.settings === undefined
+            ? {}
+            : { settings: options.settings }),
+        }).deps
+      ),
     build: () => {
       built++
       return source
@@ -222,7 +229,7 @@ describe("installMessagesReader", () => {
 
   test.each([
     ["the environment", { env: { EIDO_STACK_PLANE: "split" } }],
-    ["stack.env", { files: { "stack.env": "EIDO_STACK_PLANE=split\n" } }],
+    ["stack.env", { settings: "EIDO_STACK_PLANE=split\n" }],
   ])(
     "refuses the split plane set in %s before building",
     async (_name, options) => {
@@ -232,6 +239,14 @@ describe("installMessagesReader", () => {
       expect(w.commands).toEqual([])
     }
   )
+
+  test("builds nothing while the setting that names the plane is damaged", async () => {
+    const w = world({ settings: "EIDO_STACK_PLANE='split\n" })
+    await expect(installMessagesReader(w.deps)).rejects.toThrow(
+      "EIDO_STACK_PLANE: line 1 cannot be read"
+    )
+    expect(w.built()).toBe(0)
+  })
 
   test("refuses to run as root", async () => {
     const w = world({ uid: 0 })

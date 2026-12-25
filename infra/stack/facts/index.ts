@@ -138,7 +138,9 @@ export async function hostFacts(
     "login agent and processes": async () => {
       const agent = await loginAgentFact(probe)
       if (config === undefined) return agent
-      const own = await processesFact(probe, config, agent.fact.code === "on")
+      // The agent starts a part that crashed again, but not without its settings.
+      const watched = agent.fact.code === "on" && unreadable === undefined
+      const own = await processesFact(probe, config, watched)
       const down =
         config.plane === "split" ? await planeDown(probe, config) : undefined
       return [agent, down ?? own]
@@ -149,7 +151,11 @@ export async function hostFacts(
       config === undefined || tailscale?.host === undefined
         ? []
         : addressFact(probe, config, started),
-    updates: () => (config === undefined ? [] : updateFacts(probe, config)),
+    // Without its settings eido can neither look for an update nor install one.
+    updates: () =>
+      config === undefined || unreadable !== undefined
+        ? []
+        : updateFacts(probe, config),
     bridge: () => bridgeFact(probe),
     "proton account": () => protonAccountFact(probe),
     "calendar address": () => calendarAddressFact(probe),

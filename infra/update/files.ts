@@ -92,7 +92,8 @@ export function writeWhole(path: string, text: string): void {
     rmSync(temp, { force: true })
     throw error
   }
-  syncPath(dirname(path))
+  // Windows cannot sync a directory, and has no need to: NTFS keeps a journal of names.
+  if (process.platform !== "win32") syncPath(dirname(path))
 }
 
 /** Creates `path` with `text`; false, and nothing written, when it is already there. */

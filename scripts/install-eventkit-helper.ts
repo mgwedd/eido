@@ -14,11 +14,9 @@ import { execFile, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -37,6 +35,8 @@ import { stackEffects } from "../infra/stack/effects.ts"
 import { recordHelperSource } from "../infra/stack/helper-source.ts"
 import {
   pinHelper,
+  pinnedSettings,
+  placeBinary,
   sourceRoot,
   stackCommand,
   type StackHere,
@@ -54,11 +54,13 @@ export function defaultInstallDir(home: string): string {
 /**
  * Copies `source` into `installDir` as `eido-helper`, mode 0500, and returns its location and
  * SHA-256. Refuses a relative directory and one that group or others can write: the gate refuses
- * such a Helper anyway (runner.ts), and the pin only covers the file at rest.
+ * such a Helper anyway (runner.ts), and the pin only covers the file at rest. When `pin` throws, the
+ * Helper from before is back.
  */
 export function installEventKitHelper(
   source: string,
-  installDir: string
+  installDir: string,
+  pin: (install: EventKitHelperInstall) => void = () => undefined
 ): EventKitHelperInstall {
   if (!path.isAbsolute(installDir))
     throw new Error("the install directory must be an absolute path")
@@ -68,15 +70,10 @@ export function installEventKitHelper(
       "the install directory is writable by group or others; fix its mode first"
     )
   const target = path.join(installDir, HELPER_BINARY)
-  // Copy beside the target and rename, so the gate never runs a half-written binary. A staged
-  // copy left by an earlier failed run is read-only, so remove it first.
-  const staged = `${target}.new`
-  rmSync(staged, { force: true })
-  copyFileSync(source, staged)
-  chmodSync(staged, 0o500)
-  renameSync(staged, target)
-  const sha256 = createHash("sha256").update(readFileSync(target)).digest("hex")
-  return { path: target, sha256 }
+  const sha256 = createHash("sha256").update(readFileSync(source)).digest("hex")
+  const install = { path: target, sha256 }
+  placeBinary(source, target, 0o500, () => pin(install))
+  return install
 }
 
 export const pins = (
@@ -182,18 +179,19 @@ async function askMacOs(
   return result.calendars && result.reminders ? 0 : 1
 }
 
-/** Everything after the build: the agent, the pin, the gate and the grants. The exit code. */
+/** Everything after the pin: the agent, the gate and the grants. The exit code. */
 export async function finish(
   deps: EventKitAgentDeps,
-  here: StackHere,
+  here: Pick<StackHere, "env" | "stack">,
   install: EventKitHelperInstall,
+  pinned: boolean,
   out: (line: string) => void
 ): Promise<number> {
   await loadEventKitAgent(deps, {
     helper: install.path,
     socket: agentSocket(deps.home, here.env),
   })
-  if (pinHelper(here, pins(install))) {
+  if (pinned) {
     out("ok: the calendar helper is installed. Starting eido again to use it.")
     if (here.stack(["reload"]) !== 0) return 1
   } else {
@@ -224,6 +222,7 @@ async function main(): Promise<number> {
   }
   const checkout = path.resolve(import.meta.dirname, "..")
   const stack = stackEffects()
+  pinnedSettings(stack)
   const root = sourceRoot(checkout, stack)
   const pkg = path.join(root, "apps/helper")
   const build = spawnSync(
@@ -232,15 +231,20 @@ async function main(): Promise<number> {
     { stdio: "inherit" }
   )
   if (build.status !== 0) throw new Error("swift build failed")
+  let pinned = false
   const install = installEventKitHelper(
     path.join(pkg, ".build/release", HELPER_BINARY),
-    installDir
+    installDir,
+    (made) => {
+      pinned = pinHelper(stack, pins(made))
+    }
   )
   recordHelperSource(install.path, root, "eido-helper")
   return await finish(
     agentDeps(home),
-    { ...stack, stack: stackCommand(checkout) },
+    { env: stack.env, stack: stackCommand(checkout) },
     install,
+    pinned,
     out
   )
 }

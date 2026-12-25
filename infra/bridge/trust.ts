@@ -52,8 +52,10 @@ export type TrustDeps = {
   /** `codesign` with these arguments. */
   codesign: (args: readonly string[]) => Promise<RunResult>
   certificate: (port: number) => Promise<Buffer>
+  read: (path: string) => string | undefined
   /** Replaces the file atomically at mode 0600. */
   write: (path: string, text: string) => void
+  remove: (path: string) => void
   /** Where the public certificate is kept. */
   certificatePath: string
   /** Writes these into stack.env, keeping the rest. */
@@ -106,9 +108,9 @@ export async function trust(deps: TrustDeps): Promise<number> {
     )
     return 1
   }
-  const before = await impostor(deps, port, programs)
-  if (before !== undefined) {
-    err(`FAIL: ${before}`)
+  const refused = await impostor(deps, port, programs)
+  if (refused !== undefined) {
+    err(`FAIL: ${refused}`)
     return 1
   }
   const raw = await deps.certificate(port)
@@ -134,12 +136,20 @@ export async function trust(deps: TrustDeps): Promise<number> {
       "With a new certificate eido deletes the Bridge password it has. Enter it again in the app afterwards: Proton Mail, Enter the Bridge password. Bridge shows it when you type info."
     )
   }
+  const before = deps.read(deps.certificatePath)
   deps.write(deps.certificatePath, new X509Certificate(raw).toString())
-  deps.saveSettings({
-    EIDO_BRIDGE_HOST: "127.0.0.1",
-    EIDO_BRIDGE_CERT_PATH: deps.certificatePath,
-    EIDO_BRIDGE_CERT_SHA256: digest,
-  })
+  try {
+    deps.saveSettings({
+      EIDO_BRIDGE_HOST: "127.0.0.1",
+      EIDO_BRIDGE_CERT_PATH: deps.certificatePath,
+      EIDO_BRIDGE_CERT_SHA256: digest,
+    })
+  } catch (error) {
+    // The gate takes no certificate but the one the settings name by its hash.
+    if (before === undefined) deps.remove(deps.certificatePath)
+    else deps.write(deps.certificatePath, before)
+    throw error
+  }
   out(
     known
       ? "ok: eido trusts this Bridge already"

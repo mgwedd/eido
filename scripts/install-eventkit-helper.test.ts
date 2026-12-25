@@ -11,6 +11,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { parseEnv } from "node:util"
 import { afterEach, describe, expect, test } from "vitest"
+import { pinHelper } from "./helper-install.ts"
 import { stackHere } from "./helper-install.test-support.ts"
 import {
   agentSocket,
@@ -20,6 +21,7 @@ import {
   installEventKitHelper,
   parseArgs,
   pinLines,
+  pins,
 } from "./install-eventkit-helper.ts"
 
 const dirs: string[] = []
@@ -87,6 +89,22 @@ describe("install-eventkit-helper", () => {
     expect(() => installEventKitHelper(source, open)).toThrow(
       "writable by group or others"
     )
+  })
+
+  test("keeps the Helper that is pinned when the new pin cannot be saved", () => {
+    const work = temp()
+    const source = path.join(work, "built")
+    const dir = path.join(work, "helper")
+    writeFileSync(source, "abc")
+    const first = installEventKitHelper(source, dir)
+    writeFileSync(source, "abd")
+    expect(() =>
+      installEventKitHelper(source, dir, () => {
+        throw new Error("no space left")
+      })
+    ).toThrow("no space left")
+    expect(readFileSync(first.path, "utf8")).toBe("abc")
+    expect(statSync(first.path).mode & 0o777).toBe(0o500)
   })
 
   test("prints stack.env lines that keep a path with a space whole", () => {
@@ -199,7 +217,14 @@ describe("after the build", () => {
       here,
       out,
       commands,
-      run: () => finish(deps, here.deps, install, (line) => out.push(line)),
+      run: () =>
+        finish(
+          deps,
+          here.deps,
+          install,
+          pinHelper(here.deps, pins(install)),
+          (line) => out.push(line)
+        ),
     }
   }
 
@@ -227,12 +252,12 @@ describe("after the build", () => {
 
   test("fails on a refused grant, and before asking when eido did not start again", async () => {
     const refused = world({
-      settings: "",
+      settings: "# none\n",
       grants: { calendars: true, reminders: false },
     })
     expect(await refused.run()).toBe(1)
     expect(refused.out.at(-1)).toContain("Reminders: refused")
-    const down = world({ settings: "", reload: 1 })
+    const down = world({ settings: "# none\n", reload: 1 })
     expect(await down.run()).toBe(1)
     expect(down.commands.join()).not.toContain("authorize")
   })

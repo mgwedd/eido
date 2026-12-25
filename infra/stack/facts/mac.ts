@@ -21,6 +21,7 @@ import {
   PLANE_DAEMONS,
 } from "../plane-status.ts"
 import { describeListeners, listenersOn, type Exec } from "../ports.ts"
+import { canMend, SettingsError, stackSettingsPath } from "../settings.ts"
 import { mountOptions, parseDf, volumeProblem } from "../volume.ts"
 import { processControl } from "../process-control.ts"
 import { parsePidRecord, recordRuns } from "../supervise.ts"
@@ -117,6 +118,13 @@ export function partsFact(probe: HostProbe): Found {
 
 const DAY_MS = 24 * 60 * 60_000
 
+/** More names than this say no more to a person than their number. */
+const MOST_NAMES = 3
+const shortList = (names: readonly string[]): string =>
+  names.length <= MOST_NAMES
+    ? list(names)
+    : list([...names.slice(0, MOST_NAMES), `${names.length - MOST_NAMES} more`])
+
 /**
  * Whether the settings can be used: `unreadable` is why the file cannot, `misfit` why its values,
  * or one set in the environment, make no config. `config` finds the note the app's
@@ -127,15 +135,26 @@ export function settingsFact(
   { unreadable, misfit }: { unreadable?: Error; misfit?: Error },
   config: StackConfig | undefined
 ): Found {
-  if (unreadable !== undefined)
+  const settingsPath = stackSettingsPath(probe.env, probe.home, probe.platform)
+  if (unreadable !== undefined) {
+    const { kind, lost } =
+      unreadable instanceof SettingsError
+        ? unreadable
+        : { kind: "damaged" as const, lost: [] }
+    const code =
+      kind === "damaged" && canMend(probe.files, settingsPath, probe.platform)
+        ? "mendable"
+        : kind
     return {
       fact: fact(
         "mac.settings",
-        / has mode /.test(unreadable.message) ? "open-to-others" : "damaged"
+        code,
+        lost.length === 0 ? undefined : shortList(lost)
       ),
       technical: unreadable.message,
       stopsStart: true,
     }
+  }
   if (misfit !== undefined)
     return {
       fact: fact("mac.settings", "invalid"),

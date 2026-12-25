@@ -31,6 +31,12 @@ import {
 /** The supervisor could not be reached, or did not answer within the timeout. */
 export class SupervisorUnavailableError extends Error {
   override name = "SupervisorUnavailableError"
+  /** It was reached and only its answer is missing, so what was asked may have been done. */
+  readonly asked: boolean
+  constructor(message: string, asked = false) {
+    super(message)
+    this.asked = asked
+  }
 }
 
 /** The supervisor refused the request, or its reply failed the schema (`bad_response`). */
@@ -105,9 +111,13 @@ function call(
 ): Promise<Answer> {
   const text = body === undefined ? undefined : JSON.stringify(body)
   return new Promise((resolve, reject) => {
+    let asked = false
     const unavailable = () =>
       reject(
-        new SupervisorUnavailableError("the stack supervisor is not reachable")
+        new SupervisorUnavailableError(
+          "the stack supervisor is not reachable",
+          asked
+        )
       )
     const request = httpRequest(
       {
@@ -139,6 +149,13 @@ function call(
       }
     )
     request.on("error", unavailable)
+    request.on("socket", (socket) => {
+      // One that is used again is connected already.
+      asked = !socket.connecting
+      socket.once("connect", () => {
+        asked = true
+      })
+    })
     request.end(text)
   })
 }

@@ -227,6 +227,10 @@ test("what stops eido comes first, and nothing hides it", () => {
   expect(
     seen(fact("mac.settings", "invalid"), fact("vault.keychain", "missing"))
   ).toEqual(["mac.settings invalid"])
+  // eido runs on with damaged settings, so a part that is down is said too.
+  expect(
+    seen(fact("mac.settings", "damaged"), fact("mac.processes", "crashed", "x"))
+  ).toEqual(["mac.settings damaged", "mac.processes crashed"])
   // Nobody can open eido while a part is started again.
   expect(
     problems(features, [fact("mac.processes", "restarting", "the app")])[0]

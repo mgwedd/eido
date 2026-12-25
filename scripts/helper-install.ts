@@ -1,6 +1,14 @@
 // What the helper installers share: putting a helper's place and pin into the stack's settings, so
 // nobody copies lines by hand, running a stack command, and choosing the sources to build from.
 import { spawnSync } from "node:child_process"
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  linkSync,
+  renameSync,
+  rmSync,
+} from "node:fs"
 import path from "node:path"
 import {
   applyStackSettings,
@@ -9,6 +17,7 @@ import {
   validateSettings,
   writeStackSettings,
   type SettingsFiles,
+  type StackSettings,
 } from "../infra/stack/settings.ts"
 import {
   logDirOf,
@@ -30,26 +39,71 @@ export type StackHere = {
   stack: (args: readonly string[]) => number
 }
 
+type SettingsHere = Pick<StackHere, "files" | "env" | "home" | "platform">
+
+const savedSettings = ({ files, env, home, platform }: SettingsHere) =>
+  readStackSettings(files, stackSettingsPath(env, home, platform), platform)
+
+/** Whether the plane runs the gate here; throws when the settings that say so cannot be read. */
+export const isPlaneSplit = (here: SettingsHere): boolean =>
+  planeOf(applyStackSettings(here.env, savedSettings(here))) === "split"
+
 /**
- * Writes `pins` into stack.env and has eido read them. False, with nothing changed, when no stack is
- * set up here, or its gate is the plane's, which reads its settings elsewhere (infra/plane-split.md).
+ * The settings a helper is pinned in; undefined when no stack is set up here, or its gate is the
+ * plane's, which reads its settings elsewhere (infra/plane-split.md). Throws when they cannot be
+ * read: an installer asks before it builds anything, since it could not save the pin either.
  */
+export function pinnedSettings(here: SettingsHere): StackSettings | undefined {
+  const { files, env, home, platform } = here
+  if (files.stat(stackSettingsPath(env, home, platform)) === undefined)
+    return undefined
+  return isPlaneSplit(here) ? undefined : savedSettings(here)
+}
+
+/** Writes `pins` into stack.env. False, with nothing changed, when no stack here takes them. */
 export function pinHelper(
-  here: StackHere,
+  here: SettingsHere,
   pins: Readonly<Record<string, string>>
 ): boolean {
   const { files, env, home, platform } = here
-  const file = stackSettingsPath(env, home, platform)
-  if (files.stat(file) === undefined) return false
-  const saved = readStackSettings(files, file, platform)
-  if (planeOf(applyStackSettings(env, saved)) === "split") return false
+  const saved = pinnedSettings(here)
+  if (saved === undefined) return false
   writeStackSettings(
     files,
-    file,
+    stackSettingsPath(env, home, platform),
     validateSettings({ ...saved, ...pins }),
     platform
   )
   return true
+}
+
+/**
+ * Puts `source` at `target` in one step, then runs `pin`. When that throws, the binary from before is
+ * put back: the gate starts only with the helper that is pinned.
+ */
+export function placeBinary(
+  source: string,
+  target: string,
+  mode: number,
+  pin: () => void
+): void {
+  // Copied beside the target and renamed, so nobody runs a half-written binary. What an earlier run
+  // that failed left there can be read-only, so it goes first.
+  const [staged, before] = [`${target}.new`, `${target}.before`]
+  rmSync(staged, { force: true })
+  copyFileSync(source, staged)
+  chmodSync(staged, mode)
+  rmSync(before, { force: true })
+  if (existsSync(target)) linkSync(target, before)
+  renameSync(staged, target)
+  try {
+    pin()
+  } catch (error) {
+    if (existsSync(before)) renameSync(before, target)
+    else rmSync(target, { force: true })
+    throw error
+  }
+  rmSync(before, { force: true })
 }
 
 /** The real `stack` command of the checkout at `repoRoot`. */

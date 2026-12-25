@@ -30,7 +30,7 @@ Start with `pnpm stack:doctor` (what is wrong, what it means and one next step f
 
 - Symptom: you edited `stack.env` and nothing changed.
 - Cause: a change applies only when the process that reads it restarts, and an environment variable of the same name wins over the file. The Restart button on the Admin status page restarts only core and llama.
-- Fix: `pnpm stack:reload` starts the running parts again with the new settings. A setting saved in the app does this by itself. Check that the name is allowlisted: the settings endpoint refuses an unknown key, and `pnpm stack:setup` takes it out of the file and says so, and a name that is not a `stack.env` key (for example `EIDO_APPROVAL_NUDGE_THRESHOLD`) must be exported in the shell that starts the stack. See [How to read an entry](settings.md#how-to-read-an-entry).
+- Fix: `pnpm stack:reload` starts the running parts again with the new settings. A setting saved in the app does this by itself. Check that the name is allowlisted: nothing starts while the file holds an unknown key, and `pnpm stack:doctor` names it. A name that is not a `stack.env` key (for example `EIDO_APPROVAL_NUDGE_THRESHOLD`) must be exported in the shell that starts the stack. See [How to read an entry](settings.md#how-to-read-an-entry).
 
 ## A connector is unpinned and skipped
 

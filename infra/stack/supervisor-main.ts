@@ -17,7 +17,7 @@ import { stackEffects } from "./effects.ts"
 import { diskLogFile } from "./log-file.ts"
 import { settingNames, supervisorLog } from "./log-lines.ts"
 import { createSupervisor, supervisorSocketPath } from "./supervisor.ts"
-import { serveSupervisor, writeAtomic } from "./supervisor-server.ts"
+import { serveSupervisor } from "./supervisor-server.ts"
 
 /** How often the supervisor looks after eido: a crashed process, an old version, an update. */
 const MINUTE_MS = 60_000
@@ -72,7 +72,7 @@ const supervisor = createSupervisor({
   llama: { ...llamaEffects(), out: log, err: log },
   uid,
   pid: process.pid,
-  writeSettings: writeAtomic,
+  writeSettings: stack.files.replace,
   updates: updates.routes,
   log,
 })

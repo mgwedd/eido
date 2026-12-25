@@ -16,7 +16,7 @@ import { ok, world } from "./test-support.ts"
 
 function setup(
   outcome: Partial<Record<Repair, () => boolean>> = {},
-  state: { updating?: boolean; stopped?: boolean } = {}
+  state: { updating?: boolean; stopped?: boolean; unreadable?: Error } = {}
 ) {
   const w = world()
   const ran: Repair[] = []
@@ -27,6 +27,7 @@ function setup(
   const repairs: Repairs = {
     updating: () => state.updating === true,
     stopped: () => state.stopped === true,
+    unreadable: () => state.unreadable,
     run: {
       "start-again": run("start-again"),
       "start-core": run("start-core"),
@@ -35,6 +36,7 @@ function setup(
       "apply-routes": run("apply-routes"),
       "start-relay-agent": run("start-relay-agent"),
       "clean-old-versions": run("clean-old-versions"),
+      "mend-settings": run("mend-settings"),
     },
     file: { ...w.deps, now: w.deps.clock.now, log: () => undefined },
   }
@@ -59,13 +61,27 @@ describe("repair", () => {
   it.each([
     ["an update runs", { updating: true }, "busy"],
     ["the owner stopped eido", { stopped: true }, "stack_not_running"],
-  ])("runs nothing while %s", async (_name, state, code) => {
+    [
+      "eido's settings cannot be read",
+      { unreadable: new Error("line 3") },
+      "unavailable",
+    ],
+  ])("starts nothing while %s", async (_name, state, code) => {
     const t = setup({}, state)
     await expect(repair(t.repairs, "start-core")).rejects.toMatchObject({
       code,
     })
     expect(t.ran).toEqual([])
   })
+})
+
+it("mends the settings also while they stop everything else", async () => {
+  const t = setup(
+    { "mend-settings": () => true },
+    { stopped: true, unreadable: new Error("line 3") }
+  )
+  expect(await repair(t.repairs, "mend-settings")).toBe(true)
+  expect(t.ran).toEqual(["mend-settings"])
 })
 
 describe("repairsByItself", () => {
