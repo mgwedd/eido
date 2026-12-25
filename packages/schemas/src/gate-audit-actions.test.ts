@@ -44,6 +44,10 @@ describe("gateAuditActionLabel", () => {
       "routine.refused.stopped",
       "A step of a routine did not run: you changed or stopped the routine",
     ],
+    [
+      "routine.refused.passed",
+      "A step of a routine did not run: its time had passed",
+    ],
     ["routine.refused.failed", "A step of a routine did not run"],
     ["egress_allowed.failed.503", "A connected service answered with an error"],
   ])("says that %s did not work, and why when it can", (action, label) => {

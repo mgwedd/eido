@@ -154,12 +154,13 @@ function dateProblem(
     return refused("invalid", "this time has not come anywhere yet")
   if (localInstant(date, when.time, LAST_ZONE) < new Date(since))
     return refused("stopped", "the routine was turned on after this time")
+  const last = routine.ends?.type === "date" ? routine.ends.date : undefined
   const passed = [
     newestDate(db, routine.id, now),
-    dueEverywhere(when, now),
+    dueEverywhere(when, now, last),
   ].some((later) => later !== undefined && date < later)
   return passed
-    ? refused("stopped", "a later date of the routine has come since")
+    ? refused("passed", "a later date of the routine has come since")
     : undefined
 }
 
@@ -170,7 +171,7 @@ function billProblem(
   now: Date
 ): Refused | undefined {
   const { earliest, latest } = datesOnEarth(now)
-  if (due < earliest) return refused("stopped", "the bill is past due")
+  if (due < earliest) return refused("passed", "the bill is past due")
   return due > addDays(latest, daysBefore)
     ? refused("invalid", "it is too early for this bill everywhere")
     : undefined
@@ -218,7 +219,7 @@ function planOf(
   // when a mail ended the routine.
   const runs = otherRunsSince(db, routineId, slot, new Date(endsSince))
   if (endedBy(routine, { date, runs }) !== undefined)
-    return refused("stopped", "the routine has ended")
+    return refused("passed", "the routine has ended")
   const problem = slotProblem(db, held, slot, now)
   if (problem !== undefined) return problem
   const found = stepOf(routine, slot, at)
