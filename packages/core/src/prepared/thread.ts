@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { connectorMessageId } from "../connectors/reply-target"
+import { connectorMessageId } from "../connectors/mail/source-ref"
 import { fingerprintThread, sha256Hex } from "../digest/fingerprint"
 import { loadThread, threadKeyOf, threadSubjectId } from "../digest/thread"
 import type { ThreadKey } from "../digest/thread"

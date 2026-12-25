@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
-import { sharedRef } from "../connectors/reply-target"
+import { sharedRef } from "../connectors/mail/source-ref"
 import { sha } from "../context/context.test-support"
 import type { ContextPack } from "../context/pack-store"
 import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"

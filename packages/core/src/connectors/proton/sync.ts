@@ -16,7 +16,8 @@ import {
 import type { ParsedMessage } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
-import { extractAddresses, sharedRef } from "../reply-target"
+import { sharedRef } from "../mail/source-ref"
+import { extractAddresses } from "../reply-target"
 import { vouchedAuthor } from "../mail/auth-results"
 import { computeMailSignals } from "../mail/phishing"
 import {

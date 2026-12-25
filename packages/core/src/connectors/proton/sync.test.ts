@@ -12,7 +12,7 @@ import type { Entity } from "../../profile/types"
 import type { IngestAccount } from "../ingest-entity"
 import { EntityRequiredError } from "../ingest-entity"
 import { isOutgoingMail } from "../mail/sent"
-import { connectorMessageId } from "../reply-target"
+import { connectorMessageId } from "../mail/source-ref"
 import { resolveConfig } from "./config"
 import {
   AuthFailedError,
