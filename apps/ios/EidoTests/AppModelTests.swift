@@ -24,10 +24,10 @@ struct AppModelTests {
         }
     }
 
-    private func appModel() -> AppModel {
+    private func appModel(transport: FakeTransport? = nil) -> AppModel {
         let forgotten = forgotten
         return AppModel(dependencies: AppDependencies(
-            transport: server.transport, signer: signer, store: store, now: { [server] in server.now },
+            transport: transport ?? server.transport, signer: signer, store: store, now: { [server] in server.now },
             forgetSession: { _ in
                 forgotten.increment()
                 return ["Cookie": "eido_gate_session=\(forgotten.value)"]
@@ -958,6 +958,90 @@ struct AppModelTests {
         #expect(model.phase == .locked)
         #expect(model.lockNotice == .offline)
         #expect(t.store.isEnrolled)
+    }
+
+    // MARK: A start with a slow Mac
+
+    private static let statusPath = "/api/gate/passkey/status"
+
+    /// Starts `model` and returns while the Mac's first answer is held, with the lock screen there.
+    private func startLate(_ model: AppModel, until gate: AsyncGate) async -> Task<Void, Never> {
+        server.hold(Self.statusPath, until: gate)
+        model.patience = .milliseconds(5)
+        let starting = Task { await model.start() }
+        #expect(await waitUntil { model.phase == .locked })
+        #expect(model.lockNotice == .waiting)
+        #expect(model.session == nil)
+        return starting
+    }
+
+    @Test("a Mac that takes its time leaves the lock screen, and its answer still opens a session that runs")
+    func slowStart() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let gate = AsyncGate()
+        let starting = await t.startLate(model, until: gate)
+        gate.open()
+        await starting.value
+        #expect(model.session != nil)
+        #expect(model.lockNotice == nil)
+        #expect(t.signer.signCount == 0)
+    }
+
+    @Test("a late answer without a session is the ordinary lock screen, and no session that ended")
+    func slowStartWithoutSession() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        let gate = AsyncGate()
+        let starting = await t.startLate(model, until: gate)
+        gate.open()
+        await starting.value
+        #expect(model.phase == .locked)
+        #expect(model.lockNotice == nil)
+    }
+
+    @Test("when no answer comes at all, the lock screen says so")
+    func slowStartOffline() async throws {
+        let t = try Self(enrolled: true, hasKey: true)
+        let gate = AsyncGate()
+        let model = t.appModel(transport: FakeTransport { _ in
+            gate.wait()
+            throw URLError(.timedOut)
+        })
+        model.patience = .milliseconds(5)
+        let starting = Task { await model.start() }
+        #expect(await waitUntil { model.lockNotice == .waiting })
+        gate.open()
+        await starting.value
+        #expect(model.phase == .locked)
+        #expect(model.lockNotice == .offline)
+    }
+
+    @Test("the owner can unlock meanwhile, and the start's own answer then changes nothing")
+    func unlocksDuringSlowStart() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        let gate = AsyncGate()
+        let starting = await t.startLate(model, until: gate)
+        await model.unlock()
+        let session = try #require(model.session)
+        gate.open()
+        await starting.value
+        #expect(model.session === session)
+        #expect(t.signer.signCount == 1)
+    }
+
+    @Test("an answer to the start from before the app left the screen opens nothing until the gate says it again")
+    func slowStartThenAway() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let gate = AsyncGate()
+        let starting = await t.startLate(model, until: gate)
+        model.leftScreen()
+        gate.open()
+        await starting.value
+        #expect(model.phase == .locked)
+        #expect(model.session == nil)
+        await model.returned()
+        #expect(model.session != nil)
     }
 
     // MARK: Ask end to end

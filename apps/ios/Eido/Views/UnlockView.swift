@@ -24,7 +24,7 @@ struct UnlockView: View {
             }
             if let message = Self.message(model.lockNotice) {
                 Text(message)
-                    .foregroundStyle(Palette.stopped)
+                    .foregroundStyle(model.lockNotice == .waiting ? Palette.secondary : Palette.stopped)
                     .multilineTextAlignment(.center)
             }
             Button("Unlock with \(Biometry.here.name)", systemImage: Biometry.here.symbol) {
@@ -48,6 +48,7 @@ struct UnlockView: View {
     static func message(_ notice: LockNotice?) -> String? {
         switch notice {
         case nil: nil
+        case .waiting: "Waiting for your Mac to answer"
         case .sessionEnded: "Your session ended. Unlock to continue."
         case .cancelled: "\(Biometry.here.name) was cancelled. Eido is still locked."
         case .biometryFailed: "\(Biometry.here.name) did not match. Eido is still locked."
