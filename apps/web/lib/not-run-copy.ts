@@ -66,7 +66,7 @@ const REASONS: Readonly<
     link: CONNECTORS,
   }),
   file_helper_unavailable: () => ({
-    text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders under Connections, then retry.",
+    text: "Changing files is not set up on your Mac. Nothing changed. Check Folders under Connections, then retry.",
     link: CONNECTORS,
   }),
   root_not_allowed: () => ({

@@ -266,7 +266,7 @@ export async function sealSimpleFin(
   const sent = await signed(
     {
       action: "Save the SimpleFIN setup token",
-      fields: [["Connection", "SimpleFIN"]],
+      fields: [["Connection", displayName("simplefin")]],
       payloadHash: prepared.value.payloadHash,
     },
     () =>

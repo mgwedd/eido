@@ -702,7 +702,7 @@ describe("re-pin", () => {
     await render("proton-calendar")
     expect(
       panel().querySelector(
-        '[aria-label="What changed, Proton Calendar (invitations via Bridge)"]'
+        '[aria-label="What changed, Proton Calendar"]'
       )
     ).not.toBeNull()
   })
@@ -806,7 +806,7 @@ describe("Proton Bridge", () => {
     expect(document.body.textContent).toContain(
       "DeletedThe Bridge password in the vault"
     )
-    await click(document.body, "Remove Proton Mail (Bridge)")
+    await click(document.body, "Remove Proton Mail")
     await settle()
     expect(countOf(gate, "/admin/connectors/proton-mail/remove")).toBe(1)
   })
@@ -886,7 +886,7 @@ describe("connections that take no credential", () => {
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Apple Calendar & Reminders did not pass its check. Apple Calendar & Reminders is not working right now."
+      "Apple Calendar did not pass its check. Apple Calendar is not working right now."
     )
     expect(countOf(gate, "/connector-settings")).toBe(2)
   })
@@ -922,7 +922,7 @@ describe("connections that take no credential", () => {
     ])
     await render("things")
     expect(button(panel(), "Try again")).toBeTruthy()
-    await click(container, "Calendar Stopped")
+    await click(container, "Apple Calendar Stopped")
     expect(button(panel(), "Reconnect")).toBeTruthy()
   })
 })

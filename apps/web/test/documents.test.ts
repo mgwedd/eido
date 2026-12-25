@@ -36,7 +36,7 @@ describe("documents lib", () => {
       proton: "Proton Mail",
       messages: "Messages",
       drive: "Google Drive",
-      files: "Files",
+      files: "Folders",
       "proton-drive": "Proton Drive",
       upload: "Uploads",
       "apple-eventkit": "Apple Calendar",

@@ -24,7 +24,7 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   messages: "Messages",
   drive: "Google Drive",
   "proton-drive": "Proton Drive",
-  files: "Files",
+  files: "Folders",
   upload: "Uploads",
   "apple-eventkit": "Apple Calendar",
   things: "Things",
