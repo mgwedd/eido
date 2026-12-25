@@ -149,6 +149,7 @@ import {
   type Probe,
   type Signal,
   type Started,
+  type StopDeps,
 } from "./supervise.ts"
 import {
   eventKitAgentStatusLine,
@@ -473,24 +474,31 @@ export function readRecord(
   return text === undefined ? undefined : parsePidRecord(text)
 }
 
+const controlOf = (deps: Deps): ProcessControl =>
+  deps.control ??
+  processControl(deps.platform, deps.exec, {
+    signalGroup: deps.signalGroup,
+    groupAlive: deps.groupAlive,
+  })
+
+/** What `stopRecord` works with on this Mac. */
+export function stopDepsOf(deps: Deps): StopDeps {
+  const control = controlOf(deps)
+  return {
+    argsOf: (pid) => control.argsOf(pid),
+    control,
+    bootedAt: deps.bootedAt,
+    clock: deps.clock,
+  }
+}
+
 /** Stops the named processes in reverse start order and removes their pid files. */
 export async function stopAll(
   deps: Deps,
   config: StackConfig,
   names: readonly ProcessName[]
 ) {
-  const control =
-    deps.control ??
-    processControl(deps.platform, deps.exec, {
-      signalGroup: deps.signalGroup,
-      groupAlive: deps.groupAlive,
-    })
-  const stopDeps = {
-    argsOf: (pid: number) => control.argsOf(pid),
-    control,
-    bootedAt: deps.bootedAt,
-    clock: deps.clock,
-  }
+  const stopDeps = stopDepsOf(deps)
   for (const name of [...names].reverse()) {
     const path = pidFile(config, name)
     if (!deps.files.exists(path)) continue
@@ -771,6 +779,7 @@ export async function launchInOrder(
 }> {
   const probe = probeWith(deps.fetch)
   const named = specs.map((spec) => withCommit(deps, config, spec))
+  let unnamed: number | undefined
   const { started, failure, stopped } = await startInOrder(named, {
     ...(wanted === undefined ? {} : { wanted }),
     launch: (spec) => {
@@ -786,10 +795,13 @@ export async function launchInOrder(
         mode,
         startedAt: deps.clock.now(),
       }
-      deps.files.write(
+      // Whole or not at all: nothing would ever stop a process whose pid file cannot be read.
+      unnamed = launched.pid
+      deps.files.replace(
         pidFile(config, spec.name),
         `${JSON.stringify(record)}\n`
       )
+      unnamed = undefined
       deps.out(
         `${spec.name}: started pid ${launched.pid}, log ${logFile(config, spec.name)}`
       )
@@ -809,24 +821,29 @@ export async function launchInOrder(
         return result
       }),
   })
-  if (stopped === true) {
-    deps.out("eido was stopped meanwhile, so nothing more is started.")
-    await stopAll(
+  if (unnamed !== undefined && unnamed > 1) await controlOf(deps).kill(unnamed)
+  // An update may have started its own parts meanwhile, and written its own pid files.
+  const stopOwn = () =>
+    stopAll(
       deps,
       config,
-      started.map((s) => s.spec.name)
+      started
+        .filter(
+          ({ spec, launched }) =>
+            readRecord(deps, config, spec.name)?.pid === launched.pid
+        )
+        .map(({ spec }) => spec.name)
     )
+  if (stopped === true) {
+    deps.out("eido was stopped meanwhile, so nothing more is started.")
+    await stopOwn()
     return { started, failure: undefined, stopped }
   }
   if (failure !== undefined) {
     const last = started.at(-1)?.spec.name ?? specs[0]?.name ?? "gate"
     const reason = `${failure}; see ${logFile(config, last)}`
     deps.err(`FAIL: ${reason}`)
-    await stopAll(
-      deps,
-      config,
-      started.map((s) => s.spec.name)
-    )
+    await stopOwn()
     // For doctor: the pid files are gone now, as they are after a deliberate stop.
     remember(deps, config, "start-failed", reason)
   } else remember(deps, config, "start-failed", undefined)
@@ -916,7 +933,7 @@ async function launchAll(
     mode,
     background,
     // One in the foreground is stopped where it runs.
-    background ? stillOwed(deps, config) : undefined
+    () => (!background || stillOwed(deps, config)()) && !heldByUpdate(deps)
   )
 }
 
@@ -1379,6 +1396,12 @@ const forgetHeal = (deps: Deps, config: StackConfig): void =>
 const stillOwed = (deps: Deps, config: StackConfig) => (): boolean =>
   deps.files.exists(healPath(config))
 
+/**
+ * Whether an update has come between since a start was allowed: it may have the databases copied,
+ * migrated or put back right now, and it starts eido itself.
+ */
+const heldByUpdate = (deps: Deps): boolean => deps.updateTurn() === "wait"
+
 /** What `heal` finds: what runs, what crashed, and what it remembers of earlier tries. */
 type HealFinding = {
   running: ProcessName[]
@@ -1440,7 +1463,7 @@ export async function restartParts(
     specs,
     mode,
     true,
-    wanted
+    () => wanted() && !heldByUpdate(deps)
   )
   if (mine) forgetHeal(deps, config)
   return failure
@@ -1890,6 +1913,7 @@ const STARTS: ReadonlySet<Parsed["command"]> = new Set([
   "restart",
   "install",
   "bootstrap",
+  "reload",
 ])
 
 /** Why `command` may not run while an update is on its way, or undefined when it may. */

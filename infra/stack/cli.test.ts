@@ -579,13 +579,19 @@ const running = (w: ReturnType<typeof world>, name: string) =>
 const HEAL = `${RUN}/heal.json`
 /** The power goes while a start waits for the gate: no other part has a pid file yet. */
 async function cutOff(w: ReturnType<typeof world>) {
+  let owed = ""
   const { launch } = w.deps
   w.deps.launch = (spec, options) => {
-    if (spec.name === "core") throw new Error("the power went")
+    owed = w.files.get(HEAL) ?? ""
     return launch(spec, options)
   }
-  expect(await main(["boot"], w.deps)).toBe(1)
+  expect(await main(["boot"], w.deps)).toBe(0)
   w.deps.launch = launch
+  for (const name of ["core", "web"]) {
+    running(w, name)?.exit(null)
+    w.files.delete(`${RUN}/${name}.pid`)
+  }
+  w.files.set(HEAL, owed)
   return w
 }
 
@@ -1795,6 +1801,51 @@ describe("while an update is on its way (ADR 0025)", () => {
     expect(none.out.join("\n")).not.toContain("update")
   })
 
+  it("reload is refused while the update decides what runs, and not before", async () => {
+    const w = world({ stored: true })
+    await main(["prod", "--background"], w.deps)
+    const before = names(w)
+    const pids = w.procs.map(({ pid }) => pid)
+    w.deps.updateTurn = () => "wait"
+    expect(await main(["reload"], w.deps)).toBe(1)
+    expect(w.err.join("\n")).toContain("is being updated")
+    expect(names(w)).toEqual(before)
+    expect(w.procs.map(({ pid }) => pid)).toEqual(pids)
+    w.deps.updateTurn = () => "go"
+    expect(await main(["reload"], w.deps)).toBe(0)
+    expect(w.procs).toHaveLength(6)
+  })
+
+  it.each([
+    ["a start", ["prod", "--background"], []],
+    ["a start in this window", ["prod"], []],
+    ["a reload", ["reload"], [["prod", "--background"]]],
+  ])(
+    "%s that is under way when an update begins to replace eido starts nothing more, and leaves the update's own parts alone",
+    async (_, argv, first) => {
+      const w = world()
+      for (const before of first) await main(before, w.deps)
+      const { launch } = w.deps
+      const theirs = JSON.stringify({
+        name: "gate",
+        pid: 4242,
+        marker: "src/main.ts",
+        mode: "prod",
+      })
+      w.deps.launch = (spec, options) => {
+        const launched = launch(spec, options)
+        // The update has stopped this one, and tries its own on the same databases.
+        w.deps.updateTurn = () => "wait"
+        running(w, "gate")?.exit(null)
+        queueMicrotask(() => w.files.set(`${RUN}/gate.pid`, theirs))
+        return launched
+      }
+      await main(argv, w.deps)
+      expect(names(w)).toEqual([])
+      expect(w.files.get(`${RUN}/gate.pid`)).toBe(theirs)
+    }
+  )
+
   it("a journal nobody can read stops a start with the reason", async () => {
     const w = world()
     w.deps.updateTurn = () => {
@@ -1961,6 +2012,29 @@ describe("the serve routes and who wants them", () => {
     expect(await main(["boot"], w.deps)).toBe(0)
     expect(Object.keys(w.serve.Web ?? {})).toContain(`${HOST}:9443`)
   })
+})
+
+describe("a pid file that cannot be written", () => {
+  it.each(["gate", "core"])(
+    "ends the start and the process it was for (%s), so that nothing runs that nobody can stop",
+    async (name) => {
+      const w = world()
+      const { replace } = w.deps.files
+      w.deps.files.replace = (path, text) => {
+        if (path === `${RUN}/${name}.pid`)
+          throw Object.assign(new Error("ENOSPC: no space left on device"), {
+            code: "ENOSPC",
+          })
+        replace(path, text)
+      }
+      expect(await main(["prod", "--background"], w.deps)).toBe(1)
+      expect(w.err.join("\n")).toContain(
+        `${name} did not start: ENOSPC: no space left on device`
+      )
+      expect(names(w)).toEqual([])
+      expect([...w.files.keys()].filter((p) => p.endsWith(".pid"))).toEqual([])
+    }
+  )
 })
 
 describe("stack:stop while a start is under way", () => {

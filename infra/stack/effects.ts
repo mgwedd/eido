@@ -1,7 +1,7 @@
 // The real effects for the stack CLI and the supervisor: child processes, signals, files, the
 // clock and fetch. Each process runs in its own process group, so stop reaches the children it
 // spawns too (node --watch's runner, core's scrubbed re-run, Next's server). No logic.
-import { execFile, spawn } from "node:child_process"
+import { execFile, spawn, type ChildProcess } from "node:child_process"
 import {
   chmodSync,
   existsSync,
@@ -80,6 +80,13 @@ const exec: Exec = (command, args, limitMs) =>
 const tsHooks = pathToFileURL(join(repoRoot, "infra", "ts-hooks.ts")).href
 const logPipe = join(repoRoot, "infra", "stack", "log-pipe.ts")
 
+/** The exit code; null when a signal ended it, or when it could not be started at all. */
+const endOf = (child: ChildProcess): Promise<number | null> =>
+  new Promise((resolve) => {
+    child.once("exit", resolve)
+    child.once("error", () => resolve(null))
+  })
+
 // Every service's log file holds JSONL records only (#1162): in the background the log pipe
 // (log-pipe.ts) runs the service and writes them; in the foreground this process does, and dev
 // also prints each record as a readable line.
@@ -107,7 +114,7 @@ const launch: Deps["launch"] = (spec, options) => {
     child.unref()
     return {
       pid: child.pid ?? 0,
-      exited: new Promise((resolve) => child.once("exit", resolve)),
+      exited: endOf(child),
     }
   }
   const log = stackLog({
@@ -132,7 +139,7 @@ const launch: Deps["launch"] = (spec, options) => {
   }
   return {
     pid: child.pid ?? 0,
-    exited: new Promise((resolve) => child.once("exit", resolve)),
+    exited: endOf(child),
   }
 }
 
