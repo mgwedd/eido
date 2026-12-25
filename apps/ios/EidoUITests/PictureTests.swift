@@ -5,8 +5,8 @@ import XCTest
 @MainActor
 final class PictureTests: PictureWalk {
     /// One walk for both looks: turning the look over takes seconds, and a walk takes many minutes.
-    func testLightAndDark() throws { try walk(.light, screens) }
-    func testLargeText() throws { try walk(.large, screens) }
+    func testLightAndDark() throws { try walk(.light) { try screens($0) } }
+    func testLargeText() throws { try walk(.large) { try screens($0) } }
 
     private func screens(_ demo: DemoApp) throws {
         try keepAll("welcome", demo)

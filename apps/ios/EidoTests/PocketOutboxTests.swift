@@ -256,8 +256,7 @@ struct PocketOutboxTests {
         #expect(state(phone) == .done(execution: "executed"))
         #expect(phone.mac.paths("/decision").count == 2)
         // It had its answer, so it is not named as one without.
-        #expect(phone.mac.unanswered.count == 4)
-        #expect(phone.mac.unanswered.allSatisfy(\.isEmpty))
+        #expect(phone.mac.unanswered == [[], [], [], []])
     }
 
     @Test("a yes that was sent without an answer is named after the gate started again, and never runs a second time")

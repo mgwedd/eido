@@ -206,7 +206,7 @@ struct ApprovalOrigin: View {
         self.session = session
         let ids = approval.prepared.documentIds
         _isOpen = State(initialValue: approval.prepared.rationaleFrom == "gate")
-        let refused: @MainActor () async -> Bool = session?.refused ?? { false }
+        let refused: @MainActor () async -> Bool = { await session?.refused() ?? false }
         _sources = State(initialValue: Loader<[ApprovalReads.Source]>(onRefused: refused) {
             guard let core = session?.core else { return [] }
             return try await ApprovalReads.sources(ids, core: core)

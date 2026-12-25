@@ -4,8 +4,8 @@ import XCTest
 /// and what became of that once it is back.
 @MainActor
 final class CopyPictureTests: PictureWalk {
-    func testLightAndDark() throws { try walk(.light, copy) }
-    func testLargeText() throws { try walk(.large, copy) }
+    func testLightAndDark() throws { try walk(.light) { try copy($0) } }
+    func testLargeText() throws { try walk(.large) { try copy($0) } }
 
     private func copy(_ demo: DemoApp) throws {
         try demo.enter()
