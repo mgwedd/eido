@@ -8,6 +8,7 @@ import type {
   GateGoogleConnectStarted,
 } from "@eido/schemas"
 import { DRIVE_READONLY_SCOPE } from "./connect/oauth"
+import { removeConnectorSecrets } from "./connector-secrets"
 import {
   FLOW_TTL_MS,
   googleCallback,
@@ -37,7 +38,11 @@ const REDIRECT = `${WEB_ORIGIN}/api/gate/connect/google/callback`
 const CLIENT_ID = "test-client.apps.example.invalid"
 const SECRET = ["test", "client", "secret", "662"].join("-")
 const OTHER_SECRET = ["test", "other", "secret", "662"].join("-")
-const FLOW_SECRET = { clientSecret: SECRET, newSecret: true }
+const FLOW_SECRET = {
+  clientSecret: SECRET,
+  newSecret: true,
+  start: { connector: "gmail", removals: 0, signedBy: undefined },
+}
 const REFRESH = ["test", "refresh", "662"].join("-")
 const CODE = "test-auth-code-662"
 const GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
@@ -528,6 +533,59 @@ describe("googleCallback", () => {
       `${WEB_ORIGIN}/?open=connections&google=gmail&error=token_endpoint_refused`
     )
     expect(exchanges).toEqual([])
+  })
+})
+
+describe("a sign-in that was started before a removal", () => {
+  const remove = (connector: string) =>
+    removeConnectorSecrets({ db: s.db, vault }, connector)
+  const stateOf = (url: URL) => url.searchParams.get("state") ?? ""
+  const REMOVED = `${WEB_ORIGIN}/?open=connections&google=gmail&error=removed`
+
+  it("invariant: stores nothing and spends no code once its connector was removed", async () => {
+    const { url, flow } = await started(SECRET)
+    await remove("gmail")
+    const reply = await callback({ state: stateOf(url), code: CODE })
+    expect(location(reply)).toBe(REMOVED)
+    expect(exchanges).toEqual([])
+    expect(await vault.get(key("refresh_token"))).toBeUndefined()
+    expect(google.flows.outcome(flow, T0 + 2000)).toEqual({
+      status: "failed",
+      reason: "removed",
+    })
+  })
+
+  it("invariant: stores nothing when the removal comes while Google answers", async () => {
+    const { url } = await started(SECRET)
+    const { fetch: send } = google
+    google.fetch = async (input, init) => {
+      await remove("gmail")
+      return (send ?? fetch)(input, init)
+    }
+    const reply = await callback({ state: stateOf(url), code: CODE })
+    expect(location(reply)).toBe(REMOVED)
+    expect(exchanges).toHaveLength(1)
+    for (const kind of ["refresh_token", "api_key", "access_token"] as const)
+      expect(await vault.get(key(kind))).toBeUndefined()
+    expect(probed).toBe(0)
+  })
+
+  it("invariant: stores nothing once the device that started it was removed", async () => {
+    const { url } = await started(SECRET)
+    s.db
+      .prepare("UPDATE credentials SET revoked_at = ?")
+      .run(new Date(T0).toISOString())
+    const reply = await callback({ state: stateOf(url), code: CODE })
+    expect(location(reply)).toBe(REMOVED)
+    expect(await vault.get(key("refresh_token"))).toBeUndefined()
+  })
+
+  it("goes on when another connector was removed, and starts afresh after its own", async () => {
+    await remove("gmail")
+    const { url } = await started(SECRET)
+    await remove("drive")
+    await callback({ state: stateOf(url), code: CODE })
+    expect(await vault.get(key("refresh_token"))).toBe(REFRESH)
   })
 })
 

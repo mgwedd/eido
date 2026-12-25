@@ -73,9 +73,9 @@ function tooLarge(): Response {
 }
 
 /**
- * Node adapter for the handler. The caller picks the address and calls `listen`: core has no
- * credentials and no auth of its own, so it must listen on loopback or a private interface only,
- * with that address in the handler's `allowedHosts`.
+ * Node adapter for the handler. The caller picks the address and calls `listen`: loopback or a
+ * private interface only, with that address in the handler's `allowedHosts`. Who may ask is the
+ * handler's to check (`admit`).
  *
  * Each request runs under the trace id its caller sent in `TRACE_HEADER` (a new one when it sent
  * none), so the gate calls it makes carry the same id; its start, end and any failure are logged

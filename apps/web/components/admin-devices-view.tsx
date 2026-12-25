@@ -16,6 +16,8 @@ type DevicesState =
   | { status: "code"; code: string; expiresAt: string }
   | { status: "expired" }
   | { status: "refused" }
+  /** Signed too late, so the gate wants it asked for again. */
+  | { status: "late" }
   | { status: "error" }
   | { status: "unreachable" }
 
@@ -158,7 +160,14 @@ function useEnrolmentCode(): {
         setState({ status: "unreachable" })
         return
       case "refused":
-        setState({ status: outcome.status === 403 ? "refused" : "error" })
+        setState({
+          status:
+            outcome.status === 403
+              ? "refused"
+              : outcome.code === "stale"
+                ? "late"
+                : "error",
+        })
         return
       default:
         setState({ status: "error" })

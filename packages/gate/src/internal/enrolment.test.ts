@@ -199,7 +199,12 @@ describe("re-enrolment after a revoke", () => {
         registration(lost, challenge())
       ).ok
     ).toBe(true)
+    const earlier = issue(control)
     expect(revokeCredential(control, "admin", lost.credentialId).ok).toBe(true)
+    expect(consumeEnrolmentCode(control, "phone", earlier, clock)).toEqual({
+      ok: false,
+      code: "superseded",
+    })
 
     const code = issue(control)
     expect(consumeEnrolmentCode(control, "phone", code, clock).ok).toBe(true)

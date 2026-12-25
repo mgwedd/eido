@@ -100,7 +100,7 @@ describe("buildStackConfig", () => {
       EIDO_CORE_BASE_PATH: "",
       EIDO_CORE_ALLOWED_HOSTS: `127.0.0.1:8789,localhost:8789,${HOST},${HOST}:8443`,
     })
-    expect(core.healthUrl).toBe("http://127.0.0.1:8789/connectors/health")
+    expect(core.healthUrl).toBe("http://127.0.0.1:8789/healthz")
   })
 
   it("passes an explicitly selected Keychain path to the gate alone", () => {
