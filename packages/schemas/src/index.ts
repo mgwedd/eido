@@ -520,7 +520,9 @@ export {
   addDays,
   datesOnEarth,
   daysBetween,
+  FIRST_ZONE,
   isCalendarDate,
+  LAST_ZONE,
   localInstant,
   localParts,
   parseTime,
@@ -528,6 +530,7 @@ export {
 export type { LocalParts } from "./local-time"
 export {
   BRIEF_ROUTINE,
+  EVENT_RUNS_A_DAY,
   FIRST_ROUTINES,
   fromPeople,
   mailEntryProblem,

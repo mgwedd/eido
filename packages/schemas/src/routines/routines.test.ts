@@ -469,6 +469,9 @@ test("mail is matched by address and domain, as the access rules match it", () =
   expect(from("bo@lake.example")).toBe(false)
   expect(from("rowan@nothill.example")).toBe(false)
   expect(from('"rowan@hill.example" <x@evil.example>')).toBe(false)
+  // A tag makes it another address, while a domain covers every address at it.
+  expect(from("ada+news@lake.example")).toBe(false)
+  expect(from("rowan+news@hill.example")).toBe(true)
   expect(fromPeople(people, {})).toBe(false)
 })
 
