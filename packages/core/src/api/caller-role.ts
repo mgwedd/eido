@@ -214,6 +214,12 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/password-notice$/,
     anyOf: ["approval:decide"],
   },
+  // Only proposes; the owner still approves it at the gate.
+  {
+    methods: ["POST"],
+    path: /^\/password-notice\/tidy$/,
+    anyOf: ["approval:decide"],
+  },
   // An owner-only read: the names of the to-dos waiting approvals are about. Only the person who
   // decides approvals has a use for them, so the assistant role is refused.
   {

@@ -47,7 +47,7 @@ One card, "Who gets what", holds every rule about who may see what and do what (
 - When the stored rules do not verify, nobody outside your Mac gets anything and eido asks before every step, until you sign them again.
 - What someone has read cannot be taken back. Hiding is good, not perfect: eido can miss a detail. What it finds is taken out before a summary is written, so the summary cannot say it in other words.
 
-When someone wrote a password down in a mail, a text or a note, My day says so in one notice, which names the item and never the password. "Got it" puts it away, and "Don't remind me" turns these notices off.
+When someone wrote a password down in a mail, a text or a note, My day says so in one notice, which names the item and never the password. "Got it" puts it away, and "Don't remind me" turns these notices off. An item in it opens a card that hands you to your own password manager: open it, let it make a new password on the site's own page, then say you changed it. eido then offers to archive the mail or move it to trash, which you approve like any other change. A text, a file or a to-do is yours to clean up. eido never makes or asks for a password. The card never shows it, and links to no site the item names.
 
 ## Approvals, taps and passkeys
 

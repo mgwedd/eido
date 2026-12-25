@@ -12,6 +12,7 @@ import {
   validateCoreApiDocumentTypeRequest,
   validateExtractedFields,
 } from "@eido/schemas"
+import { documentName } from "../access/passwords"
 import { writeQueueFor } from "../db/write-queue"
 import { DEFAULT_CONFIDENCE_THRESHOLD } from "../extraction/pipeline"
 import { setDocumentType } from "../index/document-type"
@@ -469,7 +470,7 @@ function summary(
   const sha = text(row, "sha256")
   return {
     sha256: sha,
-    name: nullableText(row, "title"),
+    name: documentName(db, sha, nullableText(row, "title")),
     source: text(row, "source"),
     sourceRef: text(row, "source_ref"),
     mime: text(row, "mime"),
