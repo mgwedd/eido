@@ -982,6 +982,7 @@ describe("the floors under the rules", () => {
     ],
     ["one marked sensitive", { sensitivity: "sensitive" as const }],
     ["one that nothing could send", { waits: true as const }],
+    ["one said aloud", { spoken: true as const }],
   ])("hold %s", async (_, extra) => {
     const m = await made(1, { allow: ["example.com"] })
     const from = (more: Partial<ProposeInput>) =>
