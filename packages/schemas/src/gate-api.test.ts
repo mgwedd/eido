@@ -274,6 +274,29 @@ describe("prepare approval", () => {
     expect(validateGatePrepareApproval(prepared).ok).toBe(true)
   })
 
+  test("takes what the gate says beside the payload, and nothing it has no place for", () => {
+    const event = {
+      title: "[personal] Walk",
+      start: "2030-03-04T09:00:00Z",
+      end: "2030-03-04T10:00:00Z",
+      allDay: false,
+      guests: ["ada@example.com"],
+    }
+    const about = {
+      version: 1,
+      event: { now: event, joins: ["b@example.com"] },
+    }
+    const withAbout = (value: unknown) =>
+      validateGatePrepareApproval({ ...prepared, about: value })
+    expect(withAbout(about).ok).toBe(true)
+    expect(errorsOf(withAbout({ event: about.event }))).toEqual([
+      "$.about.version: required",
+    ])
+    expect(
+      withAbout({ ...about, event: { now: { ...event, uid: "x" } } }).ok
+    ).toBe(false)
+  })
+
   test("rejects a nonce that is not 43 characters long", () => {
     expect(
       errorsOf(validateGatePrepareApproval({ ...prepared, nonce: "short" }))

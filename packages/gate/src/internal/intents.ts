@@ -24,7 +24,8 @@ import {
   hasNewDomain,
   recipientDomains,
   judgeEmail,
-  withoutHold,
+  withoutJudged,
+  judgedWords,
   EMAILS_UNASKED_PER_DAY,
 } from "./assistant/email-rules"
 import type { EmailRule, EmailVerdict } from "./assistant/email-rules"
@@ -747,13 +748,15 @@ const AUTO_MARK = "intent.remote_auto"
 
 /**
  * Whether the owner's rules and the email checks let this email go, then the daily limit. Runs
- * inside the transaction that stores the email.
+ * inside the transaction that stores the email. `intentId` is the email itself when it is judged
+ * again, so what it was edited from does not count as another one.
  */
 function emailVerdict(
   db: DatabaseSync,
   policy: Policy,
   input: ProposeInput,
-  intent: Intent
+  intent: Intent,
+  intentId?: string
 ): EmailVerdict | undefined {
   const party = input.party ?? EIDO
   if (
@@ -769,12 +772,61 @@ function emailVerdict(
   const access = { ...stepRules(db), party }
   const verdict = judgeEmail(db, access, intent, policy.sensitivity)
   // What the owner turned down, or what already went, needs them again, however long ago it was.
-  const decided = verdict.go ? decidedBefore(db, intent.args) : undefined
+  const decided = verdict.go
+    ? decidedBefore(db, intent.args, intentId)
+    : undefined
   if (decided !== undefined) return { go: false, hold: decided }
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
   return verdict.go && emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
     ? { go: false, hold: "daily_limit" }
     : verdict
+}
+
+/**
+ * What the gate says now of an email that waits, `intent` being what is stored under `intentId` or
+ * what the owner is changing it to: whether a domain in it is new, and why it waits.
+ */
+function judgeWaiting(
+  db: DatabaseSync,
+  policy: Policy,
+  intentId: string,
+  intent: Intent
+): { newDomain: boolean; verdict: EmailVerdict | undefined } {
+  const row = stored(db, intentId)
+  if (intent.kind !== "email.send" || row === undefined)
+    return { newDomain: false, verdict: undefined }
+  const injection = injectionOf(row.injectionJson)
+  const verdict = emailVerdict(
+    db,
+    policy,
+    {
+      intent,
+      origin: row.origin,
+      party: partyOf(db, intentId),
+      ...(injection === null ? {} : { injection }),
+      ...(alwaysWaits(db, intentId) ? { waits: true } : {}),
+    },
+    intent,
+    intentId
+  )
+  return {
+    newDomain: verdict?.go !== true && hasNewDomain(db, intent),
+    verdict,
+  }
+}
+
+/** The payload of a stored intent, and for an email what the gate says of it now. */
+export function judgedIntent(
+  db: DatabaseSync,
+  policy: Policy,
+  intentId: string
+):
+  | { intent: Intent; newDomain: boolean; verdict: EmailVerdict | undefined }
+  | undefined {
+  const intent = storedPayload(db, intentId)
+  return intent === undefined
+    ? undefined
+    : { intent, ...judgeWaiting(db, policy, intentId, intent) }
 }
 
 /**
@@ -1226,6 +1278,12 @@ export function editIntent(
   }
   if (decision.tier !== original.tier) return refuse("tier_changed")
   const id = atomically(db, () => {
+    const { newDomain, verdict } = judgeWaiting(
+      db,
+      policy,
+      originalId,
+      checked.intent
+    )
     transition(db, originalId, "rejected", actor, "edited")
     const id = insert(db, {
       checked,
@@ -1236,7 +1294,12 @@ export function editIntent(
       documentIdsJson: original.documentIdsJson,
       rationale:
         original.kind === "email.send"
-          ? withoutHold(original.rationale)
+          ? [
+              withoutJudged(original.rationale),
+              ...judgedWords(newDomain, verdict),
+            ]
+              .filter((part) => part !== null)
+              .join(" ") || null
           : original.rationale,
       injectionJson: original.injectionJson,
       editedFrom: originalId,

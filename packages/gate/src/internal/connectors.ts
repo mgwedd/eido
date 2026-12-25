@@ -441,7 +441,7 @@ export function hasDisabledIntentBinding(
  * Disables a connector whose pin is older than its reviewed manifest, so the owner's signed
  * re-pin (repin.ts) is the way to the new one; the pin itself does not change here. Returns
  * whether it did. The recorded drift is the difference in operation names, which is empty when
- * only a host, route or limit changed.
+ * only what an operation may do, a host, a route or a limit changed; `pinUpdate` has all of it.
  */
 export function disableOutdatedPin(
   db: DatabaseSync,

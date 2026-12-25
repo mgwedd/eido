@@ -539,8 +539,10 @@ describe("the email rules", () => {
       "approver"
     )
     if (!edited.ok) throw new Error(edited.code)
-    // The reason it waited may not hold for the edited one.
-    expect(m.note(edited.intentId)).not.toContain("You haven't confirmed")
+    // It is judged again, and its domain is still one they did not confirm.
+    expect(m.note(edited.intentId).split("You haven't confirmed")).toHaveLength(
+      2
+    )
     m.approve(edited.intentId)
     await m.execute(edited.intentId)
     expect(m.gmail.sent).toHaveLength(1)

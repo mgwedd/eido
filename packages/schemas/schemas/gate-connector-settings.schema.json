@@ -84,7 +84,7 @@
             "additionalProperties": false
           },
           "update": {
-            "description": "Present on a connector that is on when eido's reviewed manifest is newer than its pin: what a signed re-pin would add to and take from what the connector may do, a line each (manifestFacts). The connector keeps running on its pin until the owner signs.",
+            "description": "Present when eido's reviewed manifest is newer than the pin and could replace it now: what a signed re-pin would add to and take from what the connector may do, a line each (manifestFacts). A connector that is on keeps running on its pin until the owner signs. One that `drift` turned off stays off until then, and these lines are its whole difference where `drift` has only the names of tools.",
             "type": "object",
             "properties": {
               "manifestHash": {

@@ -9,7 +9,6 @@ import {
 } from "./access/routes"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
-import { issueNonce } from "./approvals"
 import { adminRoute } from "./admin-routes"
 import { apiError, NOT_FOUND } from "./http"
 import type { GateRequest, Handler, Reply } from "./http"
@@ -82,7 +81,7 @@ import {
   history,
   retry,
   resolve,
-  prepared,
+  prepare,
   decision,
   edit,
   discardDraft,
@@ -450,7 +449,7 @@ function route(
     case "/approvals/:id/history":
       return history(state, matched.id)
     case "/approvals/:id/nonce":
-      return prepared(state, issueNonce(state.db, matched.id))
+      return prepare(state, matched.id)
     case "/approvals/batch/decision":
       return batchDecision(state, request, now, execute, batchReplyMs)
     case "/approvals/:id/decision":

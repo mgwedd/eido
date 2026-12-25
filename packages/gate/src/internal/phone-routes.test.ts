@@ -57,7 +57,12 @@ import {
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
 } from "./connector-health"
-import { checkDrift, getConnectorState, manifestHash } from "./connectors"
+import {
+  checkDrift,
+  disableOutdatedPin,
+  getConnectorState,
+  manifestHash,
+} from "./connectors"
 import { canonicalize, payloadHash } from "./canonical"
 import { prepareControlApproval } from "./control-approvals"
 import {
@@ -4302,6 +4307,43 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     const { row } = await files()
     expect(row).toMatchObject({ enabled: false, manifestHash: pinnedHash })
     expect(row.drift).toEqual({ added: ["bulk_move"], removed: ["trash_file"] })
+  })
+
+  it("lists all that would change when the tools are the same and only what one may do differs", async () => {
+    enrol(auth)
+    const looser = manifest(
+      "files",
+      FILE_OPS.map((o) =>
+        o.name === "trash_file" ? { ...o, defaultTier: "auto" as const } : o
+      ),
+      2
+    )
+    // Keys in another order are no change.
+    const { breaker, backoff } = looser.health
+    state.reviewedManifest = () => ({ ...looser, health: { breaker, backoff } })
+    expect(
+      disableOutdatedPin(s.db, "files", state.reviewedManifest("files"))
+    ).toBe(true)
+    const { cookie, row } = await files()
+    expect(row).toMatchObject({
+      enabled: false,
+      drift: { added: [], removed: [] },
+      update: {
+        manifestHash: manifestHash(looser),
+        added: [`trash_file: defaultTier "auto"`],
+        removed: [`trash_file: defaultTier "approval"`],
+      },
+    })
+    expect((await prepare(cookie)).payloadHash).toBe(row.update?.manifestHash)
+  })
+
+  it("lists no change it could not sign", async () => {
+    drift()
+    enrol(auth)
+    state.reviewedManifest = () => manifest("files", FILE_OPS, 2)
+    const { row } = await files()
+    expect(row.drift).toBeDefined()
+    expect(row).not.toHaveProperty("update")
   })
 
   it("prepares a re-pin from the file the reviewed-manifest command writes", async () => {

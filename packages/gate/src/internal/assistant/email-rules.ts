@@ -119,16 +119,19 @@ const lookOf = (domain: string) =>
     .replaceAll("5", "s")
     .replaceAll("-", "")
 
-/** Whether a domain is easy to take for one of `known` without being it. */
-function looksLike(domain: string, known: Iterable<string>): boolean {
+/** The one of `known` that a domain is easy to take for without being it. */
+function lookedLike(
+  domain: string,
+  known: Iterable<string>
+): string | undefined {
   for (const other of known)
     if (
       other !== domain &&
       other.length >= 6 &&
       (oneSlipApart(domain, other) || lookOf(domain) === lookOf(other))
     )
-      return true
-  return false
+      return other
+  return undefined
 }
 
 /** Every recipient of an email, in lower case, each once. */
@@ -291,10 +294,12 @@ export function domainsProblem(
  * What the owner already decided about an email like this one: they turned down or changed one to
  * the same people with the same subject, or the same email was sent, or may have been. Whichever
  * it was, their rules do not decide it again. Letter case, order and spacing make no difference.
+ * With `intentId`, that intent and those it was edited from do not count: they are this email.
  */
 export function decidedBefore(
   db: DatabaseSync,
-  args: EmailSend["args"]
+  args: EmailSend["args"],
+  intentId?: string
 ): "turned_down" | "sent_before" | undefined {
   const plain = (text: string) =>
     text.normalize("NFKC").toLowerCase().replaceAll(/\s+/g, " ").trim()
@@ -302,9 +307,14 @@ export function decidedBefore(
     JSON.stringify([recipientsOf(email).sort(), plain(email.subject)])
   const rows = db
     .prepare(
-      "SELECT state, payload_json FROM intents WHERE kind = 'email.send' AND state IN ('approved', 'executed', 'rejected')"
+      `WITH RECURSIVE line(id) AS (
+         SELECT ? UNION SELECT i.edited_from FROM intents i JOIN line ON i.id = line.id
+         WHERE i.edited_from IS NOT NULL)
+       SELECT state, payload_json FROM intents
+       WHERE kind = 'email.send' AND state IN ('approved', 'executed', 'rejected')
+         AND id NOT IN (SELECT id FROM line WHERE id IS NOT NULL)`
     )
-    .all()
+    .all(intentId ?? null)
   let sent = false
   for (const row of rows) {
     const checked = validateIntent(JSON.parse(String(row["payload_json"])))
@@ -412,6 +422,42 @@ function names({ layers, party }: EmailAccess, wanted: string) {
   )
 }
 
+/** The domains the owner wrote to, confirmed or named in a rule, and the well-known mail providers. */
+const knownDomains = (
+  layers: EmailAccess["layers"],
+  known: ReadonlySet<string>,
+  confirmed: Confirmed
+): string[] => [
+  ...PERSONAL_DOMAINS,
+  ...[...known].map(domainOf),
+  ...confirmed.keys(),
+  ...people(layers).flatMap((group) => group.match.map(domainOf)),
+]
+
+/**
+ * Each domain among `addresses` that is easy to take for one the owner knows, with that one. It
+ * does not ask what the rules say, so it counts for whoever proposed the change. An address they
+ * wrote to before is one they know.
+ */
+export function lookalikes(
+  db: DatabaseSync,
+  layers: EmailAccess["layers"],
+  addresses: readonly string[]
+): { domain: string; like: string }[] {
+  const known = approvedRecipients(db)
+  const domains = knownDomains(layers, known, confirmedDomains(db))
+  const found = new Map<string, string>()
+  for (const address of addresses) {
+    const plain = plainAddress(address)?.toLowerCase()
+    if (plain === undefined || known.has(plain)) continue
+    const domain = domainOf(plain)
+    if (isPersonalDomain(domain)) continue
+    const like = lookedLike(domain, domains)
+    if (like !== undefined) found.set(domain, like)
+  }
+  return [...found].map(([domain, like]) => ({ domain, like }))
+}
+
 function judge(
   address: string,
   access: EmailAccess,
@@ -439,12 +485,7 @@ function judge(
   if (listed && names(access, domain)) return { rule: "listed" }
   if (made === "business" && known.has(address))
     return { rule: "known_address" }
-  const knownDomains = [
-    ...[...known].map(domainOf),
-    ...confirmed.keys(),
-    ...people(access.layers).flatMap((group) => group.match.map(domainOf)),
-  ]
-  if (looksLike(domain, [...PERSONAL_DOMAINS, ...knownDomains]))
+  if (lookedLike(domain, knownDomains(access.layers, known, confirmed)))
     return { hold: "lookalike" }
   // eido only guesses that a domain it does not know is a business, so the owner sees it first.
   return { hold: made === undefined ? "first_domain" : "first_email" }
@@ -521,12 +562,20 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "The most emails you let go without asking in a day have gone already.",
 }
 
-/** The note without its reason to wait, which need not hold any more once the owner edited it. */
-export function withoutHold(rationale: string | null): string | null {
-  const words = Object.values(HOLD_WORDS).find((hold) =>
-    rationale?.endsWith(` ${hold}`)
-  )
-  return words === undefined || rationale === null
-    ? rationale
-    : rationale.slice(0, -words.length - 1)
+/** What the gate says of one email it judged: how its domains count, then why it waits. */
+export const judgedWords = (
+  newDomain: boolean,
+  verdict: EmailVerdict | undefined
+): string[] => [
+  ...(newDomain ? [NEW_DOMAIN_NOTE] : []),
+  ...(verdict?.go === false ? [HOLD_WORDS[verdict.hold]] : []),
+]
+
+/** The note without what the gate said of the email, which it judges again once the owner edited it. */
+export function withoutJudged(rationale: string | null): string | null {
+  let kept = rationale ?? ""
+  for (const words of [...Object.values(HOLD_WORDS), NEW_DOMAIN_NOTE])
+    if (kept === words || kept.endsWith(` ${words}`))
+      kept = kept.slice(0, -words.length).trimEnd()
+  return kept || null
 }
