@@ -147,6 +147,7 @@ describe("a long conversation's stored summary", () => {
     const idle = summarizingModel("all of it")
     const swept = await runDigestSweep(fixture.store, {
       queue: idle.queue,
+      failures: new Map(),
       now: () => new Date(fixture.clock.now.getTime() + 61 * 60_000),
     })
     expect(swept.built).toEqual(["c1"])

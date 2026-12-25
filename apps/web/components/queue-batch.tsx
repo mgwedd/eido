@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import { CircleSlash } from "lucide-react"
 
 import type { GateBatchDecisionResult } from "@eido/schemas"
@@ -122,6 +123,12 @@ function QueueBatch({
     phase.step === "reviewing"
       ? [phase.stop?.id, phase.problem, phase.changed, phase.cancelled].join()
       : ""
+  // Another set to approve stands there after Review, and once one of them stopped the rest.
+  const pressable = useSecondPressOver(
+    phase.step === "reviewing"
+      ? ["reviewing", phase.stop?.id, phase.changed].join()
+      : null
+  )
   const before = React.useRef(`${phase.step} ${focusOn}`)
   React.useEffect(() => {
     const at = `${phase.step} ${focusOn}`
@@ -432,7 +439,7 @@ function QueueBatch({
                 }
                 className="min-h-11 px-4"
                 busy={busy}
-                disabled={offline}
+                disabled={offline || !pressable}
                 onConfirm={() => approve(goes)}
               />
             )}

@@ -482,7 +482,7 @@ test("an unreachable store shows an alert and Retry loads again", async () => {
   overrides["GET /entities"] = () => failing()
   await render()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not reach the data store."
+    "Couldn't load your profile."
   )
   delete overrides["GET /entities"]
   const before = calls.length

@@ -45,6 +45,7 @@ import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import {
   prepareApproval,
   strengthOf,
@@ -298,6 +299,8 @@ type ApprovalCardProps = {
   /** What Things calls the to-dos proposals name by id; shown beside the payload, never in it. */
   todos: ThingsTodos
   size: ThingSize
+  /** It took the place of one that was decided or skipped; the owner did not open it. */
+  cameUp: boolean
   /** False only when the gate says this device has no passkey; unknown counts as enrolled. */
   passkeyEnrolled: boolean
   /** Whether a key press is meant for the card this stands in. */
@@ -331,6 +334,7 @@ function OpenApproval({
   asked,
   todos,
   size,
+  cameUp,
   passkeyEnrolled,
   isKey,
   onTitle,
@@ -385,21 +389,26 @@ function OpenApproval({
   // A confirm card that cannot be read whole has nothing to confirm.
   const readable = isConfirm ? confirmData !== undefined : view !== undefined
   const strength = strengthOf(prepared ?? intent)
-  const canApprove =
+  const pressable = useSecondPressOver(
+    cameUp ? (card.status === "loading" ? "loading" : "shown") : null
+  )
+  const mayApprove =
     !isConfirm &&
     readable &&
     !busy &&
     !offline &&
     action.status !== "refused" &&
     (strength === "tap" || passkeyEnrolled)
-  const canTurnDown = !isConfirm && !busy && !offline
-  const canConfirm = isConfirm && readable && !busy && !offline
+  const canApprove = mayApprove && pressable
+  const canTurnDown = !isConfirm && !busy && !offline && pressable
+  const canConfirm = isConfirm && readable && !busy && !offline && pressable
   const canEdit =
     !isConfirm &&
     prepared !== undefined &&
     readable &&
     !busy &&
     !offline &&
+    pressable &&
     // Without a passkey, an edit that needs one would leave a change nobody here can approve.
     (passkeyEnrolled || strengthOnceEdited(prepared) === "tap") &&
     editableFields(prepared.payload).length > 0
@@ -548,7 +557,7 @@ function OpenApproval({
   const keyAction = (event: KeyboardEvent): (() => void) | undefined => {
     switch (event.key) {
       case "s":
-        return busy ? undefined : onSkip
+        return busy || !pressable ? undefined : onSkip
       case "a":
         if (canApprove) return () => void approve()
         return canConfirm ? () => void confirm() : undefined
@@ -587,7 +596,7 @@ function OpenApproval({
     },
     onLeft: () => {
       if (canTurnDown) setTurnDownOpen(true)
-      if (isConfirm) onSkip?.()
+      if (isConfirm && pressable) onSkip?.()
     },
   })
   const swipeLabel =
@@ -727,7 +736,7 @@ function OpenApproval({
         </div>
       ) : null}
       <NotShown />
-      {canApprove && strength === "tap" ? (
+      {mayApprove && strength === "tap" ? (
         <p id={`effect-${intent.id}`} className="text-sm text-muted-foreground">
           {TAP_EFFECT}
         </p>
@@ -793,7 +802,7 @@ function OpenApproval({
           <Button
             variant="ghost"
             className={`${ACTION} text-muted-foreground`}
-            disabled={busy}
+            disabled={busy || !pressable}
             aria-keyshortcuts="s"
             onClick={onSkip}
           >

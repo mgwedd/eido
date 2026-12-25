@@ -108,7 +108,7 @@ describeStates("Connections", [
     role: "status",
     selector: '[data-slot="session-notice"]',
     message:
-      "Things, Apple Calendar & Reminders and Local folders come back when you sign in on the Mac.",
+      "Things, Apple Calendar and Folders come back when you sign in on the Mac.",
   },
   {
     state: "back from Google, connected",

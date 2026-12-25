@@ -83,6 +83,8 @@ const REMINDER = {
   args: { listId: "list-1", title: "Call Cleo" },
 }
 
+const TODO = { kind: "things.add_todo", args: { title: "Call Cleo" } }
+
 describe("proposing an Apple event or reminder create", () => {
   test("'add X to my calendar' yields an apple.event_create naming a listed calendar", async () => {
     const client = fakeClient()
@@ -152,8 +154,39 @@ describe("proposing an Apple event or reminder create", () => {
     })
     const h = await setup([reply([])], { client })
     const result = await run(h, "Add lunch with Cleo to my calendar")
-    expect(result.status).toBe("empty")
+    expect(result).toMatchObject({
+      status: "refused",
+      reason: "calendar_unread",
+    })
     expect(offered(h)).not.toContain("apple.event_create")
+  })
+
+  test.each([
+    ["Remind me to call Cleo", "reminders_unread"],
+    [
+      "Remind me to call Cleo and add lunch to my calendar",
+      "calendar_and_reminders_unread",
+    ],
+  ])("'%s' with the Helper down says %s", async (text, reason) => {
+    const down = () => Promise.reject(new Error("helper down"))
+    const h = await setup([reply([]), reply([REMINDER]), reply([REMINDER])], {
+      client: fakeClient({ listCalendars: down, listReminderLists: down }),
+    })
+    expect(await run(h, text)).toMatchObject({ status: "refused", reason })
+    // The same when the model names a reminder that it was not offered, twice.
+    expect(await run(h, text)).toMatchObject({ status: "refused", reason })
+    expect(h.gate.proposals).toEqual([])
+  })
+
+  test("what could be proposed stands when an app could not be read", async () => {
+    const h = await setup([reply([TODO])], {
+      client: fakeClient({
+        listReminderLists: () => Promise.reject(new Error("helper down")),
+      }),
+    })
+    const result = await run(h, "Remind me and add a todo to call Cleo")
+    expect(result.status).toBe("proposed")
+    expect(result.reason).toBeUndefined()
   })
 
   test("a create naming a calendar the block did not list is refused; the retry note names the field", async () => {

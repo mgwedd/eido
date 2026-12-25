@@ -17,6 +17,7 @@ import {
   type Read,
 } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import type { ObligationItem } from "@/lib/ledger"
 import { oneLine } from "@/lib/replies/plain"
 import {
@@ -145,6 +146,7 @@ export function Detail({
   signing,
   full,
   now,
+  cameUp,
   saving,
   onDone,
   onRead,
@@ -159,6 +161,8 @@ export function Detail({
   signing: Signing
   full: boolean
   now: Date
+  /** It opened by itself, as the next one does once one is done. */
+  cameUp: boolean
   /** Done is on its way to core. */
   saving: boolean
   /** Takes it off the owner's hands; absent for what is nobody's to do, or already done. */
@@ -177,6 +181,7 @@ export function Detail({
     if (read.status === "ready") tell(read.value)
   }, [read])
 
+  const pressable = useSecondPressOver(cameUp ? "shown" : null)
   const sender = senderOf(item)
   const conversation = (
     <Conversation read={read} onRetry={retry} now={now} whole={full} />
@@ -186,7 +191,7 @@ export function Detail({
       <Button
         variant="ghost"
         className="min-h-11 px-4"
-        disabled={signing.offline || saving}
+        disabled={signing.offline || saving || !pressable}
         aria-busy={saving}
         title={signing.offline ? "Unavailable offline" : undefined}
         onClick={onDone}

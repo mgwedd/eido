@@ -1,9 +1,10 @@
 import { TRACE_HEADER, isTraceId } from "@eido/schemas"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { tracedFetch } from "@/lib/traced-fetch"
+import { READ_LIMIT_MS, tracedFetch } from "@/lib/traced-fetch"
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -92,5 +93,79 @@ describe("tracedFetch", () => {
     await tracedFetch("/api/core/ask")
     expect(early).not.toHaveBeenCalled()
     expect(late).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("how long a request waits", () => {
+  /** A Mac that is asleep: it takes every request and says nothing, until one is given up. */
+  function asleep() {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(init.signal?.reason as Error)
+            )
+          })
+      )
+    )
+  }
+  /** How a request stands after `ms`. */
+  async function after(ms: number, request: Promise<Response>) {
+    let state: unknown = "waiting"
+    request.then(
+      () => (state = "answered"),
+      (error: unknown) => (state = error)
+    )
+    await vi.advanceTimersByTimeAsync(ms)
+    return state
+  }
+
+  it("a read gives up as if there were no network", async () => {
+    asleep()
+    const read = tracedFetch("/api/core/profile")
+    expect(await after(READ_LIMIT_MS - 1, read)).toBe("waiting")
+    expect(await after(1, read)).toBeInstanceOf(TypeError)
+  })
+
+  it.each(["POST", "PUT", "PATCH", "DELETE"])(
+    "a %s is never given up, since that would hide whether it happened",
+    async (method) => {
+      asleep()
+      expect(
+        await after(60 * 60_000, tracedFetch("/api/gate/x", { method }))
+      ).toBe("waiting")
+    }
+  )
+
+  it("a POST that only reads takes a limit of its own", async () => {
+    asleep()
+    const read = tracedFetch("/api/gate/x", { method: "POST" }, 1_000)
+    expect(await after(1_000, read)).toBeInstanceOf(TypeError)
+  })
+
+  it("the caller can still stop a read, and hears that it did", async () => {
+    asleep()
+    const caller = new AbortController()
+    const read = tracedFetch("/api/core/profile", { signal: caller.signal })
+    caller.abort()
+    expect(await after(0, read)).toMatchObject({ name: "AbortError" })
+  })
+
+  it("an answer that has started is not cut, however long it is", async () => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | null | undefined
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        signal = init?.signal
+        return Promise.resolve(new Response("part"))
+      })
+    )
+    await tracedFetch("/api/core/documents/a")
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS * 10)
+    expect(signal?.aborted).toBe(false)
   })
 })

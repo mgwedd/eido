@@ -45,7 +45,7 @@ describeStates("Bank sync row", [
     render: row(json(health()), () => new Promise<Response>(() => undefined)),
     interact: click,
     role: "status",
-    message: "Syncing SimpleFIN…",
+    message: "Syncing…",
   },
   {
     state: "synced",
@@ -66,7 +66,7 @@ describeStates("Bank sync row", [
     render: row(json(health()), json(refused("connector_unavailable"), 409)),
     interact: click,
     role: "alert",
-    message: "SimpleFIN is paused or failing. Nothing was synced.",
+    message: "Bank is paused or failing. Nothing was synced.",
   },
   {
     state: "refused: sync failed",

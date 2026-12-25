@@ -662,7 +662,7 @@ function ProfileBody({
   if (state.status === "unreachable")
     return (
       <>
-        <ReadProblem text="Could not reach the data store." onRetry={onRetry} />
+        <ReadProblem text="Couldn't load your profile." onRetry={onRetry} />
         <div>
           <SignOut />
         </div>

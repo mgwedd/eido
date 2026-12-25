@@ -90,13 +90,22 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
 }
 
 /**
- * Core's `refused`: it stopped before the model gave a usable reply, so the gate was never asked.
- * A request carries no seed, so `prompt_too_large` is the reason it can get.
+ * Core's `refused`: it got no usable reply from the model, so the gate was never asked. A request
+ * carries no seed, so it was too long, or an app on the Mac that it needed could not be read.
  */
 export function refusedMessage(reason: string | undefined): string {
-  return reason === "prompt_too_large"
-    ? "That request is too long to read. Shorten it."
-    : "eido couldn't work on that. Try again."
+  switch (reason) {
+    case "prompt_too_large":
+      return "That request is too long to read. Shorten it."
+    case "calendar_unread":
+      return "Can't reach Calendar on your Mac. Nothing was proposed."
+    case "reminders_unread":
+      return "Can't reach Reminders on your Mac. Nothing was proposed."
+    case "calendar_and_reminders_unread":
+      return "Can't reach Calendar and Reminders on your Mac. Nothing was proposed."
+    default:
+      return "eido couldn't work on that. Try again."
+  }
 }
 
 type PickOption = { value: string; label: string }

@@ -99,7 +99,7 @@ describe("sealBridgePassword", () => {
       },
     ])
     expect(shown[0]?.fields).toEqual([
-      ["Connection", "Proton Mail (Bridge)"],
+      ["Connection", "Proton Mail"],
       ["Certificate pin", "ab12 ab12"],
     ])
     expect(JSON.stringify(shown)).not.toContain("hunter2-bridge")
@@ -669,7 +669,7 @@ describe("removeConnector and removeCopy", () => {
       "Files already indexed",
     ])
     expect(removeCopy("proton-mail")).toEqual({
-      button: "Remove Proton Mail (Bridge)",
+      button: "Remove Proton Mail",
       fields: [
         ["Deleted", "The Bridge password in the vault"],
         ["Kept", "Mail already indexed"],

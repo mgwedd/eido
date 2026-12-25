@@ -198,7 +198,7 @@ describe("the graph", () => {
       "Bank Paused",
       "Folders Not connected",
       "Things Waits for you",
-      "Calendar at",
+      "Apple Calendar at",
       "Messages Not connected",
       "Password manager Not connected",
       "Proton Drive Not connected",
@@ -350,7 +350,7 @@ describe("one connection", () => {
     serve([...sharedBridgeOpen], { [SYNC]: { connectors: [gmailSynced] } })
     await render({ connector: "proton-mail" }, "full")
     expect(panel().textContent).not.toContain("handshake_failed")
-    await click("Proton Mail (Bridge) details")
+    await click("Proton Mail details")
     for (const fact of [
       "Last error: handshake_failed",
       "Failures3",
