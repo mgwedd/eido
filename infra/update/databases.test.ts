@@ -1,6 +1,8 @@
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
+import type * as Fs from "node:fs"
 import {
   chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -12,9 +14,10 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { DatabaseSync } from "node:sqlite"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   databasePaths,
@@ -23,10 +26,16 @@ import {
   nothingDecided,
   lockHeld,
   restoreDatabase,
+  roomForDatabases,
   saveDatabase,
   takeLock,
   type Database,
 } from "./databases.ts"
+
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof Fs>()
+  return { ...real, copyFileSync: vi.fn(real.copyFileSync) }
+})
 
 let dir: string
 let path: string
@@ -158,6 +167,54 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     expect(statSync(path).mode & 0o777).toBe(0o600)
   })
 
+  it("needs room for a copy, and as much again for a migration, of what is there", () => {
+    writeFileSync(path, "x".repeat(1_000))
+    writeFileSync(`${path}-wal`, "x".repeat(200))
+    writeFileSync(join(dir, "other.db"), "x".repeat(30))
+    expect(
+      roomForDatabases([path, join(dir, "other.db"), join(dir, "none.db")])
+    ).toBe(2 * 1_230)
+  })
+
+  it("asks the disk to share the blocks of the copy, which then needs no room", () => {
+    change(GATE)
+    const was = databaseState(path)
+    saveDatabase(path, copy)
+    vi.mocked(copyFileSync).mockClear()
+    restoreDatabase(path, copy, was)
+    expect(vi.mocked(copyFileSync).mock.calls).toEqual([
+      [copy, join(dir, ".eido-restore.tmp"), constants.COPYFILE_FICLONE],
+    ])
+  })
+
+  it("gives up what the new version left before the copy, when both do not fit", () => {
+    change(GATE)
+    chmodSync(path, 0o640)
+    const was = databaseState(path)
+    saveDatabase(path, copy)
+    change("DELETE FROM notes; PRAGMA user_version = 5")
+    const real = vi.mocked(copyFileSync).getMockImplementation()
+    const full = (_: unknown, to: unknown) => {
+      writeFileSync(String(to), "half")
+      if (existsSync(path))
+        throw Object.assign(new Error("full"), { code: "ENOSPC" })
+      rmSync(String(to))
+      real?.(copy, String(to))
+    }
+    vi.mocked(copyFileSync).mockImplementationOnce(full)
+    vi.mocked(copyFileSync).mockImplementationOnce(full)
+    restoreDatabase(path, copy, was)
+    expect(databaseState(path)).toEqual(was)
+    expect(rows(path)).toEqual(["one"])
+    expect(statSync(path).mode & 0o777).toBe(0o640)
+    // Any other failure leaves the database that is there alone.
+    vi.mocked(copyFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("no answer"), { code: "EIO" })
+    })
+    expect(() => restoreDatabase(path, copy, was)).toThrow("no answer")
+    expect(rows(path)).toEqual(["one"])
+  })
+
   it("leaves nothing half done behind when it cannot be put back", () => {
     change(GATE)
     const before = databaseState(path)
@@ -212,6 +269,70 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     writeFileSync(path, "this is no database, however long it goes on")
     expect(() => saveDatabase(path, copy)).toThrow()
     expect(existsSync(copy)).toBe(false)
+  })
+})
+
+/** A disk of `kilobytes` of its own at `$1`, without root: only Linux has it, where it is allowed. */
+const onSmallDisk = (kilobytes: number, args: readonly string[]) =>
+  spawnSync(
+    "unshare",
+    [
+      "--user",
+      "--map-root-user",
+      "--mount",
+      "sh",
+      "-c",
+      `mount -t tmpfs -o size=${String(kilobytes)}k small "$1" && shift && exec "$@"`,
+      "sh",
+      dir,
+      ...args,
+    ],
+    { encoding: "utf8" }
+  )
+const smallDisks =
+  spawnSync("unshare", ["-Urm", "sh", "-c", "mount -t tmpfs small /mnt"])
+    .status === 0
+
+describe.runIf(smallDisks)("a disk with room for two of three", () => {
+  it("still gets the database back", () => {
+    const script = `
+      import { statfsSync, statSync } from "node:fs"
+      import { DatabaseSync } from "node:sqlite"
+      const { databaseState, restoreDatabase, saveDatabase } =
+        await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "databases.ts")).href)})
+      const [path, copy] = [process.argv[1] + "/live.db", process.argv[1] + "/backup/live.db"]
+      const live = new DatabaseSync(path)
+      live.exec("CREATE TABLE notes (text TEXT); PRAGMA user_version = 4")
+      const add = live.prepare("INSERT INTO notes VALUES (?)")
+      for (let row = 0; row < 1000; row++) add.run("x".repeat(1000))
+      live.close()
+      const was = databaseState(path)
+      saveDatabase(path, copy)
+      const changed = new DatabaseSync(path)
+      changed.exec("PRAGMA user_version = 5")
+      changed.close()
+      const { bavail, bsize } = statfsSync(process.argv[1])
+      restoreDatabase(path, copy, was)
+      const db = new DatabaseSync(path, { readOnly: true })
+      const { n } = db.prepare("SELECT sum(length(text)) AS n FROM notes").get()
+      console.log(JSON.stringify({ third: bavail * bsize > statSync(copy).size, n, now: databaseState(path).schema }))`
+    const done = onSmallDisk(3_000, [
+      process.execPath,
+      "--disable-warning=ExperimentalWarning",
+      "--import",
+      pathToFileURL(join(import.meta.dirname, "..", "ts-hooks.ts")).href,
+      "--input-type=module",
+      "-e",
+      script,
+      dir,
+    ])
+    expect(done.stderr).toBe("")
+    // A third one did not fit beside the two.
+    expect(JSON.parse(done.stdout)).toEqual({
+      third: false,
+      n: 1_000_000,
+      now: "4",
+    })
   })
 })
 

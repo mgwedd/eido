@@ -3,6 +3,7 @@
 // a power cut and done again.
 import {
   chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -18,7 +19,7 @@ import { GATE_AUDIT_READ_ACTIONS, type GateAuditAction } from "@eido/schemas"
 import { CONTROL_DB_FILE, DATA_DB_FILE } from "../backup/config.ts"
 import { copyDatabase } from "../backup/copy-database.ts"
 import type { ProcessName, ProcessSpec } from "../stack/config.ts"
-import { syncPath } from "./files.ts"
+import { isFull, syncPath } from "./files.ts"
 import type { DatabaseState } from "./journal.ts"
 
 export type Database = {
@@ -55,6 +56,20 @@ export const databasePaths = (
       return [name, join(at, file)]
     })
   )
+
+/**
+ * The room an update needs for the databases at `paths` beside what they take up now: a copy of
+ * each, and as much again for what a migration writes next to it.
+ */
+export const roomForDatabases = (paths: readonly string[]): number =>
+  2 *
+  paths
+    .flatMap((path) => [path, `${path}-wal`])
+    .reduce(
+      (sum, path) =>
+        sum + (statSync(path, { throwIfNoEntry: false })?.size ?? 0),
+      0
+    )
 
 const hasTable = (db: DatabaseSync, name: string): boolean =>
   db
@@ -200,8 +215,21 @@ export function restoreDatabase(
   const temp = join(dirname(path), ".eido-restore.tmp")
   rmSync(temp, { force: true })
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  // On a Mac's own disk (APFS) this shares the copy's blocks and needs no room of its own.
+  const duplicate = () => {
+    copyFileSync(copy, temp, constants.COPYFILE_FICLONE)
+  }
   try {
-    copyFileSync(copy, temp)
+    try {
+      duplicate()
+    } catch (error) {
+      if (!isFull(error)) throw error
+      // What the new version left at `path` is thrown away in any case. It takes about the room
+      // that is missing, and the copy is whole: it was checked when it was made.
+      rmSync(temp, { force: true })
+      rmSync(path, { force: true })
+      duplicate()
+    }
     chmodSync(temp, mode)
     syncPath(temp)
     renameSync(temp, path)

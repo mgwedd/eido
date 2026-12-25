@@ -1,6 +1,8 @@
 // A Mac in memory for the update's tests. Everything an update does goes through one counter, so a
 // test can cut the power, or kill the runner, before, in the middle of or after any single step,
 // and then let the Mac start again the way launchd would: from what is on the disk alone.
+import { basename, resolve } from "node:path"
+
 import { EMPTY_HISTORY, formatHistory, parseHistory } from "./history.ts"
 import {
   formatJournal,
@@ -78,8 +80,8 @@ export function createWorld(
     spoiled?: true
     /** Eido was stopped by its owner before the update, or while it was built. */
     stopped?: "before" | "meanwhile"
-    /** Writing the journal of a way back fails while this many versions take up the disk. */
-    fullWith?: number
+    /** While this many versions take up the disk, the step has no room. */
+    full?: { with: number; at: string }
   } = {}
 ) {
   const versions: Record<string, Version> = {
@@ -150,6 +152,11 @@ export function createWorld(
     dead = here !== undefined
     if (here === "during") half?.()
     if (here === "before" || here === "during") throw new Killed(name)
+    if (
+      options.full?.at === name &&
+      disk.built.size + disk.partial.size >= options.full.with
+    )
+      throw Object.assign(new Error("full"), { code: "ENOSPC" })
     const result = act()
     if (here === "after") throw new Killed(name)
     return result
@@ -161,8 +168,9 @@ export function createWorld(
     "core",
     ...(options.third === true || version?.third === true ? ["third"] : []),
   ]
-  const pathOf = (name: string): string => `/${name}.db`
-  const nameOf = (path: string): string => path.slice(1, -3)
+  // As this platform writes a path, since the journal takes no other.
+  const pathOf = (name: string): string => resolve("/", `${name}.db`)
+  const nameOf = (path: string): string => basename(path, ".db")
   const clone = (database: Database): Database => ({
     ...database,
     rows: [...database.rows],
@@ -250,12 +258,6 @@ export function createWorld(
       read: () => disk.journal,
       write: (journal) =>
         step(`journal ${journal.phase}`, () => {
-          if (
-            journal.phase === "going-back" &&
-            disk.built.size + disk.partial.size >
-              (options.fullWith ?? Number.POSITIVE_INFINITY)
-          )
-            throw Object.assign(new Error("full"), { code: "ENOSPC" })
           disk.journal = formatJournal(journal)
         }),
       remove: () =>

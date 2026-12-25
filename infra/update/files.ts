@@ -25,6 +25,12 @@ import {
   type PathFacts,
 } from "./layout.ts"
 
+/** A full disk, as Node says it of a file. */
+export const isFull = (error: unknown): boolean =>
+  error instanceof Error &&
+  "code" in error &&
+  (error.code === "ENOSPC" || error.code === "EDQUOT")
+
 /** Makes what was written to a file, or the names in a directory, survive a power cut. */
 export function syncPath(path: string): void {
   const file = openSync(path, "r")

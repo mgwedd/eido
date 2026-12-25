@@ -215,15 +215,43 @@ describe("an update", () => {
     expectWhole(world)
   })
 
-  it("goes back when the new version fills the disk, by giving up that version first", async () => {
+  it.each<[string, Options]>([
+    ["journal going-back", {}],
+    ["restore gate", {}],
+    // The first one is back by then, and is put back once more.
+    ["restore core", {}],
+    ["current a", {}],
+    // The version before, which was never made ready: there was no room for it either.
+    ["build a", { layout: "checkout" }],
+  ])(
+    "goes back at once when the new version fills the disk at the step %j, by giving up that version first",
+    async (at, options) => {
+      const { world, outcome } = await update({
+        ...options,
+        versions: { [NEW]: { schema: 2, migrates: "fails" } },
+        full: { with: 2, at },
+      })
+      expect(outcome).toBe("went_back")
+      expect(world.names.filter((name) => name === at).length).toBeGreaterThan(
+        1
+      )
+      expect(world.names.lastIndexOf(at)).toBeGreaterThan(
+        world.names.indexOf("remove version")
+      )
+      expect(world.disk.built).toEqual(new Set([OLD]))
+      expectWhole(world)
+    }
+  )
+
+  it("waits and starts nothing when the disk stays full without the new version too", async () => {
     const { world, outcome } = await update({
       versions: { [NEW]: { schema: 2, migrates: "fails" } },
-      fullWith: 1,
+      full: { with: 1, at: "restore core" },
     })
-    expect(outcome).toBe("went_back")
-    const removed = world.names.indexOf("remove version")
-    expect(world.names.slice(removed)).toContain("journal going-back")
-    expectWhole(world)
+    expect(outcome).toBe("waiting")
+    expect(world.disk.built).toEqual(new Set([OLD]))
+    expect(world.memory.stack).toBeUndefined()
+    expect(world.turn()).toBe("wait")
   })
 
   it("keeps a version that works when its end cannot be written down yet", async () => {
@@ -519,6 +547,14 @@ describe("a cut at any step", () => {
     [
       "a version that crashes once live",
       { versions: { [NEW]: { schema: 2, live: "crashes" } } },
+      ["went_back", "nothing_changed"],
+    ],
+    [
+      "a bad migration on a disk that the new version filled",
+      {
+        versions: { [NEW]: { schema: 2, migrates: "fails" } },
+        full: { with: 2, at: "restore core" },
+      },
       ["went_back", "nothing_changed"],
     ],
   ]

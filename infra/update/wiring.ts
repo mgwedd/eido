@@ -19,9 +19,9 @@ import {
   askGitHub,
   checkoutOf,
   cleanVersions,
-  NEEDED_BYTES,
   realSource,
   runningVersion,
+  tooFull,
 } from "./effects.ts"
 import { databasePaths } from "./databases.ts"
 import { createWhole, makeApp, readText, writeWhole } from "./files.ts"
@@ -182,12 +182,12 @@ export function supervisorUpdates(options: {
         return agent.kind === "loaded" && agent.plist
       },
       nodeVersion: stack.nodeVersion,
-      diskFull: () => {
-        const free = stack.freeBytes(
-          existsSync(layout.app) ? layout.app : stack.home
-        )
-        return free !== undefined && free < NEEDED_BYTES
-      },
+      diskFull: () =>
+        tooFull(
+          stack,
+          existsSync(layout.app) ? layout.app : stack.home,
+          databasePaths(configFor(fresh(), "prod", "localhost"))
+        ),
       source: {
         ...source,
         fetchMain: async (signal) => {

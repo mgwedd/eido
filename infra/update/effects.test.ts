@@ -13,7 +13,7 @@ import {
 } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { env as shell } from "node:process"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -29,9 +29,9 @@ import {
   checkoutOf,
   cleanVersions,
   forgetCopies,
-  NEEDED_BYTES,
   realMac,
   runningVersion,
+  VERSION_BYTES,
 } from "./effects.ts"
 import { makeApp, pointCurrent } from "./files.ts"
 import { EMPTY_HISTORY } from "./history.ts"
@@ -630,8 +630,17 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
   })
 
   it("is the lock, the journal and the disk of this Mac", async () => {
-    let free: number | undefined = NEEDED_BYTES
-    const { mac: m, w } = mac({}, { freeBytes: () => free })
+    let free: number | undefined = VERSION_BYTES
+    const { mac: m, w } = mac(
+      {},
+      {
+        freeBytes: () => free,
+        env: {
+          EIDO_GATE_DATA_DIR: join(dir, "gate"),
+          EIDO_DATA_DIR: join(dir, "core"),
+        },
+      }
+    )
     const release = m.lock()
     expect(release).toBeDefined()
     m.journal.write(journal())
@@ -653,6 +662,14 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     await m.stopStack()
     expect(await m.portsInUse()).toEqual([])
     const { gate = "", core = "" } = m.databases()
+    // The databases come on top of a version: a copy, and what a migration writes.
+    free = VERSION_BYTES + 2 * 500
+    mkdirSync(dirname(core), { recursive: true })
+    writeFileSync(core, "x".repeat(500))
+    expect(m.diskFull()).toBe(false)
+    writeFileSync(core, "x".repeat(501))
+    expect(m.diskFull()).toBe(true)
+    rmSync(core)
     expect(m.databaseState(gate)).toEqual({
       path: gate,
       there: false,

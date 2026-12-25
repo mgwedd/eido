@@ -6,6 +6,7 @@
 // - Nothing is put back once the version that owns the databases may have decided something in them.
 // - The version `current` names is never removed or made again: it may be all that can start.
 import { waitAwake } from "./awake.ts"
+import { isFull } from "./files.ts"
 import { parseHistory, type History } from "./history.ts"
 import {
   parseJournal,
@@ -122,13 +123,10 @@ export class UpdateFailure extends Error {
 
 export const whyOf = (error: unknown): Why => {
   if (error instanceof UpdateFailure) return error.why
-  return error instanceof Error &&
-    "code" in error &&
-    (error.code === "ENOSPC" || error.code === "EDQUOT")
+  return isFull(error) ||
+    /database or disk is full|No space left/i.test(String(error))
     ? "disk_full"
-    : /database or disk is full|No space left/i.test(String(error))
-      ? "disk_full"
-      : "unknown"
+    : "unknown"
 }
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
@@ -464,24 +462,35 @@ export function createRun(mac: Mac) {
     return await end(journal, "stuck", why)
   }
 
-  async function goBack(from: Journal, back: WayBack): Promise<Outcome> {
-    let journal: Journal
+  /**
+   * One step of going back, which can be done twice. When the disk is full the new version's own
+   * files are what fills it, and nothing needs that version now, so it gives up its room first.
+   */
+  async function withRoom<T>(
+    journal: Journal,
+    step: () => T | Promise<T>
+  ): Promise<T> {
     try {
-      journal = enter({ ...from, back }, "going-back")
+      return await step()
     } catch (error) {
       if (whyOf(error) !== "disk_full") throw error
-      // The new version takes up the room this line needs, and nothing needs that version now.
-      await dropNew(from)
-      journal = enter({ ...from, back }, "going-back")
+      mac.out("update: the disk is full; removing the new version first")
+      await dropNew(journal)
+      return await step()
     }
+  }
+
+  async function goBack(from: Journal, back: WayBack): Promise<Outcome> {
+    let journal = await withRoom(from, () =>
+      enter({ ...from, back }, "going-back")
+    )
     let way = back
     const note = (change: Partial<WayBack>) => {
       way = { ...way, ...change }
       journal = { ...journal, back: way }
       mac.journal.write(journal)
     }
-    await stopEverything(false)
-    try {
+    const putBack = async () => {
       await makeReady(journal)
       if (way.restore && way.restored !== true) {
         const { copied, id } = journal
@@ -499,6 +508,10 @@ export function createRun(mac: Mac) {
       note({ restored: true })
       mac.setCurrent(journal.from)
       note({ ready: true })
+    }
+    await stopEverything(false)
+    try {
+      await withRoom(journal, putBack)
     } catch (error) {
       mac.out(`update: could not go back yet: ${messageOf(error)}`)
       const tries = (way.tries ?? 0) + 1
