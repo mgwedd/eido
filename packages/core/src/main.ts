@@ -112,6 +112,7 @@ import {
   storedSummary,
 } from "./conversation/index"
 import { DEFAULT_DIGEST_IDLE_TTL_MINUTES } from "./conversation/digest"
+import type { DigestFailures } from "./conversation/digest"
 import { createProfileStore, readDefaultEntityId } from "./profile/store"
 import type { ProfileStore } from "./profile/store"
 import { createAccessAuditor } from "./access-audit/index"
@@ -2413,6 +2414,7 @@ export async function serveDataPlane(
           things: plane.things,
         })
   let sweeping = false
+  const digestFailures: DigestFailures = new Map()
   const sweep = async (): Promise<void> => {
     if (
       sweeping ||
@@ -2425,6 +2427,7 @@ export async function serveDataPlane(
       const result = await runDigestSweep(plane.conversation, {
         queue: await getQueue(),
         now: () => new Date(),
+        failures: digestFailures,
         config: {
           digestIdleTtlMinutes: config.conversationDigestIdleTtlMinutes,
         },
