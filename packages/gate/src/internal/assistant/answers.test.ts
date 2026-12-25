@@ -158,6 +158,18 @@ describe("ask_local", () => {
     })
   })
 
+  it.each([
+    // One character of three bytes that folds to eighteen characters.
+    ["folding takes", "\u{FDFA} ".repeat(500)],
+    ["its labels take", "x@y ".repeat(1000)],
+  ])("withholds an answer %s over the size limit", async (_label, answer) => {
+    const { work } = answering(answered(answer))
+    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+      outcome: "withheld",
+      reason: "too_long",
+    })
+  })
+
   it("passes an answer exactly at the size limit", async () => {
     const answer = "a".repeat(ANSWER_MAX_BYTES)
     const { work } = answering(answered(answer))

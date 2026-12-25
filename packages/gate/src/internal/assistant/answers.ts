@@ -105,8 +105,11 @@ export function releaseText(
   sensitivity: SensitivityConfig
 ): Released {
   const held = (reason: WithheldReason): Released => ({ ok: false, reason })
-  if (Buffer.byteLength(text) > ANSWER_MAX_BYTES) return held("too_long")
+  const tooLong = (part: string) => Buffer.byteLength(part) > ANSWER_MAX_BYTES
+  if (tooLong(text)) return held("too_long")
   const clean = cleanText(text)
+  // Folding and labels can both make a text longer, and the result is what leaves.
+  if (tooLong(clean)) return held("too_long")
   if (flagged(text, sensitivity)) return held("sensitive")
   if (material !== null && MAIL_HEADER.test(clean)) return held("mail_header")
   const redacted = redactDetails(clean, sensitivity)
@@ -120,6 +123,7 @@ export function releaseText(
     )
       return held("verbatim")
   }
+  if (tooLong(redacted)) return held("too_long")
   if (detailLeft(redacted, sensitivity)) return held("detail")
   return { ok: true, text: redacted }
 }

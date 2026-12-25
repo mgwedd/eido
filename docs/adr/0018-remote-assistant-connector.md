@@ -75,7 +75,7 @@ The boundary changes: a remote assistant's question text crosses gate→core, wh
 
 **One release check in the gate.** `releaseText` (`packages/gate/src/internal/assistant/answers.ts`) decides what leaves for `ask_local`, `summarize_mail` and `needs_attention`. In order:
 
-1. Text over 4 KiB (UTF-8) is withheld.
+1. Text over 4 KiB (UTF-8) is withheld, counted as written, after Unicode folding and with its labels.
 2. Text the owner's sensitivity rules flag (health, legal and their other terms, and any pattern they added) is withheld. The remote client reads "withheld as sensitive" and nothing about the topic. The three shipped patterns (mail address, phone number, long number) name details, not topics, so step 4 handles them.
 3. Text with a mail or MIME header line is withheld.
 4. Links, mail addresses, street addresses, phone numbers, account numbers and codes become `[link]`, `[email]`, `[address]`, `[phone]`, `[number]` and `[code]` (`redact.ts`). The rules are those of the Lumo masking (ADR 0012) without its names, read in one pass with more forms of the same details; what the Lumo path masks is unchanged.

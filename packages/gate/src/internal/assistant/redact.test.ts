@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
+import { ANSWER_MAX_BYTES } from "./answers"
 import { cleanText, detailLeft, redactDetails } from "./redact"
 
 let current: Setup | undefined
@@ -103,12 +104,12 @@ it("reads hostile text of the largest answer's size in bounded time", () => {
     "12 A ",
     "rue de ",
   ]) {
-    const text = `code card${part.repeat(Math.ceil(16_000 / part.length))}!`
-    const started = performance.now()
+    const text = `code card${part.repeat(Math.ceil(ANSWER_MAX_BYTES / part.length))}!`
+    // This thread's own time, so that a busy machine does not count.
+    const started = process.threadCpuUsage()
     detailLeft(redactDetails(cleanText(text), config), config)
-    expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(
-      5_000
-    )
+    const { user, system } = process.threadCpuUsage(started)
+    expect((user + system) / 1000, JSON.stringify(part)).toBeLessThan(1_000)
   }
 }, 60_000)
 
