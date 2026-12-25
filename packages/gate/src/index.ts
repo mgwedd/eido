@@ -54,7 +54,7 @@ export type { InferenceClient } from "./internal/inference/client"
 // The mail address detector the gate applies to what crosses to the remote assistant; core uses
 // it before it answers (ADR 0018).
 export { containsAddress, normalizeText } from "./internal/address"
-/** The hash core names a setting by, so that a proposal says which one it was made from. */
+// The hash core names a setting by, so that a proposal says which one it was made from.
 export { payloadHash } from "./internal/canonical"
 // How long the gate waits for core's answer to a remote question; core stops its work by then.
 export { ASK_TIMEOUT_MS } from "./internal/assistant/answers"
