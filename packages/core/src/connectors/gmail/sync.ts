@@ -160,7 +160,7 @@ async function toDocuments(
         : null
     const body =
       pdf?.text ??
-      (isPdfMime(attachment.mime) ? null : attachmentText(attachment))
+      (isPdfMime(attachment.mime) ? null : await attachmentText(attachment))
     attachments.push({
       sha256: sha256(`${mail.sha256}:${index}`),
       source: GMAIL_SOURCE,

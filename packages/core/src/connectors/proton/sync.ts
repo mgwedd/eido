@@ -7,12 +7,7 @@ import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount, IngestEntities } from "../ingest-entity"
 import type { ProtonConfig } from "./config"
 import { CONNECTOR_NAME } from "./manifest"
-import {
-  isPdfMime,
-  isTextMime,
-  readMessage,
-  attachmentText,
-} from "../mail/parse"
+import { isPdfMime, readMessage, attachmentText } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
@@ -167,9 +162,7 @@ async function toDocuments(
       mime: attachment.mime,
       entityId,
       title: attachment.filename,
-      body:
-        pdf?.text ??
-        (isTextMime(attachment.mime) ? (attachmentText(attachment) ?? "") : ""),
+      body: pdf?.text ?? (await attachmentText(attachment)) ?? "",
       ...(pdf === null ? {} : { pages: pdf.pages }),
       headers: { attachmentOf: key },
     })
