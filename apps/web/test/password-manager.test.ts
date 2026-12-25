@@ -24,7 +24,13 @@ import {
   signPass,
 } from "@/lib/password-manager"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
-import { json, preparedSettings, STEP_UP, stubOwnerGate } from "./owner-gate"
+import {
+  json,
+  preparedSettings,
+  settingHash,
+  STEP_UP,
+  stubOwnerGate,
+} from "./owner-gate"
 import { BWS_TOKEN, OP_TOKEN, passCommands } from "./pass-commands"
 
 const TOKEN = "pst_synthetic::key-0123456789"
@@ -171,17 +177,23 @@ describe("the manager on screen first", () => {
 })
 
 describe("signPass", () => {
+  const REPLACES = settingHash({ token: "keep", keys: [] })
+
   it("signs the settings without the token, and sends the token beside the signature", async () => {
     passkey()
     const calls = stubOwnerGate({
       "/pass/prepare": json(200, PREPARED),
       "/pass/complete": json(200, { saved: true }),
     })
-    expect(await signPass(SETTINGS, () => ` ${TOKEN} `)).toEqual({
+    expect(await signPass(SETTINGS, REPLACES, () => ` ${TOKEN} `)).toEqual({
       status: "saved",
     })
     expect(calls).toEqual([
-      { method: "POST", path: "/pass/prepare", body: SETTINGS },
+      {
+        method: "POST",
+        path: "/pass/prepare",
+        body: { settings: SETTINGS, replaces: REPLACES },
+      },
       {
         method: "POST",
         path: "/pass/complete",
@@ -207,7 +219,9 @@ describe("signPass", () => {
       ),
     })
     const read = vi.fn(() => TOKEN)
-    expect(await signPass(SETTINGS, read)).toEqual({ status: "mismatch" })
+    expect(await signPass(SETTINGS, REPLACES, read)).toEqual({
+      status: "mismatch",
+    })
     expect(read).not.toHaveBeenCalled()
     expect(get).not.toHaveBeenCalled()
   })
@@ -215,7 +229,7 @@ describe("signPass", () => {
   it("passes on a refusal and a cancelled prompt", async () => {
     stubPasskey(() => Promise.reject(new Error("cancelled")))
     stubOwnerGate({ "/pass/prepare": json(200, PREPARED) })
-    expect(await signPass(SETTINGS)).toEqual({ status: "cancelled" })
+    expect(await signPass(SETTINGS, REPLACES)).toEqual({ status: "cancelled" })
     passkey()
     stubOwnerGate({
       "/pass/prepare": json(200, PREPARED),
@@ -224,12 +238,14 @@ describe("signPass", () => {
         message: "the change was refused",
       }),
     })
-    expect(await signPass(SETTINGS)).toEqual({
+    expect(await signPass(SETTINGS, REPLACES)).toEqual({
       status: "refused",
       message: "the change was refused",
     })
     stubOwnerGate({})
-    expect(await signPass(SETTINGS)).toEqual({ status: "unreachable" })
+    expect(await signPass(SETTINGS, REPLACES)).toEqual({
+      status: "unreachable",
+    })
   })
 })
 

@@ -1540,22 +1540,43 @@ export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
 }
 
 /**
- * The note on a card the owner edited or put up again. What the gate said of a remote assistant's
- * email, or of a draft, is said again of the new words, so a warning goes only once it no longer
- * holds.
+ * The note on a card whose words take the place of earlier ones. What the gate said of a remote
+ * assistant's email, or of a draft, is said again of the words as they are now, so a warning goes
+ * only once it no longer holds. `said` is the note there was, and `edited` the card it replaces.
  */
-function editedNote(
+function noteAgain(
+  db: DatabaseSync,
+  policy: Policy,
+  input: Pick<ProposeInput, "origin" | "injection" | "waits"> & {
+    party: string
+  },
+  intent: Intent,
+  said: string | null,
+  edited?: string
+): string | null {
+  if (intent.kind === "email.draft")
+    return draftNote(saidBefore(said), intent.args)
+  if (intent.kind !== "email.send" || input.party === EIDO) return said
+  const { verdict, warnings } = emailSays(db, policy, input, intent, edited)
+  return emailNote(
+    db,
+    saidBefore(said),
+    intent,
+    verdict?.go === false ? verdict.hold : undefined,
+    warnings
+  )
+}
+
+/** `noteAgain` on the card that takes the place of `original`: an edit of it, or it put up again. */
+function noteInstead(
   db: DatabaseSync,
   policy: Policy,
   original: StoredIntent,
-  edited: Intent,
+  intent: Intent,
   party: string
 ): string | null {
-  if (edited.kind === "email.draft")
-    return draftNote(saidBefore(original.rationale), edited.args)
-  if (edited.kind !== "email.send" || party === EIDO) return original.rationale
   const injection = injectionOf(original.injectionJson)
-  const { verdict, warnings } = emailSays(
+  return noteAgain(
     db,
     policy,
     {
@@ -1563,15 +1584,9 @@ function editedNote(
       origin: original.origin,
       ...(injection === null ? {} : { injection }),
     },
-    edited,
+    intent,
+    original.rationale,
     original.id
-  )
-  return emailNote(
-    db,
-    saidBefore(original.rationale),
-    edited,
-    verdict?.go === false ? verdict.hold : undefined,
-    warnings
   )
 }
 
@@ -1646,7 +1661,7 @@ export function editIntent(
   }
   if (decision.tier !== original.tier) return refuse("tier_changed")
   const id = atomically(db, () => {
-    const rationale = editedNote(db, policy, original, checked.intent, party)
+    const rationale = noteInstead(db, policy, original, checked.intent, party)
     transition(db, originalId, "rejected", actor, "edited")
     const id = insert(db, {
       checked,
@@ -1807,7 +1822,7 @@ export function renewIntent(
       taskId: original.taskId,
       contextPackId: original.contextPackId,
       documentIdsJson: original.documentIdsJson,
-      rationale: editedNote(db, policy, original, checked.intent, party),
+      rationale: noteInstead(db, policy, original, checked.intent, party),
       injectionJson: original.injectionJson,
       editedFrom: originalId,
       party: original.party,
@@ -1950,7 +1965,8 @@ export function expireAgain(db: DatabaseSync, intentId: string): boolean {
  * Proposes what the owner had signed of an altered intent again, byte for byte, as a new pending
  * intent. Policy re-runs on it as it stands now: forbidden is refused, and anything else waits for
  * a passkey, whatever the kind's own tier says. The altered row's unsigned notes are left behind,
- * since they may have been altered too; its injection warning is kept. The caller holds the
+ * since they may have been altered too; its injection warning is kept, and the gate says again
+ * itself what warns about the words that were approved. The caller holds the
  * transaction and has checked `signedJson` against the signature.
  */
 export function proposeApprovedAgain(
@@ -1971,10 +1987,10 @@ export function proposeApprovedAgain(
     !injectionReadable(original.injectionJson)
   )
     return { ok: false, code: "invalid_payload" }
+  const party = partyOf(db, originalId)
   if (
     messagesRefusal !== undefined ||
-    intentTier(db, policy, checked.intent, partyOf(db, originalId)).tier ===
-      "forbidden"
+    intentTier(db, policy, checked.intent, party).tier === "forbidden"
   )
     return { ok: false, code: "forbidden" }
   const id = insert(db, {
@@ -1984,7 +2000,14 @@ export function proposeApprovedAgain(
     taskId: original.taskId,
     contextPackId: null,
     documentIdsJson: null,
-    rationale: null,
+    // It waits because it is put up again, not for a reason of the rules, so only warnings are said.
+    rationale: noteAgain(
+      db,
+      policy,
+      { party, origin: original.origin, waits: true },
+      checked.intent,
+      null
+    ),
     injectionJson: original.injectionJson,
     editedFrom: null,
     party: original.party,

@@ -8,6 +8,7 @@ import { QueueView } from "../components/queue-view"
 import { OpenThingProvider, type Open } from "../components/things/context"
 import { queued } from "./fixtures/queue"
 import { stubIphone } from "./platform"
+import { stood } from "./stood"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -387,6 +388,9 @@ describe("Queue card", () => {
     routed()
     await click("Read it again")
     expect(view.querySelector('[role="alert"]')).toBeNull()
+    // Another text than before, so the rest of a double press does not send it.
+    expect(button("Send")?.disabled).toBe(true)
+    await stood()
     expect(button("Send")?.disabled).toBe(false)
   })
 
@@ -667,6 +671,12 @@ describe("Queue card", () => {
     })
     const view = await render()
     await click("Send")
+    // It slid under the finger: the rest of a double press takes nothing back.
+    await click("Undo")
+    expect(calls.map((c) => c.url)).not.toContain(
+      "/api/gate/executions/intent-a/undo"
+    )
+    await stood()
     await click("Undo")
     expect(calls.map((c) => c.url)).toContain(
       "/api/gate/executions/intent-a/undo"
@@ -897,7 +907,9 @@ describe("Queue card", () => {
     expect(nonces()).toBe(2)
     expect(view.textContent).not.toContain("wasn’t accepted")
     expect(view.textContent).toContain("Hello there")
+    await click("Send")
     expect(signApproval).toHaveBeenCalledTimes(1)
+    await stood()
     await click("Send")
     expect(signApproval).toHaveBeenCalledTimes(2)
   })
@@ -1112,6 +1124,7 @@ describe("The hint about swiping", () => {
     expect(hint()).toBeUndefined()
     routed()
     await click("Read it again")
+    await stood()
     expect(hint()).toBe("Swipe right to send, left to turn down")
   })
 })

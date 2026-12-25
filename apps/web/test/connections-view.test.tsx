@@ -558,20 +558,35 @@ describe("re-pin", () => {
     await settle()
   }
 
-  test("lists what was added and removed, signs it and reads again", async () => {
+  test("lists everything that changed, not tools only, signs it and reads again", async () => {
     const { answers } = serve([driveDrifted])
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     expect(panel().textContent).toContain(
       "What Google Drive can do changed since you approved it. Review the change to turn it back on."
     )
-    expect(
-      [...panel().querySelectorAll("section li")].map((li) => li.textContent)
-    ).toEqual(["+ drive.move_bulk", "- drive.save"])
+    const lists = [...panel().querySelectorAll("section ul")].map((list) => [
+      document.getElementById(list.getAttribute("aria-labelledby") ?? "")
+        ?.textContent,
+      ...[...list.children].map((li) => li.textContent),
+    ])
+    expect(lists).toEqual([
+      [
+        "Opens",
+        "+ drive.move_bulk",
+        "+ network: POST files.example.invalid/v3 and below",
+      ],
+      ["Takes away", "- drive.save"],
+    ])
+    // Only what the signature opens has the mark of what waits for the owner.
+    const marks = [...panel().querySelectorAll('section [data-mark="waits"]')]
+    expect(marks.map((mark) => mark.parentElement?.textContent)).toEqual([
+      "Opens",
+    ])
     answers[SETTINGS] = { connectors: [connector("drive")] }
     await review()
     await settle()
-    expect(repin).toHaveBeenCalledWith("drive", driveDrifted.drift)
+    expect(repin).toHaveBeenCalledWith("drive", driveDrifted.update)
     expect(panel().textContent).toContain("Google Drive is working")
     expect(() => button("Approve with passkey")).toThrow()
   })
@@ -591,9 +606,70 @@ describe("re-pin", () => {
       [...(section?.querySelectorAll("li") ?? [])].map((li) => li.textContent)
     ).toEqual(["+ send: POST mail.example.invalid/send", "- label"])
     await review("Approve with passkey")
-    expect(repin).toHaveBeenCalledWith("gmail", update, {
-      shown: update.manifestHash,
+    expect(repin).toHaveBeenCalledWith("gmail", update)
+  })
+
+  test("where only a host changed, the host is listed", async () => {
+    const line = "network: GET moved.example.invalid/simplefin and below"
+    serve([
+      {
+        ...driveDrifted,
+        drift: { added: [], removed: [] },
+        update: { manifestHash: "e".repeat(64), added: [line], removed: [] },
+      },
+    ])
+    await render()
+    const section = panel().querySelector('section[aria-label^="What changed"]')
+    expect(section?.textContent).toContain(line)
+    expect(section?.textContent).not.toContain("Takes away")
+  })
+
+  test("a new version that allows the same says so, and is still signed", async () => {
+    const update = { manifestHash: "e".repeat(64), added: [], removed: [] }
+    serve([{ ...driveDrifted, drift: { added: [], removed: [] }, update }])
+    repin.mockResolvedValueOnce({ ok: true })
+    await render()
+    expect(panel().textContent).toContain(
+      "Nothing it may do changes, only its version."
+    )
+    await review()
+    expect(repin).toHaveBeenCalledWith("drive", update)
+  })
+
+  test("invariant: with nothing whole to show there is nothing to sign", async () => {
+    serve([{ ...driveDrifted, update: undefined }])
+    await render()
+    expect(panel().textContent).toContain("drive.move_bulk")
+    expect(panel().textContent).toContain(
+      "eido has no setup that fits this yet, so there is nothing to approve."
+    )
+    expect(() => button("Approve with passkey")).toThrow()
+  })
+
+  test("a setup that changed meanwhile is listed again, and nothing is signed", async () => {
+    const { answers } = serve([driveDrifted])
+    repin.mockResolvedValueOnce({
+      ok: false,
+      stale: true,
+      message: "Changed. This is how it is now. Nothing was signed.",
     })
+    await render()
+    answers[SETTINGS] = {
+      connectors: [
+        {
+          ...driveDrifted,
+          update: {
+            manifestHash: "f".repeat(64),
+            added: ["sign-in: another.scope"],
+            removed: [],
+          },
+        },
+      ],
+    }
+    await review()
+    await settle()
+    expect(panel().textContent).toContain("sign-in: another.scope")
+    expect(panel().textContent).toContain("This is how it is now.")
   })
 
   test("a connection that is off for another reason offers no review", async () => {

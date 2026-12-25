@@ -1,3 +1,4 @@
+import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
 import type { GateFileRoots, GateInferenceRoutes } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
@@ -270,6 +271,7 @@ describe("inference_route_prepare", () => {
               { ...ROUTES.buckets[1], kinds: ["digest.summarize"] },
             ],
           },
+          replaces: payloadHash(ROUTES),
         },
       },
     })

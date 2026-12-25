@@ -15,7 +15,7 @@ import {
 import { openControlDb } from "../control-db"
 import { messagesAllowlist } from "../messages/allowlist"
 import { storeNarrowing } from "../narrowing"
-import { OpensAccess, OwnerTableInvalid } from "../owner-table"
+import { OpensAccess, OwnerTableInvalid, SettingStale } from "../owner-table"
 import { auditRows, controlAuthorization } from "../test-fixtures"
 import { guardedGate } from "./guarded.test-support"
 import type { GuardedGate } from "./guarded.test-support"
@@ -23,7 +23,6 @@ import {
   accessHash,
   accessLayers,
   accessState,
-  AccessStale,
   accessTable,
   closeAccess,
   partiesIn,
@@ -160,7 +159,7 @@ describe("invariant: opening access takes the owner's passkey", () => {
         },
         request: gate.sign(prepared),
       })
-    ).toThrow(AccessStale)
+    ).toThrow(SettingStale)
     // Nothing of the refused change is left, what the owner closed included.
     expect(accessLayers(gate.db)).toEqual([OPEN, LESS])
     expect(gate.denied()).toBeUndefined()
@@ -229,7 +228,7 @@ describe("invariant: closing never takes a passkey", () => {
     close(LESS)
     expect(() => {
       closeAccess(gate.db, value)
-    }).toThrow(AccessStale)
+    }).toThrow(SettingStale)
   })
 
   it.each([

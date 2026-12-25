@@ -3,6 +3,7 @@ import {
   validateGateProtonDriveCompletion,
   validateGateProtonDriveListRequest,
   validateGateProtonDriveReadRequest,
+  validateGateProtonDriveRequest,
 } from "@eido/schemas"
 import type {
   GateProtonDriveContent,
@@ -17,8 +18,8 @@ import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { OwnerTableInvalid } from "../owner-table"
-import { jsonBody } from "../phone/shared"
+import { OwnerTableInvalid, SettingStale } from "../owner-table"
+import { invalid, jsonBody } from "../phone/shared"
 import type { Vault } from "../vault/vault"
 import type { WebAuthnConfig } from "../webauthn"
 import { linkFor, nextLinks, saveLinks, storedLinks } from "./links"
@@ -140,8 +141,12 @@ export async function prepareDriveRoute(
 ): Promise<Reply> {
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
+  const checked = validateGateProtonDriveRequest(parsed.value)
+  if (!checked.ok)
+    return invalid("Proton Drive folders and what they replace", checked.errors)
   try {
-    const prepared = driveSettings.prepare(state.db, parsed.value)
+    const { settings, replaces } = checked.value
+    const prepared = driveSettings.prepare(state.db, settings, replaces)
     const body: GateProtonDrivePrepared = {
       id: prepared.id,
       purpose: "policy.set",
@@ -155,6 +160,8 @@ export async function prepareDriveRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
+    if (error instanceof SettingStale)
+      return apiError(409, "stale", error.message)
     return apiError(503, "unavailable", "the change could not be prepared")
   }
 }

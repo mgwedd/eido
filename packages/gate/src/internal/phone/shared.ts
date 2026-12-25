@@ -1,3 +1,5 @@
+import type { GateApiError } from "@eido/schemas"
+import type { BatchRefusal } from "../batch-approval"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 
@@ -46,6 +48,32 @@ export async function notEmptyRequest(
   return id.length > 64
     ? apiError(400, "invalid_request", "the intent id is invalid")
     : undefined
+}
+
+const REFUSAL_TEXT: Readonly<Record<BatchRefusal, string>> = {
+  duplicate: "the batch names an item twice",
+  not_found: "no such intent",
+  not_pending: "an item is no longer pending",
+  stale: "an item was prepared again since it was signed",
+  changed: "an item no longer matches its payload hash",
+  ineligible: "an item can only be approved on its own",
+  signature: "the approval was refused",
+}
+
+/** Why nothing was approved, and the item that stopped it. */
+export function approvalRefused(
+  reason: BatchRefusal,
+  intentId?: string
+): Reply {
+  if (reason === "not_found")
+    return apiError(404, "not_found", REFUSAL_TEXT.not_found)
+  const refusal: GateApiError = {
+    code: "batch_refused",
+    reason,
+    ...(intentId === undefined ? {} : { intentId }),
+    message: REFUSAL_TEXT[reason],
+  }
+  return { status: reason === "signature" ? 403 : 409, body: refusal }
 }
 
 export const NO_STORE = { "cache-control": "no-store" } as const

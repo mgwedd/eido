@@ -4,6 +4,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
+import { stood } from "./stood"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -395,6 +396,16 @@ describe("Edit before approving", () => {
       "Edit saved. It has a warning now, so it still waits."
     )
     expect(document.activeElement?.id).toBe("card-intent-b")
+    // The warning is read before the next press counts.
+    await press("a")
+    expect(signApproval).not.toHaveBeenCalled()
+    await stood()
+    signApproval.mockResolvedValue({
+      ok: false,
+      error: { code: "cancelled", message: "x" },
+    })
+    await press("a")
+    expect(signApproval).toHaveBeenCalledTimes(1)
   })
 
   test("signs an edit that keeps the warning the card showed, which stands in the sheet too", async () => {

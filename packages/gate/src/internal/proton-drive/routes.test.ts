@@ -28,6 +28,7 @@ import {
   prepareDriveRoute,
 } from "./routes"
 import type { DriveRouteState } from "./routes"
+import { driveSettings } from "./settings"
 
 const TRIPS = { id: "trips", name: "Trips", token: "TOKEN1" }
 const HOME = { id: "home", name: "Home", token: "TOKEN2" }
@@ -81,13 +82,19 @@ afterEach(() => {
   env.cleanup()
 })
 
+/** A change made from the folders in force, as the phone sends it. */
+const asked = (settings: unknown) => ({
+  settings,
+  replaces: payloadHash(driveSettings.approved(env.db)),
+})
+
 /** Prepares and signs the folders as the phone does, sending the secrets beside them. */
 async function sign(
   settings: GateProtonDriveSettings,
   secrets: ProtonDriveLinkSecret[] = []
 ): Promise<Reply> {
   const prepared = validateGateProtonDrivePrepared(
-    (await prepareDriveRoute(request(settings), state)).body
+    (await prepareDriveRoute(request(asked(settings)), state)).body
   )
   if (!prepared.ok) throw new Error(prepared.errors.join("; "))
   const authorization = controlAuthorization(env.db, {
@@ -139,7 +146,7 @@ describe("before the owner signs anything", () => {
 describe("signing folders", () => {
   it("signs the public half of each link and keeps the secret half in the vault", async () => {
     const settings = { folders: [TRIPS, HOME] }
-    const reply = await prepareDriveRoute(request(settings), state)
+    const reply = await prepareDriveRoute(request(asked(settings)), state)
     expect(reply.body).toMatchObject({
       purpose: "policy.set",
       target: "proton-drive",
@@ -240,7 +247,15 @@ describe("signing folders", () => {
     ["an unknown field", { folders: [{ ...TRIPS, key: "x" }] }],
     ["text that is not JSON", "{"],
   ])("refuses to prepare %s", async (_name, settings) => {
-    expect((await prepareDriveRoute(request(settings), state)).status).toBe(400)
+    const body = typeof settings === "string" ? settings : asked(settings)
+    expect((await prepareDriveRoute(request(body), state)).status).toBe(400)
+  })
+
+  it("refuses a change made from folders that are no longer the ones in force", async () => {
+    const stale = asked({ folders: [TRIPS, HOME] })
+    await sign({ folders: [TRIPS] }, [TRIPS_KEY])
+    const reply = await prepareDriveRoute(request(stale), state)
+    expect(reply).toMatchObject({ status: 409, body: { code: "stale" } })
   })
 
   it("needs a vault that answers, and a passkey setup", async () => {

@@ -102,6 +102,7 @@ export function UndoManyButton({
   of,
   label,
   busy,
+  disabled = false,
   onUndo,
 }: {
   count: number
@@ -109,12 +110,13 @@ export function UndoManyButton({
   /** What it takes back, for a screen reader. */
   label: string
   busy: boolean
+  disabled?: boolean
   onUndo: () => void
 }) {
   return (
     <Button
       variant="ghost"
-      disabled={busy}
+      disabled={busy || disabled}
       onClick={onUndo}
       aria-label={busy ? undefined : label}
       className="-ml-2 min-h-11"

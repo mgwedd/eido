@@ -1,3 +1,4 @@
+import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
 import type {
   GateInferenceCapabilities,
@@ -185,10 +186,11 @@ function connect(gate: FakeGate, fenced = false) {
 }
 
 describe("gate settings toolkit", () => {
-  it("prepares a signed tool-limit ceremony and only reads the gate", async () => {
-    const gate = fakeGate({
-      tools: { tools: [{ name: "docs", enabled: false, approval: "none" }] },
-    })
+  it("prepares a signed tool-limit ceremony over the table it read, and only reads the gate", async () => {
+    const tools: GateSettingsTools = {
+      tools: [{ name: "docs", enabled: false, approval: "none" }],
+    }
+    const gate = fakeGate({ tools })
     const client = connect(gate)
     const result = await client.callTool("tool_limit_prepare", {
       tool: "connector_pin_prepare",
@@ -218,6 +220,7 @@ describe("gate settings toolkit", () => {
               },
             ],
           },
+          replaces: payloadHash(tools),
         },
       },
     })
@@ -616,6 +619,24 @@ describe("connector_pin_prepare", () => {
           route: "/connector-settings/notes/repin",
           payload: {},
         },
+      },
+    })
+  })
+
+  it("says that something else changed where no tool did", async () => {
+    const moved = VIEW.connectors.map((entry) =>
+      entry.drift === undefined
+        ? entry
+        : { ...entry, drift: { added: [], removed: [] } }
+    )
+    const gate = fakeGate()
+    gate.client.view = () => Promise.resolve({ ...VIEW, connectors: moved })
+    const result = await connect(gate).callTool("connector_pin_prepare", {
+      connector: "notes",
+    })
+    expect(result.structuredContent).toMatchObject({
+      proposal: {
+        to: "current manifest (the same tools, other hosts, routes or limits), connector on",
       },
     })
   })
