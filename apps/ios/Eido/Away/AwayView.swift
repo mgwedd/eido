@@ -79,6 +79,8 @@ private struct AwayPages: View {
     let library: PocketLibrary
 
     var body: some View {
+        // Read here, so that these views are drawn again when it changes from elsewhere.
+        let _ = (away.path, away.writing == nil)
         NavigationStack(path: path) {
             AwayHome(away: away, library: library)
                 .awayPage(away, library, title: PocketWords.title)

@@ -16,14 +16,17 @@ enum PocketWords {
         _ date: Date, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current
     ) -> String {
         let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        let time = date.formatted(style.hour().minute())
         if calendar.isDate(date, inSameDayAs: now) {
             // The part of the day says what AM and PM would.
-            let time = date.formatted(style.hour(.defaultDigits(amPM: .omitted)).minute())
+            var named = calendar
+            named.locale = locale
+            let bare = [named.amSymbol, named.pmSymbol]
+                .reduce(time) { $0.replacingOccurrences(of: $1, with: "") }
                 .trimmingCharacters(in: .whitespaces)
             let hour = calendar.component(.hour, from: date)
-            return "\(time) this \(hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening")"
+            return "\(bare) this \(hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening")"
         }
-        let time = date.formatted(style.hour().minute())
         if let before = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: before) {
             return "yesterday at \(time)"
         }
