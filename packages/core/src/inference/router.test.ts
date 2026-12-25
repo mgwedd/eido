@@ -902,6 +902,8 @@ describe("escalation across provider steps", () => {
       Promise.reject(new GateRequestError(502, "vendor_error", "down"))
     const stepsSent = (sent: GateInferenceRemoteRequest[]) =>
       sent.map((req) => req.step)
+    const vendorsSent = (sent: GateInferenceRemoteRequest[]) =>
+      sent.map((req) => req.vendor)
 
     test("is reached when the bucket's provider is Apple, by naming step 1", async () => {
       const behindApple = bucket(["ask.plan"], {
@@ -949,6 +951,7 @@ describe("escalation across provider steps", () => {
       )
       expect((await client.complete(planRequest())).text).toBe(GOOD)
       expect(stepsSent(gate.sent)).toEqual([undefined, 1, 2])
+      expect(vendorsSent(gate.sent)).toEqual(["anthropic", "openai", "gemini"])
     })
 
     test("a chain whose last step is local keeps each vendor's own index", async () => {
