@@ -2,7 +2,11 @@
 
 import { ChevronLeft, Plus } from "lucide-react"
 
-import type { GateInferenceCapabilities, InferenceVendor } from "@eido/schemas"
+import type {
+  GateInferenceCapabilities,
+  GateInferenceRoutes,
+  InferenceVendor,
+} from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { ReadProblem } from "@/components/day-section"
@@ -32,6 +36,8 @@ export type SignState =
   | { phase: "idle" }
   | { phase: "signing" }
   | { phase: "refused"; message: string }
+  /** Another list came in force meanwhile. It is the one the edits are compared with now. */
+  | { phase: "stale" }
   | { phase: "saved" }
 
 export type KeyState = {
@@ -45,6 +51,8 @@ export type ReadyState = {
   status: "ready"
   capabilities: GateInferenceCapabilities
   /** The list as the gate holds it. */
+  inForce: GateInferenceRoutes
+  /** The same list as this page edits it. */
   saved: readonly DraftBucket[]
   /** The list as edited here, not live until saved. */
   draft: readonly DraftBucket[]
@@ -239,6 +247,13 @@ function Ready({
           onRetry={handlers.onSign}
           disabled={problem !== undefined}
         />
+      ) : null}
+      {state.sign.phase === "stale" ? (
+        <ProblemLine>
+          {dirty
+            ? "The routes changed somewhere else, so nothing was saved. Look at your change again."
+            : "The routes changed somewhere else. Your change is in them."}
+        </ProblemLine>
       ) : null}
       {state.sign.phase === "saved" && !dirty ? (
         <p role="status" className="rounded-xl border px-3 py-2 text-sm">

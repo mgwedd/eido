@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { AskView } from "../components/ask-view"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { askedWith, withAskThreads } from "./ask-threads-stub"
-import { answered, settingsAnswered } from "./fixtures/ask"
+import { answered, settingsAnswered, toolsInForce } from "./fixtures/ask"
 import { listOf, rentalListed } from "./fixtures/ask-threads"
 import { ambiguousReply, proposedOne } from "./fixtures/proposals"
 
@@ -28,7 +28,7 @@ let mounted: boolean
 let asked: Asked[]
 /** How many next steps were sent. */
 let proposed: number
-/** Ends the signature under way as refused. */
+/** Ends the change under way as refused. */
 let refuse: () => void
 
 beforeEach(async () => {
@@ -44,7 +44,9 @@ beforeEach(async () => {
         Response.json({ id: "int_1", tier: "approval", state: "pending" })
       )
     }
-    if (input === "/api/gate/permissions/tools/prepare")
+    if (input === "/api/gate/permissions/tools")
+      return Promise.resolve(Response.json(toolsInForce))
+    if (input === "/api/gate/control/narrow")
       return new Promise((resolve) => {
         refuse = () => resolve(new Response(null, { status: 500 }))
       })
@@ -229,7 +231,7 @@ const goTo = (address: string) =>
 test("a signature that ends in another conversation lets no second question through", async () => {
   await send("Turn settings_read off")
   await answer("Turn settings_read off", settingsAnswered)
-  await press("Sign with passkey")
+  await press("Turn off")
   await goTo("/?thread=conv-rental")
   await send("What did the roofer charge?")
   await settle(() => refuse())

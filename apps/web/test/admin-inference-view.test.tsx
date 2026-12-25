@@ -19,8 +19,10 @@ import {
   emptyRoutes,
   routes,
   routesPrepared,
+  sentRoutes,
   withKey,
 } from "./fixtures/inference"
+import { settingHash } from "./owner-gate"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -94,7 +96,7 @@ function stubGate(list: GateInferenceRoutes = routes, extra: Extra = {}) {
     "GET /inference/capabilities": () => json(200, capabilities),
     "GET /auth/step-up": () => json(200, { expiresAt: FUTURE }),
     "POST /inference/routes/prepare": (call) =>
-      json(200, routesPrepared(call.body as GateInferenceRoutes)),
+      json(200, routesPrepared(sentRoutes(call.body))),
     "POST /inference/routes/complete": () => json(200, { saved: true }),
     "POST /inference/keys/prepare": (call) => {
       const { vendor, action } = call.body as {
@@ -802,6 +804,43 @@ describe("signing the list", () => {
       "Not saved: Too many buckets for this gate. Nothing changed."
     )
     expect(prompting()).toBe(false)
+  })
+
+  it("keeps the edit over the list in force when that one changed somewhere else, and signs against it", async () => {
+    const elsewhere: GateInferenceRoutes = {
+      buckets: routes.buckets.slice(0, 2),
+    }
+    const lists = [routes, elsewhere]
+    const answers = [
+      () => json(409, { code: "stale", message: "changed" }),
+      (call: Call) => json(200, routesPrepared(sentRoutes(call.body))),
+    ]
+    const gate = stubGate(routes, {
+      "GET /inference/routes": () => json(200, lists.shift() ?? elsewhere),
+      "POST /inference/routes/prepare": (call) =>
+        (answers.shift() ?? (() => json(500, {})))(call),
+    })
+    await render()
+    typeInto(field("Name"), "Digests")
+    await apply()
+    await click(container, "Review and save")
+    await waitFor(() => container.querySelector('[role="alert"]') !== null)
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "The routes changed somewhere else, so nothing was saved. Look at your change again."
+    )
+    // The route that was taken away meanwhile would come back, and the bar counts it.
+    expect(bar()?.textContent).toContain("2 routes edited")
+    await click(container, "Review and save")
+    await waitFor(prompting)
+    expect(text()).toContain("Added: Local model")
+    await sign()
+    expect(
+      calls(gate, "/inference/routes/prepare").map((call) => call.body)
+    ).toMatchObject([
+      { replaces: settingHash(routes) },
+      { replaces: settingHash(elsewhere) },
+    ])
+    expect(text()).toContain("Routes saved.")
   })
 
   it("leaves the list edited and says nothing when the passkey prompt is cancelled", async () => {
