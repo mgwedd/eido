@@ -860,7 +860,7 @@ describe("the sentence", () => {
     })
     expect(strength()).toBe("passkey")
     expect(changes()[0]).toBe(
-      "Garden in email for Claude: nothing → most; sends without asking to businesses you’ve emailed before, and asks for the rest"
+      "Garden in email for Claude: nothing to most; sends without asking to businesses you’ve emailed before, and asks for the rest"
     )
     expect(changes()).not.toContain("Nothing changes for anyone.")
   })

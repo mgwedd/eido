@@ -30,7 +30,7 @@ test("a source under an answer is named as the owner knows it, also where it has
   )
   expect(rows).toEqual([
     "[M1]LeaseGoogle Drive · Jan 4, 2030",
-    "[M2]FilesFiles · Jan 4, 2030",
+    "[M2]FoldersFolders · Jan 4, 2030",
   ])
 })
 

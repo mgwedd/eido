@@ -161,7 +161,7 @@ function openingWords(
     return after.see === 0
       ? "other rules let more through now"
       : `${seeInWords(after.see, area)} of more than before`
-  if (after.act > mostAct(party, area)) return "may do more there once Eido can"
+  if (after.act > mostAct(party, area)) return "may do more there once eido can"
   return after.act === 0
     ? "other rules let it do more now"
     : `${actInWords(party, area, after.act)}, for more than before`

@@ -178,7 +178,7 @@ describe("what a change does, one line for each rule", () => {
       lines: [{ ...line("area:money", { act: 0 }), party: "eido" }],
     }
     expect(said(kept, bare())).toEqual([
-      "+ Money for Eido: may do more there once Eido can",
+      "+ Money for eido: may do more there once eido can",
     ])
   })
 
