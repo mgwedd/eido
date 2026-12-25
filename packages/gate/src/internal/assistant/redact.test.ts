@@ -35,6 +35,9 @@ describe("each kind of detail becomes its label", () => {
     ["It is at 12 Oak Tree Lane now", "It is at [address] now"],
     ["It is at 221B Baker Street now", "It is at [address] now"],
     ["It is at 9 Harbour Square now", "It is at [address] now"],
+    ["It is at 12 Harbour View now", "It is at [address] now"],
+    ["Ring at apartment 4 today", "Ring at [address] today"],
+    ["The hall, flat 3b, is free", "The hall, [address], is free"],
     ["Er wohnt Lindenstraße 14 jetzt", "Er wohnt [address] jetzt"],
     ["Au 12 rue de la Gare demain", "Au [address] demain"],
     ["En Calle Mayor 8 ahora", "En [address] ahora"],
@@ -73,6 +76,7 @@ describe("what an answer needs stays readable", () => {
     "The offer of 2026-03-04 ends on 24/12/2026 at 10:30, or 9:15-11:45.",
     "The total is 1,250,000 for 2024-2026, so 3 of 12 seats at 95.50 are left.",
     "See report.pdf, page 12.",
+    "Sales stayed flat 3 months in a row.",
     "Lunch at noon, then the venue at 3.30pm.\n\tBring 4 chairs.",
   ])("%s", (text) => {
     const config = rules()

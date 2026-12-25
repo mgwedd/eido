@@ -41,7 +41,9 @@ const HOST = new RegExp(
 
 /** Street forms the masking does not know: more types, a lettered or trailing house number. */
 const STREET_FORMS: readonly RegExp[] = [
-  /(?<![\p{L}\p{N}])\d{1,6}(?:\s?[A-Za-z]|[-/]\d{1,5}[A-Za-z]?)?,?\s+(?:[\p{Lu}\d][\p{L}\d.'’-]*\s+){0,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Way|Highway|Hwy|Terrace|Parkway|Pkwy|Circle|Broadway|Square|Sq|Close|Crescent|Cres|Gardens|Grove|Row|Mews|Hill|Quay|Walk|Trail|Loop|Plaza|Alley|Route)(?![\p{L}\p{N}])\.?/gu,
+  /(?<![\p{L}\p{N}])\d{1,6}(?:\s?[A-Za-z]|[-/]\d{1,5}[A-Za-z]?)?,?\s+(?:[\p{Lu}\d][\p{L}\d.'’-]*\s+){0,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Way|Highway|Hwy|Terrace|Parkway|Pkwy|Circle|Broadway|Square|Sq|Close|Crescent|Cres|Gardens|Grove|Row|Mews|Hill|Quay|Walk|Trail|Loop|Plaza|Alley|Route|View|Rise|Heights|Parade|Esplanade|Wharf|Vale)(?![\p{L}\p{N}])\.?/gu,
+  // The home inside a building; "flat", "unit" and "suite" are ordinary words except after a comma.
+  /(?<![\p{L}\p{N}])(?:apartment|apt\.?|(?<=,\s?)(?:flat|unit|suite))\s+(?:no\.?\s?|#)?\d{1,5}[a-z]?(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])[\p{L}'’-]*(?:stra(?:ß|ss)e|str\.|gasse|platz|allee|straat|gracht|laan|vägen|gatan)\s+\d{1,5}\s?[a-z]?(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])\d{1,5}(?:\s?(?:bis|ter))?,?\s+(?:(?:rue|chemin|impasse|quai|allée)\s+(?:(?:de|du|des|la|le|les)\s+)*|(?:avenue|boulevard|place)\s+(?:de|du|des)\s+(?:(?:la|le|les)\s+)?)[\p{L}'’-]+/giu,
   /(?<![\p{L}\p{N}])(?:[Cc]alle|[Aa]venida|[Cc]arrer|[Vv]iale|[Pp]iazza|[Cc]orso|[Rr]ua|Via|Plaza)\s+(?:(?:del?|della|dei|da|do|las?|los|el|\p{Lu}[\p{L}'’.-]*)\s+){1,4}\d{1,5}(?![\p{L}\p{N}])/gu,
