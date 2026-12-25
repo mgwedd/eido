@@ -3,6 +3,7 @@ import SwiftUI
 /// Bank accounts and what went in and out of them.
 struct MoneyCard: View {
     let session: Session
+    let size: ThingSize
     @State private var model: MoneyModel
 
     private struct ReadKey: Equatable {
@@ -10,9 +11,10 @@ struct MoneyCard: View {
         let account: String?
     }
 
-    init(session: Session) {
+    init(session: Session, account: String?, size: ThingSize) {
         self.session = session
-        _model = State(initialValue: MoneyModel(core: session.core, onRefused: session.refused))
+        self.size = size
+        _model = State(initialValue: MoneyModel(core: session.core, account: account, onRefused: session.refused))
     }
 
     var body: some View {
@@ -62,11 +64,13 @@ struct MoneyCard: View {
         } else {
             let namesEntity = MoneyText.namesEntity(in: transactions)
             ThingRows {
-                ForEach(transactions) { row in
+                ForEach(model.list.rows(at: size)) { row in
                     TransactionRow(row: row, namesEntity: namesEntity, session: session)
                 }
             }
-            MoreRows(list: model.list)
+            MoreRows(list: model.list, size: size) {
+                session.chat.show(ThingRef(.money, model.account.map { ["account": $0] } ?? [:]))
+            }
         }
     }
 

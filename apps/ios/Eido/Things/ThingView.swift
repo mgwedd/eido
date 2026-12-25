@@ -27,11 +27,13 @@ struct ThingView: View {
         case .waiting: WaitingCard(session: session, intent: ref.params["intent"], size: size)
         case .bills: BillsCard(session: session, obligation: ref.params["obligation"])
         case .replies: RepliesCard(session: session)
-        case .documents: DocumentsCard(session: session, entity: ref.params["entity"])
+        case .documents: DocumentsCard(
+            session: session, entity: ref.params["entity"], search: ref.params["q"], size: size)
         case .document: DocumentCard(session: session, id: ref.params["id"] ?? "")
-        case .money: MoneyCard(session: session)
+        case .money: MoneyCard(session: session, account: ref.params["account"], size: size)
         case .done: DoneCard(session: session, intent: ref.params["intent"], run: ref.params["run"], size: size)
-        case .chats: ChatsCard(session: session, search: ref.params["search"], conversation: ref.params["conversation"])
+        case .chats: ChatsCard(
+            session: session, search: ref.params["search"], conversation: ref.params["conversation"], size: size)
         case .clean: CleanCard(session: session, size: size)
         case .connections: ConnectionsCard(session: session, connector: ref.params["connector"], size: size)
         case .you: YouCard(session: session)
