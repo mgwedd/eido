@@ -73,6 +73,11 @@ import { EMAIL_INPUT_SCHEMA, EMAIL_PER_HOUR, proposeEmail } from "./email"
 import { LOOK_AREAS, LOOK_INPUT_SCHEMA, LOOK_PER_HOUR, look } from "./look"
 import { REPLY_TRACKING_MAX_LIMIT, replyTracking } from "./replies"
 import {
+  proposeRoutine,
+  ROUTINE_INPUT_SCHEMA,
+  ROUTINES_PER_HOUR,
+} from "./routines"
+import {
   actIn,
   datedFirst,
   datesIn,
@@ -117,13 +122,18 @@ export type AssistantTool = {
   namesAreas?: true
   /**
    * Not offered while the rules are only what the owner's earlier settings came to: an update may
-   * not give an agent a new way to read what they had opened to other tools.
+   * not give an agent a new way to read, or to ask for, what they had opened to other tools.
    */
   afterOwnRules?: true
   /** It gives nothing but dates and times, so it is offered only where all of the area shows them. */
   onlyDates?: true
   /** The kind of change it proposes. */
   proposes?: Intent["kind"]
+  /**
+   * The kinds of change it suggests that eido make later, once the owner turns that on. It is
+   * offered to a party that may ask for one of them, and nothing it does runs by itself.
+   */
+  suggests?: readonly Intent["kind"][]
   title: string
   description: string
   inputSchema: Record<string, unknown>
@@ -1288,9 +1298,9 @@ async function proposal(
     eventStart?: string
   } = {}
 ): Promise<ToolResult> {
+  const { requestKey } = context
   const act = actIn(context, KIND_ACCESS[kind].area, within)
   if (act === 0) return NOT_FOR_YOU
-  const { requestKey } = context
   const result = propose(context.db, context.policy, {
     intent: { kind, args: intentArgs },
     origin: "reactive",
@@ -2201,6 +2211,27 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     },
   },
   {
+    name: "propose_routine",
+    surface: "proposals",
+    areas: ["email", "todos"],
+    suggests: ["email.send", "things.add_todo"],
+    connector: [GMAIL_CONNECTOR, PROTON_CONNECTOR, THINGS_CONNECTOR],
+    afterOwnRules: true,
+    title: "Suggest a routine",
+    description:
+      "Suggest something eido could do for the owner by itself, at a time that repeats, when mail arrives or before a bill is due: prepare an email, add a to-do, or look something up on the Mac, whose answer only the owner sees. It is a suggestion: it waits in eido, does nothing until the owner turns it on, and every email it prepares still waits for their approval. Subjects, texts, titles, notes and questions may hold {date}, {date+5}, {month}, {next month}, {next 2} for the next 2nd of a month, and for a bill {due}; eido fills them in on the day. Write emails as the owner.",
+    inputSchema: ROUTINE_INPUT_SCHEMA,
+    readOnly: false,
+    perHour: ROUTINES_PER_HOUR,
+    maxParallel: 1,
+    run: (args, context) =>
+      proposeRoutine(
+        args,
+        context,
+        mostOf(context.access(), context.party, "email.send")
+      ),
+  },
+  {
     name: "propose_things_schedule",
     surface: "proposals",
     areas: ["todos"],
@@ -2526,6 +2557,10 @@ export function allowedTools(
           ]
         : []
     }
+    if (tool.suggests !== undefined)
+      return tool.suggests.some((kind) => mostOf(now, party, kind) > 0)
+        ? [{ tool, unasked: undefined }]
+        : []
     if (
       tool.onlyDates === true &&
       !tool.areas.every((area) =>

@@ -79,6 +79,9 @@ function referenceFailures(
     if (typeof value === "string" && !ids.has(value))
       unknown(`${at}.args.${field}`)
   }
+  // These kinds carry no hash, so an id that two mails share could name the other one.
+  for (const { shared, messageId } of context.referable)
+    if (shared) ids.delete(messageId)
   const list = args["messageIds"]
   if (Array.isArray(list)) {
     list.forEach((value, i) => {

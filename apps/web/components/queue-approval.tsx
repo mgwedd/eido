@@ -30,6 +30,7 @@ import {
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { ReadProblem } from "@/components/day-section"
 import { Exact, UnseenNote } from "@/components/exact"
+import { FromRoutine } from "@/components/from-routine"
 import { InfoTip } from "@/components/info-tip"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
@@ -403,6 +404,7 @@ function OpenApproval({
     (intent.kind !== "things.update_todo" || todo?.status === "gone")
   const messageSha256 =
     prepared && mailMessageSha256(prepared.kind, prepared.payload)
+  const routine = prepared?.routine ?? intent.routine
 
   const busy = action.status === "signing"
   const held = busy || editOpen || turnDownOpen || correction !== null
@@ -700,6 +702,9 @@ function OpenApproval({
           {swipeLabel}
         </p>
       ) : null}
+      {routine === undefined ? null : (
+        <FromRoutine routine={routine} now={now} />
+      )}
       <InjectionFlag injection={prepared?.injection ?? intent.injection} />
       {messageSha256 ? (
         <MailSignals
@@ -872,8 +877,9 @@ function OpenApproval({
             <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
               <time dateTime={lapsesAt}>{lapsesText(lapsesAt, now)}</time>
               <InfoTip label="What lapsing means">
-                Nothing is done then, and it stops waiting. You can propose it
-                again, unless its event has begun.
+                {routine === undefined
+                  ? "Nothing is done then, and it stops waiting. You can propose it again, unless its event has begun."
+                  : "Nothing is done then, and it stops waiting. The next run of its routine makes a new one."}
               </InfoTip>
             </p>
           )}

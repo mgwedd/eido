@@ -1,6 +1,10 @@
 import { createHmac, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { AccessArea, GatePushOutcome } from "@eido/schemas"
+import type {
+  AccessArea,
+  GatePushOutcome,
+  GateRoutineAlertRequest,
+} from "@eido/schemas"
 import { apnsTokens, removeApnsToken } from "./apns-tokens"
 import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
@@ -50,13 +54,23 @@ function retryDelay(tries: number): number {
 }
 
 /** What an alert is about. A newer alert of one type replaces an undelivered older one. */
-type AlertType = "pending" | "recovery" | "execution" | "connector" | "changes"
+type AlertType =
+  | "pending"
+  | "recovery"
+  | "execution"
+  | "connector"
+  | "changes"
+  // Apart, so that a result never takes the place of a step that did not run.
+  | "routine_result"
+  | "routine_not_run"
 
 const APNS_CATEGORY: Readonly<Record<AlertType, ApnsCategory>> = {
   pending: "approval_waiting",
   recovery: "recovery_started",
   execution: "execution_not_run",
   connector: "connector_stopped",
+  routine_result: "routine_result",
+  routine_not_run: "routine_not_run",
   changes: "many_changes",
 }
 
@@ -124,6 +138,17 @@ export function worstOutcome(
  */
 export function connectorStoppedPayload(): string {
   return JSON.stringify({ v: 1, connector: "stopped" })
+}
+
+/** What an alert about a routine says (ADR 0026), and all it says. */
+export type RoutineAlert = GateRoutineAlertRequest["about"]
+
+/**
+ * A routine alert's only wire payload: that a run has something to show, or did not do a step. It
+ * names no routine.
+ */
+export function routinePayload(about: Exclude<RoutineAlert, "more">): string {
+  return JSON.stringify({ v: 1, routine: about })
 }
 
 /** So many changes nobody was asked about, in one run, are worth an alert. */
@@ -547,6 +572,21 @@ export function createPushNotifier(options: PushOptions) {
   }
 
   /**
+   * Alerts the owner that a run of a routine has something to show, or did not do a step. Runs that
+   * come together share one alert, and a card shows each of them. That more came than a routine may
+   * run for says the same as a step that did not run.
+   */
+  async function notifyRoutine(alerts: RoutineAlert): Promise<void> {
+    const about = alerts === "more" ? "not_run" : alerts
+    const type = `routine_${about}` as const
+    await alertOncePerWindow(type, 0, () =>
+      alertUntilTaken(type, 0, () =>
+        alert(type, routinePayload(about), { routine: about })
+      )
+    )
+  }
+
+  /**
    * Alerts the owner that a party changed very much without asking. The caller says so once for
    * each run (`manyChanges`), so nothing is held back here.
    */
@@ -615,16 +655,15 @@ export function createPushNotifier(options: PushOptions) {
     if (!claimed) return false
     sending = true
     try {
-      const newest = newestPendingId(options.db)
       const count = pendingCount(options.db)
       const result =
-        newest === undefined
+        count === 0
           ? "nobody"
           : await alert(
               "pending",
               pushPayload(count),
               { pending: count },
-              newest
+              newestPendingId(options.db)
             )
       if (result !== "later") pendingTries = 0
       else if (dueAt() === undefined)
@@ -644,6 +683,7 @@ export function createPushNotifier(options: PushOptions) {
     notifyExecution,
     notifyUnaskedExecution,
     notifyConnectorStopped,
+    notifyRoutine,
     notifyManyChanges,
     probe,
     flushDue,

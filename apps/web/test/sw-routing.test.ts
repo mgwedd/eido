@@ -290,6 +290,30 @@ describe("push notification routing", () => {
       expect(notificationForPush(payload), payload).toBeNull()
   })
 
+  test("shows a routine's alert, without saying which, and the routines", () => {
+    expect(notificationForPush('{"v":1,"routine":"result"}')).toEqual({
+      title: "eido",
+      body: "A routine has something to show you.",
+      url: "/?open=routines",
+      tag: "eido-routine-result",
+    })
+    expect(notificationForPush('{"v":1,"routine":"not_run"}')).toEqual({
+      title: "eido",
+      body: "A routine could not do a step. Tap to see why.",
+      url: "/?open=routines",
+      tag: "eido-routine-not-run",
+    })
+    for (const payload of [
+      '{"v":1,"routine":"done"}',
+      '{"v":1,"routine":"toString"}',
+      '{"v":1,"routine":["result"]}',
+      '{"v":2,"routine":"result"}',
+      '{"routine":"result"}',
+      '{"v":1,"routine":"result","name":"Note to the landlord"}',
+    ])
+      expect(notificationForPush(payload), payload).toBeNull()
+  })
+
   test("shows who made many changes, how many and where, and opens their run", () => {
     const run = "3f2a9c1e-7b4d-4e8a-9f06-1c2d3e4f5a6b"
     const alert = (over: object) =>
@@ -326,6 +350,7 @@ describe("push notification routing", () => {
       thingHref("waiting"),
       thingHref("done"),
       thingHref("connections"),
+      thingHref("routines"),
       "/unlock",
     ])
     for (const url of [...ALERT_URLS, run]) expect(alertTarget(url)).toBe(url)
@@ -409,6 +434,7 @@ describe("push notification routing", () => {
       "?open=done",
       "?open=done&run=run-1",
       "?open=connections",
+      "?open=routines",
     ])(
       "opens %s in a new window, or in the chat already open",
       async (search) => {
@@ -851,9 +877,10 @@ describe("service worker probe handling (#40)", () => {
     await w.push('{"v":1,"pending":3}')
     await w.push('{"v":1,"execution":"failed"}')
     await w.push('{"v":1,"connector":"stopped"}')
+    await w.push('{"v":1,"routine":"result"}')
     await w.push(PROBE)
     expect(w.badges).toEqual([3])
-    expect(w.shown).toHaveLength(4)
+    expect(w.shown).toHaveLength(5)
   })
 
   test("a browser that refuses the badge still shows the alert", async () => {

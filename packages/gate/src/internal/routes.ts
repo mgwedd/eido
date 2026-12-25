@@ -58,6 +58,8 @@ import type { FileReads } from "./files/file-reads"
 import { fileReadRoute } from "./files/file-reads"
 import { driveDataRoute } from "./proton-drive/routes"
 import type { DriveReader } from "./proton-drive/reader"
+import { routineDataRoute } from "./routines/routes"
+import type { RoutineRunState } from "./routines/run"
 import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
 import { inferenceRoute } from "./inference/routes"
@@ -83,6 +85,10 @@ export type GateState = {
   db: DatabaseSync
   policy: Policy
   notifyPending?: () => void
+  /** Alerts that a run of a routine has something to show, or did not do a step (ADR 0026). */
+  notifyRoutine?: RoutineRunState["notifyRoutine"]
+  /** The accounts a routine's email can be sent from now; absent, none can. */
+  mailSenders?: RoutineRunState["mailSenders"]
   profileAudit?: ProfileAudit
   fileHelper?: FileHelper
   files?: FileReads
@@ -515,8 +521,8 @@ function readRoute(request: GateRequest, gate: GateState): Reply | undefined {
 }
 
 /**
- * The data-plane listener: the intent API, POST /audit, connector health, the settings toolkit's
- * content-free reads and tool-call audit (ADR 0015) and, when Bridge is configured, the Proton
+ * The data-plane listener: the intent API, the steps of the routines in force (ADR 0026), POST
+ * /audit, connector health, the settings toolkit's content-free reads and tool-call audit (ADR 0015) and, when Bridge is configured, the Proton
  * mail read routes (#195); nothing else.
  */
 export function dataPlaneHandler(
@@ -543,6 +549,8 @@ export function dataPlaneHandler(
     if (messagesReply !== undefined) return messagesReply
     const settingsReply = await settingsDataRoute(request, state)
     if (settingsReply !== undefined) return settingsReply
+    const routineReply = await routineDataRoute(request, state, execute)
+    if (routineReply !== undefined) return routineReply
     if (request.method === "POST" && request.path === "/intents") {
       return proposeRoute(request, state, execute)
     }

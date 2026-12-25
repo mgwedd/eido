@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiRoutineRun",
+  "description": "One run of a routine. `skipped`: it never began, for the reason in `leftOut`.",
+  "type": "object",
+  "properties": {
+    "slot": {
+      "$ref": "gate-routine-slot.schema.json"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    },
+    "state": {
+      "type": "string",
+      "enum": ["running", "done", "skipped"]
+    },
+    "leftOut": {
+      "type": "string",
+      "enum": ["asleep", "ended", "newer", "overdue"],
+      "description": "Only of a skipped run. `asleep`: its time passed while the Mac was asleep or off, and the routine says to leave those out. `ended`: the routine had ended or was off by then. `newer`: a later run came before it could begin. `overdue`: a bill was past due before its run, because more came than the routine may run for or the Mac was asleep or off."
+    },
+    "late": {
+      "type": "boolean",
+      "description": "It ran after its time, because the Mac was asleep or off."
+    },
+    "steps": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "title": "CoreApiRoutineRunStep",
+        "type": "object",
+        "properties": {
+          "do": {
+            "type": "string",
+            "enum": ["brief", "ask", "write", "email", "todo"]
+          },
+          "words": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400,
+            "description": "What the step was when it ran, in the words of the routine's sentence. The owner may have changed it since."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["done", "proposed", "nothing", "not_run"],
+            "description": "`nothing`: it ran and found or wrote nothing."
+          },
+          "why": {
+            "$ref": "routine-why.schema.json"
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "It cites the documents of `documentIds` by their place: [M1] is the first."
+          },
+          "documentIds": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        "required": ["do", "outcome"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["slot", "at", "state", "steps"],
+  "additionalProperties": false
+}

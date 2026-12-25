@@ -32,7 +32,8 @@ import { executeCalendarIntent, type ExecuteCalendarOptions } from "./calendar"
 //   email.draft                              append to Drafts (IMAP APPEND)
 //   email.send, email.reply, email.forward   send from the assistant identity (SMTP)
 //   email.send with draftId                 then move that draft to Trash (IMAP UID MOVE)
-//   email.trash                              move to Trash (IMAP UID MOVE)
+//   email.trash                              move to Trash (IMAP UID MOVE), unless several
+//                                            messages have the approved Message-ID
 // None has an inverse: sends cannot be recalled, and the executor refuses to undo a trash.
 // Calendar writes record none either (#416): a cancel or change notifies attendees, so reversing
 // one is a new proposal the owner signs, not an Undo.
@@ -313,7 +314,8 @@ async function run(
       })
     }
     case "email.trash": {
-      // Every message is found first, so a missing one moves nothing.
+      // Every message is found first, so one that is missing, or whose id several messages have,
+      // moves nothing.
       const refs = []
       for (const id of intent.args.messageIds) {
         const ref = await bridge.locate(id)
@@ -351,6 +353,8 @@ export function bridgeTransport(
         options
       )
     } catch (error) {
+      if (error instanceof BridgeError && error.code === "id_shared")
+        throw new WriteRefusedError("message_id_shared")
       throw error instanceof BridgeNotOpenedError && !wrote
         ? new NothingSentError(error)
         : error

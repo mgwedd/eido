@@ -30,6 +30,8 @@ export interface AskPackArgs {
   charsPerToken?: number
   /** Set for a focused request: the pack is ranked passages and whole documents, not a thread. */
   focus?: AskFocus
+  /** False keeps no record of a focused pack. */
+  store?: boolean
 }
 
 export interface AskFocus {
@@ -39,6 +41,8 @@ export interface AskFocus {
   searchScores: ReadonlyMap<string, number>
   /** For a reader outside the Mac, how each hit may be read (ADR 0023). */
   views?: ReadonlyMap<string, SourceView>
+  /** The document the request is about. It comes first, as `[M1]`. */
+  about?: string
 }
 
 interface FocusDoc {
@@ -124,6 +128,18 @@ const entryTokens = (entry: PackBlock, charsPerToken: number): number =>
 
 const byStart = (a: Passage, b: Passage): number => a.start - b.start
 
+/** The start of a document that would fill more than half the budget, or undefined to read it whole. */
+function opening(
+  { body }: FocusDoc,
+  budgetTokens: number,
+  charsPerToken: number
+): Passage | undefined {
+  const cap = Math.floor((budgetTokens * charsPerToken) / 2)
+  if (body.length <= cap) return undefined
+  const space = body.lastIndexOf(" ", cap)
+  return { start: 0, end: space > 0 ? space : cap }
+}
+
 interface Chosen {
   doc: FocusDoc
   /** null: the whole document. */
@@ -134,8 +150,8 @@ interface Chosen {
 /**
  * A focused pack: every hit becomes ranked units (the passages that hold a search term, when they
  * are materially smaller than the body, or else the whole document), and units join best first
- * while they fit. A document's passages share one member. The best unit is the seed: if it does
- * not fit, the request is refused, never truncated.
+ * while they fit. A document's passages share one member. The request is refused when none of them
+ * fits, or when the document it is about does not.
  */
 async function buildFocusedPack(
   db: DatabaseSync,
@@ -143,10 +159,12 @@ async function buildFocusedPack(
   focus: AskFocus,
   budgetTokens: number,
   charsPerToken: number,
-  timezone: string
+  timezone: string,
+  store: boolean
 ): Promise<ContextPack | ContextRefusal> {
   const docs = new Map<string, FocusDoc>()
   const units: { unit: RankedUnit; doc: FocusDoc }[] = []
+  const first: typeof units = []
   const viewOf = (doc: FocusDoc): SourceView | undefined =>
     focus.views?.get(doc.sha256)
   for (const sha256 of hits) {
@@ -157,6 +175,18 @@ async function buildFocusedPack(
       sha256,
       searchScore: focus.searchScores.get(sha256) ?? 0,
       occurredAt: doc.occurredAt,
+    }
+    if (sha256 === focus.about) {
+      const passage = opening(doc, budgetTokens, charsPerToken)
+      first.push({
+        unit: {
+          ...base,
+          score: 0,
+          ...(passage === undefined ? {} : { passage }),
+        },
+        doc,
+      })
+      continue
     }
     const passages = matchingPassages(doc.body, focus.terms)
     if (passages === null)
@@ -184,7 +214,9 @@ async function buildFocusedPack(
   const widestTag = `[M${String(docs.size)}]`
   const chosen = new Map<string, Chosen>()
   let used = estimateTokens(COMPACTION_LEGEND, charsPerToken)
-  for (const { unit, doc } of units) {
+  /** What the best one that does not fit would have come to. */
+  let tooLarge: number | undefined
+  for (const { unit, doc } of [...first, ...units]) {
     const previous = chosen.get(unit.sha256)
     const passages =
       unit.passage === undefined
@@ -206,18 +238,24 @@ async function buildFocusedPack(
           )
     const added = tokens - (previous?.tokens ?? 0)
     if (used + added > budgetTokens) {
-      if (chosen.size === 0)
-        return {
-          refused: true,
-          reason: "seed_too_large",
-          seedTokens: used + added,
-          budgetTokens,
-        }
+      tooLarge ??= used + added
       continue
     }
     used += added
     chosen.set(unit.sha256, { doc, passages, tokens })
   }
+  // One long document leaves out only itself, unless the request is about it.
+  const withoutIt =
+    focus.about !== undefined &&
+    docs.has(focus.about) &&
+    !chosen.has(focus.about)
+  if (tooLarge !== undefined && (chosen.size === 0 || withoutIt))
+    return {
+      refused: true,
+      reason: "seed_too_large",
+      seedTokens: tooLarge,
+      budgetTokens,
+    }
 
   const blocks: PackBlock[] = []
   const members: PackMember[] = []
@@ -253,7 +291,14 @@ async function buildFocusedPack(
       },
     })
   }
-  return finishPack(db, blocks, members, docs.size - chosen.size, charsPerToken)
+  return finishPack(
+    db,
+    blocks,
+    members,
+    docs.size - chosen.size,
+    charsPerToken,
+    store
+  )
 }
 
 /**
@@ -346,7 +391,8 @@ export async function buildAskPack(
       args.focus,
       args.budgetTokens,
       charsPerToken,
-      args.timezone
+      args.timezone,
+      args.store ?? true
     )
   const base = await assembleContext(
     db,

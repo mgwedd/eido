@@ -35,6 +35,8 @@ import {
   removePushSubscription,
   retireUnsupportedPushSubscriptions,
 } from "./push-subscriptions"
+import { suggest } from "./routines/suggestions"
+import type { RoutineContent } from "./routines/suggestions"
 import { auditRows, controlAuthorization, sample, setup } from "./test-fixtures"
 
 function keys() {
@@ -1181,6 +1183,74 @@ describe("alerts that wait for a phone out of reach", () => {
           (row) => row.action === "push.connector_sent.201"
         )
       ).toHaveLength(2)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("says only that a routine has something to show or did not run, each once within the window", async () => {
+    const r = recorded(["one"])
+    try {
+      await Promise.all([
+        r.notifier.notifyRoutine("result"),
+        r.notifier.notifyRoutine("result"),
+        r.notifier.notifyRoutine("not_run"),
+      ])
+      expect(r.sends.map((send) => send.text).sort()).toEqual([
+        '{"v":1,"routine":"not_run"}',
+        '{"v":1,"routine":"result"}',
+      ])
+      // Kept apart at the push service, so a result never replaces a step that did not run.
+      expect(
+        new Set(r.sends.map((send) => send.headers.get("topic"))).size
+      ).toBe(2)
+      expect(
+        auditRows(r.s.db)
+          .map((row) => row.action)
+          .filter((action) => action.startsWith("push.routine_"))
+          .sort()
+      ).toEqual([
+        "push.routine_not_run_sent.201",
+        "push.routine_result_sent.201",
+      ])
+      r.clock.time += 60_000
+      await r.notifier.notifyRoutine("result")
+      expect(r.sends).toHaveLength(3)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("says of more than a routine may run for what it says of a step that did not run", async () => {
+    const r = recorded(["one"])
+    try {
+      await r.notifier.notifyRoutine("more")
+      await r.notifier.notifyRoutine("not_run")
+      expect(r.sends.map((send) => send.text)).toEqual([
+        '{"v":1,"routine":"not_run"}',
+      ])
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("sends nothing for a suggested routine, which can wait on My day", async () => {
+    const r = recorded(["one"])
+    try {
+      const content = {
+        name: "Call",
+        when: { type: "mail", answers: true },
+        steps: [{ do: "todo", title: "Call" }],
+        alert: false,
+      } satisfies RoutineContent
+      suggest(r.s.db, "claude", content, r.clock.time, new Set())
+      r.notifier.notifyPending()
+      r.clock.time += 60_000
+      await r.notifier.flushDue()
+      expect(r.sends).toEqual([])
     } finally {
       r.notifier.close()
       r.s.cleanup()

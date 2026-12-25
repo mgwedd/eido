@@ -82,7 +82,7 @@ ADR 0023 decides what the remote assistant gets and may do. The connector, the r
 
 ## Amendment: request keys and lifetimes
 
-Every proposing tool requires a `request_key`, made up by the client before its first try. The same call with the same key answers with the proposal it made, as it is now, so a client that lost an answer asks again instead of guessing. A key that comes back with anything else is an error. The server adds the key to each of those tools and checks it before the tool reads anything, so no tool can leave it out.
+Every tool that proposes a change requires a `request_key`, made up by the client before its first try. The same call with the same key answers with the proposal it made, as it is now, so a client that lost an answer asks again instead of guessing. A key that comes back with anything else is an error. The server adds the key to each of those tools and checks it before the tool reads anything, so no tool can leave it out.
 
 A proposal lapses when nobody decides it in the time its kind has, when the event it changes begins, or when someone writes in the conversation it answers (`docs/gate-executor.md`). `proposal_status` says `lapsed` with a reason code, and `lapsesAt` for one that waits.
 

@@ -1,5 +1,5 @@
 import type { Intent } from "@eido/schemas"
-import { localDateTime, momentAt, parseTime } from "../brief/local-time"
+import { localDateTime, momentAt, parseTime } from "@eido/schemas"
 import type { ProposalFailure } from "./prompt"
 
 // The times a model writes into an intent. An intent carries moments, each an RFC 3339 time with an

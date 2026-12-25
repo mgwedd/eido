@@ -728,6 +728,20 @@ describe("Bridge writers through the executor", () => {
     expect(w.fake.mailboxes.get("INBOX")?.messages).toHaveLength(1)
   })
 
+  it("moves nothing when several messages have the approved Message-ID", async () => {
+    const w = await world(undefined, [
+      { uid: 6, raw: planted, flags: [] },
+      { uid: 7, raw: original, flags: [] },
+    ])
+    const id = w.propose(
+      sample("email.trash", { messageIds: ["<original@example.invalid>"] })
+    )
+    approve(w, id)
+    expect(await w.run(id)).toEqual({ ok: false, code: "message_id_shared" })
+    expect(writes(w.fake)).toEqual([])
+    expect(w.fake.mailboxes.get("INBOX")?.messages).toHaveLength(2)
+  })
+
   it("moves nothing when a fallback id names a UID the folder does not hold", async () => {
     const w = await world()
     const id = w.propose(

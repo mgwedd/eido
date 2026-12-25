@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiRoutineTry",
+  "description": "What one try of a routine came to, step by step.",
+  "type": "object",
+  "properties": {
+    "steps": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "title": "CoreApiRoutineTryStep",
+        "type": "object",
+        "properties": {
+          "do": {
+            "type": "string",
+            "enum": ["brief", "ask", "write", "email", "todo"]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["done", "nothing", "runs", "waits", "not_run"]
+          },
+          "confirm": {
+            "type": "string",
+            "enum": ["tap", "passkey"]
+          },
+          "why": {
+            "$ref": "routine-why.schema.json"
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "intent": {
+            "type": "object"
+          }
+        },
+        "required": ["do", "outcome"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["steps"],
+  "additionalProperties": false
+}

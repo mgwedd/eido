@@ -265,6 +265,7 @@ describe("what the owner is told a signature switches on again", () => {
         "propose_things_project",
         "propose_reminder",
         "propose_reminder_complete",
+        "propose_routine",
       ].sort()
     )
   })

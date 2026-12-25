@@ -1,13 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateLapseReason",
-  "description": "Why a proposal lapsed before it ran: nobody decided it in the time its kind has (KIND_LIFETIME), the event it changes has begun, someone wrote in the conversation since it was proposed, or it was approved and could not run for a day.",
+  "description": "Why a proposal lapsed before it ran: nobody decided it in the time its kind has (KIND_LIFETIME), the event it changes has begun, someone wrote in the conversation since it was proposed, it was approved and could not run for a day, its routine made a newer one, or the owner changed or deleted that routine.",
   "type": "string",
   "enum": [
     "lapsed_waited",
     "lapsed_event_began",
     "lapsed_moved_on",
-    "lapsed_approval_old"
+    "lapsed_approval_old",
+    "lapsed_replaced",
+    "lapsed_routine_changed"
   ],
   "maxLength": 32
 }

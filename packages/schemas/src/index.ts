@@ -299,6 +299,30 @@ export {
   validateStackModelRequest,
   validateStackSettings,
   validateStackSettingsWrite,
+  validateCoreApiRoutineDraft,
+  validateCoreApiRoutineDraftRequest,
+  validateCoreApiRoutineRun,
+  validateCoreApiRoutineTry,
+  validateCoreApiRoutineTryRequest,
+  validateCoreApiRoutines,
+  validateGateIntentRoutine,
+  validateGateRoutine,
+  validateGateRoutineAlertRequest,
+  validateGateRoutineCheck,
+  validateGateRoutineCheckRequest,
+  validateGateRoutineInForce,
+  validateGateRoutineList,
+  validateGateRoutinePeople,
+  validateGateRoutineProposal,
+  validateGateRoutineProposeRequest,
+  validateGateRoutineSlot,
+  validateGateRoutineStep,
+  validateGateRoutineSuggestion,
+  validateGateRoutineSuggestionAnswer,
+  validateGateRoutineWhen,
+  validateGateRoutinesValue,
+  validateGateRoutinesView,
+  validateRoutineWhy,
 } from "./generated/validators"
 export { validateConnectorManifest } from "./manifest"
 export { manifestFacts } from "./manifest-facts"
@@ -509,9 +533,56 @@ export {
   APPROVAL_LASTS_MS,
   KIND_LIFETIME,
   LAPSE_REASONS,
+  isFinalLapse,
   isLapseReason,
   lapseOf,
 } from "./lifetimes"
 export type { Lifetime } from "./lifetimes"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"
+export {
+  addDays,
+  datesOnEarth,
+  daysBetween,
+  FIRST_ZONE,
+  isCalendarDate,
+  LAST_ZONE,
+  localDateTime,
+  localInstant,
+  localParts,
+  momentAt,
+  parseTime,
+} from "./local-time"
+export type { LocalParts } from "./local-time"
+export {
+  BRIEF_ROUTINE,
+  EVENT_RUNS_A_DAY,
+  FIRST_ROUTINES,
+  MOST_DAYS_BEFORE,
+  fromPeople,
+  mailEntryProblem,
+  routineProblem,
+  routinesProblem,
+} from "./routines/model"
+export { blanksProblem, dateInWords, fillBlanks } from "./routines/blanks"
+export type { BlankFacts } from "./routines/blanks"
+export {
+  dueEverywhere,
+  endedBy,
+  lastRun,
+  nextRun,
+  parseSlot,
+  routineSlot,
+  runsOn,
+} from "./routines/schedule"
+export type { RoutineRun } from "./routines/schedule"
+export {
+  ROUTINE_WHY_WORDS,
+  endsInWords,
+  ordinal,
+  routineSentence,
+  stepInWords,
+  timeInWords,
+  whenInWords,
+} from "./routines/words"
+export type { RoutineBlank, RoutinePart } from "./routines/words"

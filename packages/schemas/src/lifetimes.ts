@@ -60,11 +60,23 @@ export const LAPSE_REASONS = {
   lapsed_event_began: "The event has begun",
   lapsed_moved_on: "The conversation moved on",
   lapsed_approval_old: "It could not run within a day of your approval",
+  lapsed_replaced: "Its routine made a newer one",
+  lapsed_routine_changed: "You changed or deleted its routine",
 } as const satisfies Record<GateLapseReason, string>
 
 export function isLapseReason(reason: unknown): reason is GateLapseReason {
   return typeof reason === "string" && Object.hasOwn(LAPSE_REASONS, reason)
 }
+
+const FINAL: readonly GateLapseReason[] = [
+  "lapsed_event_began",
+  "lapsed_replaced",
+  "lapsed_routine_changed",
+]
+
+/** Whether one that lapsed for this reason has no use any more, so it is not put up again. */
+export const isFinalLapse = (reason: GateLapseReason): boolean =>
+  FINAL.includes(reason)
 
 const DAY_MS = 86_400_000
 

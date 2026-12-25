@@ -2,6 +2,7 @@ import { validateIntent } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import MailComposer from "nodemailer/lib/mail-composer"
 import { simpleParser } from "mailparser"
+import { payloadHash } from "./canonical"
 import type { UpstreamRequest, UpstreamWriter } from "./executor"
 
 // Gmail write adapters for the executor. They hold no token: the gate's write transport adds the

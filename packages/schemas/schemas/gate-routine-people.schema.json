@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutinePeople",
+  "description": "Whose mail a routine listens for: the name the owner sees, and the addresses and domains it stands for, matched as the access rules match them (ADR 0023).",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "match": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "type": "string", "minLength": 3, "maxLength": 254 }
+    }
+  },
+  "required": ["name", "match"],
+  "additionalProperties": false
+}

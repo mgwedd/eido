@@ -8,9 +8,12 @@ import { captureNarrowing } from "./control-checkpoint"
 // signature, one whole value per target. A row can never be worth more than the signature under
 // it: whoever reads one checks again that it lets through no more than what was signed, the
 // control checkpoint covers the rows, and signing the setting again deletes its row
-// (control-approvals.ts).
+// (control-approvals.ts). The routines are kept the same way (ADR 0026). They open nothing, since
+// each step is decided by the rules when it runs, so no signature is ever under theirs.
 
-const ACTION = "access.narrowed"
+/** What a target's rows are called in the log: a changed routine is no access taken away. */
+const actionOf = (target: string) =>
+  target === "routines" ? "routines.changed" : "access.narrowed"
 
 /** A stored narrowing that is not the one the gate last wrote, so its setting cannot be trusted. */
 export class NarrowingUnverified extends Error {
@@ -51,7 +54,7 @@ export function storeNarrowing(
   const base = latestSignature(db, target)?.id
   const { seq } = append(db, {
     actor: "owner",
-    action: ACTION,
+    action: actionOf(target),
     target,
     detailHash: detail(hash, base),
   })
@@ -65,6 +68,15 @@ export function storeNarrowing(
     baseApprovalId: base ?? null,
     auditSeq: seq,
   })
+}
+
+/** What a stored text holds, or undefined when it is no JSON, which no value of the gate's is. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -83,7 +95,7 @@ export function storedNarrowing(db: DatabaseSync, target: string): unknown {
     .prepare(
       "SELECT seq, detail_hash FROM audit_log WHERE action = ? AND target = ? AND seq > ? ORDER BY seq DESC LIMIT 1"
     )
-    .get(ACTION, target, signed?.auditSeq ?? 0)
+    .get(actionOf(target), target, signed?.auditSeq ?? 0)
   if (row === undefined && written === undefined) return undefined
   if (
     row === undefined ||
@@ -93,7 +105,8 @@ export function storedNarrowing(db: DatabaseSync, target: string): unknown {
   )
     throw new NarrowingUnverified(target)
   const text = String(row["payload_json"])
-  const value: unknown = JSON.parse(text)
+  const value = parsed(text)
+  if (value === undefined) throw new NarrowingUnverified(target)
   const hash = payloadHash(value)
   if (
     canonicalize(value) !== text ||

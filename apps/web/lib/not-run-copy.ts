@@ -112,6 +112,9 @@ const REASONS: Readonly<
   service_changed: () => ({
     text: "The conversation switched between iMessage and SMS after you approved this, so nothing was sent. Ask for it again.",
   }),
+  message_id_shared: (place) => ({
+    text: `Several emails in ${place} share the id of this one, so eido could not tell which to move. Nothing changed. Move it in ${place}.`,
+  }),
   sender_changed: () => ({
     text: "The account it sends from changed since you approved it, so nothing was sent. Ask for it again.",
   }),

@@ -164,6 +164,33 @@ describe("when it lapses", () => {
     expect(page.text()).not.toContain("Nothing is done then")
   })
 
+  test.each([
+    [
+      "one eido asked for",
+      undefined,
+      "You can propose it again, unless its event has begun.",
+    ],
+    [
+      "one of a routine",
+      { id: "water-the-plants", name: "Water the plants" },
+      "The next run of its routine makes a new one.",
+    ],
+  ])("the tip on %s says how it can come back", async (_, routine, after) => {
+    serve({
+      intents: [todo],
+      prepared: {
+        lapsesAt: "2026-10-17T15:10:00.000Z",
+        ...(routine === undefined ? {} : { routine }),
+      },
+    })
+    await show()
+    await shows("Lapses ")
+    await page.press("What lapsing means")
+    expect(
+      document.querySelector('[data-slot="popover-content"]')?.textContent
+    ).toBe(`Nothing is done then, and it stops waiting. ${after}`)
+  })
+
   test("a card the gate gives no time for says nothing", async () => {
     serve({ intents: [todo] })
     await show()
@@ -318,6 +345,7 @@ describe("what lapsed, below what waits", () => {
     expect(fold()?.textContent).toBe("1 lapsed")
     forgetQueue()
     serve({})
+    forgetQueue()
     await show({ params: { intent: "x" } })
     expect(fold()).toBeUndefined()
   })

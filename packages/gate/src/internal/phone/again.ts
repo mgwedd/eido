@@ -30,6 +30,11 @@ const REFUSALS = {
     "eido was restored from a backup since, so this may have been done already"
   ),
   began: lapsedReply("lapsed_event_began"),
+  over: apiError(
+    409,
+    "lapsed",
+    "Its routine made a newer one, or you changed it since"
+  ),
   invalid_payload: apiError(
     422,
     "invalid_request",

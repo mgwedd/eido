@@ -128,6 +128,9 @@ test("who asked comes from what the gate says about the proposal", () => {
   expect(whoAsked({ origin: "reactive" })).toBe("You asked")
   expect(whoAsked({ origin: "proactive" })).toBe("eido suggests it")
   expect(whoAsked({ origin: "task" })).toBe("eido suggests it")
+  expect(
+    whoAsked({ origin: "task", routine: { id: "note", name: "Note" } })
+  ).toBe("Your routine asked")
 })
 
 test("a row says when only for what was asked before today", () => {

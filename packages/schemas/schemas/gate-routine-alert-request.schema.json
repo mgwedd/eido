@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineAlertRequest",
+  "description": "Body of POST /routines/:id/alert on the gate's data-plane listener: a run has something to show (`result`), a step of it did not run (`not_run`), or more came in a day than the routine may run for (`more`). The alert says no more than that.",
+  "type": "object",
+  "properties": {
+    "slot": {
+      "$ref": "gate-routine-slot.schema.json"
+    },
+    "about": {
+      "type": "string",
+      "enum": ["result", "not_run", "more"]
+    }
+  },
+  "required": ["slot", "about"],
+  "additionalProperties": false
+}

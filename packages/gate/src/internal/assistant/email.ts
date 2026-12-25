@@ -1,10 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { Intent } from "@eido/schemas"
-import { GMAIL_CONNECTOR, gmailSendWriter } from "../gmail-writers"
 import { intentStatus, propose, recentRemoteTwin, transition } from "../intents"
-import { payloadHash } from "../canonical"
-import { encodedField, readsAsWritten } from "../mail-read-back"
+import { encodedField } from "../mail-read-back"
 import type { MailSender } from "../mail-senders"
+import { sendsExactly } from "../sends-exactly"
 import { bindRequestKey, findRequestKey } from "../request-keys"
 import type { RequestKey } from "../request-keys"
 import {
@@ -18,7 +16,7 @@ import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
 import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
-import { holdsUnseen, withoutEmoji } from "../unseen"
+import { unseenProblem } from "../unseen"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
 // accounts. The owner reads all of it in eido and signs that one email, unless their access rules
@@ -64,23 +62,10 @@ export const EMAIL_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-/** Enough blank space to push text out of sight on a card. */
-const GAP = /(?:[^\S\n]*\n){6}|[^\S\n]{21}/u
-
-/** Enough stacked marks to draw over the text around them. */
-const STACKED = /\p{M}{4}/u
-
 /** Refuses text the owner would not see on the card as it is sent. */
 function visible(key: string, text: string): string {
-  const plain = withoutEmoji(text)
-  if (holdsUnseen(plain.replaceAll("\n", "")))
-    throw new ArgumentError(
-      `${key} holds a tab, a control character or an invisible one; use plain text`
-    )
-  if (STACKED.test(plain))
-    throw new ArgumentError(`${key} holds stacked marks; use plain text`)
-  if (GAP.test(plain))
-    throw new ArgumentError(`${key} holds a long run of blank space`)
+  const problem = unseenProblem(text)
+  if (problem !== undefined) throw new ArgumentError(`${key} ${problem}`)
   return text
 }
 
@@ -138,7 +123,7 @@ function draftOf(args: Args) {
 }
 
 /** The account to send from, or what to tell the assistant when there is none or it must say. */
-function chosenSender(
+export function chosenSender(
   senders: readonly MailSender[],
   account: string | undefined
 ): MailSender | ToolResult {
@@ -187,22 +172,6 @@ function keepRequestKey(
     bindRequestKey(db, party, requestKey, intentId)
 }
 
-type EmailSend = Extract<Intent, { kind: "email.send" }>
-
-/** Whether whoever gets this email would read exactly what the owner is shown. */
-async function readsBack(
-  connector: string,
-  written: EmailSend
-): Promise<boolean> {
-  if (connector !== GMAIL_CONNECTOR)
-    return readsAsWritten({ ...written.args, text: written.args.body })
-  const built = await gmailSendWriter.buildRequest(written)
-  const back = await gmailSendWriter
-    .intentFromRequest(built, connector)
-    .catch(() => undefined)
-  return back !== undefined && payloadHash(back) === payloadHash(written)
-}
-
 /** Stores one email for the owner to approve, or sends it when their rules let it go. */
 export async function proposeEmail(
   rawArgs: Args,
@@ -224,7 +193,7 @@ export async function proposeEmail(
   })
   // The executor sends only a message that reads back as exactly what was signed, so one that
   // would not is refused now and not after the owner approved it.
-  if (!(await readsBack(sender.connector, counted())))
+  if (!(await sendsExactly(sender.connector, counted())))
     return {
       outcome: "refused",
       message:

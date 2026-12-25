@@ -1,4 +1,4 @@
-import { addDays, localDateTime, localParts } from "../brief/local-time"
+import { addDays, localDateTime, localParts } from "@eido/schemas"
 
 // The one place that turns moments into the owner's own day and clock for a prompt. A model is
 // never handed a UTC time to convert: it would take the UTC date for the owner's, which is a day

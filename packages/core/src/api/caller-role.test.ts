@@ -202,6 +202,10 @@ describe("permissionsFor", () => {
     ["PATCH", "/conversations", []],
     ["GET", "/things/todos", ["approval:decide"]],
     ["POST", "/access/try", ["approval:decide"]],
+    ["GET", "/routines", ["approval:decide"]],
+    ["POST", "/routines/try", ["approval:decide"]],
+    ["POST", "/routines/draft", ["approval:decide"]],
+    ["POST", "/routines", []],
     ["GET", "/password-notice", ["approval:decide"]],
     ["POST", "/password-notice", ["approval:decide"]],
   ])("%s %s needs %j", (method, path, needed) => {

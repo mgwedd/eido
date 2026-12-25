@@ -1,5 +1,6 @@
 import { LAPSE_REASONS, isLapseReason, validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
+import { RESTORED_REASON } from "./control-db"
 import { AGAIN_REASON, CLOSED_REASON, RENEWED } from "./intents"
 import {
   RESOLVED_HAPPENED,
@@ -7,7 +8,6 @@ import {
   SETTLED_REASONS,
   isSettledReason,
 } from "./settled-reasons"
-import { RESTORED_REASON } from "./control-db"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
   gmail: "Gmail",

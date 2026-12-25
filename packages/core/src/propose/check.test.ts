@@ -33,6 +33,33 @@ describe("checkReply references", () => {
     })
   })
 
+  test("a kind without a hash names no message whose id another one had first", () => {
+    const trash = (referable: typeof context.referable) =>
+      checkReply(
+        reply({ kind: "email.trash", args: { messageIds: ["m-1"] } }),
+        { kinds: new Set(["email.trash"]), referable },
+        5
+      )
+    const [first] = context.referable
+    expect(trash(context.referable)).toMatchObject({ ok: true })
+    const second = {
+      tag: "[M2]",
+      messageId: "m-1",
+      messageSha256: "b".repeat(64),
+      shared: true as const,
+    }
+    for (const referable of [[second], first ? [first, second] : []])
+      expect(trash(referable)).toEqual({
+        ok: false,
+        failures: [
+          {
+            code: "unknown_reference",
+            path: "$.intents[0].args.messageIds[0]",
+          },
+        ],
+      })
+  })
+
   test("a draft replying to a message outside the pack is refused", () => {
     const checked = checkReply(
       reply({

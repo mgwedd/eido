@@ -58,6 +58,23 @@ function counterparty(
   return null
 }
 
+/** Everyone a mail's headers name, with the address that goes with the name. */
+export function namedPeople(
+  addresses: readonly Row[],
+  names: readonly Row[]
+): { role: string; name: string; address: string }[] {
+  return ["from", "to", "cc"].flatMap((role) => {
+    const held = addresses.filter((row) => text(row, "role") === role)
+    const runs = nameRuns(names, role)
+    if (runs.length !== held.length) return []
+    return runs.map((name, place) => ({
+      role,
+      name,
+      address: (held[place] && text(held[place], "address")) ?? "",
+    }))
+  })
+}
+
 /** `counterparty` over the index, with its two statements prepared once for a run of rows. */
 export function counterpartyReader(
   db: DatabaseSync

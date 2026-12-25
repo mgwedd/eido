@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 28
+export const SCHEMA_VERSION = 29
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -595,6 +595,12 @@ CREATE TRIGGER mail_checks_no_delete BEFORE DELETE ON mail_checks
 BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
 UPDATE cursors SET cursor = '0'
   WHERE connector = 'proton' AND stream NOT LIKE 'sent-%';
+`,
+  // v29: `content_hash` is over what a Proton mail says and brings, whatever the hosts on its way
+  // wrote around that, to know the mail again: one stored before this is known by its title, text
+  // and date.
+  `
+ALTER TABLE mail_message_facts ADD COLUMN content_hash TEXT CHECK (length(content_hash) = 64);
 `,
 ]
 

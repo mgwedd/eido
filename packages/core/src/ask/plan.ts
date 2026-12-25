@@ -1,4 +1,4 @@
-import { addDays, momentAt } from "../brief/local-time"
+import { addDays, momentAt } from "@eido/schemas"
 import type { DateBound, Period } from "../index/search"
 import type { SearchPlan } from "./types"
 

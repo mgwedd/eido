@@ -214,6 +214,14 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/password-notice$/,
     anyOf: ["approval:decide"],
   },
+  // The routines are the owner's: what each found, a try over their own material, and a sentence
+  // turned into one (ADR 0026). None of them saves or changes a routine.
+  { methods: ["GET"], path: /^\/routines$/, anyOf: ["approval:decide"] },
+  {
+    methods: ["POST"],
+    path: /^\/routines\/(try|draft)$/,
+    anyOf: ["approval:decide"],
+  },
   // An owner-only read: the names of the to-dos waiting approvals are about. Only the person who
   // decides approvals has a use for them, so the assistant role is refused.
   {
