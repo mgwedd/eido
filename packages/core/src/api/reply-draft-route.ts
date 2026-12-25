@@ -99,12 +99,14 @@ export type ReplyDraftResult =
 
 /**
  * Drafts a reply for the obligation with this id (from a validated `CoreApiReplyDraftRequest`):
- * the model's, or `body` when the owner picked a text, sent rather than saved with `send`.
+ * the model's, or `body` when the owner picked a text, sent rather than saved with `send`. Only a
+ * draft the owner asks for is shaped by their memories.
  */
 export type ReplyDrafter = (
   obligationId: number,
-  body?: string,
-  send?: boolean
+  body: string | undefined,
+  send: boolean | undefined,
+  role: "owner" | "assistant"
 ) => Promise<ReplyDraftResult>
 
 interface Obligation {
@@ -473,11 +475,16 @@ async function draft(
  * open), draft_exists (a text was sent while the thread has a live draft), connector_paused,
  * no_draft, and busy when the hourly draft limit is reached.
  */
-export function createReplyDrafter(deps: ReplyDraftDeps): ReplyDrafter {
+export function createReplyDrafter({
+  memory,
+  ...rest
+}: ReplyDraftDeps): ReplyDrafter {
   // Per thread, the tail of the calls running for it: a call starts once the one before settled.
   const running = new Map<string, Promise<unknown>>()
 
-  return async (id, body, send = false) => {
+  return async (id, body, send = false, role) => {
+    const deps: ReplyDraftDeps =
+      role === "owner" && memory !== undefined ? { ...rest, memory } : rest
     const obligation = readObligation(deps.db, id)
     if (obligation === undefined)
       return { ok: false, code: "not_found", message: "no such obligation" }

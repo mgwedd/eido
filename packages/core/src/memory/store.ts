@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import type { Logger } from "@eido/schemas"
-import { leaveOutTurns } from "../conversation/left-out"
+import { TURN_IN_USE_SQL, leaveOutTurns } from "../conversation/left-out"
 import type { ConversationStore } from "../conversation/store"
 import { writeQueueFor } from "../db/write-queue"
+import { repeatedIn } from "./repeats"
 import { MEMORY_LIMIT, memoryText, sameWords, suggestsRule } from "./text"
 import type { Memory, MemorySaved, MemoryStore } from "./types"
 
@@ -100,19 +101,43 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
   }
 
   /**
+   * The turns still in use that hold a memory's words, each with the answer it got: nothing links
+   * them when the words were said before they were kept, or in a question that saved nothing.
+   */
+  function turnsThatRepeat(memory: Memory, except?: string): string[] {
+    const repeated = repeatedIn([memory])
+    const turns = db
+      .prepare(
+        `SELECT id, conversation_id, role, text FROM conversation_turns WHERE ${TURN_IN_USE_SQL} ORDER BY conversation_id, seq`
+      )
+      .all()
+    return turns.flatMap((turn, at) => {
+      if (turn["id"] === except || repeated(String(turn["text"])).length === 0)
+        return []
+      const next = turns[at + 1]
+      const answered =
+        turn["role"] === "user" &&
+        next?.["role"] === "assistant" &&
+        next["conversation_id"] === turn["conversation_id"]
+      return [turn, ...(answered ? [next] : [])].map(({ id }) => String(id))
+    })
+  }
+
+  /**
    * Everything made with the memory as it was, but for the turn that changes it. Runs inside the
    * transaction that deletes or changes it. A turn made with two memories goes with either.
    */
   function forgetUses(id: string, except?: string): void {
-    const turns = db
+    const memory = get(id)
+    const linked = db
       .prepare("SELECT turn_id FROM memory_turns WHERE memory_id = ?")
       .all(id)
       .map((row) => String(row["turn_id"]))
     db.prepare("DELETE FROM memory_turns WHERE memory_id = ?").run(id)
-    leaveOutTurns(
-      db,
-      turns.filter((turn) => turn !== except)
-    )
+    leaveOutTurns(db, [
+      ...linked.filter((turn) => turn !== except),
+      ...(memory === undefined ? [] : turnsThatRepeat(memory, except)),
+    ])
     // What a model made of it for the access rules. The key is `unitKey`'s, and the topics and
     // summaries go with the row.
     db.prepare("DELETE FROM access_items WHERE item = ?").run(`memories:${id}`)
