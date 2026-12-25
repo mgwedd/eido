@@ -229,7 +229,7 @@ final class ApprovalModel {
     static func readingMessage(_ problem: ApprovalProblem) -> String {
         switch problem {
         case .offline: "Can't reach your Mac."
-        case .refused: "Eido turned this down."
+        case .refused: "eido turned this down."
         default: problem.message
         }
     }
@@ -301,7 +301,7 @@ final class ApprovalModel {
                 changed()
             default:
                 if await refused() { return }
-                notice = Notice(text: "Eido could not turn this down. It still waits for you.")
+                notice = Notice(text: "eido could not turn this down. It still waits for you.")
             }
         }
     }

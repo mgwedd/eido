@@ -32,9 +32,9 @@ struct VoiceTurnClient: Sendable {
 enum VoiceReply {
     static let notSetUp = "Open Eido on this iPhone to set it up first."
     static let signIn = "Open Eido to sign in, then ask again."
-    static let unreachable = "I can't reach Eido right now."
-    static let failed = "Eido couldn't answer that right now."
-    static let empty = "What do you want to ask Eido?"
+    static let unreachable = "I can't reach eido right now."
+    static let failed = "eido couldn't answer that right now."
+    static let empty = "What do you want to ask eido?"
 
     /// Core is asked nothing until the gate says that this iPhone's session is running. Without that
     /// word, also when the gate can't be reached, the owner has to open the app.
@@ -73,13 +73,13 @@ enum VoiceReply {
 /// to change anything is answered in words and never acted on.
 struct AskEidoIntent: AppIntent {
     static let title: LocalizedStringResource = "Ask Eido"
-    static let description = IntentDescription("Ask Eido a question and hear the answer.")
+    static let description = IntentDescription("Ask eido a question and hear the answer.")
     static let openAppWhenRun = false
     /// The answer can quote mail, so the iPhone itself must be unlocked. An unlocked Apple Watch does
     /// not stand in for it.
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
-    @Parameter(title: "Question", requestValueDialog: "What do you want to ask Eido?")
+    @Parameter(title: "Question", requestValueDialog: "What do you want to ask eido?")
     var question: String
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {

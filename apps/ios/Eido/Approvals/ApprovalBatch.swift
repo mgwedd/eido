@@ -159,7 +159,7 @@ enum BatchRules {
 
     static func refusal(_ reason: String?, name: String?) -> String {
         [
-            reason == "duplicate" ? "One of them was in the list twice." : "Eido refused the approval.",
+            reason == "duplicate" ? "One of them was in the list twice." : "eido refused the approval.",
             name.map { "It was \u{201C}\($0)\u{201D}." }, "Nothing was approved.",
         ].compactMap { $0 }.joined(separator: " ")
     }

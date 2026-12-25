@@ -479,11 +479,11 @@ struct ApprovalWordsTests {
     @Test("the outcome never claims more than the gate reported", arguments: [
         (DecisionResult.Execution.executed, "email.send", "Sent."),
         (.executed, "things.add_todo", "Done."),
-        (.refused, "email.send", "Eido refused it. Nothing was sent."),
-        (.refused, "file.move", "Eido refused it. Nothing was changed."),
+        (.refused, "email.send", "eido refused it. Nothing was sent."),
+        (.refused, "file.move", "eido refused it. Nothing was changed."),
         (.failed, "email.send", "It did not go through. What eido did says why and what to do."),
         (.unknown, "email.reply", "Approved, but eido can't tell whether the email was sent. Look in Sent before you try again."),
-        (.unknown, "calendar.create", "Eido can't tell whether this went through. Check where it was going. Eido won't do it again."),
+        (.unknown, "calendar.create", "eido can't tell whether this went through. Check where it was going. eido won't do it again."),
     ])
     func outcomes(execution: DecisionResult.Execution, kind: String, text: String) {
         let outcome = ApprovalOutcome.approved(execution, kind: kind)

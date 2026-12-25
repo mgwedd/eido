@@ -29,7 +29,7 @@ enum PushNotice: Equatable {
         switch self {
         case .nothingWaiting: "That approval was already decided, or is no longer waiting."
         case .unreachable: "Can't reach your Mac. Check that Tailscale is connected and tap the notification again."
-        case .sessionEnded: "Your session ended. Unlock Eido and tap the notification again."
+        case .sessionEnded: "Your session ended. Unlock eido and tap the notification again."
         }
     }
 }

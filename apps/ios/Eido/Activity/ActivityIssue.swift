@@ -111,16 +111,16 @@ struct ActivityIssue: Equatable, Sendable {
         let email = ActivityWords.sendsEmail(item.kind)
         if remedy(item) == .nothing {
             return "This may have gone through, but eido could not record it. "
-                + "Check \(email ? "Sent in \(place)" : place). Eido won't do it again."
+                + "Check \(email ? "Sent in \(place)" : place). eido won't do it again."
         }
         return email
-            ? "Eido can't tell whether this email was sent. Look in Sent in \(place), then say which. Eido won't send it again."
-            : "Eido can't tell whether this went through. Check \(place), then say which. Eido won't do it again."
+            ? "eido can't tell whether this email was sent. Look in Sent in \(place), then say which. eido won't send it again."
+            : "eido can't tell whether this went through. Check \(place), then say which. eido won't do it again."
     }
 
     private static func otherwise(_ ending: ActivityOutcome, place: String) -> String {
         ending == .refused
-            ? "Eido would not run it, so nothing was sent. Try again, or ask for it again."
+            ? "eido would not run it, so nothing was sent. Try again, or ask for it again."
             : "It did not go through. Check \(place) before you ask again."
     }
 
@@ -163,18 +163,18 @@ struct ActivityIssue: Equatable, Sendable {
             Reason(text: "\(place) is not fully set up on your Mac, so nothing was sent. Check its connection, then try again.",
                    needs: .connector)
         case "unknown_writer":
-            Reason(text: "Eido is not set up to do this with \(place). Nothing was sent. Check its connection, then try again.",
+            Reason(text: "eido is not set up to do this with \(place). Nothing was sent. Check its connection, then try again.",
                    needs: .connector)
         case "file_helper_unavailable":
             Reason(text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders, then try again.",
                    needs: .folders)
         case "root_not_allowed":
-            Reason(text: "Eido may not change that folder. Nothing changed. Allow the folder, then try again.",
+            Reason(text: "eido may not change that folder. Nothing changed. Allow the folder, then try again.",
                    needs: .folders)
         case "missing_approval":
             Reason(text: "The passkey that approved it no longer counts, so nothing was sent. Ask for it again and approve it with a current passkey.")
         case "invalid_restore_source":
-            Reason(text: "Eido could not match this to the message it moved to the trash. Nothing was sent. Restore the message in \(place).")
+            Reason(text: "eido could not match this to the message it moved to the trash. Nothing was sent. Restore the message in \(place).")
         case "item_changed":
             Reason(text: "The item changed in \(place) after you approved this, so eido left it alone. Ask for the change again.")
         case "old_text_not_kept":
@@ -184,12 +184,12 @@ struct ActivityIssue: Equatable, Sendable {
         case "automation_denied":
             Reason(text: "Your Mac does not let eido use \(place), so nothing was sent. Allow it under Automation in Privacy & Security on the Mac, then ask again.")
         case "conversation_not_allowed":
-            Reason(text: "Eido may not write to that conversation. Nothing was sent. Allow the conversation, then ask again.",
+            Reason(text: "eido may not write to that conversation. Nothing was sent. Allow the conversation, then ask again.",
                    needs: .conversations)
         case "conversation_not_found":
             Reason(text: "The conversation is no longer in Messages, so nothing was sent. Send it yourself in Messages.")
         case "conversation_not_direct":
-            Reason(text: "Eido writes to one person at a time, and this is a group. Nothing was sent. Send it yourself in Messages.")
+            Reason(text: "eido writes to one person at a time, and this is a group. Nothing was sent. Send it yourself in Messages.")
         case "participants_changed":
             Reason(text: "The people in the conversation changed after you approved this, so nothing was sent. Ask for it again.")
         case "service_changed":
@@ -216,7 +216,7 @@ struct ActivityIssue: Equatable, Sendable {
             Reason(text: "The allowed folder was moved or replaced, so nothing changed. Allow it again, then ask again.",
                    needs: .folders)
         case "file_root_not_approved":
-            Reason(text: "Eido may not change that folder. Nothing changed. Allow the folder, then ask again.",
+            Reason(text: "eido may not change that folder. Nothing changed. Allow the folder, then ask again.",
                    needs: .folders)
         default: nil
         }

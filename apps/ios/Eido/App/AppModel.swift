@@ -305,7 +305,7 @@ final class AppModel {
                 open(until: ends)
                 return
             }
-            let ends = try await signIn(to: gate, at: origin, reason: "Unlock Eido")
+            let ends = try await signIn(to: gate, at: origin, reason: "Unlock eido")
             guard asked == turn else {
                 // The owner locked the app again meanwhile, so this session goes too.
                 await endSession(at: origin)
@@ -415,7 +415,7 @@ final class AppModel {
             let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
             let challenge = try await gate.enrolOptions(code: code)
             if dependencies.store.unsettled != nil { mayHaveLostRecoveryKey = true }
-            let registration = try await newKey(for: challenge, at: origin, reason: "Enrol this iPhone with Eido")
+            let registration = try await newKey(for: challenge, at: origin, reason: "Enrol this iPhone with eido")
             let answer = try await send(.enrolment, to: origin) {
                 try await gate.enrol(code: code, registration: registration)
             }
@@ -667,7 +667,7 @@ final class AppModel {
         do {
             let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
             let challenge = try await gate.recoverOptions(recoveryKey: key)
-            let registration = try await newKey(for: challenge, at: origin, reason: "Recover Eido on this iPhone")
+            let registration = try await newKey(for: challenge, at: origin, reason: "Recover eido on this iPhone")
             let completed = try await send(.recovery, to: origin) {
                 try await gate.recoverComplete(recoveryKey: key, registration: registration)
             }

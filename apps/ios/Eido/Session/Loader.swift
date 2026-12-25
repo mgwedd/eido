@@ -21,7 +21,7 @@ enum LoadProblem: Equatable, Sendable {
     var message: String {
         switch self {
         case .offline: "Can't reach your Mac."
-        case .refused: "Eido turned this down."
+        case .refused: "eido turned this down."
         case .failed: "This could not be loaded."
         }
     }
