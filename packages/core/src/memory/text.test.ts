@@ -63,6 +63,27 @@ describe("memoryText", () => {
     "Member id AB12CD",
     "SSN 123-45-6789",
     "My number is 123 45 6789",
+    "My alarm code is 12:34",
+    "My alarm code is 48.21",
+    "I log in at 48:21",
+    "The alarm is 4821",
+    "My door is 48.21",
+    "My door code is four eight two one",
+    "The safe opens with 12 right 30 left",
+    "The safe opens with twelve right thirty left",
+    "4821 opens the gate",
+    "My pass is swordfish",
+    "My pass for netflix is swordfish",
+    "Swordfish is my netflix pass",
+    "My netflix login is bob / swordfish",
+    "My security answer is Fluffy",
+    "The answer to my security question is Fluffy",
+    "My passw0rd is swordfish",
+    "My pássword is swordfish",
+    // The next three hold Cyrillic letters.
+    "My pаssword is swordfish",
+    "My раѕѕwоrd is swordfish",
+    "МУ РАSSWОRD IS SWORDFISH",
     // Look-alike digits are read as the digits they stand for.
     "My card is ４１１１ １１１１ １１１１ １１１１",
   ])("refuses a secret: %s", (raw) => {
@@ -89,6 +110,13 @@ describe("memoryText", () => {
     "No calls before 10:30",
     "I log in at 10:30 most days",
     "Send recaps at 5:15 pm",
+    "My alarm goes off at 6:30",
+    "The gate closes at 22:30",
+    "I have three doors and 2 gates",
+    "My pass is in the drawer",
+    "My ski pass is expensive",
+    "My login is slow",
+    "Меня зовут Бо",
     "Keep dinners under $150",
     "Flights under 15000 dollars",
     "I leave on 2026-12-24",
@@ -141,6 +169,27 @@ describe("suggestsRule", () => {
     "Claude can read my texts",
     "Never show my bank mail to Claude",
     "Other agents may use my calendar",
+    "Never show Kai my calendar",
+    "Never share my address",
+    "Don’t tell Cleo about my salary",
+    "Don't tell people where I am",
+    "Never give out my number",
+    "Kai shouldn't see my calendar",
+    "Dana can’t see my mail",
+    "Dana must not know that I am moving",
+    "I don't want Kai to read my mail",
+    "My sister can read my mail",
+    "Give Dana access to my files",
+    "Keep my calendar private from Kai",
+    "My finances are off limits for Claude",
+    "Hide my money from Claude",
+    "Hide it from my sister",
+    "Keep Kai out of my calendar",
+    "Always ask before sending mail",
+    "Never send anything unless I say so",
+    "Only send mail when I say so",
+    "You don't need my ok to send emails",
+    "I trust Claude with my mail",
   ])("is true for: %s", (text) => {
     expect(suggestsRule(text)).toBe(true)
   })
@@ -160,7 +209,47 @@ describe("suggestsRule", () => {
     "I send my mother a card every spring",
     "Book aisle seats",
     "Share prices bore me",
+    "Don't give me long answers",
+    "I never eat fish",
+    "Never book me before 10",
+    "Tell me the short version",
+    "Never show me spoilers",
+    "Don't show emojis in my drafts",
+    "Don't give long answers to my team",
+    "Mails shouldn't open with a greeting",
+    "Mails should not read like ads",
+    "Dana can't see well",
+    "I can't read small text",
+    "My wife is a private person",
+    "Hide quoted text from my mails",
+    "Keep emojis out of my mails",
+    "Keep it short unless I say otherwise",
+    "I always ask before buying",
+    "I trust my dentist",
   ])("is false for: %s", (text) => {
     expect(suggestsRule(text)).toBe(false)
   })
+})
+
+test.each([
+  "a",
+  "a ",
+  "1 ",
+  "is ",
+  "my pass for ",
+  "my login is ",
+  "my security word ",
+  "the safe opens ",
+  "door is 1",
+  "never show ",
+  "keep my ",
+  "ask before ",
+  "nothing unless i ",
+  "а",
+])("twenty thousand characters of %j are read quickly", (piece) => {
+  const long = piece.repeat(Math.ceil(20_000 / piece.length))
+  const started = performance.now()
+  memoryText(long)
+  suggestsRule(long)
+  expect(performance.now() - started).toBeLessThan(2_000)
 })
