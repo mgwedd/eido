@@ -15,22 +15,34 @@ const WINDOWS = [INBOX_STATE_DAYS, 14, 7, 3, 1] as const
 const encoder = new TextEncoder()
 
 /**
- * Reads what the index stores the inbox messages with a Message-ID header under: that id as the same
- * parser reads it, and more when several mails have it. One in the sent folder is none of them,
- * unless it is the only one.
+ * Reads what a mailbox's messages that the gate gives an id, its Message-ID header or the fallback,
+ * are stored under: that id as the same parser reads it, or as `sharedRef` has it. One in the sent
+ * folder is none of them, unless there is no other.
  */
-function refReader(db: DatabaseSync): (messageId: string) => Promise<string[]> {
+function refReader(
+  db: DatabaseSync,
+  mailboxId: string
+): (messageId: string) => Promise<string[]> {
+  // The range is for the index: ";" comes right after the ":" of a shared reference.
   const stored = db.prepare(
-    `SELECT DISTINCT d.source_ref FROM document_text t JOIN documents d ON d.sha256 = t.sha256
-     WHERE t.message_id = ? AND d.source = 'proton'
-       AND NOT EXISTS (SELECT 1 FROM mail_sent s WHERE s.sha256 = d.sha256)`
+    `SELECT d.source_ref, EXISTS (SELECT 1 FROM mail_sent s WHERE s.sha256 = d.sha256) AS sent
+     FROM documents d
+     WHERE d.source_ref >= ?1 AND d.source_ref < ?1 || ';'
+       AND d.source_ref IN (?1, ?1 || ':' || d.sha256) AND +d.source = 'proton'
+       AND EXISTS (SELECT 1 FROM mail_message_mailboxes m
+         WHERE m.sha256 = d.sha256 AND m.mailbox_id = ?2)`
   )
+  const mailbox = mailboxId.trim().toLowerCase()
   return async (messageId) => {
     const parsed = await parseMessage(
       encoder.encode(`Message-ID: ${messageId}\r\n\r\n`)
     )
     const id = parsed.messageId ?? messageId
-    const refs = stored.all(id).map((row) => String(row["source_ref"]))
+    const mails = stored.all(id, mailbox)
+    const received = mails.filter((row) => row["sent"] === 0)
+    const refs = (received.length > 0 ? received : mails).map((row) =>
+      String(row["source_ref"])
+    )
     return refs.length === 0 ? [id] : refs
   }
 }
@@ -39,9 +51,10 @@ function refReader(db: DatabaseSync): (messageId: string) => Promise<string[]> {
 export async function readProtonInboxState(
   db: DatabaseSync,
   source: Pick<ProtonMailSource, "listFlags">,
+  mailboxId: string,
   now: Date
 ): Promise<InboxState> {
-  const refsOf = refReader(db)
+  const refsOf = refReader(db, mailboxId)
   for (const days of WINDOWS) {
     // A day more than is claimed: IMAP compares the server's local day, not the UTC one.
     const list = await source.listFlags(INBOX, dayBefore(now, days + 1))

@@ -24,7 +24,7 @@ export function extractAddresses(email: ParsedMessage): StoredAddress[] {
   )
 }
 
-/** What a mail is stored under when another mail has its Message-ID already. */
+/** What a mail is stored under when its Message-ID alone could name another document as well. */
 export const sharedRef = (messageId: string, sha256: string): string =>
   `${messageId}:${sha256}`
 

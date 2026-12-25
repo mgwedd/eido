@@ -16,8 +16,7 @@ import {
 import type { ParsedMessage } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
-import { extractAddresses, sharedRef, storedAddresses } from "../reply-target"
-import type { StoredAddress } from "../reply-target"
+import { extractAddresses, sharedRef } from "../reply-target"
 import { vouchedAuthor } from "../mail/auth-results"
 import { computeMailSignals } from "../mail/phishing"
 import {
@@ -99,33 +98,33 @@ function skippedDocument(
 /** What tells a stored mail from another one with its Message-ID. */
 interface Copy {
   sha256: string
-  sourceRef: string
-  /** Read from the mailbox that is being synced. */
-  here: boolean
   /** Read from the owner's sent folder. */
   sent: boolean
   author?: string
-  /** What it says, whatever the hosts on its way wrote around that. */
-  content: string
+  /** Undefined for a mail stored before it was kept. */
+  content?: string
 }
 
-const contentOf = (
-  mail: { title: string; body: string; date: string | null },
-  addresses: readonly StoredAddress[],
-  attachments: readonly { title: string; mime: string; body: string }[]
-): string =>
-  JSON.stringify([
-    mail.title,
-    mail.body,
-    mail.date,
-    addresses.map(({ role, address }) => `${role}:${address}`).sort(),
-    // The text of any other file comes from a parser, which may not have read it yet.
-    attachments
-      .map(({ title, mime, body }) =>
-        JSON.stringify([title, mime, isTextMime(mime) ? body : ""])
-      )
-      .sort(),
-  ])
+/**
+ * A hash of what a mail says, its HTML and the bytes of its files among it. Proton Bridge gives a
+ * mail the same bytes in each of its folders, but writes other headers and encodings around them
+ * after it was set up again or updated, so those are left out.
+ */
+const contentOf = (mail: ParsedMessage): string =>
+  sha256(
+    JSON.stringify([
+      mail.subject,
+      mail.date ?? null,
+      [mail.from, mail.replyTo, mail.to, mail.cc, mail.bcc],
+      mail.text,
+      mail.html ?? null,
+      mail.attachments.map(({ filename, mime, content }) => [
+        filename,
+        mime,
+        sha256(content),
+      ]),
+    ])
+  )
 
 /**
  * Whether a mail that was read is the one that is stored. Anyone can put the Message-ID of another
@@ -140,61 +139,63 @@ function sameMail(read: Copy, stored: Copy): boolean {
     : read.author !== undefined && read.sent === stored.sent
 }
 
-/** Reads the stored mails with a Message-ID. */
+/** Reads the mails with a Message-ID that are stored from a mailbox. */
 function copyReader(
   db: DatabaseSync,
   mailboxId: string
 ): (messageId: string) => Copy[] {
   const mails = db.prepare(
-    `SELECT d.sha256, d.source_ref, t.title, t.body, t.occurred_at, f.vouched_author,
-       EXISTS (SELECT 1 FROM mail_sent s WHERE s.sha256 = d.sha256) AS sent,
-       EXISTS (SELECT 1 FROM mail_message_mailboxes m
-         WHERE m.sha256 = d.sha256 AND m.mailbox_id = ?) AS here
+    `SELECT d.sha256, f.vouched_author, f.content_hash,
+       EXISTS (SELECT 1 FROM mail_sent s WHERE s.sha256 = d.sha256) AS sent
      FROM document_text t JOIN documents d ON d.sha256 = t.sha256
+     JOIN mail_message_mailboxes m ON m.sha256 = d.sha256 AND m.mailbox_id = ?
      LEFT JOIN mail_message_facts f ON f.sha256 = d.sha256
      WHERE t.message_id = ? AND d.source = ?`
   )
-  const attachments = db.prepare(
-    `SELECT t.title, t.body, d.mime FROM document_text t JOIN documents d ON d.sha256 = t.sha256
-     WHERE t.attachment_of = ? AND d.source = ?`
-  )
   const mailbox = mailboxId.trim().toLowerCase()
-  const text = (value: unknown): string =>
-    typeof value === "string" ? value : ""
   return (messageId) =>
     mails.all(mailbox, messageId, CONNECTOR).map((row) => {
-      const digest = String(row["sha256"])
-      const sourceRef = String(row["source_ref"])
-      const author = text(row["vouched_author"])
-      const date = text(row["occurred_at"])
+      const author = row["vouched_author"]
+      const content = row["content_hash"]
       return {
-        sha256: digest,
-        sourceRef,
-        here: row["here"] === 1,
+        sha256: String(row["sha256"]),
         sent: row["sent"] === 1,
-        ...(author === "" ? {} : { author }),
-        content: contentOf(
-          {
-            title: text(row["title"]),
-            body: text(row["body"]),
-            date: date === "" ? null : date,
-          },
-          storedAddresses(db, digest),
-          attachments.all(sourceRef, CONNECTOR).map((file) => ({
-            title: text(file["title"]),
-            mime: String(file["mime"]),
-            body: text(file["body"]),
-          }))
-        ),
+        ...(typeof author === "string" ? { author } : {}),
+        ...(typeof content === "string" ? { content } : {}),
       }
     })
+}
+
+/** A Message-ID that no attachment and no `sharedRef` can look like. */
+const PLAIN_ID = /^<[^<>\s]+>$/
+
+/** Reads which references Proton documents have, those of every mailbox and of attachments too. */
+function refReader(db: DatabaseSync) {
+  const own = db.prepare(
+    "SELECT source_ref FROM documents WHERE sha256 = ? AND source = ?"
+  )
+  // Itself, or as an attachment: "$" comes right after "#", and only a number follows that.
+  const taken = db.prepare(
+    `SELECT 1 FROM documents WHERE source_ref >= ?1 AND source_ref < ?1 || '$'
+     AND substr(source_ref, length(?1) + 2) NOT GLOB '*[^0-9]*' AND source = ?2 LIMIT 1`
+  )
+  return {
+    /** What a mail is stored under already. */
+    stored: (digest: string): string | undefined => {
+      const ref = own.get(digest, CONNECTOR)?.["source_ref"]
+      return typeof ref === "string" ? ref : undefined
+    },
+    isFree: (ref: string): boolean => taken.get(ref, CONNECTOR) === undefined,
+  }
 }
 
 /** One mail as it was read, before it is known whether it is stored already. */
 interface ReadMail {
   raw: Uint8Array
   parsed: ParsedMessage
-  copy: Copy
+  copy: Copy & { content: string }
+  /** What it is stored under when it can have that for itself. */
+  ref: string
 }
 
 async function readMail(
@@ -207,33 +208,20 @@ async function readMail(
   return {
     raw,
     parsed,
+    // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
+    ref: parsed.messageId ?? fallbackRef,
     copy: {
       sha256: sha256(raw),
-      // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
-      sourceRef: parsed.messageId ?? fallbackRef,
-      here: true,
       sent: folder === PROTON_SENT_FOLDER,
       ...(author === undefined ? {} : { author }),
-      content: contentOf(
-        {
-          title: parsed.subject,
-          body: parsed.text,
-          date: parsed.date ?? null,
-        },
-        extractAddresses(parsed),
-        parsed.attachments.map((file) => ({
-          title: file.filename,
-          mime: file.mime,
-          body: attachmentText(file) ?? "",
-        }))
-      ),
+      content: contentOf(parsed),
     },
   }
 }
 
 /** The documents of a mail, stored under `sourceRef`. */
 async function toDocuments(
-  { raw, parsed, copy }: ReadMail,
+  { raw, parsed, copy }: Omit<ReadMail, "ref">,
   sourceRef: string,
   entityId: string,
   mailboxId: string,
@@ -244,7 +232,8 @@ async function toDocuments(
   const mailSignals = copy.sent
     ? []
     : computeMailSignals(parsed, { knownDomains })
-  const thread = parsed.references[0] ?? parsed.inReplyTo ?? copy.sourceRef
+  const thread =
+    parsed.references[0] ?? parsed.inReplyTo ?? parsed.messageId ?? sourceRef
   const message: IndexedDocument = {
     sha256: copy.sha256,
     source: CONNECTOR,
@@ -290,6 +279,7 @@ async function toDocuments(
         ? {}
         : { precedence: parsed.precedence }),
       ...(copy.author === undefined ? {} : { vouchedAuthor: copy.author }),
+      contentHash: copy.content,
     },
     content: raw,
   }
@@ -325,7 +315,7 @@ async function toDocuments(
  * batch's documents commit together, so a sync stopped anywhere resumes from the stored cursor.
  * Dedupe is by content hash (the index) and by Message-ID (here), so a message that appears in two
  * folders, or again after a UIDVALIDITY reset, is stored once. Another mail with the same Message-ID
- * is stored too (`sharedRef`).
+ * is stored too (`sharedRef`), and no mail has the reference of another one or of its attachment.
  *
  * Every document is stored with the account's entity (its assignment, else the default entity).
  * With neither, it throws EntityRequiredError before reading the folder: nothing is stored and the
@@ -356,6 +346,7 @@ export async function syncFolder(
   }
   let covered = resynced || stored === null ? 0 : Number(stored.cursor)
   const storedCopies = copyReader(db, account.accountRef)
+  const refs = refReader(db)
   // A message with a PDF attachment that has no text was indexed before PDF parsing: it has no
   // pages, or pages stored by an earlier reparse that could not fill the body. Pages that are all
   // empty give a reparse nothing to fill.
@@ -398,24 +389,23 @@ export async function syncFolder(
         folder,
         `proton:${folder}:${state.uidValidity}:${message.uid}`
       )
-      const { copy, parsed } = mail
-      const id = parsed.messageId
+      const { copy, ref } = mail
+      const id = mail.parsed.messageId
       read.push(copy.sha256)
       const batch = id === undefined ? [] : (taken.get(id) ?? [])
-      const stored = id === undefined ? [] : storedCopies(id)
-      const known = stored.filter(({ here }) => here)
-      const itself = stored.find(({ sha256: digest }) => digest === copy.sha256)
-      const sourceRef =
-        itself?.sourceRef ??
-        (known.length + batch.length === 0
-          ? copy.sourceRef
-          : sharedRef(copy.sourceRef, copy.sha256))
+      const known = id === undefined ? [] : storedCopies(id)
+      const storedRef = refs.stored(copy.sha256)
+      const alone =
+        batch.length === 0 &&
+        (id === undefined || PLAIN_ID.test(id)) &&
+        refs.isFree(ref)
+      const sourceRef = storedRef ?? (alone ? ref : sharedRef(ref, copy.sha256))
       if ([...batch, ...known].some((other) => sameMail(copy, other))) {
         // The index keeps a message that is read again and its attachments as stored, adds the
         // pages, and fills a PDF's empty body once.
         const reparse =
           reparseBudget > 0 &&
-          itself !== undefined &&
+          storedRef !== undefined &&
           batch.length === 0 &&
           legacyPdf.get(CONNECTOR, sourceRef) !== undefined
         if (!reparse) {
@@ -424,7 +414,7 @@ export async function syncFolder(
         }
         reparseBudget--
       }
-      if (id !== undefined) taken.set(id, [...batch, { ...copy, sourceRef }])
+      if (id !== undefined) taken.set(id, [...batch, copy])
       documents.push(
         ...(await toDocuments(
           mail,
@@ -511,7 +501,7 @@ export async function syncProton(
       await writeQueueFor(db).run(() => markSentComplete(db, CONNECTOR))
   }
   await refreshInboxState(db, CONNECTOR, account.accountRef, (now) =>
-    readProtonInboxState(db, source, now)
+    readProtonInboxState(db, source, account.accountRef, now)
   )
   return results
 }

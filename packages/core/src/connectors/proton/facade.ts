@@ -101,13 +101,17 @@ export function createProtonFacade(deps: ProtonFacadeDeps) {
   const target = (messageId: string) => {
     const row = db
       .prepare(
-        `SELECT d.sha256 ${FROM} AND t.message_id = ? AND t.attachment_of IS NULL LIMIT 1`
+        `SELECT d.sha256, d.source_ref ${FROM} AND t.message_id = ? AND t.attachment_of IS NULL LIMIT 1`
       )
       .get(messageId)
     if (row === undefined)
       throw new ProtonError("not_found", "no such message in the index")
     const sha256 = String(row["sha256"])
-    return { sha256, addresses: storedAddresses(db, sha256) }
+    return {
+      sha256,
+      sourceRef: String(row["source_ref"]),
+      addresses: storedAddresses(db, sha256),
+    }
   }
   const propose = async (
     intent: { kind: string; args: object },
@@ -152,13 +156,14 @@ export function createProtonFacade(deps: ProtonFacadeDeps) {
       messageId: string
       attachmentIndex: number
     }): AttachmentTextResult => {
+      const { sourceRef } = target(args.messageId)
       const row = db
         .prepare(
           `SELECT d.mime, t.title, t.body
            FROM document_text t JOIN documents d ON d.sha256 = t.sha256
            WHERE d.source = '${CONNECTOR}' AND t.attachment_of = ? AND d.source_ref = ?`
         )
-        .get(args.messageId, `${args.messageId}#${args.attachmentIndex}`)
+        .get(sourceRef, `${sourceRef}#${args.attachmentIndex}`)
       if (row === undefined)
         throw new ProtonError("not_found", "the message has no such attachment")
       const mime = String(row["mime"])

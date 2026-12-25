@@ -456,6 +456,28 @@ describe("read verbs answer from the index", () => {
     expect(source.calls).toEqual([])
   })
 
+  test("attachment_text finds the files of a mail with a Message-ID of another form", async () => {
+    source.addFolder("INBOX", "1", [
+      {
+        uid: 1,
+        raw: raw([
+          "Message-ID: odd@example.com",
+          "Content-Type: text/csv",
+          'Content-Disposition: attachment; filename="menu.csv"',
+          "",
+          "item,price",
+        ]),
+      },
+    ])
+    await syncFolder(db, source, "INBOX", 10, account)
+    expect(
+      setup().facade.attachment_text({
+        messageId: "odd@example.com",
+        attachmentIndex: 0,
+      }).text
+    ).toContain("item,price")
+  })
+
   test("attachment_text on a missing attachment or message is a not_found error", async () => {
     const facade = await synced()
     expect(() =>
