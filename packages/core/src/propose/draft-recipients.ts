@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { bareSubject } from "../prepared/related"
 import type { ReferableMessage } from "./prompt"
 
 // The recipient check for a reply draft. The model picks `to`, `cc` and `bcc`, and `email.draft`
@@ -68,6 +69,19 @@ export function threadPeople(
   )
   return referable.flatMap((message) =>
     rows.all(message.messageSha256).map((row) => String(row["address"]))
+  )
+}
+
+/** The subjects of the messages in the context pack, bare. */
+export function threadSubjects(
+  db: DatabaseSync,
+  referable: readonly ReferableMessage[]
+): Set<string> {
+  const row = db.prepare("SELECT title FROM document_text WHERE sha256 = ?")
+  return new Set(
+    referable.map(({ messageSha256 }) =>
+      bareSubject(String(row.get(messageSha256)?.["title"] ?? ""))
+    )
   )
 }
 

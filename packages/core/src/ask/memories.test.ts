@@ -1,6 +1,15 @@
 import { expect, test } from "vitest"
 import { asksAboutMemories, asksToForget } from "./memories"
 
+const forgets = (message: string): boolean =>
+  asksToForget(message, {
+    memories: [
+      { id: "m1", text: "I like tea, coffee and jam" },
+      { id: "m2", text: "I am allergic to peanuts" },
+      { id: "m3", text: "No lunch before noon" },
+    ],
+  })
+
 test.each([
   "Forget that I like tea",
   "forget that",
@@ -15,7 +24,7 @@ test.each([
   "Delete all my memories, please",
   "Erase the memory about my allergy",
 ])("%j only wants something forgotten", (message) => {
-  expect(asksToForget(message)).toBe(true)
+  expect(forgets(message)).toBe(true)
 })
 
 test.each([
@@ -33,10 +42,14 @@ test.each([
   "Delete the memory card photos",
   "Clear the memory on my phone",
   "Did I forget my keys?",
+  "Forget my dentist appointment",
+  "Forget that I need to buy milk",
+  "Forget all the meetings tomorrow",
+  "Forget everything about the lease",
   `Forget what I said ${"about lunch ".repeat(30)}`,
   "",
 ])("%j asks for something else as well, or only for that", (message) => {
-  expect(asksToForget(message)).toBe(false)
+  expect(forgets(message)).toBe(false)
 })
 
 test.each([

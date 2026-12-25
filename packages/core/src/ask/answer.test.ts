@@ -199,11 +199,17 @@ const FORGOTTEN = [
 
 describe("claimsKept and claimsForgotten", () => {
   test.each(KEPT)("kept: %s", (text) => {
-    expect([claimsKept(text), claimsForgotten(text)]).toEqual([true, false])
+    expect([claimsKept(text, true), claimsForgotten(text, true)]).toEqual([
+      true,
+      false,
+    ])
   })
 
   test.each(FORGOTTEN)("forgotten: %s", (text) => {
-    expect([claimsKept(text), claimsForgotten(text)]).toEqual([false, true])
+    expect([claimsKept(text, true), claimsForgotten(text, true)]).toEqual([
+      false,
+      true,
+    ])
   })
 
   test.each([
@@ -224,6 +230,30 @@ describe("claimsKept and claimsForgotten", () => {
     "Did you forget your keys?",
     "Would you like me to look it up?",
   ])("neither: %s", (text) => {
-    expect([claimsKept(text), claimsForgotten(text)]).toEqual([false, false])
+    expect([claimsKept(text, true), claimsForgotten(text, true)]).toEqual([
+      false,
+      false,
+    ])
   })
+
+  test.each([
+    "Blot it with soda water until it is removed.",
+    "Glucose is made in the leaves, moved, and stored.",
+    "Type :w and press Enter. Your file is saved.",
+    "It means the show was not live, it was recorded.",
+    "After 30 days, your account is deleted.",
+  ])(
+    "about something else when the owner asked for no such thing: %s",
+    (text) => {
+      expect([claimsKept(text, false), claimsForgotten(text, false)]).toEqual([
+        false,
+        false,
+      ])
+    }
+  )
+
+  test.each(["I'll remember that.", "That memory has been saved."])(
+    "kept, whatever was asked: %s",
+    (text) => expect(claimsKept(text, false)).toBe(true)
+  )
 })

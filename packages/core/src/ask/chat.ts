@@ -12,6 +12,7 @@ import {
   noteUsed,
 } from "../memory/prompt"
 import type { MemoryBlock } from "../memory/prompt"
+import { isAboutKeeping } from "../memory/capture"
 import { meaningfulWords, numbersIn } from "../memory/told"
 import type { KnownMemories } from "../memory/types"
 import {
@@ -231,10 +232,11 @@ export async function runChat(
     deps.memory?.asked === true
       ? withoutMemories(checked.text, block.used)
       : checked.text
+  const asked = isAboutKeeping(question)
   // No turn deletes a memory. What it kept is said by code as well, so the reply may say it too.
   const claimsMemory =
-    claimsForgotten(stated) ||
-    (deps.memory?.kept !== true && claimsKept(stated))
+    claimsForgotten(stated, asked) ||
+    (deps.memory?.kept !== true && claimsKept(stated, asked))
   const claimsData = claimsAbsence(stated) || claimsOwnerData(stated)
   return chatResult({
     status: "answered",

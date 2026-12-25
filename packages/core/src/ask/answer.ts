@@ -174,12 +174,15 @@ const MEMORY =
 /** "that.", "that preference", "you like tea" and "it from my memory", but not "that Oslo is a city". */
 const WHAT = `(?:(?:\\s+${IT}(?:\\s+\\w+)?)?(?=\\s*(?:[.,;:!—–-]|$)|\\s+(?:that\\s+)?you(?!\\s+(?:a|some|the|time)\\b)|\\s+(?:down|for|as|now|too)\\b)|(?:\\s+\\w+){0,6}?\\s+${MEMORY}\\b)`
 
-/** The ways to say that something was done. `done` holds its other forms: "saving" and "saved". */
-const claimsOf = (does: string, done: string): RegExp[] => [
+/** "I'll save that" and "Saved." `done` holds the other forms: "saving" and "saved". */
+const claimOf = (does: string, done: string): RegExp =>
   new RegExp(
     `(?:${WILL}(?:${does})|(?:${HAVE}|${OPENS})(?:${done}))${WHAT}`,
     "i"
-  ),
+  )
+
+/** "Got it, noted." and "That is saved now.", which nearly any answer can say of something else. */
+const doneOf = (done: string): RegExp[] => [
   new RegExp(
     `(?:[,;:—–-]|\\bgot\\s+${IT})\\s*(?:and\\s+)?(?:${done})\\s*[.!]?$`,
     "i"
@@ -193,11 +196,10 @@ const claimsOf = (does: string, done: string): RegExp[] => [
 const LASTING =
   "(?:from\\s+(?:now|here)\\s+on|going\\s+forward|in\\s+(?:the\\s+)?future)"
 
+const KEEPING =
+  "not(?:ed|ing)|sav(?:ed|ing)|stor(?:ed|ing)|record(?:ed|ing)|memori[sz](?:ed|ing)|remember(?:ed|ing)"
 const KEPT = [
-  ...claimsOf(
-    "note|save|store|record|memori[sz]e",
-    "not(?:ed|ing)|sav(?:ed|ing)|stor(?:ed|ing)|record(?:ed|ing)|memori[sz](?:ed|ing)|remember(?:ed|ing)"
-  ),
+  claimOf("note|save|store|record|memori[sz]e", KEEPING),
   // "I'll remember", "I'll keep that in mind", "I'll make a note"
   new RegExp(
     `(?:${WILL}|${OPENS}will\\s+)(?:remember|(?:not|never)\\s+forget|(?:keep|bear)\\s+(?:\\w+\\s+){1,4}in\\s+mind|(?:make|take)\\s+(?:a\\s+)?note|(?:add|update|change)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
@@ -214,11 +216,10 @@ const KEPT = [
   ),
 ]
 
+const FORGETTING =
+  "forg(?:ot|otten|etting)|delet(?:ed|ing)|remov(?:ed|ing)|eras(?:ed|ing)|clear(?:ed|ing)|wip(?:ed|ing)"
 const FORGOTTEN = [
-  ...claimsOf(
-    "forget|delete|remove|erase",
-    "forg(?:ot|otten|etting)|delet(?:ed|ing)|remov(?:ed|ing)|eras(?:ed|ing)|clear(?:ed|ing)|wip(?:ed|ing)"
-  ),
+  claimOf("forget|delete|remove|erase", FORGETTING),
   new RegExp(
     `${WILL}(?:forget\\s+about|(?:clear|wipe)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
     "i"
@@ -230,19 +231,27 @@ const FORGOTTEN = [
 const HOW_TO =
   /\b(?:if|when(?:ever)?|once)\s+you\s+(?:\w+\s+)?(?:tell|type|say|write|want|add|give)\b|^(?:(?:you\s+can|just|please|simply)\s+)*(?:tell|type|say|write)\b/i
 
-const says =
-  (claims: readonly RegExp[]) =>
-  (text: string): boolean =>
+const OF_MEMORY = new RegExp(`\\b${MEMORY}\\b`, "i")
+
+const says = (own: readonly RegExp[], done: string) => {
+  const anyone = doneOf(done)
+  return (text: string, asked: boolean): boolean =>
     text.split(/(?<=[.!?])\s+|\n/).some((sentence) => {
       const explained = sentence.search(HOW_TO)
+      const claims =
+        asked || OF_MEMORY.test(sentence) ? [...own, ...anyone] : own
       return claims.some((claim) => {
         const at = sentence.search(claim)
         return at !== -1 && (explained === -1 || at < explained)
       })
     })
+}
 
-/** True when the text says that something is remembered, noted or saved from now on. */
-export const claimsKept = says(KEPT)
+/**
+ * True when the text says that eido remembers, noted or saved something from now on. `asked`: the
+ * owner's message was about that, so "Noted." and "It is saved." are about it too.
+ */
+export const claimsKept = says(KEPT, KEEPING)
 
-/** True when the text says that something is forgotten or deleted. */
-export const claimsForgotten = says(FORGOTTEN)
+/** The same for something forgotten or deleted. */
+export const claimsForgotten = says(FORGOTTEN, FORGETTING)

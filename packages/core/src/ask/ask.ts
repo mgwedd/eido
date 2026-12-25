@@ -76,6 +76,7 @@ import {
   codeAnswer,
   remembersIt,
   withCapture,
+  withoutClaims,
 } from "./memories"
 import { smallTalkTopic } from "./small-talk"
 import { proposeTurn } from "./propose"
@@ -751,7 +752,10 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   const captured =
     memory === undefined ? undefined : await capture(question, deps, memory)
   if (captured === "forget") return codeAnswer(FORGET_ANSWER)
-  if (captured === undefined) return answerTurn(question, deps)
+  if (captured === undefined) {
+    const answered = await answerTurn(question, deps)
+    return memory === undefined ? answered : withoutClaims(answered)
+  }
   if (captured.only) return captureAnswer(captured)
   try {
     const answered = await answerTurn(question, {
@@ -782,7 +786,7 @@ async function capture(
   memory: AskMemory
 ): Promise<Captured | "forget" | undefined> {
   if (memory.spoken === true) return undefined
-  if (asksToForget(question)) return "forget"
+  if (asksToForget(question, memory.known())) return "forget"
   if (memory.remember === undefined) return askedUntyped(question)
   // A request to set a password or a key is answered by code and never reaches the model.
   if (

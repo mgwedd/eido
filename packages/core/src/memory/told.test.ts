@@ -299,12 +299,12 @@ describe("what was shown", () => {
   })
 
   test("a phrase and a day of the thread may be repeated", () => {
-    const memory = "I am moving out of the city on a Friday in spring"
-    const text = "Yes, moving out of the city Friday."
+    const memory = "I read the long reports in the train on a Friday"
+    const text = "Yes, read the long reports Friday."
     expect(tells(memory, text, {})).toBe(true)
     expect(
       tells(memory, text, {
-        material: "Are you moving out of the city Friday?",
+        material: "Will you read the long reports Friday?",
       })
     ).toBe(false)
     expect(
@@ -318,15 +318,19 @@ describe("what was shown", () => {
     ).toBe(false)
   })
 
-  test("a word of a longer memory may be repeated when any of it was shown", () => {
+  test("a word of a longer memory may be repeated from the owner's request, and not from a question for it", () => {
     const memory = "I never take calls on Fridays because I see my therapist"
     const text = "Yes, my therapist can."
     expect(tells(memory, text, {})).toBe(true)
-    for (const shown of [
-      { material: "Is therapy still on?" },
-      { owner: "Ask about the therapist" },
-    ])
-      expect(tells(memory, text, shown)).toBe(false)
+    expect(tells(memory, text, { owner: "Ask about therapy" })).toBe(false)
+    expect(
+      tells(memory, text, { material: "Is it a therapist or a dentist?" })
+    ).toBe(true)
+    expect(
+      tells("I am divorced, so book single rooms", "Yes, I am divorced.", {
+        material: "Are you divorced?",
+      })
+    ).toBe(true)
   })
 
   test("the people of the thread may be named, and a number in a name is still told", () => {
@@ -353,7 +357,7 @@ describe("what was shown", () => {
     const says = (material: string): boolean =>
       tells("My rent is overdue", "Overdue, that rent.", { owner, material })
     expect(says("How is the flat?")).toBe(true)
-    expect(says("Is the rent overdue?")).toBe(false)
+    expect(says("Is the rent overdue?")).toBe(true)
   })
 
   test("the owner's request may give a number in any form", () => {

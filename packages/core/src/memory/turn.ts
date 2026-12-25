@@ -9,16 +9,30 @@ import type { KnownMemories, Memory, MemoryStore, Remember } from "./types"
 
 type SaidTurn = Pick<Turn, "id" | "text">
 
+type ReadStore = Pick<MemoryStore, "list" | "usedBy">
+
+/** What each turn repeats, kept while the memories stay as they are: a chat only gets longer. */
+const read = new WeakMap<
+  ReadStore,
+  { of: string; turns: Map<string, readonly string[]> }
+>()
+
 /** The memories these turns said, were written with, or hold the words of. */
-function memoriesOf(
-  store: Pick<MemoryStore, "list" | "usedBy">,
-  turns: readonly SaidTurn[]
-): Memory[] {
+function memoriesOf(store: ReadStore, turns: readonly SaidTurn[]): Memory[] {
   const memories = store.list()
+  const of = JSON.stringify(memories.map(({ id, text }) => [id, text]))
+  let known = read.get(store)
+  if (known?.of !== of) {
+    known = { of, turns: new Map() }
+    read.set(store, known)
+  }
   const found = new Set(store.usedBy(turns.map(({ id }) => id)))
   const repeated = repeatedIn(memories)
-  for (const { text } of turns)
-    for (const { id } of repeated(text)) found.add(id)
+  for (const { id: turn, text } of turns) {
+    const ids = known.turns.get(turn) ?? repeated(text).map(({ id }) => id)
+    known.turns.set(turn, ids)
+    for (const id of ids) found.add(id)
+  }
   return memories.filter(({ id }) => found.has(id))
 }
 
@@ -58,7 +72,7 @@ export function turnMemories(deps: TurnMemoriesDeps): TurnMemories {
   const { store, queue, question, earlier, typed, signal } = deps
   // With their words as they are now: one that changes while the answer is written must not leave
   // an answer that rests on the old ones.
-  const used: KnownMemories["memories"][number][] = memoriesOf(store, earlier)
+  let used: KnownMemories["memories"][number][] = memoriesOf(store, earlier)
   let asked = memoriesOf(store, [question])
   const saysOne = used.length > 0 || asked.length > 0
   const save = createRemember({
@@ -72,6 +86,8 @@ export function turnMemories(deps: TurnMemoriesDeps): TurnMemories {
     // Those that were there already too: the answer is to a question that says them. One that the
     // question itself changed counts as it is now.
     const changed = new Set(captured?.remembered.map(({ id }) => id))
+    // The earlier turns that said the old words are left out by now, so the answer rests on none.
+    used = used.filter(({ id }) => !changed.has(id))
     asked = [
       ...asked.filter(({ id }) => !changed.has(id)),
       ...memoriesOf(store, [question]),
@@ -99,7 +115,7 @@ export function turnMemories(deps: TurnMemoriesDeps): TurnMemories {
  */
 export const queueForTurns = (
   queue: InferenceQueue,
-  store: Pick<MemoryStore, "list" | "usedBy">,
+  store: ReadStore,
   turns: readonly SaidTurn[]
 ): InferenceQueue =>
   memoriesOf(store, turns).length === 0 ? queue : onMac(queue)

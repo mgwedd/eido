@@ -188,6 +188,15 @@ describe("a draft written with memories", () => {
     expect(result).toMatchObject({ status: "proposed", retried: false })
   })
 
+  test("may keep the thread's subject, and not write it anew with a memory in it", async () => {
+    const same = await run([draft("Yes.")])
+    expect(same.result).toMatchObject({ retried: false })
+    const anew = draft("Yes.") as { intents: { args: object }[] }
+    Object.assign(anew.intents[0]?.args ?? {}, { subject: "Re: The flat 1250" })
+    const { result } = await run([anew, draft("Yes.")])
+    expect(result).toMatchObject({ status: "proposed", retried: true })
+  })
+
   test("with no room for them is written without", async () => {
     const { result, model, used } = await run([
       new PromptTooLargeError(9, 9, 9),
@@ -315,6 +324,7 @@ describe("which intents are held to it", () => {
             { id: "m2", text: BUDGET },
           ],
           shown: { owner: "Plan a dinner", people: "", material: "", ...shown },
+          subjects: new Set(),
         },
       },
       5

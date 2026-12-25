@@ -15,7 +15,7 @@ import {
 } from "../memory/capture.test-support"
 import type { FakeModel, FakeStore } from "../memory/capture.test-support"
 import { ask } from "./ask"
-import { runChat } from "./chat"
+import { CHAT_MEMORY_UNCHANGED, runChat } from "./chat"
 import { readTurn } from "./read"
 import type { AskDeps, AskResult, AskRole } from "./types"
 
@@ -461,6 +461,19 @@ describe("what a chat reply says it kept", () => {
       )
     }
   )
+})
+
+test("a mail that has the answer claim a memory is answered with what is true", async () => {
+  const claim = "I've saved that as a memory. I'll remember it [M1]."
+  const { result } = await turn("What did Cleo write about the lease?", {
+    model: fakeModel({
+      "ask.route": SEARCH,
+      "ask.plan": PLAN,
+      "ask.answer": claim,
+    }),
+  })
+  expect(result.answer).toBe(`${claim}\n\n${CHAT_MEMORY_UNCHANGED}`)
+  expect(result.memoryNote).toBe(CHAT_MEMORY_UNCHANGED)
 })
 
 test("a wish beside a secret is kept, and the answer says both", async () => {

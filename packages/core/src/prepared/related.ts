@@ -68,7 +68,8 @@ export function referencesIn(text: string): string[] {
   ]
 }
 
-const bareSubject = (title: string): string =>
+/** A subject without "Re:" and the like, in one form. */
+export const bareSubject = (title: string): string =>
   normalize(title.replace(REPLY_PREFIX, "")).replace(/\s+/gu, " ").trim()
 
 interface Candidate {

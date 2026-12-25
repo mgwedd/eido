@@ -57,7 +57,7 @@ import type { PromptMemories } from "../memory/prompt"
 import { stillKnown } from "../memory/told"
 import { TELLS_MEMORY, carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
-import { draftBounds, threadPeople } from "./draft-recipients"
+import { draftBounds, threadPeople, threadSubjects } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
 import type { EmailConnectorChoice } from "./email-connectors"
 import { emptyContextPack } from "./empty-pack"
@@ -630,6 +630,7 @@ export async function proposeIntents(
     people: people.join("\n"),
     material: plainContent([...packParts(pack), ...blocks], ESTIMATE_BOUNDARY),
   }
+  const subjects = threadSubjects(deps.db, referable)
   const sources = {
     contextPackId: pack.id,
     documentIds: pack.members.map((m) => m.sha256),
@@ -697,7 +698,7 @@ export async function proposeIntents(
 
     const checked = checkReply(
       text,
-      { ...context, memories: { used: memories.used, shown } },
+      { ...context, memories: { used: memories.used, shown, subjects } },
       deps.config.maxIntentsPerRequest
     )
     let stale = false

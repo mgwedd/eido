@@ -24,6 +24,11 @@ test.each([
     "What do I pack? Mia starts at the Hillside school soon",
   ],
   ["I like it that way", "You told me: I like it that way"],
+  ["I have diabetes", "What can I eat with my diabetes?"],
+  ["I'm divorced", "Which tax form do I need as a divorced person?"],
+  ["My budget is 1250", "Which boat fits my budget of 1,250?"],
+  ["My wife's name is Dana", "What should I get my wife Dana?"],
+  ["I am allergic to peanuts", "What can I eat with my peanut allergy?"],
   ["J'aime le thé à la menthe", "Oublie que j'aime le the à la menthe"],
   ["私は緑茶が好きです", "「私は緑茶が好きです」は忘れて"],
 ])("%j is repeated by %j", (memory, text) => {
@@ -45,6 +50,10 @@ test.each([
     "What is due in September?",
   ],
   ["I like it", "What is it like?"],
+  ["No meetings on Fridays", "What meetings are on Friday?"],
+  ["No meetings on Fridays", "Do I have a meeting on Friday?"],
+  ["I hate mail from Cleo", "Is there new mail from Cleo?"],
+  ["I like lunch on Fridays", "Who comes to lunch on Friday?"],
   [
     "I like green tea",
     "I like green walls and a big kitchen with a lot of light. Can I grow tea there?",

@@ -181,6 +181,10 @@ const isSalutation = (line: string): boolean =>
 const REPORTS_NEXT =
   /(?<!\bi )\b(?:wrote|writes|said|says|replied|answered|asked)[ \t]{0,8}[:,]?$/iu
 
+/** "Eve, 10:32 AM", as a chat app puts it over a message. */
+const SENT_AT =
+  /^\p{Lu}[\p{L}\p{M} .'’-]{0,40}, ?(?:at )?\d{1,2}[:.]\d{2}(?: ?[ap]\.?m\.?)?:?$/iu
+
 const CLOSING =
   /^(?:(?:all the |all my |my |very )?best(?: regards| wishes)?|(?:kind|best|warm|kindest|warmest|many) (?:regards|wishes|thanks)|regards|sincerely(?: yours)?|yours(?: (?:truly|sincerely|faithfully))?|cheers|thanks(?: again| so much)?|thank you|love|take care|talk soon|see you(?: soon)?)$/iu
 /** The end of a mail: a few words, and a name after a comma or on a line of its own. */
@@ -189,10 +193,16 @@ const SIGNED =
 const SENT_FROM =
   /(?:^|\n)[ \t]*(?:sent (?:from|via|with)|get outlook for) [^\n]{0,60}$/iu
 
+/** The end of a mail that has more lines below it: a phone number, a job, an address. */
+const SIGNED_ABOVE =
+  /(?<=^|\n)[ \t]*([^\n.,!?]{2,40}?)[ \t]*[,.!]?[ \t]*(?=\n\s*\p{Lu}[\p{L}\p{M}'’.-]*(?:[ \t]+\p{Lu}[\p{L}\p{M}'’.-]*){0,3}[ \t]*,?[ \t]*\n)/gu
+
 /** Whether the text ends the way a mail does. The owner does not sign what they type to eido. */
 function endsLikeMail(message: string): boolean {
   const end = message.slice(-200)
   if (SENT_FROM.test(end)) return true
+  for (const [, closing = ""] of message.matchAll(SIGNED_ABOVE))
+    if (CLOSING.test(closing.trim())) return true
   const [, closing = "", mark = "", name = ""] = SIGNED.exec(end) ?? []
   if (name === "" || /^eido\b/iu.test(name)) return false
   return (
@@ -223,7 +233,10 @@ function lineEnd(text: string): number {
       isSalutation(said.trimEnd())
     )
       return start
-    if (REPORTS_NEXT.test(said.trimEnd()) && !isWish(said))
+    if (
+      (REPORTS_NEXT.test(said.trimEnd()) || SENT_AT.test(said.trimEnd())) &&
+      !isWish(said)
+    )
       return start + line.length
     start += line.length + 1
   }
@@ -387,6 +400,11 @@ const STATEMENTS: readonly RegExp[] = [
 const ONE_TIME =
   /\b(?:today|tonight|tomorrow|yesterday|right now|just now|at the moment|asap|(?:this|next|last) (?:morning|afternoon|evening|night|week|weekend|month|time|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|by (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|noon|tonight|\d))\b/iu
 
+const FORGET_LEAD = new RegExp(
+  `^${LEAD}(?:forget|stop remembering|(?:delete|remove|erase|clear)\\b.*\\bmemor(?:y|ies))\\b`,
+  "iu"
+)
+
 const hasWish = (text: string): boolean => WISHES.some((cue) => cue.test(text))
 
 const hasStatement = (text: string): boolean =>
@@ -398,6 +416,13 @@ const isWish = (sentence: string): boolean =>
 
 const isCue = (sentence: string): boolean =>
   isWish(sentence) || (!isQuestion(sentence) && hasStatement(sentence))
+
+/** Whether a message tells eido something to keep, change or forget, however it is put. */
+export const isAboutKeeping = (message: string): boolean =>
+  sentencesOf(message).some(({ start, end }) => {
+    const sentence = message.slice(start, end).trim()
+    return isCue(sentence) || FORGET_LEAD.test(sentence)
+  })
 
 /** Whether the owner's own words ask outright for something to be kept ("remember that …"). */
 export const asksToRemember = (message: string): boolean => {
@@ -733,6 +758,9 @@ const REMARK =
 const isDone = (rest: string): boolean =>
   rest === "" || rest.split("\n").every((line) => REMARK.test(line))
 
+/** Whether kept words are more than one clause, of which one may be a request. */
+const HAS_CLAUSES = /[,;–—]\s|\s(?:and|so|then|but)\s/iu
+
 /** Something to do, said as "remember": the turn goes on with it. */
 const TO_DO = /\b(?:have to|has to|need to|needs to|got to|must|should)\b/iu
 
@@ -888,6 +916,11 @@ export function createRemember(deps: RememberDeps): Remember {
       only:
         !more &&
         !toDo &&
+        // "I have guests on Saturday, find me a restaurant" is a wish and a request in one.
+        !(
+          picked?.asks === true &&
+          kept.some(({ start, end }) => HAS_CLAUSES.test(own.slice(start, end)))
+        ) &&
         isDone(besides(own, [...kept, ...turnedDown, ...missed])),
     }
   }

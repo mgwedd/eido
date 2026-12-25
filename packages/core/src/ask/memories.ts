@@ -1,5 +1,7 @@
-import type { Captured } from "../memory/types"
-import { chatResult } from "./chat"
+import { meaningfulWords, stemOf } from "../memory/told"
+import type { Captured, KnownMemories } from "../memory/types"
+import { claimsForgotten, claimsKept } from "./answer"
+import { CHAT_MEMORY_UNCHANGED, chatResult } from "./chat"
 import type { AskResult } from "./types"
 
 // What Ask says about memories (ADR 0026). Code writes every sentence here, so a turn never claims
@@ -66,11 +68,32 @@ const POLITE = /\b(?:can|could|will|would) you\b/iu
 /** "Forget I asked" takes back a question, and what follows it may be the new one. */
 const TAKES_BACK = /\b(?:asked|question|request|message)\b/iu
 
+const stemsIn = (text: string): Set<string> =>
+  new Set([...meaningfulWords(text)].map(stemOf))
+
+/** What a wish to forget is said with, whatever it is about. */
+const ABOUT_ANY = stemsIn(
+  "memory forget delete remove erase clear stop remembering tell told like dislike preference habit taste"
+)
+
+/** Whether a message is about memories in general, or about something one of them says. */
+function meansMemory(message: string, { memories }: KnownMemories): boolean {
+  const about = [...stemsIn(message)].filter((word) => !ABOUT_ANY.has(word))
+  if (
+    about.length === 0 ||
+    /\b(?:memor(?:y|ies)|remembering)\b/iu.test(message)
+  )
+    return true
+  const known = stemsIn(memories.map(({ text }) => text).join("\n"))
+  return about.some((word) => known.has(word))
+}
+
 /** The owner wants a memory gone, and nothing else. Code answers where to do that. */
-export function asksToForget(question: string): boolean {
+export function asksToForget(question: string, known: KnownMemories): boolean {
   const sentences = sentencesIn(question)
   return (
     sentences.length > 0 &&
+    meansMemory(question, known) &&
     sentences.every((sentence) => {
       const [first = "", ...more] = sentence
         .replace(LEAD, "")
@@ -171,4 +194,23 @@ export function withCapture(result: AskResult, captured: Captured): AskResult {
       ? { reason: `${result.reason ?? "no answer"}. ${note}` }
       : { answer: `${result.answer}\n\n${note}` }
   return { ...result, ...said, memoryNote: note, ...saved(captured) }
+}
+
+/**
+ * `result`, and when it says it kept or deleted something, that it did not: what an answer was
+ * found in may tell the model to say so. A chat reply is replaced instead (`runChat`).
+ */
+export function withoutClaims(result: AskResult): AskResult {
+  const { answer, route, status } = result
+  if (
+    status !== "answered" ||
+    route === "chat" ||
+    !(claimsKept(answer, false) || claimsForgotten(answer, false))
+  )
+    return result
+  return {
+    ...result,
+    answer: `${answer}\n\n${CHAT_MEMORY_UNCHANGED}`,
+    memoryNote: CHAT_MEMORY_UNCHANGED,
+  }
 }

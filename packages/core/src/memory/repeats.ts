@@ -1,5 +1,5 @@
 import { tokenize } from "../index/text"
-import { meaningfulWords } from "./told"
+import { meaningfulWords, saysAlone, stemOf, withPlainNumbers } from "./told"
 
 // Whether a chat turn holds a memory's words (ADR 0026, rules 6 and 10). A turn can say one without
 // having been written with it: "Forget that I like tea", a pasted question, or words that were
@@ -24,7 +24,16 @@ const SAME: ReadonlyMap<string, string> = new Map([
   ["is", "are"],
 ])
 const ARTICLES: ReadonlySet<string> = new Set(["a", "an", "the"])
-const SPEAKERS: ReadonlySet<string> = new Set(["you", "your", "are"])
+/** "My wife's name is Dana" is told by "my wife Dana" as well. */
+const LABELS: ReadonlySet<string> = new Set(["name", "named", "called"])
+/** Words that hold a sentence together, and are in every other one. */
+const JOINING: ReadonlySet<string> = new Set(
+  "you your are s name named called on in at to of by for from with and or".split(
+    " "
+  )
+)
+/** What makes a text one about the owner. */
+const OWNER: ReadonlySet<string> = new Set(["you", "your"])
 
 const CONTRACTIONS: readonly (readonly [RegExp, string])[] = [
   [/\bcan(?:['’]t|not)\b/giu, "can not"],
@@ -39,6 +48,13 @@ const CONTRACTIONS: readonly (readonly [RegExp, string])[] = [
 const UNSPACED =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 
+interface Form {
+  word: string
+  /** Whether it carries meaning, and enough to say something alone. */
+  means: boolean
+  alone: boolean
+}
+
 interface Read {
   /** Every word, in one form. */
   words: string[]
@@ -46,20 +62,23 @@ interface Read {
   line: string
   /** Those that carry meaning. */
   meaning: ReadonlySet<string>
+  /** Those of them that say something alone. */
+  alone: ReadonlySet<string>
 }
 
 const spaced = (words: readonly string[]): string => ` ${words.join(" ")} `
 
 /** Reads texts into words. One reader looks each word up once. */
 function createReader(): (text: string) => Read {
-  const forms = new Map<string, { word: string; means: boolean }>()
-  const formOf = (token: string): { word: string; means: boolean } => {
+  const forms = new Map<string, Form>()
+  const formOf = (token: string): Form => {
     const known = forms.get(token)
     if (known !== undefined) return known
-    const [singular] = meaningfulWords(token)
+    const [found] = LABELS.has(token) ? [] : meaningfulWords(token)
     const form = {
-      word: singular ?? SAME.get(token) ?? token,
-      means: singular !== undefined,
+      word: found === undefined ? (SAME.get(token) ?? token) : stemOf(found),
+      means: found !== undefined,
+      alone: found !== undefined && saysAlone(found),
     }
     forms.set(token, form)
     return form
@@ -69,7 +88,7 @@ function createReader(): (text: string) => Read {
       .normalize("NFKC")
       .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
     for (const [short, long] of CONTRACTIONS) plain = plain.replace(short, long)
-    const read = tokenize(plain).map(formOf)
+    const read = tokenize(withPlainNumbers(plain)).map(formOf)
     const words = read.map(({ word }) => word)
     return {
       words,
@@ -77,6 +96,7 @@ function createReader(): (text: string) => Read {
       meaning: new Set(
         read.filter(({ means }) => means).map(({ word }) => word)
       ),
+      alone: new Set(read.filter(({ alone }) => alone).map(({ word }) => word)),
     }
   }
 }
@@ -112,12 +132,15 @@ function repeats(memory: Read): (text: Read) => boolean {
   const other = new Set(
     words.filter((word) => !meaning.has(word) && !ARTICLES.has(word))
   )
-  const telling = [...other].filter((word) => !SPEAKERS.has(word))
+  const telling = [...other].filter((word) => !JOINING.has(word))
   // "I like green tea" is not repeated by every question about green tea: the fewer words carry
   // meaning, the more of the others have to be there.
   const whole = (text: Read): boolean => {
     if (meaning.size === 0)
       return words.length > 1 && text.line.includes(memory.line)
+    // "What can I eat with my diabetes?" says it, and "Is tea healthy?" says nothing.
+    if (meaning.size === 1 && memory.alone.size === 1)
+      return heldWithin(text.words, words.length + APART, meaning, OWNER)
     if (meaning.size === 1)
       return heldWithin(
         text.words,
@@ -129,7 +152,7 @@ function repeats(memory: Read): (text: Read) => boolean {
       text.words,
       words.length + APART,
       meaning,
-      meaning.size > 2 ? NONE : telling.length > 0 ? new Set(telling) : other
+      meaning.size > 2 ? NONE : telling.length > 0 ? new Set(telling) : OWNER
     )
   }
   return (text) => {

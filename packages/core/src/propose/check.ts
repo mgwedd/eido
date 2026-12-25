@@ -4,6 +4,7 @@ import { ID_DEPENDENT_THINGS_KINDS } from "../context/tools"
 import { tellsMemory } from "../memory/told"
 import type { Shown } from "../memory/told"
 import type { KnownMemories } from "../memory/types"
+import { bareSubject } from "../prepared/related"
 import { parseAddress } from "./draft-recipients"
 import type { DraftBounds } from "./draft-recipients"
 import type { ProposalFailure, ReferableMessage } from "./prompt"
@@ -48,7 +49,12 @@ export interface CheckContext {
    * The owner's memories that were in the prompt of this reply, and what else was: no intent may
    * give one away (ADR 0026). A reply written without any has none to tell.
    */
-  memories?: { used: KnownMemories["memories"]; shown: Shown }
+  memories?: {
+    used: KnownMemories["memories"]
+    shown: Shown
+    /** The subjects of the mails in the prompt, bare. A reply that keeps one says nothing with it. */
+    subjects: ReadonlySet<string>
+  }
 }
 
 /** An Apple event offered for `apple.event_update`, as the Events block showed it. */
@@ -302,12 +308,20 @@ function writtenIn(value: unknown): string[] {
 function memoryFailures(
   intent: Intent,
   at: string,
-  { used, shown }: NonNullable<CheckContext["memories"]>
+  { used, shown, subjects }: NonNullable<CheckContext["memories"]>
 ): ProposalFailure[] {
   const without: readonly string[] = NO_WORDS[intent.kind]
   // Read as one text, so that a memory split over a subject and a body is found.
   const text = Object.entries(intent.args)
-    .filter(([name]) => !without.includes(name))
+    .filter(
+      ([name, value]) =>
+        !without.includes(name) &&
+        !(
+          name === "subject" &&
+          typeof value === "string" &&
+          subjects.has(bareSubject(value))
+        )
+    )
     .flatMap(([, value]) => writtenIn(value))
     .join("\n")
   return tellsMemory(text, used, shown)

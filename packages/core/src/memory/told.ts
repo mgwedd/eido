@@ -42,7 +42,8 @@ const ENDING =
   /(?<=\p{L}{3})(?:istic|ism)$|(?<=\p{L}{4})(?:e|ed|er|ing|ly|ness|y|ie|ied|iage)$|(?<=\p{L}{5})(?:e?ment|ion|(?<=a)tic|ic|i|ist|cy|(?<=n)(?:t|ce))$/u
 
 /** What a word shares with its other forms. */
-const stemOf = (word: string): string => singular(word).replace(ENDING, "")
+export const stemOf = (word: string): string =>
+  singular(word).replace(ENDING, "")
 
 /**
  * What ordinary mails, plans and to-dos are full of. One of these alone gives nothing away, though a
@@ -207,6 +208,10 @@ export const inDigits = (text: string): string =>
         `${hour}${minutes} ${String(Number(hour) + 12)}${minutes}`
     )
 
+/** A text with each number in one form: 1,250 and "twelve hundred fifty" are 1250, 10:00 is 10. */
+export const withPlainNumbers = (text: string): string =>
+  inDigits(text).replace(NUMBER, valueOf)
+
 /** Every number a text can be read to hold. */
 function numbersSaid(text: string): Set<string> {
   const plain = inDigits(text)
@@ -367,17 +372,18 @@ const wordsSaid = (text: string): Set<string> =>
 const stemsOf = (words: Iterable<string>): Set<string> =>
   new Set([...words].map(stemOf))
 
+/** Whether a word says something alone, as "divorced" does and "meeting" does not. */
+export const saysAlone = (word: string): boolean =>
+  word.length > 1 &&
+  !/^\p{N}/u.test(word) &&
+  !isEveryday(word) &&
+  !NUMBER_WORDS.has(word) &&
+  !SCALES.has(word) &&
+  !DAYS.has(SHORT_DAYS.get(word) ?? word)
+
 /** The words of a memory that say something alone. Its numbers and days are looked for by value. */
 const tellingWords = (facts: string): string[] =>
-  [...meaningfulWords(facts)].filter(
-    (word) =>
-      word.length > 1 &&
-      !/^\p{N}/u.test(word) &&
-      !isEveryday(word) &&
-      !NUMBER_WORDS.has(word) &&
-      !SCALES.has(word) &&
-      !DAYS.has(SHORT_DAYS.get(word) ?? word)
-  )
+  [...meaningfulWords(facts)].filter(saysAlone)
 
 /** Every four words in a row. */
 function phrasesIn(words: readonly string[]): string[] {
@@ -398,8 +404,8 @@ export interface Shown {
   people: string
   /**
    * What else the model saw, which others may have written. "Is your budget 1000, 1250 or 1500?"
-   * holds the answer among others, so a reply may take over its days and its phrases, and no
-   * number, name or address.
+   * holds the answer among others, so a reply may take over its days, its phrases and its everyday
+   * words, and nothing else.
    */
   material: string
 }
@@ -443,7 +449,7 @@ export function tellsMemory(
   const shownPhrases = new Set(phrasesIn(tokenize(everything)))
   const shownDays = daysSaid(everything)
   const stems = stemsOf(words)
-  const seenStems = stemsOf(seenWords)
+  const givenStems = stemsOf(givenWords)
   // Words run together: letters with nothing but space between them, and addresses made for this.
   const together = [
     ...lettersIn(tokens),
@@ -462,10 +468,10 @@ export function tellsMemory(
   }
   const isNew = (word: string): boolean =>
     says(word) && !givenWords.has(singular(word))
-  /** A word of a memory, in any of its forms, that nothing in the prompt but the memory holds. */
+  /** A word of a memory, in any of its forms. "Are you divorced?" asks for one, and gives none. */
   const isTelling = (word: string): boolean => {
     const stem = stemOf(word)
-    return (stems.has(stem) || says(word)) && !seenStems.has(stem)
+    return (stems.has(stem) || says(word)) && !givenStems.has(stem)
   }
   const saysNumber = (number: string): boolean =>
     numbers.has(number) ||

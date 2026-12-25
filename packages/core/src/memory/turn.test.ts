@@ -194,3 +194,24 @@ test("a prompt of turns that said a memory, or were written with one, stays on t
     )
   ).toBe(true)
 })
+
+test("the answer to a message that corrects a memory stays, without the old words' turns", async () => {
+  await typed("I like short answers")
+  const { memory, link } = turnMemories({
+    store,
+    queue: idle,
+    question: said("q2", "No, I like long answers. Why is the sky blue?"),
+    earlier: [said("q1", "I like short answers")],
+    typed: true,
+  })
+  const model = fakeModel({
+    "ask.remember": picked([{ words: "I like long answers", replaces: 1 }]),
+  })
+  const captured = await memory.remember?.(
+    "No, I like long answers. Why is the sky blue?",
+    model.queue
+  )
+  expect(captured?.remembered[0]).toMatchObject({ text: "I like long answers" })
+  await link("a2", captured ?? {})
+  expect(leftOut()).toEqual([])
+})

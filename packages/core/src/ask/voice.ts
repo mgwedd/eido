@@ -121,7 +121,7 @@ export async function voiceTurn(
   // Only the owner's own memories exist, whoever holds the phone.
   const memory = caller.role === "owner" ? deps.memory : undefined
   if (memory !== undefined) {
-    const spoken = asksToForget(transcript)
+    const spoken = asksToForget(transcript, memory.known())
       ? FORGET_SPOKEN
       : asksToRemember(transcript)
         ? REMEMBER_SPOKEN
