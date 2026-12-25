@@ -38,6 +38,7 @@ struct BatchScreen: View {
                 }
             }
         }
+        .onDisappear { if case .done = model.phase { session.decided() } }
         .task { names.todos = (try? await ApprovalReads.todos(items.compactMap(\.thingsTodoId), core: session.core)) ?? [:] }
     }
 

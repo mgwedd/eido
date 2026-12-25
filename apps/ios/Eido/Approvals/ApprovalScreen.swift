@@ -202,7 +202,9 @@ private struct ApprovalPane: View {
 
     private func announce(_ step: ApprovalModel.Step) {
         switch step {
-        case .decided(let outcome): say(outcome.text)
+        case .decided(let outcome):
+            session.decided()
+            say(outcome.text)
         case .gone(let problem), .blocked(let problem): say(problem.message)
         case .unconfirmed(let text): say(text)
         case .loading, .ready: break

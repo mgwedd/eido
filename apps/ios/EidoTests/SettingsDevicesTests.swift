@@ -117,6 +117,32 @@ struct SettingsDevicesTests {
     }
 }
 
+struct AlertStandingTests {
+    @Test("the settings offer only what can bring alerts", arguments: [
+        (AlertPermission.notAsked, AlertSender.notSetUp, false, false), (.off, .notSetUp, false, false),
+        (.notAsked, .ready, true, false), (.off, .ready, false, true), (.allowed, .ready, false, true),
+        (.notAsked, .unknown, false, false), (.off, .unknown, false, true),
+    ])
+    func offers(permission: AlertPermission, sender: AlertSender, canAsk: Bool, opensSettings: Bool) {
+        let standing = AlertStanding(permission: permission, sender: sender)
+        #expect(standing.canAsk == canAsk)
+        #expect(standing.opensSettings == opensSettings)
+        #expect(standing.canArrive == (sender != .notSetUp))
+    }
+
+    @MainActor
+    @Test("a decision counts once the owner is back in the chat")
+    func backFromDeciding() throws {
+        let session = try settingsTestSession(DemoServer(), signer: SoftwareSigner(hasKey: true))
+        #expect(!session.isBackFromDeciding)
+        session.chat.show(ThingRef(.waiting))
+        session.decided()
+        #expect(!session.isBackFromDeciding)
+        session.chat.full = nil
+        #expect(session.isBackFromDeciding)
+    }
+}
+
 @MainActor
 struct SettingsRecoveryTests {
     private let signer = SoftwareSigner(hasKey: true)

@@ -4,6 +4,8 @@ import UserNotifications
 /// The live system for push: notification permission and the APNs registration.
 @MainActor
 final class LivePushSystem: PushSystem {
+    func permission() async -> AlertPermission { await AlertPermission.read() }
+
     func requestAuthorization() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) ?? false
     }
@@ -93,19 +95,41 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
 
     // A failed registration needs no handling: the next session asks again, and nothing is logged.
 
+    // Both take the system's completion handler and not the `async` form: that one ends on whatever
+    // thread it finishes on, and UIKit stops the app when it is told anywhere but on the main one.
+
     /// In the foreground a push shows as a banner, but only one that is ours.
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        guard let event = PushEvent(userInfo: notification.request.content.userInfo) else { return [] }
-        await MainActor.run { PushBridge.shared.delivered(event) }
-        return [.banner, .list]
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        let event = PushEvent(userInfo: notification.request.content.userInfo)
+        Self.onMain {
+            if let event { PushBridge.shared.delivered(event) }
+        } then: {
+            completionHandler(event == nil ? [] : [.banner, .list])
+        }
     }
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async {
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
         let event = PushEvent(userInfo: response.notification.request.content.userInfo)
-        await MainActor.run { PushBridge.shared.tapped(event) }
+        Self.onMain { PushBridge.shared.tapped(event) } then: { completionHandler() }
     }
+
+    /// Does `work`, then tells the system that it is done, both on the main thread.
+    nonisolated static func onMain(_ work: @escaping @MainActor () -> Void, then done: @escaping () -> Void) {
+        let answer = SystemAnswer(give: done)
+        Task { @MainActor in
+            work()
+            answer.give()
+        }
+    }
+}
+
+/// Carries the system's completion handler to the main thread. It is called there, once.
+private struct SystemAnswer: @unchecked Sendable {
+    let give: () -> Void
 }

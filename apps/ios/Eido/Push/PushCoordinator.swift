@@ -4,6 +4,8 @@ import Observation
 /// What the app needs from the system for push, so tests can stand in for it.
 @MainActor
 protocol PushSystem: AnyObject {
+    /// Whether this iPhone lets the app show alerts. Never asks.
+    func permission() async -> AlertPermission
     /// Asks the owner for permission to show alerts, once. True when alerts are allowed.
     func requestAuthorization() async -> Bool
     func registerForRemoteNotifications()
@@ -57,7 +59,7 @@ final class PushCoordinator {
     private let isHeld: () -> Bool
 
     private var standing = Standing.launching
-    private var authorization: Task<Bool, Never>?
+    private var isAsking = false
     /// Whether the owner allows alerts; a token is useless to the gate without that.
     private var alertsAllowed = false
     private var token: String?
@@ -94,17 +96,36 @@ final class PushCoordinator {
 
     private func sessionOpened() async {
         standing = .open
-        let task = authorization ?? Task { await system.requestAuthorization() }
-        authorization = task
-        alertsAllowed = await task.value
+        await settleQueued()
+        await followPermission()
+    }
+
+    /// The app came back and the gate said that the session still runs. The owner may have been in the
+    /// iPhone's settings meanwhile.
+    func sessionConfirmed() async {
+        await settleQueued()
+        await followPermission()
+    }
+
+    /// Registers where the owner allows alerts. Never asks for that.
+    private func followPermission() async {
+        alertsAllowed = await system.permission() == .allowed
         guard alertsAllowed, standing == .open else { return }
         system.registerForRemoteNotifications()
         await sendToken()
-        await settleQueued()
     }
 
-    /// The app came back and the gate said that the session still runs.
-    func sessionConfirmed() async { await settleQueued() }
+    /// Asks the owner to allow alerts, when nobody has yet and the Mac says that it can send them. Called
+    /// after the owner decided something that waited, which is what an alert would have told them of, and
+    /// when they ask for alerts themselves.
+    func offerAlerts() async {
+        guard standing == .open, !isHeld(), !isAsking, let gate = gate() else { return }
+        isAsking = true
+        defer { isAsking = false }
+        guard await system.permission() == .notAsked, await AlertSender.read(gate.api) == .ready,
+              standing == .open, !isHeld() else { return }
+        if await system.requestAuthorization() { await followPermission() }
+    }
 
     private func settleQueued() async {
         guard standing == .open, !isHeld(), let event = queued else { return }

@@ -25,12 +25,16 @@ struct EidoApp: App {
         WindowGroup {
             RootView(model: model)
                 .environment(model)
+                .environment(push)
                 .preferredColorScheme(model.appearance.colorScheme)
                 .task { await model.start() }
                 .onChange(of: model.phase) { _, phase in
                     // The demo has no device to send alerts to.
                     guard !model.isDemo else { return }
                     Task { await push.phaseChanged(phase) }
+                }
+                .onChange(of: model.session?.isBackFromDeciding == true) { _, isBack in
+                    if isBack, !model.isDemo { Task { await push.offerAlerts() } }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
