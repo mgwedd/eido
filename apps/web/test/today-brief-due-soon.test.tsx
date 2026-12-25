@@ -72,7 +72,7 @@ const sampleBrief: CoreApiBrief = {
     skipped: 0,
   },
   coverageLine:
-    "Read 212 new messages and 5 of 6 documents since yesterday. Proton Mail not read: Bridge paused.",
+    "Looked through 212 new messages and 5 of 6 documents since yesterday.",
 }
 
 const sampleEntities: Array<DueSoonEntry["entity"]> = [

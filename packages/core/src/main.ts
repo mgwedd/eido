@@ -404,7 +404,7 @@ export type CoreApiConfig = {
   replies?: Omit<RepliesConfig, "db">
   /** Overrides of the proactive card budget (`EIDO_TRIAGE_CONFIG`). */
   triage?: TriageOverrides
-  /** The extraction backfill's switch and limits (`EIDO_EXTRACTION_BACKFILL_CONFIG`); off by default. */
+  /** The extraction backfill's pace, and whether it reads older documents (`EIDO_EXTRACTION_BACKFILL_CONFIG`). */
   extractionBackfill: ExtractionBackfillConfig
 }
 
@@ -1731,11 +1731,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       }
     })
   }
-  // The backfill (opt-in) extracts documents stored before extraction ran or whose extraction
-  // failed. A tick joins the same serial chain as ingest-time extraction, one is queued at a time,
-  // and its model calls take the background lane like theirs.
+  // The backfill extracts recent documents whose extraction failed or was cut off by a restart,
+  // and older ones when the owner opts in. A tick joins the same serial chain as ingest-time
+  // extraction, one is queued at a time, and its model calls take the background lane like theirs.
   const backfill =
-    hasExtractions && config.api.extractionBackfill.enabled
+    hasExtractions && config.api.modelBaseUrl !== undefined
       ? createExtractionBackfill(db, config.api.extractionBackfill, {
           onResult: logExtractionResult,
           onFailure: (docId, reason, failures) =>

@@ -132,6 +132,8 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - One brief is made a day, at the first minute past 07:00 in your timezone, from the ledger, with no model call.
 - After core starts, or the Mac was asleep for more than about 3 minutes, a brief that is due waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted, so it is not made from yesterday's data. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
 - `GET /brief/latest`, which My day shows, leaves out a line once its obligation is done or dismissed or its extraction is confirmed, and "3 more" counts only what is still open. When everything is settled the brief says so. The stored brief keeps every line, and `GET /brief/:date` serves it as it was made.
+- The brief ends with what it was made from: "Looked through 12 new messages and 3 documents since yesterday". It counts mail and documents, not to-dos, events or texts. "10 of 12 new messages" means that some could not be looked through yet, because the model was away or a message was too large to fetch.
+- Each of them is searched for the ordinary ways of asking for money, or for something by a date, and only the passages around those go to the local model. What came in while the model was away or Core restarted is read within a few minutes of the model being back (`infra/connectors.md`, "Extraction backfill").
 - A bill that looks paid (below) keeps its line and its place in the brief, with "looks paid Oct 28" after it. It is not left out: the match is a hint, and a bill dropped from the brief by mistake would be a missed payment.
 
 ## Due soon and Bills and dates
