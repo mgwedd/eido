@@ -302,7 +302,7 @@ describe("EnrollView recovery key", () => {
             ],
           })
         )
-      calls.push(`${url} ${String(init?.body)}`)
+      calls.push(`${url} ${typeof init?.body === "string" ? init.body : ""}`)
       expect(replace).not.toHaveBeenCalled()
       return json(200, {})
     })
