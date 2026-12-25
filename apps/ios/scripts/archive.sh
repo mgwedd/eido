@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the release archive for TestFlight. The team id comes from
-# Config/Local.xcconfig (ignored by git); nothing here carries a team, key or profile.
+# Config/Local.xcconfig (ignored by git); nothing here carries a team, key or profile. It stops while
+# the store text, the privacy page or the help page still has a place for the owner to fill in.
 #
 #   scripts/archive.sh            archive to build/Eido.xcarchive
 #   scripts/archive.sh --upload   archive, then send it to App Store Connect
@@ -14,6 +15,8 @@ case "${1:-}" in
   --upload) upload=1 ;;
   *) echo "usage: scripts/archive.sh [--upload]" >&2; exit 2 ;;
 esac
+
+scripts/store-ready.sh
 
 local_config=Config/Local.xcconfig
 if [ ! -f "$local_config" ]; then

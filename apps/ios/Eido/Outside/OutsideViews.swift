@@ -269,8 +269,10 @@ private struct AsksOutside: ViewModifier {
     func body(content: Content) -> some View {
         content
             .reads(session.outside.loader, in: session)
-            .sheet(isPresented: Binding(
-                get: { session.outside.asking != nil }, set: { if !$0 { session.outside.letGo() } })
+            .sheet(
+                isPresented: Binding(
+                    get: { session.outside.asking != nil }, set: { if !$0 { session.outside.letGo() } }),
+                onDismiss: { session.outside.letGo() }
             ) { OutsideQuestion(session: session) }
     }
 }
