@@ -121,6 +121,21 @@ test("Look for updates asks once, shows that it looks, and then what it found", 
   expect(card.button("Look again")).toBeDefined()
 })
 
+test("a look too soon after the last one says so, for nothing else would change", async () => {
+  const known = update({
+    lookedAt: "2026-12-24T08:00:00.000Z",
+    lookProblem: "checks_failed",
+  })
+  await open({
+    "/update": json(known),
+    "/update/look": () => Response.json(known, { status: 202 }),
+  })
+  await card.press("Look again")
+  expect(card.region("outcome")).toBe(
+    "eido looked less than a minute ago. Try again in a minute."
+  )
+})
+
 test("a look the Mac refused says why", async () => {
   await open({
     "/update": json(update()),
@@ -329,12 +344,20 @@ test("an update that went back is told on this page, and marked as seen once sho
   const gate = await open(table)
   expect(title()).toBe("Going back to the version before")
   table["/update"] = json(
-    update({ last: last({ result: "went_back", why: "did_not_start" }) })
+    update({
+      last: last({
+        result: "went_back",
+        why: "did_not_start",
+        news: [{ title: "Bills in view", text: "They show.", kind: "new" }],
+      }),
+    })
   )
   await card.pass(2_000)
   expect(status()).toBe(
     "The last update did not work, so eido went back to the version before it.Nothing was lost. The new version did not start."
   )
+  // What it would have brought is not here, so it is not told as new.
+  expect(card.text()).not.toContain("Bills in view")
   expect(replace).not.toHaveBeenCalled()
   expect(gate.posted("/update/seen")).toEqual([{}])
   expect(card.button("Look for updates")).toBeDefined()
@@ -353,6 +376,7 @@ test("a version eido went back from comes back only when it is asked for", async
   const gate = await open(table)
   expect(status()).toBe("The newest eido did not work on this Mac")
   expect(card.text()).toContain("eido went back from version bbbbbbb")
+  expect(card.button("Look for a newer one")).toBeDefined()
   expect(card.button("Install with passkey")).toBeUndefined()
   await card.press("Try it again")
   expect(gate.posted("/update/again")).toEqual([{}])

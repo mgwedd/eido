@@ -25,6 +25,7 @@ import type { Mark } from "@/components/things/marks"
 import { useKeptFocus } from "@/hooks/use-kept-focus"
 import { useLate } from "@/hooks/use-live"
 import { useUpdate } from "@/hooks/use-update"
+import type { GateOutcome } from "@/lib/admin/gate"
 import { formatDateTime } from "@/lib/connectors"
 import { refusalLine } from "@/lib/setup/setup"
 import { thingHref } from "@/lib/things"
@@ -73,7 +74,7 @@ function NewsList({
               ) : (
                 <li
                   key={item.title}
-                  className="flex min-h-9 items-center text-sm"
+                  className="flex min-h-9 items-center gap-1 text-sm"
                 >
                   <span className="min-w-0">{item.title}</span>
                   <InfoTip label={`About: ${item.title}`}>{item.text}</InfoTip>
@@ -219,7 +220,10 @@ function Ending({
       {fix === undefined ? null : (
         <ActionButton action={fix} onDone={onAsked} />
       )}
-      <News news={last.news} size={size} />
+      {/* Of a version that is not in, nothing is new here. */}
+      {last.result === "installed" ? (
+        <News news={last.news} size={size} />
+      ) : null}
     </div>
   )
 }
@@ -251,11 +255,27 @@ function BlockedNote({
   )
 }
 
+/** What a press came to, under the buttons. */
+type Line = { role: "status" | "alert"; text: string }
+
+const refusal = (outcome: GateOutcome<unknown>): Line | null => {
+  const text = refusalLine(outcome)
+  return text === null ? null : { role: "alert", text }
+}
+
+/** The Mac asks GitHub once a minute at most, and then answers with what it found before. */
+const lookLine = (outcome: GateOutcome<StackUpdate>): Line | null =>
+  outcome.kind === "ok" && !outcome.value.looking
+    ? {
+        role: "status",
+        text: "eido looked less than a minute ago. Try again in a minute.",
+      }
+    : refusal(outcome)
+
 /** What signing came to, when it did not start an update. */
-function outcomeLine(outcome: Exclude<ApproveOutcome, { status: "sent" }>): {
-  role: "status" | "alert"
-  text: string
-} {
+function outcomeLine(
+  outcome: Exclude<ApproveOutcome, { status: "sent" }>
+): Line {
   switch (outcome.status) {
     case "cancelled":
       return { role: "status", text: "Not signed. Nothing was installed." }
@@ -301,7 +321,7 @@ function Offer({
       {smaller === 0 ? null : (
         <div className="-my-2">
           <Fold
-            title={`${String(smaller)} smaller ${smaller === 1 ? "change" : "changes"}`}
+            title={`${String(smaller)} ${offer.news.length === 0 ? "small" : "smaller"} ${smaller === 1 ? "change" : "changes"}`}
           >
             <ul className="flex flex-col gap-1.5 pb-2 text-sm text-muted-foreground">
               {offer.details.map((line, index) => (
@@ -421,8 +441,8 @@ function Standing({
   /** Something above already says how eido stands. */
   quiet: boolean
   heading: HeadingRef | undefined
-  onLook: () => Promise<string | null>
-  onAgain: () => Promise<string | null>
+  onLook: () => Promise<Line | null>
+  onAgain: () => Promise<Line | null>
   onSigned: () => void
   /** What is on screen may not be so any more: ask the Mac again. */
   onStale: () => void
@@ -431,10 +451,7 @@ function Standing({
   const [busy, setBusy] = React.useState<
     "looking" | "again" | "signing" | null
   >(null)
-  const [line, setLine] = React.useState<{
-    role: "status" | "alert"
-    text: string
-  } | null>(null)
+  const [line, setLine] = React.useState<Line | null>(null)
   const ranOut = useLate(
     offer === undefined ? null : Date.parse(offer.expiresAt),
     0
@@ -444,13 +461,13 @@ function Standing({
 
   async function ask(
     as: "looking" | "again",
-    request: () => Promise<string | null>
+    request: () => Promise<Line | null>
   ) {
     setBusy(as)
     setLine(null)
-    const refused = await request()
+    const said = await request()
     setBusy(null)
-    if (refused !== null) setLine({ role: "alert", text: refused })
+    setLine(said)
   }
   async function install(shown: UpdateOffer) {
     setBusy("signing")
@@ -475,9 +492,11 @@ function Standing({
     >
       {looking
         ? "Looking…"
-        : update.lookedAt === undefined && update.lookProblem === undefined
-          ? "Look for updates"
-          : "Look again"}
+        : wentBackFrom !== undefined
+          ? "Look for a newer one"
+          : update.lookedAt === undefined && update.lookProblem === undefined
+            ? "Look for updates"
+            : "Look again"}
     </Button>
   )
   return (
@@ -620,15 +639,15 @@ export default function UpdateCard({ size }: ThingProps) {
             heading={ending === undefined || offered ? heading : undefined}
             onLook={async () => {
               tell("asked")
-              const refused = refusalLine(await lookForUpdate())
+              const said = lookLine(await lookForUpdate())
               refresh()
-              return refused
+              return said
             }}
             onAgain={async () => {
               tell("asked")
-              const refused = refusalLine(await offerAgain())
+              const said = refusal(await offerAgain())
               refresh()
-              return refused
+              return said
             }}
             onSigned={() => {
               tell("moved")

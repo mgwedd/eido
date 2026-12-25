@@ -87,6 +87,10 @@ export function forgetRun(): void {
   }
 }
 
+/** Whether this tab follows an update now. */
+export const updateRuns = (): boolean =>
+  remembered(Date.now()).kind === "running"
+
 /** The watch a freshly loaded page starts with. */
 export function remembered(now: number): Watch {
   try {

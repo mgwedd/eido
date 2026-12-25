@@ -165,6 +165,11 @@ function isCacheableResponse(response) {
   return !/no-store/i.test(response.cacheControl || "")
 }
 
+/** What Tailscale answers for a Mac that is reached while eido's own web server is not running. */
+function isAway(status) {
+  return status === 502 || status === 503 || status === 504
+}
+
 /**
  * Return only generic notification content from a versioned push payload: the
  * pending-count shape {v:1,pending}, the recovery alert {v:1,recovery:"started"}, the
