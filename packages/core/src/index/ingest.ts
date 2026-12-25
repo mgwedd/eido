@@ -67,9 +67,10 @@ export interface DocumentHeadChange {
   sha256: string | null
 }
 
-// A name is stored once for each of its words, and anyone can write one without end in a mail.
-const MAX_NAMES = 1000
-const MAX_NAME_CHARS = 200
+// A name is stored once for each of its words, and anyone can write one without end in a mail. Whoever
+// reads names back takes fewer and shorter ones than these, or leaves the document alone.
+const MAX_NAMES = 500
+const MAX_NAME_CHARS = 400
 
 function storeMailMetadata(db: DatabaseSync, doc: IndexedDocument): void {
   if (doc.mailboxId !== undefined) {

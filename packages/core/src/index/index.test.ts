@@ -792,8 +792,8 @@ describe("ingestBatch and cursors", () => {
         )
         .all()
     ).toEqual([
-      { role: "from", n: 50, longest: 200 },
-      { role: "to", n: 999, longest: 2 },
+      { role: "from", n: 100, longest: 400 },
+      { role: "to", n: 499, longest: 2 },
     ])
   })
 

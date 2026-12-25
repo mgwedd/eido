@@ -137,7 +137,8 @@ async function toDocuments(
     addresses: extractAddresses(parsed),
     mailboxId,
     ...(mailSignals.length === 0 ? {} : { mailSignals }),
-    senderVouched: senderVouched(parsed, "proton"),
+    // Headers alone may be cut before the one that says otherwise.
+    senderVouched: mime === "message/rfc822" && senderVouched(parsed, "proton"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
       ...(parsed.autoSubmitted === undefined

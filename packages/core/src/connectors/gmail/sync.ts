@@ -125,7 +125,8 @@ function mailDocument(
     addresses: extractAddresses(parsed),
     mailboxId,
     ...(mailSignals.length === 0 ? {} : { mailSignals }),
-    senderVouched: senderVouched(parsed, "gmail"),
+    // Headers alone may be cut before the one that says otherwise.
+    senderVouched: mime === "message/rfc822" && senderVouched(parsed, "gmail"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
       ...(parsed.autoSubmitted === undefined

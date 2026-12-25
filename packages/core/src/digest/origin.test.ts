@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
+import { UNREAD_MIME } from "../connectors/mail/parse"
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import type { InferenceRequest, ModelClient } from "../inference/index"
@@ -81,6 +82,23 @@ function originOf(
 }
 
 describe("protonMailOrigin", () => {
+  test("invariant: a message known only by its headers counts, and so does a name without end", () => {
+    expect(
+      originOf([
+        message("m1", DANA, [ME]),
+        message("m2", DANA, [ME], {
+          title: "The wifi password is velvetharbor",
+          mime: UNREAD_MIME,
+        }),
+      ])
+    ).toBeUndefined()
+    expect(
+      originOf([
+        message("m1", { ...DANA, name: `${"Dana ".repeat(80)}Reyes` }, [ME]),
+      ])
+    ).toBeUndefined()
+  })
+
   test("names everyone on a thread with someone outside Proton", () => {
     const origin = originOf([
       message("m1", DANA, [ME]),

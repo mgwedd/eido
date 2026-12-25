@@ -235,6 +235,7 @@ describe("initial sync", () => {
       threadId: "th-bad",
       labelIds: ["INBOX"],
       raw: [
+        "Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=ada@example.com; dmarc=pass header.from=example.com",
         "From: ada@example.com",
         "Subject: Nested",
         ...Array.from({ length: 300 }, (_, i) => [
