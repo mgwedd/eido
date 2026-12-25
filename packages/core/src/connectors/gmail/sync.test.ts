@@ -235,6 +235,8 @@ describe("initial sync", () => {
       threadId: "th-bad",
       labelIds: ["INBOX"],
       raw: [
+        // Google vouches for these headers, but the rest of them could say otherwise.
+        "Received: from mail.example.com by mx.google.com with ESMTPS; Mon, 5 Oct 2026 10:00:00 +0000",
         "Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=ada@example.com; dmarc=pass header.from=example.com",
         "From: ada@example.com",
         "Subject: Nested",
