@@ -88,11 +88,11 @@ function accessRefused(name: string): ConnectorProblem {
 }
 
 function changed(name: string, drift: NonNullable<Connector["drift"]>) {
-  // A pin older than Eido's own copy is recorded as an empty list: a host, route or limit moved.
+  // A pin older than Eido's own copy is recorded as an empty list: what a tool may do, a host, a route or a limit changed.
   const updated = drift.added.length === 0 && drift.removed.length === 0
   return {
     why: updated
-      ? `An Eido update changed how it reads ${displayName(name)}.`
+      ? `An Eido update changed its rules for ${displayName(name)}.`
       : `What ${displayName(name)} can do changed since you approved it.`,
     step: "Review the change to turn it back on.",
     href: thingHref("connections", { connector: name }),

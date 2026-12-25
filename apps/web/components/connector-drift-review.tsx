@@ -131,7 +131,7 @@ export function DriftReview({
         <p className="text-sm">
           {update === undefined
             ? "eido can’t say what changed yet."
-            : "Nothing in what it may do. Only its version is new."}
+            : "Nothing in what it may do. Only its version or description is new."}
         </p>
       )}
       <RepinAction

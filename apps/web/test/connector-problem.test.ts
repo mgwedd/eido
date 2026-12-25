@@ -107,7 +107,7 @@ describe("connectorProblem", () => {
         }),
         NOW
       )?.why
-    ).toBe("An Eido update changed how it reads SimpleFIN.")
+    ).toBe("An Eido update changed its rules for SimpleFIN.")
   })
 
   test("a connector turned off for no reason the gate gives offers no step it cannot take", () => {
