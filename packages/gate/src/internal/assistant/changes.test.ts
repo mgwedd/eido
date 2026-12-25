@@ -1426,6 +1426,36 @@ describe("pages", () => {
     }
   )
 
+  it.each([49, 50])(
+    "invariant: nor where one stands just past a full answer (%s others)",
+    async (others) => {
+      const answers: string[][] = []
+      for (const place of [2, others]) {
+        const made = mac({
+          lines: [
+            line("area:texts", 60, ["sensitive"]),
+            line("area:email", 100),
+          ],
+        })
+        const { m, run } = made
+        const start = others === 49 ? value(await run()).bookmark : undefined
+        if (others === 49) m.change("email", "m1")
+        for (let i = 0; i <= others; i += 1)
+          if (i === place)
+            m.change("texts", "own", {
+              text: { about: "Your therapy session" },
+            })
+          else m.change("texts", `t${String(i < place ? i : i - 1)}`)
+        const first = value(await run(start))
+        const pages = [first, ...(await pagesOf(made, first.bookmark))]
+        answers.push(pages.map(apart))
+      }
+      expect(answers[1]).toEqual(answers[0])
+      // A first read leaves no trace of it at all.
+      if (others === 50) expect(answers[0]?.[0]).not.toContain('"more"')
+    }
+  )
+
   it.each([
     ["in time", 0],
     ["when core is slow", 9_000],
@@ -1557,7 +1587,8 @@ describe("pages", () => {
     const asked = m.jobs.flatMap((job) =>
       job.kind === "look_texts" ? [job.items.length] : []
     )
-    expect(asked).toEqual([20, 20, 10])
+    // One more than it gives, to know whether that would have a date.
+    expect(asked).toEqual([20, 20, 11])
   })
 
   it("stops before an answer grows too long, just before the first it left out", async () => {

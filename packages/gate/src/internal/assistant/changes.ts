@@ -403,7 +403,8 @@ export async function changesSince(
     )
     const { due } = dueIn(core, refs, sights(before))
     // All of them anew, since a password that one gives away is hidden in all.
-    const read = await readTexts(core, due, CHANGES_MOST - listed)
+    // With one to spare: that it is private has to be known before the answer counts as full.
+    const read = await readTexts(core, due, CHANGES_MOST + 1 - listed)
     if (read === undefined) return { outcome: "failed", message: UNAVAILABLE }
     texts = read
     passwords = passwordsIn(texts.found.values())
