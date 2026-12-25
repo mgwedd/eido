@@ -337,7 +337,7 @@ test(
       "the failed stream never showed an error"
     )
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The AI model is not answering. Check the Mac.Retry"
+      "The AI model is not answering. Check the Mac."
     )
     expect(answerSoFar()).toBeUndefined()
     expect(container.textContent).not.toContain("The invoice")
@@ -377,7 +377,7 @@ test("retry resends the failed question; a later failure keeps the earlier turn 
     container.querySelector('[aria-label="Follow-up proposals"]')
   ).toBeNull()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "eido couldn't answer this.Retry"
+    "eido couldn't answer this."
   )
   expect(fetcher.mock.calls.map((call) => askedWith(call[1]))).toEqual([
     { question: "Find invoice" },

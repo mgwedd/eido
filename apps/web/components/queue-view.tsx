@@ -20,7 +20,13 @@ import {
   useThingTitle,
   type ThingSize,
 } from "@/components/things/context"
-import { Dot, FlowLine, ThingRow, type Mark } from "@/components/things/marks"
+import {
+  Dot,
+  FlowLine,
+  RestMark,
+  ThingRow,
+  type Mark,
+} from "@/components/things/marks"
 import { OutcomeLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
@@ -234,7 +240,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
         ) : null}
       </ThingRow>
       {latest && decision.kind === "approved" ? (
-        <FlowLine from="You" to={decision.act.to} mark={mark} />
+        <FlowLine from="You" to={decision.act.to} mark={mark} waited />
       ) : null}
     </div>
   )
@@ -672,10 +678,16 @@ export function QueueView({
         </p>
       ) : null}
       {state.status === "ready" && count === 0 && !batching ? (
-        <div ref={clearMessage} tabIndex={-1} className="outline-none">
+        <div
+          ref={clearMessage}
+          tabIndex={-1}
+          className="flex items-center gap-3 outline-none"
+        >
           <p role="status" className="sr-only">
             Nothing is waiting
           </p>
+          {/* After a decision its own row says how it ended. */}
+          {rows.length === 0 ? <RestMark /> : null}
           <Button
             variant="ghost"
             className="-ml-3 min-h-11 text-muted-foreground"

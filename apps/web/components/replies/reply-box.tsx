@@ -512,6 +512,8 @@ export function ReplyBox({
   const preparation =
     full && prepared.status === "ready" ? prepared.value.preparation : null
   const phase = replies.phaseOf(waiter)
+  /** False for a reply that had gone before this opened. */
+  const [waited] = React.useState(() => markOf(phase) === "waits")
   const reply = React.useRef<HTMLDivElement>(null)
   const before = React.useRef(phase.step)
   React.useEffect(() => {
@@ -530,7 +532,12 @@ export function ReplyBox({
     <>
       {/* In a card the row over it says to whom, so the line only says what became of it. */}
       {full || phase.step === "done" ? (
-        <FlowLine from="You" to={waiter.who} mark={markOf(phase)} />
+        <FlowLine
+          from="You"
+          to={waiter.who}
+          mark={markOf(phase)}
+          waited={waited}
+        />
       ) : null}
       {preparation === null ? null : <Gist preparation={preparation} />}
       {children}

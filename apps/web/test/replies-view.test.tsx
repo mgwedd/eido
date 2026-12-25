@@ -390,6 +390,9 @@ describe(SEND, () => {
       nonce: "N".repeat(43),
     })
     expect(line()).toBe("so")
+    expect(
+      page.el().querySelector(".motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(row("Kai Mercer").textContent).toContain("sent")
     expect(page.title()).toBe("2 people wait for a reply")
     expect(page.find(SEND)).toHaveLength(0)

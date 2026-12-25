@@ -40,8 +40,9 @@ import {
   ProposalReply,
   type OnProposed,
 } from "@/components/request-box"
+import { ReadProblem } from "@/components/day-section"
 import { Dot } from "@/components/things/marks"
-import { RunningLine } from "@/components/trace-lines"
+import { ProblemLine, RunningLine } from "@/components/trace-lines"
 import {
   actionableFollowUps,
   MODEL_DOWN_TEXT,
@@ -246,14 +247,9 @@ function FollowUp({
       {proposal?.status === "proposing" && <RunningLine label="Proposing…" />}
       {proposal?.status === "error" && (
         <>
-          <TraceLine role="alert" status="error" className="items-start">
-            <TraceIcon className="mt-0.5">
-              <CircleAlert />
-            </TraceIcon>
-            <TraceTitle className="whitespace-normal">
-              Not sure this went through. Check before you ask again.
-            </TraceTitle>
-          </TraceLine>
+          <ProblemLine>
+            Not sure this went through. Check before you ask again.
+          </ProblemLine>
           <Link href={thingHref("done")} className={LINK}>
             {thingOf("done").title}
           </Link>
@@ -483,22 +479,14 @@ export function TurnReply({
       return (
         <Message>
           <MessageContent>
-            <Alert variant="destructive">
-              <AlertDescription>
-                <p>
-                  {turn.reason === "busy"
-                    ? MODEL_DOWN_TEXT
-                    : "eido couldn't answer this."}
-                </p>
-                <Button
-                  variant="outline"
-                  className="min-h-11 self-start"
-                  onClick={onRetry}
-                >
-                  Retry
-                </Button>
-              </AlertDescription>
-            </Alert>
+            <ReadProblem
+              text={
+                turn.reason === "busy"
+                  ? MODEL_DOWN_TEXT
+                  : "eido couldn't answer this."
+              }
+              onRetry={onRetry}
+            />
             {/* The words may have been a request, and a to-do needs no model. */}
             <KeepAsTodo request={turn.question} onProposed={onProposed} />
           </MessageContent>
