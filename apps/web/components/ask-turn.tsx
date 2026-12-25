@@ -26,6 +26,7 @@ import {
 import { InjectionFlag } from "@/components/injection-flag"
 import { CitationSignalMark } from "@/components/mail-signals"
 import {
+  addedNote,
   answerParts,
   computedFigures,
   FIGURE_LABELS,
@@ -70,7 +71,7 @@ export function QuestionBubble({ question }: { question: string }) {
 const CARD_ADDRESS = /\(\/\?open=([a-z-]+)\)/
 
 /** An answer's words, where the address of a card is a link that opens it. Nothing else is one. */
-function AnswerText({ text }: { text: string }) {
+export function AnswerText({ text }: { text: string }) {
   // Split on a group: every second piece is what it matched.
   return text.split(CARD_ADDRESS).map((piece, index) => {
     if (index % 2 === 0)
@@ -358,6 +359,7 @@ function SearchReply({
     else wanted.current = tag
     setOpen(true)
   }
+  const note = addedNote(result)
   const byTag = new Map(
     result.citations.map((citation) => [citation.tag, citation])
   )
@@ -369,27 +371,33 @@ function SearchReply({
           className="flex min-w-0 flex-col gap-3"
         >
           <p className="text-base leading-relaxed whitespace-pre-wrap">
-            {result.status === "refused"
-              ? result.reason || REFUSED_FALLBACK
-              : (noMatch ??
-                answerParts(result).map((part, index) => {
-                  const citation =
-                    part.tag === undefined ? undefined : byTag.get(part.tag)
-                  return citation === undefined ? (
-                    <AnswerText key={index} text={part.text} />
-                  ) : (
-                    <React.Fragment key={index}>
-                      <InlineCitation
-                        citation={citation}
-                        signalCount={signalCounts.get(citation.documentId)}
-                        onShow={() => show(citation.tag)}
-                      />
-                      <CitationMark
-                        count={signalCounts.get(citation.documentId)}
-                      />
-                    </React.Fragment>
-                  )
-                }))}
+            {result.status === "refused" ? (
+              <AnswerText text={result.reason || REFUSED_FALLBACK} />
+            ) : noMatch !== undefined ? (
+              <>
+                {noMatch}
+                {note !== "" && <AnswerText text={`\n\n${note}`} />}
+              </>
+            ) : (
+              answerParts(result).map((part, index) => {
+                const citation =
+                  part.tag === undefined ? undefined : byTag.get(part.tag)
+                return citation === undefined ? (
+                  <AnswerText key={index} text={part.text} />
+                ) : (
+                  <React.Fragment key={index}>
+                    <InlineCitation
+                      citation={citation}
+                      signalCount={signalCounts.get(citation.documentId)}
+                      onShow={() => show(citation.tag)}
+                    />
+                    <CitationMark
+                      count={signalCounts.get(citation.documentId)}
+                    />
+                  </React.Fragment>
+                )
+              })
+            )}
           </p>
           <SearchTrace result={result} counted={noMatch !== undefined} />
           {result.possiblyTruncated && (
