@@ -233,9 +233,12 @@ async function withAccounts(
 
 const DATES = { date: "2027-01-01", due: "2027-01-01" }
 
-/** Whether the owner's rules let this party ask for each change the routine would propose. */
+/**
+ * Whether the owner's rules let this party ask for each change the routine would propose, and for
+ * what starts or ends it: when a mail or a bill came says something of the owner's mail.
+ */
 function allowed(
-  { steps }: RoutineContent,
+  { when, steps, ends }: RoutineContent,
   context: AssistantContext,
   mostEmail: AccessAct
 ): boolean {
@@ -244,13 +247,17 @@ function allowed(
   const mail = context.surfaces?.includes("email") ?? true
   const may = (intent: Intent) =>
     decideStep(rules, context.party, intent).act > 0
+  const reads = mail && mostEmail > 0
+  if ((when.type !== "time" || ends?.type === "mail") && !reads) return false
   return steps.every((step) => {
-    if (step.do !== "todo" && !mail) return false
     if (step.do === "email")
-      return may(emailOf(step, DATES, { connector: step.account, address: "" }))
+      return (
+        mail &&
+        may(emailOf(step, DATES, { connector: step.account, address: "" }))
+      )
     if (step.do === "todo") return may(todoOf(step, DATES))
     // What a question brings back is the owner's alone, but it is read from their mail.
-    return step.do === "ask" && mostEmail > 0
+    return step.do === "ask" && reads
   })
 }
 
@@ -260,7 +267,7 @@ const WAITS =
 const NOT_KEPT: Readonly<
   Record<Extract<Suggested, { ok: false }>["why"], string>
 > = {
-  full: `${String(MOST_SUGGESTED)} suggested routines already wait for the owner; ask them to look at those in eido first`,
+  full: `${String(MOST_SUGGESTED)} routines you suggested already wait for the owner; ask them to look at those in eido first`,
   on: "the owner turned this same routine on already, so there is nothing to suggest",
   declined:
     "the owner turned this same routine down; ask them before you suggest it again",
@@ -283,7 +290,7 @@ export async function proposeRoutine(
     return {
       outcome: "refused",
       message:
-        "eido refused this routine: the owner does not let you ask for one of its steps",
+        "eido refused this routine: the owner does not let you ask for all that is in it",
     }
   const kept = suggest(
     context.db,

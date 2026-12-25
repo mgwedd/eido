@@ -23,7 +23,7 @@
     },
     "suggested": {
       "type": "array",
-      "maxItems": 5,
+      "maxItems": 20,
       "items": {
         "$ref": "gate-routine-suggestion.schema.json"
       }
