@@ -2,13 +2,13 @@ import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiDocumentList,
   validateCoreApiDocumentType,
-  validateGatePendingIntentList,
   validateGateProposeResult,
   type CoreApiDocumentList,
   type CoreApiDocumentType,
   type CoreApiDocumentTypeRequest,
   type DocumentTypeLabel,
 } from "@eido/schemas"
+import { loadQueue } from "@/lib/queue/api"
 
 export type DocumentItem = CoreApiDocumentList["documents"][number]
 
@@ -248,30 +248,16 @@ export async function loadPendingTrashKeys(
   signal?: AbortSignal
 ): Promise<Set<string>> {
   const keys = new Set<string>()
-  try {
-    const response = await tracedFetch("/api/gate/approvals", {
-      cache: "no-store",
-      signal,
-    })
-    if (!response.ok) return keys
-    const parsed = validateGatePendingIntentList(await response.json())
-    if (!parsed.ok) return keys
-    for (const item of parsed.value.intents) {
-      if (item.kind === "file.delete") {
-        if (item.subtitle) {
-          keys.add(item.subtitle)
-          const slash = item.subtitle.indexOf("/")
-          if (slash !== -1) {
-            keys.add(item.subtitle.slice(slash + 1))
-          }
-        }
-        if (item.title && item.title.startsWith("Move to Eido Trash: ")) {
-          keys.add(item.title.replace("Move to Eido Trash: ", ""))
-        }
-      }
+  const queue = await loadQueue(signal)
+  for (const item of queue.ok ? queue.value : []) {
+    if (item.kind !== "file.delete") continue
+    if (item.subtitle) {
+      keys.add(item.subtitle)
+      const slash = item.subtitle.indexOf("/")
+      if (slash !== -1) keys.add(item.subtitle.slice(slash + 1))
     }
-  } catch {
-    // Ignore network error on pending check
+    if (item.title?.startsWith("Move to Eido Trash: "))
+      keys.add(item.title.replace("Move to Eido Trash: ", ""))
   }
   return keys
 }

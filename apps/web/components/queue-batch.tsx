@@ -6,7 +6,7 @@ import { CircleSlash } from "lucide-react"
 
 import type { GateBatchDecisionResult } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { Folds, NotShown, RoomProvider } from "@/components/approval-parts"
+import { Folds, NotShown } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { QueueFactsProvider } from "@/components/queue-bodies"
 import {
@@ -76,9 +76,6 @@ type Phase =
   | { step: "stopped"; message: string }
 
 const NO_CONNECTION = "No connection to your Mac. Nothing was approved."
-
-/** Several share one button, so none of them opens full size on its own. */
-const IN_BATCH = { whole: false }
 
 /**
  * Select, review, approve, results. Changes that take a tap are approved with one tap, and others
@@ -364,28 +361,26 @@ function QueueBatch({
       >
         <Folds>
           <QueueFactsProvider value={facts}>
-            <RoomProvider value={IN_BATCH}>
-              <ol
-                {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
-                aria-label={`${String(count)} to look at`}
-                className="flex flex-col divide-y outline-none"
-              >
-                {items.map((item, index) => (
-                  <ReviewedItem
-                    key={item.prepared.intentId}
-                    item={item}
-                    intent={intents.find(
-                      ({ id }) => id === item.prepared.intentId
-                    )}
-                    now={now}
-                    todos={todos}
-                    position={index + 1}
-                    count={count}
-                    changed={item.prepared.intentId === changed}
-                  />
-                ))}
-              </ol>
-            </RoomProvider>
+            <ol
+              {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
+              aria-label={`${String(count)} to look at`}
+              className="flex flex-col divide-y outline-none"
+            >
+              {items.map((item, index) => (
+                <ReviewedItem
+                  key={item.prepared.intentId}
+                  item={item}
+                  intent={intents.find(
+                    ({ id }) => id === item.prepared.intentId
+                  )}
+                  now={now}
+                  todos={todos}
+                  position={index + 1}
+                  count={count}
+                  changed={item.prepared.intentId === changed}
+                />
+              ))}
+            </ol>
           </QueueFactsProvider>
           {busy ? (
             // The button says that it waits for the passkey; this is for a screen reader then.

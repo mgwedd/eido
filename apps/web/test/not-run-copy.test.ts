@@ -49,7 +49,22 @@ describe("notRunCopy", () => {
   })
 
   test("says in a few words how it ended", () => {
-    expect(refused("some_new_code").label).toBe("Not allowed to run")
+    for (const code of [
+      "closed",
+      "asks_now",
+      "root_not_allowed",
+      "missing_approval",
+    ])
+      expect(refused(code).label).toBe("Not allowed to run")
+    // Merely off, signed out or not set up: nothing forbade it.
+    for (const code of [
+      "connector_unavailable",
+      "connector_misconfigured",
+      "session_unavailable",
+      "file_helper_unavailable",
+      "some_new_code",
+    ])
+      expect(refused(code).label).toBe("Did not run")
     expect(failed("some_new_code").label).toBe("Did not go through")
     expect(failed("hash_mismatch").label).toBe("Blocked, it had been altered")
   })

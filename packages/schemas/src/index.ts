@@ -494,6 +494,7 @@ export {
   hideInWords,
   hideWords,
   levelWords,
+  shortLevelWords,
   possibleAreas,
   ruleSentence,
   seeInWords,

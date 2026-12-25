@@ -163,14 +163,18 @@ describe("opening things", () => {
     expect(document.activeElement).toBe(card("waiting"))
   })
 
-  test("the count of what waits is in the header and on its chip", async () => {
-    await mount()
-    expect(button("1 waiting for you").textContent).toBe("1")
-    expect(
-      document.querySelector('[aria-label="Shortcuts"]')?.textContent
-    ).toContain("Waiting for you1")
-    await press("1 waiting for you")
-    expect(cards()).toEqual(["day", "waiting"])
+  test("the count of what waits stands on its shortcut, also when no card says it", async () => {
+    await mount("/?open=bills")
+    expect(cards()).toEqual(["bills"])
+    expect(document.querySelector("header")?.textContent).not.toMatch(/\d/)
+    const shortcut = document.querySelector(
+      '[aria-label="Shortcuts"] [aria-label="Waiting for you, 1"]'
+    )
+    expect(shortcut?.textContent).toBe("Waiting for you1")
+    await settle(() =>
+      shortcut?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    )
+    expect(cards()).toEqual(["bills", "waiting"])
   })
 
   test("the same thing again folds the older card into one line that opens it", async () => {

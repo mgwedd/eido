@@ -117,6 +117,12 @@ const rows = () =>
   [...container.querySelectorAll("[data-queue-row]")].map((row) =>
     row.getAttribute("data-queue-row")
   )
+const skip = () => {
+  container.querySelector("article")?.focus()
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "s", bubbles: true })
+  )
+}
 const openCard = () => container.querySelector("article")?.id
 
 describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
@@ -144,15 +150,15 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     expect(container.textContent).toContain("That one is no longer waiting.")
   })
 
-  test("the card reached by Skip stays open, also when Skip is pressed while the list is read", async () => {
+  test("the card reached by the skip key stays open, also when it is pressed while the list is read", async () => {
     holds(todo, reminder, mail)
     await open()
-    await step(() => press(container, "Skip"))
+    await step(skip)
     let answer: (response: Response) => void = () => undefined
     list = () => new Promise((resolve) => (answer = resolve))
     await comeBack()
     expect(openCard()).toBe("card-reminder-2")
-    await step(() => press(container, "Skip"))
+    await step(skip)
     const older = { ...todo, id: "todo-0" }
     await step(() =>
       answer(Response.json({ intents: [older, todo, reminder, mail] }))
@@ -169,7 +175,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     holds(todo, reminder, mail)
     signApproval.mockResolvedValue({ ok: true, value: {} })
     await open()
-    await step(() => press(container, "Skip"))
+    await step(skip)
     await waitUntil(
       () => approve()?.disabled === false,
       "the next card never became ready"
@@ -229,15 +235,17 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
 
   test("a read that a cancelled passkey cut short is made again after it", async () => {
     holds(todo, reminder)
-    signApproval.mockResolvedValue({
-      ok: false,
-      error: { code: "cancelled", message: "" },
-    })
+    let answer: (result: unknown) => void = () => undefined
+    signApproval.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await open()
     list = () => new Promise(() => undefined)
     await comeBack()
     holds(todo, reminder, mail)
     await pressApprove()
+    expect(listReads).toBe(2)
+    await step(() =>
+      answer({ ok: false, error: { code: "cancelled", message: "" } })
+    )
     await waitUntil(() => rows().length === 3, "the list was never read again")
     expect(openCard()).toBe("card-todo-1")
   })

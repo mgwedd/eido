@@ -34,7 +34,7 @@ const setup = (id: string): ConnectorSetup => ({
  */
 export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
   { id: "gmail", name: "Gmail", setup: setup("gmail") },
-  { id: "drive", name: "Drive", setup: setup("drive") },
+  { id: "drive", name: "Google Drive", setup: setup("drive") },
   {
     id: "proton-mail",
     name: "Proton Mail (Bridge)",

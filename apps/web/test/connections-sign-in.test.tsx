@@ -399,7 +399,7 @@ describe("Google sign-in", () => {
     await click(panel(), "Connect")
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Could not start Drive: Google sign-in is not configured on the gate."
+      "Could not start Google Drive: Google sign-in is not configured on the gate."
     )
   })
 
@@ -414,7 +414,7 @@ describe("Google sign-in", () => {
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Could not connect Drive: your passkey was not accepted."
+      "Could not connect Google Drive: your passkey was not accepted."
     )
     expect(navigate).not.toHaveBeenCalled()
   })
@@ -952,11 +952,11 @@ describe("back from Google", () => {
       await settle()
     }
     await show("first")
-    expect(container.textContent).toContain("Drive connected.")
+    expect(container.textContent).toContain("Google Drive connected.")
     expect(panel().getAttribute("aria-label")).toBe("Google Drive")
     expect(window.location.search).toBe("?open=connections")
     await show("second")
-    expect(container.textContent).not.toContain("Drive connected.")
+    expect(container.textContent).not.toContain("Google Drive connected.")
   })
 
   it("says a failed sign-in as an alert", async () => {

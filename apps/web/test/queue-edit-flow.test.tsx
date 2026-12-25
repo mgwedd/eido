@@ -378,7 +378,7 @@ describe("Edit before approving", () => {
       ...editedPrepared,
       rationale: `Proposed. ${LOOKALIKE}`,
       rationaleFrom: "gate",
-      warning: LOOKALIKE,
+      warnings: [LOOKALIKE],
     }
     await render({ status: 200, body: warned })
     await press("e")
@@ -400,7 +400,7 @@ describe("Edit before approving", () => {
     const warned = {
       rationale: `Proposed. ${LOOKALIKE}`,
       rationaleFrom: "gate",
-      warning: LOOKALIKE,
+      warnings: [LOOKALIKE],
     }
     stubbed = warned
     await render({ status: 200, body: { ...editedPrepared, ...warned } })
@@ -411,6 +411,29 @@ describe("Edit before approving", () => {
     await type("Subject", "Quote 2")
     await submit()
     expect(signApproval).toHaveBeenCalledTimes(1)
+  })
+
+  test("signs no edit that brings a second warning beside the one the card showed", async () => {
+    const secret = "The text may hold a password."
+    stubbed = {
+      rationale: `Proposed. ${LOOKALIKE}`,
+      rationaleFrom: "gate",
+      warnings: [LOOKALIKE],
+    }
+    await render({
+      status: 200,
+      body: {
+        ...editedPrepared,
+        rationale: `Proposed. ${LOOKALIKE} ${secret}`,
+        rationaleFrom: "gate",
+        warnings: [LOOKALIKE, secret],
+      },
+    })
+    await press("e")
+    await type("Subject", "Quote 2")
+    await submit()
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain("It has a warning now")
   })
 
   test("Approve stays off until a value changes", async () => {

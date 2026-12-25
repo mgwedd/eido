@@ -13,6 +13,7 @@ import {
   executedRow,
   history,
   intentRow,
+  run,
 } from "./fixtures/activity"
 import { gmail, thingsUnavailable } from "./fixtures/connectors"
 import { FAILED_ID, failedRow, refusedRow } from "./fixtures/exec-outcome"
@@ -107,6 +108,59 @@ test("first what stopped or waits, then what the owner did, then what went witho
   ])
 })
 
+test("what only waits, was let go or was read is not done, and leaves a run its Undo", async () => {
+  const of = run({ id: uuid(1), changes: 2, undoIds: [uuid(2), uuid(1)] })
+  const step = (seq: number, action: string, description: string) =>
+    entry(seq, {
+      actor: "policy",
+      displayActor: "auto",
+      action,
+      target: uuid(seq),
+      description,
+    })
+  serveAnswers({
+    ...calm(),
+    [AUDIT]: {
+      entries: [
+        ...[20, 19, 18, 17, 16, 15].map((seq) =>
+          step(seq, "intent.transition", "Asked for your approval")
+        ),
+        step(14, "intent.transition", "Not allowed by your rules"),
+        entry(13, {
+          displayActor: "auto",
+          action: "audit.access.inference_use",
+        }),
+        // Sent without asking, and nothing can take it back.
+        { ...did(12, "auto", "Sent an email from Gmail"), undo: "none" },
+        { ...did(2, "auto", "Added a to-do in Things"), run: of.id },
+        { ...did(1, "auto", "Added a to-do in Things"), run: of.id },
+      ],
+      runs: [of],
+    },
+  })
+  await show()
+  await settled(() => buttonOf(container, "3 done without asking")?.click())
+  const done = list("Done without asking")
+  expect(done).toHaveLength(2)
+  expect(done[0]).toBe("Sent an email from Gmail")
+  expect(done[1]).toContain("Undo")
+  expect(container.textContent).not.toContain("Asked for your approval")
+})
+
+test("a sent email names who it went to, when the gate says", async () => {
+  serveAnswers(
+    calm({
+      ...did(9, "you", "Sent an email from Gmail"),
+      title: "Email to dana@example.invalid and 2 more",
+      undo: "none",
+    })
+  )
+  await show()
+  expect(list("What you did")).toEqual([
+    "Email to dana@example.invalid and 2 moreSent an email from Gmail, ",
+  ])
+})
+
 test("what waits is counted though nothing is done yet", async () => {
   serveAnswers({ ...calm(), [APPROVALS]: { intents: [pendingIntents[0]] } })
   await show()
@@ -143,7 +197,34 @@ test("the card keeps to three, and the rest is at full size", async () => {
   })
   await show()
   expect(list("What you did")).toHaveLength(3)
-  expect(linksOf(container)).toEqual([["Full record", "/?open=done&full=1"]])
+  // The card's own header opens it at full size.
+  expect(linksOf(container)).toEqual([])
+})
+
+test("signing in is only in the full record, and a refused one is on the card too", async () => {
+  const session = (seq: number, action: string, description: string) =>
+    entry(seq, {
+      displayActor: "you",
+      actor: "gate",
+      action,
+      target: `session-${String(seq)}`,
+      description,
+    })
+  serveAnswers(
+    calm(
+      session(9, "session.created", "You signed in"),
+      session(8, "session.login_refused.bad_signature", "Sign-in refused"),
+      session(7, "session.logged_out", "You signed out"),
+      did(6, "you", "Moved the dentist")
+    )
+  )
+  await show()
+  expect(container.textContent).not.toContain("You signed")
+  expect(container.textContent).toContain("Sign-in refused")
+  expect(list("What you did")).toHaveLength(2)
+  await show("full")
+  expect(container.textContent).toContain("You signed in")
+  expect(container.textContent).toContain("You signed out")
 })
 
 test("how far back the count goes is said while the record goes on", async () => {

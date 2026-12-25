@@ -118,7 +118,7 @@ describe("catalogRows", () => {
   test("lists the nine built-in connectors in catalog order when the gate reports none", () => {
     expect(catalogRows([]).map((row) => row.name)).toEqual([
       "Gmail",
-      "Drive",
+      "Google Drive",
       "Proton Mail (Bridge)",
       "Proton Calendar (invitations via Bridge)",
       "SimpleFIN",

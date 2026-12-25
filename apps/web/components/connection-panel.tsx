@@ -850,11 +850,6 @@ function PanelBody(props: PanelProps) {
 /** The chosen connection: how it stands, the one thing to do, and its options. */
 export function ConnectionPanel(props: PanelProps) {
   const { connection, data, full } = props
-  const open = useOpenThing()
-  const readClient = data.gate.googleTargets?.["gmail-read"]
-  const hasMore =
-    connection.connectors.length > 0 ||
-    (connection.id === "gmail" && readClient?.clientIdConfigured === true)
   return (
     <section
       aria-label={connection.name}
@@ -870,17 +865,6 @@ export function ConnectionPanel(props: PanelProps) {
             />
           ))
         : null}
-      {!full && hasMore ? (
-        <Button
-          variant="link"
-          className="min-h-11 self-start px-0"
-          onClick={() =>
-            open("connections", { connector: connection.id }, { full: true })
-          }
-        >
-          All settings
-        </Button>
-      ) : null}
     </section>
   )
 }

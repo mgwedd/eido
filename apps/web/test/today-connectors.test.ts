@@ -132,7 +132,7 @@ describe("catalogConnectorRows", () => {
     const rows = catalogConnectorRows([], [], NOW)
     expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
       ["Gmail", "Not connected", "Connect"],
-      ["Drive", "Not connected", "Connect"],
+      ["Google Drive", "Not connected", "Connect"],
       ["Proton Mail (Bridge)", "Not connected", "Connect"],
       ["Proton Calendar (invitations via Bridge)", "Not connected", "Connect"],
       ["SimpleFIN", "Not connected", "Connect"],

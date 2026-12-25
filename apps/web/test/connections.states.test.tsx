@@ -117,22 +117,22 @@ describeStates("Connections", [
   {
     state: "back from Google, connected",
     render: ready(data({ connectors: [connector("drive")] }), {
-      notice: { role: "status", text: "Drive connected." },
+      notice: { role: "status", text: "Google Drive connected." },
       only: "drive",
     }),
     role: "status",
-    message: "Drive connected.",
+    message: "Google Drive connected.",
   },
   {
     state: "back from Google, denied",
     render: ready(data(), {
       notice: {
         role: "alert",
-        text: "Drive was not connected. Google sign-in was denied.",
+        text: "Google Drive was not connected. Google sign-in was denied.",
       },
     }),
     role: "alert",
-    message: "Drive was not connected. Google sign-in was denied.",
+    message: "Google Drive was not connected. Google sign-in was denied.",
   },
   {
     state: "accounts that count as nothing: the choices load",

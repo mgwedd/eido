@@ -1,43 +1,37 @@
-"use client"
-
-import * as React from "react"
+import type * as React from "react"
 
 import type { ThingProps } from "@/components/things/context"
 import type { ThingKind } from "@/lib/things"
 
-/** The component of each thing, fetched the first time it opens. */
-export const THING_COMPONENTS: Readonly<
-  Record<ThingKind, React.ComponentType<ThingProps>>
+/** Fetches the component of each thing. `code.ts` keeps what has come. */
+export const THING_CODE: Readonly<
+  Record<ThingKind, () => Promise<{ default: React.ComponentType<ThingProps> }>>
 > = {
-  day: React.lazy(() => import("@/components/things/day")),
-  waiting: React.lazy(() => import("@/components/things/waiting")),
-  bills: React.lazy(() => import("@/components/things/bills")),
-  replies: React.lazy(() => import("@/components/things/replies")),
-  documents: React.lazy(() => import("@/components/things/documents")),
-  document: React.lazy(() => import("@/components/things/document")),
-  collections: React.lazy(() => import("@/components/things/collections")),
-  money: React.lazy(() => import("@/components/things/money")),
-  done: React.lazy(() => import("@/components/things/done")),
-  chats: React.lazy(() => import("@/components/things/chats")),
-  access: React.lazy(() => import("@/components/things/access")),
-  connections: React.lazy(() => import("@/components/things/connections")),
-  folders: React.lazy(() => import("@/components/things/folders")),
-  "folders-review": React.lazy(
-    () => import("@/components/things/folders-review")
-  ),
-  messages: React.lazy(() => import("@/components/things/messages")),
-  "messages-review": React.lazy(
-    () => import("@/components/things/messages-review")
-  ),
-  pass: React.lazy(() => import("@/components/things/pass")),
-  drive: React.lazy(() => import("@/components/things/drive")),
-  you: React.lazy(() => import("@/components/things/you")),
-  model: React.lazy(() => import("@/components/things/model")),
-  devices: React.lazy(() => import("@/components/things/devices")),
-  look: React.lazy(() => import("@/components/things/look")),
-  setup: React.lazy(() => import("@/components/setup/setup-card")),
-  update: React.lazy(() => import("@/components/update/update-card")),
-  health: React.lazy(() => import("@/components/health/health-card")),
-  dev: React.lazy(() => import("@/components/things/dev")),
-  recovery: React.lazy(() => import("@/components/things/recovery")),
+  day: () => import("@/components/things/day"),
+  waiting: () => import("@/components/things/waiting"),
+  bills: () => import("@/components/things/bills"),
+  replies: () => import("@/components/things/replies"),
+  documents: () => import("@/components/things/documents"),
+  document: () => import("@/components/things/document"),
+  collections: () => import("@/components/things/collections"),
+  money: () => import("@/components/things/money"),
+  done: () => import("@/components/things/done"),
+  chats: () => import("@/components/things/chats"),
+  access: () => import("@/components/things/access"),
+  connections: () => import("@/components/things/connections"),
+  folders: () => import("@/components/things/folders"),
+  "folders-review": () => import("@/components/things/folders-review"),
+  messages: () => import("@/components/things/messages"),
+  "messages-review": () => import("@/components/things/messages-review"),
+  pass: () => import("@/components/things/pass"),
+  drive: () => import("@/components/things/drive"),
+  you: () => import("@/components/things/you"),
+  model: () => import("@/components/things/model"),
+  devices: () => import("@/components/things/devices"),
+  look: () => import("@/components/things/look"),
+  setup: () => import("@/components/setup/setup-card"),
+  update: () => import("@/components/update/update-card"),
+  health: () => import("@/components/health/health-card"),
+  dev: () => import("@/components/things/dev"),
+  recovery: () => import("@/components/things/recovery"),
 }
