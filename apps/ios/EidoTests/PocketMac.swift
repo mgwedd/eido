@@ -253,6 +253,11 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
         if path.hasPrefix("/api/core/pocket/index") || path.hasPrefix("/api/core/pocket/blobs/") {
             return collected(path, request, &headers)
         }
+        if path == "/api/gate/passkey/status" {
+            var status: [String: Any] = ["enrolled": true, "revoked": false]
+            if !isSessionOver { status["sessionExpiresAt"] = "2027-06-01T00:00:00.000Z" }
+            return say(200, status)
+        }
         guard !isSessionOver else { return say(401, ["code": "unauthenticated"]) }
         switch path {
         case "/api/gate/pocket/mine": return say(200, try mine())
