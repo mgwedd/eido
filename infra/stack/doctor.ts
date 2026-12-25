@@ -36,7 +36,7 @@ export function stepLine(action: SetupAction): string {
         : `On this Mac, System Settings > ${paneOf(action.pane)}: turn on ${action.where}`
     case "open":
     case "setting":
-      return `In eido: ${action.label}`
+      return `Open eido and press "${action.label}"`
   }
 }
 
