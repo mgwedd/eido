@@ -67,13 +67,13 @@ describeStates("Connections", [
     state: "gate unreachable",
     render: body({ status: "unreachable" }),
     role: "alert",
-    message: "The Mac did not answer, so the connections cannot be shown.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error",
     render: body({ status: "error" }),
     role: "alert",
-    message: "Could not read the connections from the gate.",
+    message: "The connections could not be read.",
   },
   {
     state: "nothing connected yet",
@@ -100,7 +100,7 @@ describeStates("Connections", [
     render: ready(data({ connectors: [...macOfflineConnectors] })),
     role: "status",
     selector: '[data-slot="offline-notice"]',
-    message: "Your Mac is offline. Eido catches up by itself when it is back.",
+    message: "Your Mac is offline. eido catches up by itself when it is back.",
   },
   {
     state: "signed out on the Mac",
@@ -138,7 +138,7 @@ describeStates("Connections", [
     role: "status",
     selector: WHY,
     message:
-      "The gate has no Messages reader (EIDO_MESSAGES_READER_SOCKET is not set on the Mac).",
+      "Messages is not set up on the Mac. Set EIDO_MESSAGES_READER_SOCKET there.",
   },
   {
     state: "Messages reader not answering",
@@ -177,7 +177,7 @@ describeStates("Connections", [
     state: "the allowed folders cannot be read",
     render: ready(data({ connectors: [connector("files")], roots: null })),
     role: "alert",
-    message: "Could not read the allowed folders from the gate.",
+    message: "The allowed folders could not be read.",
   },
   {
     state: "no conversations allowed yet",

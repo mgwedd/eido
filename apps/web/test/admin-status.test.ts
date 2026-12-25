@@ -209,7 +209,7 @@ describe("messages", () => {
       "Something else is starting or stopping."
     )
     expect(jobRefusal("start", ["core"], "stack_not_running")).toBe(
-      "The Gate is not running."
+      "eido's gate is not running."
     )
     expect(jobRefusal("start", ["core"], "supervisor_unavailable")).toBe(
       "eido cannot start or stop its parts right now."

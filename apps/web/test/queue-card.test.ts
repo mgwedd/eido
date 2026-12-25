@@ -1,10 +1,5 @@
 import { describe, expect, test, vi } from "vitest"
-import {
-  buildCard,
-  historyRows,
-  swipeOutcome,
-  swipeStyle,
-} from "../lib/queue/card"
+import { buildCard, swipeOutcome, swipeStyle } from "../lib/queue/card"
 
 describe("buildCard", () => {
   test("an email reply lists recipients first and the body as a block", () => {
@@ -90,7 +85,7 @@ describe("buildCard", () => {
       })
     )
     expect(card?.heading).toBe("Messages · Send message")
-    expect(card?.title).toBe("Message to +15550100")
+    expect(card?.title).toBe("Text to +15550100")
     expect(card?.fields).toEqual([
       { label: "To", value: "+15550100" },
       { label: "Message", value: text, block: true },
@@ -399,88 +394,6 @@ describe("readable values", () => {
   })
 })
 
-describe("historyRows", () => {
-  test("keeps the gate's order and names an undo", () => {
-    const rows = historyRows(
-      {
-        intentId: "i",
-        entries: [
-          {
-            at: "2026-10-01T10:00:00.000Z",
-            from: null,
-            to: "proposed",
-            actor: "data-plane",
-          },
-          {
-            at: "2026-10-01T11:00:00.000Z",
-            from: "executed",
-            to: "executed",
-            actor: "approver",
-            reason: "undone",
-          },
-        ],
-      },
-      (iso) => `t:${iso}`
-    )
-    expect(rows.map((r) => [r.change, r.actor])).toEqual([
-      ["proposed", "Agent"],
-      ["undone", "You"],
-    ])
-    expect(rows[1]?.reason).toBe("undone")
-  })
-})
-
-describe("historyRows edited from", () => {
-  const entries = [
-    {
-      at: "2026-10-01T10:00:00.000Z",
-      from: null,
-      to: "proposed",
-      actor: "approver",
-      reason: "edited",
-    },
-    {
-      at: "2026-10-01T10:00:01.000Z",
-      from: "proposed",
-      to: "pending",
-      actor: "policy",
-    },
-  ] as const
-  const history = { intentId: "new", entries: [...entries] }
-  const format = (iso: string) => iso
-
-  test("the creating entry names the original intent", () => {
-    const rows = historyRows(history, format, "orig-1")
-    expect(rows.map((r) => r.reason)).toEqual(["edited from orig-1", undefined])
-  })
-
-  test("without an original id the gate's reason shows unchanged", () => {
-    expect(historyRows(history, format)[0]?.reason).toBe("edited")
-  })
-
-  test("the original's own rejected-as-edited entry keeps its reason", () => {
-    const original = {
-      intentId: "orig-1",
-      entries: [
-        {
-          at: "2026-10-01T09:00:00.000Z",
-          from: "pending",
-          to: "rejected",
-          actor: "approver",
-          reason: "edited",
-        },
-      ],
-    } as const
-    expect(
-      historyRows(
-        { ...original, entries: [...original.entries] },
-        format,
-        "x"
-      )[0]?.reason
-    ).toBe("edited")
-  })
-})
-
 describe("swipeStyle", () => {
   test.each([
     [0, false, false, { transition: "transform 200ms" }],
@@ -585,7 +498,7 @@ describe("card titles", () => {
   })
 })
 
-test("each domain an email goes to is named beside its recipients, with how Eido counts it", () => {
+test("each domain an email goes to is named beside its recipients, with how eido counts it", () => {
   const view = buildCard(
     "email.send",
     JSON.stringify({

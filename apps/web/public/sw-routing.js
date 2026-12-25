@@ -59,20 +59,20 @@ var SENSITIVE_SEGMENTS = [
 var NETWORK_ONLY_PATHS = ["/healthz", "/sw.js", "/sw-routing.js"]
 // Each alert opens one card of the chat, or the sign-in page. The kinds are named in lib/things.ts.
 var APPROVAL_QUEUE_URL = "/?open=waiting"
-var PUSH_TITLE = "Eido approval queue"
+var PUSH_TITLE = "Waiting for you"
 var SIGN_IN_URL = "/unlock"
-var RECOVERY_TITLE = "Eido recovery started"
+var RECOVERY_TITLE = "eido recovery started"
 var ACTIVITY_URL = "/?open=done"
-var EXECUTION_TITLE = "Eido"
+var EXECUTION_TITLE = "eido"
 var CONNECTORS_URL = "/?open=connections"
-var CONNECTOR_TITLE = "Eido"
-var CONNECTOR_BODY = "A connector stopped and needs you. Tap to fix it."
+var CONNECTOR_TITLE = "eido"
+var CONNECTOR_BODY = "A connection stopped. Tap to fix it."
 // The addresses a tapped alert may open, with those of a run. Any other opens what waits.
 var ALERT_URLS = [APPROVAL_QUEUE_URL, ACTIVITY_URL, CONNECTORS_URL, SIGN_IN_URL]
 // Many changes made without asking (ADR 0023): who made them, by the party's id, and where. The
 // alert opens that run in what eido did, where Undo and Stop are.
-var CHANGES_TITLE = "Eido"
-var CHANGES_PARTIES = { eido: "Eido", claude: "Claude" }
+var CHANGES_TITLE = "eido"
+var CHANGES_PARTIES = { eido: "eido", claude: "Claude" }
 var CHANGES_AREAS = {
   email: "emails",
   texts: "texts",
@@ -93,7 +93,7 @@ var CHANGES_TAG = "eido-changes"
 var PROBE_TAG = "eido-probe"
 // The measurement probe (#40) is a push like any other: iOS may revoke a subscription whose
 // pushes show nothing, so it shows this fixed line and logs a receipt.
-var PROBE_TITLE = "Eido push check"
+var PROBE_TITLE = "eido alert check"
 var PROBE_ID = /^[A-Za-z0-9-]{1,64}$/
 var RECEIPTS_URL = "/api/gate/push/receipts"
 // The service worker cannot import tracedFetch; these mirror TRACE_HEADER and newTraceId in
@@ -245,10 +245,7 @@ function notificationForPush(payload) {
   return {
     title: PUSH_TITLE,
     body:
-      message.pending +
-      (message.pending === 1
-        ? " approval is waiting for your review."
-        : " approvals are waiting for your review."),
+      message.pending + (message.pending === 1 ? " approval" : " approvals"),
     url: APPROVAL_QUEUE_URL,
     tag: QUEUE_TAG,
     badge: message.pending,

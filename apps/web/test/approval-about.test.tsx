@@ -5,7 +5,12 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import type { GateApprovalAbout, GatePrepareApproval } from "@eido/schemas"
 import { QueueView } from "../components/queue-view"
-import { heldBecause, saysMore, withoutNotes } from "../lib/approval/about"
+import {
+  heldBecause,
+  saysMore,
+  warnsAnew,
+  withoutNotes,
+} from "../lib/approval/about"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -47,6 +52,7 @@ function preparedAs(
   return {
     intentId: "intent-a",
     kind,
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload,
@@ -144,6 +150,7 @@ describe("what the gate says beside a payload", () => {
     expect(about).toContain("Dial-in PIN 4412")
     expect(about).toContain("[personal] Slip walk-through")
     expect(slot("approval-notes")).toBe(text)
+    expect(slot("why")).toBe("")
     expect(button("Change event").disabled).toBe(false)
   })
 
@@ -254,6 +261,38 @@ describe("what the gate says beside a payload", () => {
       })
     ).toBe("Proposed by Claude.")
   })
+
+  test("the gate's warning is marked once: in its note, or beside the button where it warns there", async () => {
+    const warning = "This same email was already sent once."
+    const card = (about?: GateApprovalAbout) =>
+      preparedAs(
+        "email.send",
+        { to: ["ada@example.com"], subject: "Fees", body: "Hi" },
+        about,
+        {
+          party: "claude",
+          rationale: `Proposed by Claude. ${warning}`,
+          rationaleFrom: "gate",
+          warning,
+        }
+      )
+    await show(card())
+    expect(slot("warning")).toBe(`Warning: ${warning}`)
+    expect(slot("why")).toBe(`Proposed by Claude.Warning: ${warning}`)
+    document.body.innerHTML = ""
+
+    await show(card({ version: 1, notes: [{ text: warning, warns: true }] }))
+    expect(slot("approval-notes")).toBe(warning)
+    expect(slot("why")).toBe("Proposed by Claude.")
+    document.body.innerHTML = ""
+
+    // Another warning beside the button marks none in the note, which still says all of it.
+    const other = "examp1e.com looks like example.com, which you know."
+    await show(card({ version: 1, notes: [{ text: other, warns: true }] }))
+    expect(slot("approval-notes")).toBe(other)
+    expect(slot("warning")).toBe("")
+    expect(slot("why")).toBe(`Proposed by Claude. ${warning}`)
+  })
 })
 
 describe("when Approve waits for the gate", () => {
@@ -282,5 +321,9 @@ describe("when Approve waits for the gate", () => {
     expect(saysMore(said)).toBe(true)
     expect(saysMore(said, structuredClone(said))).toBe(false)
     expect(saysMore({ kind: "calendar.delete" })).toBe(true)
+    const warned = { kind: "email.send", warning: "It was sent before." }
+    expect(saysMore(warned)).toBe(true)
+    expect(saysMore(warned, { ...warned })).toBe(false)
+    expect(warnsAnew(warned, { ...warned, warning: "Another one." })).toBe(true)
   })
 })

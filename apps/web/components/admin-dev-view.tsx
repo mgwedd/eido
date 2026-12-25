@@ -270,7 +270,11 @@ function LogCard({
           }
         >
           {SERVICES.map((service) => (
-            <ToggleGroupItem key={service} value={service}>
+            <ToggleGroupItem
+              key={service}
+              value={service}
+              className="min-h-11 md:min-h-8"
+            >
               {service}
             </ToggleGroupItem>
           ))}
@@ -289,7 +293,11 @@ function LogCard({
           }
         >
           {LEVELS.map((level) => (
-            <ToggleGroupItem key={level} value={level}>
+            <ToggleGroupItem
+              key={level}
+              value={level}
+              className="min-h-11 md:min-h-8"
+            >
               {level}
             </ToggleGroupItem>
           ))}
@@ -306,7 +314,11 @@ function LogCard({
             }}
           >
             {COPY_WINDOWS.map((option) => (
-              <ToggleGroupItem key={option.value} value={option.value}>
+              <ToggleGroupItem
+                key={option.value}
+                value={option.value}
+                className="min-h-11 md:min-h-8"
+              >
                 {option.label}
               </ToggleGroupItem>
             ))}
@@ -502,9 +514,7 @@ export function DevBody({
         {notice}
       </p>
       {data === null || summary === null ? (
-        <>
-          <LoadingRows label="Loading diagnostics…" count={2} />
-        </>
+        <LoadingRows label="Loading diagnostics…" count={2} />
       ) : (
         <>
           {summary.role === "alert" ? (

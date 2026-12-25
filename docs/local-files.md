@@ -33,7 +33,7 @@ The core facade provides `file_read_text`, `file_read_pdf_text` and `files_searc
 
 ## Writes and recovery
 
-`file_create`, `file_rename` and `file_move` run without asking when the access rules let eido act in documents "when it matters", which is the default, and otherwise take a tap (ADR 0023). `file_delete` always requires signed approval and moves bytes to Eido Trash. Core returns only `{intentId}`; the receipt is not a claim that execution succeeded. Gate failures are propagated and uncertain proposals are not retried automatically.
+`file_create`, `file_rename` and `file_move` run without asking where the access rules let eido make some changes to documents without asking, which is the default, and otherwise take a tap (ADR 0023). `file_delete` always requires signed approval and moves bytes to Eido Trash. Core returns only `{intentId}`; the receipt is not a claim that execution succeeded. Gate failures are propagated and uncertain proposals are not retried automatically.
 
 All execution uses signed roots and exclusive/no-replace native operations. Existing destination files, including dangling links, are preserved. The executor claims each attempt durably and does not retry an unresolved upstream outcome. Successful receipts and inverse operations are audit-bound. Undo restores moves/renames, moves created files into Trash, and restores approved Trash actions without overwriting an occupied original path. Root changes, modified inverses, revoked approvals and collisions fail closed. No permanent-delete operation exists. User data stays recoverable in its current location or Trash after refusal or uncertainty.
 

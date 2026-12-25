@@ -23,12 +23,10 @@ type RepinState =
 function RepinAction({
   connector,
   drift,
-  action = "Re-pin",
   shown,
   onRepinned,
 }: {
   connector: string
-  action?: string
   /** The hash of the manifest that `drift` lists line by line (manifestFacts); only it is signed. */
   shown?: string | undefined
   drift: { added: readonly string[]; removed: readonly string[] }
@@ -60,7 +58,7 @@ function RepinAction({
     <div className="flex flex-col gap-2">
       <ConfirmButton
         strength="passkey"
-        action={action}
+        action="Approve"
         variant="outline"
         busy={signing}
         onConfirm={start}
@@ -81,27 +79,43 @@ function RepinAction({
   )
 }
 
-/** Each line that a signature would add or take away, as the gate wrote it. */
-function Changes({
-  added,
-  removed,
+const ONLY_WORDS =
+  "Nothing in what it may do. Only its version or description is new."
+
+/** Each line that an approval would add or take away, and the one approval of exactly those. */
+function SetupChanges({
+  title,
+  label,
+  none,
+  drift,
+  ...action
 }: {
-  added: readonly string[]
-  removed: readonly string[]
-}) {
+  title: string
+  label: string
+  /** Said where no line differs. */
+  none: string
+} & React.ComponentProps<typeof RepinAction>) {
   return (
-    <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
-      {added.map((line) => (
-        <li key={`added-${line}`}>
-          <span aria-label="Added">+</span> <Exact>{line}</Exact>
-        </li>
-      ))}
-      {removed.map((line) => (
-        <li key={`removed-${line}`}>
-          <span aria-label="Removed">-</span> <Exact>{line}</Exact>
-        </li>
-      ))}
-    </ul>
+    <section aria-label={label} className="flex flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{title}</span>
+      {drift.added.length + drift.removed.length === 0 ? (
+        <p className="text-sm">{none}</p>
+      ) : (
+        <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
+          {drift.added.map((line) => (
+            <li key={`added-${line}`}>
+              <span aria-label="Added">+</span> <Exact>{line}</Exact>
+            </li>
+          ))}
+          {drift.removed.map((line) => (
+            <li key={`removed-${line}`}>
+              <span aria-label="Removed">-</span> <Exact>{line}</Exact>
+            </li>
+          ))}
+        </ul>
+      )}
+      <RepinAction drift={drift} {...action} />
+    </section>
   )
 }
 
@@ -118,29 +132,18 @@ export function DriftReview({
   onRepinned: () => void
 }) {
   const { drift, update } = connector
-  const change = update ?? drift
   return (
-    <section
-      aria-label={`What changed, ${displayName(connector.name)}`}
-      className="flex flex-col gap-1"
-    >
-      <span className="text-xs text-muted-foreground">What changed</span>
-      {change.added.length + change.removed.length > 0 ? (
-        <Changes added={change.added} removed={change.removed} />
-      ) : (
-        <p className="text-sm">
-          {update === undefined
-            ? "eido can’t say what changed yet."
-            : "Nothing in what it may do. Only its version or description is new."}
-        </p>
-      )}
-      <RepinAction
-        connector={connector.name}
-        drift={change}
-        shown={update?.manifestHash}
-        onRepinned={onRepinned}
-      />
-    </section>
+    <SetupChanges
+      title="What changed"
+      label={`What changed, ${displayName(connector.name)}`}
+      connector={connector.name}
+      drift={update ?? drift}
+      none={
+        update === undefined ? "eido can’t say what changed yet." : ONLY_WORDS
+      }
+      shown={update?.manifestHash}
+      onRepinned={onRepinned}
+    />
   )
 }
 
@@ -155,21 +158,15 @@ export function UpdateReview({
   connector: UpdatableConnector
   onRepinned: () => void
 }) {
-  const { added, removed } = connector.update
   return (
-    <section
-      aria-label={`New setup, ${displayName(connector.name)}`}
-      className="flex flex-col gap-1"
-    >
-      <span className="text-xs text-muted-foreground">What would change</span>
-      <Changes added={added} removed={removed} />
-      <RepinAction
-        connector={connector.name}
-        drift={connector.update}
-        action="Approve"
-        shown={connector.update.manifestHash}
-        onRepinned={onRepinned}
-      />
-    </section>
+    <SetupChanges
+      title="What would change"
+      label={`New setup, ${displayName(connector.name)}`}
+      connector={connector.name}
+      drift={connector.update}
+      none={ONLY_WORDS}
+      shown={connector.update.manifestHash}
+      onRepinned={onRepinned}
+    />
   )
 }

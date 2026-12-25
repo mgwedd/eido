@@ -135,7 +135,7 @@ describe("batch words", () => {
       "Your passkey wasn’t accepted. Nothing was approved."
     )
     expect(refusalText(undefined, "tap")).toBe(
-      "Eido could not approve these. Nothing was approved."
+      "eido couldn't approve these. Nothing was approved."
     )
   })
 

@@ -130,7 +130,7 @@ const MESSAGES_REASONS: Readonly<
   Record<NonNullable<ConnectionsData["gate"]["messagesReader"]>, string>
 > = {
   not_configured:
-    "The gate has no Messages reader (EIDO_MESSAGES_READER_SOCKET is not set on the Mac).",
+    "Messages is not set up on the Mac. Set EIDO_MESSAGES_READER_SOCKET there.",
   unreachable: "The Messages reader on the Mac is not answering.",
   no_full_disk_access:
     "The Messages reader has no Full Disk Access. Grant it on the Mac in System Settings › Privacy & Security.",
@@ -183,16 +183,10 @@ const count = (n: number, one: string, many: string) =>
 
 function passStanding(load: ConnectionsData["pass"], now: Date): Standing {
   if (load.status !== "ready")
-    return stopped(
-      "The password manager could not be read from the gate.",
-      false
-    )
+    return stopped("The password manager could not be read.", false)
   const { tokenSet, verified, commands, settings } = load.view
   if (!verified)
-    return stopped(
-      "The stored settings could not be verified. Sign them again.",
-      true
-    )
+    return stopped("The settings could not be checked. Save them again.", true)
   if (!tokenSet) return NOT_CONNECTED
   const manager = managerOf(settings)
   const problem = commandProblem(manager, commands[manager])
@@ -214,13 +208,10 @@ const passName = (load: ConnectionsData["pass"]): string =>
 
 function driveStanding(load: ConnectionsData["drive"]): Standing {
   if (load.status !== "ready")
-    return stopped("Proton Drive could not be read from the gate.", false)
+    return stopped("Proton Drive could not be read.", false)
   const { verified, settings, locked } = load.view
   if (!verified)
-    return stopped(
-      "The stored folders could not be verified. Add them again.",
-      true
-    )
+    return stopped("The folders could not be checked. Add them again.", true)
   if (settings.folders.length === 0) return NOT_CONNECTED
   if (locked.length > 0)
     return stopped(

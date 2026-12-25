@@ -22,6 +22,7 @@ import {
 } from "@eido/ui/components/select"
 import { Textarea } from "@eido/ui/components/textarea"
 import { InfoTip } from "@/components/info-tip"
+import { useUnsavedForm } from "@/components/things/context"
 import {
   FIELD_MESSAGES,
   MAX_TAG_LENGTH,
@@ -78,6 +79,7 @@ function FormDialog({
   children: React.ReactNode
   extraActions?: React.ReactNode
 }) {
+  const { onChange } = useUnsavedForm()
   return (
     <Dialog open={open} onOpenChange={(next) => onOpenChange(next)}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
@@ -86,6 +88,7 @@ function FormDialog({
         </DialogHeader>
         <form
           noValidate
+          onChange={onChange}
           onSubmit={(event) => {
             event.preventDefault()
             onSubmit()
@@ -276,7 +279,7 @@ function YouForm({
           <div className="flex items-center gap-1">
             <FieldLabel htmlFor="profile-signature">Sign-off</FieldLabel>
             <InfoTip label="About Sign-off">
-              Added to the end of every draft Eido writes for you.
+              Added to the end of every draft eido writes for you.
             </InfoTip>
           </div>
           <Textarea
@@ -463,7 +466,7 @@ function EntityForm({
       onClose()
     } else if (result.status === "in_use")
       setRemoveMessage(inUseMessage(result.referencedBy))
-    else setRemoveMessage("Not removed. Retry.")
+    else setRemoveMessage("Not removed. Try again.")
   }
 
   return (

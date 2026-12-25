@@ -15,6 +15,7 @@ import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { TapResult } from "../approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import { EIDO } from "../decisions/places"
 import type { ExecutionResult } from "../executor"
 import {
   approvalCard,
@@ -56,6 +57,7 @@ export async function prepare(state: PhoneState, id: string): Promise<Reply> {
   const body: GatePrepareApproval = {
     intentId: approval.intentId,
     kind: card.kind,
+    party: card.party,
     origin: card.origin,
     state: "pending",
     payload: approval.payload,
@@ -70,7 +72,9 @@ export async function prepare(state: PhoneState, id: string): Promise<Reply> {
       ? {}
       : {
           rationale: card.rationale,
-          ...(card.gateRationale ? { rationaleFrom: "gate" as const } : {}),
+          // The gate writes the note for everything another party asks for.
+          ...(card.party === EIDO ? {} : { rationaleFrom: "gate" as const }),
+          ...(card.warning === null ? {} : { warning: card.warning }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
     confirm: card.confirm,

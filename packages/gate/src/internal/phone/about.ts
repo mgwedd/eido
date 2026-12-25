@@ -4,6 +4,7 @@ import {
   HOLD_WORDS,
   lookalikes,
   NEW_DOMAIN_NOTE,
+  WARNS,
 } from "../assistant/email-rules"
 import type { EmailHold, EmailVerdict } from "../assistant/email-rules"
 import { eventBehind } from "../bridge/calendar"
@@ -213,12 +214,6 @@ const RULE_HOLDS: ReadonlySet<EmailHold> = new Set([
   "listed_ask",
   "daily_limit",
 ])
-const WARNING_HOLDS: ReadonlySet<EmailHold> = new Set([
-  "lookalike",
-  "secret",
-  "sent_before",
-  "turned_down",
-])
 
 /** Everyone a change reaches who may be new to the owner. */
 function reached(intent: Intent, about: About): readonly string[] {
@@ -265,7 +260,7 @@ function judgedNotes(
     RULE_HOLDS.has(hold) ||
     (hold === "lookalike" && alike.length > 0)
       ? []
-      : [note(HOLD_WORDS[hold], WARNING_HOLDS.has(hold))]),
+      : [note(HOLD_WORDS[hold], WARNS.includes(hold))]),
     ...(newDomain ? [note(NEW_DOMAIN_NOTE)] : []),
   ]
 }

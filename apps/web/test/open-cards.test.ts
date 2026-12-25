@@ -2,9 +2,10 @@
 import { afterEach, expect, test, vi } from "vitest"
 import { expiredUnlockUrl } from "../lib/auth/unlock"
 import {
-  openCardHref,
+  clearOpenCards,
   readOpenCards,
   saveOpenCards,
+  setChatPlace,
   type KeptCard,
 } from "../lib/open-cards"
 
@@ -54,13 +55,15 @@ test("blocked storage keeps nothing and breaks nothing", () => {
   expect(readOpenCards()).toEqual([])
 })
 
-test("after a session ended the owner comes back to the newest open card", () => {
-  saveOpenCards([bills, day])
-  expect(openCardHref()).toBe("/?open=bills&status=overdue")
+test("after a session ended the owner comes back to where the chat says they were", () => {
+  setChatPlace("/?thread=lease&open=bills&status=overdue")
   expect(expiredUnlockUrl("/")).toBe(
-    "/unlock?next=%2F%3Fopen%3Dbills%26status%3Doverdue&expired=1"
+    "/unlock?next=%2F%3Fthread%3Dlease%26open%3Dbills%26status%3Doverdue&expired=1"
   )
-  saveOpenCards([])
+  setChatPlace("//elsewhere.invalid")
+  expect(expiredUnlockUrl("/")).toBe("/unlock?next=%2F&expired=1")
+  setChatPlace("/?open=bills")
+  clearOpenCards()
   expect(expiredUnlockUrl("/")).toBe("/unlock?next=%2F&expired=1")
   expect(expiredUnlockUrl("//elsewhere.invalid")).toBe(
     "/unlock?next=%2F&expired=1"

@@ -103,7 +103,7 @@ const UNASKED: Readonly<
     },
     todos: {
       does: "changes to-dos without asking; you can undo them; reminders still ask",
-      tip: "Activity shows the changes together, with one Undo.",
+      tip: "What eido did shows the changes together, with one Undo.",
     },
   },
   eido: {

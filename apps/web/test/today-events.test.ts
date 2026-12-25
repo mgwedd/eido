@@ -262,6 +262,6 @@ describe("proposedOn", () => {
 
 test("a day the calendar sync has not read is not called an empty day", () => {
   expect(unavailableMessage("not_synced")).toBe(
-    "Eido hasn't read this day from Apple Calendar."
+    "eido hasn't read this day from Apple Calendar."
   )
 })

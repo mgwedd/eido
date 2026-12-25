@@ -1,5 +1,6 @@
 // What approving does, in the words on the button, the line and the row it leaves behind.
 import type { Intent } from "@eido/schemas"
+import { dayTimeWithin } from "@/lib/activity"
 import { displayName, mailAccountLabel } from "@/lib/connectors"
 import { firstOf, parsePayload } from "@/lib/queue/card"
 
@@ -8,7 +9,7 @@ export type Act = {
   verb: string
   /** Where the line goes. */
   to: string
-  /** The row's line once it is done, before the time. */
+  /** The row's line once it is done, before the time: its title says to whom. */
   done: string
   /** It leaves for somebody else, so turning it down means nothing was sent. */
   sends: boolean
@@ -22,10 +23,7 @@ const mailbox =
   (_args, account) => ({ verb, to: account || "Your mailbox", done })
 const people =
   (verb: string, done: string): ActOf =>
-  (args) => {
-    const to = firstOf(args["to"])
-    return { verb, to, done: `${done} ${to}` }
-  }
+  (args) => ({ verb, to: firstOf(args["to"]), done })
 const place =
   (verb: string, to: string, done: string): ActOf =>
   () => ({ verb, to, done })
@@ -48,9 +46,9 @@ const CALENDAR = "Your calendar"
 
 // Every kind in the schemas: a new one without its words here does not typecheck.
 const ACTS = {
-  "email.send": people("Send", "Sent to"),
-  "email.reply": people("Send", "Sent to"),
-  "email.forward": people("Forward", "Forwarded to"),
+  "email.send": people("Send", "Sent"),
+  "email.reply": people("Send", "Sent"),
+  "email.forward": people("Forward", "Forwarded"),
   "email.draft": place("Save draft", "Drafts", "Saved in Drafts"),
   "email.label": mailbox("Label", "Labelled"),
   "email.archive": mailbox("Archive", "Archived"),
@@ -60,7 +58,7 @@ const ACTS = {
       : mailbox("Mark read", "Marked read")(args, account),
   "email.trash": mailbox("Move to trash", "Moved to trash"),
   "email.untrash": mailbox("Restore", "Restored"),
-  "messages.send": people("Send", "Sent to"),
+  "messages.send": people("Send", "Sent"),
   "calendar.create": (args) =>
     invites(args) === ""
       ? { verb: "Add", to: CALENDAR, done: "Added" }
@@ -126,15 +124,18 @@ export function actOf(kind: string, payload: string): Act {
   }
 }
 
-/** Why each kind asks, when the gate gives no reason of its own. */
+/** Why each kind asks, when the gate gives no reason of its own. It stands beside the action. */
 const REASONS: ReadonlyMap<string, string> = new Map<Intent["kind"], string>([
   ["email.send", "It goes to another person."],
   ["email.reply", "It goes to another person."],
   ["email.forward", "It goes to another person."],
   ["messages.send", "It goes to another person."],
   ["calendar.create", "It sends an invitation."],
-  ["calendar.edit", "It can reach the people invited."],
-  ["calendar.delete", "It can reach the people invited."],
+  [
+    "calendar.edit",
+    "Guests may be told. A guest who is added gets the whole event: title, place, notes and time.",
+  ],
+  ["calendar.delete", "Guests may be told that it is cancelled."],
   ["email.draft", "It changes your mailbox."],
   ["email.label", "It changes your mailbox."],
   ["email.archive", "It changes your mailbox."],
@@ -162,3 +163,10 @@ export function whoAsked({
   if (rationaleFrom === "gate") return "Claude asked"
   return origin === "reactive" ? "You asked" : "eido suggests it"
 }
+
+/** "Claude asked, 9:12 AM", or "Claude asked, yesterday, 9:12 AM" for one from before today. */
+export const askedText = (
+  proposal: Parameters<typeof whoAsked>[0] & { createdAt: string },
+  now: Date
+): string =>
+  `${whoAsked(proposal)}, ${dayTimeWithin(proposal.createdAt, now).replace(/^today, /, "")}`

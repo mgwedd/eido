@@ -74,14 +74,14 @@ describeStates("Ask designed states", [
     render: () =>
       render({ status: "ready", question: "Find invoice", result: truncated }),
     role: "alert",
-    message: "Eido may not have read everything for this answer.",
+    message: "eido may not have read everything for this.",
   },
   {
     state: "error: the model is not answering",
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "busy" }),
     role: "alert",
-    message: "The local model is not responding. Check the Mac.Retry",
+    message: "The AI model is not answering. Check the Mac.Retry",
   },
   {
     state: "error: a change that may have been made",
@@ -100,7 +100,7 @@ describeStates("Ask designed states", [
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "other" }),
     role: "alert",
-    message: "Eido couldn't answer this. Try again.Retry",
+    message: "eido couldn't answer this.Retry",
   },
   {
     state: "connection dropped: looking for the answer",
@@ -113,20 +113,19 @@ describeStates("Ask designed states", [
     render: () => render(dropped("working")),
     role: "status",
     message:
-      "Connection dropped. Eido is still working on this.Check againAsk again",
+      "Connection dropped. eido is still working on it.Check againAsk again",
   },
   {
     state: "connection dropped: core never got the question",
     render: () => render(dropped("missing")),
     role: "alert",
-    message: "Connection dropped. Eido didn't get this question.Ask again",
+    message: "Connection dropped. eido never got this question.Ask again",
   },
   {
     state: "connection dropped: no answer long after",
     render: () => render(dropped("unanswered")),
     role: "alert",
-    message:
-      "Connection dropped, and Eido hasn't answered this.Check againAsk again",
+    message: "Connection dropped. No answer came.Check againAsk again",
   },
   {
     state: "connection dropped: the Mac cannot be reached",
@@ -165,7 +164,6 @@ describeStates("Ask designed states", [
         { 0: { status: "error" } }
       ),
     role: "alert",
-    message:
-      "Could not confirm the proposal. Check What eido did before trying again.",
+    message: "Not sure this went through. Check before you ask again.",
   },
 ])

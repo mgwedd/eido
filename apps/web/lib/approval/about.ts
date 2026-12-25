@@ -42,9 +42,16 @@ export function heldBecause(prepared: Prepared): string | undefined {
       : "eido can’t say which event this is."
 }
 
+type Said = Prepared & Pick<GatePrepareApproval, "warning">
+
+/** Whether the gate warns of `fresh` in words that were not beside `seen`. */
+export const warnsAnew = (fresh: Said, seen?: Said): boolean =>
+  fresh.warning !== undefined && fresh.warning !== seen?.warning
+
 /** Whether the gate says something of `fresh` that was not beside `seen`, so it is read first. */
-export const saysMore = (fresh: Prepared, seen?: Prepared): boolean =>
+export const saysMore = (fresh: Said, seen?: Said): boolean =>
   heldBecause(fresh) !== undefined ||
+  warnsAnew(fresh, seen) ||
   (fresh.about !== undefined &&
     JSON.stringify(fresh.about) !== JSON.stringify(seen?.about))
 

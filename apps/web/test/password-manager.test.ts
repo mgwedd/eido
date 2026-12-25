@@ -165,7 +165,7 @@ describe("the manager on screen first", () => {
       "Set EIDO_BWS_CLI_PATH and EIDO_BWS_CLI_SHA256"
     )
     expect(commandProblem("onepassword", "refused")).toMatch(
-      /^The gate refused op: .*renew EIDO_OP_CLI_SHA256/
+      /^eido did not run op: .*renew EIDO_OP_CLI_SHA256/
     )
   })
 })
@@ -290,9 +290,9 @@ describe("reads behind a step-up", () => {
         }),
         "Not done: Proton Pass refused the access token.",
       ],
-      [new Response("no", { status: 502 }), "The gate refused."],
+      [new Response("no", { status: 502 }), "eido did not do this."],
       [json(401, {}), "Your session ended. Sign in again, then retry."],
-      [json(200, {}), "The gate's answer was not understood."],
+      [json(200, {}), "eido's answer could not be read."],
     ] as const) {
       stubOwnerGate({ "/pass/check": answer })
       expect(await checkPass()).toEqual({ status: "failed", message })

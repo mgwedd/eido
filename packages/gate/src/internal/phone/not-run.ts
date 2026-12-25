@@ -1,14 +1,15 @@
-import { validateIntent } from "@eido/schemas"
 import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { approvedCopy, isAsApproved } from "../altered-approval"
 import { intentBindings } from "../connectors"
-import { ALTERED_DISCARDED, RESOLVED_NOT_HAPPENED } from "../intents"
+import { partyOf } from "../intents"
 import type { Clock } from "../sessions"
+import { ALTERED_DISCARDED, RESOLVED_NOT_HAPPENED } from "../settled-reasons"
+import { intentIn } from "../stored-intent"
 import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
-import { displayOf } from "./pending"
+import { namedIn } from "./pending"
 import type { PhoneState } from "./types"
 
 /** The most rows the list carries (the response schema's `maxItems`); the newest attempts win. */
@@ -66,10 +67,10 @@ function connectorOf(
   kind: string,
   payloadJson: string
 ): string | undefined {
+  const intent = intentIn(payloadJson)
+  if (intent === undefined) return undefined
+  if ("connector" in intent) return intent.connector
   try {
-    const checked = validateIntent(JSON.parse(payloadJson))
-    if (checked.ok && "connector" in checked.value)
-      return checked.value.connector
     const bindings = intentBindings(db, kind)
     return bindings.length === 1 ? bindings[0]?.connector : undefined
   } catch {
@@ -99,8 +100,9 @@ function namedBy(db: DatabaseSync, row: Record<string, unknown>): string {
  * "it did not happen" for (#981) is `failed` with that answer on its history, so it is left out
  * too: the question is settled and nothing is waiting to run. So is an altered intent the owner
  * discarded, or whose approved version they put up again and that was decided: until then both
- * stay, so a cancelled passkey prompt loses nothing. A to-do, reminder or event is named as
- * the pending list names it, since the owner has to know which one to look for.
+ * stay, so a cancelled passkey prompt loses nothing. Each is named as the pending list names it:
+ * a to-do, reminder or event by its title, a message by who it goes to and a file change by its
+ * file, since the owner has to know which one to look for.
  */
 export function notRunList(state: PhoneState, now: Clock): Reply {
   const unaskedSince = new Date(now().getTime() - UNASKED_DAYS_MS)
@@ -133,11 +135,13 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     const kind = String(row["kind"])
     const payloadJson = namedBy(state.db, row)
     const connector = connectorOf(state.db, kind, payloadJson)
+    const id = String(row["id"])
     items.push({
-      id: String(row["id"]),
+      id,
       kind,
+      party: partyOf(state.db, id),
       ...(connector === undefined ? {} : { connector }),
-      ...displayOf(kind, payloadJson),
+      ...namedIn(kind, payloadJson),
       outcome: notRunOutcome(code, storedState),
       code,
       at: String(row["ts"]),

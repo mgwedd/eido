@@ -190,7 +190,7 @@ describe("what a request in the chat came to", () => {
     const onProposed = vi.fn<OnProposed>()
     await reply("Buy printer paper Thursday", rejectedReply, onProposed)
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Eido couldn't turn that into an action. Try rewording it."
+      "eido couldn't turn that into an action. Say it another way."
     )
     await press("Add it to Things as written")
     expect(fetcher.mock.calls.map((call) => [call[0], call[1]?.body])).toEqual([
@@ -240,7 +240,7 @@ describe("KeepAsTodo", () => {
     await offer()
     await press("Add it to Things as written")
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Can't reach Eido on the Mac. Nothing was proposed."
+      "Can't reach eido on the Mac. Nothing was proposed."
     )
     expect(button("Add it to Things as written")).toBeUndefined()
   })
@@ -259,9 +259,9 @@ describe("KeepAsTodo", () => {
 })
 
 describe("refusedMessage", () => {
-  test("a refusal for another reason says Eido couldn't work on it, without the code", () => {
+  test("a refusal for another reason says eido couldn't work on it, without the code", () => {
     expect(refusedMessage("no_reply_seed")).toBe(
-      "Eido couldn't work on that request. Try again."
+      "eido couldn't work on that. Try again."
     )
   })
 })

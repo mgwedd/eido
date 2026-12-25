@@ -17,6 +17,7 @@ import {
 } from "@/lib/queue/card"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
+import { formatMoney } from "@/lib/transactions"
 
 /** What a body may draw from: the payload the passkey signs, never the note beside it. */
 export type SignedIntent = Pick<
@@ -52,16 +53,13 @@ function FieldsBody({ intent, said }: ApprovalBodyProps) {
   )
 }
 
-/** "USD 250.00", "2026-11-01" or the words as they were read. */
+/** "$250.00", "2026-11-01" or the words as they were read. */
 export function confirmValueText(value: ConfirmFieldCardData["value"]): string {
   const { typed, raw } = value
   if (typed === undefined || typed === null) return raw
   if (typeof typed !== "object") return String(typed)
-  const amount = (typed.amount_minor / 100).toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
-  return `${typed.currency} ${amount}`
+  // "CHF" has a hard space after it, which must not get into the box the owner corrects it in.
+  return formatMoney(typed.amount_minor, typed.currency).replace("\u00A0", " ")
 }
 
 /** "Due date", from the field's own name. */

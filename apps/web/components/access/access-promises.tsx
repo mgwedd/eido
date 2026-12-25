@@ -2,7 +2,7 @@ import { InfoTip } from "@/components/info-tip"
 
 const PROMISES = [
   {
-    promise: "Eido always hides the passwords and codes it finds.",
+    promise: "eido hides every password and code it finds.",
     note: "Finding them in text isn’t perfect, so keep your passwords in a password manager.",
   },
   { promise: "Opening takes your passkey." },

@@ -211,18 +211,15 @@ export type SignOutcome =
   | MessagesFailure
 
 export const MESSAGES_FAILURES = {
-  unreachable: "Can't reach the gate on the host. Nothing was changed.",
-  unreadable: "The gate sent an unreadable answer. Nothing was changed.",
+  unreachable: "No answer from your Mac. Nothing changed.",
+  unreadable: "eido's answer could not be read. Nothing changed.",
   noAccess:
-    "The Messages reader has no Full Disk Access on the Mac. Nothing was changed.",
-  readerDown:
-    "Can't reach the Messages reader on the Mac. Nothing was changed.",
+    "The Messages reader has no Full Disk Access on the Mac. Nothing changed.",
+  readerDown: "Can't reach the Messages reader on the Mac. Nothing changed.",
   unknownConversation:
     "A conversation on the list is no longer on this Mac. Go back and review again.",
-  mismatch:
-    "The list the gate prepared does not match the list asked for. Nothing was signed.",
-  cannotCheck:
-    "The gate can't check the signature right now. Nothing was changed.",
+  mismatch: "eido prepared another list, so nothing was signed.",
+  cannotCheck: "eido can't check the signature right now. Nothing changed.",
 } as const
 
 const failure = (message: string, unreachable = false): MessagesFailure => ({

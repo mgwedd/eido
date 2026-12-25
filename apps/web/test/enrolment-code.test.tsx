@@ -113,7 +113,7 @@ test("prepares exactly the fixed payload, shows it for signing, then shows the c
   )
   expect(admin.signed).toHaveBeenCalledWith(
     {
-      action: "Issue enrollment code",
+      action: "Get a code for a new device",
       fields: [["Lets", "One new device sign in and approve"]],
       payloadHash: "a".repeat(64),
     },
@@ -174,7 +174,7 @@ test("the code is dropped when its expiry passes", async () => {
     await vi.advanceTimersByTimeAsync(60_000)
   })
   expect(container.textContent).not.toContain(CODE)
-  expect(alertText()).toBe("The code expired unused. Issue a new one.")
+  expect(alertText()).toBe("The code expired unused. Get a new one.")
   expect(button("Add a device")).toBeDefined()
 })
 
@@ -182,7 +182,7 @@ test("a cancelled passkey is reported as refused and nothing is shown", async ()
   submit.mockResolvedValue({ kind: "cancelled" })
   await render()
   await click("Add a device")
-  expect(alertText()).toBe("Not issued: the passkey signature was refused.")
+  expect(alertText()).toBe("No code: your passkey was not accepted.")
   expect(container.textContent).not.toContain(CODE)
 })
 
@@ -194,7 +194,7 @@ test("a 403 from the gate is refused; another refusal is the could-not-issue err
   })
   await render()
   await click("Add a device")
-  expect(alertText()).toBe("Not issued: the passkey signature was refused.")
+  expect(alertText()).toBe("No code: your passkey was not accepted.")
 
   submit.mockResolvedValue({
     kind: "refused",
@@ -202,32 +202,30 @@ test("a 403 from the gate is refused; another refusal is the could-not-issue err
     code: "unavailable",
   })
   await click("Add a device")
-  expect(alertText()).toContain(
-    "Could not issue a code: the gate did not answer. Nothing was issued."
-  )
+  expect(alertText()).toContain("No code: eido's answer could not be read.")
 })
 
 test("preparing refused with 403 is refused; a mismatch or an invalid answer is the error", async () => {
   prepare.mockResolvedValue({ kind: "refused", status: 403, code: "forbidden" })
   await render()
   await click("Add a device")
-  expect(alertText()).toBe("Not issued: the passkey signature was refused.")
+  expect(alertText()).toBe("No code: your passkey was not accepted.")
 
   prepare.mockResolvedValue({ kind: "mismatch" })
   await click("Add a device")
-  expect(alertText()).toContain("Could not issue a code")
+  expect(alertText()).toContain("could not be read")
   expect(admin.signed).not.toHaveBeenCalled()
 
   prepare.mockResolvedValue({ kind: "invalid" })
   await click("Add a device")
-  expect(alertText()).toContain("Could not issue a code")
+  expect(alertText()).toContain("could not be read")
 })
 
 test("after an error another press issues a code", async () => {
   prepare.mockResolvedValueOnce({ kind: "invalid" })
   await render()
   await click("Add a device")
-  expect(alertText()).toContain("Could not issue a code")
+  expect(alertText()).toContain("could not be read")
   await click("Add a device")
   expect(prepare).toHaveBeenCalledTimes(2)
   expect(container.textContent).toContain(CODE)
@@ -237,12 +235,12 @@ test("an unreachable gate says so, from preparing or from signing", async () => 
   prepare.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click("Add a device")
-  expect(alertText()).toBe("Not issued: can't reach the gate on the host.")
+  expect(alertText()).toBe("No code: no answer from your Mac.")
 
   prepare.mockResolvedValue({ kind: "ok", status: 200, value: prepared })
   submit.mockResolvedValue({ kind: "unreachable" })
   await click("Add a device")
-  expect(alertText()).toBe("Not issued: can't reach the gate on the host.")
+  expect(alertText()).toBe("No code: no answer from your Mac.")
 })
 
 test("an ended session sends the owner to sign in and shows no message", async () => {

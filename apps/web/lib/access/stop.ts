@@ -1,6 +1,5 @@
 import {
   areaThing,
-  ASSISTANT_KINDS,
   KIND_ACCESS,
   type AccessArea,
   type GateAccessRules,
@@ -23,28 +22,20 @@ export const CLOSED_TEXT = "Not done. You closed this while it waited."
 export const ruleHref = (area: AccessArea, party: string): string =>
   thingHref("access", { thing: areaThing(area), party })
 
-type Asked = {
-  /** Who asked for the change, where the gate says so. */
-  party?: string
-}
-
 /**
- * Who asked for a change: what the gate says, else the only one who could have, or the assistant,
- * for the kinds it can ask for too.
+ * The rule that decides about a change someone asked for, or undefined for a kind this version does
+ * not know.
  */
-const askedBy = ({ party, kind }: Asked & { kind: string }): string =>
-  party ?? (ASSISTANT_KINDS.some((own) => own === kind) ? "claude" : "eido")
-
-/** The rule that decides about a change, or undefined for a kind this version does not know. */
-export function ruleOf(
-  change: Asked & { kind: string }
-): { href: string; label: string } | undefined {
+export function ruleOf(change: {
+  kind: string
+  party: string
+}): { href: string; label: string } | undefined {
   const area = Object.entries(KIND_ACCESS).find(
     ([kind]) => kind === change.kind
   )?.[1].area
   return area === undefined
     ? undefined
-    : { href: ruleHref(area, askedBy(change)), label: SEE_RULE }
+    : { href: ruleHref(area, change.party), label: SEE_RULE }
 }
 
 /** What came of stopping, or `already` when nothing was left to stop. */

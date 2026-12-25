@@ -209,8 +209,7 @@ export function parseFileLocation(
   return null
 }
 
-export type ProposeTrashResult =
-  { ok: true; intentId: string } | { ok: false; message: string }
+export type ProposeTrashResult = { ok: true; intentId: string } | { ok: false }
 
 /** Proposes moving a local file to Eido Trash (file.delete intent). */
 export async function proposeMoveToTrash(
@@ -232,22 +231,15 @@ export async function proposeMoveToTrash(
       }),
       signal,
     })
-    if (!response.ok) {
-      return { ok: false, message: `Core answered HTTP ${response.status}` }
-    }
+    if (!response.ok) return { ok: false }
     const parsed = validateGateProposeResult(await response.json())
-    if (!parsed.ok || parsed.value.tier === "forbidden") {
-      return { ok: false, message: "Intent was rejected or forbidden" }
-    }
+    if (!parsed.ok || parsed.value.tier === "forbidden") return { ok: false }
     return { ok: true, intentId: parsed.value.id }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw error
     }
-    return {
-      ok: false,
-      message: error instanceof Error ? error.message : "Network error",
-    }
+    return { ok: false }
   }
 }
 
