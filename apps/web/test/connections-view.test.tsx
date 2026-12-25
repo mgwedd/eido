@@ -198,7 +198,7 @@ describe("the graph", () => {
       "Bank Paused",
       "Folders Not connected",
       "Things Waits for you",
-      "Calendar at",
+      "Apple Calendar at",
       "Messages Not connected",
       "Password manager Not connected",
       "Proton Drive Not connected",
@@ -350,7 +350,7 @@ describe("one connection", () => {
     serve([...sharedBridgeOpen], { [SYNC]: { connectors: [gmailSynced] } })
     await render({ connector: "proton-mail" }, "full")
     expect(panel().textContent).not.toContain("handshake_failed")
-    await click("Proton Mail (Bridge) details")
+    await click("Proton Mail details")
     for (const fact of [
       "Last error: handshake_failed",
       "Failures3",
@@ -367,24 +367,6 @@ describe("one connection", () => {
       "mail.read",
     ])
       expect(panel().textContent).toContain(fact)
-  })
-
-  test("a card leads to all settings of the connection it shows", async () => {
-    serve([connector("things")])
-    await render()
-    expect(container.textContent).not.toContain("details")
-    await click("All settings")
-    expect(open).toHaveBeenCalledWith(
-      "connections",
-      { connector: "things" },
-      { full: true }
-    )
-  })
-
-  test("a card with nothing more to say of a connection offers no more", async () => {
-    serve([])
-    await render({ connector: "things" })
-    expect(() => button("All settings")).toThrow()
   })
 
   test("Google without a client leads to its steps", async () => {
@@ -581,7 +563,7 @@ describe("re-pin", () => {
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     expect(panel().textContent).toContain(
-      "What Drive can do changed since you approved it. Review the change to turn it back on."
+      "What Google Drive can do changed since you approved it. Review the change to turn it back on."
     )
     expect(
       [...panel().querySelectorAll("section li")].map((li) => li.textContent)
@@ -652,7 +634,7 @@ describe("re-pin", () => {
     ])
     await render({ connector: "drive" })
     expect(panel().textContent).toContain(
-      "eido turned Drive off. It stays off until its access is approved again."
+      "eido turned Google Drive off. It stays off until its access is approved again."
     )
     expect(panel().querySelector("section")).toBeNull()
   })

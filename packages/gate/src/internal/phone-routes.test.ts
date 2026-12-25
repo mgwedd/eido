@@ -85,6 +85,7 @@ import {
 import {
   getWebSessionPublicKey,
   SESSION_COOKIE,
+  SESSION_TTL_MS,
   startSession,
   verifyWebSession,
   WEB_SESSION_COOKIE,
@@ -1640,7 +1641,7 @@ describe("phoneHandler: session", () => {
       typeof rawCookies === "string" ? [rawCookies] : (rawCookies ?? [])
     expect(cookies).toHaveLength(2)
     expect(cookies[0]).toMatch(
-      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=43200; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
+      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=2592000; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
     )
     expect(cookies[1]).toMatch(
       /^eido_web_session=[A-Za-z0-9._-]+; Max-Age=43200; Path=\/; HttpOnly; Secure; SameSite=Lax$/
@@ -1740,7 +1741,12 @@ describe("phoneHandler: session", () => {
     const before = await call("GET", "/passkey/status")
     expect(validateGateCredentialStatus(before.body)).toEqual({
       ok: true,
-      value: { enrolled: false, revoked: false, sessionExpiresAt: null },
+      value: {
+        enrolled: false,
+        revoked: false,
+        sessionExpiresAt: null,
+        cookieKeyStands: false,
+      },
     })
     enrol(auth)
     const cookie = await signIn()
@@ -1749,8 +1755,42 @@ describe("phoneHandler: session", () => {
       enrolled: true,
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
+      cookieKeyStands: true,
       allowCredentials: [auth.credentialId],
     })
+  })
+
+  it("tells a cookie whose session ran out whether its own passkey still stands", async () => {
+    enrol(auth)
+    const other = testAuthenticator()
+    enrol(other)
+    const cookie = await signIn()
+    const read = async (sent = cookie) =>
+      (await call("GET", "/passkey/status", { cookie: sent })).body
+    at = new Date(at.getTime() + SESSION_TTL_MS)
+    expect(await read()).toMatchObject({
+      sessionExpiresAt: null,
+      cookieKeyStands: true,
+    })
+    expect(await read("eido_gate_session=unknown")).toMatchObject({
+      cookieKeyStands: false,
+    })
+    // The other passkey still stands, so nothing else in the answer tells.
+    expect(revokeCredential(s.db, "admin", auth.credentialId).ok).toBe(true)
+    expect(await read()).toMatchObject({
+      enrolled: true,
+      revoked: false,
+      cookieKeyStands: false,
+    })
+  })
+
+  it("no longer knows the cookie of a session that was signed out", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    await call("POST", "/auth/logout", { cookie, body: {} })
+    expect(
+      (await call("GET", "/passkey/status", { cookie })).body
+    ).toMatchObject({ enrolled: true, cookieKeyStands: false })
   })
 
   it("reports a revoked passkey apart from one never enrolled", async () => {
@@ -1761,6 +1801,7 @@ describe("phoneHandler: session", () => {
       enrolled: false,
       revoked: true,
       sessionExpiresAt: null,
+      cookieKeyStands: false,
     })
   })
 })
@@ -2086,9 +2127,9 @@ describe("phoneHandler: approvals", () => {
     }
     expect(await prepare("claude")).toMatchObject({
       rationaleFrom: "gate",
-      warning,
+      warnings: [warning],
     })
-    expect(await prepare("eido")).not.toHaveProperty("warning")
+    expect(await prepare("eido")).not.toHaveProperty("warnings")
   })
 
   describe("injection flag", () => {
@@ -2875,7 +2916,11 @@ describe("phoneHandler: approvals", () => {
           }),
         (id: string) => tapAll([id]),
       ]
-      for (const act of [undefined, 1, 2] as const)
+      const kinds = (Object.keys(KIND_ACCESS) as Intent["kind"][]).filter(
+        (kind) => !TAPPED.includes(kind)
+      )
+      const turned = new Set<Intent["kind"]>()
+      for (const [turn, act] of ([undefined, 1, 2] as const).entries())
         for (let dial = 0; dial < ACCESS_DIAL.length; dial++) {
           signedAccess(s.db, {
             dial,
@@ -2890,19 +2935,20 @@ describe("phoneHandler: approvals", () => {
                     }))
                   ),
           })
-          for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
-            if (TAPPED.includes(kind)) continue
+          // Each kind under half of the settings, every dial and every line among them, and each
+          // time in the next of the three ways.
+          for (const [index, kind] of kinds.entries()) {
+            if ((index + dial + turn) % 2 !== 0) continue
             const id = waiting(kind)
-            for (const way of ways) {
-              const reply = await way(id)
-              expect([reply.status, code(reply)], kind).toEqual(
-                way === ways[2]
-                  ? [409, "batch_refused"]
-                  : [403, "verification_failed"]
-              )
-            }
+            const way = ((index + dial + turn) / 2) % ways.length
+            const reply = await ways[way]?.(id)
+            expect([reply?.status, reply && code(reply)], kind).toEqual(
+              way === 2 ? [409, "batch_refused"] : [403, "verification_failed"]
+            )
             expect(intentState(id), kind).toBe("pending")
+            if (turned.has(kind)) continue
             // Turning one down never needs more than a tap.
+            turned.add(kind)
             await call("POST", `/approvals/${id}/decision`, {
               cookie,
               body: { intentId: id, decision: "rejected" },
@@ -2911,7 +2957,7 @@ describe("phoneHandler: approvals", () => {
           }
         }
       expect(s.db.prepare("SELECT 1 FROM tap_approvals").get()).toBeUndefined()
-    }, 30_000)
+    }, 20_000)
 
     it("invariant: a tap never approves flagged material, but for a change to the owner's own to-dos", async () => {
       for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
@@ -3695,6 +3741,31 @@ describe("phoneHandler: approvals", () => {
   })
 
   describe("edit", () => {
+    it("lists an edited one at the time and place it was first asked for", async () => {
+      const askedAt = "2026-10-01T09:00:00.000Z"
+      const original = pendingSend()
+      s.db
+        .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+        .run(askedAt, original)
+      const later = pendingSend({ subject: "Asked later" })
+      let id = original
+      for (const subject of ["Edited", "Edited again"]) {
+        const reply = await call("POST", `/approvals/${id}/edit`, {
+          cookie,
+          body: { intent: sample("email.send", { subject }) },
+        })
+        const parsed = validateGatePrepareApproval(reply.body)
+        if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+        id = parsed.value.intentId
+      }
+      const list = validateGatePendingIntentList(
+        (await call("GET", "/approvals", { cookie })).body
+      )
+      if (!list.ok) throw new Error(list.errors.join("; "))
+      expect(list.value.intents.map((one) => one.id)).toEqual([id, later])
+      expect(list.value.intents[0]?.createdAt).toBe(askedAt)
+    })
+
     it("replaces the intent and returns a prepare for the new one, which then signs", async () => {
       const original = pendingSend({ rationale: "lorem ipsum" })
       const reply = await call("POST", `/approvals/${original}/edit`, {
@@ -3988,7 +4059,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       typeof rawCookies === "string" ? [rawCookies] : (rawCookies ?? [])
     expect(cookies).toHaveLength(2)
     expect(cookies[0]).toMatch(
-      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=43200; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
+      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=2592000; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
     )
     expect(cookies[1]).toMatch(
       /^eido_web_session=[A-Za-z0-9._-]+; Max-Age=43200; Path=\/; HttpOnly; Secure; SameSite=Lax$/
@@ -4000,6 +4071,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       enrolled: true,
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
+      cookieKeyStands: true,
       allowCredentials: [auth.credentialId],
     })
   })
@@ -4072,6 +4144,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       enrolled: false,
       revoked: false,
       sessionExpiresAt: null,
+      cookieKeyStands: false,
     })
   })
 

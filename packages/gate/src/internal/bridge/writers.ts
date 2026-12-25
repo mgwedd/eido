@@ -6,6 +6,8 @@ import {
   bridgeDestinationFor,
   WriteRefusedError,
 } from "../executor"
+import { readsAsWritten } from "../mail-read-back"
+import type { WrittenMail } from "../mail-read-back"
 import { sentFromApproved } from "../mail-send"
 import { withAsciiDomain } from "../recipients"
 import type {
@@ -180,11 +182,17 @@ async function original(
 function copies(args: {
   cc?: string[]
   bcc?: string[]
-}): Pick<OutgoingMail, "cc" | "bcc"> {
+}): Pick<typeof args, "cc" | "bcc"> {
   return {
     ...(args.cc === undefined ? {} : { cc: args.cc }),
     ...(args.bcc === undefined ? {} : { bcc: args.bcc }),
   }
+}
+
+/** Refuses, before anything is sent, a message that would not arrive as it was approved. */
+async function checkWritten(mail: WrittenMail): Promise<void> {
+  if (!(await readsAsWritten(mail)))
+    throw new WriteRefusedError("not_as_written")
 }
 
 async function draft(
@@ -196,6 +204,7 @@ async function draft(
     args.inReplyToMessageId === undefined
       ? {}
       : threading(await original(bridge, args.inReplyToMessageId))
+  await checkWritten({ ...args, text: args.body })
   const node = new MailComposer({
     from: bridge.identity,
     to: args.to,
@@ -218,8 +227,9 @@ async function draft(
 
 async function sent(
   bridge: ProtonBridge,
-  mail: OutgoingMail
+  mail: OutgoingMail & WrittenMail
 ): Promise<UpstreamResult> {
+  await checkWritten(mail)
   const { messageId } = await bridge.send(mail)
   return { upstreamRef: messageId, result: { messageId } }
 }

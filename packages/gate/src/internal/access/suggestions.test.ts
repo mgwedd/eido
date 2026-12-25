@@ -2,7 +2,7 @@ import type { GateAccessLine, GateAccessRules, Intent } from "@eido/schemas"
 import { validateGateAccessSuggestion } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { issueNonce, reject } from "../approvals"
-import { editIntent, propose } from "../intents"
+import { editIntent, expireAllClosed, propose } from "../intents"
 import {
   CALENDAR_OPS,
   MAIL_OPS,
@@ -48,7 +48,7 @@ const rules = (
 const offered = (one = rules()) =>
   accessSuggestions(s.db, { layers: [one] }, Date.now())
 
-type How = "read" | "reflex" | "unopened" | "rejected" | "changed"
+type How = "read" | "reflex" | "unopened" | "rejected" | "changed" | "closed"
 let made = 0
 
 /** One change that waited, answered this way. */
@@ -83,7 +83,12 @@ function answer(
   if (how !== "unopened") issueNonce(s.db, id)
   vi.advanceTimersByTime(how === "reflex" ? 2_999 : 3_000)
   if (how === "rejected") reject(s.db, id)
-  else if (how === "changed")
+  else if (how === "closed") {
+    // The rule was closed while it waited, and opened again later.
+    signedAccess(s.db, rules([line("area:todos", 0)]))
+    expect(expireAllClosed(s.db)).toBe(1)
+    signedAccess(s.db, rules())
+  } else if (how === "changed")
     editIntent(
       s.db,
       s.policy,
@@ -216,6 +221,29 @@ describe("asking no more", () => {
     // A step that ran when it did not matter asks every time first.
     expect(offered(rules([line("area:todos", 2)]))[0]?.line.act).toBe(1)
     expect(offered(rules([line("area:todos", 0)]))).toEqual([])
+  })
+
+  it("does not count a change the owner edited: they wanted it, in their own words", () => {
+    times(5, () => answer("changed"))
+    expect(offered()).toEqual([])
+    // Nor is it offered beside ones they did turn down.
+    times(5, () => answer("rejected"))
+    expect(offered()).toEqual([])
+  })
+
+  it.each<How>(["reflex", "unopened"])(
+    "is not suggested beside an approval that was %s",
+    (how) => {
+      times(5, () => answer("rejected"))
+      expect(offered()).toHaveLength(1)
+      answer(how)
+      expect(offered()).toEqual([])
+    }
+  )
+
+  it("does not count what ended without the owner", () => {
+    times(5, () => answer("closed"))
+    expect(offered()).toEqual([])
   })
 
   it("is not suggested once one was approved, of another kind too", () => {

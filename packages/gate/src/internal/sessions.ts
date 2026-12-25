@@ -46,7 +46,7 @@ export type {
 
 // Phone sessions (#85). The phone signs in with its enrolled passkey: the gate issues a
 // single-use login challenge, checks the assertion over it like an approval (ceremony, enrolled
-// and unrevoked credential, signature, sign count), and sets a 12-hour session cookie. The
+// and unrevoked credential, signature, sign count), and starts a 12-hour session. The
 // cookie value is 32 random bytes; the gate stores only its SHA-256. A session ends when it
 // expires or when its credential is revoked. Every login, accepted or refused, is audited with
 // hashes only. The clock is a parameter so tests can move time.
@@ -55,6 +55,11 @@ export type Clock = () => Date
 
 /** How long a session lasts: 12 hours. */
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+/**
+ * How long the browser keeps the cookie: past the session, which ends by the gate's own clock, so
+ * that a browser coming back can be told whether its passkey still stands.
+ */
+export const SESSION_COOKIE_KEPT_MS = 30 * 24 * 60 * 60 * 1000
 /** How long a login challenge can be used: 5 minutes. */
 export const LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000
 
@@ -410,11 +415,30 @@ export function sessionCredential(
   return liveSession(db, token, now)?.credentialId
 }
 
+/**
+ * Whether the passkey that opened the session behind `token` still stands, though the session may
+ * have run out. False for a session that was signed out or was never one.
+ */
+export function sessionKeyStands(
+  db: DatabaseSync,
+  token: string | undefined
+): boolean {
+  return (
+    token !== undefined &&
+    db
+      .prepare(
+        `SELECT 1 FROM sessions s JOIN credentials c ON c.credential_id = s.credential_id
+         WHERE s.token_hash = ? AND c.revoked_at IS NULL`
+      )
+      .get(hex(token)) !== undefined
+  )
+}
+
 /** The Set-Cookie value for a new session. */
 export function sessionCookie(token: string): string {
   return [
     `${SESSION_COOKIE}=${token}`,
-    `Max-Age=${String(SESSION_TTL_MS / 1000)}`,
+    `Max-Age=${String(SESSION_COOKIE_KEPT_MS / 1000)}`,
     `Path=${SESSION_COOKIE_PATH}`,
     "HttpOnly",
     "Secure",

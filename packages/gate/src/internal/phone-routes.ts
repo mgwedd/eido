@@ -6,6 +6,7 @@ import {
   getAccess,
   narrowRoute,
   prepareAccessRoute,
+  switchedOnRoute,
 } from "./access/routes"
 import { getOutsideReaders } from "./access/outside-readers"
 import type { DatabaseSync } from "node:sqlite"
@@ -271,6 +272,7 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/access", tier: "session" },
   { method: "GET", path: "/access/outside", tier: "session" },
   { method: "POST", path: "/access/prepare", tier: "session" },
+  { method: "POST", path: "/access/prepare/tools", tier: "session" },
   { method: "POST", path: "/access/complete", tier: "signed" },
   { method: "POST", path: "/access/close", tier: "session" },
   { method: "POST", path: "/access/close/drops", tier: "session" },
@@ -567,6 +569,8 @@ function route(
       return getOutsideReaders(state)
     case "/access/prepare":
       return prepareAccessRoute(request, state)
+    case "/access/prepare/tools":
+      return switchedOnRoute(request, state)
     case "/access/complete":
       return completeAccessRoute(request, state, now)
     case "/access/close":

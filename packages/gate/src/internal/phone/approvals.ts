@@ -44,7 +44,7 @@ import type { PhoneState } from "./types"
 export async function prepare(state: PhoneState, id: string): Promise<Reply> {
   const about =
     intentSummary(state.db, id)?.state === "pending"
-      ? await aboutApproval(state, state.about ?? {}, id)
+      ? await aboutApproval(state.db, state.about ?? {}, id)
       : undefined
   const approval = issueNonce(state.db, id)
   if (!approval.ok) {
@@ -74,7 +74,7 @@ export async function prepare(state: PhoneState, id: string): Promise<Reply> {
           rationale: card.rationale,
           // The gate writes the note for everything another party asks for.
           ...(card.party === EIDO ? {} : { rationaleFrom: "gate" as const }),
-          ...(card.warning === null ? {} : { warning: card.warning }),
+          ...(card.warnings.length === 0 ? {} : { warnings: card.warnings }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
     confirm: card.confirm,

@@ -20,6 +20,7 @@ import {
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
 import { AHEAD_TICK_INTERVAL_MS, createAhead } from "./access/ahead"
 import { createLook } from "./access/look"
+import { topicsIn } from "./access/rules"
 import type { AccessModel } from "./access/model"
 import { findPasswords } from "./access/passwords"
 import { tryAccess } from "./access/try"
@@ -119,6 +120,7 @@ import {
   storedSummary,
 } from "./conversation/index"
 import { DEFAULT_DIGEST_IDLE_TTL_MINUTES } from "./conversation/digest"
+import type { DigestFailures } from "./conversation/digest"
 import { createProfileStore, readDefaultEntityId } from "./profile/store"
 import type { ProfileStore } from "./profile/store"
 import { createAccessAuditor } from "./access-audit/index"
@@ -1656,8 +1658,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     reader: accessItems,
     model: accessModel,
     opensArea: ahead.opensArea,
-    worthJudging: ahead.worthJudging,
-    terms: ahead.terms,
+    words: ahead.words,
     wanted: ahead.want,
   })
   const passwordAbort = new AbortController()
@@ -2038,11 +2039,21 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
-          return replyTracking(db, new Date(), await look.sensitive(signal))
+          return replyTracking(
+            db,
+            new Date(),
+            { party: job.party, layers: job.layers, ...ahead.words() },
+            {
+              threadOf: await look.thread(
+                topicsIn(job.layers, "email"),
+                signal
+              ),
+              read: accessItems.ofDocument,
+            }
+          )
         case "look":
+          ahead.learn({ layers: job.layers })
           return look.look(job, signal)
-        case "look_find":
-          return look.find(job, signal)
         case "look_texts":
           return look.texts(job, signal)
         case "ask": {
@@ -2054,7 +2065,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               question: job.question,
               party: job.party,
-              rules: { layers: job.layers, terms: ahead.terms() },
+              rules: { layers: job.layers, ...ahead.words() },
             },
             {
               db,
@@ -2128,7 +2139,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             tryAccess(
               request,
               await accessModel(),
-              ahead.sensitiveWords(),
+              ahead.words(),
               accessItems.senders,
               signal
             ),
@@ -2461,6 +2472,7 @@ export async function serveDataPlane(
           things: plane.things,
         })
   let sweeping = false
+  const digestFailures: DigestFailures = new Map()
   const sweep = async (): Promise<void> => {
     if (
       sweeping ||
@@ -2473,6 +2485,7 @@ export async function serveDataPlane(
       const result = await runDigestSweep(plane.conversation, {
         queue: await getQueue(),
         now: () => new Date(),
+        failures: digestFailures,
         config: {
           digestIdleTtlMinutes: config.conversationDigestIdleTtlMinutes,
         },

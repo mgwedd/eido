@@ -35,6 +35,7 @@ import { Input } from "@eido/ui/components/input"
 import { Switch } from "@eido/ui/components/switch"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { InfoTip } from "@/components/info-tip"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   KIND_NAMES,
   TASK_KINDS,
@@ -362,14 +363,11 @@ function KeyMissing({
   onSetKey: (vendor: InferenceVendor) => void
 }) {
   return (
-    <div
-      role="status"
-      className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/40 px-3 py-2 text-sm text-destructive"
-    >
-      <span className="flex-1">
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
+      <ProblemLine role="status" className="min-w-40 flex-1">
         No {VENDOR_LABELS[vendor]} key is set. Requests fall through to {next}{" "}
         until you set one.
-      </span>
+      </ProblemLine>
       <Button
         type="button"
         className="min-h-11"

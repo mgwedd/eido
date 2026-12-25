@@ -199,12 +199,18 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
       ).toEqual([{ text: "A plot inspection is booked." }]),
     10_000
   )
-  const topics = [{ id: "garden", name: "Garden", about: "" }]
   await run.gate.poll({
     jobs: [
       {
         id: jobId(1),
-        job: { kind: "look", area: "email", days: 7, limit: 5, topics },
+        job: {
+          kind: "look",
+          area: "email",
+          days: 7,
+          limit: 5,
+          party: "claude",
+          layers: access.layers,
+        },
       },
     ],
   })
@@ -224,7 +230,13 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
         job: {
           kind: "look_texts",
           items: [
-            { id: sha("a"), part: "summary", cap: 80, hide: ["sensitive"] },
+            {
+              id: sha("a"),
+              version: sha("a"),
+              part: "summary",
+              cap: 80,
+              hide: ["sensitive"],
+            },
           ],
         },
       },
@@ -240,7 +252,6 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
 
 it("counts a mail in the sent folder as the owner's only once the gate says it is", async () => {
   const run = await start([])
-  const topics: [] = []
   const eve = letter("in", "Hello again.")
   const sentMail = {
     ...letter("out", "Hello."),
@@ -263,7 +274,14 @@ it("counts a mail in the sent folder as the owner's only once the gate says it i
       jobs: [
         {
           id: jobId(id),
-          job: { kind: "look", area: "email", days: 7, limit: 5, topics },
+          job: {
+            kind: "look",
+            area: "email",
+            days: 7,
+            limit: 5,
+            party: "claude",
+            layers: access.layers,
+          },
         },
       ],
       access: { ...rules, ...(unasked === undefined ? {} : { unasked }) },

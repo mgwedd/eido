@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { UnlockView } from "@/components/unlock-view"
 import { clearTextDrafts, readTextDraft, saveTextDraft } from "@/lib/text-draft"
+import { keepAccessDraft, readAccessDraft } from "@/lib/access/kept-draft"
 import { TRANSACTIONS_CACHE_KEY } from "@/lib/transactions"
+import { ACCESS_HASH, accessRules } from "./fixtures/access"
 import { IPHONE_UA, MAC_UA } from "./platform"
 
 ;(
@@ -190,6 +192,41 @@ describe("UnlockView", () => {
     expect(link?.getAttribute("href")).toBe("/recover")
   })
 
+  it("keeps the unlock button first and in place, from the check to the prompt", async () => {
+    const shown = () =>
+      [...container.querySelectorAll<HTMLElement>("button, a")].map((el) => [
+        el.textContent,
+        el.classList.contains("invisible"),
+      ])
+    setup({ get: () => new Promise(() => undefined) })
+    act(() => root.render(<UnlockView next="/" />))
+    expect(shown()).toEqual([
+      ["Checking this device…", false],
+      ["Lost your passkey?", true],
+    ])
+    await render()
+    expect(shown()).toEqual([
+      ["Unlock with passkey", false],
+      ["Lost your passkey?", false],
+    ])
+    await press()
+    expect(shown()).toEqual([
+      ["Waiting for your passkey…", false],
+      ["Lost your passkey?", true],
+    ])
+  })
+
+  it("shows nothing spinning once the session has expired", async () => {
+    setup({})
+    act(() => root.render(<UnlockView next="/" expired />))
+    expect(container.querySelector('[class*="animate-spin"]')).not.toBeNull()
+    await render("/", true)
+    expect(container.querySelector("[role=status]")?.textContent).toBe(
+      "Your session expired. Unlock to continue."
+    )
+    expect(container.querySelector('[class*="animate-spin"]')).toBeNull()
+  })
+
   it("names the Mac for a revoked passkey, with no link and no unlock", async () => {
     setup({
       status: { enrolled: false, revoked: true, sessionExpiresAt: null },
@@ -279,8 +316,13 @@ describe("UnlockView", () => {
   it.each([
     ["a session that ran out in this tab", true, {}, "Half a question"],
     ["any other sign-in", false, {}, ""],
-    ["a passkey that was revoked", true, { revoked: true }, ""],
-    ["a device that is no longer known", true, { enrolled: false }, ""],
+    [
+      "its own passkey was revoked, though others stand",
+      true,
+      { cookieKeyStands: false },
+      "",
+    ],
+    ["a gate that does not say", true, { cookieKeyStands: undefined }, ""],
   ])(
     "after %s what was typed is kept or gone",
     async (_why, expired, over, left) => {
@@ -291,6 +333,7 @@ describe("UnlockView", () => {
           enrolled: true,
           revoked: false,
           sessionExpiresAt: null,
+          cookieKeyStands: true,
           ...over,
         },
       })
@@ -298,6 +341,30 @@ describe("UnlockView", () => {
       expect(readTextDraft("ask")).toBe(left)
       expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
       clearTextDrafts()
+    }
+  )
+
+  it.each([
+    [
+      "ran out",
+      { enrolled: true, revoked: false, cookieKeyStands: true },
+      true,
+    ],
+    ["was revoked", { enrolled: false, revoked: true }, false],
+    ["has no passkey any more", { enrolled: false, revoked: false }, false],
+    [
+      "had its own passkey revoked",
+      { enrolled: true, revoked: false, cookieKeyStands: false },
+      false,
+    ],
+  ])(
+    "keeps unsaved access rules only for the way back: the session %s",
+    async (_, status, kept) => {
+      keepAccessDraft({ rules: accessRules(), replaces: ACCESS_HASH })
+      setup({ status: { ...status, sessionExpiresAt: null } })
+      await render("/?open=access", true)
+      expect(readAccessDraft() !== undefined).toBe(kept)
+      keepAccessDraft(undefined)
     }
   )
 

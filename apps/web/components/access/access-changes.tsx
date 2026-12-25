@@ -13,6 +13,7 @@ import {
   type DraftWords,
 } from "@/components/access/access-bar"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import type { SwitchesOn } from "@/hooks/use-switched-on"
 
 /**
  * Everything a draft opens and everyone it changes, one line each, and the one button that signs it. It takes the place of
@@ -20,15 +21,20 @@ import { ConfirmButton } from "@/components/confirm/confirm-button"
  */
 export function AccessChanges({
   words,
+  switches,
   strength,
   busy,
+  held,
   notice,
   onSave,
   onBack,
 }: {
   words: DraftWords
+  switches: SwitchesOn
   strength: AccessConfirm
   busy: boolean
+  /** The words are not yet all there is to say of the draft, so nothing can be confirmed. */
+  held: boolean
   notice: BarNotice | null
   onSave: () => Promise<void>
   onBack: () => void
@@ -56,7 +62,7 @@ export function AccessChanges({
         </p>
       )}
       <ChangeRows rows={opens ? words.opens : words.closes} />
-      <AfterRows words={words} />
+      <AfterRows words={words} switches={switches} />
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">
         <Button
@@ -72,6 +78,7 @@ export function AccessChanges({
           action={opens ? "Allow" : "Sign"}
           className="min-h-11"
           busy={busy}
+          disabled={held}
           onConfirm={onSave}
         />
       </div>

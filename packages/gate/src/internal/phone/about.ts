@@ -1,21 +1,15 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { GateApprovalAbout, Intent } from "@eido/schemas"
-import {
-  HOLD_WORDS,
-  lookalikes,
-  NEW_DOMAIN_NOTE,
-  WARNS,
-} from "../assistant/email-rules"
-import type { EmailHold, EmailVerdict } from "../assistant/email-rules"
+import { lookalikes } from "../assistant/email-rules"
 import { eventBehind } from "../bridge/calendar"
 import type { CalendarIntent, CalendarTracker } from "../bridge/calendar"
 import { getPinnedManifest } from "../connectors"
+import { EIDO } from "../decisions/places"
 import { stepRules } from "../decisions/step-rules"
-import { judgedIntent } from "../intents"
+import { partyOf, storedPayload } from "../intents"
 import type { MailSummary } from "../mail-summary"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import type { AppleReads } from "../apple/apple-adapter"
-import type { Policy } from "../policy"
 
 // What an approval says beside its payload (GateApprovalAbout): the event, email or reminder that
 // an id names, and the gate's own sentences. It is read when the approval is prepared and is never
@@ -228,22 +222,24 @@ async function reminderAbout(
   }
 }
 
-/** Reasons to wait that are about the owner's rules and say nothing of the email itself. */
-const RULE_HOLDS: ReadonlySet<EmailHold> = new Set([
-  "asks",
-  "listed_ask",
-  "daily_limit",
-])
-
-/** Everyone a change reaches who may be new to the owner. */
-function reached(intent: Intent, about: About): readonly string[] {
+/**
+ * Everyone a change reaches who may be new to the owner. Not for an email another party proposed:
+ * the gate's own note warns of all that is in it.
+ */
+function reached(
+  intent: Intent,
+  party: string,
+  about: About
+): readonly string[] {
   switch (intent.kind) {
     case "email.send":
-      return [
-        ...intent.args.to,
-        ...(intent.args.cc ?? []),
-        ...(intent.args.bcc ?? []),
-      ]
+      return party === EIDO
+        ? [
+            ...intent.args.to,
+            ...(intent.args.cc ?? []),
+            ...(intent.args.bcc ?? []),
+          ]
+        : []
     case "email.forward":
       return intent.args.to
     case "calendar.create":
@@ -255,37 +251,20 @@ function reached(intent: Intent, about: About): readonly string[] {
   }
 }
 
-/** The gate's own sentences on who a change reaches and, for an assistant's email, why it waits. */
-function judgedNotes(
-  db: DatabaseSync,
-  addresses: readonly string[],
-  newDomain: boolean,
-  verdict: EmailVerdict | undefined
-): Note[] {
-  const alike =
-    addresses.length === 0
-      ? []
-      : lookalikes(db, stepRules(db).layers, addresses)
-  const hold = verdict?.go === false ? verdict.hold : undefined
-  return [
-    ...alike
-      .slice(0, 5)
-      .map(({ domain, like }) =>
-        note(
-          `${domain} looks like ${like}, which you know, but it is another address.`,
-          true
+/** A warning for each domain that is easy to take for one the owner knows. */
+const alikeNotes = (db: DatabaseSync, addresses: readonly string[]): Note[] =>
+  addresses.length === 0
+    ? []
+    : lookalikes(db, stepRules(db), addresses)
+        .slice(0, 5)
+        .map(({ domain, like }) =>
+          note(
+            `${domain} looks like ${like}, which you know, but it is another address.`,
+            true
+          )
         )
-      ),
-    ...(hold === undefined ||
-    RULE_HOLDS.has(hold) ||
-    (hold === "lookalike" && alike.length > 0)
-      ? []
-      : [note(HOLD_WORDS[hold], WARNS.includes(hold))]),
-    ...(newDomain ? [note(NEW_DOMAIN_NOTE)] : []),
-  ]
-}
 
-/** What one change is about, apart from the gate's judgement of it. */
+/** What one change is about, apart from who it reaches. */
 function subjectOf(
   db: DatabaseSync,
   intent: Intent,
@@ -322,17 +301,16 @@ function subjectOf(
 
 /** What the owner needs to know of a stored intent; undefined when its payload says it all. */
 export async function aboutApproval(
-  { db, policy }: { db: DatabaseSync; policy: Policy },
+  db: DatabaseSync,
   sources: AboutSources,
   intentId: string,
   { now = new Date(), waitMs = ABOUT_WAIT_MS } = {}
 ): Promise<GateApprovalAbout | undefined> {
-  const judged = judgedIntent(db, policy, intentId)
-  if (judged === undefined) return undefined
-  const { intent, newDomain, verdict } = judged
+  const intent = storedPayload(db, intentId)
+  if (intent === undefined) return undefined
   const about = await subjectOf(db, intent, sources, now.toISOString(), waitMs)
   const notes = [
-    ...judgedNotes(db, reached(intent, about), newDomain, verdict),
+    ...alikeNotes(db, reached(intent, partyOf(db, intentId), about)),
     ...(about.notes ?? []),
   ]
   const whole: About = { ...about, ...(notes.length === 0 ? {} : { notes }) }

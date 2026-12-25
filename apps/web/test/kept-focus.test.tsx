@@ -27,7 +27,7 @@ const settle = (action: () => void = () => undefined) =>
   })
 const find = (label: string): HTMLElement => {
   const found = [
-    ...document.querySelectorAll<HTMLElement>("button, input, section"),
+    ...document.querySelectorAll<HTMLElement>("button, input, section, li"),
   ].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === label)
   if (found === undefined) throw new Error(`${label} is missing`)
   return found
@@ -35,6 +35,21 @@ const find = (label: string): HTMLElement => {
 const focused = () =>
   document.activeElement?.getAttribute("aria-label") ??
   document.activeElement?.textContent
+
+/** A row whose Take back gives way to a word, as Undo does. */
+function Row({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const [taken, setTaken] = useState(false)
+  return (
+    <li aria-label={`Row ${name}`}>
+      {taken ? (
+        <span role="status">Taken back</span>
+      ) : (
+        <button onClick={() => setTaken(true)}>{`Take back ${name}`}</button>
+      )}
+      <button onClick={onRemove}>{`Remove ${name}`}</button>
+    </li>
+  )
+}
 
 /** A card of rows, each with a Remove that takes the row away and an Undo that gives way. */
 function Card({
@@ -62,15 +77,15 @@ function Card({
             Undo
           </button>
         )}
-        {rows.map((row) => (
-          <p key={row}>
-            <button
-              onClick={() => setRows(rows.filter((other) => other !== row))}
-            >
-              {`Remove ${row}`}
-            </button>
-          </p>
-        ))}
+        <ul>
+          {rows.map((row) => (
+            <Row
+              key={row}
+              name={row}
+              onRemove={() => setRows(rows.filter((other) => other !== row))}
+            />
+          ))}
+        </ul>
         {add ? <button>Add</button> : null}
         <button tabIndex={-1} onClick={() => setUndo("idle")}>
           works again
@@ -88,10 +103,47 @@ const press = (label: string) =>
     find(label).click()
   })
 
+/** Enter as a browser takes it: the button that has the keyboard is pressed, anything else is not. */
+const enter = () =>
+  settle(() => {
+    const { activeElement } = document
+    if (activeElement instanceof HTMLButtonElement) activeElement.click()
+  })
+const left = () =>
+  [...document.querySelectorAll("li")].map((row) => row.textContent)
+
+test("a held or doubled key undoes and removes one thing, not the next one too", async () => {
+  await settle(() => root.render(<Card rows={["a", "b", "c"]} />))
+  find("Take back a").focus()
+  await enter()
+  await enter()
+  expect(focused()).toBe("Row a")
+  expect(left()).toEqual([
+    "Taken backRemove a",
+    "Take back bRemove b",
+    "Take back cRemove c",
+  ])
+  find("Remove a").focus()
+  for (let repeat = 0; repeat < 5; repeat++) await enter()
+  expect(focused()).toBe("Row b")
+  expect(left()).toEqual(["Take back bRemove b", "Take back cRemove c"])
+  // Only while it has the keyboard does the row stand among what can.
+  expect(find("Row b").tabIndex).toBe(-1)
+  find("Remove b").focus()
+  expect(find("Row b").hasAttribute("tabindex")).toBe(false)
+})
+
+test("a row that goes while it has the keyboard gives it to the next", async () => {
+  await settle(() => root.render(<Card rows={["a", "b", "c"]} />))
+  await press("Remove a")
+  await settle(() => find("Remove b").click())
+  expect(focused()).toBe("Row c")
+})
+
 test("removing a row leads to the next one, and from the last to what follows", async () => {
   await settle(() => root.render(<Card rows={["a", "b"]} />))
   await press("Remove a")
-  expect(focused()).toBe("Remove b")
+  expect(focused()).toBe("Row b")
   await press("Remove b")
   expect(focused()).toBe("Add")
 })
@@ -136,7 +188,7 @@ test("a dialog over the card that took the control away gives the focus back to 
   await settle(() => find("Remove a").click())
   expect(focused()).toBe("Yes")
   await settle(() => dialog.remove())
-  expect(focused()).toBe("Remove b")
+  expect(focused()).toBe("Row b")
 })
 
 test("a card the owner has gone on from does not take the keyboard back", async () => {

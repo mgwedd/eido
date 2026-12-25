@@ -3,7 +3,6 @@ import { validateGateAssistantWorkPoll } from "@eido/schemas"
 import type {
   GateAssistantAskAnswer,
   GateAssistantLookFacts,
-  GateAssistantLookFound,
   GateAssistantLookTexts,
   GateAssistantReplyTracking,
   GateAssistantWorkFailure,
@@ -26,7 +25,6 @@ export type AssistantWorkAnswer =
   | GateAssistantReplyTracking
   | GateAssistantAskAnswer
   | GateAssistantLookFacts
-  | GateAssistantLookFound
   | GateAssistantLookTexts
   | GateAssistantWorkFailure
 /** The owner's rules in force and words for sensitive subjects, as a poll carries them (ADR 0023). */

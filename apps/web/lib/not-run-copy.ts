@@ -66,7 +66,7 @@ const REASONS: Readonly<
     link: CONNECTORS,
   }),
   file_helper_unavailable: () => ({
-    text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders under Connections, then retry.",
+    text: "Changing files is not set up on your Mac. Nothing changed. Check Folders under Connections, then retry.",
     link: CONNECTORS,
   }),
   root_not_allowed: () => ({
@@ -116,6 +116,9 @@ const REASONS: Readonly<
   bad_recipient: () => ({
     text: "One of the people it goes to was not a single email address, so nothing was sent. Ask for it again.",
   }),
+  not_as_written: () => ({
+    text: "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words.",
+  }),
   undelivered: () => ({
     text: "Messages tried to send it and could not deliver it. Try again in Messages.",
   }),
@@ -150,6 +153,14 @@ const REASONS: Readonly<
     link: FOLDERS,
   }),
 }
+
+/** The refusals that are about what eido may do; with any other it only could not. */
+const NOT_ALLOWED: ReadonlySet<string> = new Set([
+  "closed",
+  "asks_now",
+  "root_not_allowed",
+  "missing_approval",
+])
 
 /** What a code with no words of its own says, by how the write ended. */
 const OTHERWISE: Readonly<Record<NotRun, (place: string) => string>> = {
@@ -196,7 +207,9 @@ export function notRunCopy(
       : item.code === "not_started"
         ? "Approved, but it never ran"
         : item.outcome === "refused"
-          ? "Not allowed to run"
+          ? item.code !== undefined && NOT_ALLOWED.has(item.code)
+            ? "Not allowed to run"
+            : "Did not run"
           : "Did not go through",
     ...(reason ?? { text: OTHERWISE[item.outcome](place) }),
     canSettle: false,

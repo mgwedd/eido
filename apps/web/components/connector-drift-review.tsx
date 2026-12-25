@@ -1,11 +1,10 @@
 "use client"
 
-import { TriangleAlert } from "lucide-react"
 import * as React from "react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { Exact } from "@/components/exact"
+import { ProblemLine } from "@/components/trace-lines"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { repinConnector } from "@/lib/connector-repin"
@@ -70,10 +69,7 @@ function RepinAction({
         </p>
       ) : null}
       {state.status === "failed" ? (
-        <Alert variant="destructive">
-          <TriangleAlert aria-hidden />
-          <AlertDescription>{state.message}</AlertDescription>
-        </Alert>
+        <ProblemLine>{state.message}</ProblemLine>
       ) : null}
     </div>
   )

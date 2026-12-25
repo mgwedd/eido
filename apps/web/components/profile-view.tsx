@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { useSignOut } from "@/components/ask-chat"
 import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
 import {
@@ -24,9 +25,9 @@ import {
 import { Group, LoadingRows, OpenFull } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
-import { interceptSignOut } from "@/lib/auth/sign-out"
 import {
   FIELD_MESSAGES,
   accountRows,
@@ -184,10 +185,14 @@ function SendsFrom({ accounts }: { accounts: ProfilePageData["sendsFrom"] }) {
 
 /** Sign out is a plain link, never a prefetched one. */
 function SignOut() {
+  const signOut = useSignOut()
   return (
     <a
       href="/auth/logout"
-      onClick={interceptSignOut}
+      onClick={(event) => {
+        event.preventDefault()
+        signOut()
+      }}
       className={`${buttonVariants({ variant: "outline" })} min-h-11`}
     >
       <LogOut aria-hidden />
@@ -264,9 +269,7 @@ function Addresses({
         ))}
       </ThingRows>
       {removeFailed ? (
-        <p role="alert" className="text-sm text-destructive">
-          {FIELD_MESSAGES.generic}
-        </p>
+        <ProblemLine>{FIELD_MESSAGES.generic}</ProblemLine>
       ) : null}
     </Group>
   )
@@ -374,13 +377,9 @@ function DefaultEntityControl({
             : `Default business: ${nameOf(current)}`}
       </p>
       {failed ? (
-        <p
-          role="alert"
-          data-slot="default-entity-error"
-          className="text-sm text-destructive"
-        >
+        <ProblemLine data-slot="default-entity-error">
           {FIELD_MESSAGES.generic}
-        </p>
+        </ProblemLine>
       ) : null}
     </div>
   )
@@ -658,7 +657,7 @@ function ProfileBody({
   if (state.status === "unreachable")
     return (
       <>
-        <ReadProblem text="Could not reach the data store." onRetry={onRetry} />
+        <ReadProblem text="Couldn't load your profile." onRetry={onRetry} />
         <div>
           <SignOut />
         </div>

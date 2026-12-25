@@ -27,6 +27,7 @@ const SERVICES: Readonly<Record<string, string>> = {
   drive: "Google",
   "proton-mail": "Proton Bridge",
   "proton-calendar": "Proton Bridge",
+  simplefin: "SimpleFIN",
   files: "The folder reader",
   messages: "The Messages reader",
 }

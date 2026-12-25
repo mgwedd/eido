@@ -7,6 +7,7 @@ import { Button } from "@eido/ui/components/button"
 import { BriefCitation } from "@/components/brief-citation"
 import { DaySection, DaySkeleton, ReadProblem } from "@/components/day-section"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { useNotPaid } from "@/hooks/use-looks-paid"
 import { signedOut } from "@/hooks/use-read"
 import { requestConfirmCard } from "@/lib/deferred-confirm-card"
@@ -22,7 +23,7 @@ import {
 } from "@/lib/today-brief"
 import { documentSpanUrl } from "@/lib/today-due-soon"
 
-/** Lines of the brief a card shows. */
+/** Overdue lines a card shows. */
 const CARD_LINES = 2
 
 const isDeferred = (line: BriefLine): boolean =>
@@ -100,9 +101,7 @@ function Line({
             Already confirmed
           </p>
         ) : asked === "failed" ? (
-          <p role="alert" className="text-sm text-destructive">
-            Couldn&apos;t open it. Try again.
-          </p>
+          <ProblemLine>Couldn&apos;t open it. Try again.</ProblemLine>
         ) : null}
       </div>
       {"source" in line ? (
@@ -143,25 +142,33 @@ interface MorningBriefProps {
   onRetry: () => void
 }
 
-/** A card's share of the brief: its first lines. Nothing while there is none to show. */
-export function MorningBriefLines({
+/** What the brief warns of, on a card: what is overdue, but for the bill the card already names. */
+export function MorningBriefWarnings({
   state,
   now,
-}: Pick<MorningBriefProps, "state" | "now">) {
+  bill,
+}: Pick<MorningBriefProps, "state" | "now"> & { bill: number | undefined }) {
   if (state.status !== "ready") return null
-  const lines = filterRenderableBriefLines(state.brief.lines)
-  const shown = lines.filter((line) => !isDeferred(line)).slice(0, CARD_LINES)
-  if (shown.length === 0) return null
-  const hidden = lines.length - shown.length
+  const overdue = filterRenderableBriefLines(state.brief.lines).filter(
+    (line) =>
+      line.kind === "overdue" &&
+      !(line.ledger.type === "obligation" && line.ledger.id === String(bill))
+  )
+  if (overdue.length === 0) return null
+  const hidden = overdue.length - CARD_LINES
   return (
     <div className="flex flex-col border-t pt-2">
-      <Lines lines={shown} label="Morning brief" now={now} />
+      <Lines
+        lines={overdue.slice(0, CARD_LINES)}
+        label="Overdue in the morning brief"
+        now={now}
+      />
       {hidden > 0 ? (
         <Link
           href={thingHref("day", {}, { full: true })}
           className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"
         >
-          {`${String(hidden)} more in the brief`}
+          {`${String(hidden)} more overdue`}
         </Link>
       ) : null}
     </div>

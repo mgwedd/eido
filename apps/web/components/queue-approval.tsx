@@ -24,7 +24,7 @@ import {
   Folds,
   goToUnlock,
   NotShown,
-  RoomProvider,
+  WholeProvider,
   useAnyFolded,
   WhyItWaits,
 } from "@/components/approval-parts"
@@ -41,17 +41,18 @@ import {
 } from "@/components/queue-bodies"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { useReachability } from "@/components/reachability"
-import { useOpenThing, type ThingSize } from "@/components/things/context"
+import type { ThingSize } from "@/components/things/context"
 import { FlowLine } from "@/components/things/marks"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { heldBecause, saysMore, warnsAnew } from "@/lib/approval/about"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import {
   prepareApproval,
   strengthOf,
   strengthOnceEdited,
-  TAP_EFFECT,
+  tapEffect,
 } from "@/lib/approval/sign"
 import { confirmStep } from "@/lib/approval/confirm"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
@@ -198,7 +199,10 @@ function SwipeHint({ right, left }: { right: string; left?: string }) {
   )
 }
 
-const ACTION = "min-h-11 px-3.5 text-base @md:px-4 @md:text-sm"
+/** In a narrow card the decision has a row to itself, and the other buttons share the next. */
+const ACTION =
+  "min-h-11 flex-1 px-3.5 text-base @md:flex-none @md:px-4 @md:text-sm"
+const DECISION = `${ACTION} basis-full`
 
 /** Which way a touch drags the card. A mouse selects the text instead. */
 function useSwipe({
@@ -278,7 +282,7 @@ function usePrepared(intentId: string, onReady: (title: string) => void) {
         })
       setCard({ status: "ready", prepared: result.value })
       const view = buildCard(result.value.kind, result.value.payload)
-      if (view !== undefined) ready(view.title)
+      if (view !== undefined) ready(view.short ?? view.title)
     })()
     return () => controller.abort()
   }, [intentId, reads])
@@ -300,6 +304,8 @@ type ApprovalCardProps = {
   /** What Things calls the to-dos proposals name by id; shown beside the payload, never in it. */
   todos: ThingsTodos
   size: ThingSize
+  /** It took the place of one that was decided or skipped; the owner did not open it. */
+  cameUp: boolean
   /** False only when the gate says this device has no passkey; unknown counts as enrolled. */
   passkeyEnrolled: boolean
   /** Whether a key press is meant for the card this stands in. */
@@ -333,6 +339,7 @@ function OpenApproval({
   asked,
   todos,
   size,
+  cameUp,
   passkeyEnrolled,
   isKey,
   onTitle,
@@ -342,7 +349,6 @@ function OpenApproval({
   onHeld,
 }: ApprovalCardProps) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
-  const openThing = useOpenThing()
   const { card, mismatch, reload } = usePrepared(intent.id, onTitle)
   const [action, setAction] = React.useState<Action>({ status: "idle" })
   const [turnDownOpen, setTurnDownOpen] = React.useState(false)
@@ -364,17 +370,6 @@ function OpenApproval({
     [prepared, now]
   )
   const facts = React.useMemo(() => ({ now, todos }), [now, todos])
-  const room = React.useMemo(
-    () =>
-      size === "full"
-        ? { whole: true }
-        : {
-            whole: false,
-            openFull: () =>
-              openThing("waiting", { intent: intent.id }, { full: true }),
-          },
-    [size, openThing, intent.id]
-  )
   const act = actOf(intent.kind, prepared?.payload ?? "")
   const title = view?.title ?? describeKind(intent.kind)
   const todo = view?.todoId === undefined ? undefined : todos.get(view.todoId)
@@ -399,7 +394,10 @@ function OpenApproval({
   // A confirm card that cannot be read whole has nothing to confirm.
   const readable = isConfirm ? confirmData !== undefined : view !== undefined
   const strength = strengthOf(prepared ?? intent)
-  const canApprove =
+  const pressable = useSecondPressOver(
+    cameUp ? (card.status === "loading" ? "loading" : "shown") : null
+  )
+  const mayApprove =
     !isConfirm &&
     readable &&
     prepared !== undefined &&
@@ -408,14 +406,16 @@ function OpenApproval({
     !offline &&
     action.status !== "refused" &&
     (strength === "tap" || passkeyEnrolled)
-  const canTurnDown = !isConfirm && !busy && !offline
-  const canConfirm = isConfirm && readable && !busy && !offline
+  const canApprove = mayApprove && pressable
+  const canTurnDown = !isConfirm && !busy && !offline && pressable
+  const canConfirm = isConfirm && readable && !busy && !offline && pressable
   const canEdit =
     !isConfirm &&
     prepared !== undefined &&
     readable &&
     !busy &&
     !offline &&
+    pressable &&
     // Without a passkey, an edit that needs one would leave a change nobody here can approve.
     (passkeyEnrolled || strengthOnceEdited(prepared) === "tap") &&
     editableFields(prepared.payload).length > 0
@@ -564,7 +564,7 @@ function OpenApproval({
   const keyAction = (event: KeyboardEvent): (() => void) | undefined => {
     switch (event.key) {
       case "s":
-        return busy ? undefined : onSkip
+        return busy || !pressable ? undefined : onSkip
       case "a":
         if (canApprove) return () => void approve()
         return canConfirm ? () => void confirm() : undefined
@@ -603,7 +603,7 @@ function OpenApproval({
     },
     onLeft: () => {
       if (canTurnDown) setTurnDownOpen(true)
-      if (isConfirm) onSkip?.()
+      if (isConfirm && pressable) onSkip?.()
     },
   })
   const swipeLabel =
@@ -620,7 +620,7 @@ function OpenApproval({
   const turnDownButton = (
     <Button
       variant={turnDownFirst ? "default" : "ghost"}
-      className={turnDownFirst ? ACTION : `${ACTION} text-muted-foreground`}
+      className={turnDownFirst ? DECISION : `${ACTION} text-muted-foreground`}
       disabled={!canTurnDown}
       aria-keyshortcuts="r"
       onClick={() => setTurnDownOpen(true)}
@@ -644,7 +644,7 @@ function OpenApproval({
         id={`title-${intent.id}`}
         className="sr-only text-lg font-semibold break-words @3xl:not-sr-only"
       >
-        <Exact>{title}</Exact>
+        <Exact>{view?.short ?? title}</Exact>
       </h3>
       {swipeLabel ? (
         <p aria-hidden className="text-sm font-semibold">
@@ -673,9 +673,9 @@ function OpenApproval({
       ) : null}
       {card.status === "mismatch" ? (
         <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">
+          <ProblemLine>
             This does not match what eido stored. Nothing was done.
-          </OutcomeLine>
+          </ProblemLine>
           <Button variant="outline" className="min-h-11" onClick={reload}>
             Read it again
           </Button>
@@ -685,22 +685,15 @@ function OpenApproval({
       {prepared && readable ? (
         <>
           {settled ? (
-            <OutcomeLine role="status" icon={<CircleCheck />}>
-              {settled}
-            </OutcomeLine>
+            <OutcomeLine icon={<CircleCheck />}>{settled}</OutcomeLine>
           ) : null}
-          <FlowLine
-            from={
-              isConfirm ? (confirmData?.documentTitle ?? "A document") : "You"
-            }
-            to={act.to}
-            mark="waits"
-          />
+          {/* A confirm card goes nowhere: it only asks whether eido read this right. */}
+          {isConfirm ? null : <FlowLine from="You" to={act.to} mark="waits" />}
           <QueueFactsProvider value={facts}>
-            <RoomProvider value={room}>
+            <WholeProvider value={size === "full"}>
               <ApprovalBody intent={prepared} said={act.to} />
               <ApprovalAbout prepared={prepared} />
-            </RoomProvider>
+            </WholeProvider>
           </QueueFactsProvider>
           <WhyItWaits of={prepared} />
         </>
@@ -733,16 +726,16 @@ function OpenApproval({
         />
       ) : null}
       {action.status === "cancelled" ? (
-        <OutcomeLine role="status" icon={<CircleSlash />}>
+        <OutcomeLine icon={<CircleSlash />}>
           Cancelled. Nothing was done.
         </OutcomeLine>
       ) : null}
       {action.status === "error" ? (
-        <OutcomeLine role="alert">{action.message}</OutcomeLine>
+        <ProblemLine>{action.message}</ProblemLine>
       ) : null}
       {action.status === "refused" ? (
         <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">{action.message}</OutcomeLine>
+          <ProblemLine>{action.message}</ProblemLine>
           <Button variant="outline" className="min-h-11" onClick={readAgain}>
             Read it again
           </Button>
@@ -752,16 +745,16 @@ function OpenApproval({
       {prepared && readable ? (
         <ApprovalNotes prepared={prepared} onRetry={readAgain} />
       ) : null}
-      {canApprove && strength === "tap" ? (
+      {mayApprove && strength === "tap" ? (
         <p id={`effect-${intent.id}`} className="text-sm text-muted-foreground">
-          {TAP_EFFECT}
+          {tapEffect([intent.kind])}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
         {turnDownFirst ? turnDownButton : null}
         {isConfirm ? (
           <Button
-            className={ACTION}
+            className={DECISION}
             disabled={!canConfirm}
             aria-keyshortcuts="c"
             onClick={() => void confirm()}
@@ -774,7 +767,7 @@ function OpenApproval({
             strength={strength}
             action={act.verb}
             variant={turnDownFirst ? "outline" : "default"}
-            className={ACTION}
+            className={DECISION}
             disabled={!canApprove}
             aria-describedby={
               strength === "tap" ? `effect-${intent.id}` : undefined
@@ -785,9 +778,9 @@ function OpenApproval({
         ) : (
           <Link
             href={enrolUrl(thingHref("waiting", { intent: intent.id }))}
-            className={`${buttonVariants()} ${ACTION}`}
+            className={buttonVariants({ className: DECISION })}
           >
-            Enroll this device
+            Set up this device
           </Link>
         )}
         {isConfirm ? (
@@ -814,11 +807,11 @@ function OpenApproval({
           </Button>
         ) : null}
         {turnDownFirst || isConfirm ? null : turnDownButton}
-        {onSkip ? (
+        {isConfirm && onSkip ? (
           <Button
             variant="ghost"
             className={`${ACTION} text-muted-foreground`}
-            disabled={busy}
+            disabled={busy || !pressable}
             aria-keyshortcuts="s"
             onClick={onSkip}
           >

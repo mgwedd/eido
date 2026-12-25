@@ -36,7 +36,7 @@ describe("documents lib", () => {
       proton: "Proton Mail",
       messages: "Messages",
       drive: "Google Drive",
-      files: "Files",
+      files: "Folders",
       "proton-drive": "Proton Drive",
       upload: "Uploads",
       "apple-eventkit": "Apple Calendar",
@@ -228,7 +228,7 @@ describe("documents lib", () => {
                 state: "pending",
                 origin: "reactive",
                 createdAt: "2026-10-18T10:00:00Z",
-                title: "Move to Eido Trash: lease.pdf",
+                title: "Move to eido trash: lease.pdf",
                 subtitle: "docs/lease.pdf",
               },
               {

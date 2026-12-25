@@ -36,7 +36,8 @@
             "type": "string",
             "format": "date-time",
             "minLength": 20,
-            "maxLength": 40
+            "maxLength": 40,
+            "description": "When it was asked for. The phone listener gives an edited one the time of the change it was made from."
           },
           "editedFrom": {
             "type": "string",

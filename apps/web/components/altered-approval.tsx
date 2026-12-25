@@ -16,6 +16,7 @@ import { ReadProblem } from "@/components/day-section"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, FlowLine } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn, keepShown } from "@/hooks/use-refresh-on-return"
 import { dayTimeWithin, formatDayTime } from "@/lib/activity"
 import {
@@ -275,7 +276,7 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
             // Too long to show whole here: it is read and signed among what waits.
             <Button
               type="button"
-              className="min-h-11 flex-1 @md:flex-none"
+              className="min-h-11 flex-1 basis-full @md:flex-none"
               disabled={busy || offline}
               aria-busy={doing === "send"}
               onClick={() => void send()}
@@ -288,7 +289,7 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
               type="button"
               strength="passkey"
               action={view.again}
-              className="min-h-11 flex-1 @md:flex-none"
+              className="min-h-11 flex-1 basis-full @md:flex-none"
               disabled={busy || offline}
               busy={doing === "send"}
               onConfirm={send}
@@ -297,7 +298,7 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
           <Button
             type="button"
             variant="outline"
-            className="min-h-11"
+            className="min-h-11 flex-1 @md:flex-none"
             disabled={busy || offline}
             aria-busy={doing === "discard"}
             onClick={() => void discard()}
@@ -307,9 +308,7 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
         </div>
       </Folds>
       {action.status === "failed" && (
-        <p role="alert" className="text-sm text-destructive">
-          {action.message}
-        </p>
+        <ProblemLine>{action.message}</ProblemLine>
       )}
     </section>
   )

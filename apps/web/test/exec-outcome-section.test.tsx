@@ -129,7 +129,7 @@ test(
       items().map((li) => li.querySelector("[data-name]")?.textContent)
     ).toEqual(["Email · Send", "Calendar · Send invitation", "Email · Send"])
     expect(items()[0]?.textContent).toContain("Gmail")
-    expect(items()[1]?.textContent).toContain("Apple Calendar & Reminders")
+    expect(items()[1]?.textContent).toContain("Apple Calendar")
     expect(container.querySelector("ul")?.getAttribute("aria-label")).toBe(
       "Did not run, 3"
     )
@@ -187,7 +187,7 @@ test(
     expect(posts).toEqual([`/api/gate/executions/${REFUSED_ID}/retry`])
     expect(items()).toHaveLength(0)
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "It went through."
+      "Email · Send went through."
     )
     expect(onSettled).toHaveBeenCalledTimes(1)
     await waitUntil(() => listReads(fetchMock) === 2, "list never re-read")

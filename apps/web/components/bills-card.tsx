@@ -26,7 +26,7 @@ import { nextBills } from "@/lib/bill-line"
 import { loadBills, type ObligationItem } from "@/lib/ledger"
 import { thingHref } from "@/lib/things"
 
-const ROWS = 4
+const ROWS = 3
 
 /** The next dates on a line, and the few bills behind them. */
 export function BillsCard({
@@ -97,7 +97,12 @@ export function BillsCard({
                 detail={
                   <>
                     {row.party === null ? null : `${row.party}, `}
-                    <BillStatus row={row} actions={actions} now={now} />
+                    <BillStatus
+                      row={row}
+                      actions={actions}
+                      now={now}
+                      form="short"
+                    />
                   </>
                 }
               >

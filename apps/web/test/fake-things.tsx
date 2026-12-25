@@ -53,6 +53,9 @@ function fake(kind: ThingKind): React.ComponentType<ThingProps> {
   }
 }
 
-export const THING_COMPONENTS = Object.fromEntries(
-  THINGS.map(({ kind }) => [kind, fake(kind)])
+export const THING_CODE = Object.fromEntries(
+  THINGS.map(({ kind }) => {
+    const code = { default: fake(kind) }
+    return [kind, () => Promise.resolve(code)]
+  })
 )

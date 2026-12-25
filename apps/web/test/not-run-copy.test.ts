@@ -49,7 +49,22 @@ describe("notRunCopy", () => {
   })
 
   test("says in a few words how it ended", () => {
-    expect(refused("some_new_code").label).toBe("Not allowed to run")
+    for (const code of [
+      "closed",
+      "asks_now",
+      "root_not_allowed",
+      "missing_approval",
+    ])
+      expect(refused(code).label).toBe("Not allowed to run")
+    // Merely off, signed out or not set up: nothing forbade it.
+    for (const code of [
+      "connector_unavailable",
+      "connector_misconfigured",
+      "session_unavailable",
+      "file_helper_unavailable",
+      "some_new_code",
+    ])
+      expect(refused(code).label).toBe("Did not run")
     expect(failed("some_new_code").label).toBe("Did not go through")
     expect(failed("hash_mismatch").label).toBe("Blocked, it had been altered")
   })
@@ -126,6 +141,12 @@ describe("notRunCopy", () => {
       }).text
     ).toBe(
       "This may have gone through, but eido could not record it. Check Sent in Gmail. eido won't send it again."
+    )
+  })
+
+  test("an email that would read otherwise than approved says nothing was sent", () => {
+    expect(failed("not_as_written").text).toBe(
+      "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words."
     )
   })
 

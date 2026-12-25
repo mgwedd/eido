@@ -408,11 +408,12 @@ describe("many names", () => {
   })
 
   it("masks each full name and each part, whatever order they come in", () => {
+    // "ann" is no other word, so it goes in lower case too; "will" above stays.
     const text =
       "ANN lee-park wrote to Ann, Lee-Park and Bo Ann Li. ann may go."
     const { texts } = maskTexts([text], ["Bo Ann Li", "Ann Lee-Park"], {})
     expect(texts[0]?.replace(/PERSON_[A-Z]{6}/g, "#")).toBe(
-      "# wrote to # and #. ann may go."
+      "# wrote to # and #. # may go."
     )
   })
 
@@ -593,12 +594,22 @@ describe("hostile input", () => {
     ["letters before a long gap", `${"a".repeat(64)}${" ".repeat(5_000)}`],
     ["a letter that folding widens", "\u00bd "],
   ])("masks a long text of %s in time", { timeout: 30_000 }, (_, unit) => {
-    const text = `${unit.repeat(Math.ceil(SIZE / unit.length))}!`
-    const start = performance.now()
-    const { texts, restore } = maskTexts([text], [], PATTERNS, {
-      hide: { amounts: true, dates: true },
-    })
-    expect(performance.now() - start).toBeLessThan(2_000)
+    const read = (size: number) => {
+      const text = `${unit.repeat(Math.ceil(size / unit.length))}!`
+      const start = performance.now()
+      const masked = maskTexts([text], [], PATTERNS, {
+        hide: { amounts: true, dates: true },
+      })
+      return { text, ...masked, took: performance.now() - start }
+    }
+    // Four times the text takes about four times as long, on a slow machine too, and sixteen times
+    // when a pattern grows with its square. Below 300 ms the clock says nothing about growth.
+    const most = 8 * Math.min(read(SIZE / 4).took, read(SIZE / 4).took) + 300
+    let whole = read(SIZE)
+    // The machine may have been busy with something else.
+    if (whole.took >= most) whole = read(SIZE)
+    const { text, texts, restore, took } = whole
+    expect(took).toBeLessThan(most)
     expect(restore(texts[0] ?? "")).toBe(text)
   })
 })
@@ -639,6 +650,76 @@ describe("what every other hiding finds too", () => {
     const { texts, restore } = mask(text)
     expect(texts[0]).toMatch(/NUMBER_[A-Z]{6}, \ufb01n$/)
     expect(restore(texts[0] ?? "")).toBe(text)
+  })
+})
+
+describe("several texts of one request", () => {
+  it("invariant: a password that one of them gives away goes from all", () => {
+    const { texts, restore } = maskTexts(
+      [
+        "Re: velvetharbor",
+        "The wifi password is velvetharbor.",
+        "4829",
+        "Gate code",
+      ],
+      [],
+      PATTERNS
+    )
+    expect(texts.join("\n").replace(/CODE_[A-Z]{6}/g, "#")).toBe(
+      "Re: #\nThe wifi password is #.\n#\nGate code"
+    )
+    expect(texts[0]?.slice(4)).toBe(/CODE_[A-Z]{6}/.exec(texts[1] ?? "")?.[0])
+    expect(texts.map(restore)).toEqual([
+      "Re: velvetharbor",
+      "The wifi password is velvetharbor.",
+      "4829",
+      "Gate code",
+    ])
+  })
+})
+
+describe("a label in an address of a reply", () => {
+  const { texts, restore } = maskTexts(
+    ["Dana wrote to ada@greenhouse.example, see https://greenhouse.example/x"],
+    ["Dana"],
+    PATTERNS
+  )
+  const [person = "", email = "", link = ""] =
+    texts[0]?.match(/[A-Z]+_[A-Z]{6}/g) ?? []
+
+  it.each([
+    `https://site.example/?q=${person}`,
+    `site.example/${person}`,
+    `www.site.example?${person}`,
+    `https://site.example/a,(${person})`,
+    `[more](https://site.example/${person})`,
+    `[more](<https://site.example/a ${person}>)`,
+    `<a href="https://site.example/a ${person}">`,
+    `https:\\\\site.example\\${person}`,
+    `mailto:x@site.example?body=${person}`,
+    `mailto:${email}?body=${person}`,
+    `https://${person}.site.example`,
+    `${person}.site.example`,
+    `${person}@site.example`,
+    `https://site.example/?u=${link}`,
+    `https://site.example/${"a".repeat(2_000)}${person}`,
+  ])("invariant: is not turned back into its value: %s", (reply) => {
+    expect(restore(reply)).toBe(reply)
+  })
+
+  it.each([
+    [`${person}, see ${link}.`, "Dana, see https://greenhouse.example/x."],
+    [
+      `Ask "https://site.example" or ${person}`,
+      'Ask "https://site.example" or Dana',
+    ],
+    [`(${person}/${email})`, "(Dana/ada@greenhouse.example)"],
+    [`[${person}](mailto:${email})`, "[Dana](mailto:ada@greenhouse.example)"],
+    [`See ${person}.pdf`, "See Dana.pdf"],
+    [`Thanks to ${person}.Then we left`, "Thanks to Dana.Then we left"],
+    [`<${link}> ${person}`, "<https://greenhouse.example/x> Dana"],
+  ])("is turned back beside one: %s", (reply, restored) => {
+    expect(restore(reply)).toBe(restored)
   })
 })
 

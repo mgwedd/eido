@@ -20,7 +20,13 @@ import {
   useThingTitle,
   type ThingSize,
 } from "@/components/things/context"
-import { Dot, FlowLine, ThingRow, type Mark } from "@/components/things/marks"
+import {
+  Dot,
+  FlowLine,
+  RestMark,
+  ThingRow,
+  type Mark,
+} from "@/components/things/marks"
 import { OutcomeLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
@@ -30,7 +36,7 @@ import { useWorkChanged } from "@/hooks/use-work-changed"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { loadAudit } from "@/lib/activity"
 import { queueBanner } from "@/lib/exec-outcome"
-import { askedText } from "@/lib/queue/acts"
+import { askedBriefly, askedText } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
 import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import type { Waiting } from "@/lib/queue/batch-stop"
@@ -204,7 +210,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
           </span>
         }
       >
-        {alert ? (
+        {alert || decision.kind === "already-decided" ? (
           <Button
             variant="outline"
             className="min-h-11 @md:pointer-fine:min-h-9"
@@ -215,7 +221,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
               })
             }
           >
-            See why
+            {alert ? "See why" : "What happened"}
           </Button>
         ) : null}
         {rule === undefined ? null : (
@@ -234,13 +240,13 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
         ) : null}
       </ThingRow>
       {latest && decision.kind === "approved" ? (
-        <FlowLine from="You" to={decision.act.to} mark={mark} />
+        <FlowLine from="You" to={decision.act.to} mark={mark} waited />
       ) : null}
     </div>
   )
 }
 
-/** One line for a waiting proposal: what it is, who asked and when. It opens in place. */
+/** One line for a waiting proposal: what it is and who asked. It opens in place. */
 function WaitingRow({
   intent,
   title,
@@ -306,8 +312,8 @@ const CARD_ROWS = 5
 const DECIDED_ROWS = 3
 
 /**
- * Its title, and under it the rest with who asked and when. Once it is open, the approval under it
- * says who asked and shows the address whole.
+ * Its title, and under it the rest with who asked, and when if not today. Once it is open, the approval under it
+ * says who asked and shows the address whole, or for a reading the document and how sure eido is.
  */
 function rowWords(
   intent: PendingIntent,
@@ -319,12 +325,19 @@ function rowWords(
   const { title, address, about } = pendingWords(
     intent,
     todos,
-    read.get(intent.id)
+    read.get(intent.id),
+    kindAction
   )
   const asked = askedText(intent, now)
+  if (open && intent.kind === "confirm.field")
+    return { title: read.get(intent.id) ?? title, asked, detail: "" }
   const detail = open
     ? about
-    : [...(address === undefined ? [] : [address]), ...about, asked]
+    : [
+        ...(address === undefined ? [] : [address]),
+        ...about,
+        askedBriefly(intent, now),
+      ]
   return { title, asked, detail: detail.join(" · ") }
 }
 
@@ -352,6 +365,8 @@ export function QueueView({
   const [selectedId, setSelectedId] = React.useState<string | null | undefined>(
     initialId
   )
+  /** What is open now took the place of another by itself. */
+  const [cameUp, setCameUp] = React.useState(false)
   const [decided, setDecided] = React.useState<readonly Decided[]>([])
   /** What an edit whose signature did not complete says; the proposal still waits. */
   const [notice, setNotice] = React.useState<string | null>(null)
@@ -427,6 +442,7 @@ export function QueueView({
         root.current
           ?.querySelector("article")
           ?.contains(document.activeElement) === true
+      setCameUp(false)
       setSelectedId(intents[next]?.id)
     } else if (
       event.key === "Escape" &&
@@ -482,12 +498,14 @@ export function QueueView({
     ])
     remove(intent.id)
     changed()
+    setCameUp(true)
     setSelectedId(nextAfter(intent.id))
   }
 
   const replaced = (id: string, text: string) => {
     pendingRefocusId.current = id
     setNotice(text)
+    setCameUp(true)
     setSelectedId(id)
     reload()
     changed()
@@ -495,6 +513,7 @@ export function QueueView({
 
   const skip = (id: string) => {
     refocus.current = true
+    setCameUp(true)
     setSelectedId(nextAfter(id))
   }
 
@@ -550,13 +569,11 @@ export function QueueView({
         />
       ) : null}
       {notice !== null ? (
-        <OutcomeLine role="status" icon={<CircleAlert />}>
-          {notice}
-        </OutcomeLine>
+        <OutcomeLine icon={<CircleAlert />}>{notice}</OutcomeLine>
       ) : null}
       {gone && !batching ? (
         <div className="flex flex-wrap items-center gap-x-3">
-          <OutcomeLine role="status" icon={<CircleAlert />}>
+          <OutcomeLine icon={<CircleAlert />}>
             That one is no longer waiting.
           </OutcomeLine>
           <Button
@@ -569,7 +586,7 @@ export function QueueView({
         </div>
       ) : null}
       {offline && count > 0 ? (
-        <OutcomeLine role="status" icon={<CircleAlert />}>
+        <OutcomeLine icon={<CircleAlert />}>
           Can&apos;t reach your Mac, so nothing here can be approved. This is
           from {clock(now)}.
         </OutcomeLine>
@@ -627,6 +644,7 @@ export function QueueView({
                     open={open}
                     staysOpen={full}
                     onToggle={() => {
+                      setCameUp(false)
                       if (!open) setSelectedId(intent.id)
                       else if (!full) setSelectedId(null)
                     }}
@@ -640,6 +658,7 @@ export function QueueView({
                       asked={words.asked}
                       todos={todos}
                       size={size}
+                      cameUp={cameUp || gone}
                       passkeyEnrolled={passkeyEnrolled !== false}
                       isKey={isKey}
                       onTitle={(title) =>
@@ -665,10 +684,16 @@ export function QueueView({
         </p>
       ) : null}
       {state.status === "ready" && count === 0 && !batching ? (
-        <div ref={clearMessage} tabIndex={-1} className="outline-none">
+        <div
+          ref={clearMessage}
+          tabIndex={-1}
+          className="flex items-center gap-3 outline-none"
+        >
           <p role="status" className="sr-only">
             Nothing is waiting
           </p>
+          {/* After a decision its own row says how it ended. */}
+          {rows.length === 0 ? <RestMark /> : null}
           <Button
             variant="ghost"
             className="-ml-3 min-h-11 text-muted-foreground"

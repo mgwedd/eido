@@ -9,7 +9,10 @@ import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { GroupRows, Holdings } from "@/components/access/access-holdings"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { Exact } from "@/components/exact"
+import { ProblemLine } from "@/components/trace-lines"
+import type { SwitchesOn } from "@/hooks/use-switched-on"
 import type { AccessSave } from "@/lib/access/api"
 import {
   ARROW,
@@ -30,6 +33,12 @@ export type BarNotice = {
   action?: { label: string; run: () => unknown }
 }
 
+/** The rules in force are not the ones the draft was made over. */
+export const STALE_NOTICE: BarNotice = {
+  role: "alert",
+  text: "The rules changed somewhere else. This is what your change does to them now.",
+}
+
 /**
  * What to say once saving came to something other than new rules in force. `settle` takes what a
  * later look at the rules came to, when no answer said it.
@@ -40,10 +49,7 @@ export function noticeOf(
 ): BarNotice {
   switch (outcome.status) {
     case "stale":
-      return {
-        role: "alert",
-        text: "The rules changed somewhere else. This is what your change does to them now.",
-      }
+      return STALE_NOTICE
     case "opens":
       return {
         role: "alert",
@@ -90,7 +96,7 @@ export function SignInLink() {
 
 /** What a press came to. The button may be gone, so focus moves here with each new one. */
 export function SaveNotice({ notice }: { notice: BarNotice | null }) {
-  const text = React.useRef<HTMLParagraphElement>(null)
+  const text = React.useRef<HTMLSpanElement>(null)
   React.useEffect(() => {
     if (notice !== null) text.current?.focus()
   }, [notice])
@@ -98,17 +104,15 @@ export function SaveNotice({ notice }: { notice: BarNotice | null }) {
   const { role, action, signIn } = notice
   return (
     <div className="flex flex-wrap items-center gap-x-3 text-sm">
-      <p
-        ref={text}
-        role={role}
-        tabIndex={-1}
-        className={cn(
-          "outline-none",
-          role === "alert" ? "text-destructive" : "text-foreground"
-        )}
-      >
-        {notice.text}
-      </p>
+      {role === "alert" ? (
+        <ProblemLine ref={text} tabIndex={-1} className="outline-none">
+          {notice.text}
+        </ProblemLine>
+      ) : (
+        <span ref={text} role={role} tabIndex={-1} className="outline-none">
+          {notice.text}
+        </span>
+      )}
       {signIn === true ? <SignInLink /> : null}
       {action === undefined ? null : (
         <Button
@@ -159,13 +163,17 @@ export function ChangeRows({ rows }: { rows: readonly ChangeRow[] }) {
   )
 }
 
-/** "Email, Texts, Money and 2 more". */
-export function shortList(names: readonly string[]): string {
+/** "Email, Texts, Money and 2 more". `last` goes before the last one when it names them all. */
+export function shortList(names: readonly string[], last = ", "): string {
   const more = names.length - BAR_ROWS
-  return more <= 0
-    ? names.join(", ")
-    : `${names.slice(0, BAR_ROWS).join(", ")} and ${String(more)} more`
+  if (more > 0)
+    return `${names.slice(0, BAR_ROWS).join(", ")} and ${String(more)} more`
+  return [names.slice(0, -1).join(", "), names.at(-1)]
+    .filter((part) => part !== "")
+    .join(last)
 }
+
+export const NOTHING_CHANGES = "Nothing changes for anyone."
 
 /** What a draft does, as the bar and the list show it. */
 export type DraftWords = {
@@ -181,21 +189,31 @@ export type DraftWords = {
   drops: number
   /** Who off the Mac it lets have more. */
   outside?: string
-  /** What the owner had switched off and the signature switches on again. */
-  off?: string
 }
 
-/** A person or topic that is new, with no rule that makes a difference, changes nothing yet. */
-export const isFeltByNobody = ({
-  opens,
-  closes,
-  groups,
-  gone,
-}: DraftWords): boolean =>
+/** "Removes your rules: Garden, Email." */
+export const goneWords = (gone: readonly string[]): string =>
+  `Removes your ${gone.length === 1 ? "rule" : "rules"}: ${shortList(gone)}.`
+
+/** What closes beside the rows, by name only. */
+const AlsoLess = ({ rows }: { rows: readonly ChangeRow[] }) => (
+  <p>Also less: {shortList(rows.map((row) => row.short))}.</p>
+)
+
+/**
+ * Whether a draft makes no difference yet, as with a person or topic that is new and has no rule.
+ * While the gate has not said what a signature switches on, nobody can say.
+ */
+export const isFeltByNobody = (
+  { opens, closes, groups, gone }: DraftWords,
+  switches: SwitchesOn
+): boolean =>
   opens.length === 0 &&
   closes.length === 0 &&
   gone.length === 0 &&
-  groups.every((group) => group.what === "New")
+  groups.every((group) => group.what === "New") &&
+  switches.state === "known" &&
+  switchedOnWords(switches.tools) === undefined
 
 export const dropsWords = (drops: number): string =>
   drops === 1
@@ -209,18 +227,67 @@ const needsList = ({
 }: Pick<DraftWords, "opens" | "groups">): boolean =>
   opens.length > BAR_ROWS || groups.length > BAR_ROWS
 
+/** "Switches on what you had off: writing email." Undefined when nothing was. */
+export const switchedOnWords = (
+  tools: readonly string[] | "any"
+): string | undefined =>
+  tools === "any"
+    ? "Switches on anything you had off."
+    : tools.length === 0
+      ? undefined
+      : `Switches on what you had off: ${tools.join(", ")}.`
+
+/**
+ * What the owner had switched off and the signature switches on again. Until the gate has said so,
+ * this says why the button waits.
+ */
+export function SwitchesOnLine({ switches }: { switches: SwitchesOn }) {
+  switch (switches.state) {
+    case "known": {
+      const words = switchedOnWords(switches.tools)
+      return words === undefined ? null : <p>{words}</p>
+    }
+    case "asking":
+      return (
+        <p className="text-muted-foreground">Checking what this switches on…</p>
+      )
+    case "expired":
+      return (
+        <div className="flex flex-wrap items-center gap-x-3">
+          <ProblemLine>Your session ended.</ProblemLine>
+          <SignInLink />
+        </div>
+      )
+    case "failed":
+      return (
+        <div data-next>
+          <ReadProblem
+            text="Couldn’t check what this switches on."
+            onRetry={switches.retry}
+          />
+        </div>
+      )
+  }
+}
+
 /** What is between the rows and the button: who changes, what else goes, and what cannot be taken back. */
-export function AfterRows({ words }: { words: DraftWords }) {
-  const { closes, gone, groups, drops, outside, off, opens } = words
+export function AfterRows({
+  words,
+  switches,
+}: {
+  words: DraftWords
+  switches: SwitchesOn
+}) {
+  const { closes, gone, groups, drops, outside, opens } = words
   return (
     <>
       <GroupRows changes={groups} />
       {opens.length > 0 && closes.length > 0 ? (
-        <p>Less: {shortList(closes.map((row) => row.name))}.</p>
+        <AlsoLess rows={closes} />
       ) : null}
-      {gone.length > 0 ? <p>Removes your rule for {shortList(gone)}.</p> : null}
+      {gone.length > 0 ? <p>{goneWords(gone)}</p> : null}
       {drops > 0 ? <p>{dropsWords(drops)}</p> : null}
-      {off === undefined ? null : <p>{off}</p>}
+      <SwitchesOnLine switches={switches} />
       {outside === undefined ? null : <p>{leavesMac(outside)}</p>}
     </>
   )
@@ -232,9 +299,11 @@ export function AfterRows({ words }: { words: DraftWords }) {
  */
 export function AccessBar({
   words,
+  switches,
   strength,
   action,
   busy,
+  held,
   notice,
   onSave,
   onList,
@@ -242,9 +311,12 @@ export function AccessBar({
 }: {
   /** Absent when there is nothing to save; then only a notice shows. */
   words?: DraftWords
+  switches: SwitchesOn
   strength: AccessConfirm
   action: string
   busy: boolean
+  /** The words are not yet all there is to say of the draft, so nothing can be confirmed. */
+  held: boolean
   notice: BarNotice | null
   onSave: () => Promise<void>
   /** Opens the list of everything it opens. */
@@ -265,7 +337,7 @@ export function AccessBar({
     >
       <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1 text-sm">
         {words === undefined ? null : (
-          <BarWords words={words} listed={listed} />
+          <BarWords words={words} switches={switches} listed={listed} />
         )}
         <SaveNotice notice={notice} />
       </div>
@@ -291,6 +363,7 @@ export function AccessBar({
               strength={strength}
               action={action}
               busy={busy}
+              disabled={held}
               className="min-h-11"
               onConfirm={onSave}
             />
@@ -301,7 +374,15 @@ export function AccessBar({
   )
 }
 
-function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
+function BarWords({
+  words,
+  switches,
+  listed,
+}: {
+  words: DraftWords
+  switches: SwitchesOn
+  listed: boolean
+}) {
   const { dial, opens, closes, groups } = words
   const rows = opens.length > 0 ? opens : closes
   return (
@@ -321,12 +402,10 @@ function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
         <>
           <ChangeRows rows={rows.slice(0, BAR_ROWS)} />
           {rows.length > BAR_ROWS ? (
-            <p>
-              Less: {shortList(rows.slice(BAR_ROWS).map((row) => row.name))}.
-            </p>
+            <AlsoLess rows={rows.slice(BAR_ROWS)} />
           ) : null}
-          {isFeltByNobody(words) ? <p>Nothing changes for anyone.</p> : null}
-          <AfterRows words={words} />
+          {isFeltByNobody(words, switches) ? <p>{NOTHING_CHANGES}</p> : null}
+          <AfterRows words={words} switches={switches} />
         </>
       )}
     </>

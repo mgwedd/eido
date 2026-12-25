@@ -3,6 +3,7 @@ import {
   confirmFor,
   decide,
   groupsOf,
+  joinReading,
   KIND_ACCESS,
 } from "@eido/schemas"
 import type {
@@ -40,8 +41,6 @@ export type StepRules = {
    */
   senderKinds?: (address: string) => readonly string[]
 }
-
-const lower = (a: AccessAct, b: AccessAct): AccessAct => (a < b ? a : b)
 
 /** Nobody sent it: it is the owner's own, so no rule about a sender speaks of it. */
 export const NOBODY: AccessFacts = { senderKinds: [] }
@@ -85,11 +84,23 @@ const noTopic = (layers: Layers): AccessTopicMatches => ({
 
 type StepPlace = { id?: string; facts: AccessFacts }
 
+/** The arguments that name what a step puts something in, by id. */
+const HOLDERS = ["project", "area", "listId", "calendarId"] as const
+
+/** The project, the area, the list or the calendar a step puts something in. */
+const holdersOf = ({ args }: Intent): StepPlace[] =>
+  Object.entries(args).flatMap(([name, id]): StepPlace[] =>
+    HOLDERS.some((holder) => holder === name) && typeof id === "string"
+      ? [{ id, facts: NOBODY }]
+      : []
+  )
+
 /** Each recipient, and each item, a step touches. The rules have to allow all of them. */
 function placesOf(
-  { kind, args }: Intent,
+  intent: Intent,
   senderKinds: StepRules["senderKinds"]
 ): StepPlace[] {
+  const { kind, args } = intent
   const { area } = KIND_ACCESS[kind]
   const mail = (addresses: readonly string[]): AccessFacts[] =>
     addresses.map((address) => recipient(address, senderKinds))
@@ -115,9 +126,12 @@ function placesOf(
           : "id" in args && args.id !== undefined
             ? [args.id]
             : []
-  return (people.length === 0 ? [unknown] : people).flatMap((facts) =>
-    ids.length === 0 ? [{ facts }] : ids.map((id) => ({ id, facts }))
-  )
+  return [
+    ...(people.length === 0 ? [unknown] : people).flatMap((facts) =>
+      ids.length === 0 ? [{ facts }] : ids.map((id) => ({ id, facts }))
+    ),
+    ...holdersOf(intent),
+  ]
 }
 
 function recipient(
@@ -148,8 +162,9 @@ function decidePlace(
   const guessed = decideItem(layers, party, item)
   // Nothing judges what a proposal is about, and eido may not know whose mail it touches. A line
   // that only might speak of it cannot refuse it: it makes it wait, and the owner reads it.
-  return guessed.act < plain.act
-    ? { act: lower(plain.act, 1), actFrom: guessed.actFrom }
+  // One that waits all the same waits for its own reason.
+  return plain.act === 2 && guessed.act < 2
+    ? { act: 1, actFrom: guessed.actFrom }
     : plain
 }
 
@@ -211,6 +226,23 @@ export function decideStep(
   return least ?? { act: 0, actFrom: "dial" }
 }
 
+/**
+ * How much a party gets of everything a step names: the least of any part. What the step is about
+ * was not judged, so a line about a topic only closes.
+ */
+export const readStep = (
+  { layers, senderKinds }: StepRules,
+  party: string,
+  intent: Intent
+): Pick<AccessDecision, "see" | "hide"> =>
+  placesOf(intent, senderKinds)
+    .map((place) => {
+      const { area } = KIND_ACCESS[intent.kind]
+      const { see, hide } = decideItem(layers, party, { area, ...place })
+      return { see, hide }
+    })
+    .reduce(joinReading)
+
 /** Whether a kind of change may run without asking for a party where its rule has `act` 2. */
 export function unaskedKind(
   kind: Intent["kind"],
@@ -249,10 +281,16 @@ export const confirmStored = (row: StoredConfirm): AccessConfirm =>
 export const tappedAlone = (row: StoredConfirm): boolean =>
   row.injection_reasons_json !== null || row.kind === "confirm.field"
 
-/** The kinds the owner can undo with a tap: those confirmed with one, and a file's trash. */
+/**
+ * The kinds the owner can undo with a tap: those confirmed with one, and a file's trash. Not a mail
+ * draft: taking one out of the mailbox moves it to the trash, which needs the passkey, and neither
+ * provider can be asked to do that only if nobody changed it since.
+ */
 export const UNDOABLE_KINDS: readonly string[] = [
   ...Object.entries(KIND_ACCESS)
-    .filter(([, access]) => access.confirm === "tap")
+    .filter(
+      ([kind, access]) => access.confirm === "tap" && kind !== "email.draft"
+    )
     .map(([kind]) => kind),
   "file.delete",
 ]

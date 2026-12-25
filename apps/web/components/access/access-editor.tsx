@@ -28,7 +28,10 @@ import {
   AccessBar,
   isFeltByNobody,
   noticeOf,
+  goneWords,
+  NOTHING_CHANGES,
   shortList,
+  switchedOnWords,
   type BarNotice,
   type DraftWords,
 } from "@/components/access/access-bar"
@@ -59,10 +62,16 @@ import { Dot } from "@/components/things/marks"
 import { useUnsavedWork } from "@/components/things/context"
 import { useDrops, type CountDrops } from "@/hooks/use-drops"
 import { useSettled } from "@/hooks/use-settled"
+import {
+  useSwitchedOn,
+  type AskSwitchedOn,
+  type SwitchesOn,
+} from "@/hooks/use-switched-on"
 import { adviceFor } from "@/lib/access/advice"
 import type { AccessSave } from "@/lib/access/api"
 import {
   aloud,
+  aboutWords,
   changeRows,
   dialWords,
   goneRules,
@@ -90,7 +99,7 @@ import {
   type AccessPair,
 } from "@/lib/access/draft"
 import { signedGroupChanges } from "@/lib/access/holdings"
-import { beforeClosing, offWords, putBack, waitingIn } from "@/lib/access/extra"
+import { beforeClosing, putBack, waitingIn } from "@/lib/access/extra"
 import {
   fillBlank,
   placeRule,
@@ -130,24 +139,31 @@ export const READ_OUT_MS = 900
 const pairKey = ({ thing, party }: AccessPair) => `${thing} ${party}`
 
 const SENTENCE = "[data-sentence]"
-/** The button that goes on from a change: to the list, or to put it in force. */
-const NEXT = "[data-next]"
+/** The button that goes on from a change: to the list, to put it in force, or to ask what it does. */
+const NEXT = "[data-next]:not(:disabled), [data-next] button"
 
 /** What a draft would do, in one breath. */
-function inWords(words: DraftWords, strength: AccessConfirm): string {
+function inWords(
+  words: DraftWords,
+  switches: SwitchesOn,
+  strength: AccessConfirm
+): string {
   const { dial, opens, closes, groups, gone } = words
   const rows = opens.length > 0 ? opens : closes
+  const on =
+    switches.state === "known" ? switchedOnWords(switches.tools) : undefined
   const said = [
     dial === undefined ? "" : `${dial}.`,
-    isFeltByNobody(words) ? "Nothing changes for anyone." : "",
+    isFeltByNobody(words, switches) ? NOTHING_CHANGES : "",
     rows.length > 0
       ? `${opens.length > 0 ? "Opens" : "Closes"}: ${shortList(rows.map(({ name, text }) => `${name}, ${text}`))}.`
       : gone.length > 0
-        ? `Removes your rule for ${shortList(gone)}.`
+        ? goneWords(gone)
         : "",
     groups.length === 0
       ? ""
       : `People and topics: ${shortList(groups.map(({ name, what }) => `${name}, ${what.toLowerCase()}`))}.`,
+    on ?? "",
     strength === "passkey" ? "Needs your passkey." : "",
   ].filter((part) => part !== "")
   return aloud(exact(said.join(" ")))
@@ -170,6 +186,10 @@ export type AccessEditorProps = {
   start?: AccessPair
   /** What was just done elsewhere, such as in the list of new defaults. */
   notice?: BarNotice
+  /** What was left unsaved when this was last open, to go on from. */
+  unsaved?: GateAccessRules
+  /** The draft as it changes, or undefined when it is what is in force. */
+  onDraft?: (value: GateAccessValue | undefined) => void
   /** Goes to the new defaults, while the owner has not answered them. */
   onReview?: () => void
   onSave: (
@@ -181,6 +201,8 @@ export type AccessEditorProps = {
   onTry: TryAccess
   /** How many waiting changes a closing would let go of; without it the rough count is shown. */
   onDrops?: CountDrops
+  /** What the owner had switched off and signing the draft switches on again. */
+  onSwitchedOn: AskSwitchedOn
 }
 
 /**
@@ -195,11 +217,14 @@ export function AccessEditor({
   start,
   onOpenFull,
   notice: first,
+  unsaved,
+  onDraft,
   onReview,
   onSave,
   onDecline,
   onTry,
   onDrops,
+  onSwitchedOn,
 }: AccessEditorProps) {
   const compact = size === "card"
   /** How many groups and combinations the graph draws. */
@@ -207,7 +232,7 @@ export function AccessEditor({
   const [{ view, draft, past }, dispatch] = React.useReducer(
     nextDraft,
     read,
-    startDraft
+    (from) => startDraft(from, unsaved)
   )
   const [selection, setSelection] = React.useState<AccessSelection>(() => {
     const pair = start ?? { thing: areaThing("email"), party: "claude" }
@@ -254,9 +279,13 @@ export function AccessEditor({
     partsOf(draft, selection.thing) === undefined
       ? areaThing(selection.area)
       : selection.thing
-  const shown = { ...selection, thing }
+  const shown = React.useMemo(
+    () => ({ ...selection, thing }),
+    [selection, thing]
+  )
   const party = parties.find((one) => one.id === selection.party) ?? parties[0]
-  // With hundreds of rules this takes longer than a frame, so a drag moves the dial first.
+  // With hundreds of rules this takes longer than a frame, so a drag moves the dial first. The bar
+  // speaks of these rules and its button puts these in force, never what the dial is at by then.
   const settled = React.useDeferredValue(draft)
   const changes = React.useMemo(
     () => changesOf(saved, settled),
@@ -268,14 +297,13 @@ export function AccessEditor({
   )
   const edited = !sameRules(saved, draft)
   useUnsavedWork(edited)
-  const pending = edited || !view.verified
-  const strengthOf = (
-    rules: GateAccessRules,
-    found: typeof changes
-  ): AccessConfirm =>
-    refused === draft ? "passkey" : saveStrength(view, rules, found)
-  const strength = strengthOf(settled, changes)
-
+  const pending = !sameRules(saved, settled) || !view.verified
+  const { hash } = view
+  React.useEffect(() => {
+    onDraft?.(edited ? { rules: draft, replaces: hash } : undefined)
+  }, [onDraft, edited, draft, hash])
+  const strength: AccessConfirm =
+    refused === settled ? "passkey" : saveStrength(view, settled, changes)
   const carried = (view.carried ?? []).length > 0
   // What a closing would drop of what waits. The gate is asked only where something waits.
   const shownParty = party?.id ?? ""
@@ -331,6 +359,14 @@ export function AccessEditor({
     view.hash,
     onDrops
   )
+
+  const switches = useSwitchedOn(
+    pending && strength === "passkey" ? settled : undefined,
+    view,
+    onSwitchedOn
+  )
+  /** What the bar says is not all of what the draft would do yet. */
+  const held = settled !== draft || switches.state !== "known"
 
   // Read again since: what the gate says now is in force, whatever is on screen.
   const [seen, setSeen] = React.useState(read)
@@ -420,7 +456,7 @@ export function AccessEditor({
     }
     if (outcome.status === "stale")
       dispatch({ type: "adopt", view: outcome.view, keep: true })
-    if (outcome.status === "opens") setRefused(draft)
+    if (outcome.status === "opens") setRefused(settled)
     setNotice(noticeOf(outcome, (next) => settle(next, how)))
   }
 
@@ -452,19 +488,21 @@ export function AccessEditor({
         }
   }
 
+  /** Puts in force exactly the rules the words beside the button are about. */
   async function save() {
+    if (held) return
     setBusy(true)
     setNotice(null)
-    // The button can be pressed before what changed is worked out again.
-    const found = settled === draft ? changes : changesOf(saved, draft)
-    const asked = strengthOf(draft, found)
-    const outcome = await onSave({ rules: draft, replaces: view.hash }, asked)
+    const outcome = await onSave(
+      { rules: settled, replaces: view.hash },
+      strength
+    )
     settle(outcome, {
       keep: false,
       done: (next) =>
-        asked === "tap" && found.length > 0
-          ? withPutBack(savedNotice(asked), saved, next)
-          : savedNotice(asked),
+        strength === "tap" && changes.length > 0
+          ? withPutBack(savedNotice(strength), saved, next)
+          : savedNotice(strength),
     })
   }
 
@@ -497,15 +535,15 @@ export function AccessEditor({
     })
   }
 
-  /** "Claude gets nothing from Email now." */
+  /** "Claude gets nothing from email now." */
   function stoppedText(pairs: readonly AccessPair[]): string {
     const [pair] = pairs
     const who = parties.find((one) => one.id === pair?.party)
-    const names = shortList(pairs.map((one) => nameOf(draft, one.thing)))
+    const about = pairs.map((one) => aboutWords(draft, one.thing)).join(" or ")
     if (who === undefined) return "Done. It took effect at once."
     return who.reads
-      ? `${who.name} gets nothing from ${names} now.`
-      : `${who.name} changes nothing in ${names} now.`
+      ? `${who.name} gets nothing ${about} now.`
+      : `${who.name} changes nothing ${about.replace(/^from /, "in ")} now.`
   }
 
   function apply(suggestion: GateAccessSuggestion) {
@@ -526,7 +564,6 @@ export function AccessEditor({
     if (!pending) return undefined
     const rows = changeRows(saved, settled, changes)
     const outside = outsideNames(settled, rows)
-    const off = strength === "passkey" ? offWords(view, settled) : undefined
     const dial = view.verified ? dialWords(saved, settled) : undefined
     const roughly = parties
       .flatMap((one) =>
@@ -547,12 +584,11 @@ export function AccessEditor({
       gone: goneRules(saved, settled),
       drops: drops ?? roughly,
       ...(outside === undefined ? {} : { outside }),
-      ...(off === undefined ? {} : { off }),
     }
-  }, [pending, saved, settled, changes, parties, view, drops, strength])
+  }, [pending, saved, settled, changes, parties, view, drops])
   // Read out once the owner stops changing things, and not at every step of a drag.
   const readOut = useSettled(
-    words === undefined ? "" : inWords(words, strength),
+    words === undefined ? "" : inWords(words, switches, strength),
     READ_OUT_MS
   )
 
@@ -587,8 +623,10 @@ export function AccessEditor({
       <div ref={root} className="@container/access flex flex-col bg-background">
         <AccessChanges
           words={words}
+          switches={switches}
           strength={strength}
           busy={busy}
+          held={held}
           notice={notice}
           onSave={save}
           onBack={() => {
@@ -800,8 +838,9 @@ export function AccessEditor({
     </div>
   )
 
-  return (
-    <div ref={root} className="@container/access flex flex-col bg-background">
+  // While a change is being confirmed nothing moves under it.
+  const controls = (
+    <div inert={busy} className="flex flex-col">
       {view.verified ? null : (
         <Alert variant="destructive" className="m-4 w-auto">
           <ShieldAlert aria-hidden />
@@ -887,13 +926,14 @@ export function AccessEditor({
             <p className="flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
               Your earlier settings
               <InfoTip label="About your earlier settings">
-                These rules match what you had set before, and open nothing new.
+                These rules match what you had set before. They open nothing
+                new.
               </InfoTip>
             </p>
           )}
           <AccessCarried
             view={view}
-            ends="This goes on until you end it or sign rules here."
+            ends="After you sign, only your rules count."
             onSave={onSave}
             onEnded={(next) => {
               dispatch({ type: "adopt", view: next, keep: edited })
@@ -935,7 +975,8 @@ export function AccessEditor({
         ) : null}
       </div>
       {compact ? suggested : null}
-      {onReview === undefined ? null : (
+      {/* Its answer replaces all the rules, so a draft over them comes first. */}
+      {onReview === undefined || edited ? null : (
         <div className="border-t px-4 @2xl/access:px-6">
           <Button
             variant="ghost"
@@ -948,33 +989,37 @@ export function AccessEditor({
           </Button>
         </div>
       )}
-      {compact ? (
+      {!compact ? (
+        <AccessPromises />
+      ) : rest > 0 ? (
         <Button
           variant="ghost"
           className="mx-1.5 mb-1 min-h-11 self-start text-muted-foreground"
           onClick={onOpenFull}
         >
-          {rest > 0
-            ? `${String(rest)} more, and every control`
-            : "All controls"}
+          {`${String(rest)} more`}
           <ChevronRight aria-hidden />
         </Button>
-      ) : (
-        <AccessPromises />
-      )}
+      ) : null}
+    </div>
+  )
+
+  return (
+    <div ref={root} className="@container/access flex flex-col bg-background">
+      {controls}
       <AccessBar
         {...(words === undefined ? {} : { words })}
+        switches={switches}
         strength={strength}
         action={
           strength === "passkey"
             ? changes.some((change) => change.wider)
               ? "Allow"
               : "Sign"
-            : changes.length > 0
-              ? "Close now"
-              : "Save"
+            : "Save"
         }
         busy={busy}
+        held={held}
         notice={notice}
         onSave={save}
         onList={() => {

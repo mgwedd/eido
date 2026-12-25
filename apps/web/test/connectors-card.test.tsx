@@ -48,13 +48,13 @@ test("on a fresh install every built-in connector is a row that reads Not connec
   render({ status: "ready", connectors: [] })
   expect(rows().map((row) => row.textContent)).toEqual([
     "GmailNot connectedConnect",
-    "DriveNot connectedConnect",
-    "Proton Mail (Bridge)Not connectedConnect",
-    "Proton Calendar (invitations via Bridge)Not connectedConnect",
-    "SimpleFINNot connectedConnect",
-    "Local foldersNot connectedConnect",
+    "Google DriveNot connectedConnect",
+    "Proton MailNot connectedConnect",
+    "Proton CalendarNot connectedConnect",
+    "BankNot connectedConnect",
+    "FoldersNot connectedConnect",
     "ThingsNot connectedConnect",
-    "Apple Calendar & RemindersNot connectedConnect",
+    "Apple CalendarNot connectedConnect",
     "MessagesNot connected",
   ])
 })

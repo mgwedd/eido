@@ -98,12 +98,14 @@ function shortTo(
 /**
  * What a proposal is called in every list of them: the gate's title, else the name Things has for
  * the to-do, else `read`, what its payload calls it once it was opened, else the action alone.
- * `address` is what the title leaves of an address, and `about` all else that it does not say.
+ * `address` is what the title leaves of an address, and `about` all else that it does not say, with
+ * the kind of change in the words of `says`.
  */
 export function pendingWords(
   intent: PendingIntent,
   todos: ThingsTodos,
-  read?: string
+  read?: string,
+  says: (kind: string) => string = describeKind
 ): { title: string; address?: string; about: string[] } {
   const todo =
     intent.thingsTodoId === undefined
@@ -121,7 +123,7 @@ export function pendingWords(
       intent.subtitle ??
         (title === action || SAYS_ACTION.test(intent.kind)
           ? undefined
-          : action),
+          : says(intent.kind)),
       settledNote(todo),
     ].filter((part) => part !== undefined),
   }

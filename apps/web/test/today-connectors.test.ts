@@ -55,7 +55,7 @@ describe("connectorRow", () => {
   })
   test("open says why and what to check", () => {
     expect(connectorRow(protonMailOpen, NOW)).toEqual({
-      name: "Proton Mail (Bridge)",
+      name: "Proton Mail",
       mark: "stopped",
       status: "Paused",
       detail:
@@ -65,7 +65,7 @@ describe("connectorRow", () => {
   })
   test("degraded says why and when eido tries again", () => {
     expect(connectorRow(driveDegraded, NOW)).toEqual({
-      name: "Drive",
+      name: "Google Drive",
       mark: "stopped",
       status: "Paused",
       detail: `Google did not answer. eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
@@ -76,7 +76,7 @@ describe("connectorRow", () => {
     expect(
       connectorRow({ ...driveDisabled, lastError: "auth_failed" }, NOW)
     ).toEqual({
-      name: "Drive",
+      name: "Google Drive",
       mark: "stopped",
       status: "Disabled",
       detail: "Google refused eido's access. Sign in again.",
@@ -139,13 +139,13 @@ describe("catalogConnectorRows", () => {
     const rows = catalogConnectorRows([], NOW)
     expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
       ["Gmail", "Not connected", "Connect"],
-      ["Drive", "Not connected", "Connect"],
-      ["Proton Mail (Bridge)", "Not connected", "Connect"],
-      ["Proton Calendar (invitations via Bridge)", "Not connected", "Connect"],
-      ["SimpleFIN", "Not connected", "Connect"],
-      ["Local folders", "Not connected", "Connect"],
+      ["Google Drive", "Not connected", "Connect"],
+      ["Proton Mail", "Not connected", "Connect"],
+      ["Proton Calendar", "Not connected", "Connect"],
+      ["Bank", "Not connected", "Connect"],
+      ["Folders", "Not connected", "Connect"],
       ["Things", "Not connected", "Connect"],
-      ["Apple Calendar & Reminders", "Not connected", "Connect"],
+      ["Apple Calendar", "Not connected", "Connect"],
       ["Messages", "Not connected", null],
     ])
     expect(rows[0]).toMatchObject({
@@ -195,7 +195,7 @@ describe("stoppedConnections", () => {
         href: "/?open=connections&connector=gmail",
       },
       {
-        names: "Things and Apple Calendar & Reminders",
+        names: "Things and Apple Calendar",
         why: "Your Mac is signed out.",
         href: "/?open=connections",
       },

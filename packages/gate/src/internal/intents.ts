@@ -18,16 +18,22 @@ import type {
 } from "@eido/schemas"
 import {
   decidedBefore,
+  draftNote,
+  givesSecret,
   domainsProblem,
   emailNote,
+  emailWarnings,
   recipientDomains,
   judgeEmail,
-  hasNewDomain,
   saidBefore,
-  warningIn,
+  warningsIn,
   EMAILS_UNASKED_PER_DAY,
 } from "./assistant/email-rules"
-import type { EmailRule, EmailVerdict } from "./assistant/email-rules"
+import type {
+  EmailHold,
+  EmailRule,
+  EmailVerdict,
+} from "./assistant/email-rules"
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
@@ -61,6 +67,7 @@ import {
   RESOLVED_NOT_HAPPENED,
 } from "./settled-reasons"
 import { intactIntent, intentIn, isIntact } from "./stored-intent"
+import { encodedField } from "./mail-read-back"
 import { todoWords } from "./things/todo-words"
 import { atomically } from "./transaction"
 
@@ -105,6 +112,11 @@ export type ProposeInput = {
   party?: string
   /** It waits whatever the rules say: nothing here can run it now, or its proposer asked for that. */
   waits?: true
+  /**
+   * It holds something its party is not shown, so it is never answered as the same as one that
+   * waits: that would tell them what it holds.
+   */
+  apart?: true
 }
 
 export type ProposeResult =
@@ -188,8 +200,8 @@ export type ApprovalCard = {
   documentIds: string[]
   editedFrom: string | null
   rationale: string | null
-  /** The sentence of the gate's own rationale that warns. */
-  warning: string | null
+  /** The sentences of the gate's own rationale that warn. */
+  warnings: string[]
   injection: GateIntentInjection | null
   confirm: AccessConfirm
 }
@@ -294,7 +306,10 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
 }
 
 /** What the intent stored under `id` holds; undefined when there is none or its text was altered. */
-function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
+export function storedPayload(
+  db: DatabaseSync,
+  id: string
+): Intent | undefined {
   const row = db
     .prepare("SELECT payload_json, payload_hash FROM intents WHERE id = ?")
     .get(id)
@@ -445,6 +460,23 @@ type Checked =
   | { ok: true; intent: Intent; canonical: string; hash: string }
   | { ok: false; errors: string[] }
 
+/** The field of an email that would reach a header with an encoded word in it (RFC 2047). */
+function encodedHeader(intent: Intent): string | undefined {
+  switch (intent.kind) {
+    case "email.send":
+    case "email.draft": {
+      const { to, cc, bcc, subject } = intent.args
+      return encodedField({ to, cc, bcc, subject })
+    }
+    case "email.reply":
+      return encodedField({ to: intent.args.to, cc: intent.args.cc })
+    case "email.forward":
+      return encodedField({ to: intent.args.to })
+    default:
+      return undefined
+  }
+}
+
 /** Schema-validates an intent and computes its canonical form and hash. */
 function check(value: unknown): Checked {
   const result = validateIntent(value)
@@ -465,6 +497,14 @@ function check(value: unknown): Checked {
     return { ok: false, errors: ["$.args.title: a to-do needs a title"] }
   const recipients = recipientErrors(result.value)
   if (recipients.length > 0) return { ok: false, errors: recipients }
+  const encoded = encodedHeader(result.value)
+  if (encoded !== undefined)
+    return {
+      ok: false,
+      errors: [
+        `$.args.${encoded}: holds an encoded word, which a mail app shows as something else`,
+      ],
+    }
   let canonical: string
   try {
     canonical = canonicalize(result.value)
@@ -642,6 +682,8 @@ export function confirmOf(
  * connector is not told (`remoteIntentStatus`).
  */
 export const CLOSED_REASON = "closed"
+/** Why a step failed that the app it was for did not take. */
+export const FAILED_REASON = "upstream_error"
 
 /** Why a resend ended when the same change was asked for again. */
 export const AGAIN_REASON = "already_again"
@@ -688,9 +730,14 @@ export function remoteIntentStatus(
   const stated = optionalText(last?.["reason"])
   // Left out: what Things or Reminders holds, what the owner closed, that another party may have
   // asked for the same, and that the owner discarded what was altered. A proposal the gate let go
-  // so reads as one they turned down.
+  // so reads as one they turned down, and one they had said yes to and closed before it ran as one
+  // that did not work.
   const reason =
-    isSettledReason(stated) || UNTOLD_REASONS.includes(stated) ? null : stated
+    stated === CLOSED_REASON && intent.state === "failed"
+      ? FAILED_REASON
+      : isSettledReason(stated) || UNTOLD_REASONS.includes(stated)
+        ? null
+        : stated
   return {
     state: intent.state,
     // Only a code leaves the gate: anything that is not one is dropped.
@@ -730,6 +777,27 @@ const isSameProposal = (intent: Intent) => {
   return (row: Record<string, unknown>) => same(row["payload_json"])
 }
 
+/**
+ * Whether what the party first proposed, before any edit of the owner's, is this same proposal. An
+ * edit holds the owner's words, and nobody is told them, not even that a guess at them was right.
+ */
+function firstAlike(
+  db: DatabaseSync,
+  intentId: string,
+  same: (row: Record<string, unknown>) => boolean
+): boolean {
+  const first = db
+    .prepare(
+      `WITH RECURSIVE before (id, edited_from, payload_json) AS (
+         SELECT id, edited_from, payload_json FROM intents WHERE id = ?
+         UNION SELECT i.id, i.edited_from, i.payload_json
+           FROM intents i JOIN before b ON i.id = b.edited_from)
+       SELECT payload_json FROM before WHERE edited_from IS NULL`
+    )
+    .get(intentId)
+  return first !== undefined && same(first)
+}
+
 /** The oldest intent this party already has waiting that is the same proposal. */
 function pendingDuplicate(
   db: DatabaseSync,
@@ -741,22 +809,31 @@ function pendingDuplicate(
       "SELECT id, payload_json FROM intents WHERE state = 'pending' AND kind = ? ORDER BY rowid ASC"
     )
     .all(intent.kind)
+  const same = isSameProposal(intent)
   const id = rows
-    .filter(isSameProposal(intent))
+    .filter(same)
     .map((row) => String(row["id"]))
-    .find((candidate) => partyOf(db, candidate) === party)
+    .find(
+      (candidate) =>
+        partyOf(db, candidate) === party && firstAlike(db, candidate, same)
+    )
   return id === undefined ? undefined : stored(db, id)
 }
 
 // Written once for each step a connector proposed that ran without asking, so Activity says so.
 const AUTO_MARK = "intent.remote_auto"
 
+/** What eido says of an email: whether it goes, or what holds it, and all that warns about it. */
+type EmailSays = {
+  verdict?: EmailVerdict | undefined
+  warnings: readonly EmailHold[]
+}
+
 /**
- * Whether the owner's rules and the email checks let this email go, then the daily limit. Runs
- * inside the transaction that stores the email. `waiting` is the card it stands on or
- * replaces, which does not count as an email decided before.
+ * What the owner's rules and the email checks say of an email another party proposed, then the daily
+ * limit. Runs inside the transaction that stores the email. `edited` is the card it replaces.
  */
-function emailVerdict(
+function emailSays(
   db: DatabaseSync,
   policy: Policy,
   input: Pick<
@@ -764,74 +841,35 @@ function emailVerdict(
     "party" | "origin" | "injection" | "waits" | "spoken"
   >,
   intent: Intent,
-  waiting?: string
-): EmailVerdict | undefined {
+  edited?: string
+): EmailSays {
   const party = input.party ?? EIDO
-  if (
-    intent.kind !== "email.send" ||
-    input.waits === true ||
-    input.spoken === true ||
-    input.origin !== "reactive" ||
-    unaskedKind(intent.kind, party) !== "rules"
-  )
-    return undefined
-  if (intent.sensitivity !== undefined || input.injection !== undefined)
-    return { go: false, hold: "sensitive_text" }
+  if (intent.kind !== "email.send" || party === EIDO) return { warnings: [] }
   const access = { ...stepRules(db), party }
-  const verdict = judgeEmail(db, access, intent, policy.sensitivity)
-  // What the owner turned down, or what already went, needs them again, however long ago it was.
-  const decided = verdict.go ? decidedBefore(db, intent, waiting) : undefined
-  if (decided !== undefined) return { go: false, hold: decided }
-  const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
-  return verdict.go && emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
-    ? { go: false, hold: "daily_limit" }
-    : verdict
-}
-
-/**
- * Why an email that waits does so now; `intent` is what is stored as `waiting`, or what the owner is
- * changing it to.
- */
-function verdictNow(
-  db: DatabaseSync,
-  policy: Policy,
-  waiting: StoredIntent,
-  intent: Intent
-): EmailVerdict | undefined {
-  const injection = injectionOf(waiting.injectionJson)
-  return emailVerdict(
-    db,
-    policy,
-    {
-      origin: waiting.origin,
-      party: partyOf(db, waiting.id),
-      ...(injection === null ? {} : { injection }),
-      ...(alwaysWaits(db, waiting.id) ? { waits: true } : {}),
-    },
-    intent,
-    waiting.id
-  )
-}
-
-/** The payload of a stored intent, and for an email what the gate says of it now. */
-export function judgedIntent(
-  db: DatabaseSync,
-  policy: Policy,
-  intentId: string
-):
-  | { intent: Intent; newDomain: boolean; verdict: EmailVerdict | undefined }
-  | undefined {
-  const row = stored(db, intentId)
-  const intent = storedPayload(db, intentId)
-  if (row === undefined || intent === undefined) return undefined
-  const verdict = verdictNow(db, policy, row, intent)
+  const decided = decidedBefore(db, intent, edited)
+  const verdict = (): EmailVerdict | undefined => {
+    if (
+      input.waits === true ||
+      input.spoken === true ||
+      input.origin !== "reactive" ||
+      unaskedKind(intent.kind, party) !== "rules"
+    )
+      return undefined
+    if (intent.sensitivity !== undefined || input.injection !== undefined)
+      return { go: false, hold: "sensitive_text" }
+    const judged = judgeEmail(db, access, intent, policy.sensitivity)
+    if (!judged.go) return judged
+    // What the owner turned down, or what already went, needs them again.
+    const [hold] = decided
+    if (hold !== undefined) return { go: false, hold }
+    const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
+    return emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
+      ? { go: false, hold: "daily_limit" }
+      : judged
+  }
   return {
-    intent,
-    newDomain:
-      intent.kind === "email.send" &&
-      verdict?.go !== true &&
-      hasNewDomain(db, intent),
-    verdict,
+    verdict: verdict(),
+    warnings: emailWarnings(db, access, intent, decided),
   }
 }
 
@@ -930,21 +968,27 @@ export function propose(
       input.messagesRefusal !== undefined
         ? { tier: "forbidden", reason: input.messagesRefusal }
         : tiered
-    const escalated = escalateInjected(
+    const asked = escalateInjected(
       escalateProactive(base, input.origin),
       input.injection !== undefined || held !== null
     )
+    // A draft goes to the mail provider as it is saved, so one with a password in it is read first.
+    const secretDraft =
+      asked.tier === "auto" &&
+      checked.intent.kind === "email.draft" &&
+      givesSecret(checked.intent.args)
+    const escalated: TierDecision = secretDraft ? { tier: "approval" } : asked
     // Only a proposal that would wait can be let go, never one that is forbidden.
-    const verdict =
+    const { verdict, warnings }: EmailSays =
       escalated.tier === "approval"
-        ? emailVerdict(db, policy, input, checked.intent)
-        : undefined
+        ? emailSays(db, policy, input, checked.intent)
+        : { warnings: [] }
     const decision: TierDecision =
       verdict?.go === true ? { tier: "auto" } : escalated
     // The same change already waits for the owner: answer with it instead of queuing and
     // notifying again.
     const waiting =
-      outside && decision.tier !== "forbidden"
+      outside && decision.tier !== "forbidden" && input.apart !== true
         ? pendingDuplicate(db, checked.intent, party)
         : undefined
     if (waiting !== undefined) {
@@ -976,8 +1020,16 @@ export function propose(
       // told: it would learn what to leave out.
       rationale:
         checked.intent.kind === "email.send" && verdict?.go !== true
-          ? emailNote(db, input.rationale, checked.intent, verdict?.hold)
-          : input.rationale || null,
+          ? emailNote(
+              db,
+              input.rationale,
+              checked.intent,
+              verdict?.hold,
+              warnings
+            )
+          : checked.intent.kind === "email.draft" && secretDraft
+            ? draftNote(input.rationale, checked.intent.args)
+            : input.rationale || null,
       injectionJson:
         input.injection === undefined ? null : JSON.stringify(input.injection),
       editedFrom: null,
@@ -1089,9 +1141,11 @@ export function recentRemoteTwin(
        ORDER BY rowid DESC`
     )
     .all(intent.kind, after)
-  const row = rows
-    .filter(isSameProposal(intent))
-    .find((candidate) => partyOf(db, String(candidate["id"])) === party)
+  const same = isSameProposal(intent)
+  const row = rows.filter(same).find((candidate) => {
+    const id = String(candidate["id"])
+    return partyOf(db, id) === party && firstAlike(db, id, same)
+  })
   return row === undefined
     ? undefined
     : { id: String(row["id"]), state: toState(row["state"]) }
@@ -1207,8 +1261,8 @@ export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
 }
 
 /**
- * The note on a card the owner edited. What the gate said of a remote assistant's email is said
- * again of the new words, so a warning goes only once it no longer holds.
+ * The note on a card the owner edited. What the gate said of a remote assistant's email, or of a
+ * draft, is said again of the new words, so a warning goes only once it no longer holds.
  */
 function editedNote(
   db: DatabaseSync,
@@ -1217,13 +1271,28 @@ function editedNote(
   edited: Intent,
   party: string
 ): string | null {
+  if (edited.kind === "email.draft")
+    return draftNote(saidBefore(original.rationale), edited.args)
   if (edited.kind !== "email.send" || party === EIDO) return original.rationale
-  const verdict = verdictNow(db, policy, original, edited)
+  const injection = injectionOf(original.injectionJson)
+  const { verdict, warnings } = emailSays(
+    db,
+    policy,
+    {
+      party,
+      origin: original.origin,
+      ...(injection === null ? {} : { injection }),
+      ...(alwaysWaits(db, original.id) ? { waits: true } : {}),
+    },
+    edited,
+    original.id
+  )
   return emailNote(
     db,
     saidBefore(original.rationale),
     edited,
-    verdict?.go === false ? verdict.hold : undefined
+    verdict?.go === false ? verdict.hold : undefined,
+    warnings
   )
 }
 
@@ -1283,7 +1352,7 @@ export function editIntent(
   if (problem !== undefined) return refuse("invalid_payload", [problem])
   const party = partyOf(db, originalId)
   // What a connector proposed and the owner is reading keeps waiting for them, whatever the rules
-  // would let run.
+  // would let run. So does a draft: it may wait for what it holds, which the edit can take out.
   const decision = escalateInjected(
     escalateProactive(
       intentTier(db, policy, checked.intent, party),
@@ -1291,6 +1360,7 @@ export function editIntent(
     ),
     original.injectionJson !== null ||
       party !== EIDO ||
+      original.kind === "email.draft" ||
       alwaysWaits(db, originalId)
   )
   if (decision.tier === "forbidden") {
@@ -1614,20 +1684,36 @@ export const pendingCount = (db: DatabaseSync): number =>
       .get()?.["n"]
   )
 
-/** What waits, counted by kind, and since when. */
-export const pendingByKind = (
-  db: DatabaseSync
-): { kind: string; count: number; oldestAt: string }[] =>
-  db
+/** What one party may be told of a step that waits: that it does, and since when. */
+export type StepTold = { count: boolean; when: boolean }
+
+/** What waits, counted by kind, and since when, as far as `told` allows for each step. */
+export function pendingByKind(
+  db: DatabaseSync,
+  told: (intent: Intent, party: string) => StepTold
+): { kind: string; count: number; oldestAt: string | null }[] {
+  const found = new Map<string, { count: number; oldestAt: string | null }>()
+  for (const row of db
     .prepare(
-      "SELECT kind, count(*) AS n, min(created_at) AS oldest FROM intents WHERE state = 'pending' GROUP BY kind ORDER BY min(created_at), min(rowid)"
+      "SELECT id, created_at FROM intents WHERE state = 'pending' ORDER BY created_at"
     )
-    .all()
-    .map((row) => ({
-      kind: String(row["kind"]),
-      count: Number(row["n"]),
-      oldestAt: String(row["oldest"]),
-    }))
+    .all()) {
+    const id = String(row["id"])
+    const intent = storedPayload(db, id)
+    if (intent === undefined) continue
+    const { count, when } = told(intent, partyOf(db, id))
+    if (!count) continue
+    const same = found.get(intent.kind) ?? { count: 0, oldestAt: null }
+    found.set(intent.kind, {
+      count: same.count + 1,
+      oldestAt: same.oldestAt ?? (when ? String(row["created_at"]) : null),
+    })
+  }
+  // By name: the order they came in would say which kind has waited longest.
+  return [...found]
+    .map(([kind, waiting]) => ({ kind, ...waiting }))
+    .sort((a, b) => (a.kind < b.kind ? -1 : 1))
+}
 
 /**
  * Intents waiting for an approval, oldest first; no payload. Only the newest when more wait than a
@@ -1687,8 +1773,8 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
           const args = payload?.args
           if (args && typeof args === "object") {
             title = args.path
-              ? `Move to Eido Trash: ${args.path}`
-              : "Move to Eido Trash"
+              ? `Move to eido trash: ${args.path}`
+              : "Move to eido trash"
             if (args.root && args.path) {
               subtitle = `${args.root}/${args.path}`
             }
@@ -1772,7 +1858,7 @@ export function approvalCard(
     documentIds: documentIds(optionalText(row["document_ids_json"])),
     editedFrom: optionalText(row["edited_from"]),
     rationale,
-    warning: (party !== EIDO && rationale && warningIn(rationale)) || null,
+    warnings: party === EIDO || rationale === null ? [] : warningsIn(rationale),
     injection: injectionOf(optionalText(row["injection_reasons_json"])),
     confirm: confirmOf(db, intentId, row),
   }

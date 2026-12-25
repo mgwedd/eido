@@ -5,6 +5,7 @@ import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { RowActions } from "@/components/list-parts"
 import { Dot, type Mark } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import type { LooksPaidActions } from "@/hooks/use-looks-paid"
 import type { ObligationItem } from "@/lib/ledger"
 import { markPaidFailureMessage } from "@/lib/looks-paid"
@@ -53,10 +54,13 @@ export function BillStatus({
   row,
   actions,
   now,
+  form = "long",
 }: {
   row: ObligationItem
   actions: LooksPaidActions
   now: Date
+  /** Short in a card: the day alone, without how far off it is. */
+  form?: "long" | "short"
 }) {
   const { status, changed } = actions.stateOf(row)
   const chip = obligationStatusChip({
@@ -73,7 +77,7 @@ export function BillStatus({
   const due =
     row.dueAt === null
       ? { text: "No due date", isOverdue: false }
-      : formatDueText(row.dueAt, now, "long")
+      : formatDueText(row.dueAt, now, form)
   return (
     <span role={changed ? "status" : undefined}>
       <span
@@ -124,9 +128,9 @@ export function BillFailure({
 }) {
   const { failed } = actions.stateOf(row)
   return failed === undefined ? null : (
-    <p role="alert" className="pb-2 pl-6.5 text-sm text-destructive">
+    <ProblemLine className="pb-2 pl-6.5">
       {markPaidFailureMessage(failed)}
-    </p>
+    </ProblemLine>
   )
 }
 

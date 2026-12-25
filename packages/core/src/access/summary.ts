@@ -1,5 +1,6 @@
-import { ACCESS_HIDES, maskText, maskedText } from "@eido/schemas"
-import type { AccessHide, MaskOptions } from "@eido/schemas"
+import { ACCESS_HIDES, maskText, maskedText, sentences } from "@eido/schemas"
+import type { AccessHide, SensitiveWords } from "@eido/schemas"
+import { repeatsMaterial } from "../assistant/verbatim"
 import { sha256Hex } from "../digest/fingerprint"
 import { MaterialMarkerError, PromptTooLargeError } from "../inference/errors"
 import { MATERIAL_RULES, fence, toMaterial } from "../inference/fence"
@@ -8,7 +9,7 @@ import type {
   InferenceResult,
   ModelClient,
 } from "../inference/types"
-import { HIDDEN, cutToWords, withoutSecrets } from "./text"
+import { HIDDEN, MAX_ABOUT, cutToWords, withoutSecrets } from "./text"
 import { partTokens, partsOf } from "./topics"
 import type { JudgedText } from "./topics"
 
@@ -41,10 +42,15 @@ export const TOPIC_LINE = 60
 export const summaryLength = (cap: number): number =>
   Math.max(0, ...LENGTHS.filter((length) => length <= cap))
 
-/** What a reader does not get, with the owner's words for sensitive subjects. */
-export interface HiddenFrom {
+/** What a reader does not get, with what makes a text sensitive to the owner. */
+export interface HiddenFrom extends SensitiveWords {
   hide: readonly AccessHide[]
-  terms: MaskOptions["terms"]
+}
+
+/** Someone who may be given a summary: of any length, or only the line that says what it is about. */
+export interface SummaryReader {
+  hide: readonly AccessHide[]
+  line: boolean
 }
 
 /** One summary to make: its length and what is hidden from whoever it is for. */
@@ -60,37 +66,69 @@ export const hideKey = (hide: readonly AccessHide[]): string =>
 /** What a cached summary was made by: another prompt, model or list of words makes it another one. */
 export const summaryMaker = (
   modelId: string,
-  { hide, terms }: HiddenFrom
+  { hide, terms, flags }: HiddenFrom
 ): string =>
   sha256Hex(
     JSON.stringify([
       SUMMARY_VERSION,
       modelId,
-      hide.includes("sensitive") ? terms : null,
+      ...(hide.includes("sensitive") ? [terms, flags] : [null]),
     ])
   )
+
+/** An item by the names on it and the title its text stands under. */
+type Titled = Pick<JudgedText, "who" | "about"> & { names?: readonly string[] }
+
+/** A text of an item without what is hidden from a reader. */
+const hiddenIn = (
+  value: string,
+  { who, names = [] }: Titled,
+  { hide, terms, flags }: HiddenFrom,
+  under?: string
+): string =>
+  maskedText(
+    maskText(value, {
+      hide,
+      terms,
+      flags,
+      names: [...names, ...(who === undefined ? [] : [who])],
+      ...(under === undefined ? {} : { under }),
+    })
+  )
+
+/**
+ * The first `most` characters of an item's title or text, for the gate, which hides again. Where some
+ * has to go, what is hidden goes first: half of a sum or a name no longer reads as one.
+ */
+export function cutFor(
+  part: "about" | "text",
+  item: Titled & { text?: string },
+  hidden: HiddenFrom,
+  most: number
+): string {
+  const whole = (item[part] ?? "").trim()
+  return whole.length <= most
+    ? whole
+    : cutToWords(
+        hiddenIn(whole, item, hidden, part === "text" ? item.about : undefined),
+        most
+      )
+}
 
 /** The item as a reader may have it: what the model reads to write a summary for them. */
 export function withoutHidden(
   item: JudgedText & { names?: readonly string[] },
-  { hide, terms }: HiddenFrom
+  hidden: HiddenFrom
 ): JudgedText {
   const { who, about, text, material } = item
-  const options: MaskOptions = {
-    hide,
-    terms,
-    names: [...(item.names ?? []), ...(who === undefined ? [] : [who])],
-  }
-  const shown = (value: string, under?: string): string =>
-    maskedText(
-      maskText(value, { ...options, ...(under === undefined ? {} : { under }) })
-    )
   return {
-    ...(who === undefined || hide.includes("people")
+    ...(who === undefined || hidden.hide.includes("people")
       ? {}
-      : { who: shown(who) }),
-    ...(about === undefined ? {} : { about: shown(about) }),
-    text: shown(text, about),
+      : { who: hiddenIn(who, item, hidden) }),
+    ...(about === undefined
+      ? {}
+      : { about: cutToWords(hiddenIn(about, item, hidden), MAX_ABOUT) }),
+    text: hiddenIn(text, item, hidden, about),
     material,
   }
 }
@@ -133,16 +171,11 @@ export function summaryRequest(
         role: "user",
         content: [
           fence(
-            toMaterial(
-              item.about === undefined
-                ? part
-                : `Subject: ${item.about}\n\n${part}`,
-              {
-                source: item.material,
-                ...(item.who === undefined ? {} : { from: item.who }),
-                ...(place === undefined ? {} : { part: place }),
-              }
-            )
+            toMaterial(readFrom(item, part), {
+              source: item.material,
+              ...(item.who === undefined ? {} : { from: item.who }),
+              ...(place === undefined ? {} : { part: place }),
+            })
           ),
           `\n\n${summaryTask(cap)}`,
         ],
@@ -179,6 +212,23 @@ function readSummary(result: InferenceResult): string | undefined {
   if (typeof summary !== "string") return undefined
   const clean = withoutSecrets(summary).replace(/\s+/gu, " ").trim()
   return clean === "" ? undefined : clean
+}
+
+/** What the model reads of an item, or of one part of it. */
+const readFrom = ({ about }: JudgedText, part: string): string =>
+  about === undefined ? part : `Subject: ${about}\n\n${part}`
+
+/**
+ * A summary without the sentences that repeat the item word for word, as for an answer: whoever may
+ * have a summary gets none of the item itself. Undefined when nothing is left.
+ */
+function ownWords(summary: string, material: string): string | undefined {
+  const own = sentences(summary)
+    .map(({ text }) => text)
+    .filter((sentence) => !repeatsMaterial(sentence, material))
+    .join("")
+    .trim()
+  return own === "" || repeatsMaterial(own, material) ? undefined : own
 }
 
 /**
@@ -229,7 +279,9 @@ export async function summarize(
         return undefined
       throw error
     }
-    const summary = readSummary(result)
+    const said = readSummary(result)
+    const summary =
+      said === undefined ? undefined : ownWords(said, readFrom(item, part))
     if (summary === undefined) return undefined
     written.push(cutToWords(summary, share))
   }
