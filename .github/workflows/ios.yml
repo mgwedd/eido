@@ -47,6 +47,14 @@ jobs:
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen"
+      - name: Wait for the simulators
+        # A Mac that has just started can answer before it knows its simulated iPhones.
+        run: |
+          for _ in {1..30}; do
+            xcrun simctl list devices available | grep -q 'iPhone 17 (' && exit 0
+            sleep 10
+          done
+          exit 1
       - name: Build
         id: build
         # The simulator starts after this: a first start next to the build made the build take four times as long.
