@@ -108,6 +108,8 @@ export type Position = {
   passed: readonly string[]
   /** The steps shown before this one, the latest last. */
   trail: readonly string[]
+  /** The last step that was done, when the list came after it. */
+  finished: string | null
   /** What just happened, for the live region. */
   said: string
 }
@@ -142,6 +144,7 @@ export function startAt(setup: GateSetup, feature?: string): Position {
     back: false,
     passed: [],
     trail: [],
+    finished: null,
     said: "",
   }
 }
@@ -194,6 +197,7 @@ export function goOn(
     back: false,
     passed,
     trail: [...at.trail, at.key],
+    finished: key === null && how === "done" ? titleAt(setup, at.key) : null,
     said:
       key === null
         ? `${first}Nothing left here.`
@@ -210,6 +214,7 @@ export function goBack(setup: GateSetup, at: Position): Position {
     back: key !== null,
     passed: at.passed.filter((passed) => passed !== key),
     trail: at.trail.slice(0, -1),
+    finished: null,
     said: key === null ? "All features." : `${titleAt(setup, key)}.`,
   }
 }
@@ -327,21 +332,29 @@ export function sortProblems(setup: GateSetup): {
   }
 }
 
+/** One thing to do, in the feature it is for. */
+const inFeature = (feature: string, action: SetupActionView): string =>
+  `${feature} ${JSON.stringify(action)}`
+
 /**
  * What is wrong, without what is only not set up yet: while the next step of a problem is a step
- * that waits in the setup, or that the person left for later, the setup tells it, and nobody is
- * told twice. The button has to say the same too: a card can be opened for a step, and for a
- * warning that must not be missed. What stops eido always counts.
+ * of the same feature that waits in the setup, or that the person left for later, nobody is told
+ * twice. The button has to say the same too: one card can be opened for a step, and for a warning
+ * that must not be missed. What stops eido always counts.
  */
 export function broken(setup: GateSetup): SetupProblem[] {
   const told = new Set(
     [
       ...forPerson(setup).filter(({ step }) => step.state === "todo"),
-      ...leftForLater(setup),
-    ].map(({ step }) => JSON.stringify(step.action))
+      ...setup.features
+        .flatMap(stepsOf)
+        .filter(({ step }) => step.state === "skipped"),
+    ].map(({ feature, step }) => inFeature(feature.id, step.action))
   )
   return sortProblems(setup).wrong.filter(
-    ({ level, fix }) =>
-      level === "stop" || fix === undefined || !told.has(JSON.stringify(fix))
+    ({ level, fix, feature }) =>
+      level === "stop" ||
+      fix === undefined ||
+      !told.has(inFeature(feature, fix))
   )
 }

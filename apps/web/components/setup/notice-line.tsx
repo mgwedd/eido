@@ -4,7 +4,7 @@ import { ChevronRight } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
-import { Dot } from "@/components/things/marks"
+import { Bullet } from "@/components/setup/marks"
 import { useLate, useLive, type Live } from "@/hooks/use-live"
 import { notices } from "@/lib/setup/notices"
 import { broken, forPerson, loadSetup } from "@/lib/setup/setup"
@@ -64,7 +64,7 @@ export function NoticeLine({ active }: { active: ThingKind | undefined }) {
         href={thingHref(notice.thing)}
         className="mx-auto flex min-h-11 max-w-[720px] items-center gap-2.5 rounded-lg text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <Dot mark={notice.mark} />
+        <Bullet mark={notice.mark} />
         <span className="min-w-0 flex-1">{notice.text}</span>
         <ChevronRight
           aria-hidden

@@ -16,7 +16,15 @@ import {
   typedHint,
   type SetupFeature,
 } from "@/lib/setup/setup"
-import { feature, fresh, problem, setup, step } from "./fixtures/setup"
+import {
+  changed,
+  feature,
+  fresh,
+  problem,
+  settled,
+  setup,
+  step,
+} from "./fixtures/setup"
 
 /** The same setup with one step in another state. */
 const withStep = (
@@ -267,21 +275,27 @@ test("a warning is not left out for a step that opens the same card for somethin
   const open = { kind: "open", thing: "recovery" } as const
   const keep = step("key", { action: { ...open, label: "How it works" } })
   const value = setup({
-    features: [feature("passkeys", "part", [keep], { needed: true })],
-    forYou: ["passkeys/key"],
+    features: [feature("mail", "part", [keep])],
+    forYou: ["mail/key"],
     problems: [problem({ fix: { ...open, label: "See the recovery" } })],
   })
   expect(broken(value)).toHaveLength(1)
 })
 
-test("what eido needs and the person left for later is not brought up as broken", () => {
-  const download = step("download", { state: "skipped" })
-  const value = (needed: boolean) =>
-    setup({
-      features: [feature("model", "off", [download], { needed })],
-      problems: [problem({ fix: download.action })],
-    })
-  expect(broken(value(true))).toEqual([])
-  // Nothing tells of a step that was only offered, so its problem still counts.
-  expect(broken(value(false))).toHaveLength(1)
+test("what the person left for later is not brought up as broken", () => {
+  const later = (feature: string) => ({
+    ...settled,
+    problems: [problem({ feature })],
+  })
+  expect(broken(later("mail"))).toEqual([])
+  // Another feature with the same next step was not left for later.
+  expect(broken(later("calendar"))).toHaveLength(1)
+})
+
+test("of a feature that is finished, the list says so once", () => {
+  const at = startAt(changed)
+  expect(goOn(changed, at, "later").finished).toBeNull()
+  const list = goOn(changed, at, "done")
+  expect(list).toMatchObject({ key: null, finished: "Do connect" })
+  expect(goBack(changed, list).finished).toBeNull()
 })

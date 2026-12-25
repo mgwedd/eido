@@ -39,6 +39,15 @@ function StepLine({
   )
 }
 
+/** A mark in a column of its own, so what stands beside it lines up whatever the mark is. */
+function Bullet({ mark }: { mark: Mark }) {
+  return (
+    <span className="flex w-3.5 shrink-0 justify-center">
+      <Dot mark={mark} />
+    </span>
+  )
+}
+
 /** The one sentence a card is about, with its mark. With a `ref` it can be given the keyboard. */
 function Headline({
   mark,
@@ -55,7 +64,7 @@ function Headline({
       tabIndex={-1}
       className="flex min-w-0 items-center gap-2.5 font-heading text-base font-medium outline-none"
     >
-      <Dot mark={mark} />
+      <Bullet mark={mark} />
       <span className="min-w-0">{children}</span>
     </h3>
   )
@@ -68,4 +77,4 @@ function Headline({
 const PRESS =
   "h-auto min-h-11 max-w-full shrink self-start px-4 py-2 text-left whitespace-normal aria-disabled:opacity-50"
 
-export { Headline, PRESS, StepLine }
+export { Bullet, Headline, PRESS, StepLine }

@@ -14,9 +14,9 @@ import {
   NotHeard,
 } from "@/components/setup/card-state"
 import { Fold } from "@/components/setup/fold"
-import { Headline, StepLine } from "@/components/setup/marks"
+import { Bullet, Headline, StepLine } from "@/components/setup/marks"
 import type { ThingProps } from "@/components/things/context"
-import { Dot, type Mark } from "@/components/things/marks"
+import type { Mark } from "@/components/things/marks"
 import { useKeptFocus } from "@/hooks/use-kept-focus"
 import { gentle, useLive } from "@/hooks/use-live"
 import {
@@ -170,12 +170,12 @@ function StepView({
       />
       {done ? (
         <p className="flex items-center gap-2 text-sm">
-          <Dot mark="so" />
+          <Bullet mark="so" />
           Done
         </p>
       ) : elsewhere ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Dot mark="waits" />
+          <Bullet mark="waits" />
           eido notices when this is done.
         </p>
       ) : null}
@@ -242,9 +242,10 @@ function FeatureRow({
         ? "Off"
         : `${String(doneCount(feature))} of ${String(feature.steps.length)}`
   return (
-    <li className="flex min-h-12 items-center gap-2.5 py-0.5">
-      <Dot mark={FEATURE_MARK[feature.state]} />
-      <span className="flex min-w-0 flex-1 items-center gap-1">
+    <li className="flex min-h-12 flex-wrap items-center gap-x-2.5 py-0.5">
+      <Bullet mark={FEATURE_MARK[feature.state]} />
+      {/* With large text the state goes under the name, so no word is cut in two. */}
+      <span className="flex min-w-0 flex-1 basis-32 items-center gap-1">
         <span className="min-w-0 text-sm break-words">{feature.title}</span>
         <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
       </span>
@@ -253,13 +254,16 @@ function FeatureRow({
           variant="ghost"
           onClick={() => onOpen(feature.id)}
           aria-label={`Set up ${feature.title}, ${state}`}
-          className="-mr-2 h-11 px-2 font-normal text-muted-foreground tabular-nums"
+          className="-mr-2 ml-auto h-11 px-2 font-normal text-muted-foreground tabular-nums"
         >
           {state}
           <ChevronRight aria-hidden />
         </Button>
       ) : (
-        <span className="text-sm text-muted-foreground">{state}</span>
+        // As far from the edge as a state with an arrow after it.
+        <span className="mr-5.5 ml-auto text-sm text-muted-foreground">
+          {state}
+        </span>
       )}
     </li>
   )
@@ -297,12 +301,15 @@ function standing(left: number, later: number): { text: string; mark: Mark } {
 function Overview({
   setup,
   size,
+  finished,
   heading,
   onContinue,
   onLater,
   onOpen,
 }: {
   setup: GateSetup
+  /** The step that was just done, when nothing came after it. */
+  finished: string | null
   size: ThingProps["size"]
   heading: HeadingRef
   onContinue: () => void
@@ -326,6 +333,12 @@ function Overview({
   const works = <FeatureList features={on} label="On" onOpen={onOpen} />
   return (
     <div className="flex flex-col gap-4">
+      {finished === null ? null : (
+        <p className="flex items-center gap-2.5 text-sm">
+          <Bullet mark="so" />
+          <span className="min-w-0">Done: {finished}</span>
+        </p>
+      )}
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
         <Headline ref={heading} mark={now.mark}>
           {now.text}
@@ -345,7 +358,7 @@ function Overview({
           href={thingHref("health")}
           className="-my-2 flex min-h-11 items-center gap-2.5 rounded-lg text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <Dot mark="waits" />
+          <Bullet mark="waits" />
           <span className="flex-1">
             {count(wrong, "thing needs", "things need")} a look
           </span>
@@ -440,6 +453,7 @@ export default function SetupCard({ params, size }: ThingProps) {
         <Overview
           setup={setup}
           size={size}
+          finished={position.finished}
           heading={heading}
           onContinue={() => move(startAt(setup))}
           onLater={() => move(startLater(setup))}

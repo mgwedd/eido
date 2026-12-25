@@ -9,7 +9,8 @@ import { Switch } from "@eido/ui/components/switch"
 import { useAdmin } from "@/components/admin-step-up"
 import { Section } from "@/components/health/section"
 import type { ThingSize } from "@/components/things/context"
-import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { Bullet } from "@/components/setup/marks"
+import { ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import type { Live } from "@/hooks/use-live"
 import {
   actable,
@@ -44,7 +45,8 @@ const PART_MARK: Record<StackProcess["state"], Mark> = {
   starting: "busy",
   stopping: "busy",
   stopped: "stopped",
-  unavailable: "stopped",
+  // Never set up, so it did not stop: the setup asks for it.
+  unavailable: "past",
 }
 
 type Act = (verb: StackVerb, names: readonly ControlledPart[]) => void
@@ -101,7 +103,7 @@ function PartRow({
   return (
     <li>
       <ThingRow
-        mark={<Dot mark={PART_MARK[part.state]} />}
+        mark={<Bullet mark={PART_MARK[part.state]} />}
         title={PART_NAMES[part.name]}
         // The Mac's own message is for its log; what to do about it is under "Needs you".
         detail={
@@ -287,7 +289,15 @@ export function Parts({
       // A part that can be turned on here, or the full size, opens the section by itself.
       key={`${String(well)} ${size}`}
       title={partsLine(parts)}
-      mark={well ? "so" : onTheWay ? "busy" : "stopped"}
+      mark={
+        well
+          ? "so"
+          : onTheWay
+            ? "busy"
+            : parts.some(({ state }) => state === "stopped")
+              ? "stopped"
+              : "past"
+      }
       open={size === "full" || onTheWay || actable("start", parts).length > 0}
     >
       <div className="flex flex-col gap-2">

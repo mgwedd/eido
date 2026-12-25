@@ -6,7 +6,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@eido/ui/components/collapsible"
-import { Dot, type Mark } from "@/components/things/marks"
+import { Bullet } from "@/components/setup/marks"
+import type { Mark } from "@/components/things/marks"
 
 /** The arrow of a row that opens; its trigger is `group/row`. */
 export const CHEVRON =
@@ -27,12 +28,12 @@ export function Section({
   return (
     <Collapsible defaultOpen={open} className="border-t pt-1">
       <CollapsibleTrigger className="group/row flex min-h-11 w-full items-center gap-2.5 rounded-lg text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-        <Dot mark={mark} />
-        <span className="flex-1">{title}</span>
+        <Bullet mark={mark} />
+        <span className="min-w-0 flex-1">{title}</span>
         <ChevronDown aria-hidden className={CHEVRON} />
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="pb-2 pl-5">{children}</div>
+        <div className="pb-2 pl-6">{children}</div>
       </CollapsibleContent>
     </Collapsible>
   )

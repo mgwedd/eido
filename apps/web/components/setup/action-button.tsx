@@ -92,7 +92,10 @@ function RepairButton({
       <p
         role="status"
         data-region="repair"
-        className={line === "" ? "sr-only" : "text-sm text-muted-foreground"}
+        className={
+          // While the Mac is asked the button says so, and a line would push what is below it away.
+          state === "asked" ? "text-sm text-muted-foreground" : "sr-only"
+        }
       >
         {line}
       </p>

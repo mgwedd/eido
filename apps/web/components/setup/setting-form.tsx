@@ -128,7 +128,10 @@ function SettingForm({
       <p
         role="status"
         data-region="setting"
-        className={line === "" ? "sr-only" : "text-sm text-muted-foreground"}
+        className={
+          // While it saves the button says so, and a line would push what is below it away.
+          state.status === "saved" ? "text-sm text-muted-foreground" : "sr-only"
+        }
       >
         {line}
       </p>

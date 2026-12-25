@@ -80,7 +80,8 @@ export const passkeys = defineFeature({
           says: "There is no recovery key for this eido.",
           means:
             "If you lose your only device, nobody can get back in. A second device prevents that.",
-          fix: addDevice,
+          // Not the words of the step: left for later there, this still has to be told.
+          fix: { ...addDevice, label: "Add a second device" },
         },
         started: {
           level: "warn",

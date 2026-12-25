@@ -21,14 +21,14 @@ import {
   CardLoading,
   NotHeard,
 } from "@/components/setup/card-state"
-import { Headline } from "@/components/setup/marks"
+import { Bullet, Headline } from "@/components/setup/marks"
 import { CheckInTerminal } from "@/components/setup/terminal-command"
 import {
   useThingTitle,
   type ThingProps,
   type ThingSize,
 } from "@/components/things/context"
-import { Dot, type Mark } from "@/components/things/marks"
+import type { Mark } from "@/components/things/marks"
 import { gentle, useLive } from "@/hooks/use-live"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { healthTitle, loadParts, moving } from "@/lib/admin/status"
@@ -59,7 +59,7 @@ function ProblemRow({
       <Collapsible defaultOpen={open}>
         <CollapsibleTrigger className="group/row flex min-h-11 w-full items-start gap-2.5 rounded-lg py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           <span className="flex h-5 items-center">
-            <Dot mark={LEVEL_MARK[problem.level]} />
+            <Bullet mark={LEVEL_MARK[problem.level]} />
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="text-xs text-muted-foreground">
@@ -70,7 +70,7 @@ function ProblemRow({
           <ChevronDown aria-hidden className={CHEVRON} />
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="flex flex-col gap-3 pb-3 pl-5">
+          <div className="flex flex-col gap-3 pb-3 pl-6">
             {problem.means === undefined ? null : (
               <p className="text-sm text-muted-foreground">{problem.means}</p>
             )}
@@ -238,7 +238,14 @@ function Health({ size }: { size: ThingSize }) {
           }}
         />
         <div className="border-t pt-1">
-          <RecordRows record={record} checking={checking} onCheck={check} />
+          <RecordRows
+            record={record}
+            backupTold={value.problems.some(
+              ({ feature }) => feature === "backup"
+            )}
+            checking={checking}
+            onCheck={check}
+          />
         </div>
       </div>
       {size === "full" ? (

@@ -14,14 +14,14 @@ import { InfoTip } from "@/components/info-tip"
 import { ActionButton } from "@/components/setup/action-button"
 import { CardFailed, CardLoading } from "@/components/setup/card-state"
 import { Fold } from "@/components/setup/fold"
-import { Headline, PRESS, StepLine } from "@/components/setup/marks"
+import { Bullet, Headline, PRESS, StepLine } from "@/components/setup/marks"
 import { CheckInTerminal } from "@/components/setup/terminal-command"
 import {
   useThingTitle,
   type ThingProps,
   type ThingSize,
 } from "@/components/things/context"
-import { Dot, type Mark } from "@/components/things/marks"
+import type { Mark } from "@/components/things/marks"
 import { useKeptFocus } from "@/hooks/use-kept-focus"
 import { useLate } from "@/hooks/use-live"
 import { useUpdate } from "@/hooks/use-update"
@@ -237,11 +237,11 @@ function BlockedNote({
     <div data-region="blocked" className="flex flex-col gap-3 text-sm">
       <div className="flex flex-col gap-1">
         <p className="flex items-baseline gap-2.5">
-          <Dot mark="waits" />
+          <Bullet mark="waits" />
           {problem.says}
         </p>
         {problem.means === undefined ? null : (
-          <p className="pl-5 text-muted-foreground">{problem.means}</p>
+          <p className="pl-6 text-muted-foreground">{problem.means}</p>
         )}
       </div>
       {problem.fix === undefined ? null : (
@@ -322,7 +322,7 @@ function Offer({
           <ul className="flex flex-col gap-1.5">
             {offer.macSteps.map((step) => (
               <li key={step} className="flex items-baseline gap-2.5">
-                <Dot mark="waits" />
+                <Bullet mark="waits" />
                 {step}
               </li>
             ))}
