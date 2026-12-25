@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import type { GateApprovalAbout, GatePrepareApproval } from "@eido/schemas"
 import { QueueView } from "../components/queue-view"
 import { heldBecause, saysMore, warnsAnew } from "../lib/approval/about"
+import { stood } from "./stood"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -212,6 +213,7 @@ describe("what the gate says beside a payload", () => {
 
     act(() => button("Retry").click())
     await settle()
+    await stood()
     expect(slot("approval-about")).toContain("Slip 22")
     expect(button("Move to trash").disabled).toBe(false)
   })

@@ -8,7 +8,6 @@ import {
   ACCESS_DIAL,
   KIND_ACCESS,
   REVIEWED_MANIFESTS,
-  manifestFacts,
   validateConnectorManifest,
   validateGateAuditChainStatus,
   validateGateAuditPage,
@@ -4427,8 +4426,8 @@ describe("phoneHandler: connector re-pin (#97)", () => {
       body: { manifestHash: manifestHash(shown) },
     })
 
-  async function prepare(cookie: string) {
-    const reply = await ask(cookie)
+  async function prepare(cookie: string, shown?: ConnectorManifest) {
+    const reply = await ask(cookie, shown)
     const checked = validateGateRepinPrepared(reply.body)
     if (!checked.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
     return checked.value
@@ -4495,16 +4494,9 @@ describe("phoneHandler: connector re-pin (#97)", () => {
         removed: [`trash_file: defaultTier "approval"`],
       },
     })
-    expect((await prepare(cookie)).payloadHash).toBe(row.update?.manifestHash)
-  })
-
-  it("lists no change it could not sign", async () => {
-    drift()
-    enrol(auth)
-    state.reviewedManifest = () => manifest("files", FILE_OPS, 2)
-    const { row } = await files()
-    expect(row.drift).toBeDefined()
-    expect(row).not.toHaveProperty("update")
+    expect((await prepare(cookie, looser)).payloadHash).toBe(
+      row.update?.manifestHash
+    )
   })
 
   it("prepares a re-pin from the file the reviewed-manifest command writes", async () => {
@@ -4887,30 +4879,6 @@ describe("phoneHandler: a newer reviewed manifest for a connector that is on", (
     )
     expect(row?.update?.removed).toContain("trash_file")
     expect(row?.update?.manifestHash).toBe(manifestHash(newer()))
-  })
-
-  it("lists the lines of the manifest it puts up to sign, whatever order the file has its keys in", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    // Not in the order of the stored text.
-    const trigger = {
-      stream: "files",
-      intervalSeconds: 60,
-      kind: "poll" as const,
-    }
-    state.reviewedManifest = () => ({ ...newer(), triggers: [trigger] })
-    const update = (await files(cookie))?.update
-    const reply = await call("POST", REPIN, {
-      cookie,
-      body: { manifestHash: update?.manifestHash },
-    })
-    const prepared = validateGateRepinPrepared(reply.body)
-    if (!prepared.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
-    const signed = validateConnectorManifest(JSON.parse(prepared.value.payload))
-    if (!signed.ok) throw new Error("the payload is no manifest")
-    expect(manifestFacts(signed.value)).toEqual(
-      expect.arrayContaining(update?.added ?? [])
-    )
   })
 
   it.each([

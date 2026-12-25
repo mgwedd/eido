@@ -228,13 +228,17 @@ describe("confirmFieldIntent API", () => {
     })
     expect(asked.map(({ url }) => url)).toEqual([
       "/api/gate/approvals/intent-c1/nonce",
-      "/api/core/extractions/1/confirm",
+      "/api/core/extractions/42/confirm",
       "/api/gate/approvals/intent-c1/decision",
     ])
     expect(asked[2]?.body).toEqual({
       intentId: "intent-c1",
       decision: "approved",
       payloadHash: confirmHash,
+    })
+    expect(asked[1]?.body).toEqual({
+      field: CONFIRM_ARGS.field,
+      shown: CONFIRM_ARGS.value,
     })
   })
 
