@@ -154,6 +154,16 @@ export function foldKeepingPlace(raw: string): Folded {
   }
 }
 
+/**
+ * The text without the signs it ends in, whichever of `signs` they are. It is read from its end, so
+ * a long row of them anywhere takes one pass.
+ */
+export function withoutEnd(text: string, signs: string): string {
+  let end = text.length
+  while (end > 0 && signs.includes(text.charAt(end - 1))) end--
+  return text.slice(0, end)
+}
+
 /** An amount of money with its sign, and a month's name: what the kinds and the secrets share. */
 export const MONEY =
   /(?:[$\u20AC\u00A3\u00A5\u20B9]|\b(?:usd|eur|gbp|cad|aud|us\$)\s?)\s?-?\d[\d.,]{0,20}\d?(?:\s?(?:k|m|bn|million|billion|thousand))?\b/giu

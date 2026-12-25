@@ -545,6 +545,11 @@ export type AccessChange = {
   after: AccessDecision
   /** Whether it lets more through, or lets the party do more. */
   wider: boolean
+  /**
+   * What a line about this thing itself opens: some item it was about gets more, or more may be done
+   * with it. Empty where the thing only follows a wider line, which has a change of its own.
+   */
+  opens: readonly Half[]
 }
 
 const sameLevel = (a: AccessLevel, b: AccessLevel): boolean =>
@@ -598,8 +603,8 @@ function opened(
   after: GateAccessRules,
   area: AccessArea,
   party: string
-): Set<string> {
-  const found = new Set<string>()
+): Map<string, Half[]> {
+  const found = new Map<string, Half[]>()
   const from = prepareOne(before, area, party)
   const to = prepareOne(after, area, party)
   const start = ({ start: { see, hide, act } }: Prepared): Drawn => ({
@@ -626,12 +631,16 @@ function opened(
     const was = lines(from)
     const is = lines(to)
     const line = (one: Drawn) => (base(one) ? "" : key(one))
+    const add = (one: Drawn) => {
+      const halves = found.get(shown(one)) ?? []
+      if (!halves.includes(half)) found.set(shown(one), [...halves, half])
+    }
     const wasBy = new Map(was.map((one) => [line(one), one]))
     const isBy = new Map(is.map((one) => [line(one), one]))
     for (const now of is) {
       const old = wasBy.get(line(now))
       if (old !== undefined) {
-        if (gives(half, now.line, old.line)) found.add(shown(now))
+        if (gives(half, now.line, old.line)) add(now)
         continue
       }
       // What only ever closes overrides nothing.
@@ -653,7 +662,7 @@ function opened(
             !had.some((wider) => under(wider, one))
         )
       )
-        found.add(shown(now))
+        add(now)
     }
     for (const old of was) {
       if (isBy.has(line(old))) continue
@@ -665,7 +674,7 @@ function opened(
             gives(half, one.line, old.line)
         )
       )
-        found.add(shown(old))
+        add(old)
     }
   }
   return found
@@ -677,8 +686,8 @@ const NO_RULES: GateAccessRules = { edition: 1, dial: 0, groups: [], lines: [] }
  * What changing the rules changes, for every party, in every area and for every group and item a
  * line names. `before` and `after` are layers; the last of each is the one in force, because a
  * layer is stored only when it opens nothing the one under it does not. A line about a person that
- * rules from before `groupAreas` hold in an area where nobody is named is left out: there it says
- * nothing the owner could see.
+ * rules from before `groupAreas` hold in an area where nobody is named is left out there, unless
+ * that is the only place where it opens something: `opensAccess` counts it, so it has to show.
  */
 export function accessChanges(
   before: readonly GateAccessRules[],
@@ -709,6 +718,7 @@ export function accessChanges(
   }
   return parties.flatMap((party) => {
     const found: AccessChange[] = []
+    const elsewhere: AccessChange[] = []
     for (const area of ACCESS_AREAS) {
       const opens = opened(from, to, area, party)
       const old = nearby(prepare(before, area, party), area)
@@ -723,6 +733,7 @@ export function accessChanges(
           before: was,
           after: is,
           wider: opens.has(thing) || !noWider(is, was) || is.act > was.act,
+          opens: opens.get(thing) ?? [],
         }
       }
       const plain = at(areaThing(area), { area, groups: [] })
@@ -740,9 +751,13 @@ export function accessChanges(
       }
       for (const { thing, place } of places) {
         if (place.area !== area) continue
-        if (!shows(thing, area)) continue
+        if (!shows(thing, area)) {
+          if (opens.has(thing)) elsewhere.push(at(thing, place))
+          continue
+        }
         const change = at(thing, place)
-        if (redrawn(thing)) found.push({ ...change, wider: true })
+        if (redrawn(thing))
+          found.push({ ...change, wider: true, opens: ["see", "act"] })
         else if (thing === plain.thing) {
           if (change.wider || !sameLevel(change.before, change.after))
             found.push(change)
@@ -758,7 +773,10 @@ export function accessChanges(
           found.push(change)
       }
     }
-    return found
+    const told = new Set(
+      found.filter(({ opens }) => opens.length > 0).map(({ thing }) => thing)
+    )
+    return [...found, ...elsewhere.filter((change) => !told.has(change.thing))]
   })
 }
 
@@ -773,7 +791,7 @@ export function opensAccess(
   if (ended(before) && !ended(after)) return true
   const from = before.at(-1) ?? NO_RULES
   const to = after.at(-1) ?? NO_RULES
-  // First, and in every area: a line may count where `accessChanges` leaves it out.
+  // First, because it is quicker than every change with what it was before.
   return (
     parties.some((party) =>
       ACCESS_AREAS.some((area) => opened(from, to, area, party).size > 0)

@@ -53,6 +53,44 @@ function mailboxes(addresses: Address[] | Address | undefined): Mailbox[] {
   )
 }
 
+/**
+ * Puts a comma between two `<…>` that have none. A sender's place holds one, and the parser would
+ * read the first as the only one and take the rest for text. What stands in quotes or in a comment
+ * is text; a quote or a comment that never ends is neither.
+ */
+function apart(value: string): string {
+  let out = ""
+  let quoted = false
+  let depth = 0
+  let opened = 0
+  let named = false
+  for (let at = 0; at < value.length; at++) {
+    const char = value.charAt(at)
+    if (quoted || depth > 0) {
+      if (char === "\\") {
+        out += char + value.charAt(++at)
+        continue
+      }
+      if (quoted) quoted = char !== '"'
+      else if (char === "(") depth++
+      else if (char === ")") depth--
+    } else if (char === '"' || char === "(") {
+      opened = at
+      if (char === "(") depth = 1
+      else quoted = true
+    } else if (char === "," || char === ";") named = false
+    else if (char === "<") {
+      if (named) out += ","
+      named = true
+    }
+    out += char
+  }
+  if (!quoted && depth === 0) return out
+  const plain =
+    value.slice(0, opened) + value.slice(opened).replace(/["()\\]/gu, " ")
+  return plain.split("<").length > 2 ? apart(plain) : value
+}
+
 /** The topmost of the headers with this name and those that follow it without another between. */
 function topmostBlock(headers: readonly Header[], key: string): string[] {
   const start = headers.findIndex((header) => header.key === key)
@@ -80,7 +118,7 @@ export async function parseMessage(
       .map(({ value }) => value)
   // postal-mime's own `from` and `sender` are the first mailbox of the first header only.
   const everyone = (key: string): Mailbox[] =>
-    valuesOf(key).flatMap((value) => mailboxes(addressParser(value)))
+    valuesOf(key).flatMap((value) => mailboxes(addressParser(apart(value))))
   const text =
     email.text ?? (email.html === undefined ? "" : htmlToText(email.html))
   return {

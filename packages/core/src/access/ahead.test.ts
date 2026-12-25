@@ -7,7 +7,7 @@ import {
   text,
 } from "../connectors/messages/messages.test-support"
 import { markSentComplete, recordSentMail } from "../connectors/mail/sent"
-import { mail, sha } from "../context/context.test-support"
+import { attachment, mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import {
@@ -160,6 +160,35 @@ describe("createAhead", () => {
     expect(model.prompts).toHaveLength(2)
     expect(model.prompts.every((prompt) => prompt.includes("plot b"))).toBe(
       true
+    )
+  })
+
+  it("invariant: sums up no attachment whose mail is private by the owner's words", async () => {
+    letters({ id: "a", subject: "Your divorce" }, { id: "b" })
+    addDocs(
+      db,
+      ["a", "b"].map((id) => ({
+        ...attachment(`scan-${id}`, id, `The shed of plot ${id} is dry.`),
+        entityId,
+      }))
+    )
+    const model = fakeModel()
+    const { ahead, reader } = setUp(model)
+    for (const id of ["a", "b"]) {
+      const scan = reader.ofDocument(sha(`scan-${id}`))
+      if (scan === undefined) throw new Error("expected the scan")
+      ahead.want(scan, [])
+    }
+    ahead.learn({ layers: [open45] })
+    await settled(model)
+    const summed = model.prompts.filter(
+      (_, i) => model.requests[i]?.kind === "digest.summarize"
+    )
+    expect(summed.some((prompt) => prompt.includes("shed of plot b"))).toBe(
+      true
+    )
+    expect(summed.some((prompt) => prompt.includes("shed of plot a"))).toBe(
+      false
     )
   })
 

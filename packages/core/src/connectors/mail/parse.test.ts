@@ -89,6 +89,16 @@ describe("parseMessage", () => {
     ])
   })
 
+  test("reads each address in brackets as someone, with a comma between them or not", async () => {
+    const parsed = await parseMessage(
+      raw(["From: Ada <ada@example.com> <eve@example.org>", "", "hello"])
+    )
+    expect(parsed.from.map(({ address }) => address)).toEqual([
+      "ada@example.com",
+      "eve@example.org",
+    ])
+  })
+
   test("keeps the results at the top, and none a sender wrote further down", async () => {
     const parsed = await parseMessage(
       raw([

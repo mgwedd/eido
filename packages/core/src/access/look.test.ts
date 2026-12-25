@@ -107,17 +107,21 @@ const ask = ({
   ],
   ...over,
 })
+/** A job for the texts of these items. The version of a mail that was stored once is its id. */
 const texts = (
   ...items: {
     id: string
+    version?: string
     part: "who" | "about" | "summary" | "every"
     cap?: number
     hide?: AccessHide[]
   }[]
 ) => ({
   kind: "look_texts" as const,
-  items: items.map(({ cap = 0, hide = [], ...item }) => ({
+  items: items.map(({ id, version = id, cap = 0, hide = [], ...item }) => ({
     ...item,
+    id,
+    version,
     cap,
     hide,
   })),
@@ -155,6 +159,7 @@ describe("look", () => {
       items: [
         {
           id: a,
+          version: a,
           addresses: ["ada.quill@example.invalid"],
           others: ["cleo.varn@example.invalid"],
           matches: { topics: [{ group: "garden", sure: 92 }], unjudged: [] },
@@ -163,6 +168,7 @@ describe("look", () => {
         },
         {
           id: b,
+          version: b,
           addresses: ["ada.quill@example.invalid"],
           others: ["bram.oster@example.invalid"],
           matches: { topics: [{ group: "garden", sure: 3 }], unjudged: [] },
@@ -604,6 +610,39 @@ describe("an attachment", () => {
     // Nor may it be found where its mail is on a private subject.
     expect(await search(["sensitive"])).toEqual([])
   })
+
+  it("invariant: is private where the owner's words name who its mail is from or its subject", async () => {
+    letters(
+      { id: "a", subject: "Your divorce" },
+      { id: "b", from: "Divorce Desk" },
+      { id: "c", subject: "The plot" }
+    )
+    addDocs(
+      db,
+      ["a", "b", "c"].map((id) => ({
+        ...attachment(`scan-${id}`, id, "The inspection is booked."),
+        occurredAt: "2030-01-08T08:00:00.000Z",
+        entityId,
+      }))
+    )
+    const model = fakeModel({ topic: () => 0.01 })
+    const { look } = setUp(model)
+    const reader = createUnitReader(db, () => new Set(), nothingUnasked)
+    for (const id of ["a", "b", "c"]) {
+      const scan = reader.ofDocument(sha(`scan-${id}`))
+      if (scan === undefined) throw new Error("expected the scan")
+      await judgeUnit({ db, client: model.client, model }, scan, [
+        SENSITIVE_TOPIC,
+      ])
+    }
+    const { items } = await look(
+      ask({ topics: [], about: "inspection" }),
+      never
+    )
+    expect(
+      items.flatMap(({ id, partOf }) => (partOf === undefined ? [] : [id]))
+    ).toEqual([sha("scan-c")])
+  })
 })
 
 describe("look_texts", () => {
@@ -698,14 +737,27 @@ describe("look_texts", () => {
     expect(slow.wanted.at(-1)?.length).toBe(900)
   })
 
-  it("answers only for what a look reported, and once", async () => {
+  it("answers only for what a look reported, for two minutes", async () => {
     const [a = ""] = letters({ id: "a" })
-    const { look, texts: read } = setUp(fakeModel())
+    let at = NOW
+    const { look, texts: read } = setUp(fakeModel(), { now: () => at })
     const job = texts({ id: a, part: "every" })
     expect(await read(job, never)).toEqual({ items: [] })
     await look(ask(), never)
+    at += 120_000
     expect((await read(job, never)).items).toHaveLength(1)
+    at += 1
     expect(await read(job, never)).toEqual({ items: [] })
+  })
+
+  it("answers each of two looks that overlap", async () => {
+    const [a = ""] = letters({ id: "a" })
+    const { look, texts: read } = setUp(fakeModel())
+    await look(ask(), never)
+    await look(ask(), never)
+    const job = texts({ id: a, part: "every" })
+    for (const { items } of [await read(job, never), await read(job, never)])
+      expect(items).toMatchObject([{ id: a, text: BODY }])
   })
 
   it("invariant: never gives a text that came in after the look was decided on", async () => {
@@ -714,31 +766,36 @@ describe("look_texts", () => {
     ])
     const { look, texts: read } = setUp(fakeModel())
     const { items } = await look(ask({ area: "texts" }), never)
-    const id = items[0]?.id ?? ""
+    const { id = "", version } = items[0] ?? {}
     await syncTexts(db, entityId, [
       text("t2", "2030-01-09T09:01:00.000Z", "The biopsy is back"),
     ])
-    expect(await read(texts({ id, part: "every" }), never)).toEqual({
+    expect(await read(texts({ id, version, part: "every" }), never)).toEqual({
       items: [{ id, later: true }],
     })
   })
 
-  it("invariant: says later when two looks saw two versions of one item", async () => {
+  it("invariant: gives each of two looks no other version of an item than the one it saw", async () => {
     await syncTexts(db, entityId, [
       text("t1", "2030-01-09T09:00:00.000Z", "Lunch?"),
     ])
     const { look, texts: read } = setUp(fakeModel())
-    await look(ask({ area: "texts" }), never)
+    const seen = async () => {
+      const { items } = await look(ask({ area: "texts" }), never)
+      const { id = "", version } = items[0] ?? {}
+      return { id, job: texts({ id, version, part: "every" }) }
+    }
+    const before = await seen()
     await syncTexts(db, entityId, [
       text("t2", "2030-01-09T09:01:00.000Z", "The biopsy is back"),
     ])
-    const { items } = await look(ask({ area: "texts" }), never)
-    const job = texts({ id: items[0]?.id ?? "", part: "every" })
-    expect((await read(job, never)).items).toEqual([
-      { id: items[0]?.id, later: true },
+    const after = await seen()
+    expect((await read(before.job, never)).items).toEqual([
+      { id: before.id, later: true },
     ])
-    await look(ask({ area: "texts" }), never)
-    expect((await read(job, never)).items[0]?.text).toContain("biopsy")
+    expect((await read(after.job, never)).items).toMatchObject([
+      { id: before.id, text: expect.stringContaining("biopsy") as string },
+    ])
   })
 
   it("says what a conversation is about in one line, since it has no subject", async () => {
@@ -753,8 +810,10 @@ describe("look_texts", () => {
       fakeModel({ summary: () => "Cake for Sunday" })
     )
     const { items } = await look(ask({ area: "texts" }), never)
-    const id = items[0]?.id ?? ""
-    expect((await read(texts({ id, part: "about" }), never)).items).toEqual([
+    const { id = "", version } = items[0] ?? {}
+    expect(
+      (await read(texts({ id, version, part: "about" }), never)).items
+    ).toEqual([
       expect.objectContaining({ who: MIRA, about: "Cake for Sunday" }),
     ])
   })
@@ -860,15 +919,16 @@ describe("look_texts", () => {
     const { look, texts: read } = setUp(fakeModel())
     const given = async (
       area: "email" | "money",
-      set: string[],
+      set: { id: string; version?: string }[],
       hide: AccessHide[],
       cap = 0
     ) => {
       await look(ask({ area }), never)
       const { items } = await read(
         texts(
-          ...set.map((id) => ({
+          ...set.map(({ id, version }) => ({
             id,
+            version,
             hide,
             cap,
             part: cap > 0 ? ("summary" as const) : ("every" as const),
@@ -880,11 +940,11 @@ describe("look_texts", () => {
     }
     // Alone it is cut at its own limit, and with others at its share of the answer.
     for (const set of [ids.slice(0, 1), ids])
-      for (const { about = "", text = "" } of await given("email", set, [
-        "amounts",
-        "people",
-        "when",
-      ])) {
+      for (const { about = "", text = "" } of await given(
+        "email",
+        set.map((id) => ({ id })),
+        ["amounts", "people", "when"]
+      )) {
         expect(about.length).toBeLessThanOrEqual(500)
         expect(about.replace(/(?:costs|says|on)$/, "")).not.toMatch(half)
         expect(text.length).toBeGreaterThan(3_000)
@@ -896,12 +956,7 @@ describe("look_texts", () => {
        VALUES ('one', 'acc', '${entityId}', '2030-01-08T00:00:00.000Z', -4500, 'USD', 'GARDEN CENTRE NORTH BRANCH LARGER ORDERS FOR ROW 6500 euros', '{}', '2030-01-08T00:00:00.000Z')`
     )
     const { items } = await look(ask({ area: "money" }), never)
-    const [payment] = await given(
-      "money",
-      [items[0]?.id ?? ""],
-      ["amounts"],
-      80
-    )
+    const [payment] = await given("money", items.slice(0, 1), ["amounts"], 80)
     expect(payment?.summary).toMatch(/ORDERS FOR ROW(?: \[hidden\])?/)
     expect(payment?.summary).not.toContain("6500")
   }, 60_000)

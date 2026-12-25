@@ -921,24 +921,27 @@ describe("runGate", () => {
     expect(logged).not.toContain("evil")
   })
 
-  it("closes its data folder and database to other users at start, whatever they were before", async () => {
-    const c = config()
-    mkdirSync(c.dataDir, { recursive: true })
-    const path = join(c.dataDir, CONTROL_DB_FILE)
-    openControlDb(path).close()
-    chmodSync(c.dataDir, 0o755)
-    chmodSync(path, 0o644)
-    const gate = await runGate(c)
-    const modes = Object.fromEntries(
-      readdirSync(c.dataDir)
-        .filter((name) => name.startsWith(CONTROL_DB_FILE))
-        .map((name) => [name, statSync(join(c.dataDir, name)).mode & 0o777])
-    )
-    expect(statSync(c.dataDir).mode & 0o777).toBe(0o700)
-    expect(modes).toMatchObject({ [CONTROL_DB_FILE]: 0o600 })
-    expect(new Set(Object.values(modes))).toEqual(new Set([0o600]))
-    await gate.close()
-  })
+  it.skipIf(process.platform === "win32")(
+    "closes its data folder and database to other users at start, whatever they were before",
+    async () => {
+      const c = config()
+      mkdirSync(c.dataDir, { recursive: true })
+      const path = join(c.dataDir, CONTROL_DB_FILE)
+      openControlDb(path).close()
+      chmodSync(c.dataDir, 0o755)
+      chmodSync(path, 0o644)
+      const gate = await runGate(c)
+      const modes = Object.fromEntries(
+        readdirSync(c.dataDir)
+          .filter((name) => name.startsWith(CONTROL_DB_FILE))
+          .map((name) => [name, statSync(join(c.dataDir, name)).mode & 0o777])
+      )
+      expect(statSync(c.dataDir).mode & 0o777).toBe(0o700)
+      expect(modes).toMatchObject({ [CONTROL_DB_FILE]: 0o600 })
+      expect(new Set(Object.values(modes))).toEqual(new Set([0o600]))
+      await gate.close()
+    }
+  )
 
   // These rows start real gates: see the note on the ADR 0004 row above (#898).
   it("opens the control DB, serves both sockets, logs to its own file and stops cleanly", async () => {

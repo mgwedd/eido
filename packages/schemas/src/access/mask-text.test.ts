@@ -4,6 +4,7 @@ import {
   foldText,
   latinLetters,
   plainLetters,
+  withoutEnd,
 } from "./mask-text"
 
 describe("foldKeepingPlace", () => {
@@ -54,5 +55,27 @@ describe("the letters and digits of a text", () => {
     expect(plainLetters("Jos\u00E9 S\u00F8ren \u0141ucja \uAC00")).toBe(
       "Jose Soren Lucja \uAC00"
     )
+  })
+})
+
+describe("withoutEnd", () => {
+  it.each([
+    ["orchard!?.", "orchard"],
+    ["or.chard", "or.chard"],
+    ["!orchard", "!orchard"],
+    ["orchard! ", "orchard! "],
+    ["?!.", ""],
+    ["", ""],
+  ])("takes the signs at the end of %j and no others", (text, left) => {
+    expect(withoutEnd(text, ".!?")).toBe(left)
+  })
+
+  it("reads a long row of signs once, wherever it stands", () => {
+    const row = "!".repeat(100_000)
+    const from = performance.now()
+    expect(withoutEnd(row, ".!?")).toBe("")
+    expect(withoutEnd(`${row}a`, ".!?")).toBe(`${row}a`)
+    // From each sign to the end of the row takes seconds.
+    expect(performance.now() - from).toBeLessThan(500)
   })
 })

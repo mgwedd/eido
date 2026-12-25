@@ -286,6 +286,7 @@ const work = (answer: string) =>
         ? {
             items: [...MAIL, REPEATED].map((_, i) => ({
               id: `m${String(i)}`,
+              version: `v${String(i)}`,
               addresses: ["ada@example.com"],
               matches: { topics: [], unjudged: [] },
               sensitive: false,

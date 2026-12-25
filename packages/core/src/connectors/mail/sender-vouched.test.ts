@@ -62,6 +62,15 @@ describe("a From that Gmail's check shows to be real", () => {
     expect(await gmail("dkim=pass header.d=example.com", from)).toBe(true)
   })
 
+  test.each([
+    'From: "Ada <ada@example.org>" <ada@example.com>',
+    'From: "Ada \\"<x>\\" (" <ada@example.com>',
+    "From: Ada (was <ada@example.org> (long ago)) <ada@example.com>",
+    "From: Ada <ada@example.com> (<home>)",
+  ])("when only a name or a comment holds another: %s", async (from) => {
+    expect(await gmail("dmarc=pass header.from=example.com", from)).toBe(true)
+  })
+
   test("when Sender names the same person", async () => {
     expect(
       await gmail(
@@ -125,6 +134,26 @@ describe("invariant: nobody is vouched for", () => {
     ["the same person and a group", [`${ADA}, Team: eve@example.org;`]],
     ["a second From header", [ADA, "From: eve@example.org"]],
     ["one person and something unreadable", [`${ADA}, Eve`]],
+    [
+      "two addresses with no comma",
+      ["From: <ada@example.com> <eve@example.com>"],
+    ],
+    [
+      "two addresses with words between them",
+      ["From: Ada <ada@example.com> for Eve <eve@example.com>"],
+    ],
+    [
+      "two addresses with a comment between them",
+      ["From: Ada <ada@example.com>(for)<eve@example.com>"],
+    ],
+    [
+      "a second address after a quote that never ends",
+      ['From: Ada <ada@example.com> "Eve <eve@example.com>'],
+    ],
+    [
+      "a second address after a comment that never ends",
+      ["From: Ada <ada@example.com> (Eve, <eve@example.com>"],
+    ],
     ["another Sender", [ADA, "Sender: eve@example.org"]],
     [
       "another Sender in a second header",

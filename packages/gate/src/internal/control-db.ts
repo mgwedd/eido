@@ -475,6 +475,7 @@ export function openControlDb(path: string): DatabaseSync {
       db.exec("COMMIT")
     } catch (error) {
       db.exec("ROLLBACK")
+      db.close()
       throw error
     }
   }

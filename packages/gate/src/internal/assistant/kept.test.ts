@@ -23,7 +23,13 @@ const at = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString()
 
 type Things = {
   todos?: { id: string; name: string; project?: string; area?: string }[]
-  projects?: { id: string; name: string; area?: string }[]
+  projects?: {
+    id: string
+    name: string
+    area?: string
+    notes?: string
+    tags?: string[]
+  }[]
   areas?: { id: string; name: string }[]
   tags?: string[]
   calendars?: { id: string; title: string; events: string[] }[]
@@ -283,6 +289,45 @@ describe("a to-do in a project and an area", () => {
     })
   })
 
+  it("is private when a tag of its project is, and so is the project", async () => {
+    const { got, listed } = made(
+      [line("area:todos", 100, { hide: ["sensitive"] })],
+      {
+        ...WORLD,
+        projects: [{ id: "p1", name: "Garden", tags: ["Therapy session"] }],
+      }
+    )
+    expect((await listed()).find(({ id }) => id === "t1")).toEqual({
+      id: "t1",
+      withheld: true,
+    })
+    expect((await got("things_projects"))["projects"]).toEqual([
+      { id: "p1", withheld: true },
+    ])
+  })
+
+  it("names its project as the projects do, where the notes of that say its name is a password", async () => {
+    const { got, listed } = made([line("area:todos", 100)], {
+      todos: [
+        { id: "t1", name: "Mend the shed roof", project: "Falcon7Ridge" },
+      ],
+      projects: [
+        {
+          id: "p1",
+          name: "Falcon7Ridge",
+          notes: "the wifi password is Falcon7Ridge",
+        },
+      ],
+    })
+    const hidden = "[hidden]"
+    expect((await got("things_projects"))["projects"]).toMatchObject([
+      { title: hidden },
+    ])
+    const given = { title: "Mend the shed roof", project: hidden }
+    expect(await listed()).toMatchObject([given])
+    expect(await got("things_todo", { id: "t1" })).toMatchObject(given)
+  })
+
   it.each([
     ["its project", { projects: [{ id: "p1", name: "Passwords" }] }],
     [
@@ -336,6 +381,48 @@ describe("a to-do in a project and an area", () => {
         `${name} ${JSON.stringify(args)}`
       ).toEqual(["approved", "pending", "refused"])
   })
+
+  it.each([
+    // What the to-do is in, and what the project it goes into is in.
+    ["item:todos:p1", { act: 0 }, "refused"],
+    ["item:todos:p1", { act: 1 }, "pending"],
+    ["item:todos:a1", { act: 0 }, "refused"],
+    ["item:todos:p1", { see: 0, act: 2 }, "refused"],
+    ["item:todos:p1", { see: 20, act: 2 }, "refused"],
+    ["item:todos:p1", {}, "approved"],
+  ] as const)(
+    "changes by the rules as they are after the last read: %s to %j",
+    async (thing, to, outcome) => {
+      const before = [
+        line("area:todos", 100, { act: 2 }),
+        line("item:todos:p1", 100, { act: 2 }),
+        line("item:todos:a1", 100, { act: 2 }),
+      ]
+      const { s, run } = made(before)
+      let reads = 0
+      const result = await run(
+        "propose_things_update",
+        { id: "t1", title: "Rake", project: "p2" },
+        {
+          execute: () => Promise.resolve(),
+          dataPlane: (request) => {
+            // The to-do is read with the first list of projects, and where it goes with the second.
+            if (request.path === "/things/projects" && ++reads === 2)
+              signedAccess(s.db, {
+                lines: before.map((one) =>
+                  one.thing === thing ? { ...one, ...to } : one
+                ),
+              })
+            return answer(WORLD, request)
+          },
+        }
+      )
+      expect(reads).toBe(2)
+      expect(
+        result.outcome === "ok" ? result.value["state"] : result.outcome
+      ).toBe(outcome)
+    }
+  )
 })
 
 describe("the lists, the calendars and the areas a party is named", () => {
@@ -445,13 +532,16 @@ describe("the lists, the calendars and the areas a party is named", () => {
 describe("approvals_waiting", () => {
   const waiting = async (
     lines: GateAccessLine[],
-    kinds: Parameters<typeof sample>[0][],
+    kinds: (Parameters<typeof sample>[0] | Record<string, unknown>)[],
     own: Record<string, unknown>[] = []
   ) => {
     const { s, got } = made(lines)
     for (const kind of kinds)
       propose(s.db, s.policy, {
-        intent: sample(kind),
+        intent:
+          typeof kind === "string"
+            ? sample(kind)
+            : { kind: "things.add_todo", args: kind },
         origin: "reactive",
         waits: true,
       })
@@ -495,6 +585,22 @@ describe("approvals_waiting", () => {
       { "things.add_todo": 1 },
       "at",
     ])
+  })
+
+  it("counts a new to-do of eido's in a project only where nothing is closed, as the project may be in that", async () => {
+    const added = [{ title: "Rake", project: "p1" }]
+    const one = { "things.add_todo": 1 }
+    expect(await waiting(OPEN, added)).toEqual([one, "at"])
+    for (const id of ["a1", "p1"])
+      expect(
+        await waiting([...OPEN, line(`item:todos:${id}`, 0)], added)
+      ).toEqual([{}, null])
+    expect(
+      await waiting(
+        [...OPEN, line("item:todos:a1", 100, { hide: ["when"] })],
+        added
+      )
+    ).toEqual([one, null])
   })
 
   it("counts its own while it may still see or do something there", async () => {

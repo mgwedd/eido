@@ -143,6 +143,45 @@ describe("what a change does, one line for each rule", () => {
     ])
   })
 
+  test("a topic that is looked for in fewer areas is said where it no longer counts", () => {
+    const saved = accessRules({
+      dial: 4,
+      groups: [{ ...GARDEN, areas: ["email", "texts", "docs"] }],
+      lines: [line("group:garden", { see: 0, hide: [], act: 0 })],
+    })
+    const next = saveGroup(saved, { ...GARDEN, areas: ["texts", "docs"] })
+    expect(said(saved, next)).toEqual([
+      "+ Garden in email for Claude: nothing → most; sends without asking to businesses you’ve emailed before, and asks for the rest",
+    ])
+  })
+
+  test("an opening with nothing different of its own says what opens", () => {
+    // Rowan's rule held back what the one for the nursery gives.
+    const held = accessRules({
+      lines: [
+        line("area:email", { see: 0, hide: [] }),
+        line("area:texts", { see: 0, hide: [] }),
+        line("group:rowan-hale", { see: 0, hide: [] }),
+        line("group:example-nursery", { see: 100, hide: [] }),
+      ],
+    })
+    const free = {
+      ...held,
+      lines: held.lines.filter(({ thing }) => thing !== "group:rowan-hale"),
+    }
+    expect(said(held, free)).toEqual([
+      "+ Rowan Hale in email and texts for Claude: other rules let more through now",
+    ])
+    // Nothing can be changed in money yet, and a rule that says otherwise is signed.
+    const kept = {
+      ...bare(),
+      lines: [{ ...line("area:money", { act: 0 }), party: "eido" }],
+    }
+    expect(said(kept, bare())).toEqual([
+      "+ Money for Eido: may do more there once Eido can",
+    ])
+  })
+
   test("a rule or a group that goes is named, though it is no longer there", () => {
     const saved = accessRules()
     const next = removeGroup(saved, "garden")

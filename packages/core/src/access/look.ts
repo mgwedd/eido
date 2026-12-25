@@ -28,6 +28,7 @@ import {
   judgementsFor,
   namesSensitive,
   topicsIn,
+  unitNamesSensitive,
 } from "./rules"
 import { TOPIC_LINE, cutFor, summaryLength } from "./summary"
 import type { SummaryWanted } from "./summary"
@@ -108,13 +109,10 @@ export interface Look {
   ) => Promise<GateAssistantLookTexts>
 }
 
-/** What a look reported of an item, so its texts are those of the version that was judged. */
+/** Where a version of an item that a look reported is, and when it last was. */
 interface Reported {
   ref: UnitRef
-  version: string
   at: number
-  /** Another look saw another version meanwhile, so nobody can say which one was decided on. */
-  changed: boolean
 }
 
 const bytes = (value: unknown): number =>
@@ -152,23 +150,17 @@ export function createLook(deps: LookDeps): Look {
   const { db, reader } = deps
   const now = deps.now ?? Date.now
   const deadlineMs = deps.deadlineMs ?? LOOK_DEADLINE_MS
+  /**
+   * By item and version, so its texts are those of the version the gate decided on. Looks overlap,
+   * and one can ask for the same texts again, so only time takes anything out of it.
+   */
   const reported = new Map<string, Reported>()
-
-  function report(unit: AccessUnit): void {
-    const before = reported.get(unit.id)
-    reported.set(unit.id, {
-      ref: unit.ref,
-      version: unit.version,
-      at: now(),
-      changed:
-        before !== undefined &&
-        (before.changed || before.version !== unit.version),
-    })
-  }
+  const versionKey = ({ id, version }: Pick<AccessUnit, "id" | "version">) =>
+    `${id}\0${version}`
 
   function forget(): void {
-    for (const [id, { at }] of reported)
-      if (now() - at > REPORTED_MS) reported.delete(id)
+    for (const [key, { at }] of reported)
+      if (now() - at > REPORTED_MS) reported.delete(key)
   }
 
   /** Behind the owner's own questions, and ahead of the work nobody waits for. */
@@ -218,9 +210,9 @@ export function createLook(deps: LookDeps): Look {
     { matches, sensitive }: { matches: AccessTopicMatches; sensitive: boolean }
   ): Fact => ({
     ...factsOf(unit),
+    version: unit.version,
     matches,
-    sensitive:
-      sensitive || namesSensitive([unit.who, unit.about], deps.words()),
+    sensitive: sensitive || unitNamesSensitive(unit, deps.words()),
     length: unit.length,
   })
 
@@ -559,7 +551,8 @@ export function createLook(deps: LookDeps): Look {
           ? await search(job, signal)
           : await list(job, signal)
       signal.throwIfAborted()
-      for (const { unit } of found.items) report(unit)
+      for (const { unit } of found.items)
+        reported.set(versionKey(unit), { ref: unit.ref, at: now() })
       return { items: found.items.map(({ fact }) => fact), more: found.more }
     },
     texts: (job, signal) =>
@@ -574,15 +567,14 @@ export function createLook(deps: LookDeps): Look {
         const passwords = new Set<string>()
         for (const asked of job.items) {
           await breathe()
-          const known = reported.get(asked.id)
+          const known = reported.get(versionKey(asked))
           const unit = known === undefined ? undefined : reader.read(known.ref)
-          reported.delete(asked.id)
           // Not reported, or gone since: there is nothing to say about it.
           if (known === undefined || unit === undefined) continue
           // Closed since it was reported.
           if (!deps.opensArea(unit.area)) continue
           // Something else than what the gate decided on. The next look judges it as it is now.
-          if (known.changed || unit.version !== known.version) {
+          if (unit.version !== asked.version) {
             items.push({ id: asked.id, later: true })
             continue
           }

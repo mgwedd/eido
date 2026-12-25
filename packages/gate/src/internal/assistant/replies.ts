@@ -3,6 +3,7 @@ import {
   joinReading,
   maskedText,
   maskText,
+  secretsOf,
   seeZone,
   validateGateAssistantReplyTracking,
   validateGateAssistantWorkFailure,
@@ -74,6 +75,10 @@ export async function replyTracking(
   const threads = answer.value.threads
     .map((thread) => ({ thread, level: levelOf(context, thread) }))
     .filter(({ level }) => level.see > 0 && seeZone(level.see) !== "count")
+  // A password that one subject gives away is hidden in all of them, as `look` does.
+  const given = threads.flatMap(({ thread }) =>
+    secretsOf([{ text: thread.subject ?? "" }])
+  )
   // The age of a thread is its date.
   const ages = datesIn(context, "email") !== "none"
   const sum = ({ count, oldestDays }: GateAssistantReplyTracking["owed"]) =>
@@ -89,7 +94,7 @@ export async function replyTracking(
         ({ thread }) => thread.mail.id
       )
         .slice(0, limit)
-        .map(({ thread, level }) => threadView(context, thread, level)),
+        .map(({ thread, level }) => threadView(context, thread, level, given)),
     },
   }
 }
@@ -115,7 +120,8 @@ const levelOf = (
 function threadView(
   context: AssistantContext,
   thread: Thread,
-  { see, hide }: Level
+  { see, hide }: Level,
+  given: readonly string[]
 ): Record<string, unknown> {
   const { direction, counterparty, subject } = thread
   const days = datesShown({ see, hide }) ? { days: thread.days } : {}
@@ -130,6 +136,7 @@ function threadView(
   const options = {
     hide,
     names,
+    given,
     ...sensitiveWords(context.policy.sensitivity),
   }
   const text = (value: string | null) =>

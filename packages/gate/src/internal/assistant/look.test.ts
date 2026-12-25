@@ -18,7 +18,7 @@ import {
   TEXT_MOST,
   TEXTS_TIMEOUT_MS,
 } from "./look"
-import { contextOf, lookAnswer, workOf } from "./rules.test-support"
+import { contextOf, lookAnswer, reported, workOf } from "./rules.test-support"
 import type { CoreItem } from "./rules.test-support"
 import type { ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
@@ -196,18 +196,18 @@ describe("look along the scale", () => {
     }
     expect(await parts(10)).toEqual([])
     expect(await parts(20)).toEqual([
-      { id: "m1", part: "who", cap: 0, hide: [] },
+      { id: "m1", version: "m1 now", part: "who", cap: 0, hide: [] },
     ])
     expect(await parts(29)).toEqual([
-      { id: "m1", part: "about", cap: 0, hide: [] },
+      { id: "m1", version: "m1 now", part: "about", cap: 0, hide: [] },
     ])
     expect(await parts(60)).toEqual([
-      { id: "m1", part: "summary", cap: 450, hide: [] },
+      { id: "m1", version: "m1 now", part: "summary", cap: 450, hide: [] },
     ])
     // What core has to take out before the model reads it.
     expect(await parts(60, ["amounts"])).toMatchObject([{ hide: ["amounts"] }])
     expect(await parts(100)).toEqual([
-      { id: "m1", part: "every", cap: 0, hide: [] },
+      { id: "m1", version: "m1 now", part: "every", cap: 0, hide: [] },
     ])
   })
 
@@ -455,7 +455,7 @@ describe("looking for something", () => {
     const work = workOf((job) =>
       Promise.resolve(
         job.kind === "look"
-          ? { items: [{ ...one.fact, words: 8 }], more: false }
+          ? { items: [{ ...reported(one), words: 8 }], more: false }
           : lookAnswer([one], job)
       )
     )
@@ -481,7 +481,7 @@ describe("looking for something", () => {
       const work = workOf((job) =>
         Promise.resolve(
           job.kind === "look"
-            ? { items: [one.fact], more: false }
+            ? { items: [reported(one)], more: false }
             : lookAnswer([one], job)
         )
       )
@@ -509,6 +509,85 @@ describe("looking for something", () => {
     expect(items).toMatchObject([
       { text: "The wifi password is [hidden]." },
       { about: "At home", text: "Use [hidden] there." },
+    ])
+  })
+
+  /** Core hides a password it reads in one item of a job in all of that job, and nowhere else. */
+  const hiding =
+    (items: CoreItem[], word: string, gone: string) => (job: WorkJob) => {
+      if (job.kind === "look") return lookAnswer(items, job)
+      if (job.kind !== "look_texts") throw new Error(job.kind)
+      const told = job.items.some(({ id }) => id === "tells")
+      return {
+        items: items
+          .filter(
+            ({ fact: { id } }) =>
+              id !== gone && job.items.some((asked) => asked.id === id)
+          )
+          .map(({ fact: { id }, text }) => ({
+            id,
+            about: "At home",
+            text: told ? text.text?.replaceAll(word, "[hidden]") : text.text,
+          })),
+      }
+    }
+  const home = [
+    item("says", { text: "We say velvetharbor at the door." }),
+    item("gone", { text: "The door is green." }),
+    item("tells", { text: "The door password is velvetharbor." }),
+    item("last", { text: "The door is blue." }),
+  ]
+
+  it.each([{}, { about: "door" }])(
+    "invariant: hides it as well where that item took the place of one that went (%j)",
+    async (search) => {
+      const { s } = made(mail(100), [])
+      const work = workOf((job) =>
+        Promise.resolve(hiding(home, "velvetharbor", "gone")(job))
+      )
+      const answer = value(
+        await look(
+          { area: "email", limit: 2, ...search },
+          contextOf(s, { work })
+        )
+      )
+      expect(answer).toEqual({
+        area: "email",
+        items: [
+          { about: "At home", text: "We say [hidden] at the door." },
+          { about: "At home", text: "The door password is [hidden]." },
+        ],
+        more: true,
+      })
+    }
+  )
+
+  it("invariant: an item found only by such a password is left out, and the next takes its place", async () => {
+    const { s } = made(mail(100), [])
+    const found = home.map((one) => ({
+      ...one,
+      // By itself, each of them holds one of the words.
+      fact: { ...one.fact, words: 1, length: 10 },
+    }))
+    const work = workOf((job) =>
+      Promise.resolve(
+        job.kind === "look"
+          ? { items: found.map(reported), more: false }
+          : hiding(
+              home.map((one) =>
+                one.fact.id === "says"
+                  ? item("says", { text: "We say velvetharbor." })
+                  : one
+              ),
+              "velvetharbor",
+              "gone"
+            )(job)
+      )
+    )
+    const args = { area: "email", about: "velvetharbor door", limit: 2 }
+    expect(value(await look(args, contextOf(s, { work })))["items"]).toEqual([
+      { about: "At home", text: "The door password is [hidden]." },
+      { about: "At home", text: "The door is blue." },
     ])
   })
 
@@ -750,7 +829,7 @@ describe("limits, and core's answers", () => {
     }
     const { s } = made(mail(100), [])
     expect(await look({ area: "email" }, contextOf(s))).toEqual(failed)
-    const facts = { items: [item("m1").fact], more: false }
+    const facts = { items: [reported(item("m1"))], more: false }
     for (const reply of [
       () => Promise.reject(new WorkUnavailable("late")),
       () => Promise.resolve({ items: [{ id: "m1", text: "x" }], more: false }),
@@ -773,7 +852,7 @@ describe("limits, and core's answers", () => {
     const work = workOf((job) =>
       Promise.resolve(
         job.kind === "look"
-          ? { items: [item("m1").fact], more: false }
+          ? { items: [reported(item("m1"))], more: false }
           : { items: [{ id: "m9", text: "Not asked for" }] }
       )
     )

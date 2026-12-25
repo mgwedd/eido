@@ -198,7 +198,7 @@ const PLAIN = /^[\x20-\x7e]*$/
 export const nameWords = (name: string): string[] =>
   plainLetters(foldText(name))
     .split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
-    .filter((word) => [...word].length >= 2)
+    .filter((word) => [...word].length >= 2 && /[\p{L}\p{N}]/u.test(word))
 
 /** Whether a text in lower case (`foldCase`) may hold these words, so a pattern is worth building. */
 export const mayHold = (folded: string, words: readonly string[]): boolean =>

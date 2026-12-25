@@ -143,7 +143,8 @@ export interface PlacedUnit extends StoredUnit {
   within?: PlacedUnit
   /**
    * Who it is from and its title, as they are stored. They are only for telling whether one of them
-   * names a sensitive subject: a password in them is not hidden.
+   * names a sensitive subject: a password in them is not hidden. An attachment has those of its mail
+   * too.
    */
   named: readonly string[]
 }
@@ -492,7 +493,11 @@ export function createUnitReader(
           ? undefined
           : people.senderKinds,
       ...(within === undefined ? {} : { within }),
-      named: [people.who ?? "", string(row["title"]) ?? ""],
+      named: [
+        people.who ?? "",
+        string(row["title"]) ?? "",
+        ...(within?.named ?? []),
+      ],
       people,
     }
   }

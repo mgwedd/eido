@@ -66,6 +66,9 @@ export function createAskSources(deps: {
   const { layers, terms, flags } = deps.rules
   const facts = new Map<string, UsedSource>()
   const itemOf = new Map<string, string>()
+  /** An event is another item in each calendar it is in: the rules may open one and not the other. */
+  const keyOf = ({ area, id, keptIn = [] }: PlacedUnit): string =>
+    JSON.stringify([area, id, ...keptIn])
   const unjudged: [PlacedUnit, readonly AccessTopic[]][] = []
   /** The passwords that anything found gives away. They are hidden in all of it. */
   let given: readonly string[] = []
@@ -178,7 +181,7 @@ export function createAskSources(deps: {
     if (sensitive && level.hide.includes("sensitive")) return undefined
     const unit = reader.read(placed.ref)
     if (unit === undefined) return undefined
-    facts.set(`${unit.area}:${unit.id}`, {
+    facts.set(keyOf(placed), {
       area: unit.area,
       ...factsOf(unit),
       ...(unit.keptIn === undefined ? {} : { keptIn: [...unit.keptIn] }),
@@ -212,7 +215,7 @@ export function createAskSources(deps: {
               sha256: candidate.sha256,
             })
             if (placed === undefined) continue
-            const item = `${placed.area}:${placed.id}`
+            const item = keyOf(placed)
             if (!byItem.has(item)) byItem.set(item, opened(placed))
             const open = byItem.get(item)
             if (

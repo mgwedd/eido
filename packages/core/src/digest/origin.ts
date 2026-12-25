@@ -58,8 +58,9 @@ const localPartNames = (address: string) =>
 /**
  * Whether a mail gives a password or a code away, or speaks of one at all. The thread goes out in
  * parts, and the answer to "what is the wifi password?" is a bare word in another mail, which no
- * finder can tell from the rest. A sign-in link is hidden wherever it stands. A text too long to
- * read whole is taken to hold one.
+ * finder can tell from the rest. The same goes for a word that a file attached to one of them gives
+ * away. A sign-in link is hidden wherever it stands. A text too long to read whole is taken to hold
+ * one.
  */
 function aboutPassword(row: Record<string, unknown>): boolean {
   const title = typeof row["title"] === "string" ? row["title"] : ""
@@ -73,9 +74,9 @@ function aboutPassword(row: Record<string, unknown>): boolean {
 
 /**
  * The origin of a thread's text, or undefined when the thread must be summarized on the Mac: it
- * is not Proton mail, a title or a text in it speaks of a password or a code, a message has no stored addresses,
- * has nobody outside Proton on it, or has a Proton user other than the owner, or its names cannot
- * all be read back for masking.
+ * is not Proton mail, a title or a text in it or in a file attached to it speaks of a password or a
+ * code, a message has no stored addresses, has nobody outside Proton on it, or has a Proton user
+ * other than the owner, or its names cannot all be read back for masking.
  * `ownAddresses` are the owner's configured mail accounts.
  */
 export function protonMailOrigin(
@@ -89,11 +90,24 @@ export function protonMailOrigin(
   // The + keeps SQLite off the entity index, which holds nearly every document (#1425).
   const messages = db
     .prepare(
-      `SELECT d.sha256, t.title, t.body FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+      `SELECT d.sha256, d.source_ref, t.title, t.body FROM documents d JOIN document_text t ON t.sha256 = d.sha256
        WHERE d.source = ? AND +d.entity_id IS ? AND t.thread_id = ? AND d.mime = 'message/rfc822'`
     )
     .all(thread.source, thread.entityId, thread.threadId)
   if (messages.length === 0 || messages.some(aboutPassword)) return undefined
+  // CROSS keeps SQLite on the index of attachments: a source holds nearly every document.
+  const attachedTo = db.prepare(
+    `SELECT t.title, t.body FROM document_text t CROSS JOIN documents d ON d.sha256 = t.sha256
+     WHERE t.attachment_of = ? AND d.source = ?`
+  )
+  if (
+    messages.some((row) =>
+      attachedTo
+        .all(String(row["source_ref"]), thread.source)
+        .some(aboutPassword)
+    )
+  )
+    return undefined
   const addressesOf = db.prepare(
     "SELECT role, address FROM mail_addresses WHERE sha256 = ? ORDER BY role, position"
   )

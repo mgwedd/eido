@@ -1,4 +1,4 @@
-import { foldText, latinLetters, sentences } from "./mask-text"
+import { foldText, latinLetters, sentences, withoutEnd } from "./mask-text"
 import type { Span } from "./mask-text"
 import { isFirstName, isOrdinary, isOrdinaryAbroad, isToDo } from "./mask-words"
 
@@ -185,7 +185,7 @@ function answerIn(
   const rest = given.slice(at)
   const figure = (DIGITS.exec(rest) ?? MIXED.exec(rest))?.[0]
   if (figure !== undefined)
-    return { start: at, end: at + figure.replace(/[.!?:]+$/u, "").length }
+    return { start: at, end: at + withoutEnd(figure, ".!?:").length }
   if (!plain || !(told || next || spoken)) return undefined
   const [clause = ""] = rest.split(ON, 1)
   const [upTo = ""] =
@@ -356,7 +356,7 @@ const GROUPS =
 /** What only its own shape gives away beside such a word. */
 function shaped(text: string): Told[] {
   const login = [...text.matchAll(WITH_LOGIN)].flatMap((match): Told[] => {
-    const value = (match[1] ?? "").replace(/[.,;:!?)]+$/u, "")
+    const value = withoutEnd(match[1] ?? "", ".,;:!?)")
     const start = match.index + match[0].length - (match[1] ?? "").length
     return value.length < 3 || isOrdinary(value)
       ? []
@@ -407,7 +407,7 @@ function abroad(text: string): Told[] {
     const start = index + said.length
     const rest = text.slice(start, start + 300)
     const [word = ""] = /^\S{3,80}/u.exec(rest) ?? []
-    const value = word.replace(/[.,;:!?)]+$/u, "")
+    const value = withoutEnd(word, ".,;:!?)")
     const ends =
       /^(?:[.,;:!?)]|\s*(?:$|\n)|\s+(?:und|et|y|e|en|and|f\u00FCr|pour|para|per|voor)\s)/iu.test(
         rest.slice(value.length)

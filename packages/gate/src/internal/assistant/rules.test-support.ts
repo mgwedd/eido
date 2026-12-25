@@ -100,9 +100,15 @@ export function workOf(reply: AssistantWork["ask"]): AssistantWork {
 
 /** An item as core holds it: what it reports of it, and every part of its text. */
 export type CoreItem = {
-  fact: GateAssistantLookFacts["items"][number]
+  fact: Omit<GateAssistantLookFacts["items"][number], "version">
   text: Omit<GateAssistantLookTexts["items"][number], "id">
 }
+
+/** What core reports of an item, in the one version these tests have of it. */
+export const reported = ({ fact }: Pick<CoreItem, "fact">) => ({
+  ...fact,
+  version: `${fact.id} now`,
+})
 
 /**
  * Core's answers to `look`, over items listed newest first. It pages them, or finds a search's words
@@ -130,9 +136,9 @@ export function lookAnswer(
     }
     const found =
       words.length === 0
-        ? items.map(({ fact }) => fact)
+        ? items.map(reported)
         : items
-            .map((item) => ({ ...item.fact, words: held(item) }))
+            .map((item) => ({ ...reported(item), words: held(item) }))
             .filter((fact) => fact.words > 0)
             .sort((a, b) => b.words - a.words)
     const from = job.skip ?? 0

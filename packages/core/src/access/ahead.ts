@@ -8,13 +8,13 @@ import { dropSummaries, pruneAccess, readSummary, summarized } from "./cache"
 import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import {
-  namesSensitive,
   opensArea,
   opensItem,
   preparationFor,
   summariesOpen,
   summaryKey,
   topicsIn,
+  unitNamesSensitive,
 } from "./rules"
 import type { AccessLayers } from "./rules"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
@@ -132,7 +132,7 @@ export function createAhead(deps: AheadDeps): Ahead {
     const summariesNow = (): SummaryWanted[] => {
       const { matches, sensitive } = matchesOf(plan?.topics ?? [], judged)
       const wantedNow = new Map(first?.summaries)
-      const secret = sensitive || namesSensitive([unit.who, unit.about], words)
+      const secret = sensitive || unitNamesSensitive(unit, words)
       for (const one of plan?.summaries(matches, secret) ?? [])
         wantedNow.set(summaryKey(one), one)
       return [...wantedNow.values()]

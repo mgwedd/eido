@@ -660,7 +660,10 @@ describe("a person or a company where nothing says who it is from", () => {
 
   it("invariant: ending a stored line that closed there is still opening", () => {
     const stored = rules([line("group:calendar/kai", { act: 0 })])
-    expect(accessChanges([stored], [rules([])], parties)).toEqual([])
+    expect(accessChanges([stored], [rules([])], parties)).toMatchObject([
+      { thing: "group:calendar/kai", area: "calendar", wider: true },
+    ])
+    expect(accessChanges([rules([])], [stored], parties)).toEqual([])
     expect(opensAccess([stored], [rules([])], parties)).toBe(true)
   })
 

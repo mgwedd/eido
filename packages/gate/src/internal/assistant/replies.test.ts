@@ -142,6 +142,24 @@ describe("reply_tracking", () => {
     expect(text).not.toContain("Ellis")
   })
 
+  it("hides a password that the subject of one thread gives away in the others too", async () => {
+    const { work } = answering(() => ({
+      ...TRACKING,
+      threads: [
+        thread({ subject: "velvetharbor stopped again", days: 5 }),
+        thread({ subject: "The wifi password is velvetharbor", days: 3 }),
+        thread({ subject: "The shed roof", days: 1 }),
+      ],
+    }))
+    const result = await replyTracking({}, asking(work))
+    if (result.outcome !== "ok") throw new Error(result.message)
+    expect(result.value["threads"]).toMatchObject([
+      { subject: "[hidden] stopped again" },
+      { subject: "The wifi password is [hidden]" },
+      { subject: "The shed roof" },
+    ])
+  })
+
   it("withholds a thread whose name or subject holds an address the schema lets through", async () => {
     const { work } = answering(() => ({
       ...TRACKING,

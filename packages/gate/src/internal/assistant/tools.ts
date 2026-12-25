@@ -307,13 +307,14 @@ type TodoView = Record<string, unknown>
 /**
  * What an item is kept in: the ids and the names. `under` are the names its own title stands under:
  * in a project named "Passwords", the title may be one. `unnamed` are the names that a rule for
- * those themselves keeps from the party, though the item may be open.
+ * those themselves keeps from the party, though the item may be open. `projects` are those it is in.
  */
 type Kept = {
   within: string[]
   names: readonly string[]
   under: string
   unnamed: readonly string[]
+  projects: readonly GateThingsProjectItem[]
 }
 
 /** A to-do of Things and what it is kept in. */
@@ -329,6 +330,7 @@ const todoNames = (item: Todo): string[] => [
   item.name,
   ...item.names,
   ...item.tags,
+  ...item.projects.flatMap(({ tags = [] }) => tags),
 ]
 
 /** One to-do as the party gets it, with what it may read of the rest. */
@@ -381,6 +383,7 @@ function keptIn(
               ...own.filter(({ id }) => !named(id, areaIds)),
               ...found.filter(({ id }) => !named(id, [])),
             ].map(({ name }) => name),
+    projects: own,
   }
 }
 
@@ -408,11 +411,27 @@ const wholeItem = (
   ...names.map((text) => ({ text })),
 ]
 
-const wholeTodo = (item: Todo): MaskedItem =>
-  wholeItem(item.name, [item.notes], {
+const wholeProject = ({
+  name,
+  notes,
+  area,
+  tags = [],
+}: GateThingsProjectItem): MaskedItem => {
+  const areas = area === null ? [] : [area]
+  return wholeItem(name, [notes], {
+    under: filedAs(...areas),
+    names: [...areas, ...tags],
+  })
+}
+
+/** With all of its project, whose name reads the same here as among the projects. */
+const wholeTodo = (item: Todo): MaskedItem => [
+  ...wholeItem(item.name, [item.notes], {
     under: item.under,
     names: [...item.names, ...item.tags],
-  })
+  }),
+  ...item.projects.flatMap(wholeProject),
+]
 
 const wholeEvent = (event: CalendarEvent, calendar: string): MaskedItem =>
   wholeItem(event.title, [event.location, event.notes], {
@@ -1214,7 +1233,7 @@ async function proposeReminderComplete(
   )
   return known !== undefined
     ? proposal("apple.reminder_complete", { id }, context, {
-        act: actIn(context, "todos", [known.list.id]),
+        within: [known.list.id],
       })
     : {
         outcome: "refused",
@@ -1250,14 +1269,19 @@ const refusedAs = (error: string): ToolResult => ({
 /**
  * `unseen`: it holds what the item it changes holds, some of it never shown to the party, such as an
  * event's notes. No answer tells of that: not why it cannot be proposed, and not whether one that
- * waits is the same. `act` is the most that the lines about what the item is kept in allow.
+ * waits is the same. `within` are the ids of what the item is kept in and of what it goes into: the
+ * lines about those are read here, after everything a tool waits for, so one signed meanwhile holds.
  */
 async function proposal(
   kind: Intent["kind"],
   intentArgs: Record<string, unknown>,
   context: AssistantContext,
-  { unseen = false, act = 2 }: { unseen?: boolean; act?: AccessAct } = {}
+  {
+    unseen = false,
+    within = [],
+  }: { unseen?: boolean; within?: readonly string[] } = {}
 ): Promise<ToolResult> {
+  const act = actIn(context, KIND_ACCESS[kind].area, within)
   if (act === 0) return NOT_FOR_YOU
   const result = propose(context.db, context.policy, {
     intent: { kind, args: intentArgs },
@@ -1418,17 +1442,11 @@ async function readTodo(
 async function changeableTodo(
   context: AssistantContext,
   id: string
-): Promise<
-  | { ok: true; item: Todo; shown: Shown; act: AccessAct }
-  | { ok: false; result: ToolResult }
-> {
+): Promise<Read<Todo>> {
   const found = await readTodo(context, id)
-  if (!found.ok) return found
-  const item = found.value
-  const shown = todoShown(context, item)
-  return typeof shown === "string"
+  return found.ok && typeof todoShown(context, found.value) === "string"
     ? { ok: false, result: NO_SUCH_TODO }
-    : { ok: true, item, shown, act: actIn(context, "todos", item.within) }
+    : found
 }
 
 type Project = GateThingsProjectItem & Kept
@@ -1454,7 +1472,7 @@ const projectShown = (context: AssistantContext, project: Project) =>
   showItem(context, "todos", {
     id: project.id,
     within: project.within,
-    values: [project.name, project.area ?? ""],
+    values: [project.name, project.area ?? "", ...(project.tags ?? [])],
   })
 
 function projectView(
@@ -1464,14 +1482,13 @@ function projectView(
   const shown = projectShown(context, project)
   if (shown === "withheld") return { id: project.id, withheld: true }
   if (typeof shown === "string") return shown
-  const { names, under } = project
-  const whole = wholeItem(project.name, [project.notes], { under, names })
+  const whole = wholeProject(project)
   return {
     id: project.id,
     deadline: shown.when(project.dueDate ?? null),
     ...(shown.about
       ? {
-          title: shown.text(project.name, under, whole),
+          title: shown.text(project.name, project.under, whole),
           area: heldName(shown, project, project.area ?? null, whole),
         }
       : {}),
@@ -1479,13 +1496,13 @@ function projectView(
 }
 
 /**
- * The most that may be done in an open project the party is shown, by the lines about its area. Any
- * other id is refused: the script would skip it silently.
+ * What an open project the party is shown is kept in. Any other id is refused: the script would
+ * skip it silently.
  */
 async function knownProject(
   context: AssistantContext,
   id: string
-): Promise<Read<AccessAct>> {
+): Promise<Read<readonly string[]>> {
   const projects = await readOpenProjects(context)
   if (!projects.ok) return projects
   const found = projects.value.find(
@@ -1493,7 +1510,7 @@ async function knownProject(
       project.id === id && typeof projectShown(context, project) === "object"
   )
   return found !== undefined
-    ? { ok: true, value: actIn(context, "todos", found.within) }
+    ? { ok: true, value: found.within }
     : {
         ok: false,
         result: {
@@ -1508,7 +1525,7 @@ async function knownProject(
 async function knownArea(
   context: AssistantContext,
   id: string
-): Promise<Read<AccessAct>> {
+): Promise<Read<readonly string[]>> {
   const areas = await readAreas(context)
   if (!areas.ok) return areas
   const found = areas.value.some(
@@ -1518,7 +1535,7 @@ async function knownArea(
       nameOf(context, "todos", { id, title: area.name }).title !== undefined
   )
   return found
-    ? { ok: true, value: 2 }
+    ? { ok: true, value: [] }
     : {
         ok: false,
         result: {
@@ -1543,16 +1560,16 @@ function placed(args: Args): ThingsPlace {
   }
 }
 
-/** Whether something may go there, and the most that may be done: 2 where no line says less. */
+/** Whether something may go there, and the ids of what that is kept in itself. */
 const knownPlace = (
   context: AssistantContext,
   { project, area }: ThingsPlace
-): Promise<Read<AccessAct>> =>
+): Promise<Read<readonly string[]>> =>
   project !== undefined
     ? knownProject(context, project)
     : area !== undefined
       ? knownArea(context, area)
-      : Promise.resolve({ ok: true, value: 2 })
+      : Promise.resolve({ ok: true, value: [] })
 
 /** The notes as things_todo gives them, or undefined when it holds them back. */
 function notesShown(
@@ -1605,8 +1622,12 @@ async function proposeThingsUpdate(
 
   const todo = await changeableTodo(context, id)
   if (!todo.ok) return todo.result
+  const into = await knownPlace(context, place)
+  // Nothing is waited for from here on, so all of it goes by the rules as they are now.
+  const item = todo.value
+  const shown = todoShown(context, item)
+  if (typeof shown === "string") return NO_SUCH_TODO
   // New notes replace the old ones, so only notes things_todo shows in full may be replaced.
-  const { item, shown } = todo
   if (changes.notes !== undefined && !notesShownWhole(context, item, shown))
     return {
       outcome: "refused",
@@ -1620,14 +1641,11 @@ async function proposeThingsUpdate(
       !(shown.about && item.tags.every((tag) => showsWhole(shown, tag, whole))))
   )
     return NOT_SHOWN_WHOLE
-  const into = await knownPlace(context, place)
   if (!into.ok) return into.result
   return proposal("things.update_todo", { id, ...changes }, context, {
-    act: least(todo.act, into.value),
+    within: [...item.within, ...into.value],
   })
 }
-
-const least = (a: AccessAct, b: AccessAct): AccessAct => (a < b ? a : b)
 
 /** The most a party may do of one kind of step, for anyone it could go to. */
 const mostOf = (
@@ -1668,7 +1686,8 @@ const NEW_KINDS: readonly Intent["kind"][] = [
  * What the party is told of a step that waits. One of its own counts while it may still see or do
  * something there. One that eido itself proposed counts only where all it is about is open to the
  * party. A change to an item that is there says only its id, and not whose it is or what it is kept
- * in, so it counts only where nothing in its area is closed.
+ * in, and one that puts something in a project does not say what area that is in, so these count
+ * only where nothing in their area is closed.
  */
 const toldBy = (context: AssistantContext) => {
   const { party } = context
@@ -1680,9 +1699,13 @@ const toldBy = (context: AssistantContext) => {
         count: named.see > 0 || decideStep(rules, party, intent).act > 0,
         when: datesShown(named),
       }
-    const told = NEW_KINDS.includes(intent.kind)
+    const { kind, args } = intent
+    const all =
+      NEW_KINDS.includes(kind) &&
+      !("project" in args && args.project !== undefined)
+    const told = all
       ? named
-      : joinReading(named, leastIn(context, KIND_ACCESS[intent.kind].area))
+      : joinReading(named, leastIn(context, KIND_ACCESS[kind].area))
     return { count: told.see > 0, when: datesShown(told) }
   }
 }
@@ -2152,7 +2175,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
           ...(checklist === undefined ? {} : { checklist }),
         },
         context,
-        { act: into.value }
+        { within: into.value }
       )
     },
   },
@@ -2185,7 +2208,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       const todo = await changeableTodo(context, id)
       if (!todo.ok) return todo.result
       return proposal("things.schedule_todo", { id, when }, context, {
-        act: todo.act,
+        within: todo.value.within,
       })
     },
   },
@@ -2211,7 +2234,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       const todo = await changeableTodo(context, id)
       if (!todo.ok) return todo.result
       return proposal("things.complete_todo", { id }, context, {
-        act: todo.act,
+        within: todo.value.within,
       })
     },
   },
@@ -2270,7 +2293,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       const todo = await changeableTodo(context, id)
       if (!todo.ok) return todo.result
       return proposal("things.cancel_todo", { id }, context, {
-        act: todo.act,
+        within: todo.value.within,
       })
     },
   },

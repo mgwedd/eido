@@ -142,7 +142,15 @@ async function byLooking(rules: GateAccessRules, using: FakeModel) {
   const words = await texts(
     {
       kind: "look_texts",
-      items: [{ id: day?.id ?? "", part: "every", cap: 0, hide: [] }],
+      items: [
+        {
+          id: day?.id ?? "",
+          version: day?.version ?? "",
+          part: "every",
+          cap: 0,
+          hide: [],
+        },
+      ],
     },
     never
   )
@@ -235,7 +243,13 @@ describe("invariant: texts nobody opened", () => {
       await texts(
         {
           kind: "look_texts",
-          items: [{ id: items[0]?.id ?? "", part: "every", cap: 0, hide: [] }],
+          items: items.map(({ id, version }) => ({
+            id,
+            version,
+            part: "every",
+            cap: 0,
+            hide: [],
+          })),
         },
         never
       )

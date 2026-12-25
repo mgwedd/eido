@@ -136,6 +136,34 @@ describe("protonMailOrigin", () => {
     }
   )
 
+  test.each([
+    ["Guest wifi password: tulipwagon9", "tulipwagon9 works upstairs too."],
+    ["The gate code is 4417.", "4417 did not work on Sunday."],
+  ])(
+    "invariant: keeps a thread on the Mac when an attached file says %j and a mail %j",
+    (file, body) => {
+      const mails = [
+        message("m1", DANA, [ME]),
+        message("m2", ME, [DANA], { body }),
+      ]
+      const attached = (to: string, text: string) => ({
+        ...message(`${to}#0`, DANA, [ME], {
+          mime: "text/plain",
+          title: "notes.txt",
+          body: text,
+        }),
+        headers: { attachmentOf: to },
+      })
+      for (const to of ["m1", "m2"])
+        expect(originOf([...mails, attached(to, file)])).toBeUndefined()
+      // One that gives nothing away, or is another mail's, changes nothing.
+      expect(
+        originOf([...mails, attached("m1", "The shed is dry.")])
+      ).toBeDefined()
+      expect(originOf([...mails, attached("m9", file)])).toBeDefined()
+    }
+  )
+
   test("keeps Gmail on the Mac", () => {
     expect(
       originOf(

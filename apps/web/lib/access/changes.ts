@@ -15,7 +15,6 @@ import {
   type GateAccessRules,
 } from "@eido/schemas"
 import {
-  areasFor,
   dialNameOf,
   levelAt,
   lineOf,
@@ -137,6 +136,24 @@ export function aboutWords(rules: GateAccessRules, thing: string): string {
     .join(" ")
 }
 
+/**
+ * What opens where nothing differs for an item this rule alone is about. Another item changes: one
+ * that more rules speak of, or that a new name or address brings in.
+ */
+function openingWords(
+  { party, area, after, opens }: AccessChange,
+  reads: boolean
+): string {
+  if (reads && opens.includes("see"))
+    return after.see === 0
+      ? "other rules let more through now"
+      : `${seeInWords(after.see, area)} of more than before`
+  if (after.act > mostAct(party, area)) return "may do more there once Eido can"
+  return after.act === 0
+    ? "other rules let it do more now"
+    : `${actInWords(party, area, after.act)}, for more than before`
+}
+
 /** Every rule a change shows on, once for each different thing it does there. */
 export function changeRows(
   saved: GateAccessRules,
@@ -151,13 +168,23 @@ export function changeRows(
     string,
     { change: AccessChange; words: string; areas: AccessArea[] }
   >()
+  const add = (change: AccessChange, words: string) => {
+    const { party, thing, area, wider } = change
+    const key = JSON.stringify([party, thing, wider, words])
+    const same = found.get(key)
+    if (same === undefined) found.set(key, { change, words, areas: [area] })
+    else same.areas.push(area)
+  }
+  /** What opens only on paper: eido has no way to do that there, or to be kept from reading. */
+  const onPaper: AccessChange[] = []
   const areaChanges = new Map(
     changes
       .filter(({ thing, area }) => thing === areaThing(area))
       .map((change) => [`${change.party} ${change.area}`, change])
   )
   for (const change of changes) {
-    const { party, thing, area, after, wider } = change
+    const { party, thing, area, after, wider, opens } = change
+    const canRead = reads.get(party) ?? true
     const parts = partsOf(known, thing) ?? {}
     // What only follows its area is told by the area's own line.
     const own = areaChanges.get(`${party} ${area}`)
@@ -171,7 +198,6 @@ export function changeRows(
     const before = follows
       ? { ...change.before, act: after.act }
       : change.before
-    if (!areasFor(parts).includes(area)) continue
     // What eido has no way to do there is no change, whatever a rule says.
     const most = mostAct(party, area)
     const can = (side: AccessDecision): Side =>
@@ -180,29 +206,31 @@ export function changeRows(
       { party, area, named: isNamed(parts) },
       can(before),
       can(after),
-      reads.get(party) ?? true
+      canRead
     ).join("; ")
-    if (words === "" && (follows || before.act !== after.act)) continue
-    const key = JSON.stringify([party, thing, wider, words])
-    const same = found.get(key)
-    if (same === undefined) found.set(key, { change, words, areas: [area] })
-    else same.areas.push(area)
+    if (words !== "") add(change, words)
+    else if (!wider || (follows && opens.length === 0)) continue
+    else if (canRead && opens.includes("see"))
+      add(change, openingWords(change, true))
+    else onPaper.push(change)
   }
+  // It takes the passkey all the same, so the rule is told once.
+  const told = new Set(
+    [...found.values()]
+      .filter(({ change }) => change.wider)
+      .map(({ change }) => `${change.party} ${change.thing}`)
+  )
+  for (const change of onPaper)
+    if (!told.has(`${change.party} ${change.thing}`))
+      add(change, openingWords(change, reads.get(change.party) ?? true))
   return [...found.values()].map(({ change, words, areas }) => {
-    const { party, thing, area, after, wider } = change
+    const { party, thing, wider } = change
     const pair = { party, thing }
     return {
       pair,
       name: ruleName(known, pair, areas),
       short: ruleName(known, pair, areas, false),
-      text:
-        words !== ""
-          ? words
-          : // Nothing differs for an item this rule alone is about. Another item changes: one that
-            // more rules speak of, or that a new name or address brings in.
-            reads.get(party) === false
-            ? `${actInWords(party, area, after.act)}, for more than before`
-            : `${seeInWords(after.see, area)} of more than before`,
+      text: words,
       wider,
     }
   })

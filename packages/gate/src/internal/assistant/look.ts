@@ -313,7 +313,6 @@ async function textsOf(
   core: AskCore,
   items: readonly Decided[]
 ): Promise<ReadonlyMap<string, Text> | undefined> {
-  if (items.length === 0) return new Map()
   const texts = validateGateAssistantLookTexts(
     await core(
       {
@@ -322,6 +321,7 @@ async function textsOf(
           const zone = seeZone(level.see)
           return {
             id: fact.id,
+            version: fact.version,
             part:
               zone === "nothing" || zone === "count" ? PARTS.who : PARTS[zone],
             cap: summaryCap(level.see, fact.length),
@@ -375,19 +375,28 @@ export async function look(
         ).sort((a, b) => b.words - a.words)
       : matched
 
-  const items: Record<string, string | boolean>[] = []
+  let kept: {
+    item: Decided
+    view: Record<string, string | boolean>
+  }[] = []
   let onlyCounted = 0
-  let length = 0
   let full = false
   // One that turns out not to be theirs, or gone, makes room for the next.
-  while (!full && waiting.length > 0 && items.length + onlyCounted < limit) {
-    const batch = waiting.splice(0, limit - items.length - onlyCounted)
+  while (!full && waiting.length > 0 && kept.length + onlyCounted < limit) {
+    const batch = waiting.splice(0, limit - kept.length - onlyCounted)
     const readable = batch.filter(({ level }) => seeZone(level.see) !== "count")
     onlyCounted += batch.length - readable.length
-    const texts = await textsOf(core, readable)
+    if (readable.length === 0) continue
+    // All of the answer is read again in one job, and every view made anew: a password that any item
+    // gives away is hidden in all of them, and only core has seen it.
+    const answer = [...kept.map(({ item }) => item), ...readable]
+    const texts = await textsOf(core, answer)
     if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
     const given = passwordsIn(texts.values())
-    for (const { fact, level: asked } of readable) {
+    kept = []
+    let length = 0
+    for (const item of answer) {
+      const { fact, level: asked } = item
       const found = texts.get(fact.id)
       // Decided again: the owner may have closed it while core was writing.
       const level = decideFact(context, area, fact)
@@ -403,9 +412,10 @@ export async function look(
         full = true
         break
       }
-      items.push(view)
+      kept.push({ item, view })
     }
   }
+  const items = kept.map(({ view }) => view)
   append(context.db, {
     actor: "gate",
     action: `assistant.looked.${area}`,

@@ -230,7 +230,13 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
         job: {
           kind: "look_texts",
           items: [
-            { id: sha("a"), part: "summary", cap: 80, hide: ["sensitive"] },
+            {
+              id: sha("a"),
+              version: sha("a"),
+              part: "summary",
+              cap: 80,
+              hide: ["sensitive"],
+            },
           ],
         },
       },

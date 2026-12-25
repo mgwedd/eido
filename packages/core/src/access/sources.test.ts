@@ -9,6 +9,7 @@ import {
   text,
 } from "../connectors/messages/messages.test-support"
 import {
+  attachment,
   indexEvents,
   indexTodos,
   mail,
@@ -171,6 +172,29 @@ describe("a remote question", () => {
     expect(both.used.find(({ area }) => area === "texts")?.addresses).toEqual([
       MIRA,
     ])
+  })
+
+  it("invariant: draws on no attachment of a mail whose subject is private by the owner's words", async () => {
+    letters(
+      { id: "a", subject: "Your divorce", body: "See the scan." },
+      { id: "b", subject: "The plot", body: "See the scan." }
+    )
+    addDocs(
+      db,
+      ["a", "b"].map((id) => ({
+        ...attachment(`scan-${id}`, id, `The inspection of ${id} is booked.`),
+        entityId,
+      }))
+    )
+    const model = modelFor(["inspection"], { topic: () => 0.01 })
+    const { reply } = await askAgain(
+      model,
+      rulesOf(layer([every(["sensitive"])]))
+    )
+    expect(reply.used).toMatchObject([
+      { id: sha("scan-b"), partOf: sha("b"), sensitive: false },
+    ])
+    expect(shown(model)).not.toContain("inspection of a")
   })
 
   it.each([
@@ -527,6 +551,21 @@ describe("invariant: what an event or a to-do is kept in", () => {
       (await asked(["item:calendar:cal-1", 0], ["item:calendar:e1", 100]))
         .status
     ).toBe("no_match")
+  })
+
+  it("decides on an event in two calendars once for each", async () => {
+    const event = {
+      uid: "e1",
+      title: "Plot inspection",
+      start: "2030-01-04T09:00:00Z",
+      hasAttendees: false,
+    }
+    indexEvents(db, [event, { ...event, calendar: "cal-2" }], entityId)
+    const kept = async (...lines: Parameters<typeof line>[]) =>
+      (await asked(...lines)).used.map(({ keptIn }) => keptIn).sort()
+    expect(await kept()).toEqual([["cal-1"], ["cal-2"]])
+    expect(await kept(["item:calendar:cal-1", 0])).toEqual([["cal-2"]])
+    expect(await kept(["item:calendar:cal-2", 0])).toEqual([["cal-1"]])
   })
 
   it("closes every to-do once any project or area may be closed, since the index names neither", async () => {

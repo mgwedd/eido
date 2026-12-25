@@ -68,6 +68,14 @@ export const namesSensitive = (
 ): boolean =>
   named.some((text) => text !== undefined && sensitiveText(text, words))
 
+/** The same of an item that was read, with the mail an attachment came with. */
+export const unitNamesSensitive = (
+  { who, about, within }: Pick<AccessUnit, "who" | "about" | "within">,
+  words: SensitiveWords
+): boolean =>
+  namesSensitive([who, about], words) ||
+  (within !== undefined && unitNamesSensitive(within, words))
+
 /** Everyone outside the Mac the rules could give something to. */
 export function readersIn(layers: AccessLayers): string[] {
   const inside = new Set(

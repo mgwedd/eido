@@ -223,6 +223,17 @@ describe("a long text of near-matches", () => {
     )
   })
 
+  it.each(["-- -- --", "'' '' ''", "a-- b-- c--"])(
+    "is read in time with a sender called %j",
+    { timeout: 60_000 },
+    (name) => {
+      for (const piece of ["-", "- ", "' ", "a-"])
+        readsInTime(repeated(piece), (text) =>
+          findPrivate(text, { ...options, names: [name] })
+        )
+    }
+  )
+
   it("is read in time: one key with a long tail", () => {
     readsInTime((size) => `sk-${"-".repeat(size)}at`, find)
   })

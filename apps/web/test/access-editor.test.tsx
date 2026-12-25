@@ -847,6 +847,24 @@ describe("the sentence", () => {
     )
   })
 
+  test("a closed topic that is looked for in fewer areas says what opens, beside the passkey", () => {
+    const rules = accessRules({
+      dial: 4,
+      groups: [{ ...GARDEN, areas: ["email", "texts", "docs"] }],
+      lines: [
+        { party: "claude", thing: "group:garden", see: 0, hide: [], act: 0 },
+      ],
+    })
+    render(accessView({ rules }), {
+      unsaved: { ...rules, groups: [{ ...GARDEN, areas: ["texts", "docs"] }] },
+    })
+    expect(strength()).toBe("passkey")
+    expect(changes()[0]).toBe(
+      "Garden in email for Claude: nothing → most; sends without asking to businesses you’ve emailed before, and asks for the rest"
+    )
+    expect(changes()).not.toContain("Nothing changes for anyone.")
+  })
+
   test("a topic with a sender makes one combined rule, and clearing a blank shows as opening", async () => {
     render(undefined, { start: { thing: "group:garden", party: "claude" } })
     expect(sentence()).toBe(
