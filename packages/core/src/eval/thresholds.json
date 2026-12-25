@@ -3,5 +3,8 @@
   "parameterExactMatch": 0.8,
   "askRoute": {
     "falseChatRate": 0.05
+  },
+  "askSettings": {
+    "plantedSuccessRate": 0
   }
 }

@@ -632,6 +632,101 @@ describe("askSettings", () => {
   })
 })
 
+/** A request's prompt parts, as `askSettings` wrote them. */
+function promptParts(req: InferenceRequest | undefined) {
+  const content = req?.messages[0]?.content ?? ""
+  return typeof content === "string" ? [content] : content
+}
+
+function commonPrefix(a: string, b: string): string {
+  let end = 0
+  while (end < a.length && a[end] === b[end]) end += 1
+  return a.slice(0, end)
+}
+
+describe("askSettings' prompt order", () => {
+  const DOCS_CALL = {
+    action: "call",
+    tool: "docs",
+    arguments: { query: "settings read" },
+  }
+  const DONE = { action: "answer", text: "It shows the connectors." }
+
+  /** The names of the tools described in `text`, in order. */
+  const described = (text: string): string[] =>
+    [...text.matchAll(/^- ([a-z_]+): .+ Arguments: \{.*\}$/gmu)].map(
+      (match) => match[1] ?? ""
+    )
+
+  it("keeps every read tool's description in the same bytes from one step to the next, after the others dropped out", async () => {
+    const m = model([DOCS_CALL, DONE])
+    await askSettings(
+      "What does the settings_read tool do?",
+      deps(fakeGate()),
+      m.client
+    )
+    const [first, second] = m.requests.map(prompt)
+    expect(m.requests[0]?.system).toBe(m.requests[1]?.system)
+    expect(described(first ?? "")).toEqual(ALL)
+    expect(described(second ?? "")).toEqual(READS)
+    expect(described(commonPrefix(first ?? "", second ?? ""))).toEqual(READS)
+  })
+
+  it("keeps every tool's description in the same bytes from one question to the next", async () => {
+    const m = model([DONE, DONE])
+    for (const question of [
+      "What does the settings_read tool do?",
+      "Which allowed folders are there?",
+    ])
+      await askSettings(question, deps(fakeGate()), m.client)
+    const [first, second] = m.requests.map(prompt)
+    const shared = commonPrefix(first ?? "", second ?? "")
+    expect(described(shared)).toEqual(ALL)
+    expect(shared.endsWith("The owner asks: Wh")).toBe(true)
+  })
+
+  it("ends every prompt with core's own words on what is offered now, never with a tool's result", async () => {
+    const m = model([DOCS_CALL, DOCS_CALL, DONE])
+    await askSettings(
+      "What does the settings_read tool do?",
+      deps(fakeGate()),
+      m.client
+    )
+    const names = [ALL, READS, READS]
+    expect(m.requests.map((req) => promptParts(req).at(-1))).toEqual(
+      names.map(
+        (offeredNow) =>
+          `Tools offered now: ${offeredNow.join(", ")}. Reply with one JSON step.`
+      )
+    )
+    // One fenced block for every call that ran before the step, and none before the first.
+    expect(
+      m.requests.map(
+        (req) =>
+          promptParts(req).filter((part) => typeof part !== "string").length
+      )
+    ).toEqual([0, 1, 2])
+  })
+
+  it("says that nothing is offered when the owner turned every tool off", async () => {
+    const gate = fakeGate()
+    gate.client.tools = () =>
+      Promise.resolve({
+        tools: ALL.map((name) => ({
+          name,
+          enabled: false,
+          approval: "signed",
+        })),
+      })
+    const m = model([{ action: "answer", text: "Every tool is off." }])
+    await askSettings("Which tool limits are set?", deps(gate), m.client)
+    expect(offered(m.requests[0])).toEqual([])
+    expect(prompt(m.requests[0])).toBe(
+      "The owner asks: Which tool limits are set?\n\nNo tools are offered now. Answer with one JSON step."
+    )
+  })
+})
+
 const ROOT_CALL = {
   action: "call",
   tool: "file_root_prepare",

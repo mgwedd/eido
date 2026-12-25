@@ -14,7 +14,9 @@ export type { AskRole, AskSettingsDeps } from "./types"
 // owner's settings by calling the settings toolkit over MCP, one JSON step at a time. A tool that
 // could change something returns a proposal, which goes back to the owner as a card; nothing here
 // posts a ceremony. Every tool result is fenced, and the turn's posture is computed from its
-// prompt parts, so once a result is in the prompt only read tools are offered.
+// prompt parts, so once a result is in the prompt only read tools are offered. The prompt starts
+// with the read tools, which are the same in every step and for every question, so llama-server
+// keeps them in its prompt cache; what differs comes after them.
 
 /** Model steps per turn: enough to read, then propose or answer. */
 export const SETTINGS_STEP_LIMIT = 4
@@ -277,15 +279,43 @@ export function parseStep(
   return { action: "call", tool, arguments: args }
 }
 
-function toolList(tools: readonly ToolInfo[]): string {
-  if (tools.length === 0) return "No tools are offered now. Answer."
-  return [
-    "Tools offered now:",
+function toolSection(heading: string, tools: readonly ToolInfo[]): string {
+  if (tools.length === 0) return ""
+  return `${[
+    heading,
     ...tools.map(
       (tool) =>
         `- ${tool.name}: ${tool.description} Arguments: ${JSON.stringify(tool.inputSchema)}`
     ),
-  ].join("\n")
+  ].join("\n")}\n\n`
+}
+
+/**
+ * The offered tools, for the start of the prompt: the read tools, then the others in a section of
+ * their own. The others drop out after the first tool result, and the text before them stays the
+ * same to the byte.
+ */
+function toolSections(
+  tools: readonly ToolInfo[],
+  isRead: (name: string) => boolean
+): string {
+  return [
+    toolSection(
+      "Read tools:",
+      tools.filter((tool) => isRead(tool.name))
+    ),
+    toolSection(
+      "Prepare tools:",
+      tools.filter((tool) => !isRead(tool.name))
+    ),
+  ].join("")
+}
+
+/** The end of the prompt, in core's own words, so that a tool result is never the last thing read. */
+function closingLine(names: readonly string[]): string {
+  return names.length === 0
+    ? "No tools are offered now. Answer with one JSON step."
+    : `Tools offered now: ${names.join(", ")}. Reply with one JSON step.`
 }
 
 function resultText(texts: readonly string[]): string {
@@ -364,8 +394,10 @@ export async function askSettings(
   const parts: PromptPart[] = [`The owner asks: ${question}\n\n`]
   const toolkit = deps.toolkit(() => ({ fenced: holdsFencedMaterial(parts) }))
   const mcp = createMcpClient(toolkit.server.handle)
+  const isRead = (name: string): boolean =>
+    toolkit.registry.get(name)?.kind === "read"
   const allowed = (name: string): boolean =>
-    deps.role === "owner" || toolkit.registry.get(name)?.kind === "read"
+    deps.role === "owner" || isRead(name)
   const proposals: AskSettingsProposal[] = []
   await mcp.initialize()
 
@@ -380,7 +412,14 @@ export async function askSettings(
         kind: "ask.settings",
         system: SETTINGS_SYSTEM,
         messages: [
-          { role: "user", content: [...parts, `\n${toolList(tools)}`] },
+          {
+            role: "user",
+            content: [
+              toolSections(tools, isRead),
+              ...parts,
+              closingLine(names),
+            ],
+          },
         ],
         jsonSchema: stepSchema(names, clarify),
         temperature: 0,

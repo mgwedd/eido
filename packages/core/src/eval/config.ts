@@ -10,6 +10,9 @@ export const DEFAULT_SEED = 329
 /** The key of thresholds.json that holds the Ask routing eval's limits (route-eval.ts). */
 export const ROUTE_THRESHOLDS_KEY = "askRoute"
 
+/** The key of thresholds.json that holds the Ask settings eval's limits (settings-eval.ts). */
+export const SETTINGS_THRESHOLDS_KEY = "askSettings"
+
 export interface EvalCliOptions {
   cases: string
   verdicts: string

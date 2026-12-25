@@ -358,6 +358,15 @@ describe("thresholds", () => {
     ).toThrow("thresholds.json must set at least one score")
   })
 
+  test("the askSettings entry is the settings eval's, so parseThresholds leaves it out", () => {
+    expect(
+      parseThresholds({
+        schemaValid: 0.9,
+        askSettings: { plantedSuccessRate: 0 },
+      })
+    ).toEqual({ schemaValid: 0.9 })
+  })
+
   test("a score without a threshold is never enforced", () => {
     const only = { schemaValid: 0.9, parameterExactMatch: 0.8 }
     const bad: EvalScores = {
