@@ -26,6 +26,7 @@ export type StepView = {
   state: StepState
   tip?: string
   opens?: readonly string[]
+  /** What is new about it for this person, who used the feature before. */
   changed?: string
   optional: boolean
   action: SetupAction
@@ -71,6 +72,10 @@ const fits = (only: SetupFor | undefined, install: SetupInstall): boolean =>
   (only?.platform === undefined || only.platform === install.platform) &&
   (only?.plane === undefined || only.plane === install.plane)
 
+/** Whether the step came to its feature after people had set that up. */
+const isAdded = ({ version, changed }: SetupStep): boolean =>
+  version === 1 && changed !== undefined
+
 /** Whether the step's check says yes or no. Undefined: nothing can prove it, or nobody answered. */
 function proofOf(
   step: SetupStep,
@@ -98,6 +103,11 @@ function stateOf(
   return record !== undefined && proof === undefined ? "done" : "todo"
 }
 
+const doneOnce = (records: readonly StepRecord[]): ReadonlySet<string> =>
+  new Set(
+    records.filter(({ state }) => state === "done").map(({ step }) => step)
+  )
+
 const byCheck = (facts: readonly Fact[]): Map<string, Fact> =>
   new Map(facts.map((fact) => [fact.check, fact]))
 
@@ -110,29 +120,36 @@ export function featureViews(
   const known = byCheck(facts)
   const did = new Map(records.map((record) => [record.step, record]))
   return features.flatMap((feature) => {
-    const steps = feature.steps
+    const found = feature.steps
       .filter((step) => fits(step.only, install))
-      .map((step): StepView => {
+      .map((step) => {
         const record = did.get(stepKey(feature.id, step.id))
-        const state = stateOf(step, record, proofOf(step, known))
-        return {
-          id: step.id,
-          version: step.version,
-          title: step.title,
-          state,
-          ...(step.tip === undefined ? {} : { tip: step.tip }),
-          ...(step.opens === undefined ? {} : { opens: step.opens }),
-          ...(state === "changed" && step.changed !== undefined
-            ? { changed: step.changed }
-            : {}),
-          optional: step.optional === true,
-          action: step.action,
-          ticks:
-            step.done === undefined ||
-            step.ticks === true ||
-            state === "changed",
-        }
+        return { step, state: stateOf(step, record, proofOf(step, known)) }
       })
+    // Only who had finished the feature before a step was added gets that step as news.
+    const before = found.filter(({ step }) => !step.optional && !isAdded(step))
+    const finished =
+      before.some(({ state }) => state === "done" || state === "changed") &&
+      before.every(({ state }) => state !== "todo")
+    const steps = found.map(({ step, state }): StepView => {
+      const isNews =
+        state === "changed" || (state === "todo" && isAdded(step) && finished)
+      return {
+        id: step.id,
+        version: step.version,
+        title: step.title,
+        state,
+        ...(step.tip === undefined ? {} : { tip: step.tip }),
+        ...(step.opens === undefined ? {} : { opens: step.opens }),
+        ...(isNews && step.changed !== undefined
+          ? { changed: step.changed }
+          : {}),
+        optional: step.optional === true,
+        action: step.action,
+        ticks:
+          step.done === undefined || step.ticks === true || state === "changed",
+      }
+    })
     if (steps.length === 0) return []
     const must = steps.filter((step) => !step.optional)
     const counted = must.length === 0 ? steps : must
@@ -194,17 +211,16 @@ export function newlyProved(
 }
 
 /**
- * What the person has to look at: changed steps, and steps never done of features they use or eido
- * needs. The same list resumes a setup that was left halfway and shows what an update brought. A
- * step done once whose check says no now is left out: that is a problem, or a choice they made.
+ * What the person has to look at, one after the other: steps that changed or were added to what
+ * they use, and steps never done of what eido needs. A feature begun and never finished is not in
+ * it, nor one never turned on: those stand in the list, for whoever looks. A step done once whose
+ * check says no now is left out too: that is a problem, or a choice they made.
  */
 export function forYou(
   views: readonly FeatureView[],
   records: readonly StepRecord[]
 ): { feature: FeatureView; step: StepView }[] {
-  const once = new Set(
-    records.filter(({ state }) => state === "done").map(({ step }) => step)
-  )
+  const once = doneOnce(records)
   return views.flatMap((feature) =>
     feature.steps
       .filter(
@@ -213,7 +229,7 @@ export function forYou(
           (step.state === "todo" &&
             !step.optional &&
             !once.has(stepKey(feature.id, step.id)) &&
-            (feature.needed || feature.state === "part"))
+            (feature.needed || step.changed !== undefined))
       )
       .map((step) => ({ feature, step }))
   )
@@ -279,13 +295,22 @@ export function wordsOf(
 /**
  * The problems: what does not work before what will stop working and what is only worth knowing;
  * then what eido needs, then the list's order. One whose cause is in the list is left out, and so
- * is a note about something that is not set up at all.
+ * is a note about something that is not set up at all. Without `records`, as in the terminal, a step
+ * counts as never done.
  */
 export function problems(
   features: readonly SetupFeature[],
-  facts: readonly Fact[]
+  facts: readonly Fact[],
+  records: readonly StepRecord[] = []
 ): Problem[] {
   const known = byCheck(facts)
+  const once = doneOnce(records)
+  const neverDone = ({ id, steps }: SetupFeature, fix: SetupAction): boolean =>
+    steps.some(
+      (step) =>
+        JSON.stringify(step.action) === JSON.stringify(fix) &&
+        !once.has(stepKey(id, step.id))
+    )
   const levels = new Map(
     features.flatMap((feature) =>
       feature.checks.map(
@@ -305,9 +330,14 @@ export function problems(
       const fact = known.get(check.id)
       const words = wordsFor(check, known)
       if (fact === undefined || words === undefined) continue
-      const { level } = words
-      if (level === "ok" || level === "off") continue
-      if (explained(check, level)) continue
+      if (words.level === "ok" || words.level === "off") continue
+      if (explained(check, words.level)) continue
+      const level =
+        words.unfinished === true &&
+        words.fix !== undefined &&
+        neverDone(feature, words.fix)
+          ? "note"
+          : words.level
       found.push({
         rank: [LEVELS[level], feature.needed === true ? 0 : 1, order],
         problem: {

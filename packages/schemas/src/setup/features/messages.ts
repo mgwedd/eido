@@ -118,6 +118,7 @@ export const messages = defineFeature({
           says: "The Messages reader works, but you have not picked a conversation.",
           means: "It looks connected, and eido reads no text.",
           fix: choose,
+          unfinished: true,
         },
         unsigned: {
           level: "warn",

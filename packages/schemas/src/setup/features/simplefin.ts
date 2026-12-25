@@ -76,6 +76,7 @@ export const simplefin = defineFeature({
             label: "Turn on",
             settings: [{ key: "EIDO_GATE_SIMPLEFIN", value: "1" }],
           },
+          unfinished: true,
         },
       },
     },

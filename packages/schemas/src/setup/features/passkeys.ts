@@ -39,6 +39,7 @@ export const passkeys = defineFeature({
         label: "See how recovery works",
         thing: "recovery",
       },
+      firstTime: true,
     },
     {
       id: "second",

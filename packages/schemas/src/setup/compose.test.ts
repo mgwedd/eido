@@ -42,7 +42,11 @@ describe("composeSetup", () => {
     expect(stepOf(setup, "proton-mail/bridge-start")?.state).toBe("done")
     expect(stepOf(setup, "proton-mail/trust")?.state).toBe("skipped")
     expect(stepOf(setup, "proton-mail/password")?.state).toBe("todo")
-    expect(setup.forYou).toContain("proton-mail/password")
+    // Begun and not finished: it stands in the list, and nobody is led there.
+    expect(setup.features.find(({ id }) => id === "proton-mail")?.state).toBe(
+      "part"
+    )
+    expect(setup.forYou).not.toContain("proton-mail/password")
     expect(setup.problems).toEqual([
       {
         check: "proton-mail.connection",
@@ -67,6 +71,83 @@ describe("composeSetup", () => {
         at: AT,
       },
     ])
+  })
+
+  /** An owner's Mac from before there was a guided setup, right after the update that brings it. */
+  const LONG_AGO = [
+    fact("mac.filevault", "on"),
+    fact("mac.login-agent", "on"),
+    fact("vault.keychain", "ready"),
+    fact("phone-access.tailscale", "running"),
+    fact("phone-access.address", "ok"),
+    fact("passkeys.count", "one"),
+    fact("alerts.sender", "set"),
+    fact("alerts.devices", "none"),
+    fact("backup.setup", "no-password"),
+    fact("model.file", "ready"),
+    fact("model.server", "answering"),
+    fact("profile.person", "set"),
+    fact("claude.relay", "answering"),
+    fact("claude.link", "connected"),
+    fact("access.defaults", "waiting"),
+  ]
+
+  test("an owner of long standing is asked only what the update brought", () => {
+    const setup = composeSetup(features, mac(), LONG_AGO)
+    expect(setup.settled).toBe(true)
+    expect(setup.forYou).toEqual(["access/defaults"])
+    // Shown once, long ago, and nothing can prove that it was kept.
+    expect(stepOf(setup, "passkeys/recovery-key")).toBeUndefined()
+    expect(setup.features.find(({ id }) => id === "passkeys")?.state).toBe("on")
+    // What they never finished is worth knowing, and no fault.
+    expect(setup.problems.map(({ level }) => level)).not.toContain("warn")
+    expect(setup.problems.map(({ check }) => check)).toEqual(
+      expect.arrayContaining(["alerts.devices", "backup.setup"])
+    )
+  })
+
+  test("what broke is a problem again once it had been set up", () => {
+    const done = { version: 1, state: "done" as const, at: AT }
+    const setup = composeSetup(
+      features,
+      mac({ records: [{ step: "alerts/device", ...done }] }),
+      LONG_AGO
+    )
+    expect(
+      setup.problems.find(({ check }) => check === "alerts.devices")?.level
+    ).toBe("warn")
+  })
+
+  test("someone new is led through what eido needs, and is through once eido knows them", () => {
+    const fresh = LONG_AGO.filter(
+      ({ check }) => !/^(model|profile|claude|access)/.test(check)
+    )
+    const at = (...more: Fact[]) =>
+      composeSetup(features, mac(), [
+        ...fresh,
+        fact("access.defaults", "nobody"),
+        ...more,
+      ])
+    const first = at(fact("model.file", "missing"))
+    expect(first.settled).toBe(false)
+    expect(first.forYou).toEqual([
+      "passkeys/recovery-key",
+      "model/download",
+      "model/keep-running",
+      "profile/who",
+    ])
+    expect(at(fact("profile.person", "set")).settled).toBe(true)
+    // Leaving the last step for later is an answer too.
+    const left = composeSetup(
+      features,
+      mac({
+        records: [
+          { step: "profile/who", version: 1, state: "skipped", at: AT },
+        ],
+      }),
+      fresh
+    )
+    expect(left.settled).toBe(true)
   })
 
   test("leaves out the steps of another kind of computer", () => {

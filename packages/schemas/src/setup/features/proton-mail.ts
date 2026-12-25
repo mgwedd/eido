@@ -172,6 +172,7 @@ export const protonMail = defineFeature({
           says: "eido knows your account, but not yet this Bridge.",
           means: "It does not give the password to a Bridge it does not know.",
           fix: trust,
+          unfinished: true,
         },
         "not-read": {
           level: "warn",

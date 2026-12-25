@@ -107,6 +107,7 @@ export const files = defineFeature({
           says: "You picked folders, but eido was never told to read them.",
           means: "Nothing in them turns up in an answer.",
           fix: turnOnReading,
+          unfinished: true,
         },
       },
     },

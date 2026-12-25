@@ -72,6 +72,7 @@ export const alerts = defineFeature({
           says: "No device gets eido's alerts.",
           means: "Something can wait for you without you knowing.",
           fix: thisDevice,
+          unfinished: true,
         },
       },
     },

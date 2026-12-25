@@ -84,6 +84,7 @@ export const iphone = defineFeature({
           means:
             "Allow notifications for eido in the iPhone's settings, then open the app.",
           fix: setUpAlerts,
+          unfinished: true,
         },
       },
     },

@@ -106,6 +106,7 @@ export const apple = defineFeature({
           says: "eido is allowed to read your calendars, but was never told to.",
           means: "It looks connected, and no event comes in.",
           fix: readAll,
+          unfinished: true,
         },
       },
     },

@@ -134,6 +134,7 @@ export const claude = defineFeature({
           says: "eido has no link to the relay yet.",
           means: lost,
           fix: newLink,
+          unfinished: true,
         },
         refused: {
           level: "warn",
