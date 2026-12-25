@@ -43,7 +43,7 @@ struct ActivityThingView: View {
         switch story.ending {
         case .altered:
             AlteredView(
-                copy: story.copy, kind: story.item?.kind ?? "", isIdle: isIdle, again: again,
+                copy: story.copy, kind: story.item?.kind ?? "", isIdle: isIdle, isDemo: session.isDemo, again: again,
                 discard: { kind in Task { await changes.discard(id, kind: kind) } })
         case .notRun(let item):
             ActivityNotRunView(

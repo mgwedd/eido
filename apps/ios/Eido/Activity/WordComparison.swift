@@ -90,6 +90,80 @@ enum WordComparison {
         }
     }
 
+    // MARK: On screen
+
+    /// The runs as they are put on screen, with what a person can't see written out.
+    static func written(_ runs: [ComparedRun]) -> [ComparedRun] {
+        runs.map { ComparedRun(text: $0.shown, isChanged: $0.isChanged) }
+    }
+
+    private static func joined(_ runs: [ComparedRun]) -> String { runs.map(\.text).joined() }
+
+    /// What a card shows of written runs, or nil when all of them are short enough. Long stretches that
+    /// did not change are cut to their ends first, and what is left as an approval cuts a long text.
+    static func excerpt(_ runs: [ComparedRun]) -> [ComparedRun]? {
+        guard ApprovalText.excerpt(joined(runs)) != nil else { return nil }
+        let near = abridged(runs)
+        let text = joined(near)
+        guard let cut = ApprovalText.excerpt(text) else { return near }
+        // The start of the cut text has no blank space before it, and one mark after it.
+        let blank = text.unicodeScalars.prefix { $0.properties.isWhitespace }.count
+        var walk = RunWalk(near)
+        return walk.take(blank + cut.start.unicodeScalars.count - 1) + [ComparedRun(text: "\u{2026}", isChanged: false)]
+    }
+
+    /// Written runs in pieces small enough to draw one at a time, cut where an approval cuts a long text.
+    static func pieces(_ runs: [ComparedRun]) -> [[ComparedRun]] {
+        var walk = RunWalk(runs)
+        return ApprovalText.pieces(joined(runs)).map { piece in
+            let part = walk.take(piece.unicodeScalars.count)
+            walk.passLineBreak()
+            return part
+        }
+    }
+
+    /// Goes along runs from their start to their end, once.
+    private struct RunWalk {
+        private var runs: ArraySlice<ComparedRun>
+        /// What is left of the first of them.
+        private var rest: Substring.UnicodeScalarView
+
+        init(_ runs: [ComparedRun]) {
+            self.runs = runs.filter { !$0.text.isEmpty }[...]
+            rest = Self.scalars(self.runs.first)
+        }
+
+        private static func scalars(_ run: ComparedRun?) -> Substring.UnicodeScalarView {
+            Substring(run?.text ?? "").unicodeScalars
+        }
+
+        mutating func take(_ size: Int) -> [ComparedRun] {
+            var taken: [ComparedRun] = []
+            var left = size
+            while left > 0, let run = runs.first {
+                let part = rest.prefix(left)
+                taken.append(ComparedRun(text: String(part), isChanged: run.isChanged))
+                let count = part.count
+                left -= count
+                pass(count)
+            }
+            return taken
+        }
+
+        mutating func passLineBreak() {
+            if rest.first == "\n" { pass(1) }
+        }
+
+        private mutating func pass(_ count: Int) {
+            rest = rest.dropFirst(count)
+            guard rest.isEmpty else { return }
+            runs = runs.dropFirst()
+            rest = Self.scalars(runs.first)
+        }
+    }
+
+    // MARK: Comparing
+
     private struct Span {
         var a: Range<Int>
         var b: Range<Int>
