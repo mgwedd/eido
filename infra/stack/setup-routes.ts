@@ -287,17 +287,20 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
       files.replace(runFile(old, "setting-trying"), formatTried(tried))
       write()
     }
-    const tryChange = async (): Promise<void> => {
+    /** Whether the try is over; not when an update took over before the parts proved the setting. */
+    const tryChange = async (): Promise<boolean> => {
       // `stack:stop` ran since the reply: the settings are read at the next start.
-      if (isStopped(old)) return
+      if (isStopped(old)) return true
       // Owed from here on, so a stop, which settles it, is seen at each step.
       oweStart(old)
       const failure = await started(changed, names)
-      if (!owesStart(old)) return
+      if (!owesStart(old)) return true
       if (failure === undefined) {
         settleStart(old)
+        // The update starts eido next, and that start takes the setting back.
+        if (deps.stack.updateTurn() === "wait") return false
         forget(old, "setting-put-back")
-        return
+        return true
       }
       deps.log(`setup | ${failure}; putting the old settings back`)
       let back = old
@@ -313,10 +316,10 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
       if ((await started(back, names)) === undefined) settleStart(old)
       // What ran before starts as it was. The next start takes the setting back.
       if (damaged !== undefined) throw damaged
+      return true
     }
     return await afterReply(tryIt, async () => {
-      await tryChange()
-      forget(old, "setting-trying")
+      if (await tryChange()) forget(old, "setting-trying")
     })
   }
 

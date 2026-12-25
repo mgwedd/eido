@@ -429,6 +429,29 @@ describe("POST /setup/settings", () => {
     expect(t.w.files.get(SETTINGS)).not.toContain(RELAY.key)
   })
 
+  it("takes a setting back at the next start when an update took over before it was proved", async () => {
+    const t = setup()
+    await t.start()
+    let turn: "go" | "wait" = "go"
+    t.w.deps.updateTurn = () => turn
+    const { launch } = t.w.deps
+    t.w.deps.launch = (spec, launchOptions) => {
+      if (t.w.files.has(TRYING)) turn = "wait"
+      return launch(spec, launchOptions)
+    }
+    await t.post("settings", { set: [RELAY] })
+    await t.supervisor.settled()
+    expect(t.w.files.get(SETTINGS)).toContain(RELAY.key)
+    // Core was not started any more, and the update stops what still runs.
+    expect(Object.keys(t.pids())).toEqual(["web"])
+    turn = "go"
+    await main(["stop"], t.w.deps)
+    expect(await main(["boot"], t.w.deps)).toBe(0)
+    expect(t.w.files.get(SETTINGS)).not.toContain(RELAY.key)
+    expect(t.w.files.has(TRYING)).toBe(false)
+    expect(t.envOf("gate")[RELAY.key]).toBeUndefined()
+  })
+
   it("lets one change through at a time", async () => {
     const t = setup()
     await t.start()

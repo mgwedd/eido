@@ -1,11 +1,13 @@
 // What eido can put right by itself (ADR 0025): each repair is safe to run twice, and brings back only
 // what the owner has set up. `apply-routes` opens eido's own address again, also after a start with
-// `--no-serve`. The app, behind a passkey, and `pnpm stack:doctor --fix` run one when asked. The supervisor's minute timer runs two
-// without asking: a crashed process (`heal`, cli.ts) and old versions. Serve routes that are gone wait
-// for the button, since nothing tells a route Tailscale lost from one the owner took away. None runs
-// while an update does. After `pnpm stack:stop`, and while eido's settings cannot be read, only the two that start
-// nothing do: a part must not start without a limit the owner set, and the copies an update left hold
-// what the owner may have deleted since, so their week ends whether eido runs or not.
+// `--no-serve`. The app, behind a passkey, and `pnpm stack:doctor --fix` run one when asked. The
+// supervisor's minute timer runs two without asking: a crashed process (`heal`, cli.ts) and old
+// versions. Serve routes that are gone wait for the button, since nothing tells a route Tailscale
+// lost from one the owner took away. While an update runs or was cut off only damaged settings are
+// mended, since it cannot be finished without them. After `pnpm stack:stop`, and while eido's settings
+// cannot be read, only the two that start nothing run: a part must not start without a limit the
+// owner set, and the copies an update left hold what the owner may have deleted since, so their week
+// ends whether eido runs or not.
 import type { Repair } from "@eido/schemas"
 
 import {
@@ -71,7 +73,7 @@ export function repairRefusal(
 
 /** Runs one repair and remembers it when it changed something. */
 export async function repair(deps: Repairs, name: Repair): Promise<boolean> {
-  if (deps.updating())
+  if (deps.updating() && name !== "mend-settings")
     throw new RepairRefused("busy", "an update is running; it starts eido")
   const refusal = repairRefusal(deps, name)
   if (refusal !== undefined) throw refusal

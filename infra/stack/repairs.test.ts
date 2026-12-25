@@ -75,10 +75,10 @@ describe("repair", () => {
   })
 })
 
-it("mends the settings also while they stop everything else", async () => {
+it("mends the settings also while they stop everything else, an update that was cut off too", async () => {
   const t = setup(
     { "mend-settings": () => true },
-    { stopped: true, unreadable: new Error("line 3") }
+    { updating: true, stopped: true, unreadable: new Error("line 3") }
   )
   expect(await repair(t.repairs, "mend-settings")).toBe(true)
   expect(t.ran).toEqual(["mend-settings"])
