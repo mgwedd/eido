@@ -528,7 +528,10 @@ export function ReplyBox({
 
   return (
     <>
-      <FlowLine from="You" to={waiter.who} mark={markOf(phase)} />
+      {/* In a card the row over it says to whom, so the line only says what became of it. */}
+      {full || phase.step === "done" ? (
+        <FlowLine from="You" to={waiter.who} mark={markOf(phase)} />
+      ) : null}
       {preparation === null ? null : <Gist preparation={preparation} />}
       {children}
       <div
