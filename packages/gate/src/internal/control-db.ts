@@ -447,15 +447,8 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TRIGGER altered_resends_decided AFTER UPDATE OF state ON intents WHEN NEW.state IN ('approved', 'rejected') BEGIN DELETE FROM approved_payloads WHERE intent_id IN (SELECT original_id FROM altered_resends WHERE intent_id = NEW.id); END;
    CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
    CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
-  // The owner-signed routines (ADR 0025). Read only after their policy.set approval on target
-  // routines, its audit row and the chain verify, and only if it is the latest.
-  `CREATE TABLE approved_routines (
-     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-     payload_json TEXT NOT NULL,
-     payload_hash TEXT NOT NULL,
-     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
-   ) STRICT;`,
-  // What the gate keeps beside the routines (ADR 0025). routine_since says from when a routine
+  // What the gate keeps beside the routines (ADR 0026), which are a row of control_narrowed.
+  // routine_since says from when a routine
   // counts: nothing from before then starts it. routine_intents names the one intent each step of
   // a run proposed, with the routine's name as it was then and the hash of its steps; its key is
   // what makes a step propose once only. subject is what a mail or a bill was about, NULL for a

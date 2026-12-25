@@ -1,7 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
   FIRST_ROUTINES,
-  onlyStops,
   routinesProblem,
   validateGateRoutinesValue,
 } from "@eido/schemas"
@@ -16,16 +15,20 @@ import {
   controlTransaction,
   withControlView,
 } from "../control-checkpoint"
-import { latestSignature, storeNarrowing } from "../narrowing"
-import { OpensAccess, ownerTable, OwnerTableUnverified } from "../owner-table"
+import {
+  NarrowingUnverified,
+  storedNarrowing,
+  storeNarrowing,
+} from "../narrowing"
 import { letGoChanged } from "./record"
 import { takeSuggested } from "./suggestions"
-import { wordsProblem } from "./words"
+import { unsendable, wordsProblem } from "./words"
 
-// The owner's routines as the gate holds them (ADR 0025): the whole list, signed with the passkey.
-// Pausing or deleting one only ever stops things, so it takes a tap and is kept beside the signed
-// list like any other narrowing (ADR 0023). Until the owner signs a list, and while a stored one
-// does not verify, eido's own first routines are in force and nothing else.
+// The owner's routines as the gate holds them (ADR 0026): the whole list, in one row the protected
+// record covers. Only the owner's session stores one, and it takes a tap: a routine has no access
+// of its own, the rules the owner signed decide each step when it runs, and each email waits for
+// the passkey whatever they say (run.ts). Until the owner saves a list, and while a stored one does
+// not verify, eido's own first routines are in force and nothing else.
 
 const TARGET = "routines"
 
@@ -37,36 +40,38 @@ export class RoutinesStale extends Error {
   }
 }
 
+/** A list the gate refuses to store. The message is safe to show the owner. */
+export class RoutinesInvalid extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "RoutinesInvalid"
+  }
+}
+
 /** Long before any eido ran, so an update on a day still makes that day's brief. */
 const FIRST_SINCE = "2020-01-01T00:00:00.000Z"
 
-export const routinesTable = ownerTable<GateRoutinesValue>({
-  target: TARGET,
-  table: "approved_routines",
-  action: "routines.changed",
-  name: "routines",
-  validate: validateGateRoutinesValue,
-  problem: ({ routines }) =>
-    routinesProblem(routines) ??
-    routines.map(wordsProblem).find((problem) => problem !== undefined),
-  current: (db, { routines, replaces }) => {
-    const before = routinesState(db).routines
-    if (replaces !== routinesHash(before)) throw new RoutinesStale()
-    settle(db, before, routines)
-  },
-  narrower: (before, after) => onlyStops(before.routines, after.routines),
-  empty: { routines: [...FIRST_ROUTINES], replaces: "0".repeat(64) },
-})
-
 export type RoutinesState = {
-  /** Whether the stored routines match what the owner signed and stopped. */
+  /** Whether the stored routines are the ones the owner saved. */
   verified: boolean
   routines: readonly GateRoutineInForce[]
 }
 
-const FIRST: RoutinesState = {
-  verified: false,
-  routines: FIRST_ROUTINES.map((routine) => ({ routine, since: FIRST_SINCE })),
+const FIRST: readonly GateRoutineInForce[] = FIRST_ROUTINES.map((routine) => ({
+  routine,
+  since: FIRST_SINCE,
+}))
+
+function checked(value: unknown): GateRoutinesValue {
+  const parsed = validateGateRoutinesValue(value)
+  if (!parsed.ok)
+    throw new RoutinesInvalid(parsed.errors.slice(0, 3).join("; "))
+  const { routines } = parsed.value
+  const problem =
+    routinesProblem(routines) ??
+    routines.map(wordsProblem).find((found) => found !== undefined)
+  if (problem !== undefined) throw new RoutinesInvalid(problem)
+  return parsed.value
 }
 
 /** When each routine in force began to count. */
@@ -77,37 +82,40 @@ function sinceOf(db: DatabaseSync): (id: string) => string {
       .all()
       .map((row) => [String(row["routine_id"]), String(row["since"])])
   )
-  const signed = latestSignature(db, TARGET)
-  // A row that went missing must not let anything from before the signature start a routine.
-  const signedAt =
-    signed === undefined
-      ? FIRST_SINCE
-      : String(
-          db
-            .prepare("SELECT used_at FROM control_approvals WHERE id = ?")
-            .get(signed.id)?.["used_at"]
-        )
-  return (id) => kept.get(id) ?? signedAt
-}
-
-function verifiedRoutines(db: DatabaseSync): GateRoutineInForce[] {
-  return withControlView(db, () => {
-    const { routines } = routinesTable.approved(db)
-    const since = sinceOf(db)
-    return routines.map((routine) => ({ routine, since: since(routine.id) }))
-  })
+  // A row that went missing must not let anything from before the last change start a routine.
+  const saved = String(
+    db
+      .prepare(
+        "SELECT ts FROM audit_log WHERE seq = (SELECT audit_seq FROM control_narrowed WHERE target = ?)"
+      )
+      .get(TARGET)?.["ts"]
+  )
+  return (id) => kept.get(id) ?? saved
 }
 
 /** The routines in force. Never throws for a list that does not verify: that one counts for nothing. */
 export function routinesState(db: DatabaseSync): RoutinesState {
   try {
-    return { verified: true, routines: verifiedRoutines(db) }
+    return withControlView(db, () => {
+      const stored = storedNarrowing(db, TARGET)
+      if (stored === undefined) return { verified: true, routines: FIRST }
+      const { routines } = checked(stored)
+      const since = sinceOf(db)
+      return {
+        verified: true,
+        routines: routines.map((routine) => ({
+          routine,
+          since: since(routine.id),
+        })),
+      }
+    })
   } catch (error) {
     if (
       error instanceof ControlStateError ||
-      error instanceof OwnerTableUnverified
+      error instanceof NarrowingUnverified ||
+      error instanceof RoutinesInvalid
     )
-      return FIRST
+      return { verified: false, routines: FIRST }
     throw error
   }
 }
@@ -146,26 +154,21 @@ function settle(
   takeSuggested(db, after, now)
 }
 
-/**
- * Pauses or deletes routines, with no signature. Refused when anything in the list would do more
- * than it does now, and when the list in force cannot be verified.
- */
-export function stopRoutines(db: DatabaseSync, value: unknown): void {
-  const parsed = routinesTable.checked(value)
-  const unchanged = payloadHash(parsed.routines) === parsed.replaces
-  if (unchanged && routinesHash(verifiedRoutines(db)) === parsed.replaces)
-    return
-  controlTransaction(db, "narrowing", () => {
-    const before = verifiedRoutines(db)
-    if (parsed.replaces !== routinesHash(before)) throw new RoutinesStale()
-    if (
-      !onlyStops(
-        before.map(({ routine }) => routine),
-        parsed.routines
-      )
+/** Stores the owner's whole list in place of the one it was made from. */
+export async function saveRoutines(
+  db: DatabaseSync,
+  value: unknown
+): Promise<void> {
+  const next = checked(value)
+  const garbled = await unsendable(next.routines)
+  if (garbled !== undefined)
+    throw new RoutinesInvalid(
+      `${garbled}: Gmail would not send this email exactly as written; use simpler characters or shorter lines`
     )
-      throw new OpensAccess("routines")
-    storeNarrowing(db, TARGET, parsed)
-    settle(db, before, parsed.routines)
+  controlTransaction(db, "narrowing", () => {
+    const { routines: before } = routinesState(db)
+    if (next.replaces !== routinesHash(before)) throw new RoutinesStale()
+    storeNarrowing(db, TARGET, next)
+    settle(db, before, next.routines)
   })
 }

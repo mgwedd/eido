@@ -251,7 +251,7 @@ export interface ApiDeps {
     request: AccessTryRequest,
     signal: AbortSignal
   ) => Promise<AccessTryAnswer>
-  /** The owner's routines (ADR 0025). When absent, `/routines` is not served. */
+  /** The owner's routines (ADR 0026). When absent, `/routines` is not served. */
   routines?: RoutineRoutes
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps

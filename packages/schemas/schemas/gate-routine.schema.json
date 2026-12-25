@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateRoutine",
-  "description": "One routine: when, what to do, and whether the owner is alerted (ADR 0025). It has no access of its own.",
+  "description": "One routine: when, what to do, and whether the owner is alerted (ADR 0026). It has no access of its own.",
   "type": "object",
   "properties": {
     "id": {

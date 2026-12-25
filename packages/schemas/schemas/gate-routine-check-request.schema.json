@@ -18,6 +18,13 @@
     },
     "intent": {
       "type": "object"
+    },
+    "date": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 10,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "The owner's date now, for the blanks of a run that mail or a bill started. A run by the clock has its date in its slot."
     }
   },
   "required": ["routine", "slot", "step"],

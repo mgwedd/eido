@@ -7,7 +7,7 @@ import { canonicalize, payloadHash } from "../canonical"
 import { atomically } from "../transaction"
 import { wordsProblem } from "./words"
 
-// Routines a remote assistant suggested (ADR 0025). A suggestion is only something to show the
+// Routines a remote assistant suggested (ADR 0026). A suggestion is only something to show the
 // owner: no run, list or check reads it, and turning it on is the owner's own signature on a list
 // that holds it.
 
@@ -148,7 +148,7 @@ export function declineSuggested(db: DatabaseSync, id: string): boolean {
   })
 }
 
-/** A suggestion whose routine the owner signed, as it was or changed, waits no longer. */
+/** A suggestion whose routine the owner turned on, as it was or changed, waits no longer. */
 export function takeSuggested(
   db: DatabaseSync,
   routines: readonly GateRoutine[],

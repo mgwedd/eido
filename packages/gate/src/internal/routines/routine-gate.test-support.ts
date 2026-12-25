@@ -17,7 +17,7 @@ import type { Policy } from "../policy"
 import { dataPlaneHandler } from "../routes"
 import type { GateState } from "../routes"
 import { MAIL_OPS, manifest, THINGS_OPS, WEBAUTHN } from "../test-fixtures"
-import { routinesHash, routinesState, routinesTable } from "./table"
+import { routinesHash, routinesState, saveRoutines } from "./table"
 
 // A gate with a landlord to write to: made-up people, Gmail and Things pinned, one passkey.
 
@@ -92,8 +92,8 @@ export type RoutineGate = GuardedGate & {
   state: Partial<GateState>
   /** The intents the gate was asked to run. */
   ran: string[]
-  /** Signs this whole list in place of the one in force. */
-  signRoutines: (routines: GateRoutine[]) => void
+  /** Saves this whole list in place of the one in force. */
+  save: (routines: readonly GateRoutine[]) => Promise<void>
   /** One request to the data plane, as core sends it. */
   ask: (method: "GET" | "POST", path: string, body?: unknown) => Promise<Reply>
   propose: (
@@ -146,12 +146,11 @@ export function routineGate(): RoutineGate {
     policy,
     state,
     ran,
-    signRoutines: (routines: GateRoutine[]) => {
-      guarded.set(routinesTable, {
+    save: (routines: readonly GateRoutine[]) =>
+      saveRoutines(guarded.db, {
         routines,
         replaces: routinesHash(routinesState(guarded.db).routines),
-      })
-    },
+      }),
     ask,
     propose: (routineId: string, request: GateRoutineProposeRequest) =>
       ask("POST", `/routines/${routineId}/propose`, request),

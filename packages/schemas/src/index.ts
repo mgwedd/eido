@@ -317,8 +317,6 @@ export {
   validateGateRoutineSuggestion,
   validateGateRoutineSuggestionAnswer,
   validateGateRoutineWhen,
-  validateGateRoutinesCompletion,
-  validateGateRoutinesPrepared,
   validateGateRoutinesValue,
   validateGateRoutinesView,
   validateRoutineWhy,
@@ -542,7 +540,6 @@ export {
   BRIEF_ROUTINE,
   FIRST_ROUTINES,
   fromPeople,
-  onlyStops,
   routineProblem,
   routinesProblem,
 } from "./routines/model"

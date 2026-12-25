@@ -6,8 +6,8 @@ import { GMAIL_CONNECTOR, gmailSendsExactly } from "../gmail-writers"
 import type { MailSender } from "../mail-senders"
 import { unseenProblem } from "../unseen"
 
-// The owner's own words in a routine (ADR 0025), and the change they become. Only the gate fills
-// them in, from the routine the owner signed and the date of the run, so neither core nor anything
+// The owner's own words in a routine (ADR 0026), and the change they become. Only the gate fills
+// them in, from the routine the owner saved and the date of the run, so neither core nor anything
 // core has read has a say in them.
 
 type EmailStep = Extract<GateRoutineStep, { do: "email" }>
@@ -111,7 +111,7 @@ function stepProblem(step: GateRoutineStep): string | undefined {
 }
 
 /**
- * Why a routine's words cannot be signed, or undefined: something the owner would not see in them,
+ * Why a routine's words cannot be saved, or undefined: something the owner would not see in them,
  * an address eido cannot send to, or a text no run could send. The blanks are checked before this.
  */
 export function wordsProblem(routine: GateRoutine): string | undefined {

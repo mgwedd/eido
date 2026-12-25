@@ -16,6 +16,8 @@ import {
   transition,
 } from "../intents"
 import { auditRows, passkeyApprover, sample } from "../test-fixtures"
+import { storeNarrowing } from "../narrowing"
+import { controlTransaction } from "../control-checkpoint"
 import { routineOf, routineProposals } from "./record"
 import {
   daily,
@@ -28,7 +30,7 @@ import {
   routineGate,
 } from "./routine-gate.test-support"
 import type { RoutineGate } from "./routine-gate.test-support"
-import { routinesHash, routinesState, stopRoutines } from "./table"
+import { routinesHash, routinesState } from "./table"
 
 let gate: RoutineGate
 let notified: number
@@ -62,13 +64,6 @@ function payloadOf(id: string): unknown {
 const counted = (table: string) =>
   Number(gate.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.["n"])
 
-function stop(routines: readonly GateRoutine[]): void {
-  stopRoutines(gate.db, {
-    routines,
-    replaces: routinesHash(routinesState(gate.db).routines),
-  })
-}
-
 const TODO: GateRoutineStep = {
   do: "todo",
   title: "Pay the rent for {month}",
@@ -90,7 +85,7 @@ const eidoRules = (act: 0 | 1 | 2): GateAccessRules => ({
 
 describe("GET /routines on the data plane", () => {
   it("answers with the routines in force, paused ones too", async () => {
-    gate.signRoutines([rentNote({ on: false })])
+    await gate.save([rentNote({ on: false })])
     expect(await gate.ask("GET", "/routines")).toEqual({
       status: 200,
       body: {
@@ -106,8 +101,8 @@ describe("GET /routines on the data plane", () => {
 })
 
 describe("a step in the owner's words", () => {
-  beforeEach(() => {
-    gate.signRoutines([rentNote()])
+  beforeEach(async () => {
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
   })
 
@@ -151,7 +146,7 @@ describe("a step in the owner's words", () => {
   })
 
   it("becomes a to-do that runs as the owner's rules let eido add one", async () => {
-    gate.signRoutines([routine([TODO], { when: daily })])
+    await gate.save([routine([TODO], { when: daily })])
     const { id, state } = resultOf(
       await gate.propose("rent-note", { slot: FEB, step: 0 })
     )
@@ -171,18 +166,33 @@ describe("a step in the owner's words", () => {
     expect(gate.ran).toEqual([id])
   })
 
-  it("fills in the day on this Mac and the bill's own date for an event", async () => {
-    gate.signRoutines([
+  it("fills in the owner's date and the bill's own for an event", async () => {
+    await gate.save([
       routine([{ do: "todo", title: "{date}: due {due}" }], {
         when: { type: "bill", daysBefore: 3, time: "09:00" },
       }),
     ])
     const { id } = resultOf(
-      await gate.propose("rent-note", { slot: "bill:7:2027-02-04", step: 0 })
+      await gate.propose("rent-note", {
+        slot: "bill:7:2027-02-04",
+        step: 0,
+        date: "2027-02-02",
+      })
     )
     expect(payloadOf(id)).toMatchObject({
-      args: { title: "February 1, 2027: due February 4, 2027" },
+      args: { title: "February 2, 2027: due February 4, 2027" },
     })
+    // Not a date it is nowhere on earth.
+    for (const date of ["2027-01-30", "2027-02-03"])
+      expect(
+        refusedAs(
+          await gate.propose("rent-note", {
+            slot: "bill:8:2027-02-04",
+            step: 0,
+            date,
+          })
+        )
+      ).toEqual([400, "invalid_request"])
   })
 })
 
@@ -191,7 +201,7 @@ describe("invariant: core cannot change the owner's words of an email or to-do s
     ["an email", rentNote().steps],
     ["a to-do", [TODO]],
   ])("refuses any text sent for %s", async (_what, steps) => {
-    gate.signRoutines([routine(steps)])
+    await gate.save([routine(steps)])
     at("2027-02-01T14:00:00.000Z")
     const before = counted("intents")
     for (const intent of [
@@ -212,7 +222,7 @@ describe("invariant: core cannot change the owner's words of an email or to-do s
   })
 
   it("does not take a flag that would change what is signed", async () => {
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
     const { id } = resultOf(
       await gate.propose("rent-note", {
@@ -225,11 +235,11 @@ describe("invariant: core cannot change the owner's words of an email or to-do s
   })
 
   it("takes the words as they are signed when they changed while the account was looked up", async () => {
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
     const { mailSenders } = gate.state
     gate.state.mailSenders = async () => {
-      gate.signRoutines([routine([{ do: "todo", title: "Other" }])])
+      await gate.save([routine([{ do: "todo", title: "Other" }])])
       return (await mailSenders?.()) ?? []
     }
     expect(
@@ -240,8 +250,8 @@ describe("invariant: core cannot change the owner's words of an email or to-do s
 })
 
 describe("what the model wrote", () => {
-  beforeEach(() => {
-    gate.signRoutines([routine([WRITE], { when: mailFromRowan })])
+  beforeEach(async () => {
+    await gate.save([routine([WRITE], { when: mailFromRowan })])
   })
 
   it("waits for the owner though the same change would run unasked", async () => {
@@ -328,7 +338,7 @@ describe("invariant: nothing a routine proposes by email ever runs unasked, unde
   it.each([0, 1, 2] as const)(
     "with every line for eido at %i and the dial wide open",
     async (act) => {
-      gate.signRoutines([
+      await gate.save([
         rentNote({ id: "own-words" }),
         routine([WRITE], { id: "written", when: mailFromRowan }),
       ])
@@ -359,7 +369,7 @@ describe("invariant: nothing a routine proposes by email ever runs unasked, unde
   )
 
   it("nor does a tap let the owner's own words go: they take the passkey", async () => {
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     gate.open(eidoRules(2))
     at("2027-02-01T14:00:00.000Z")
     const { id } = resultOf(
@@ -387,7 +397,7 @@ describe("invariant: approving one run's email approves no other run's", () => {
       ],
       { when: daily }
     )
-    gate.signRoutines([same])
+    await gate.save([same])
     const approve = passkeyApprover(gate.db)
     const stepOf = (id: string) => {
       const row = gate.db
@@ -421,8 +431,8 @@ describe("invariant: approving one run's email approves no other run's", () => {
 })
 
 describe("a step asked for twice", () => {
-  beforeEach(() => {
-    gate.signRoutines([rentNote()])
+  beforeEach(async () => {
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
   })
 
@@ -465,14 +475,14 @@ describe("a step asked for twice", () => {
     const { id } = resultOf(
       await gate.propose("rent-note", { slot: FEB, step: 0 })
     )
-    stop([rentNote({ on: false })])
+    await gate.save([rentNote({ on: false })])
     expect(
       resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 })).id
     ).toBe(id)
   })
 
   it("runs a to-do that was let go and never started, and never one that was", async () => {
-    gate.signRoutines([routine([TODO])])
+    await gate.save([routine([TODO])])
     const { id } = resultOf(
       await gate.propose("rent-note", { slot: FEB, step: 0 })
     )
@@ -481,10 +491,10 @@ describe("a step asked for twice", () => {
     gate.db
       .prepare("UPDATE intents SET state = 'approved' WHERE id = ?")
       .run(id)
-    stop([routine([TODO], { on: false })])
+    await gate.save([routine([TODO], { on: false })])
     resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 }))
     expect(gate.ran).toEqual([id])
-    gate.signRoutines([routine([TODO])])
+    await gate.save([routine([TODO])])
     resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 }))
     expect(gate.ran).toEqual([id, id])
     // Claimed, its outcome unknown: it may have been added.
@@ -503,7 +513,7 @@ describe("a step asked for twice", () => {
 
 describe("what the last run still has waiting", () => {
   it("is gone before the next one's exists, with the reason, for a time", async () => {
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
     const first = resultOf(
       await gate.propose("rent-note", { slot: FEB, step: 0 })
@@ -523,7 +533,7 @@ describe("what the last run still has waiting", () => {
   })
 
   it("goes also when the owner had edited it and not approved it", async () => {
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
     const first = resultOf(
       await gate.propose("rent-note", { slot: FEB, step: 0 })
@@ -542,7 +552,7 @@ describe("what the last run still has waiting", () => {
   })
 
   it("stays when it is about another mail, or from another step", async () => {
-    gate.signRoutines([routine([WRITE, WRITE], { when: mailFromRowan })])
+    await gate.save([routine([WRITE, WRITE], { when: mailFromRowan })])
     const ask = async (n: number, step: number, subject?: string) =>
       resultOf(
         await gate.propose("rent-note", {
@@ -564,7 +574,7 @@ describe("what the last run still has waiting", () => {
   })
 
   it("stays when the new run proposes nothing", async () => {
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
     const first = resultOf(
       await gate.propose("rent-note", { slot: FEB, step: 0 })
@@ -590,7 +600,7 @@ describe("invariant: a data-plane call can neither store, change nor start a rou
     return refusedAs(reply)
   }
 
-  it("refuses one that nobody signed, was deleted or is paused, and logs it", async () => {
+  it("refuses one that nobody turned on, was deleted or is paused, and logs it", async () => {
     at("2027-02-01T14:00:00.000Z")
     expect(await nothingStored("rent-note", FEB)).toEqual([409, "stopped"])
     expect(auditRows(gate.db).at(-1)).toMatchObject({
@@ -598,25 +608,23 @@ describe("invariant: a data-plane call can neither store, change nor start a rou
       action: "routine.refused.stopped",
       target: "rent-note",
     })
-    gate.signRoutines([rentNote()])
-    stop([rentNote({ on: false })])
+    await gate.save([rentNote()])
+    await gate.save([rentNote({ on: false })])
     expect(await nothingStored("rent-note", FEB)).toEqual([409, "stopped"])
-    stop([])
+    await gate.save([])
     expect(await nothingStored("rent-note", FEB)).toEqual([409, "stopped"])
   })
 
-  it("refuses a signed one while the stored list does not verify", async () => {
-    gate.signRoutines([rentNote()])
+  it("refuses a saved one while the stored list does not verify", async () => {
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
-    gate.db.exec("DELETE FROM approved_routines")
+    gate.db.exec("DELETE FROM control_narrowed")
     expect(await nothingStored("rent-note", FEB)).toEqual([409, "stopped"])
   })
 
   it.each([
     ["POST", "/routines"],
-    ["POST", "/routines/prepare"],
-    ["POST", "/routines/complete"],
-    ["POST", "/routines/stop"],
+    ["POST", "/routines/save"],
     ["POST", "/routines/suggestions/decline"],
     ["GET", "/routines/rent-note/propose"],
     ["POST", "/routines/Rent%20note/propose"],
@@ -653,7 +661,7 @@ describe("the runs a routine has", () => {
     refusedAs(await gate.propose("rent-note", { slot, step }))
 
   it("are on its own days, from the day it was turned on, up to today", async () => {
-    gate.signRoutines([routine([TODO], { when: daily })])
+    await gate.save([routine([TODO], { when: daily })])
     // One day of leeway, since the owner may live a day away from UTC.
     expect(await refusal("2027-01-18")).toEqual([409, "stopped"])
     resultOf(await gate.propose("rent-note", { slot: "2027-01-19", step: 0 }))
@@ -663,17 +671,17 @@ describe("the runs a routine has", () => {
     expect(await refusal("2027-01-22")).toEqual([400, "invalid_request"])
     // One that is past stays past.
     at("2027-01-22T14:00:00.000Z")
-    gate.signRoutines([routine([TODO, TODO], { when: daily })])
+    await gate.save([routine([TODO, TODO], { when: daily })])
     expect(await refusal("2027-01-20", 1)).toEqual([409, "stopped"])
     resultOf(await gate.propose("rent-note", { slot: "2027-01-21", step: 1 }))
 
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     expect(await refusal("2027-01-22")).toEqual([409, "stopped"])
     expect(await refusal("2027-02-30")).toEqual([400, "invalid_request"])
   })
 
   it("end with its last date", async () => {
-    gate.signRoutines([
+    await gate.save([
       routine([TODO], {
         when: daily,
         ends: { type: "date", date: "2027-01-20" },
@@ -696,7 +704,7 @@ describe("the runs a routine has", () => {
   })
 
   it("are started by what it says, and have its own steps", async () => {
-    gate.signRoutines([
+    await gate.save([
       routine(
         [{ do: "brief" }, { do: "ask", question: "What came in?" }, TODO],
         {
@@ -715,7 +723,7 @@ describe("the runs a routine has", () => {
   })
 
   it("are at most twenty a day when mail starts them", async () => {
-    gate.signRoutines([routine([TODO, TODO], { when: mailFromRowan })])
+    await gate.save([routine([TODO, TODO], { when: mailFromRowan })])
     for (let n = 1; n <= 20; n += 1)
       resultOf(await gate.propose("rent-note", { slot: mail(n), step: 0 }))
     expect(await refusal(mail(21))).toEqual([409, "limit"])
@@ -732,14 +740,14 @@ describe("why a step was not proposed", () => {
     refusedAs(await gate.propose("rent-note", { slot: TODAY, step: 0 }))
 
   it("is the rules, when they no longer let eido do it", async () => {
-    gate.signRoutines([rentNote({ when: daily })])
+    await gate.save([rentNote({ when: daily })])
     gate.open(eidoRules(0))
     expect(await refusal()).toEqual([403, "rules"])
     expect(counted("intents")).toBe(0)
   })
 
   it("is the account, when none can send", async () => {
-    gate.signRoutines([rentNote({ when: daily })])
+    await gate.save([rentNote({ when: daily })])
     gate.state.mailSenders = () =>
       Promise.resolve([{ connector: "proton-mail", address: "me@example.com" }])
     expect(await refusal()).toEqual([409, "account"])
@@ -748,33 +756,40 @@ describe("why a step was not proposed", () => {
   })
 
   it("is the connection, when it is off", async () => {
-    gate.signRoutines([routine([TODO], { when: daily })])
+    await gate.save([routine([TODO], { when: daily })])
     gate.db.exec("UPDATE connectors SET enabled = 0 WHERE name = 'things'")
     expect(await refusal()).toEqual([409, "connection"])
   })
 
   it("is that Gmail would not send it as it is", async () => {
-    gate.signRoutines([
-      routine(
-        [
-          {
-            do: "email",
-            account: "gmail",
-            to: ["rowan@hill.example"],
-            subject: "=?utf-8?q?Rent?=",
-            body: "Hello",
-          },
+    // As a list saved before eido knew this about Gmail.
+    const { routines } = routinesState(gate.db)
+    controlTransaction(gate.db, "narrowing", () => {
+      storeNarrowing(gate.db, "routines", {
+        replaces: routinesHash(routines),
+        routines: [
+          routine(
+            [
+              {
+                do: "email",
+                account: "gmail",
+                to: ["rowan@hill.example"],
+                subject: "=?utf-8?q?Rent?=",
+                body: "Hello",
+              },
+            ],
+            { when: daily }
+          ),
         ],
-        { when: daily }
-      ),
-    ])
+      })
+    })
     expect(await refusal()).toEqual([409, "failed"])
   })
 
   it("is the Keychain while it is locked, and core keeps the list it has", async () => {
-    gate.signRoutines([rentNote({ when: daily })])
+    await gate.save([rentNote({ when: daily })])
     gate.store.locked = true
-    expect(() => gate.signRoutines([])).toThrow()
+    await expect(gate.save([])).rejects.toThrow()
     expect(gate.denied()).toBe("keychain_locked")
     for (const reply of [
       await gate.ask("GET", "/routines"),
@@ -883,7 +898,7 @@ describe("POST /routines/:id/alert", () => {
   })
 
   it("alerts once for each run and kind, and an alert that fails changes nothing", async () => {
-    gate.signRoutines([rentNote({ alert: true })])
+    await gate.save([rentNote({ alert: true })])
     for (const [slot, about] of [
       [FEB, "result"],
       [FEB, "result"],
@@ -895,7 +910,7 @@ describe("POST /routines/:id/alert", () => {
   })
 
   it("keeps a result quiet when the owner wants it so, and never a step that did not run", async () => {
-    gate.signRoutines([rentNote({ alert: false })])
+    await gate.save([rentNote({ alert: false })])
     expect(refusedAs(await alert(FEB, "result"))).toEqual([409, "stopped"])
     expect((await alert(FEB, "not_run")).status).toBe(200)
     expect(told).toEqual(["not_run"])
@@ -903,7 +918,7 @@ describe("POST /routines/:id/alert", () => {
 
   it("alerts for no routine that is gone, and not without end", async () => {
     expect(refusedAs(await alert(FEB, "not_run"))).toEqual([409, "stopped"])
-    gate.signRoutines([rentNote({ when: mailFromRowan })])
+    await gate.save([rentNote({ when: mailFromRowan })])
     for (let n = 1; n <= 20; n += 1) await alert(mail(n), "not_run")
     expect(refusedAs(await alert(mail(21), "not_run"))).toEqual([409, "limit"])
     expect(told).toHaveLength(20)
@@ -916,7 +931,7 @@ describe("POST /routines/:id/alert", () => {
 
 describe("the routine behind a change", () => {
   it("is named as it was, also for the owner's edit, with when the last one was done", async () => {
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     at("2027-02-01T14:00:00.000Z")
     const first = resultOf(
       await gate.propose("rent-note", { slot: FEB, step: 0 })
@@ -942,7 +957,7 @@ describe("the routine behind a change", () => {
     at("2027-02-01T18:30:00.000Z")
     transition(gate.db, edited.intentId, "executed", "executor")
 
-    gate.signRoutines([rentNote({ name: "Rent" })])
+    await gate.save([rentNote({ name: "Rent" })])
     at("2027-03-01T14:00:00.000Z")
     const second = resultOf(
       await gate.propose("rent-note", { slot: MAR, step: 0 })
@@ -983,7 +998,7 @@ describe("the routine behind a change", () => {
 })
 
 it("keeps a run's day apart from the other routines'", async () => {
-  gate.signRoutines([
+  await gate.save([
     routine([TODO], { when: monthly(20) }),
     routine([TODO], { id: "other", when: monthly(20) }),
   ])

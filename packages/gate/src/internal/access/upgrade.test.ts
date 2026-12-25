@@ -116,7 +116,7 @@ function beforeTheUpdate(): void {
   const db = new DatabaseSync(gate.dbPath)
   db.exec(`DROP TABLE control_narrowed; DROP TABLE access_suggestions_declined;
     DROP TABLE approved_access_rules; DROP TABLE tap_approvals;
-    DROP TABLE approved_routines; DROP TABLE routine_since; DROP TABLE routine_intents;
+    DROP TABLE routine_since; DROP TABLE routine_intents;
     DROP TABLE routine_alerts; DROP TABLE routine_suggestions; DROP INDEX intents_edited_from;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
     DROP TRIGGER altered_resends_decided;
@@ -183,7 +183,7 @@ describe("a database from a newer eido", () => {
     expect(after.prepare("PRAGMA user_version").get()).toEqual({
       user_version: 99,
     })
-    after.exec("PRAGMA user_version = 38")
+    after.exec("PRAGMA user_version = 37")
     after.close()
     gate.start()
   })

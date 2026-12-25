@@ -396,6 +396,7 @@ describe("a bill that comes due", () => {
         id: "int_1",
         slot: `bill:${String(id)}:2027-01-20`,
         step: 0,
+        date: "2027-01-17",
         subject: `bill:${String(id)}`,
       },
     ])

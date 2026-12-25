@@ -64,7 +64,7 @@ describe("the owner's words on a run", () => {
   })
 })
 
-describe("words that cannot be signed", () => {
+describe("words that cannot be saved", () => {
   it("lets plain ones through, whatever the step", () => {
     expect(
       wordsProblem(

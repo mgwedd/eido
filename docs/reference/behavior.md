@@ -75,7 +75,7 @@ When someone wrote a password down in a mail, a text or a note, My day says so i
 
 ## Routines
 
-A routine is something eido does by itself: at a time that repeats, when mail from someone arrives or answers you, or before a bill is due (`docs/adr/0025-routines.md`). The morning brief is the one it starts with.
+A routine is something eido does by itself: at a time that repeats, when mail from someone arrives or answers you, or before a bill is due (`docs/adr/0026-routines.md`). The morning brief is the one it starts with.
 
 - **Turning one on, changing it or resuming it takes your passkey. Pausing and deleting take a tap.**
 - **A routine may do no more than eido may.** Each change it wants is decided by your access rules at that moment. A to-do runs if you let eido add those. An email waits for your passkey every single time. Anything the model wrote waits for you too.
@@ -147,7 +147,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 ## When a routine runs
 
-Core keeps the clock of the routines you signed (`packages/core/src/routines/`, `docs/adr/0025-routines.md`). It looks every minute, and asks the gate for each change.
+Core keeps the clock of the routines you signed (`packages/core/src/routines/`, `docs/adr/0026-routines.md`). It looks every minute, and asks the gate for each change.
 
 - **Times** are in your timezone, also when it changes. A time that the clocks skip in spring runs right after the gap, and one that comes twice in autumn runs once. Day 31 is the last day of a shorter month.
 - **Once for each day, mail or bill.** The run is written down before its first step, and each step before the next, so a restart goes on where it stopped and does nothing twice.

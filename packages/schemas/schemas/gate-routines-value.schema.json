@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateRoutinesValue",
-  "description": "What the owner signs when they turn on or change a routine: every routine they have, and the hash of the ones in force when they looked, so a signature never replaces a state the owner did not see. Pausing or deleting one sends the same shape without a signature.",
+  "description": "Body of POST /routines/save on the phone listener: every routine the owner has, and the hash of the ones in force when they looked, so a change never replaces a state the owner did not see.",
   "type": "object",
   "properties": {
     "routines": {

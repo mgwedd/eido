@@ -174,7 +174,7 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/core/src/access/ahead.test.ts",
     "invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another",
   ],
-  // The owner's routines (ADR 0025)
+  // The owner's routines (ADR 0026)
   [
     "packages/core/src/routines/events.test.ts",
     "invariant: a routine starts only for a sender eido can vouch for",
@@ -369,7 +369,7 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/altered-approval.test.ts",
     "invariant: a tap never approves what was altered and put up again, nor an edit of it",
   ],
-  // What a routine may do by itself (ADR 0025).
+  // What a routine may do by itself (ADR 0026).
   [
     "packages/schemas/src/routines/routines.test.ts",
     "invariant: only stopping a routine goes without a signature",

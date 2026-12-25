@@ -82,7 +82,7 @@ export type GateState = {
   db: DatabaseSync
   policy: Policy
   notifyPending?: () => void
-  /** Alerts that a run of a routine has something to show, or did not do a step (ADR 0025). */
+  /** Alerts that a run of a routine has something to show, or did not do a step (ADR 0026). */
   notifyRoutine?: RoutineRunState["notifyRoutine"]
   /** The accounts a routine's email can be sent from now; absent, none can. */
   mailSenders?: RoutineRunState["mailSenders"]
@@ -492,7 +492,7 @@ function readRoute(request: GateRequest, gate: GateState): Reply | undefined {
 }
 
 /**
- * The data-plane listener: the intent API, the steps of the routines in force (ADR 0025), POST
+ * The data-plane listener: the intent API, the steps of the routines in force (ADR 0026), POST
  * /audit, connector health, the settings toolkit's content-free reads and tool-call audit (ADR 0015) and, when Bridge is configured, the Proton
  * mail read routes (#195); nothing else.
  */

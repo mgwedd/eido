@@ -320,7 +320,7 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
 }
 
 /**
- * Core's view of the routines (ADR 0025): the ones in force, what a step would come to, and one step
+ * Core's view of the routines (ADR 0026): the ones in force, what a step would come to, and one step
  * or alert of a run. `propose` answers with the same intent when a step is asked for again. It
  * rejects with a GateRequestError whose `code` says why a step was not proposed, in the words of
  * RoutineWhy (`rules`, `connection`, `account`, `stopped`, `limit`, `failed`), or is

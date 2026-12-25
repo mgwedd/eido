@@ -141,7 +141,7 @@ export function connectorStoppedPayload(): string {
   return JSON.stringify({ v: 1, connector: "stopped" })
 }
 
-/** What an alert about a routine says (ADR 0025), and all it says. */
+/** What an alert about a routine says (ADR 0026), and all it says. */
 export type RoutineAlert = GateRoutineAlertRequest["about"]
 
 /**

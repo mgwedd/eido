@@ -300,7 +300,7 @@ BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
   ASK_LEANINGS_RESET_SQL,
   // The prepared reply of each thread with an open owed reply (#1417).
   REPLY_PREPARATIONS_SQL,
-  // The runs of the owner's routines (ADR 0025).
+  // The runs of the owner's routines (ADR 0026).
   ROUTINES_SCHEMA_SQL,
 ]
 

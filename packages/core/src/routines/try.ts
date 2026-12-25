@@ -13,12 +13,12 @@ import type {
   GateRoutineStep,
 } from "@eido/schemas"
 import { createMailReader, soonestBill, subjectOfBill } from "./events"
-import { subjectFacts } from "./run"
+import { ownDate, subjectFacts } from "./run"
 import { runAsk, runWrite, whyOf } from "./steps"
 import type { ModelStepDeps, StepSubject } from "./steps"
 import type { RoutineGate } from "./types"
 
-// One try of a routine that the owner is still writing (ADR 0025): the reading is done for real, and
+// One try of a routine that the owner is still writing (ADR 0026): the reading is done for real, and
 // the gate says what would become of each change. It writes nothing, here or in the gate: no run,
 // no record of what was read, no proposal.
 
@@ -103,6 +103,7 @@ async function tryStep(
       routine,
       slot,
       step: place,
+      ...ownDate(slot, deps.now(), deps.timezone),
       ...(intent === undefined ? {} : { intent }),
     })
   switch (step.do) {

@@ -9,7 +9,7 @@ import type { AccessFacts } from "../access/groups"
 import { isCalendarDate } from "../local-time"
 import { blanksProblem } from "./blanks"
 
-// What a routine is (ADR 0025), and the rules its schema cannot say. The gate checks them before it
+// What a routine is (ADR 0026), and the rules its schema cannot say. The gate checks them before it
 // prepares a signature and again on every read, and the card checks them while the owner writes.
 
 /** The routine every eido starts with. It is one like any other once the owner signs a list. */
@@ -134,41 +134,6 @@ export function routinesProblem(
   }
   return undefined
 }
-
-/**
- * Whether a change to the list only stops things: every routine left is as it was, or paused. That
- * takes no signature. Anything else, turning a paused one on again too, does.
- */
-export function onlyStops(
-  before: readonly GateRoutine[],
-  after: readonly GateRoutine[]
-): boolean {
-  const known = new Map(before.map((routine) => [routine.id, routine]))
-  return after.every((routine) => {
-    const old = known.get(routine.id)
-    return (
-      old !== undefined &&
-      (same(old, routine) || (old.on && same({ ...old, on: false }, routine)))
-    )
-  })
-}
-
-/** Whether two parsed JSON values say the same, whatever the order of their keys. */
-function same(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) && Array.isArray(b))
-    return a.length === b.length && a.every((item, at) => same(item, b[at]))
-  if (isRecord(a) && isRecord(b)) {
-    const names = Object.keys(a)
-    return (
-      names.length === Object.keys(b).length &&
-      names.every((name) => Object.hasOwn(b, name) && same(a[name], b[name]))
-    )
-  }
-  return a === b
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
 
 /**
  * Whether a mail is from someone a routine listens for, by the matcher the access rules use. The

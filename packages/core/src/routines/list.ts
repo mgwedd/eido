@@ -14,7 +14,7 @@ export interface RoutinesInForce {
 }
 
 /**
- * The routines the owner signed, as the gate gives them. While it does not answer they are the last
+ * The routines the owner saved, as the gate gives them. While it does not answer they are the last
  * ones it gave, and before it ever did, the morning brief: a gate that is down keeps no brief from
  * being made. Nothing here lets a routine do more: the gate checks each change again.
  */

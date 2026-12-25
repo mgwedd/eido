@@ -77,7 +77,7 @@ A pending intent whose to-do or reminder is already as it asks is withdrawn: `pe
 
 ## Routines
 
-A routine (ADR 0025) is a list of steps the owner signed on target `routines`. Core says when one runs, and asks the gate for one step of one run at a time (`packages/gate/src/internal/routines/run.ts`). A routine has no access of its own: each change goes through `propose` as one of eido's own, and `runProblem` has the last word on it like on any other.
+A routine (ADR 0026) is a list of steps the owner saved. Core says when one runs, and asks the gate for one step of one run at a time (`packages/gate/src/internal/routines/run.ts`). A routine has no access of its own: each change goes through `propose` as one of eido's own, and `runProblem` has the last word on it like on any other.
 
 | Data-plane route             | What it does                                                                                                                                                        |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -86,7 +86,7 @@ A routine (ADR 0025) is a list of steps the owner signed on target `routines`. C
 | `POST /routines/:id/propose` | Proposes one step of one run. 201 when it is new, 200 with the same intent when it was asked for before                                                             |
 | `POST /routines/:id/alert`   | One push for each run and kind: something to show (`result`, only when the owner asked for alerts) or a step that did not run (`not_run`)                           |
 
-- **Whose words.** An `email` or `todo` step is filled in by the gate from the signed list and the date of the run. A request that brings any text for one is refused. A `write` step brings the change the local model wrote; it is stored with `waits`, so no rule lets it run unasked. An email of either kind takes the passkey every time.
+- **Whose words.** An `email` or `todo` step is filled in by the gate from the stored list and the date of the run. A request that brings any text for one is refused. A `write` step brings the change the local model wrote; it is stored with `waits`, so no rule lets it run unasked. An email of either kind takes the passkey every time, whatever the rules say.
 - **Which runs.** The routine is in force and on, has not ended, and has the step. A date is one it runs on, not before it was turned on (with a day of leeway for time zones), not later than today anywhere on earth, and not older than the last date it proposed for. A mail or a bill fits only a routine that listens for one, and starts at most 20 runs a day. The routine is looked up again in the transaction that stores the intent.
 - **Once.** `routine_intents` holds one row for each routine, run and step, and its key refuses a second. It is append-only.
 - **Never two to answer.** Before a new change is stored, what earlier runs of the same step still have waiting about the same thing ends as `rejected` with the reason `lapsed`, an edit of it too. When a routine is deleted or its steps change, what it has waiting ends as `routine_changed`. Pausing keeps it.

@@ -116,7 +116,6 @@ const LABELS = {
   "access.rules.changed": "You changed who gets what",
   "access.narrowed": "You took some access away",
   "routines.changed": "You changed your routines",
-  "routines.stopped": "You paused or deleted a routine",
   "routine.proposed": "A routine suggested a change",
   "routine.suggested": "Claude suggested a routine",
   "routine.suggestion_declined": "You turned down a routine Claude suggested",

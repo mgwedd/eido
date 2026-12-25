@@ -425,7 +425,7 @@ export type DataPlaneConfig = {
    * router's Apple slot empty, so a bucket naming `apple-on-device` runs on the local model.
    */
   onDeviceSocket?: string
-  /** The gate's side of the owner's routines (ADR 0025). */
+  /** The gate's side of the owner's routines (ADR 0026). */
   routineGate?: RoutineGate
 }
 
@@ -764,7 +764,7 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
-  /** The owner's routines (ADR 0025); absent while the ledger waits for a default entity. */
+  /** The owner's routines (ADR 0026); absent while the ledger waits for a default entity. */
   routines?: Routines
   /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
   tryAccess?: NonNullable<ApiDeps["tryAccess"]>
@@ -2203,7 +2203,6 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     },
   }
 }
-
 
 /** What one request of Ask may read, in estimated tokens: half of what the model holds at most. */
 const askBudget = (contextTokens: number): number =>

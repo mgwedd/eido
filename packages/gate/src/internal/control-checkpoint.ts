@@ -136,7 +136,6 @@ type ValueKind =
   | "proton-pass"
   | "proton-drive"
   | "access-rules"
-  | "routines"
 const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["policy", "approved_policy"],
   ["sensitivity", "approved_sensitivity"],
@@ -148,7 +147,6 @@ const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["proton-pass", "approved_proton_pass"],
   ["proton-drive", "approved_proton_drive"],
   ["access-rules", "approved_access_rules"],
-  ["routines", "approved_routines"],
 ]
 
 // Audit actions that move control state. The newest one's sequence and row hash are bound into
@@ -167,7 +165,6 @@ const CONTROL_ACTIONS = [
   "access.rules.changed",
   "access.narrowed",
   "routines.changed",
-  "routines.stopped",
   "credential.registered",
   "credential.revoked",
   "connector.disabled_unanchored",
@@ -1073,8 +1070,8 @@ export type ControlChangeKind =
    */
   | "auto-pin"
   /**
-   * The owner took access away without signing (ADR 0023): exactly one target's narrowing row,
-   * matching the captured one, and nothing else. `narrowing.ts` checks that it opens nothing.
+   * The owner took access away, or saved their routines, without signing (ADR 0023, ADR 0026):
+   * exactly one target's narrowing row, matching the captured one, and nothing else.
    */
   | "narrowing"
 

@@ -6,7 +6,6 @@ import {
   BRIEF_ROUTINE,
   FIRST_ROUTINES,
   fromPeople,
-  onlyStops,
   routineProblem,
   routinesProblem,
 } from "./model"
@@ -358,59 +357,6 @@ describe("what the owner can save", () => {
     expect(
       routinesProblem([BRIEF_ROUTINE, { ...BRIEF_ROUTINE, id: "second" }])
     ).toBe("two routines make the brief")
-  })
-})
-
-describe("invariant: only stopping a routine goes without a signature", () => {
-  const paused = { ...note, on: false }
-
-  test("deleting and pausing only stop", () => {
-    expect(onlyStops([BRIEF_ROUTINE, note], [BRIEF_ROUTINE])).toBe(true)
-    expect(onlyStops([BRIEF_ROUTINE, note], [BRIEF_ROUTINE, paused])).toBe(true)
-    expect(onlyStops([note], [])).toBe(true)
-    // Order and the order of keys say nothing.
-    expect(
-      onlyStops(
-        [BRIEF_ROUTINE, note],
-        [
-          Object.fromEntries(Object.entries(note).reverse()) as GateRoutine,
-          BRIEF_ROUTINE,
-        ]
-      )
-    ).toBe(true)
-  })
-
-  test.each<[string, GateRoutine]>([
-    ["turning one on again", note],
-    ["a new one", { ...paused, id: "other" }],
-    ["another time", { ...paused, when: monthly(2) }],
-    [
-      "another recipient",
-      {
-        ...paused,
-        steps: [
-          {
-            do: "email",
-            account: "gmail",
-            to: ["mallory@hill.example"],
-            subject: "Rent for {month}",
-            body: "Hello Rowan,\n\nThe rent for {month} goes out on {next 5}.",
-          },
-        ],
-      },
-    ],
-    ["one more step", { ...paused, steps: [...note.steps, { do: "brief" }] }],
-    ["an end taken away", { ...paused, name: "Another name" }],
-  ])("%s does more than stop", (_what, after) => {
-    expect(onlyStops([BRIEF_ROUTINE, paused], [BRIEF_ROUTINE, after])).toBe(
-      false
-    )
-  })
-
-  test("a field that is new, or gone, is a change", () => {
-    const ending: GateRoutine = { ...note, ends: { type: "runs", runs: 3 } }
-    expect(onlyStops([ending], [note])).toBe(false)
-    expect(onlyStops([note], [ending])).toBe(false)
   })
 })
 

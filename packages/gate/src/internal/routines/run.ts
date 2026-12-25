@@ -43,8 +43,8 @@ import {
 import { routinesState } from "./table"
 import { emailOf, todoOf } from "./words"
 
-// One step of one run of a routine (ADR 0025). Core says which routine, which run and which step,
-// and the gate looks up the rest in the list the owner signed. So core can ask only for what is
+// One step of one run of a routine (ADR 0026). Core says which routine, which run and which step,
+// and the gate looks up the rest in the list the owner saved. So core can ask only for what is
 // there, on a day it is there for, and once. The change itself goes through `propose` like any of
 // eido's own: a routine has no access of its own.
 
@@ -85,15 +85,28 @@ type ChangeStep = Extract<GateRoutineStep, { do: "email" | "todo" | "write" }>
 const dateAt = (now: Date, hours: number): string =>
   new Date(now.getTime() + hours * HOUR_MS).toISOString().slice(0, 10)
 
-/** The date on this Mac: what an event's blanks count from, since its run has no date of its own. */
+/** The date on this Mac. */
 const today = (now: Date): string =>
   localParts(now, Intl.DateTimeFormat().resolvedOptions().timeZone).date
 
-/** The dates the blanks of a run are filled in from: its slot, and nothing anybody else wrote. */
-function factsOf(slot: string, now: Date): BlankFacts {
+/**
+ * The dates the blanks of a run are filled in from. A run by the clock has its own. One that mail
+ * or a bill started counts from the owner's date, which core knows: undefined when it is that date
+ * nowhere on earth.
+ */
+function factsOf(
+  slot: string,
+  date: string | undefined,
+  now: Date
+): BlankFacts | undefined {
   const run = parseSlot(slot)
   if (run.type === "time") return { date: run.date }
-  return { date: today(now), ...(run.type === "bill" ? { due: run.due } : {}) }
+  if (date !== undefined && (date < dateAt(now, -12) || date > dateAt(now, 14)))
+    return undefined
+  return {
+    date: date ?? today(now),
+    ...(run.type === "bill" ? { due: run.due } : {}),
+  }
 }
 
 /** The step a run may propose, or why it has none. */
@@ -174,7 +187,8 @@ function planOf(
 
 /**
  * The change a step makes, for `propose`. The owner's words come from the step alone. What the
- * model wrote comes from core, and waits for the owner whatever the rules say.
+ * model wrote comes from core. That waits for the owner whatever the rules say, and so does every
+ * email: a routine takes only a tap to save, so it must never be what lets one go.
  */
 async function inputOf(
   gate: RoutineRunState,
@@ -211,7 +225,8 @@ async function inputOf(
   }
   if (request.intent !== undefined)
     return refused("invalid", "this step says only what the owner wrote")
-  const facts = factsOf(request.slot, now)
+  const facts = factsOf(request.slot, request.date, now)
+  if (facts === undefined) return refused("invalid", "that is not today’s date")
   if (step.do === "todo")
     return {
       ok: true,
@@ -226,7 +241,7 @@ async function inputOf(
   // The executor sends only what reads back as signed, so the owner is not asked for less.
   if (from.connector === GMAIL_CONNECTOR && !(await gmailSendsExactly(intent)))
     return refused("failed", "Gmail would not send this exactly as written")
-  return { ok: true, input: { ...about, intent, origin: "task" } }
+  return { ok: true, input: { ...about, intent, origin: "task", waits: true } }
 }
 
 /** Why the conversation of a text cannot be sent to, or `unavailable` when nobody can say. */
@@ -390,13 +405,12 @@ export async function proposeStep(
  */
 export async function checkStep(
   gate: RoutineRunState,
-  { routine, slot, step: at, intent }: GateRoutineCheckRequest,
+  { routine, step: at, ...request }: GateRoutineCheckRequest,
   now = new Date()
 ): Promise<{ ok: true; check: GateRoutineCheck } | Refused | BadIntent> {
-  const found = stepOf(routine, slot, at)
+  const found = stepOf(routine, request.slot, at)
   if (!found.ok) return refused("invalid", found.message)
   const { step } = found
-  const request = { slot, ...(intent === undefined ? {} : { intent }) }
   const change = await inputOf(gate, routine.id, step, request, now)
   if (!change.ok)
     return change.why === "invalid"

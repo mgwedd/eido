@@ -75,7 +75,7 @@ it(
     expect(await client.list()).toEqual([
       { routine: BRIEF_ROUTINE, since: "2020-01-01T00:00:00.000Z" },
     ])
-    gate.signRoutines([rentNote({ alert: true })])
+    await gate.save([rentNote({ alert: true })])
     const step = { slot: "2027-02-01", step: 0 }
     expect(await client.check({ routine: rentNote(), ...step })).toMatchObject({
       outcome: "waits",
@@ -98,7 +98,7 @@ it(
       status: 409,
       code: "stopped",
     })
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     gate.state.mailSenders = () => Promise.resolve([])
     expect(await errorOf(client.propose("rent-note", step))).toMatchObject({
       code: "account",
@@ -112,7 +112,7 @@ it(
     const written = routine([{ do: "write", request: "a to-do" }], {
       when: mailFromRowan,
     })
-    gate.signRoutines([written])
+    await gate.save([written])
     const bad = {
       slot: `mail:${"a".repeat(64)}`,
       step: 0,

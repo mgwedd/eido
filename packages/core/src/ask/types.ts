@@ -84,7 +84,7 @@ export interface AskRoutingDeps {
    */
   propose?: AskProposer
   /**
-   * The routine that the owner's sentence comes to (ADR 0025), for the card in the chat; nothing is
+   * The routine that the owner's sentence comes to (ADR 0026), for the card in the chat; nothing is
    * saved. Asked only for an owner's sentence that may ask for one (`asksForRoutine`), before the
    * routing. Unset, or when the sentence says none, the turn is routed as any other.
    */
@@ -102,7 +102,7 @@ export type SourceView = EntryView
 
 /**
  * What a question may draw on when it is not the whole index as it is: one from outside the Mac
- * (ADR 0023), or one of the owner's routines, which reads no password (ADR 0025).
+ * (ADR 0023), or one of the owner's routines, which reads no password (ADR 0026).
  */
 export interface AskAccess {
   /** The document sources open to this reader at all. */

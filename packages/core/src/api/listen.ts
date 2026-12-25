@@ -126,7 +126,7 @@ export type CoreApiOptions = {
   mail?: MailDeps
   /** The access test bench behind `POST /access/try`; unset without a local model. */
   tryAccess?: ApiDeps["tryAccess"]
-  /** The owner's routines, behind `/routines` (ADR 0025). */
+  /** The owner's routines, behind `/routines` (ADR 0026). */
   routines?: ApiDeps["routines"]
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
   collections?: CollectionDeps

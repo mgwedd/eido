@@ -123,7 +123,7 @@ describe("propose_routine", () => {
     const answer = await call(suggestion())
     expect(JSON.parse(answer.text)).toEqual({
       state: "suggested",
-      next: "It waits in eido for the owner, who can change it before they turn it on with their passkey. It does nothing until then, and it is no proposal, so proposal_status does not know it.",
+      next: "It waits in eido for the owner, who can change it before they turn it on. It does nothing until then, and it is no proposal, so proposal_status does not know it.",
     })
     const [own] = waiting()
     expect(own).toEqual({ ...rentNote(), id: own?.id })
@@ -325,14 +325,14 @@ describe("invariant: a remote assistant's suggestion is never in force", () => {
     })
     expect(gate.ran).toEqual([])
     // Only the owner's signature does it.
-    gate.signRoutines([own])
+    await gate.save([own])
     expect((await gate.propose(own.id, { slot: TODAY, step: 0 })).status).toBe(
       201
     )
   })
 
   it("nor can it take the place of one that is, by its name or its words", async () => {
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     await call({ ...suggestion(), alert: true })
     expect(routinesState(gate.db).routines.map((held) => held.routine)).toEqual(
       [rentNote()]

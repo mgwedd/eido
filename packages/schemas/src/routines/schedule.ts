@@ -7,7 +7,7 @@ import {
   monthLength,
 } from "../local-time"
 
-// When a routine runs (ADR 0025). A run belongs to a local date, not to an instant: a routine runs at
+// When a routine runs (ADR 0026). A run belongs to a local date, not to an instant: a routine runs at
 // most once on one date, so neither a changed clock, nor a new time zone, nor a later time picked on
 // the same day makes it run twice. Core, the gate and the card all ask here.
 

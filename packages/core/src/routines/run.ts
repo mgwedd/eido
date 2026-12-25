@@ -16,7 +16,7 @@ import { beginStep, endRun, endStep, noteWait } from "./store"
 import type { Run, StepResult } from "./store"
 import type { RoutineGate } from "./types"
 
-// One run of a routine, from its first step that has no outcome (ADR 0025). Every step is written
+// One run of a routine, from its first step that has no outcome (ADR 0026). Every step is written
 // down when it begins and when it ends, and the gate knows a change by the routine, the slot and the
 // step, so a run that was cut off goes on and nothing of it happens twice.
 
@@ -70,6 +70,16 @@ export function subjectFacts(
   return parsed.type === "bill" ? { date, due: parsed.due } : { date }
 }
 
+/** The owner's date, which the gate cannot know, for a run that has none of its own. */
+export const ownDate = (
+  slot: string,
+  now: Date,
+  timezone: string
+): { date?: string } =>
+  parseSlot(slot).type === "time"
+    ? {}
+    : { date: localParts(now, timezone).date }
+
 /** Does one step, or throws `StepWaits` when it may go through later. */
 async function perform(
   run: Run,
@@ -87,6 +97,7 @@ async function perform(
   const request = {
     slot,
     step: place,
+    ...ownDate(slot, deps.now(), timezone),
     ...(about === undefined ? {} : { subject: about.subject }),
   }
   const propose = (change: object = {}): Promise<GateProposeResult> =>

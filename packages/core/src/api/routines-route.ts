@@ -6,7 +6,7 @@ import type { CoreApiRoutineDraft, CoreApiRoutineTry } from "@eido/schemas"
 import { RoutineInvalid } from "../routines/index"
 import type { RoutineRoutes } from "../routines/index"
 
-// The routines of the owner on core (ADR 0025): when each runs and what its last runs came to, one
+// The routines of the owner on core (ADR 0026): when each runs and what its last runs came to, one
 // try of a routine that is still being written, and a sentence turned into one. Nothing here saves a
 // routine: the gate does that, with the owner's passkey.
 

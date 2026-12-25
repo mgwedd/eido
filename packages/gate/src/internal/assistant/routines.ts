@@ -13,9 +13,9 @@ import type { Args } from "./args"
 import { chosenSender } from "./email"
 import type { AssistantContext, ToolResult } from "./types"
 
-// `propose_routine` (ADR 0025): a routine the assistant thinks the owner would want. It is only ever
-// a suggestion. Nothing runs, and nothing is in force, until the owner turns it on with their
-// passkey, and what it then proposes is eido's own and asks as eido does.
+// `propose_routine` (ADR 0026): a routine the assistant thinks the owner would want. It is only ever
+// a suggestion. Nothing runs, and nothing is in force, until the owner turns it on, and what
+// it then proposes is eido's own and asks as eido does.
 
 export const ROUTINES_PER_HOUR = 10
 const STEPS = ["email", "todo", "ask"]
@@ -252,7 +252,7 @@ function allowed(
 }
 
 const WAITS =
-  "It waits in eido for the owner, who can change it before they turn it on with their passkey. It does nothing until then, and it is no proposal, so proposal_status does not know it."
+  "It waits in eido for the owner, who can change it before they turn it on. It does nothing until then, and it is no proposal, so proposal_status does not know it."
 
 /** Keeps the routine as a suggestion for the owner to turn on. */
 export async function proposeRoutine(

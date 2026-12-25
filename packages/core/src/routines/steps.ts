@@ -25,7 +25,7 @@ import type { ProposalRequest, ProposalResult } from "../propose/propose"
 import type { StepResult } from "./store"
 import type { RoutineModel, WriteTargets } from "./types"
 
-// What one step of a routine does with the model on the Mac (ADR 0025). `ask` only searches and
+// What one step of a routine does with the model on the Mac (ADR 0026). `ask` only searches and
 // answers: it is given nothing that could change anything. `write` ends in the gate, which makes
 // what the model wrote wait for the owner.
 

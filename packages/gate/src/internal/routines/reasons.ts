@@ -1,5 +1,5 @@
 /**
- * Why the gate let go of a change that a routine had waiting (ADR 0025): the reason on its history
+ * Why the gate let go of a change that a routine had waiting (ADR 0026): the reason on its history
  * row, and the sentence Activity shows.
  */
 export const ROUTINE_REASONS = {

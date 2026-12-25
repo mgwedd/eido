@@ -7,7 +7,7 @@ import type {
 import { parseTime } from "../local-time"
 import { dateInWords } from "./blanks"
 
-// The one set of words for routines (ADR 0025), so the card, an approval and Activity say the same.
+// The one set of words for routines (ADR 0026), so the card, an approval and Activity say the same.
 
 const DAYS = [
   "Monday",

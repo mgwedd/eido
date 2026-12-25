@@ -15,7 +15,7 @@ import type { InferenceQueue } from "../inference/queue"
 import type { ProposeDeps } from "../propose/propose"
 
 /**
- * What core asks of the gate for the owner's routines (ADR 0025). The gate holds them, signed; core
+ * What core asks of the gate for the owner's routines (ADR 0026). The gate holds them; core
  * only runs them. A refusal is a `GateRequestError` whose code is a `RoutineWhy` where one fits.
  */
 export interface RoutineGate {

@@ -8,11 +8,12 @@ import { captureNarrowing } from "./control-checkpoint"
 // signature, one whole value per target. A row can never be worth more than the signature under
 // it: whoever reads one checks again that it lets through no more than what was signed, the
 // control checkpoint covers the rows, and signing the setting again deletes its row
-// (control-approvals.ts).
+// (control-approvals.ts). The routines are kept the same way (ADR 0026). They open nothing, since
+// each step is decided by the rules when it runs, so no signature is ever under theirs.
 
-/** What a target's rows are called in the log: a paused routine is no access taken away. */
+/** What a target's rows are called in the log: a changed routine is no access taken away. */
 const actionOf = (target: string) =>
-  target === "routines" ? "routines.stopped" : "access.narrowed"
+  target === "routines" ? "routines.changed" : "access.narrowed"
 
 /** A stored narrowing that is not the one the gate last wrote, so its setting cannot be trusted. */
 export class NarrowingUnverified extends Error {

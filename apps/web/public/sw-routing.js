@@ -35,7 +35,7 @@ var SENSITIVE_SEGMENTS = [
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
-  // The routines, with the owner's own words in them (ADR 0025).
+  // The routines, with the owner's own words in them (ADR 0026).
   "routines",
   // Which items hold a password someone wrote down (ADR 0023).
   "password-notice",

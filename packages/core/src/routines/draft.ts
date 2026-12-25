@@ -17,10 +17,10 @@ import { tokenize } from "../index/text"
 import type { EmailConnectorChoice } from "../propose/email-connectors"
 import type { RoutineModel } from "./types"
 
-// The owner's sentence as a routine (ADR 0025). The model on the Mac only fills in a form, and what
+// The owner's sentence as a routine (ADR 0026). The model on the Mac only fills in a form, and what
 // it wrote is checked by code: an address has to be in the sentence, or belong to someone the owner
 // writes to who is named there, and a date has to be said there. What is not is left for the card
-// to ask. Nothing is saved: a routine begins when the owner turns it on there with their passkey.
+// to ask. Nothing is saved: a routine begins when the owner turns it on there.
 
 type Need = NonNullable<CoreApiRoutineDraft["needs"]>[number]
 

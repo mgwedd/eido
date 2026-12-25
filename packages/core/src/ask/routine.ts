@@ -2,7 +2,7 @@ import type { CoreApiRoutineDraft } from "@eido/schemas"
 import { CHAT_COVERAGE_LABEL } from "./chat"
 import type { AskResult } from "./types"
 
-// A sentence in the chat that asks for something again and again (ADR 0025) is answered with the
+// A sentence in the chat that asks for something again and again (ADR 0026) is answered with the
 // card of the routine it comes to. Code finds such a sentence and writes the answer, so no model
 // ever says that something was saved: a routine begins when the owner turns it on in the card.
 

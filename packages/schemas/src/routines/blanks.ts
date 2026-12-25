@@ -1,6 +1,6 @@
 import { addDays, isCalendarDate, nextMonthDay } from "../local-time"
 
-// The blanks an owner can leave in a routine's own words, such as {date} (ADR 0025). They are filled
+// The blanks an owner can leave in a routine's own words, such as {date} (ADR 0026). They are filled
 // in only from the date of the run, and for a bill from its due date: never from what a mail or a
 // file says, so nobody else can put words into what a routine sends.
 

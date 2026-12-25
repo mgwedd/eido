@@ -5,13 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { append, verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { intentStatus, lastReason, propose } from "../intents"
-import { OpensAccess, OwnerTableInvalid } from "../owner-table"
-import {
-  auditRows,
-  controlAuthorization,
-  sample,
-  WEBAUTHN,
-} from "../test-fixtures"
+import { auditRows, sample } from "../test-fixtures"
 import { routineOf } from "./record"
 import {
   daily,
@@ -24,10 +18,10 @@ import {
 import type { RoutineGate } from "./routine-gate.test-support"
 import {
   routinesHash,
+  RoutinesInvalid,
   RoutinesStale,
   routinesState,
-  routinesTable,
-  stopRoutines,
+  saveRoutines,
 } from "./table"
 
 const NOW = "2027-01-20T14:00:00.000Z"
@@ -51,8 +45,6 @@ const replacing = (routines: readonly GateRoutine[]) => ({
   routines,
   replaces: routinesHash(state().routines),
 })
-const stop = (routines: readonly GateRoutine[]) =>
-  stopRoutines(gate.db, replacing(routines))
 const paused = (own: GateRoutine): GateRoutine => ({ ...own, on: false })
 
 /** What the routine proposed for this date, by its id. */
@@ -63,15 +55,15 @@ async function proposed(id: string, slot: string, step = 0): Promise<string> {
 }
 
 describe("the routines in force", () => {
-  it("are the morning brief alone until the owner signs some", () => {
+  it("are the morning brief alone until the owner saves some", () => {
     expect(state()).toEqual({
       verified: true,
       routines: [{ routine: BRIEF_ROUTINE, since: "2020-01-01T00:00:00.000Z" }],
     })
   })
 
-  it("are what the owner signed, each from when it began to count", () => {
-    gate.signRoutines([BRIEF_ROUTINE, rentNote()])
+  it("are what the owner saved, each from when it began to count", async () => {
+    await gate.save([BRIEF_ROUTINE, rentNote()])
     expect(state()).toEqual({
       verified: true,
       routines: [
@@ -85,15 +77,15 @@ describe("the routines in force", () => {
     })
   })
 
-  it("may be none at all, which is not the same as never signed", () => {
-    gate.signRoutines([])
+  it("may be none at all, which is not the same as never saved", async () => {
+    await gate.save([])
     expect(state()).toEqual({ verified: true, routines: [] })
   })
 
-  it("count from the change only when they are new, resumed or start differently", () => {
-    gate.signRoutines([BRIEF_ROUTINE, rentNote()])
+  it("count from the change only when they are new, resumed or start differently", async () => {
+    await gate.save([BRIEF_ROUTINE, rentNote()])
     at("2027-02-10T08:00:00.000Z")
-    gate.signRoutines([
+    await gate.save([
       { ...BRIEF_ROUTINE, when: daily },
       rentNote({ name: "Rent", alert: true }),
     ])
@@ -101,222 +93,43 @@ describe("the routines in force", () => {
     expect(sinceOf("morning-brief")).toBe("2027-02-10T08:00:00.000Z")
 
     at("2027-02-11T08:00:00.000Z")
-    stop([paused(rentNote({ name: "Rent", alert: true }))])
+    await gate.save([paused(rentNote({ name: "Rent", alert: true }))])
     expect(sinceOf("rent-note")).toBe(NOW)
     at("2027-02-12T08:00:00.000Z")
-    gate.signRoutines([rentNote()])
+    await gate.save([rentNote()])
     expect(sinceOf("rent-note")).toBe("2027-02-12T08:00:00.000Z")
   })
 
-  it("count from the signature when the gate's own note of it is gone", () => {
-    gate.signRoutines([{ ...BRIEF_ROUTINE, when: daily }])
+  it("count from the last change when the gate's own note of it is gone", async () => {
+    await gate.save([{ ...BRIEF_ROUTINE, when: daily }])
     gate.db.exec("DELETE FROM routine_since")
     expect(sinceOf("morning-brief")).toBe(NOW)
   })
 })
 
-describe("invariant: only a passkey turns on, changes or resumes a routine", () => {
-  const signed = [BRIEF_ROUTINE, rentNote()]
-  beforeEach(() => {
-    gate.signRoutines(signed)
-  })
-
-  it.each<[string, () => GateRoutine[]]>([
-    ["a new routine", () => [...signed, rentNote({ id: "second" })]],
-    ["another day", () => [BRIEF_ROUTINE, rentNote({ when: monthly(2) })]],
-    ["an alert", () => [BRIEF_ROUTINE, rentNote({ alert: true })]],
-    [
-      "another recipient",
-      () => [
-        routine([
-          {
-            do: "email",
-            account: "gmail",
-            to: ["mallory@evil.example"],
-            subject: "Rent",
-            body: "Hello",
-          },
-        ]),
-      ],
-    ],
-    ["another step", () => [routine([...rentNote().steps, { do: "brief" }])]],
-    [
-      "a change hidden behind a pause",
-      () => [paused(rentNote({ when: monthly(3) }))],
-    ],
-  ])("refuses %s without one", (_what, next) => {
-    expect(() => stop(next())).toThrow(OpensAccess)
-    expect(inForce()).toEqual(signed)
-  })
-
-  it("refuses to resume without one, and resumes with one", () => {
-    stop([BRIEF_ROUTINE, paused(rentNote())])
-    expect(() => stop(signed)).toThrow(OpensAccess)
-    expect(inForce()).toEqual([BRIEF_ROUTINE, paused(rentNote())])
-    gate.signRoutines(signed)
-    expect(inForce()).toEqual(signed)
-  })
-
-  it("refuses to store a list without its signature, or with one over another list", () => {
-    const next = replacing([...signed, rentNote({ id: "second" })])
-    expect(() => routinesTable.set(gate.db, next)).toThrow()
-    const other = routinesTable.prepare(gate.db, replacing([]))
-    expect(() =>
-      routinesTable.set(gate.db, next, {
-        config: WEBAUTHN,
-        request: gate.sign(other),
-      })
-    ).toThrow()
-    // Nor one from a key the owner never enrolled here.
-    const prepared = routinesTable.prepare(gate.db, next)
-    const stranger = controlAuthorization(new DatabaseSyncOfNobody(), {
-      ...prepared,
-      payload: canonicalize(next),
-    })
-    expect(() => routinesTable.set(gate.db, next, stranger)).toThrow()
-    expect(inForce()).toEqual(signed)
-  })
-
-  it("refuses a signature over a list that changed while the owner signed", () => {
-    const next = replacing([...signed, rentNote({ id: "second" })])
-    const prepared = routinesTable.prepare(gate.db, next)
-    stop([BRIEF_ROUTINE])
-    expect(() =>
-      routinesTable.set(gate.db, next, {
-        config: WEBAUTHN,
-        request: gate.sign(prepared),
-      })
-    ).toThrow(RoutinesStale)
-    expect(inForce()).toEqual([BRIEF_ROUTINE])
-  })
-})
-
-/** Takes the one insert `controlAuthorization` makes, so the key it signs with is unknown here. */
-class DatabaseSyncOfNobody extends DatabaseSync {
-  constructor() {
-    super(":memory:")
-    this.exec(
-      "CREATE TABLE credentials (credential_id TEXT, public_key TEXT, sign_count INTEGER, created_at TEXT)"
-    )
-  }
-}
-
-describe("invariant: pausing and deleting a routine take no passkey", () => {
-  it("stops one, then deletes it, and says so in the log", () => {
-    gate.signRoutines([BRIEF_ROUTINE, rentNote()])
-    stop([BRIEF_ROUTINE, paused(rentNote())])
-    expect(inForce()).toEqual([BRIEF_ROUTINE, paused(rentNote())])
-    stop([BRIEF_ROUTINE])
-    expect(inForce()).toEqual([BRIEF_ROUTINE])
-    expect(
-      auditRows(gate.db).filter((row) => row.action === "routines.stopped")
-    ).toHaveLength(2)
-    expect(gate.denied()).toBe(undefined)
-  })
-
-  it("stops the first brief before anything was ever signed", () => {
-    stop([])
-    expect(state()).toEqual({ verified: true, routines: [] })
-  })
-
-  it("lasts over a restart, and ends when the owner signs again", () => {
-    gate.signRoutines([BRIEF_ROUTINE, rentNote()])
-    stop([BRIEF_ROUTINE])
+describe("saving the routines", () => {
+  it("lasts over a restart, one row in the log for each change", async () => {
+    await gate.save([BRIEF_ROUTINE, rentNote()])
+    await gate.save([BRIEF_ROUTINE, paused(rentNote())])
+    await gate.save([rentNote({ when: monthly(2) })])
     gate.stop()
     gate.start()
-    expect(inForce()).toEqual([BRIEF_ROUTINE])
-    gate.signRoutines([rentNote()])
-    expect(inForce()).toEqual([rentNote()])
+    expect(gate.denied()).toBe(undefined)
+    expect(inForce()).toEqual([rentNote({ when: monthly(2) })])
+    expect(
+      auditRows(gate.db).filter((row) => row.action === "routines.changed")
+    ).toHaveLength(3)
+    expect(verifyChain(gate.db).ok).toBe(true)
   })
 
-  it("writes nothing for a list that is as it was", () => {
-    gate.signRoutines([rentNote()])
-    const rows = auditRows(gate.db).length
-    stop([rentNote()])
-    expect(auditRows(gate.db)).toHaveLength(rows)
-  })
-
-  it("refuses a list made from one that was replaced since", () => {
-    gate.signRoutines([BRIEF_ROUTINE, rentNote()])
+  it("refuses a list made from one that was replaced since", async () => {
+    await gate.save([BRIEF_ROUTINE, rentNote()])
     const early = replacing([BRIEF_ROUTINE])
-    stop([rentNote()])
-    expect(() => stopRoutines(gate.db, early)).toThrow(RoutinesStale)
+    await gate.save([rentNote()])
+    await expect(saveRoutines(gate.db, early)).rejects.toThrow(RoutinesStale)
     expect(inForce()).toEqual([rentNote()])
   })
-})
 
-describe("invariant: a list changed behind the gate counts for nothing", () => {
-  const evil = [rentNote({ name: "Planted", id: "planted" })]
-  const FIRST = { verified: false, routines: FIRST_ROUTINES }
-  const now = () => ({
-    verified: state().verified,
-    routines: inForce(),
-  })
-  beforeEach(() => {
-    gate.signRoutines([rentNote()])
-  })
-
-  it.each<[string, () => void]>([
-    [
-      "a rewritten list with a matching hash",
-      () => {
-        const value = { routines: evil, replaces: "0".repeat(64) }
-        gate.db
-          .prepare(
-            "UPDATE approved_routines SET payload_json = ?, payload_hash = ?"
-          )
-          .run(canonicalize(value), payloadHash(value))
-      },
-    ],
-    ["a deleted one", () => gate.db.exec("DELETE FROM approved_routines")],
-    [
-      "a planted pause that adds one",
-      () => {
-        const value = { routines: evil, replaces: "0".repeat(64) }
-        const { seq } = append(gate.db, {
-          actor: "owner",
-          action: "routines.stopped",
-          target: "routines",
-          detailHash: payloadHash(value),
-        })
-        gate.db
-          .prepare(
-            "INSERT INTO control_narrowed (target, payload_json, payload_hash, base_approval_id, audit_seq) VALUES ('routines', ?, ?, NULL, ?)"
-          )
-          .run(canonicalize(value), payloadHash(value), seq)
-      },
-    ],
-  ])("%s", (_what, change) => {
-    change()
-    expect(now()).toEqual(FIRST)
-    // It cannot be paused either: nobody knows what would be left.
-    expect(() => stop([])).toThrow()
-  })
-
-  it("a deleted pause does not resume what was paused", () => {
-    stop([paused(rentNote())])
-    gate.db.exec("DELETE FROM control_narrowed")
-    expect(now()).toEqual(FIRST)
-  })
-
-  it("the same without the protected record, as in a development gate", () => {
-    gate.stop()
-    const db = new DatabaseSync(gate.dbPath)
-    try {
-      expect(routinesState(db).verified).toBe(true)
-      const value = { routines: evil, replaces: "0".repeat(64) }
-      db.prepare(
-        "UPDATE approved_routines SET payload_json = ?, payload_hash = ?"
-      ).run(canonicalize(value), payloadHash(value))
-      expect(routinesState(db)).toMatchObject({ verified: false })
-    } finally {
-      db.close()
-      gate.start()
-    }
-  })
-})
-
-describe("what cannot be signed", () => {
   it.each<[string, GateRoutine[], string]>([
     [
       "a blank eido does not know",
@@ -329,30 +142,97 @@ describe("what cannot be signed", () => {
       "Note to the landlord: the title holds a tab, a control character or an invisible one; use plain text",
     ],
     ["two of one id", [rentNote(), rentNote()], "two routines have one id"],
-  ])("%s", (_what, routines, problem) => {
-    expect(() => routinesTable.prepare(gate.db, replacing(routines))).toThrow(
-      new OwnerTableInvalid(`invalid routines: ${problem}`)
+  ])("refuses %s", async (_what, routines, problem) => {
+    await expect(gate.save(routines)).rejects.toThrow(
+      new RoutinesInvalid(problem)
     )
+    expect(inForce()).toEqual([BRIEF_ROUTINE])
+  })
+})
+
+describe("invariant: a list changed behind the gate counts for nothing", () => {
+  const evil = {
+    routines: [rentNote({ name: "Planted", id: "planted" })],
+    replaces: "0".repeat(64),
+  }
+  const FIRST = { verified: false, routines: FIRST_ROUTINES }
+  const now = () => ({ verified: state().verified, routines: inForce() })
+  const rewrite = (db: DatabaseSync) =>
+    db
+      .prepare(
+        "UPDATE control_narrowed SET payload_json = ?, payload_hash = ? WHERE target = 'routines'"
+      )
+      .run(canonicalize(evil), payloadHash(evil))
+  beforeEach(async () => {
+    await gate.save([rentNote()])
+  })
+
+  it.each<[string, () => void]>([
+    ["a rewritten list with a matching hash", () => rewrite(gate.db)],
+    ["a deleted one", () => gate.db.exec("DELETE FROM control_narrowed")],
+    [
+      "a planted one with its own row in the log",
+      () => {
+        const { seq } = append(gate.db, {
+          actor: "owner",
+          action: "routines.changed",
+          target: "routines",
+          detailHash: payloadHash({
+            settingsHash: payloadHash(evil),
+            baseApprovalId: null,
+          }),
+        })
+        rewrite(gate.db)
+        gate.db.prepare("UPDATE control_narrowed SET audit_seq = ?").run(seq)
+      },
+    ],
+  ])("%s", async (_what, change) => {
+    change()
+    expect(now()).toEqual(FIRST)
+    // The protected record no longer matches, so nothing is stored over it either.
+    await expect(gate.save([])).rejects.toThrow()
+  })
+
+  it("the same without the protected record, as in a development gate", async () => {
+    gate.stop()
+    const db = new DatabaseSync(gate.dbPath)
+    try {
+      expect(routinesState(db).verified).toBe(true)
+      rewrite(db)
+      expect(routinesState(db)).toMatchObject({ verified: false })
+      // The owner starts from the first routines again.
+      await saveRoutines(db, {
+        routines: [rentNote()],
+        replaces: routinesHash(routinesState(db).routines),
+      })
+      expect(routinesState(db)).toMatchObject({
+        verified: true,
+        routines: [{ routine: rentNote() }],
+      })
+    } finally {
+      db.close()
+      gate.start()
+    }
   })
 })
 
 describe("what waits when a routine changes", () => {
-  beforeEach(() => {
-    gate.signRoutines([rentNote()])
+  beforeEach(async () => {
+    await gate.save([rentNote()])
     at("2027-02-01T15:00:00.000Z")
   })
 
   it("stays while its routine is paused, or changed in anything but its steps", async () => {
     const id = await proposed("rent-note", "2027-02-01")
-    stop([paused(rentNote())])
+    await gate.save([paused(rentNote())])
     expect(intentStatus(gate.db, id)?.state).toBe("pending")
-    gate.signRoutines([rentNote({ when: monthly(2), alert: true })])
+    await gate.save([rentNote({ when: monthly(2), alert: true })])
     expect(intentStatus(gate.db, id)?.state).toBe("pending")
   })
 
-  it("goes when its routine is deleted, without a passkey", async () => {
+  it("goes when its routine is deleted", async () => {
     const id = await proposed("rent-note", "2027-02-01")
-    stop([])
+    await gate.save([])
     expect(intentStatus(gate.db, id)?.state).toBe("rejected")
     expect(lastReason(gate.db, id)).toBe("routine_changed")
   })
@@ -364,7 +244,7 @@ describe("what waits when a routine changes", () => {
       origin: "proactive",
     })
     if (!other.ok) throw new Error(other.code)
-    gate.signRoutines([routine([{ do: "todo", title: "Write to Rowan" }])])
+    await gate.save([routine([{ do: "todo", title: "Write to Rowan" }])])
     expect(lastReason(gate.db, id)).toBe("routine_changed")
     expect(intentStatus(gate.db, other.intentId)?.state).toBe("pending")
   })
@@ -375,13 +255,13 @@ describe("the update that brings routines", () => {
   function beforeTheUpdate(): void {
     gate.stop()
     const db = new DatabaseSync(gate.dbPath)
-    db.exec(`DROP TABLE approved_routines; DROP TABLE routine_since; DROP TABLE routine_intents;
+    db.exec(`DROP TABLE routine_since; DROP TABLE routine_intents;
       DROP TABLE routine_alerts; DROP TABLE routine_suggestions; DROP INDEX intents_edited_from;
       PRAGMA user_version = 36;`)
     db.close()
   }
 
-  it("starts nothing but the brief, and keeps what the record vouches for and what waits", () => {
+  it("starts nothing but the brief, and keeps what the record vouches for and what waits", async () => {
     const waiting = propose(gate.db, gate.policy, {
       intent: sample("things.complete_todo"),
       origin: "proactive",
@@ -399,7 +279,7 @@ describe("the update that brings routines", () => {
     expect(intentStatus(gate.db, waiting.intentId)?.state).toBe("pending")
     expect(routineOf(gate.db, waiting.intentId)).toBe(undefined)
     expect(verifyChain(gate.db).ok).toBe(true)
-    gate.signRoutines([BRIEF_ROUTINE, rentNote()])
+    await gate.save([BRIEF_ROUTINE, rentNote()])
     expect(inForce()).toHaveLength(2)
   })
 })

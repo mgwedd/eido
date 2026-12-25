@@ -172,7 +172,7 @@ async function startEvents(
 }
 
 /**
- * Runs the owner's routines (ADR 0025), the morning brief among them. A tick runs at the start and
+ * Runs the owner's routines (ADR 0026), the morning brief among them. A tick runs at the start and
  * every minute. It first writes down each run that has come due, so that a run is made once
  * whatever happens after, and then goes on with every run that is not finished. Of the times that
  * passed while the Mac was asleep or off, only the last is made up for, or none, as the routine says.
