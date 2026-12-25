@@ -36,13 +36,13 @@ describeStates("Forbidden states", [
     state: "not on the allow-list",
     render: () => <ForbiddenView reason="not-invited" />,
     role: "alert",
-    message: "This account isn't on Eido's allow-list.",
+    message: "This account isn't on eido's list.",
   },
   {
     state: "assistant on an owner-only page",
     render: () => <ForbiddenView reason="owner-only" />,
     role: "alert",
-    message: "This page is only for the person Eido works for.",
+    message: "This page is only for the person eido works for.",
   },
   {
     state: "refused with no specific reason",

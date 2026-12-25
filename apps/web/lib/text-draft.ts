@@ -8,10 +8,10 @@ import {
   type Words,
 } from "@/lib/typed-words"
 
-/** The text boxes whose words are kept: the question box. */
-export type TextDraft = "ask"
+/** What is kept of what the owner typed: the question box, and the replies not sent yet. */
+export type TextDraft = "ask" | "replies"
 
-const DRAFTS: readonly TextDraft[] = ["ask"]
+const DRAFTS: readonly TextDraft[] = ["ask", "replies"]
 const key = (name: TextDraft) => `eido.${name}.draft`
 
 // The page-lifetime copies: a switch of tabs in the app keeps them when storage is blocked, and a

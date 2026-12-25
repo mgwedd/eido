@@ -179,7 +179,7 @@ describe(
       expect(ticked()).toEqual(["plan-2", "edit-3"])
       expect(container.textContent).toContain("Take the bins out")
       expect(container.textContent).toContain("Already completed in Things")
-      expect(ready(container, "Review 2 selected")).toBe(true)
+      expect(ready(container, "Review 2")).toBe(true)
     })
   }
 )

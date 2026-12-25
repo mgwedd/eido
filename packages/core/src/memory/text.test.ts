@@ -122,7 +122,7 @@ describe("memoryText", () => {
     "My pass is in the drawer",
     "My ski pass is expensive",
     "My login is slow",
-    "I use Bitwarden as my password manager",
+    "My password manager is Bitwarden",
     "I log in with my phone",
     "I sign in with Google at work",
     "My wifi is slow",

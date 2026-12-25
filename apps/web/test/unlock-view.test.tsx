@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { UnlockView } from "@/components/unlock-view"
+import { clearTextDrafts, readTextDraft, saveTextDraft } from "@/lib/text-draft"
 import { TRANSACTIONS_CACHE_KEY } from "@/lib/transactions"
 import { IPHONE_UA, MAC_UA } from "./platform"
 
@@ -195,7 +196,7 @@ describe("UnlockView", () => {
     })
     await render("/queue")
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "This passkey was revoked. Re-enroll this device from the Mac."
+      "This passkey was revoked. Set up this device again from the Mac."
     )
     expect(container.querySelector("a")).toBeNull()
     expect(button()).toBeNull()
@@ -221,7 +222,7 @@ describe("UnlockView", () => {
     await press()
     expect(replace).not.toHaveBeenCalled()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The passkey prompt was cancelled. Eido is still locked."
+      "The passkey prompt was cancelled."
     )
     expect(button()?.disabled).toBe(false)
   })
@@ -243,7 +244,7 @@ describe("UnlockView", () => {
     setup({ hostname: "192.168.1.5" })
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Open Eido from its Tailscale address to unlock."
+      "Open eido at its Tailscale address to unlock."
     )
     expect(button()).toBeNull()
     expect(vi.mocked(fetch)).not.toHaveBeenCalled()
@@ -261,7 +262,7 @@ describe("UnlockView", () => {
     setup({ status: { nope: 1 } })
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Couldn't check this device with the gate."
+      "Couldn't check this device."
     )
     setup({})
     await press()
@@ -274,6 +275,31 @@ describe("UnlockView", () => {
     await render()
     expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
   })
+
+  it.each([
+    ["a session that ran out in this tab", true, {}, "Half a question"],
+    ["any other sign-in", false, {}, ""],
+    ["a passkey that was revoked", true, { revoked: true }, ""],
+    ["a device that is no longer known", true, { enrolled: false }, ""],
+  ])(
+    "after %s what was typed is kept or gone",
+    async (_why, expired, over, left) => {
+      window.localStorage.setItem(TRANSACTIONS_CACHE_KEY, "{}")
+      saveTextDraft("ask", { text: "Half a question", typed: true })
+      setup({
+        status: {
+          enrolled: true,
+          revoked: false,
+          sessionExpiresAt: null,
+          ...over,
+        },
+      })
+      await render("/", expired)
+      expect(readTextDraft("ask").text).toBe(left)
+      expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
+      clearTextDrafts()
+    }
+  )
 
   it("keeps cached user data while the session is live and the user is sent on", async () => {
     window.localStorage.setItem(TRANSACTIONS_CACHE_KEY, "{}")

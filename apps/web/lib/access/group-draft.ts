@@ -1,5 +1,7 @@
 import {
   ACCESS_AREAS,
+  lacksCountryCode,
+  matchEntry as entryOf,
   SENDER_KINDS,
   type AccessArea,
   type GateAccessGroup,
@@ -48,21 +50,23 @@ const MAX_MATCHES = 20
 const DOMAIN =
   /^(?=.{4,253}$)(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[\p{L}\p{N}-]{2,63}$/u
 
-/** An address, a domain or a phone number in the form the rules keep, or undefined. */
+/**
+ * An address, a domain or a phone number in the form the rules keep, or undefined. A number without
+ * its country code is none, since the gate refuses it.
+ */
 export function matchEntry(typed: string): string | undefined {
   const text = typed.trim().toLowerCase()
-  if (text.length > 254) return undefined
-  if (/^\+?[\d\s().-]+$/.test(text))
-    return /^(?:\+|00)/.test(text) && text.replace(/\D/g, "").length >= 7
-      ? text.replace(/[^\d+]/g, "")
-      : undefined
+  if (text.length > 254 || lacksCountryCode(text)) return undefined
+  const entry = entryOf(text)
+  if (entry !== undefined && "phone" in entry)
+    return text.normalize("NFKC").replace(/[^\d+]/g, "")
   const at = text.lastIndexOf("@")
   if (/\s/.test(text) || !DOMAIN.test(text.slice(at + 1))) return undefined
   return at === 0 ? text.slice(1) : text
 }
 
 /** "Rowan Hale" becomes "rowan-hale", with a number when that is taken. */
-export function freeId(name: string, rules: GateAccessRules): string {
+function freeId(name: string, rules: GateAccessRules): string {
   const base =
     name
       .normalize("NFKD")
@@ -132,8 +136,8 @@ export function groupFrom(
     if (checked === undefined)
       return problem(
         "match",
-        /^[\d\s().-]+$/.test(entry)
-          ? "Start a phone number with + and its country code."
+        lacksCountryCode(entry)
+          ? `Start ${entry.trim().slice(0, 60)} with + and its country code.`
           : `“${entry.trim().slice(0, 60)}” is not an email address, a domain or a phone number.`
       )
     if (!match.includes(checked)) match.push(checked)

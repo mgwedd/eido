@@ -13,6 +13,7 @@ import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 const prepared: GatePrepareApproval = {
   intentId: "intent-1",
   kind: "email.send",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload: '{"a":1}',
@@ -119,7 +120,7 @@ describe("prepareApproval", () => {
       ok: false,
       error: {
         code: "invalid_response",
-        message: "Eido could not do this (502).",
+        message: "eido could not do this (502).",
       },
     })
   })
@@ -134,7 +135,7 @@ describe("device-side payload check", () => {
       ok: false,
       error: {
         code: "payload_changed",
-        message: "This does not match what Eido stored. Nothing was approved.",
+        message: "This does not match what eido stored. Nothing was approved.",
       },
     })
   })

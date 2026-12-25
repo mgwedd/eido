@@ -217,7 +217,7 @@ test.each([
     replies = [() => new Promise<Response>(() => {})]
     await edit(inputType, "I like tea")
     await send()
-    await press("Cancel")
+    await press("Stop")
     expect(box().value).toBe("I like tea")
     await send()
     expect(asked).toEqual([sent, sent])

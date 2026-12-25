@@ -167,7 +167,7 @@ describeStates("Queue", [
     render: render({ payload: "hash-mismatch" }),
     settle: waitForRegion('[role="alert"]'),
     role: "alert",
-    message: "This does not match what Eido stored. Nothing was done.",
+    message: "This does not match what eido stored. Nothing was done.",
   },
   {
     state: "history failed",

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
-import { RESOLVED_HAPPENED, RESOLVED_NOT_HAPPENED, transition } from "./intents"
+import { transition } from "./intents"
+import { RESOLVED_HAPPENED, RESOLVED_NOT_HAPPENED } from "./settled-reasons"
 import { atomically } from "./transaction"
 
 export type ResolveResult =

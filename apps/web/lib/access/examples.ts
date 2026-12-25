@@ -140,14 +140,15 @@ const aboutTopic = (
 
 /**
  * An example that the rule selected decides: about its topic when it has one and about none of the
- * owner's others, and from its sender. `senderKinds` says which kind of sender it stands for, none
- * when the rule names none, since a made-up address is in no mail of the owner's.
+ * owner's others, and from its sender. `senderKinds` says which kind of sender a made-up one stands
+ * for, none when the rule names none, since its address is in no mail of the owner's. Of the address
+ * of a person or company in the rule, the Mac knows better, so nothing is said.
  */
 export function exampleFor(
   area: AccessArea,
   { topic, who }: Pick<AccessParts, "topic" | "who">,
   groups: readonly GateAccessGroup[]
-): AccessSample & { senderKinds: string[] } {
+): AccessSample & { senderKinds?: string[] } {
   const samples = ACCESS_EXAMPLES[area]
   const others = groups.filter(
     (group) => group.kind === "topic" && group.areas.includes(area)
@@ -171,7 +172,7 @@ export function exampleFor(
     match.includes("@") || /^[+\d\s().-]+$/.test(match)
       ? match
       : `mail@${match}`
-  return { ...sample, who: `${who.name} <${address}>`, senderKinds: [] }
+  return { ...sample, who: `${who.name} <${address}>` }
 }
 
 /** The party in the example rules. It is nobody's: no connection has this name. */

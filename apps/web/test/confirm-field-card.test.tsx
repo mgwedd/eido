@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest"
+import { confirmValueText } from "../components/queue-bodies"
 import { QueueView } from "../components/queue-view"
 import { hashPayloadText } from "../lib/approval/canonical"
 import { confirmFieldIntent } from "../lib/queue/api"
@@ -102,6 +103,15 @@ afterEach(() => {
   document.body.innerHTML = ""
 })
 
+test("an amount reads as it does in the lists", () => {
+  expect(
+    confirmValueText({
+      raw: "$1,3l2.50",
+      typed: { amount_minor: 131250, currency: "USD" },
+    })
+  ).toBe("$1,312.50")
+})
+
 describe("parseConfirmField", () => {
   test("parses valid confirm.field payload", () => {
     const parsed = parseConfirmField(CONFIRM_PAYLOAD)
@@ -162,7 +172,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Eido could not save this (502).",
+      message: "eido could not save this (502).",
     })
   })
 
@@ -191,7 +201,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Eido could not do this (500).",
+      message: "eido could not do this (500).",
     })
   })
 
@@ -238,6 +248,7 @@ describe("ConfirmField Card in Queue", () => {
           Response.json({
             intentId: "intent-c1",
             kind: "confirm.field",
+            party: "eido",
             origin: "proactive",
             state: "pending",
             payload: CONFIRM_PAYLOAD,
@@ -563,6 +574,7 @@ describe("ConfirmField Card in Queue", () => {
             Response.json({
               intentId: "intent-c1",
               kind: "confirm.field",
+              party: "eido",
               origin: "proactive",
               state: "pending",
               payload: numPayload,

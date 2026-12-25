@@ -26,6 +26,7 @@ import {
   actStops,
   seeStops,
   sentenceOf,
+  shortSentence,
   stopOf,
   type Filled,
   type ShownPair,
@@ -546,4 +547,21 @@ test("looking somewhere else leaves the rule on screen where it is", () => {
     // From what Documents gives, not from the rule that was on screen.
     { thing: "group:docs/garden", see: 45 },
   ])
+})
+
+test("in a card a blank that means any is left out, and what is filled in stays", () => {
+  const short = (thing: string, hidden: Partial<GateAccessLine>) => {
+    const rules = rulesWith([{ thing, see: 100, act: 1, ...hidden }])
+    return sentenceText(
+      shortSentence(sentenceOf(rules, at(thing)), hidden.hide?.length ?? 0)
+    )
+  }
+  expect(short("area:email", { hide: ["numbers", "amounts"] })).toBe(
+    "Claude gets every word of email, with account numbers and amounts hidden, and asks before every change."
+  )
+  expect(
+    short("group:garden", { hide: ["numbers", "amounts", "contact"] })
+  ).toBe(
+    "Claude gets every word of email and documents that looks to be about Garden, with 3 kinds of detail hidden, and asks before every change."
+  )
 })

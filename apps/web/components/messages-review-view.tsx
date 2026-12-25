@@ -27,14 +27,14 @@ import {
   ServiceChip,
 } from "@/components/messages-parts"
 import { useOpenThing } from "@/components/things/context"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
   useAuthenticatorLabel,
   type AuthenticatorLabel,
 } from "@/lib/authenticator"
 import { connectionsChanged } from "@/lib/connections"
-import { challengeCode, onlyThese } from "@/lib/file-roots"
+import { onlyThese } from "@/lib/file-roots"
 import {
   allowlistFrom,
   browserMessagesDevice,
@@ -65,11 +65,6 @@ type MessagesReviewState =
   | ({ status: "signed" } & ReviewList)
   | { status: "failed"; message: string; unreachable: boolean }
 
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
-
 /** Reads the conversations, prepares the edited list for signing, then signs on request. */
 function useMessagesReview(device?: MessagesDevice) {
   const [state, setState] = React.useState<MessagesReviewState>({
@@ -88,7 +83,7 @@ function useMessagesReview(device?: MessagesDevice) {
       if (draft === undefined) return settle({ status: "empty" })
       const load = await loadConversations(controller.signal)
       if (controller.signal.aborted) return
-      if (load.status === "expired") return toUnlock()
+      if (load.status === "expired") return goToUnlock()
       if (load.status === "no-access")
         return settle({
           status: "failed",
@@ -120,7 +115,7 @@ function useMessagesReview(device?: MessagesDevice) {
             prepared.value.prepared.allowlist
           ),
         })
-      else if (prepared.expired) toUnlock()
+      else if (prepared.expired) goToUnlock()
       else
         settle({
           status: "failed",
@@ -154,7 +149,7 @@ function useMessagesReview(device?: MessagesDevice) {
               ...review,
               strength: "passkey",
             })
-          else if (outcome.status === "expired") toUnlock()
+          else if (outcome.status === "expired") goToUnlock()
           else
             setState({
               status: "failed",
@@ -175,7 +170,7 @@ function useMessagesReview(device?: MessagesDevice) {
         clearMessagesDraft()
         setState({ status: "signed", ...review })
         connectionsChanged()
-      } else if (outcome.expired) toUnlock()
+      } else if (outcome.expired) goToUnlock()
       else if ("cancelled" in outcome)
         setState({ status: "review", refused: false, ...review })
       else if ("refused" in outcome)
@@ -316,16 +311,14 @@ function MessagesReviewBody({
       </>
     )
 
-  const { rows, list } = state
+  const { rows } = state
   const waiting = state.status === "waiting"
   const signed = state.status === "signed"
   const tap = state.strength === "tap"
   return (
     <>
       <p role="status" className="text-sm">
-        {signed
-          ? "Allowed conversations updated."
-          : onlyThese(allowedCount(rows), "conversation")}
+        {signed ? "Saved." : onlyThese(allowedCount(rows), "conversation")}
         {waiting && !tap ? (
           <span className="sr-only">
             {` Waiting for ${authenticatorCopy(label).waitingFor}…`}
@@ -335,49 +328,37 @@ function MessagesReviewBody({
       {state.status === "review" && state.refused ? (
         <Alert role="none" variant="destructive">
           <AlertDescription role="alert">
-            <strong>The {label} was not accepted</strong> Nothing changed. Sign
-            again to apply the list.
+            <strong>The {label} was not accepted.</strong> Nothing changed. Sign
+            again.
           </AlertDescription>
         </Alert>
       ) : null}
       <ReviewRows rows={rows} compact={compact} />
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        {tap ? (
-          <span />
+      <div className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+        {signed ? (
+          <Button className="min-h-11" onClick={onDone}>
+            Done
+          </Button>
         ) : (
-          <p className="text-sm">
-            <span className="text-muted-foreground">
-              {compact ? "Challenge " : "Challenge · "}
-            </span>
-            <span className="font-mono">{challengeCode(list.challenge)}</span>
-          </p>
-        )}
-        <div className="flex flex-col-reverse gap-2 md:flex-row">
-          {signed ? (
-            <Button className="min-h-11" onClick={onDone}>
-              Done
+          <>
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              disabled={tap && waiting}
+              onClick={onCancel}
+            >
+              Cancel
             </Button>
-          ) : (
-            <>
-              <Button
-                variant="ghost"
-                className="min-h-11"
-                disabled={tap && waiting}
-                onClick={onCancel}
-              >
-                Cancel
-              </Button>
-              <ConfirmButton
-                strength={state.strength}
-                action={tap ? "Save" : "Sign"}
-                className="min-h-11"
-                busy={waiting}
-                disabled={!reachable}
-                onConfirm={onSign}
-              />
-            </>
-          )}
-        </div>
+            <ConfirmButton
+              strength={state.strength}
+              action={tap ? "Save" : "Sign"}
+              className="min-h-11"
+              busy={waiting}
+              disabled={!reachable}
+              onConfirm={onSign}
+            />
+          </>
+        )}
       </div>
     </>
   )

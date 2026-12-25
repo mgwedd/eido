@@ -388,7 +388,7 @@ test("a failed profile save says so and keeps the dialog open", async () => {
     [...document.body.querySelectorAll('[role="alert"]')].map(
       (a) => a.textContent
     )
-  ).toEqual(["Not saved. Retry."])
+  ).toEqual(["Not saved. Try again."])
   expect(byLabel("Save")).toBeDefined()
 })
 
@@ -471,7 +471,7 @@ test("a failed address removal says so", async () => {
   await render()
   await click(`Remove ${owner.addresses[1]?.address}`)
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Not saved. Retry."
+    "Not saved. Try again."
   )
 })
 
@@ -539,7 +539,7 @@ test("a failed removal that is not a reference says to retry", async () => {
   await render()
   await click("Edit Rental")
   await click("Remove business")
-  expect(document.body.textContent).toContain("Not removed. Retry.")
+  expect(document.body.textContent).toContain("Not removed. Try again.")
 })
 
 test("an account on another entity is disabled and says which", async () => {
@@ -662,7 +662,7 @@ test("a refused save shows an error and keeps the old default", async () => {
   await chooseDefault("Rental")
   expect(
     container.querySelector('[data-slot="default-entity-error"]')?.textContent
-  ).toBe("Not saved. Retry.")
+  ).toBe("Not saved. Try again.")
   expect(shownDefault()).toBe("None")
 })
 

@@ -90,17 +90,17 @@ export const isAltered = (item: { code?: string }): boolean =>
 
 /** One line per outcome where the reply gives no reason; the list of what did not run says more (`not-run-copy.ts`). */
 export const OUTCOME_TEXT: Readonly<Record<NotRun, string>> = {
-  refused: "Eido did not do it. Nothing was sent.",
+  refused: "eido did not do it. Nothing was sent.",
   failed: "It did not go through. What eido did says why and what to do.",
   unknown:
-    "Eido can't tell whether this went through. Check the service it was sent to. Eido won't send it again.",
+    "eido can't tell whether this went through. Check the service it was sent to. eido won't send it again.",
 }
 
 /** The Queue banner after approving, by what the decision reply said happened. */
 const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
-  refused: "Approved, but Eido did not do it. Nothing was sent.",
+  refused: "Approved, but eido did not do it. Nothing was sent.",
   failed: "Approved, but it did not go through.",
-  unknown: "Approved, but Eido can't tell whether it went through.",
+  unknown: "Approved, but eido can't tell whether it went through.",
 }
 
 /** Whether the kind sends an email, whose Sent folder says if an unknown outcome went out. */
@@ -117,7 +117,7 @@ export function queueBanner(
     outcome: execution,
     text:
       execution === "unknown" && sendsEmail(kind)
-        ? "Approved, but Eido can't tell whether the email was sent. Look in Sent before you try again."
+        ? "Approved, but eido can't tell whether the email was sent. Look in Sent before you try again."
         : QUEUE_BANNER[execution],
   }
 }
@@ -131,7 +131,7 @@ export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   not_retryable: "Not retried. It is no longer waiting to run.",
   asks_now:
     "Not retried. Your rule now asks you first. Ask for it again, then approve it.",
-  error: "Eido could not try again. Reload to see where it stands.",
+  error: "eido could not try again. Open it again to see where it stands.",
 }
 
 export const SENT_TEXT = "It went through."
@@ -238,7 +238,7 @@ export const SETTLE_FAILURE_TEXT: Readonly<Record<SettleFailure, string>> = {
   not_saved: "Your answer was not saved. Try again.",
   not_unknown: "It may still be running. Try again in a minute.",
   unseen:
-    "Can't reach Eido, so your answer may not be saved. Try again when you're back online.",
+    "Can't reach eido, so your answer may not be saved. Try again when you're back online.",
 }
 
 export type SettleResult =

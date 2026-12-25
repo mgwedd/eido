@@ -68,7 +68,7 @@ export const TEXT_MOST = 8_000
 const ANSWER_MOST = 60_000
 /** Core answers each job in 8 s; all of a call's end under the relay's 60 s. */
 export const FACTS_TIMEOUT_MS = 12_000
-export const FIND_TIMEOUT_MS = 10_000
+const FIND_TIMEOUT_MS = 10_000
 export const TEXTS_TIMEOUT_MS = 20_000
 const CALL_MS = 50_000
 

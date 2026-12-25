@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto"
 import { findPrivate } from "@eido/schemas"
-import type { AccessHide, PrivateLabel } from "@eido/schemas"
+import type { AccessHide, MaskOptions, PrivateLabel } from "@eido/schemas"
 import type { SensitivityPatterns } from "../sensitivity"
 
 // Masking for the one kind of mail that may leave the Mac (ADR 0012, Lumo amendment). Links,
@@ -27,15 +27,22 @@ type LabelKind =
   | "CODE"
   | "ADDRESS"
   | "PERSON"
+  | "AMOUNT"
+  | "DATE"
   | "OTHER"
+
+/** What a live request leaves readable; the content eval also measures the masking with it. */
+export type HideOptions = { amounts?: boolean; dates?: boolean }
 
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 const LABEL_LENGTH = 6
 /**
- * Its length is fixed, so a label is found even where the text goes on without a space:
- * a@example.invalid(555) 010-0100 leaves two labels in a row.
+ * A label, with its kind as the first group. Its length is fixed, so it is found even where the
+ * text goes on without a space: a@example.invalid(555) 010-0100 leaves two labels in a row. A
+ * reply may write DATE_PERSON_ABCDEF, where the label is PERSON_ABCDEF.
  */
-const LABEL = /(?:LINK|EMAIL|PHONE|NUMBER|CODE|ADDRESS|PERSON|OTHER)_[A-Z]{6}/g
+export const LABEL =
+  /(LINK|EMAIL|PHONE|NUMBER|CODE|ADDRESS|PERSON|AMOUNT|DATE|OTHER)_(?!(?:NUMBER|PERSON|AMOUNT)_)[A-Z]{6}/g
 
 const KINDS: Readonly<Record<PrivateLabel, LabelKind>> = {
   link: "LINK",
@@ -45,10 +52,15 @@ const KINDS: Readonly<Record<PrivateLabel, LabelKind>> = {
   number: "NUMBER",
   code: "CODE",
   name: "PERSON",
+  amount: "AMOUNT",
+  date: "DATE",
   other: "OTHER",
 }
 
-/** Every kind that holds something with a label. Passwords and sign-in codes always go. */
+/**
+ * Every kind that holds something with a label. Passwords and sign-in codes always go. Amounts are
+ * among them although they stay readable, since the digits of a hidden amount count as a number.
+ */
 const HIDE: readonly AccessHide[] = [
   "numbers",
   "amounts",
@@ -57,12 +69,18 @@ const HIDE: readonly AccessHide[] = [
   "sensitive",
 ]
 
-/** Masks every text with one shared table, so the same value gets the same label throughout. */
+/**
+ * Masks every text with one shared table, so the same value gets the same label throughout.
+ * Amounts and dates stay readable unless `hide` asks for them.
+ */
 export function maskTexts(
   texts: readonly string[],
   names: readonly string[],
   patterns: SensitivityPatterns,
-  random: (max: number) => number = randomInt
+  {
+    hide = {},
+    random = randomInt,
+  }: { hide?: HideOptions; random?: (max: number) => number } = {}
 ): Masked {
   const labels = new Map<string, string>()
   const originals = new Map<string, string>()
@@ -88,11 +106,19 @@ export function maskTexts(
     return label
   }
 
+  const figures: Pick<MaskOptions, "hide" | "label"> = {
+    hide: hide.dates === true ? [...HIDE, "when"] : HIDE,
+    label: [
+      ...(hide.amounts === true ? (["amount"] as const) : []),
+      ...(hide.dates === true ? (["date"] as const) : []),
+    ],
+  }
+
   // Only what the finder has whole gets a label. Its guesses stay: a summary needs the words, and
   // a part of a thing could not be put back in its place.
   const mask = (text: string): string => {
     const { stretches } = findPrivate(text, {
-      hide: HIDE,
+      ...figures,
       names,
       terms: {},
       patterns,

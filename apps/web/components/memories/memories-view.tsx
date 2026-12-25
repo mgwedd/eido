@@ -8,14 +8,10 @@ import { Field, FieldError, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { Textarea } from "@eido/ui/components/textarea"
 import { InfoTip } from "@/components/info-tip"
-import {
-  ListNote,
-  LoadFailed,
-  LoadingRows,
-  OpenButton,
-} from "@/components/list-parts"
+import { ReadProblem } from "@/components/day-section"
+import { ListNote, LoadingRows, OpenButton } from "@/components/list-parts"
 import { RuleLink } from "@/components/memories/rule-link"
-import type { ThingSize } from "@/components/things/context"
+import { useUnsavedWork, type ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { useNow } from "@/hooks/use-now"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
@@ -76,6 +72,7 @@ function AddMemory({
 }) {
   const id = React.useId()
   const [text, setText] = React.useState("")
+  useUnsavedWork(text.trim() !== "")
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string | null>(null)
 
@@ -158,6 +155,7 @@ function EditMemory({
 }) {
   const id = React.useId()
   const [text, setText] = React.useState(memory.text)
+  useUnsavedWork(text.trim() !== memory.text)
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string | null>(null)
   const field = React.useRef<HTMLTextAreaElement>(null)
@@ -415,8 +413,8 @@ export function MemoriesView({ size = "full" }: { size?: ThingSize }) {
     return <ListNote>Memories are only for the person eido works for.</ListNote>
   if (load.status === "failed")
     return (
-      <LoadFailed
-        message="Couldn’t load memories."
+      <ReadProblem
+        text="Couldn’t load memories."
         onRetry={() => {
           setLoad({ status: "loading" })
           refresh()

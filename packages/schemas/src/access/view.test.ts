@@ -82,6 +82,16 @@ describe("viewItem along the scale", () => {
     ).toMatchObject({ text: "Here it is.\nSoon.\n[hidden]" })
   })
 
+  it("invariant: hides a password in the subject that only the text calls one", () => {
+    const change = {
+      about: "Re: velvetharbor for the cabin",
+      text: "The wifi password is velvetharbor.",
+      summary: "It gives the wifi password, velvetharbor.",
+    }
+    for (const see of [20, 25, 60, 100])
+      expect(JSON.stringify(shown(see, change))).not.toContain("velvetharbor")
+  })
+
   it("invariant: cutting a summary never leaves a code without the words that hide it", () => {
     const summary = `${"a ".repeat(37)}482913 is your sign-in code`
     const view = shown(30, { text: summary, summary })

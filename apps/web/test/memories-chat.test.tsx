@@ -114,7 +114,7 @@ describe("what a turn kept shows under every kind of answer", () => {
       "a request with a choice",
       { ...answered, route: "propose", proposalResult: needsCalendarReply },
       MAIN_THREAD,
-      "Which calendar should this event go on?",
+      "Which calendar?",
     ],
   ])("%s", async (_, result, thread, says) => {
     if (thread === undefined) throw new Error("no such conversation")

@@ -249,6 +249,6 @@ export function commandProblem(
   if (state === "not_set_up")
     return `${command} is not set up on the Mac, so eido cannot read ${MANAGERS[manager].name}. Set ${pathEnv} and ${sha256Env} there; docs/password-managers.md has the steps.`
   if (state === "refused")
-    return `The gate refused ${command}: the file changed, or someone else could change it. Check its place and renew ${sha256Env} on the Mac, then restart eido.`
+    return `eido did not run ${command}: the file changed, or someone else could change it. Check its place and renew ${sha256Env} on the Mac, then restart eido.`
   return undefined
 }
