@@ -109,6 +109,44 @@ test("ids are stored in the form the index gives them", async () => {
   expect(states()).toEqual({ "<odd@example.com>": 1, "proton:INBOX:7:2": 0 })
 })
 
+test("two mails that share an id are both in the inbox, and one the owner sent is not", async () => {
+  const shared = (body: string, top: string[] = []) =>
+    raw([
+      ...top,
+      "From: ada@example.com",
+      "Message-ID: <a@example.com>",
+      "",
+      body,
+    ])
+  source.addFolder("Sent", "7", [{ uid: 1, raw: shared("mine") }])
+  source.addFolder("INBOX", "7", [
+    { uid: 1, raw: shared("one") },
+    { uid: 2, raw: shared("two") },
+  ])
+  source.flags = [
+    { messageId: "<a@example.com>", seen: true },
+    { messageId: "<a@example.com>", seen: false },
+  ]
+  await syncProton(
+    db,
+    source,
+    { ...config, folders: ["Sent", "INBOX"] },
+    profile
+  )
+  const unread = db
+    .prepare(
+      `SELECT t.body, s.unread FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+       LEFT JOIN mail_inbox_state s ON s.source_ref = d.source_ref ORDER BY d.rowid`
+    )
+    .all()
+    .map(({ body, unread }) => [body, unread])
+  expect(unread).toEqual([
+    ["mine", null],
+    ["one", 1],
+    ["two", 1],
+  ])
+})
+
 test("a state read that fails leaves the previous state, and the sync succeeds", async () => {
   source.addFolder("INBOX", "7", [{ uid: 1, raw: plainMessage("a") }])
   source.flags = [{ messageId: "<a@example.com>", seen: false }]
@@ -130,7 +168,7 @@ test("a cut list is read again over fewer days, and claims only those", async ()
     { messageId: "<b@example.com>", seen: true, received: "2026-10-14" },
     { messageId: "<c@example.com>", seen: true, received: "2026-10-08" },
   ]
-  const state = await readProtonInboxState(source, NOW)
+  const state = await readProtonInboxState(db, source, NOW)
   expect(state.since).toBe("2026-10-13")
   expect([...state.unread]).toEqual([
     ["<a@example.com>", true],
@@ -147,7 +185,7 @@ test("a cut list is read again over fewer days, and claims only those", async ()
 test("a list cut even for one day is not a state", async () => {
   source.flagLimit = 0
   source.flags = [{ messageId: "<a@example.com>", seen: false }]
-  await expect(readProtonInboxState(source, NOW)).rejects.toThrow(
+  await expect(readProtonInboxState(db, source, NOW)).rejects.toThrow(
     "the inbox list is cut even for one day"
   )
   expect(windows()).toHaveLength(5)
@@ -158,6 +196,6 @@ test("two copies of one message are unread when either is", async () => {
     { messageId: "<a@example.com>", seen: false },
     { messageId: "<a@example.com>", seen: true },
   ]
-  const state = await readProtonInboxState(source, NOW)
+  const state = await readProtonInboxState(db, source, NOW)
   expect([...state.unread]).toEqual([["<a@example.com>", true]])
 })

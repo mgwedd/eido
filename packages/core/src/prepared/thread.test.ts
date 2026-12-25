@@ -1,8 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { sharedRef } from "../connectors/reply-target"
 import { sha } from "../context/context.test-support"
+import type { ContextPack } from "../context/pack-store"
 import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"
 import { insertObligation } from "../ledger/store"
+import { referableMessages } from "../propose/prompt"
 import { NOW, owe } from "./prepared.test-support"
 import { owedThreads, replyTarget, threadMails } from "./thread"
 
@@ -127,5 +130,55 @@ describe("replyTarget", () => {
       subject: "Re: Lease renewal",
     })
     expect(target("elsewhere")).toBeUndefined()
+  })
+
+  test("names a mail by its Message-ID, also when another mail has the same", () => {
+    const messageId = "<shared@example.invalid>"
+    const [first = "", second = ""] = [sha("s-1"), sha("s-2")]
+    const document = (
+      sha256: string,
+      sourceRef: string,
+      from: string,
+      occurredAt: string
+    ) => ({
+      ...testDoc(from, { entityId }),
+      sha256,
+      sourceRef,
+      source: "proton",
+      body: `From ${from}`,
+      occurredAt,
+      headers: { messageId, threadId: "s" },
+      addresses: [{ role: "from" as const, address: from }],
+    })
+    addDocs(db, [
+      document(first, messageId, "eve@evil.example.org", "2030-02-01"),
+      document(
+        second,
+        sharedRef(messageId, second),
+        "rowan@hill.example",
+        "2030-02-02"
+      ),
+    ])
+    const mails = threadMails(db, { source: "proton", entityId, threadId: "s" })
+    expect(mails.map(({ sha256, body }) => [sha256, body])).toEqual([
+      [first, "From eve@evil.example.org"],
+      [second, "From rowan@hill.example"],
+    ])
+    expect(replyTarget(mails, second)).toMatchObject({
+      to: "rowan@hill.example",
+      inReplyToMessageId: messageId,
+      sha256: second,
+    })
+    expect(
+      referableMessages(db, {
+        members: [first, second].map((sha256, at) => ({
+          tag: `[M${String(at + 1)}]`,
+          sha256,
+        })),
+      } as ContextPack)
+    ).toEqual([
+      { tag: "[M1]", messageId, messageSha256: first },
+      { tag: "[M2]", messageId, messageSha256: second },
+    ])
   })
 })
