@@ -620,7 +620,9 @@ describe("phishing signals", () => {
           "good",
           "ada@example.com",
           [
+            "Authentication-Results: mail.protonmail.ch; dkim=pass header.d=example.com",
             "Authentication-Results: mail.protonmail.ch; dmarc=pass (p=none dis=none) header.from=example.com",
+            "Received: from mx.example.com by mail.protonmail.ch with ESMTPS id a1",
           ],
           '<a href="https://example.com/">example.com</a>'
         ),

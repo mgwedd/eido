@@ -34,8 +34,8 @@ export type ParsedMessage = {
   precedence?: string
   /** Every Authentication-Results header, in message order, top first. */
   authenticationResults: string[]
-  /** Those of them that the receiving host wrote as the mail came in (`verdictsOf`). */
-  verdicts: string[]
+  /** Every header, in message order, top first, with its name in lower case. */
+  headers: readonly Pick<Header, "key" | "value">[]
   /** The HTML part as sent, for link checks only; never indexed. */
   html?: string
   /** The text part when there is one, otherwise the HTML part reduced to text. */
@@ -69,23 +69,6 @@ function authorOf(headers: readonly Header[]): string | null {
     addressParser(from.value).length !== 1
     ? null
     : parseAddress(from.value)
-}
-
-const AUTHENTICATION_RESULTS = "authentication-results"
-
-/**
- * The Authentication-Results headers of the host that received the mail last. Proton writes one for
- * each check, one after the other and right above its own Received header, below which everything
- * came with the mail. Anywhere else only the topmost one is surely the host's.
- */
-function verdictsOf(headers: readonly Header[]): string[] {
-  const start = headers.findIndex(({ key }) => key === AUTHENTICATION_RESULTS)
-  if (start === -1) return []
-  const rest = headers.slice(start)
-  const length = rest.findIndex(({ key }) => key !== AUTHENTICATION_RESULTS)
-  return rest
-    .slice(0, rest[length]?.key === "received" ? length : 1)
-    .map(({ value }) => value)
 }
 
 /** `options` are postal-mime's own limits (nesting depth, part count); its defaults apply without them. */
@@ -125,9 +108,9 @@ export async function parseMessage(
       return value === undefined ? {} : { precedence: value }
     })(),
     authenticationResults: email.headers
-      .filter((header) => header.key === AUTHENTICATION_RESULTS)
+      .filter((header) => header.key === "authentication-results")
       .map((header) => header.value),
-    verdicts: verdictsOf(email.headers),
+    headers: email.headers,
     ...(email.html === undefined ? {} : { html: email.html }),
     text: stripInvisible(text).trim(),
     attachments: email.attachments.map((a, index) => ({

@@ -112,7 +112,7 @@ async function toDocuments(
     folder === PROTON_SENT_FOLDER
       ? []
       : computeMailSignals(parsed, { knownDomains })
-  const vouched = vouchedAuthor(parsed)
+  const vouched = vouchedAuthor(parsed, "proton")
   const contentHash = sha256(raw)
   // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
   const key = parsed.messageId ?? `proton:${folder}:${uidValidity}:${uid}`
