@@ -81,10 +81,11 @@ A routine is something eido does by itself: at a time that repeats, when mail fr
 - **A routine may do no more than eido may.** Each change it wants is decided by your access rules at that moment. A to-do runs if you let eido add those. An email waits for your passkey every single time. Anything the model wrote waits for you too.
 - **Emails and to-dos in your own words stay your words.** Only dates are filled in, such as {month} or {next 5}. Nothing from a mail or a file gets into them.
 - **It runs once for each day, mail or bill it is for**, however often the Mac restarts. Mail or bills start one at most 20 times a day, and what is more waits for the next day.
-- **Only the newest waits.** When a routine runs again before you answered, the older change is let go, and What eido did says so. The same happens when you change what a routine does, or delete it. Pausing keeps what waits.
+- **Only the newest waits.** When a routine runs again before you answered, the older change is let go, and What eido did says so. The same happens when you change what a routine does, or delete it. Pausing keeps what waits. An older change cannot be proposed again either. It stays in the list of what lapsed for three days when it was about a mail or a bill, or when you had edited it.
+- **After a restore from a backup** everything a routine wants to change waits for you for a day, since it may have been done after the backup was made.
 - The approval says which routine asked, and when the same was last carried out. When you changed what the routine does since, it says that instead.
 - **You hear of it** when something waits for you or a step did not run. When it only has something to show, you choose. The alert names no routine.
-- Claude can suggest a routine, if your rules let it ask for what is in it. It does nothing until you turn it on, and at most five wait. One you turned down does not come back for 30 days under another name, and after three in 24 hours Claude can suggest none for the rest of them.
+- Claude can suggest a routine, if your rules let it ask for what is in it. It does nothing until you turn it on, and at most five of its suggestions wait. One that listens for mail or bills needs that it may do something about your email. One you turned down does not come back for 30 days under another name, and after three in 24 hours Claude can suggest none for the rest of them.
 - If the stored routines cannot be verified, Routines shows only the morning brief and says so. Nothing they want to change goes through until you save your routines again.
 
 ## What eido did and "Done automatically"
@@ -147,7 +148,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 ## When a routine runs
 
-Core keeps the clock of the routines you signed (`packages/core/src/routines/`, `docs/adr/0026-routines.md`). It looks every minute, and asks the gate for each change.
+Core keeps the clock of the routines you saved (`packages/core/src/routines/`, `docs/adr/0026-routines.md`). It looks every minute, and asks the gate for each change.
 
 - **Times** are in your timezone, also when it changes. A time that the clocks skip in spring runs right after the gap, and one that comes twice in autumn runs once. Day 31 is the last day of a shorter month.
 - **Once for each day, mail or bill.** The run is written down before its first step, and each step before the next, so a restart goes on where it stopped and does nothing twice.
@@ -156,7 +157,7 @@ Core keeps the clock of the routines you signed (`packages/core/src/routines/`, 
 - **Mail starts one** only when it came in after you turned the routine on, and only from a sender that Gmail or Proton vouched for when it arrived. That takes a check that passed for the sender's own domain (DMARC, or DKIM or SPF for a domain without a DMARC policy). Mail from a domain that proves nothing about its senders, that failed a check, that names two senders, or that was already in a mailbox when eido first read it, starts and ends nothing. Neither does mail stored before eido kept this. The same message in two accounts starts one run. An automatic reply is no answer. A mail that answers you is told from the thread of a mail you sent. Write a sender as one address or as a company's own domain, in small letters; a mail provider's domain, or one like `co.uk`, is nobody's own.
 - **A bill** starts one the days before it is due that you chose, or as soon as eido learns of it when that is later. A bill has an amount and a date. One that came by mail counts only from a sender that was vouched for, as above, so bills from mail stored before eido kept this start nothing. Your own files need no sender. Nothing counts from a document with text in it that tries to steer a model, and dated to-dos of Things are no bills.
 - Mail and bills start a routine at most 20 times in 24 hours. What comes after that waits, you are told once that day, and it runs when there is room again, oldest first: a bill until it is due, a mail until it has run.
-- **An end** counts from when you set it: mail from before does not end the routine. Give a routine that has ended another end and it goes on from then; what came in between starts nothing. Its number of runs still counts from when it was turned on.
+- **An end** counts from when you set it: mail from before does not end the routine. Give a routine that has ended another end and it goes on from then; what came in between starts nothing. Its number of runs counts from then too.
 - **Looking something up** and **writing something new** use the model on the Mac and nothing else, whatever you allow other models. What it reads has passwords taken out. An answer is text: nothing in a mail, a text message or a file can make, change or start a routine.
 - **When a step cannot run,** the reason is written down and you are told, and the next steps still run. While the gate is down a run waits for it, until the next one is due. A step that fails for another reason is tried once a minute, 10 times.
 - **Changing** when a routine runs or what it does stops a run that is under way and starts its count again. A new name does not.

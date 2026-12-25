@@ -42,24 +42,27 @@ A change names the list it was made from, and one made from an older list is ref
 Core has the clock, the mail and the model, so it decides when a run is due. It then asks the gate for one step of one run. The gate looks the step up in its own list, fills in the owner's words itself, and checks what core could have wrong:
 
 - the routine is there, is on, has not ended, and has this step;
-- the date is one it runs on, not before it was turned on, not in the future, and the newest that is due;
+- the date is one it runs on, its time has come and had not passed when the routine was turned on, and it is the newest that is due;
 - the bill is not past due, and not due later than the routine says;
 - mail or a bill started it at most 20 times in a day.
 
-The gate does not know the owner's time zone, so a date is refused only when it would be wrong in every one. It counts a routine's runs by what they proposed: a run that only looked something up is known to core alone. So is mail that ended a routine, which the gate cannot see.
+An alert is sent only for a run that these allow, apart from the end and the 20 runs, or that proposed something before the owner paused or changed the routine.
+
+The gate does not know the owner's time zone, so a date is refused only when it would be wrong in every one. It counts a routine's runs by what they proposed, from when the owner set the number they end after: a run that only looked something up is known to core alone. So is mail that ended a routine, which the gate cannot see.
 
 Core sends no text for an `email` or `todo` step, and the gate refuses any. So neither core nor anything it has read can change whom an email goes to or what it says.
 
 ### 5. A run has a name, and happens once
 
-A run is named by what it is for: its date in the owner's time zone, the mail, or the bill and its due date. Core writes the run down before its first step. The gate keeps one proposal for each routine, run and step. After a crash core asks again under the same name and gets the same proposal back. One that was let go and never started runs then only if the routine still has the same steps.
+A run is named by what it is for: its date in the owner's time zone, the mail, or the bill and its due date. Core writes the run down before its first step. The gate keeps one proposal for each routine, run and step, under a key that nobody else can choose. After a crash core asks again under the same name and gets the same proposal back. One that was let go and never started runs then only if the routine still has the same steps.
 
 - A time follows the owner's time zone, and a day has one run even when its hour comes twice.
 - A run missed while the Mac slept happens once after it wakes, or is left out, as the routine says. Only the last one missed counts.
 - A run written down while the clock was ahead holds up no date before its own, and its own date has no second one.
 - What is more than 20 in a day has no run yet. The owner is told once that day, and it runs on the next, oldest first: a bill until it is due, a mail until it has run.
 - A mail ends a routine only if it came after the routine was given that end. When the owner gives another end to one that had ended, it goes on, and what came in between starts nothing.
-- When a run makes a new proposal, what the last one still had waiting about the same thing lapses first, so there are never two to answer.
+- When a run makes a new proposal, what the last one still had waiting about the same thing lapses first, so there are never two to answer. What lapsed for any reason is put up again only while it is the newest and the routine still has the same steps.
+- For a day after the database was put back from a backup every step waits for the owner. A run from after the backup is known to nobody then, and it may have done the step.
 
 ### 6. Mail can start one, and nothing more
 
@@ -80,7 +83,7 @@ A name in the owner's sentence stands for an address only when the owner wrote t
 
 The text of the mail is read by `ask` and `write` as anything else eido reads, and never fills a blank.
 
-No tool, mail, message or file can store, change or start a routine. A remote assistant can suggest one (`propose_routine`). A suggestion is kept apart from the list, shows on My day with no alert, and does nothing until the owner turns it on. One that was turned down is not taken again for 30 days, whatever its name, and after three in 24 hours the assistant can suggest none until one of them is a day old. The chat can write one from the owner's own sentence. It opens as a card, and nothing is saved until the owner taps.
+No tool, mail, message or file can store, change or start a routine. A remote assistant can suggest one (`propose_routine`), with a mail or a bill in it only when it may do something about email. A suggestion is kept apart from the list, shows on My day with no alert, and does nothing until the owner turns it on. One that was turned down is not taken again for 30 days, whatever its name, and after three in 24 hours the assistant can suggest none until one of them is a day old. The chat can write one from the owner's own sentence. It opens as a card, and nothing is saved until the owner taps.
 
 ### 7. One schedule
 

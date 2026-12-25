@@ -687,7 +687,7 @@ The most the connector may offer, as a comma-separated list of surfaces. Within 
 - Default: unset, which allows every surface; the access rules then decide.
 - Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
-- Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey. Without `email`, `propose_routine` takes no routine that writes an email or looks something up.
+- Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey. Without `email`, `propose_routine` takes no routine that writes an email, looks something up, or starts or ends on a mail or a bill.
 
 ## Messages
 
