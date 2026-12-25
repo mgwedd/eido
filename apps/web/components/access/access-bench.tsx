@@ -317,7 +317,9 @@ function OwnTest({
       area,
       ...(sample.who.trim() === "" ? {} : { who: sample.who }),
       // Of someone the owner typed, the Mac knows better.
-      ...(typed.who === undefined ? { senderKinds } : {}),
+      ...(typed.who === undefined && senderKinds !== undefined
+        ? { senderKinds }
+        : {}),
       ...(sample.about.trim() === "" ? {} : { about: sample.about }),
       text: sample.text,
       rules,

@@ -241,7 +241,7 @@ const OPENS: DraftWords = {
     {
       pair: { thing: "area:email", party: "claude" },
       name: "Email for Claude",
-      text: "every word, now nothing",
+      text: "nothing → every word",
       wider: true,
     },
   ],
@@ -287,7 +287,7 @@ describeStates("The bar", [
   barRow(
     "one line for each thing it opens",
     {},
-    { selector: "ul", message: "Email for Claude: every word, now nothing" }
+    { selector: "ul", message: "Email for Claude: nothing to every word" }
   ),
   barRow(
     "what is dropped and what leaves the Mac",

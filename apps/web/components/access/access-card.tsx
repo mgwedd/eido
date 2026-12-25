@@ -38,7 +38,7 @@ function startAt(
 /**
  * Who gets what, on its own: a card in the chat, or full size on its page. `params.review` "1"
  * opens the list of what the newest defaults would open; `params.thing` and `params.party` open
- * the editor on one rule. It says no title, because what holds it does.
+ * the editor on one rule, also while new defaults wait. It says no title, because what holds it does.
  */
 export default function AccessCard({
   params,
@@ -50,8 +50,8 @@ export default function AccessCard({
   const open = useOpenThing()
   const [load, setLoad] = React.useState<Load>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
-  /** Whether the list shows: what the link asked, until it is answered or put off. */
-  const [listed, setListed] = React.useState(true)
+  /** Whether the owner went to the list or left it. Until then the link decides. */
+  const [listed, setListed] = React.useState<boolean>()
   /** What the owner's answer to the list came to, said over the rules. */
   const [answered, setAnswered] = React.useState<BarNotice>()
   /** Counts the changes sent, so that a read from before one is not taken for what is in force. */
@@ -109,8 +109,12 @@ export default function AccessCard({
       const adopt = (next: GateAccessView) =>
         setLoad({ status: "ready", view: next })
       const asked = params["review"] === "1"
-      const due = listed && view.verified && (asked || view.review)
       const start = startAt(view, params)
+      // Who came for a rule sees that rule first; the way to the new defaults stands after it.
+      const due =
+        (listed ?? (asked || start === undefined)) &&
+        view.verified &&
+        (asked || view.review)
       if (
         due &&
         accessOffers(

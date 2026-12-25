@@ -62,8 +62,8 @@ describe("what a change does, one line for each rule", () => {
       ],
     }
     expect(said(bare(), next)).toEqual([
-      "+ Email for Claude: every word, now a short summary; contact details and amounts no longer hidden",
-      "- Texts for Claude: nothing, now who, when and a line Eido writes about what was said",
+      "+ Email for Claude: a short summary → every word; contact details and amounts no longer hidden",
+      "- Texts for Claude: who, when and a line Eido writes about what was said → nothing",
       "- Documents for Claude: names and places and dates hidden too",
       "+ Calendar for Claude: sensitive subjects no longer hidden",
       "- To-dos for Claude: asks before every change",
@@ -96,7 +96,7 @@ describe("what a change does, one line for each rule", () => {
       lines: [line("group:garden", { see: 100, hide: [] })],
     }
     expect(said(bare(0), next)).toEqual([
-      "+ Garden in email and documents for Claude: every word, now nothing",
+      "+ Garden in email and documents for Claude: nothing → every word",
     ])
     // Someone is named only where Eido can know them.
     const someone = {
@@ -104,7 +104,7 @@ describe("what a change does, one line for each rule", () => {
       lines: [line("group:rowan-hale", { see: 100, hide: [] })],
     }
     expect(said(bare(0), someone)).toEqual([
-      "+ Rowan Hale in email and texts for Claude: every word, now nothing",
+      "+ Rowan Hale in email and texts for Claude: nothing → every word",
     ])
   })
 
@@ -145,7 +145,7 @@ describe("what a change does, one line for each rule", () => {
     const saved = accessRules()
     const next = removeGroup(saved, "garden")
     expect(said(saved, next)).toEqual([
-      "- Garden in email and documents for Claude: a short summary, now every word; sensitive subjects, contact details and amounts hidden too",
+      "- Garden in email and documents for Claude: every word → a short summary; sensitive subjects, contact details and amounts hidden too",
     ])
     expect(goneRules(saved, next)).toEqual(["Garden for Claude"])
     expect(goneRules(saved, saved)).toEqual([])
@@ -231,10 +231,10 @@ describe("the offers of the newest defaults", () => {
 
   test("each is one short line with only what is different from now", () => {
     expect(short(first)).toEqual([
-      "Email: a short summary, now nothing. eido also answers its questions and says who’s owed a reply",
-      "Texts: who, when and a line Eido writes about what was said, now nothing",
-      "Money: who, when and the subject, now nothing",
-      "Documents: a short summary, now nothing",
+      "Email: nothing → a short summary. eido also answers its questions and says who’s owed a reply",
+      "Texts: nothing → who, when and a line Eido writes about what was said",
+      "Money: nothing → who, when and the subject",
+      "Documents: nothing → a short summary",
       "Calendar: contact details no longer hidden",
       "To-dos: contact details no longer hidden; changes them without asking",
     ])
@@ -263,9 +263,9 @@ describe("the offers of the newest defaults", () => {
       })
     expect(offer("eido", 0)).toEqual({ name: "Email for Eido", text: "" })
     expect(offer("claude", 25).text).toBe(
-      "who, when and the subject, now nothing. eido also says who’s owed a reply"
+      "nothing → who, when and the subject. eido also says who’s owed a reply"
     )
-    expect(offer("claude", 5).text).toBe("only a count, now nothing")
+    expect(offer("claude", 5).text).toBe("nothing → only a count")
   })
 })
 

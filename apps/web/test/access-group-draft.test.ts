@@ -210,9 +210,10 @@ describe("the example is one the rule selected decides", () => {
     expect(who({ ...NEW, match: ["later"] })).toBe(email({}).who)
   })
 
-  test("it stands for the kind of sender selected, and for none otherwise", () => {
+  test("a made-up sender stands for the kind selected, or none; of a real one nothing is said", () => {
     expect(email({ who: NEW }).senderKinds).toEqual(["new"])
-    expect(email({ who: ROWAN }).senderKinds).toEqual([])
+    expect(email({ who: ROWAN })).not.toHaveProperty("senderKinds")
+    expect(email({ who: NURSERY })).not.toHaveProperty("senderKinds")
     expect(email({}, [NEW]).senderKinds).toEqual([])
   })
 
