@@ -36,7 +36,7 @@ export function waitsForTrash(
   )
 }
 
-const TRASH_WAITS = "Waiting for you to approve its move to Eido Trash"
+export const TRASH_WAITS = "Move to Eido Trash waits for you"
 
 /** A document in a list; full size also says whose it is, where from, and what was read in it. */
 export function DocumentRow({

@@ -7,12 +7,12 @@ import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { Folds, NotShown, PayloadFields } from "@/components/approval-parts"
+import { ReadProblem } from "@/components/day-section"
 import { Exact, UnseenNote } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import {
   FilterPills,
   LinkRow,
-  LoadFailed,
   LoadingRows,
   RowLink,
 } from "@/components/list-parts"
@@ -530,12 +530,15 @@ export function ReplyBox({
 
   return (
     <>
-      <FlowLine
-        from="You"
-        to={waiter.who}
-        mark={markOf(phase)}
-        waited={waited}
-      />
+      {/* In a card the row over it says to whom, so the line only says what became of it. */}
+      {full || phase.step === "done" ? (
+        <FlowLine
+          from="You"
+          to={waiter.who}
+          mark={markOf(phase)}
+          waited={waited}
+        />
+      ) : null}
       {preparation === null ? null : <Gist preparation={preparation} />}
       {children}
       <div
@@ -558,8 +561,8 @@ export function ReplyBox({
           ) : (
             <>
               {prepared.status === "failed" ? (
-                <LoadFailed
-                  message="Couldn't load the prepared reply."
+                <ReadProblem
+                  text="Couldn't load the prepared reply."
                   onRetry={retry}
                 />
               ) : null}

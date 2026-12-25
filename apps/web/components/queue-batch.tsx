@@ -1,11 +1,12 @@
 "use client"
 
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { CircleSlash } from "lucide-react"
 
 import type { GateBatchDecisionResult } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { Folds, NotShown, RoomProvider } from "@/components/approval-parts"
+import { Folds, NotShown } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { QueueFactsProvider } from "@/components/queue-bodies"
 import {
@@ -76,9 +77,6 @@ type Phase =
 
 const NO_CONNECTION = "No connection to your Mac. Nothing was approved."
 
-/** Several share one button, so none of them opens full size on its own. */
-const IN_BATCH = { whole: false }
-
 /**
  * Select, review, approve, results. Changes that take a tap are approved with one tap, and others
  * with one signature. The gate checks each again when the answer arrives; either all are approved
@@ -130,7 +128,7 @@ function QueueBatch({
     if (before.current === at) return
     before.current = at
     if (mayTakeFocus(root.current))
-      root.current?.querySelector<HTMLElement>("[data-batch-focus]")?.focus()
+      root.current?.querySelector<HTMLElement>(`[${NEXT_FOCUS}]`)?.focus()
   }, [phase.step, focusOn])
 
   // Queue order, and only changes that are still waiting and may still go with others.
@@ -171,10 +169,10 @@ function QueueBatch({
           code === "network"
             ? NO_CONNECTION
             : code === "payload_changed"
-              ? `${name} does not match what Eido stored. Nothing was approved.`
+              ? `${name} does not match what eido stored. Nothing was approved.`
               : code === "already_decided" || code === "not_found"
                 ? stopText(name, "gone")
-                : `${name} could not be loaded. Nothing was approved.`,
+                : `${name} couldn't be loaded. Nothing was approved.`,
       })
     }
     const items: Reviewed[] = []
@@ -183,7 +181,7 @@ function QueueBatch({
       if (read === undefined)
         return setPhase({
           step: "selecting",
-          problem: `${describeKind(item.kind)} could not be read. Nothing was approved.`,
+          problem: `${describeKind(item.kind)} couldn't be read. Nothing was approved.`,
         })
       items.push(read)
     }
@@ -363,40 +361,45 @@ function QueueBatch({
       >
         <Folds>
           <QueueFactsProvider value={facts}>
-            <RoomProvider value={IN_BATCH}>
-              <ol
-                {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
-                aria-label={`${String(count)} to look at`}
-                className="flex flex-col divide-y outline-none"
-              >
-                {items.map((item, index) => (
-                  <ReviewedItem
-                    key={item.prepared.intentId}
-                    item={item}
-                    intent={intents.find(
-                      ({ id }) => id === item.prepared.intentId
-                    )}
-                    now={now}
-                    todos={todos}
-                    position={index + 1}
-                    count={count}
-                    changed={item.prepared.intentId === changed}
-                  />
-                ))}
-              </ol>
-            </RoomProvider>
+            <ol
+              {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
+              aria-label={`${String(count)} to look at`}
+              className="flex flex-col divide-y outline-none"
+            >
+              {items.map((item, index) => (
+                <ReviewedItem
+                  key={item.prepared.intentId}
+                  item={item}
+                  intent={intents.find(
+                    ({ id }) => id === item.prepared.intentId
+                  )}
+                  now={now}
+                  todos={todos}
+                  position={index + 1}
+                  count={count}
+                  changed={item.prepared.intentId === changed}
+                />
+              ))}
+            </ol>
           </QueueFactsProvider>
           {busy ? (
-            <RunningLine
-              label={
-                // Only a look at the one that stopped them keeps saying so.
-                stop !== undefined
-                  ? "Loading…"
-                  : strength === "tap"
-                    ? "Approving…"
-                    : "Waiting for your passkey"
+            // The button says that it waits for the passkey; this is for a screen reader then.
+            <div
+              className={
+                stop === undefined && strength === "passkey" ? "sr-only" : ""
               }
-            />
+            >
+              <RunningLine
+                label={
+                  // Only a look at the one that stopped them keeps saying so.
+                  stop !== undefined
+                    ? "Loading…"
+                    : strength === "tap"
+                      ? "Approving…"
+                      : "Waiting for your passkey"
+                }
+              />
+            </div>
           ) : null}
           <div
             {...(said ? BATCH_FOCUS : {})}
@@ -514,7 +517,9 @@ function QueueBatch({
           disabled={preparing || offline || chosenIds.length < BATCH_MIN}
           onClick={() => void review()}
         >
-          Review {chosenIds.length} selected
+          {chosenIds.length < BATCH_MIN
+            ? "Review"
+            : `Review ${String(chosenIds.length)}`}
         </Button>
         <Button variant="outline" className="min-h-11 px-4" onClick={onClose}>
           Cancel

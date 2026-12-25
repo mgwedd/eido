@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test } from "vitest"
 import { TurnReply } from "../components/ask-reply"
 import { ReadProblem } from "../components/day-section"
-import { LoadFailed } from "../components/list-parts"
+import { LoadMore } from "../components/list-parts"
 import { UnlockCard } from "../components/unlock-view"
 
 ;(
@@ -39,7 +39,7 @@ test.each<[string, ReactNode, string]>([
       onCheck={noop}
       onProposed={noop}
     />,
-    "Eido couldn't answer this.",
+    "eido couldn't answer this.",
   ],
   [
     "a part of the day that failed",
@@ -48,8 +48,8 @@ test.each<[string, ReactNode, string]>([
   ],
   [
     "a list that failed",
-    <LoadFailed key="list" message="Couldn't load ipsum." onRetry={noop} />,
-    "Couldn't load ipsum.",
+    <LoadMore key="list" more="error" hasNext onLoadMore={noop} />,
+    "Couldn't load more.",
   ],
   [
     "an unlock that was refused",

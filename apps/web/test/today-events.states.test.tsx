@@ -82,7 +82,7 @@ describeStates("My day: events", [
     render: events({ status: "ready", data: openEventsReply }),
     role: "status",
     message:
-      "Apple Calendar isn't responding. Eido has paused reading it after repeated failures.",
+      "Apple Calendar isn't responding. eido has paused reading it after repeated failures.",
   },
   {
     state: "error",

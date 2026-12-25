@@ -35,7 +35,10 @@ export function DaySection({
   )
 }
 
-/** A read that failed with nothing to show yet, and the way to try it again. */
+/**
+ * What could not be loaded, in every card, and Retry. The alert is the message alone, so Retry is
+ * not read as part of it.
+ */
 export function ReadProblem({
   text,
   onRetry,

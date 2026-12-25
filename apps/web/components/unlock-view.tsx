@@ -39,9 +39,9 @@ const CHECKING = "Checking this device…"
 
 const MESSAGES = {
   "not-enrolled": "This device has no passkey yet.",
-  revoked: "This passkey was revoked. Re-enroll this device from the Mac.",
-  offline: "Can't reach Eido. Check that Tailscale is connected.",
-  "wrong-origin": "Open Eido from its Tailscale address to unlock.",
+  revoked: "This passkey was revoked. Set up this device again from the Mac.",
+  offline: "Can't reach eido. Check that Tailscale is connected.",
+  "wrong-origin": "Open eido at its Tailscale address to unlock.",
   unsupported: "This browser can't use passkeys.",
 } as const
 
@@ -51,7 +51,7 @@ function alertMessage(
 ): string | null {
   switch (state.status) {
     case "cancelled":
-      return `${copy.subject} was cancelled. Eido is still locked.`
+      return `${copy.subject} was cancelled.`
     case "not-enrolled":
     case "revoked":
     case "offline":
@@ -61,9 +61,7 @@ function alertMessage(
     case "rejected":
       return state.message
     case "check-failed":
-      return state.offline
-        ? MESSAGES.offline
-        : "Couldn't check this device with the gate."
+      return state.offline ? MESSAGES.offline : "Couldn't check this device."
     default:
       return null
   }
@@ -103,18 +101,19 @@ function UnlockCard({
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
-          <h1 className="text-xl font-semibold tracking-tight">Unlock Eido</h1>
-
-          <div className="flex flex-col gap-1 rounded-lg border p-3">
-            <span className="text-xs text-muted-foreground">
-              Passkey will be used on
-            </span>
-            {/* Known only in the browser, so the page from the server holds its line open. */}
-            <span className="min-h-5 font-mono text-sm break-all">{host}</span>
-          </div>
+          <header className="flex flex-col gap-1.5">
+            <h1 className="text-xl font-semibold tracking-tight">
+              Unlock eido
+            </h1>
+            {/* What the passkey is used on: an installed app shows no address bar. It is known only in
+                the browser, so the page from the server holds its line open. */}
+            <p className="min-h-5 font-mono text-sm break-all text-muted-foreground">
+              {host}
+            </p>
+          </header>
 
           {/* The button shows what it waits for; this line only reads it out. */}
           <p role="status" className={expired ? "text-sm" : "sr-only"}>
@@ -130,7 +129,7 @@ function UnlockCard({
               onClick={onRetry}
               className="h-12 rounded-xl"
             >
-              Try again
+              Retry
             </Button>
           ) : null}
 
@@ -139,7 +138,7 @@ function UnlockCard({
               href={enrolUrl(next)}
               className={`${buttonVariants({ size: "lg" })} h-12 rounded-xl`}
             >
-              Enroll this device
+              Set up this device
             </Link>
           ) : null}
 
@@ -214,8 +213,11 @@ function UnlockView({
       } else if (result.status.sessionExpiresAt !== null && !expired) {
         router.replace(next)
       } else {
-        // No live session (locked, expired or revoked): drop the cached user data.
-        clearUserCaches()
+        // No live session: drop the cached user data. What was typed waits only where the session ran
+        // out by itself: a lost phone's own key may be revoked while another one still stands.
+        clearUserCaches({
+          keepWork: expired && result.status.cookieKeyStands === true,
+        })
         setState({
           status: result.status.revoked
             ? "revoked"

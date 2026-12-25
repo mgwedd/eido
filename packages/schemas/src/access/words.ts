@@ -50,7 +50,7 @@ export const hideInWords = (hide: readonly AccessHide[]): string =>
 const ABOUT_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   email: "who, when and the subject",
   // A conversation has no subject, so the model on the Mac writes one.
-  texts: "who, when and a line Eido writes about what was said",
+  texts: "who, when and a line eido writes about what was said",
   money: "who, when and the subject",
   docs: "who, when and the title",
   calendar: "who, when and the title",
@@ -103,7 +103,7 @@ const UNASKED: Readonly<
     },
     todos: {
       does: "changes to-dos without asking; you can undo them; reminders still ask",
-      tip: "Activity shows the changes together, with one Undo.",
+      tip: "What eido did shows the changes together, with one Undo.",
     },
   },
   eido: {
@@ -171,6 +171,39 @@ export function levelWords(
   return [seeWords(level.see, area), act]
     .filter((part) => part !== "")
     .join(" · ")
+}
+
+/**
+ * The same for a small node, whose line already draws how much gets through and the stop where it
+ * asks. What runs unasked comes first, so that it is not what a narrow node cuts off.
+ */
+export function shortLevelWords(level: {
+  see: number
+  act: AccessAct
+}): string {
+  const see = ((): string => {
+    switch (seeZone(level.see)) {
+      case "nothing":
+        return "Nothing"
+      case "count":
+        return "Count"
+      case "who":
+        return "Who and when"
+      case "about":
+        return "Who, when, what"
+      case "summary":
+        return level.see < 55
+          ? "Short summary"
+          : level.see < 80
+            ? "Summary"
+            : "Most"
+      case "every":
+        return "Every word"
+    }
+  })()
+  if (level.see <= 0)
+    return ["Nothing", "Asks", "Some unasked"][level.act] ?? see
+  return level.act === 2 ? `Some unasked · ${see.toLowerCase()}` : see
 }
 
 /** The areas a group can count in at all: for a topic, every one it could be looked for in. */

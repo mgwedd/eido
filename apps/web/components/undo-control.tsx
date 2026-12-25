@@ -70,7 +70,7 @@ function UndoControl({
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
         <ProblemLine>
           {left === undefined
-            ? "Could not undo."
+            ? "Couldn't undo."
             : "Changed again since, so not undone."}
         </ProblemLine>
         {left === undefined ? null : <NotPutBack parts={left} />}

@@ -4,11 +4,8 @@ import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
 import { useAdmin } from "@/components/admin-step-up"
-import {
-  LoadingRows,
-  LoadProblem,
-  UNREACHABLE,
-} from "@/components/settings-parts"
+import { ReadProblem } from "@/components/day-section"
+import { LoadingRows, UNREACHABLE } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, type Mark } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
@@ -89,11 +86,11 @@ export function OutsideProviders() {
     return <LoadingRows label="Loading outside providers…" count={1} />
   if (state.status !== "ready")
     return (
-      <LoadProblem
-        message={
+      <ReadProblem
+        text={
           state.status === "unreachable"
             ? UNREACHABLE
-            : "Could not read the outside providers from the gate."
+            : "The outside providers could not be read."
         }
         onRetry={() => setAttempt((n) => n + 1)}
       />

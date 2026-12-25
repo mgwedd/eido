@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 
 import {
   TraceCollapsible,
@@ -31,6 +32,7 @@ import {
   kindsText,
   partyName,
 } from "@/lib/activity-runs"
+import { thingHref } from "@/lib/things"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 
 const NO_ENTRIES: readonly AuditEntry[] = []
@@ -144,7 +146,8 @@ function RunChanges({
 
 /**
  * What one party changed one after another, in one line: who, how many of what, when, and one Undo
- * for all of it. With `children` it opens to every one of its changes, each with its own Undo.
+ * for all of it. With `children` it opens to every one of its changes, each with its own Undo;
+ * without, its name leads to them.
  */
 function ActivityRun({
   run,
@@ -161,10 +164,22 @@ function ActivityRun({
   children?: (entries: readonly AuditEntry[]) => React.ReactNode
   onSettled: () => void
 }) {
+  const said = `${partyName(run.party)} made ${changesText(run.changes)}`
   const line = (
     <ThingRow
       mark={<Dot mark={run.undone === run.changes ? "past" : "so"} />}
-      title={`${partyName(run.party)} made ${changesText(run.changes)}`}
+      title={
+        children === undefined ? (
+          <Link
+            href={thingHref("done", { run: run.id })}
+            className="inline-flex min-h-11 items-center underline-offset-4 hover:underline"
+          >
+            {said}
+          </Link>
+        ) : (
+          said
+        )
+      }
       detail={`${kindsText(run.kinds)}, ${formatSpan(run.from, run.to)}`}
     />
   )

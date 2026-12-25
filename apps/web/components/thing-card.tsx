@@ -7,12 +7,17 @@ import { ChevronRight, Maximize2, X } from "lucide-react"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
-import { THING_COMPONENTS } from "@/components/things"
+import { ReadProblem } from "@/components/day-section"
+import { useThingCode } from "@/components/things/code"
 import {
   ThingActiveProvider,
+  ThingContentProvider,
   ThingTitleProvider,
+  UnsavedWorkProvider,
+  type TellUnsaved,
+  type ThingSize,
 } from "@/components/things/context"
-import { ProblemLine } from "@/components/trace-lines"
+import { useKeptFocus } from "@/hooks/use-kept-focus"
 import type { CardEntry } from "@/lib/chat-log"
 import { FULL_SIZE_ATTRIBUTE } from "@/lib/shortcuts"
 import { thingOf } from "@/lib/things"
@@ -42,26 +47,23 @@ class CardBoundary extends React.Component<
   }
 
   override render() {
-    const { error } = this.state
-    if (error === null) return this.props.children
+    if (this.state.error === null) return this.props.children
     return (
-      <div className="flex flex-col items-start gap-2">
-        <ProblemLine>This card stopped working.</ProblemLine>
-        <Button
-          variant="outline"
-          className="min-h-11"
-          onClick={() => {
-            // Code that never arrived is not asked for again without a reload, which brings the
-            // open cards back.
-            if (error.name === "ChunkLoadError") window.location.reload()
-            else this.setState({ error: null })
-          }}
-        >
-          Try again
-        </Button>
-      </div>
+      <ReadProblem
+        text="This card stopped working."
+        onRetry={() => this.setState({ error: null })}
+      />
     )
   }
+}
+
+/** The thing itself, once its code is here. */
+function CardContent({ card, size }: { card: CardEntry; size: ThingSize }) {
+  const { state, retry } = useThingCode(card.kind)
+  if (state.status === "loading") return <CardSkeleton />
+  if (state.status === "failed")
+    return <ReadProblem text="Couldn't load this card." onRetry={retry} />
+  return <state.Thing params={card.params} size={size} />
 }
 
 /** An earlier card of a thing that is open further down: one line that opens it again. */
@@ -101,37 +103,52 @@ export function ThingCard({
   card,
   full,
   active,
-  autoFocus,
+  asked,
+  mayFocus,
   onFull,
   onClose,
   onTouch,
+  onUnsaved,
 }: {
   card: CardEntry
   full: boolean
   active: boolean
-  /** Takes the keyboard once it is there; off while the owner is typing. */
-  autoFocus: () => boolean
+  /** Set when the owner opened it, a new object each time: it takes the keyboard. */
+  asked: object | null
+  /** Off while the owner is typing. */
+  mayFocus: () => boolean
   onFull: () => void
   onClose: () => void
   /** The owner clicked or focused something in it. */
   onTouch: () => void
+  /** Something in it is not saved, or all of it is again. */
+  onUnsaved: (unsaved: boolean) => void
 }) {
   const thing = thingOf(card.kind)
-  const Thing = THING_COMPONENTS[card.kind]
   const titleId = React.useId()
   const [title, setTitle] = React.useState<string | null>(null)
   const node = useCardNode()
   const inline = React.useRef<HTMLDivElement>(null)
   const layer = React.useRef<HTMLDivElement>(null)
   const section = React.useRef<HTMLElement>(null)
+  const content = React.useRef<HTMLDivElement>(null)
+  useKeptFocus(content, section)
   const sizeButton = React.useRef<HTMLButtonElement>(null)
-  const wasFull = React.useRef<boolean>(undefined)
+  const wasFull = React.useRef(false)
+  const unsaved = React.useRef(new Set<object>())
+  const report = React.useRef(onUnsaved)
+  React.useEffect(() => {
+    report.current = onUnsaved
+  })
+  const tellUnsaved = React.useCallback<TellUnsaved>((work, on) => {
+    if (on) unsaved.current.add(work)
+    else unsaved.current.delete(work)
+    report.current(unsaved.current.size > 0)
+  }, [])
 
   const placed = React.useEffectEvent(() => {
     if (full) layer.current?.focus()
-    else if (wasFull.current === true) sizeButton.current?.focus()
-    else if (wasFull.current === undefined && autoFocus())
-      section.current?.focus({ preventScroll: true })
+    else if (wasFull.current) sizeButton.current?.focus()
     wasFull.current = full
   })
   React.useLayoutEffect(() => {
@@ -142,6 +159,12 @@ export function ThingCard({
     ;(full ? layer.current : place)?.append(node)
     placed()
   }, [full, node])
+  const takeFocus = React.useEffectEvent(() => {
+    if (!full && mayFocus()) section.current?.focus({ preventScroll: true })
+  })
+  React.useLayoutEffect(() => {
+    if (asked !== null) takeFocus()
+  }, [asked])
 
   return (
     <>
@@ -204,14 +227,16 @@ export function ThingCard({
               </Button>
             )}
           </header>
-          <div className="flex min-w-0 flex-col gap-4">
+          <div ref={content} className="flex min-w-0 flex-col gap-4">
             <ThingTitleProvider value={setTitle}>
               <ThingActiveProvider value={active}>
-                <CardBoundary>
-                  <React.Suspense fallback={<CardSkeleton />}>
-                    <Thing params={card.params} size={full ? "full" : "card"} />
-                  </React.Suspense>
-                </CardBoundary>
+                <ThingContentProvider value={content}>
+                  <UnsavedWorkProvider value={tellUnsaved}>
+                    <CardBoundary>
+                      <CardContent card={card} size={full ? "full" : "card"} />
+                    </CardBoundary>
+                  </UnsavedWorkProvider>
+                </ThingContentProvider>
               </ThingActiveProvider>
             </ThingTitleProvider>
           </div>

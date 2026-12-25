@@ -4,13 +4,20 @@ import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
-import { Folds, NotShown, PayloadFields } from "@/components/approval-parts"
+import {
+  FoldedText,
+  Folds,
+  NotShown,
+  PayloadFields,
+  Pieces,
+} from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, FlowLine } from "@/components/things/marks"
 import { useRefreshOnReturn, keepShown } from "@/hooks/use-refresh-on-return"
-import { formatDayTime } from "@/lib/activity"
+import { dayTimeWithin, formatDayTime } from "@/lib/activity"
 import {
   alteredView,
   decidedAgain,
@@ -59,7 +66,10 @@ function Outcome({ ok, text }: Notice) {
   )
 }
 
-/** One version: its text as text, with the words that differ marked. */
+/**
+ * One version: its text as text, with the words that differ marked. What the owner approved they
+ * may sign again, so what is folded of it is named beside the button.
+ */
 function Version({
   label,
   fields,
@@ -85,39 +95,33 @@ function Version({
         role="group"
         aria-labelledby={id}
         // It scrolls, so the keyboard has to reach it.
-        tabIndex={0}
+        {...(stopped ? { tabIndex: 0 } : {})}
         className={cn(
-          "flex max-h-80 flex-col gap-2 overflow-y-auto rounded-xl bg-muted px-3.5 py-3 [overflow-wrap:anywhere] whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring/30",
-          stopped && "border border-destructive"
+          "flex flex-col gap-2 rounded-xl bg-muted px-3.5 py-3 [overflow-wrap:anywhere] whitespace-pre-wrap",
+          stopped &&
+            "max-h-80 overflow-y-auto border border-destructive outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
         )}
       >
         {fields.map((field, index) => (
-          <div key={`${field.label}-${String(index)}`}>
+          <div
+            key={`${field.label}-${String(index)}`}
+            className="flex flex-col"
+          >
             {fields.length > 1 && field.label !== "" ? (
-              <span className="block text-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {exact(field.label)}
               </span>
             ) : null}
-            {/* Isolated, so a direction mark in the text cannot reorder what is around it. */}
-            <bdi>
-              {field.pieces.map((piece, at) =>
-                piece.changed ? (
-                  <mark
-                    key={at}
-                    className={cn(
-                      "rounded-sm box-decoration-clone px-1 font-semibold",
-                      stopped
-                        ? "bg-destructive text-background"
-                        : "bg-border text-foreground"
-                    )}
-                  >
-                    {exact(piece.text)}
-                  </mark>
-                ) : (
-                  <React.Fragment key={at}>{exact(piece.text)}</React.Fragment>
-                )
-              )}
-            </bdi>
+            {stopped ? (
+              <p>
+                <Pieces pieces={field.pieces} stopped />
+              </p>
+            ) : (
+              <FoldedText
+                label={field.label || "What you approved"}
+                pieces={field.pieces}
+              />
+            )}
           </div>
         ))}
       </div>
@@ -166,21 +170,14 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
   if (load.status === "settled") return <Outcome {...settledNotice()} />
   if (load.status !== "ready")
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p role="alert">
-          {load.status === "offline"
+      <ReadProblem
+        text={
+          load.status === "offline"
             ? "Can't reach eido."
-            : "eido could not show what changed."}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11"
-          onClick={again}
-        >
-          Try again
-        </Button>
-      </div>
+            : "Couldn't load what changed."
+        }
+        onRetry={again}
+      />
     )
 
   const { altered } = load
@@ -213,8 +210,9 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
     setAction({ status: "busy", doing: "send" })
     const prepared = await prepareResend(altered)
     if (!prepared.ok) return failed(prepared.error)
-    if (altered.approved?.cut) {
-      // Too long to show whole here, and nothing is signed unseen.
+    if (altered.approved?.cut || prepared.value.injection !== undefined) {
+      // Too long to show whole here, or it carries a warning that is not on screen (ADR 0024):
+      // nothing is signed unseen.
       setAction({ status: "idle" })
       return open("waiting", { intent: prepared.value.intentId })
     }
@@ -233,31 +231,31 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
   const doing = action.status === "busy" ? action.doing : undefined
   return (
     <section className="@container flex min-w-0 flex-col gap-4">
-      <h3 className="font-semibold">{view.title}</h3>
-      <FlowLine from="eido" to={view.to} mark="stopped" />
-      {view.approved !== undefined && view.approved.length > 0 && (
-        <Version
-          label={`You approved this${altered.approvedAt === undefined ? "" : ` · ${formatDayTime(altered.approvedAt)}`}`}
-          fields={view.approved}
-        />
-      )}
-      {view.became !== undefined && (
-        <Version
-          label={
-            view.approved === undefined
-              ? "It says this now"
-              : "Then it said this"
-          }
-          fields={view.became}
-          stopped
-        />
-      )}
-      {view.spoken !== "" && <p className="sr-only">{exact(view.spoken)}</p>}
       <Folds>
+        <h3 className="font-semibold">{view.title}</h3>
+        <FlowLine from="eido" to={view.to} mark="stopped" />
+        {view.approved !== undefined && view.approved.length > 0 && (
+          <Version
+            label={`You approved this${altered.approvedAt === undefined ? "" : ` · ${formatDayTime(altered.approvedAt)}`}`}
+            fields={view.approved}
+          />
+        )}
+        {view.became !== undefined && (
+          <Version
+            label={
+              view.approved === undefined
+                ? "It says this now"
+                : "Then it said this"
+            }
+            fields={view.became}
+            stopped
+          />
+        )}
+        {view.spoken !== "" && <p className="sr-only">{exact(view.spoken)}</p>}
         {view.same.length > 0 && <PayloadFields fields={view.same} />}
         <p className="text-sm text-muted-foreground">
           {[
-            `Stopped ${formatDayTime(altered.stoppedAt)}.`,
+            `Stopped ${dayTimeWithin(altered.stoppedAt)}.`,
             altered.resend === "may_have_run" ? undefined : view.nothing,
             view.hidden
               ? "What changed is a detail that is not shown here."

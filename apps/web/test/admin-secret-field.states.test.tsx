@@ -21,8 +21,8 @@ const sign: Signer = (_change, send) => send()
 const field = () => (
   <AdminSecretField
     label="Setup token"
-    submitLabel="Seal and connect"
-    busyLabel="Sealing…"
+    submitLabel="Save and connect"
+    busyLabel="Saving…"
     onSeal={(read) => sealSimpleFin(sign, read)}
   />
 )
@@ -72,7 +72,7 @@ describeStates("Admin secret field", [
     },
     interact: (container) => typeAndSubmit(container, SECRET),
     role: "status",
-    message: "Sealed in the gate's vault. The field is cleared.",
+    message: "Saved on your Mac.",
   },
   {
     state: "passkey signature refused",
@@ -85,7 +85,7 @@ describeStates("Admin secret field", [
     interact: (container) => typeAndSubmit(container, SECRET),
     role: "alert",
     message:
-      "Not saved: the passkey signature was refused. The field is cleared; type it again.",
+      "Not saved: your passkey was not accepted. The field is cleared; type it again.",
   },
   {
     state: "gate refused the value",
@@ -98,7 +98,7 @@ describeStates("Admin secret field", [
     interact: (container) => typeAndSubmit(container, SECRET),
     role: "alert",
     message:
-      "Not saved: the gate did not accept that value. The field is cleared; type it again.",
+      "Not saved: that value was not accepted. The field is cleared; type it again.",
   },
   {
     state: "nothing typed",
@@ -199,7 +199,7 @@ describe("the secret stays in the field", () => {
     const container = mount()
     expect(
       [...container.querySelectorAll("button")].map((b) => b.textContent)
-    ).toEqual(["Seal and connect"])
+    ).toEqual(["Save and connect"])
     expect(container.querySelectorAll("input[type=password]")).toHaveLength(1)
   })
 })

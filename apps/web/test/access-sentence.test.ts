@@ -26,6 +26,7 @@ import {
   actStops,
   seeStops,
   sentenceOf,
+  shortSentence,
   stopOf,
   type Filled,
   type ShownPair,
@@ -99,7 +100,7 @@ describe("combined things", () => {
     const wide = { ...GARDEN, areas: ["email" as const, "texts" as const] }
     const narrowed = saveGroup(saveGroup(rules, away), wide)
     expect(areasFor({ topic: wide, who: away })).toEqual(["texts"])
-    // Eido knows nobody in Documents.
+    // eido knows nobody in Documents.
     expect(areasFor({ topic: GARDEN, who: ROWAN })).toEqual(["email"])
     expect(placeOf(narrowed, "group:garden+rowan-hale", "email")).toEqual({
       area: "texts",
@@ -150,7 +151,7 @@ describe("the sentence of what is on screen", () => {
     expect(
       say(rulesWith(), at("group:example-nursery", { area: "texts" }))
     ).toBe(
-      "Claude gets who, when and a line Eido writes about what was said of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
+      "Claude gets who, when and a line eido writes about what was said of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
     )
   })
 
@@ -392,7 +393,7 @@ describe("filling a blank", () => {
     )
   })
 
-  test("someone Eido cannot know there leaves the area out of the rule", () => {
+  test("someone eido cannot know there leaves the area out of the rule", () => {
     const rules = rulesWith()
     expect(
       fill(rules, at("area:money", { area: "money" }), {
@@ -546,4 +547,21 @@ test("looking somewhere else leaves the rule on screen where it is", () => {
     // From what Documents gives, not from the rule that was on screen.
     { thing: "group:docs/garden", see: 45 },
   ])
+})
+
+test("in a card a blank that means any is left out, and what is filled in stays", () => {
+  const short = (thing: string, hidden: Partial<GateAccessLine>) => {
+    const rules = rulesWith([{ thing, see: 100, act: 1, ...hidden }])
+    return sentenceText(
+      shortSentence(sentenceOf(rules, at(thing)), hidden.hide?.length ?? 0)
+    )
+  }
+  expect(short("area:email", { hide: ["numbers", "amounts"] })).toBe(
+    "Claude gets every word of email, with account numbers and amounts hidden, and asks before every change."
+  )
+  expect(
+    short("group:garden", { hide: ["numbers", "amounts", "contact"] })
+  ).toBe(
+    "Claude gets every word of email and documents that looks to be about Garden, with 3 kinds of detail hidden, and asks before every change."
+  )
 })

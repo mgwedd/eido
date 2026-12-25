@@ -13,6 +13,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { useSignOut } from "@/components/ask-chat"
+import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
 import {
   AddressDialog,
@@ -20,17 +22,11 @@ import {
   YouDialog,
   type AddressTarget,
 } from "@/components/profile-dialogs"
-import {
-  Group,
-  LoadingRows,
-  LoadProblem,
-  OpenFull,
-} from "@/components/settings-parts"
+import { Group, LoadingRows, OpenFull } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
-import { interceptSignOut } from "@/lib/auth/sign-out"
 import {
   FIELD_MESSAGES,
   accountRows,
@@ -188,10 +184,14 @@ function SendsFrom({ accounts }: { accounts: ProfilePageData["sendsFrom"] }) {
 
 /** Sign out is a plain link, never a prefetched one. */
 function SignOut() {
+  const signOut = useSignOut()
   return (
     <a
       href="/auth/logout"
-      onClick={interceptSignOut}
+      onClick={(event) => {
+        event.preventDefault()
+        signOut()
+      }}
       className={`${buttonVariants({ variant: "outline" })} min-h-11`}
     >
       <LogOut aria-hidden />
@@ -406,7 +406,6 @@ function Businesses({
   return (
     <Group
       title="Businesses"
-      tip="The tag starts every calendar invitation and title for that business."
       action={
         <Button
           variant="outline"
@@ -663,10 +662,7 @@ function ProfileBody({
   if (state.status === "unreachable")
     return (
       <>
-        <LoadProblem
-          message="Could not reach the data store."
-          onRetry={onRetry}
-        />
+        <ReadProblem text="Could not reach the data store." onRetry={onRetry} />
         <div>
           <SignOut />
         </div>

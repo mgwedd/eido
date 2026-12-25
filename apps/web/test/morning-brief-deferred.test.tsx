@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type { CoreApiBrief } from "@eido/schemas"
 import {
-  MorningBriefLines,
+  MorningBriefWarnings,
   MorningBriefSection,
 } from "../components/morning-brief-card"
 import { OpenThingProvider } from "../components/things/context"
@@ -40,7 +40,7 @@ function show(brief: CoreApiBrief, size: "card" | "full" = "full") {
     root.render(
       <OpenThingProvider value={open}>
         {size === "card" ? (
-          <MorningBriefLines state={state} now={NOW} />
+          <MorningBriefWarnings state={state} now={NOW} bill={undefined} />
         ) : (
           <MorningBriefSection
             state={state}
@@ -333,26 +333,41 @@ test("gives each line its own row, linking replies and the counted rest to the r
   ])
 })
 
-test("a card shows two lines with their sources, and counts the rest of the brief", () => {
-  const line = (id: string): CoreApiBrief["lines"][number] => ({
-    kind: "due",
+test("a card shows what is overdue with its source, and counts the rest of that", () => {
+  const line = (
+    id: string,
+    kind: "due" | "overdue" = "overdue"
+  ): CoreApiBrief["lines"][number] => ({
+    kind,
     text: `Lorem ${id}`,
     ledger: { type: "obligation", id },
     source: { documentId: "b".repeat(64), span: { start: 0, end: 4 } },
   })
-  show(briefWith([line("11"), line("12"), ...deferredLines]), "card")
+  show(
+    briefWith([
+      line("11"),
+      line("12"),
+      line("13"),
+      line("14"),
+      ...deferredLines,
+    ]),
+    "card"
+  )
   expect(
     [...container.querySelectorAll("li")].map((li) => li.textContent)
-  ).toEqual(["Lorem ipsum dolor sit amet.1", "Lorem 112"])
+  ).toEqual(["Lorem 111", "Lorem 122"])
   expect(container.querySelectorAll("a[href^='/?open=document']")).toHaveLength(
     2
   )
   expect(
     container.querySelector("a[href='/?open=day&full=1']")?.textContent
-  ).toBe("4 more in the brief")
+  ).toBe("2 more overdue")
 
   show(briefWith([line("11")]), "card")
   expect(container.querySelector("a[href='/?open=day&full=1']")).toBeNull()
+
+  show(briefWith([line("11", "due")]), "card")
+  expect(container.textContent).toBe("")
 })
 
 test("a card says nothing about a brief whose lines are all settled", () => {

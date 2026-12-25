@@ -218,7 +218,7 @@ export function jobRefusal(
   code: string
 ): string {
   if (code === "busy") return "Something else is starting or stopping."
-  if (code === "stack_not_running") return "The Gate is not running."
+  if (code === "stack_not_running") return "eido's gate is not running."
   if (code === "supervisor_unavailable")
     return "eido cannot start or stop its parts right now."
   return `Could not ${verb} ${partList(names)}.`

@@ -45,7 +45,7 @@ describe("editIntent", () => {
     )
     expect(await editIntent("i-1", INTENT)).toEqual({
       ok: false,
-      error: { code: "other", message: "Eido could not do this (503)." },
+      error: { code: "other", message: "eido could not do this (503)." },
     })
   })
 
@@ -53,7 +53,7 @@ describe("editIntent", () => {
     gateAnswers(new Response("oops", { status: 500 }))
     expect(await editIntent("i-1", INTENT)).toEqual({
       ok: false,
-      error: { code: "other", message: "Eido could not do this (500)." },
+      error: { code: "other", message: "eido could not do this (500)." },
     })
   })
 
@@ -61,7 +61,7 @@ describe("editIntent", () => {
     gateAnswers(Response.json({ intentId: "i-2" }))
     expect(await editIntent("i-1", INTENT)).toEqual({
       ok: false,
-      error: { code: "other", message: "Eido’s answer could not be read." },
+      error: { code: "other", message: "eido’s answer could not be read." },
     })
   })
 })

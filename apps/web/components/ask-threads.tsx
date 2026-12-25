@@ -9,7 +9,6 @@ import { MessageScrollerItem } from "@eido/ui/components/message-scroller"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { PlainReply, QuestionBubble } from "@/components/ask-turn"
 import { ThingRows } from "@/components/things/marks"
-import { ProblemLine } from "@/components/trace-lines"
 import { threadSubline, type StoredTurn, type Thread } from "@/lib/ask-threads"
 
 /** What the open thread's stored conversation is doing. */
@@ -40,7 +39,7 @@ export function ThreadList({
   onSelect: (id: string) => void
 }) {
   return (
-    <ThingRows aria-label="Conversations">
+    <ThingRows aria-label="Chats">
       {list.map((thread) => (
         <li key={thread.id}>
           <Button
@@ -58,7 +57,7 @@ export function ThreadList({
               <span className="max-w-full text-base break-words">
                 {thread.name}
               </span>
-              <span className="text-sm font-normal text-muted-foreground">
+              <span className="text-sm font-normal text-muted-foreground empty:hidden">
                 {threadSubline(thread, now)}
               </span>
             </span>
@@ -80,7 +79,7 @@ export function ArchivedNotice() {
     <Alert role="status">
       <Archive aria-hidden />
       <AlertDescription>
-        This thread is archived and read-only.
+        Archived. You can read this chat, not add to it.
       </AlertDescription>
     </Alert>
   )
@@ -90,24 +89,13 @@ export function TranscriptLoading() {
   return (
     <div
       role="status"
-      aria-label="Loading conversation"
+      aria-label="Loading the chat"
       aria-busy="true"
       className="flex flex-1 flex-col gap-3"
     >
       <Skeleton className="h-10 w-2/5 self-end rounded-3xl" />
       <Skeleton className="h-4 w-4/5" />
       <Skeleton className="h-4 w-3/5" />
-    </div>
-  )
-}
-
-export function TranscriptError({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <ProblemLine>Couldn&apos;t load this conversation.</ProblemLine>
-      <Button variant="outline" className="min-h-11" onClick={onRetry}>
-        Retry
-      </Button>
     </div>
   )
 }

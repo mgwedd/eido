@@ -48,7 +48,7 @@ test("on a fresh install every built-in connector is a row that reads Not connec
   render({ status: "ready", connectors: [] })
   expect(rows().map((row) => row.textContent)).toEqual([
     "GmailNot connectedConnect",
-    "DriveNot connectedConnect",
+    "Google DriveNot connectedConnect",
     "Proton Mail (Bridge)Not connectedConnect",
     "Proton Calendar (invitations via Bridge)Not connectedConnect",
     "SimpleFINNot connectedConnect",
@@ -90,7 +90,7 @@ test("a connector turned off by a refused sign-in leads to the sign-in", () => {
     ],
   })
   expect(rows()[0]!.textContent).toBe(
-    "GmailDisabled. Google refused Eido's access. Sign in again.Reconnect"
+    "GmailDisabled. Google refused eido's access. Sign in again.Reconnect"
   )
   expect(links(rows()[0]!)).toEqual([
     ["Reconnect", "/?open=connections&connector=gmail"],

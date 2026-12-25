@@ -31,11 +31,11 @@ type EnrollState =
   | { status: "unsupported" }
 
 const MESSAGES = {
-  offline: "Enrollment needs a connection to the Mac.",
+  offline: "Can't reach eido. Check that Tailscale is connected.",
   "wrong-origin":
-    "Open Eido from its Tailscale address to enroll. Passkeys are bound to that address.",
+    "Open eido at its Tailscale address. The passkey works only there.",
   unsupported:
-    "This browser cannot create passkeys. Use Safari on iOS 17+ or a current desktop browser.",
+    "This browser can't create passkeys. Use Safari on iOS 17 or later, or a current desktop browser.",
 } as const
 
 function alertMessage(
@@ -44,7 +44,7 @@ function alertMessage(
 ): string | null {
   switch (state.status) {
     case "cancelled":
-      return `${copy.subject} was cancelled. Nothing was saved. You can try again.`
+      return `${copy.subject} was cancelled. Nothing was saved.`
     case "offline":
     case "wrong-origin":
     case "unsupported":
@@ -52,9 +52,7 @@ function alertMessage(
     case "rejected":
       return state.message
     case "check-failed":
-      return state.offline
-        ? MESSAGES.offline
-        : "Couldn't check this device with the gate."
+      return state.offline ? MESSAGES.offline : "Couldn't check this device."
     default:
       return null
   }
@@ -106,7 +104,7 @@ function EnrollCard({
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <header className="flex flex-col gap-1.5">
@@ -165,7 +163,7 @@ function EnrollCard({
 
           {state.status === "check-failed" ? (
             <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">
-              Try again
+              Retry
             </Button>
           ) : null}
 
@@ -214,12 +212,12 @@ function EnrollCard({
           ) : null}
 
           {host !== null && state.status !== "enrolled" ? (
-            <div className="flex flex-col gap-1 rounded-lg border p-3">
-              <span className="text-xs text-muted-foreground">
-                Passkey will be bound to
+            <p className="text-xs text-muted-foreground">
+              The passkey works only at{" "}
+              <span className="font-mono break-all text-foreground">
+                {host}
               </span>
-              <span className="font-mono text-sm break-all">{host}</span>
-            </div>
+            </p>
           ) : null}
         </CardContent>
       </Card>

@@ -11,8 +11,8 @@ import { performSignOut } from "@/lib/auth/sign-out"
 const MESSAGES: Record<ForbiddenReason, string> = {
   unverified:
     "This account's email address isn't verified. Sign in with a verified address.",
-  "not-invited": "This account isn't on Eido's allow-list.",
-  "owner-only": "This page is only for the person Eido works for.",
+  "not-invited": "This account isn't on eido's list.",
+  "owner-only": "This page is only for the person eido works for.",
 }
 
 const GENERIC = "This account can't open this page."
@@ -21,7 +21,7 @@ const GENERIC = "This account can't open this page."
 function ForbiddenView({ reason }: { reason: ForbiddenReason | null }) {
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <h1 className="text-xl font-semibold tracking-tight">

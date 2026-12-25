@@ -17,8 +17,8 @@ const ROW =
   "flex min-h-11 w-full flex-wrap items-center justify-between gap-x-3 rounded-lg px-3 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-primary aria-pressed:text-primary-foreground"
 
 /**
- * What stands in for the graph where there is no room for one: who is asked about, then everything
- * they get, each with its level in words.
+ * What stands in for the graph where text is too large for a drawing: who is asked about, then
+ * everything they get, each with its level in words.
  */
 export function AccessList({
   things,
@@ -38,7 +38,7 @@ export function AccessList({
   /** How many more there are in the full list. */
   rest: number
   onSelect: (pick: Pick<AccessSelection, "thing" | "party" | "by">) => void
-  onMore: () => void
+  onMore?: () => void
 }) {
   const { area, thing, party } = selection
   const row = (

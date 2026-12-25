@@ -170,7 +170,7 @@ test("says so when both are down, and names the one that stays down", async () =
   core = gate = networkError
   await request("/api/core/profile")
   await request("/api/gate/approvals")
-  expect(banner()).toContain("Eido is not answering on the Mac")
+  expect(banner()).toContain("eido is not answering on the Mac")
   gate = ok
   await later(15_000)
   expect(banner()).toContain(CORE)
@@ -201,6 +201,6 @@ test("with no connection at all only that is said, and core is not asked", async
   await mount()
   web = core = networkError
   await request("/api/core/today/events")
-  expect(banner()).toBe("Can't reach Eido. Check that Tailscale is connected.")
+  expect(banner()).toBe("Can't reach eido. Check that Tailscale is connected.")
   expect(probes()).toBe(0)
 })

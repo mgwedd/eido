@@ -69,6 +69,6 @@ describeStates("Transactions", [
     state: "load more failed",
     render: body(ready([groceries], { more: "error" })),
     role: "alert",
-    message: "Could not load more.",
+    message: "Couldn't load more.",
   },
 ])

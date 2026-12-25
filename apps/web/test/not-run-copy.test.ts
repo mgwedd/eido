@@ -3,9 +3,21 @@ import { describe, expect, test } from "vitest"
 import { notRunCopy } from "../lib/not-run-copy"
 
 const refused = (code: string, connector = "gmail") =>
-  notRunCopy({ kind: "email.send", connector, outcome: "refused", code })
+  notRunCopy({
+    kind: "email.send",
+    party: "eido",
+    connector,
+    outcome: "refused",
+    code,
+  })
 const failed = (code: string, connector = "gmail") =>
-  notRunCopy({ kind: "email.send", connector, outcome: "failed", code })
+  notRunCopy({
+    kind: "email.send",
+    party: "eido",
+    connector,
+    outcome: "failed",
+    code,
+  })
 
 describe("notRunCopy", () => {
   test("a write that was never started was not refused", () => {
@@ -37,7 +49,22 @@ describe("notRunCopy", () => {
   })
 
   test("says in a few words how it ended", () => {
-    expect(refused("some_new_code").label).toBe("Not allowed to run")
+    for (const code of [
+      "closed",
+      "asks_now",
+      "root_not_allowed",
+      "missing_approval",
+    ])
+      expect(refused(code).label).toBe("Not allowed to run")
+    // Merely off, signed out or not set up: nothing forbade it.
+    for (const code of [
+      "connector_unavailable",
+      "connector_misconfigured",
+      "session_unavailable",
+      "file_helper_unavailable",
+      "some_new_code",
+    ])
+      expect(refused(code).label).toBe("Did not run")
     expect(failed("some_new_code").label).toBe("Did not go through")
     expect(failed("hash_mismatch").label).toBe("Blocked, it had been altered")
   })
@@ -51,11 +78,12 @@ describe("notRunCopy", () => {
 
   test("a code with no words of its own still gives a step, and is not printed", () => {
     expect(refused("some_new_code").text).toBe(
-      "Eido would not run it. Nothing was sent. Retry, or ask for it again."
+      "eido would not run it. Nothing was sent. Retry, or ask for it again."
     )
     expect(
       notRunCopy({
         kind: "file.move",
+        party: "eido",
         connector: "files",
         outcome: "failed",
         code: "file_io",
@@ -68,11 +96,16 @@ describe("notRunCopy", () => {
 
   test("an unknown outcome asks the owner, except where the gate takes no answer", () => {
     const unknown = (code: string) =>
-      notRunCopy({ kind: "calendar.create", outcome: "unknown", code })
+      notRunCopy({
+        kind: "calendar.create",
+        party: "eido",
+        outcome: "unknown",
+        code,
+      })
     for (const code of ["outcome_unknown", "outcome_unresolved"])
       expect(unknown(code)).toEqual({
         label: "May not have gone through",
-        text: "Eido can't tell whether this went through. Check the app it was for, then say which. Eido won't send it again.",
+        text: "eido can't tell whether this went through. Check the app it was for, then say which. eido won't send it again.",
         canSettle: true,
       })
     expect(unknown("changed_during_execution").canSettle).toBe(false)
@@ -84,13 +117,14 @@ describe("notRunCopy", () => {
       expect(
         notRunCopy({
           kind,
+          party: "eido",
           connector: "gmail",
           outcome: "unknown",
           code: "outcome_unknown",
         })
       ).toEqual({
         label: "May not have gone through",
-        text: "Eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. Eido won't send it again.",
+        text: "eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. eido won't send it again.",
         canSettle: true,
       })
     }
@@ -100,12 +134,13 @@ describe("notRunCopy", () => {
     expect(
       notRunCopy({
         kind: "email.send",
+        party: "eido",
         connector: "gmail",
         outcome: "unknown",
         code: "changed_during_execution",
       }).text
     ).toBe(
-      "This may have gone through, but Eido could not record it. Check Sent in Gmail. Eido won't send it again."
+      "This may have gone through, but eido could not record it. Check Sent in Gmail. eido won't send it again."
     )
   })
 
@@ -117,37 +152,30 @@ describe("notRunCopy", () => {
 })
 
 describe("a change the owner's own rule stopped", () => {
-  const closed = (kind: string, code = "closed", party?: string) =>
-    notRunCopy({
-      kind,
-      connector: "gmail",
-      outcome: "failed",
-      code,
-      ...(party === undefined ? {} : { party }),
-    })
+  const closed = (kind: string, party: string, code = "closed") =>
+    notRunCopy({ kind, party, connector: "gmail", outcome: "failed", code })
 
   test("says who stopped it and links to that rule", () => {
-    expect(closed("things.update_todo")).toMatchObject({
+    expect(closed("things.update_todo", "claude")).toMatchObject({
       text: "Not done. You closed this while it waited.",
       link: {
         href: "/?open=access&thing=area%3Atodos&party=claude",
         label: "See the rule",
       },
     })
-    expect(closed("email.send", "asks_now").link?.href).toBe(
+    expect(closed("email.send", "claude", "asks_now").link?.href).toBe(
       "/?open=access&thing=area%3Aemail&party=claude"
     )
   })
 
-  test("the rule is eido's own where only eido could have asked, or the gate says so", () => {
-    expect(closed("email.archive").link?.href).toContain("party=eido")
-    expect(closed("email.send", "closed", "eido").link?.href).toContain(
-      "party=eido"
+  test("the rule is the one of whoever asked, also for a kind another party may ask for", () => {
+    expect(closed("email.send", "eido").link?.href).toBe(
+      "/?open=access&thing=area%3Aemail&party=eido"
     )
   })
 
   test("a kind this version does not know leads to all the rules", () => {
-    expect(closed("lights.dim").link).toEqual({
+    expect(closed("lights.dim", "claude").link).toEqual({
       href: "/?open=access",
       label: "Who gets what",
     })
@@ -170,6 +198,7 @@ describe("the gate's codes", () => {
     "invalid_restore_source",
     "hash_mismatch",
     "item_changed",
+    "old_text_not_kept",
     "event_changed",
     "automation_denied",
     "unknown_script",

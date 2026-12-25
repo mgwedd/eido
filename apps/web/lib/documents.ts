@@ -2,13 +2,13 @@ import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiDocumentList,
   validateCoreApiDocumentType,
-  validateGatePendingIntentList,
   validateGateProposeResult,
   type CoreApiDocumentList,
   type CoreApiDocumentType,
   type CoreApiDocumentTypeRequest,
   type DocumentTypeLabel,
 } from "@eido/schemas"
+import { loadQueue } from "@/lib/queue/api"
 
 export type DocumentItem = CoreApiDocumentList["documents"][number]
 
@@ -209,8 +209,7 @@ export function parseFileLocation(
   return null
 }
 
-export type ProposeTrashResult =
-  { ok: true; intentId: string } | { ok: false; message: string }
+export type ProposeTrashResult = { ok: true; intentId: string } | { ok: false }
 
 /** Proposes moving a local file to Eido Trash (file.delete intent). */
 export async function proposeMoveToTrash(
@@ -232,22 +231,15 @@ export async function proposeMoveToTrash(
       }),
       signal,
     })
-    if (!response.ok) {
-      return { ok: false, message: `Core answered HTTP ${response.status}` }
-    }
+    if (!response.ok) return { ok: false }
     const parsed = validateGateProposeResult(await response.json())
-    if (!parsed.ok || parsed.value.tier === "forbidden") {
-      return { ok: false, message: "Intent was rejected or forbidden" }
-    }
+    if (!parsed.ok || parsed.value.tier === "forbidden") return { ok: false }
     return { ok: true, intentId: parsed.value.id }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw error
     }
-    return {
-      ok: false,
-      message: error instanceof Error ? error.message : "Network error",
-    }
+    return { ok: false }
   }
 }
 
@@ -256,30 +248,16 @@ export async function loadPendingTrashKeys(
   signal?: AbortSignal
 ): Promise<Set<string>> {
   const keys = new Set<string>()
-  try {
-    const response = await tracedFetch("/api/gate/approvals", {
-      cache: "no-store",
-      signal,
-    })
-    if (!response.ok) return keys
-    const parsed = validateGatePendingIntentList(await response.json())
-    if (!parsed.ok) return keys
-    for (const item of parsed.value.intents) {
-      if (item.kind === "file.delete") {
-        if (item.subtitle) {
-          keys.add(item.subtitle)
-          const slash = item.subtitle.indexOf("/")
-          if (slash !== -1) {
-            keys.add(item.subtitle.slice(slash + 1))
-          }
-        }
-        if (item.title && item.title.startsWith("Move to Eido Trash: ")) {
-          keys.add(item.title.replace("Move to Eido Trash: ", ""))
-        }
-      }
+  const queue = await loadQueue(signal)
+  for (const item of queue.ok ? queue.value : []) {
+    if (item.kind !== "file.delete") continue
+    if (item.subtitle) {
+      keys.add(item.subtitle)
+      const slash = item.subtitle.indexOf("/")
+      if (slash !== -1) keys.add(item.subtitle.slice(slash + 1))
     }
-  } catch {
-    // Ignore network error on pending check
+    if (item.title?.startsWith("Move to Eido Trash: "))
+      keys.add(item.title.replace("Move to Eido Trash: ", ""))
   }
   return keys
 }

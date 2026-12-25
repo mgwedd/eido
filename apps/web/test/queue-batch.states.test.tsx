@@ -150,7 +150,7 @@ describeStates("Queue batch approval", [
     settle: reviewRefused,
     role: "alert",
     message:
-      "Things · Add a to-do does not match what Eido stored. Nothing was approved.",
+      "Things · Add a to-do does not match what eido stored. Nothing was approved.",
   },
   {
     state: "reviewing",
@@ -209,6 +209,6 @@ describeStates("Queue batch approval", [
     settle: signed,
     role: "alert",
     message:
-      "No answer from your Mac, so these may or may not be approved. Look at the list and What eido did before you try again. Nothing runs twice.",
+      "No answer from your Mac, so these may or may not be approved. Check the list before you try again. Nothing runs twice.",
   },
 ])

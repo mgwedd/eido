@@ -19,12 +19,12 @@ import {
   GoogleButton,
   GoogleChecklist,
   GoogleSteps,
-  NoticeLine,
   scopeName,
   useConnect,
   useGoogleSignIn,
   type ConnectorActions,
 } from "@/components/connector-sign-in"
+import { NoticeLine } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import {
@@ -380,8 +380,8 @@ function ProtonPanel(props: PanelProps) {
         <CredentialField
           setUp={setUp}
           label="Bridge password"
-          submitLabel="Seal and connect"
-          busyLabel="Sealing…"
+          submitLabel="Save and connect"
+          busyLabel="Saving…"
           onSeal={(read) => actions.sealBridge(pin, read)}
           onClose={credential.close}
           secondary={{
@@ -445,8 +445,8 @@ function BankPanel(props: PanelProps) {
         <CredentialField
           setUp={setUp}
           label="Setup token"
-          submitLabel="Seal and connect"
-          busyLabel="Sealing…"
+          submitLabel="Save and connect"
+          busyLabel="Saving…"
           onSeal={actions.sealSimpleFin}
           onClose={credential.close}
         />
@@ -517,7 +517,7 @@ function FoldersPanel(props: PanelProps) {
       <Review {...props} />
       {data.roots === null ? (
         <p role="alert" className="text-sm">
-          Could not read the allowed folders from the gate.
+          The allowed folders could not be read.
         </p>
       ) : null}
       <Options
@@ -825,11 +825,6 @@ function PanelBody(props: PanelProps) {
 /** The chosen connection: how it stands, the one thing to do, and its options. */
 export function ConnectionPanel(props: PanelProps) {
   const { connection, data, full } = props
-  const open = useOpenThing()
-  const readClient = data.gate.googleTargets?.["gmail-read"]
-  const hasMore =
-    connection.connectors.length > 0 ||
-    (connection.id === "gmail" && readClient?.clientIdConfigured === true)
   return (
     <section
       aria-label={connection.name}
@@ -845,17 +840,6 @@ export function ConnectionPanel(props: PanelProps) {
             />
           ))
         : null}
-      {!full && hasMore ? (
-        <Button
-          variant="link"
-          className="min-h-11 self-start px-0"
-          onClick={() =>
-            open("connections", { connector: connection.id }, { full: true })
-          }
-        >
-          All settings
-        </Button>
-      ) : null}
     </section>
   )
 }

@@ -287,7 +287,7 @@ test("a broken chain is an alert naming the seq", async () => {
   await render()
   const alert = container.querySelector('[role="alert"]')
   expect(alert?.textContent).toBe(
-    "Audit chain broken at entry 1207. Log entries after this point cannot be trusted."
+    "The record is broken at entry 1207. What comes after it can't be trusted."
   )
   expect(text()).not.toContain("unaltered")
 })
@@ -366,10 +366,10 @@ test("a failed Load more keeps the list and offers a retry", async () => {
   })
   await render()
   await click("Load more")
-  expect(text()).toContain("Could not load more entries.")
+  expect(text()).toContain("Couldn't load more.")
   expect(seqs()).toBe(2)
   fail = false
-  await click("Retry loading more")
+  await click("Load more")
   expect(seqs()).toBe(3)
 })
 
@@ -501,7 +501,7 @@ test("a refused undo shows the error with Retry, re-reads the log once, keeps th
   await render()
   await click("Undo")
   expect(rowOf(DONE)?.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not undo."
+    "Couldn't undo."
   )
   expect(seqs()).toBe(3)
   expect(text()).not.toContain("Undone")
@@ -594,11 +594,59 @@ test("one change lists its steps in order, with when, who and why", async () => 
     (li) => li.textContent
   )
   expect(items).toHaveLength(2)
-  expect(items[0]).toMatch(/^Asked forBy eido, /)
+  // The record read here starts after it was asked for, so it does not say who did.
+  expect(items[0]).toMatch(/^Asked forOct/)
   expect(items[1]).toMatch(/^ApprovedBy you, .*Reason: looks right$/)
   expect(container.querySelector('a[href="/?open=done"]')).not.toBeNull()
-  expect(text()).toContain(INTENT_ID)
   expect(localStorage.length).toBe(0)
+})
+
+test.each([
+  ["eido", ["intent.proposed"]],
+  ["Claude", ["intent.remote_proposed", "intent.proposed"]],
+])(
+  "a change that %s asked for says so in its first step",
+  async (who, asked) => {
+    serveSteps(
+      () => Response.json(history),
+      ...asked.map((action, index) =>
+        entry(110 - index, {
+          actor: "data-plane",
+          displayActor: "auto",
+          action,
+          target: INTENT_ID,
+        })
+      )
+    )
+    await render(INTENT_ID)
+    expect(container.querySelector("ol > li")?.textContent).toContain(
+      `Asked forBy ${who}, `
+    )
+  }
+)
+
+test("an undone change ends as undone, not as done a second time", async () => {
+  serveSteps(() =>
+    Response.json({
+      ...history,
+      entries: [
+        { ...history.entries[1], from: "approved", to: "executed" },
+        {
+          ...history.entries[1],
+          from: "executed",
+          to: "executed",
+          actor: "executor",
+          reason: "undone",
+        },
+      ],
+    })
+  )
+  await render(INTENT_ID)
+  const last = container.querySelector("ol > li:last-child")
+  expect(last?.textContent).toMatch(/^UndoneOct 18, 2026, /)
+  expect(last?.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe(
+    "past"
+  )
 })
 
 test("a change that still waits says that it waits for the owner", async () => {

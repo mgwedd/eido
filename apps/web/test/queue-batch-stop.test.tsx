@@ -60,6 +60,7 @@ function gate(titles: Record<string, string>, enrolled = true) {
   const prepared = (id: string): GatePrepareApproval => ({
     intentId: id,
     kind: kindOf(id),
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload: payload(id),
@@ -243,7 +244,7 @@ describe("one change in a batch changed meanwhile", () => {
     await step(() => press(container, "Approve 3"))
     await until("Back")
     await step(() => press(container, "Back"))
-    expect(ready(container, "Review 3 selected")).toBe(true)
+    expect(ready(container, "Review 3")).toBe(true)
   })
 
   test("one already decided offers nothing to look at", async () => {
@@ -299,7 +300,7 @@ test("a device without a passkey approves several that take a tap, and no others
     "the event was never held back"
   )
   await step(() => press(container, "Select all"))
-  expect(ready(container, "Review 3 selected")).toBe(true)
+  expect(ready(container, "Review 3")).toBe(true)
 })
 
 describe("what stopped a batch", () => {
@@ -490,7 +491,7 @@ test("choosing keeps what was chosen when one of them is gone before the review"
   expect(alert()).toBe(
     "Garden plan is no longer waiting, so nothing was approved yet."
   )
-  expect(ready(container, "Review 3 selected")).toBe(true)
+  expect(ready(container, "Review 3")).toBe(true)
 })
 
 test("one that is decided while it is looked at says so", async () => {

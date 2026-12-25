@@ -276,8 +276,8 @@ describe("a document, full size", () => {
     expect(scrolled).toHaveBeenCalledTimes(1)
     expect(page.text()).toContain("Thank you for your business")
     expect(facts()).toEqual([
-      "Vendor: Example Roofing Co. · line 1 · verified",
-      "Total: $3,250.00 · line 9 · verified",
+      "Vendor: Example Roofing Co. · line 1",
+      "Total: $3,250.00 · line 9",
       "Business: Acme Corp",
       "From: Google Drive",
       "Added: Mar 1, 2026",
@@ -338,7 +338,7 @@ describe("a document, full size", () => {
     await page.show(<DocumentViewer sha256={SHA256} start={900} end={901} />)
     expect(asked.map(({ query }) => query)[1]).toEqual({})
     expect(page.text()).toContain(
-      "The place this was opened for is not in the text."
+      "The passage this points to is not in the text."
     )
     expect(page.text()).toContain("Invoice #1042")
   })
@@ -346,7 +346,7 @@ describe("a document, full size", () => {
   test("a file with no text, no party and nothing linked", async () => {
     core(viewWith({}, { lines: [], highlight: null, linked: undefined }))
     await page.show(<DocumentViewer sha256={SHA256} />)
-    expect(page.text()).toContain("There is no text to show for this file.")
+    expect(page.text()).toContain("No text in this file.")
     expect(page.text()).not.toContain("Goes with")
   })
 
@@ -429,7 +429,7 @@ describe("Move to Eido Trash", () => {
     )
     await page.show(<DocumentViewer sha256={SHA256} />)
     await page.press("Move to Eido Trash")
-    expect(page.alert()).toBe("Couldn't ask to move it. Core answered HTTP 503")
+    expect(page.alert()).toBe("Couldn't ask to move it. Try again.")
     expect(page.find("Move to Eido Trash")).toHaveLength(1)
   })
 

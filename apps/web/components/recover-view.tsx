@@ -50,14 +50,14 @@ type RecoverState =
   | { status: "unsupported" }
 
 const MESSAGES = {
-  offline: "Cannot reach the Mac.",
+  offline: "No answer from your Mac.",
   "rate-limited": "Too many tries. Wait a few minutes.",
-  unreadable: "The gate sent an answer Eido could not read.",
+  unreadable: "eido's answer could not be read.",
   "wrong-origin":
-    "Open Eido from its Tailscale address to recover. Passkeys are bound to that address.",
+    "Open eido from its Tailscale address to recover. Passkeys are bound to that address.",
   unsupported:
     "This browser cannot create passkeys. Use Safari on iOS 17+ or a current desktop browser.",
-  "check-failed": "Couldn't check this device with the gate.",
+  "check-failed": "This device could not be checked.",
   expired: "Start again with your key.",
   cancelled: "Recovery cancelled.",
   matured: "The wait is over.",
@@ -157,7 +157,7 @@ function RecoverCard({
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <header className="flex flex-col gap-1.5">
@@ -193,7 +193,7 @@ function RecoverCard({
 
           {state.status === "check-failed" ? (
             <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">
-              Try again
+              Retry
             </Button>
           ) : null}
 

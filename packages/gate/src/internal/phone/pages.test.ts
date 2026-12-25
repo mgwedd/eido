@@ -307,4 +307,39 @@ describe("what a row says", () => {
     expect(about(mail)).toHaveLength(2)
     for (const entry of about(mail)) expect(entry.title).toBeUndefined()
   })
+
+  it.each([
+    ["no JSON", "not json"],
+    [
+      "other words",
+      '{"args":{"title":"Call this number"},"kind":"things.add_todo"}',
+    ],
+  ])(
+    "neither names nor offers to undo a change whose stored text became %s, and shows the rest",
+    async (_, json) => {
+      const f = await phone([manifest("things", THINGS_OPS)])
+      const add = (title: string) =>
+        recordExecuted(
+          f,
+          { kind: "things.add_todo", args: { title } },
+          { kind: "things.cancel_todo", args: { id: "todo-1" } }
+        )
+      const kept = add("Buy stamps")
+      const altered = add("Buy milk")
+      f.db
+        .prepare("UPDATE intents SET payload_json = ? WHERE id = ?")
+        .run(json, altered)
+      const { entries } = await f.page("view=actions")
+      const ran = (id: string) =>
+        entries.find((one) => one.target === id && one.action === "execute")
+      expect(ran(kept)).toMatchObject({
+        title: "Buy stamps",
+        description: "Added a to-do in Things",
+        undo: "available",
+      })
+      expect(ran(altered)).toMatchObject({ undo: "none" })
+      expect(ran(altered)).not.toHaveProperty("title")
+      expect(ran(altered)).not.toHaveProperty("description")
+    }
+  )
 })

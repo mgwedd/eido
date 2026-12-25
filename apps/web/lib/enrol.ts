@@ -90,7 +90,7 @@ export type EnrolResult =
       message: string
     }
 
-const UNREADABLE = "The gate sent an answer Eido could not read."
+const UNREADABLE = "eido's answer could not be read."
 
 function rejected(message: string): EnrolResult {
   return { ok: false, reason: "rejected", message }
@@ -116,7 +116,7 @@ async function refusal(response: Response): Promise<EnrolResult> {
   } catch {
     // Not JSON: fall through to the generic message.
   }
-  return rejected(`The gate answered ${response.status}.`)
+  return rejected(`eido could not do this (${response.status}).`)
 }
 
 /**
@@ -155,14 +155,14 @@ export async function enrol(code: string, rpId: string): Promise<EnrolResult> {
     ) {
       return { ok: false, reason: "cancelled", message: "" }
     }
-    return rejected("This device could not create a passkey.")
+    return rejected("This device couldn't create a passkey.")
   }
   const registration =
     credential instanceof PublicKeyCredential
       ? toRegistration(credential)
       : undefined
   if (registration === undefined) {
-    return rejected("This device could not create a passkey.")
+    return rejected("This device couldn't create a passkey.")
   }
 
   const response = await postJson(`${GATE_URL}/passkey/enroll`, {

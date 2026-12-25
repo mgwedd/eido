@@ -187,7 +187,7 @@ test(
     expect(posts).toEqual([`/api/gate/executions/${REFUSED_ID}/retry`])
     expect(items()).toHaveLength(0)
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "It went through."
+      "Email · Send went through."
     )
     expect(onSettled).toHaveBeenCalledTimes(1)
     await waitUntil(() => listReads(fetchMock) === 2, "list never re-read")
@@ -530,4 +530,27 @@ test("a row says which item it is about, and what Things says became of it", asy
     "Water the ferns · Already completed in Things",
     "Email · Send",
   ])
+})
+
+test("emails that did not run are told apart by who they go to, in the row and on its buttons", async () => {
+  const to = ["dana@example.invalid", "office@example.invalid"]
+  serve({
+    list: [
+      listing(
+        ...to.map((address, index) => ({
+          ...refusedRow,
+          id: `row-${String(index)}`,
+          title: `Email to ${address}`,
+        }))
+      ),
+    ],
+  })
+  await render()
+  expect(
+    items().map((li) => li.querySelector("[data-name]")?.textContent)
+  ).toEqual(to.map((address) => `Email to ${address}`))
+  for (const address of to)
+    expect(
+      container.querySelector(`button[aria-label="Retry: Email to ${address}"]`)
+    ).not.toBeNull()
 })

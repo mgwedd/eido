@@ -94,8 +94,8 @@ function ChoiceControl({
       ) : null}
       {load.status === "error" ? (
         <p role="alert" className="text-sm text-destructive">
-          Could not load the {choiceNoun(field)} options. The current value is
-          kept.
+          Couldn&apos;t load the {choiceNoun(field)} options. The current value
+          is kept.
         </p>
       ) : null}
       {load.status === "ready" && load.truncated ? (
@@ -209,12 +209,16 @@ function TagsControl({
         <ul className="flex flex-wrap gap-1.5" aria-label={field.label}>
           {tags.map((tag) => (
             <li key={tag}>
-              <Badge variant="secondary" className="h-7 gap-1 pr-1">
+              <Badge
+                variant="secondary"
+                className="h-11 gap-1 pr-1 pointer-fine:h-7"
+              >
                 {tag}
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
+                  className="size-11 pointer-fine:size-6"
                   aria-label={`Remove tag ${tag}`}
                   disabled={disabled}
                   onClick={() =>
@@ -296,37 +300,43 @@ function ChecklistControl({
       data-changed={changed}
       className={`flex flex-col gap-2 p-1 ${CHANGED_BOX}`}
     >
-      {rows.map((row, index) => (
-        <div key={row.key} className="flex gap-2">
-          <Input
-            id={index === 0 ? id : undefined}
-            aria-label={`Checklist item ${index + 1}`}
-            value={row.text}
-            disabled={disabled}
-            className="min-h-11"
-            onChange={(event) =>
-              update(
-                rows.map((item) =>
-                  item.key === row.key
-                    ? { ...item, text: event.target.value }
-                    : item
-                )
-              )
-            }
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="min-h-11 min-w-11"
-            aria-label={`Remove item ${index + 1}`}
-            disabled={disabled}
-            onClick={() => update(rows.filter((item) => item.key !== row.key))}
-          >
-            <X />
-          </Button>
-        </div>
-      ))}
+      {rows.length === 0 ? null : (
+        <ul className="flex flex-col gap-2">
+          {rows.map((row, index) => (
+            <li key={row.key} className="flex gap-2">
+              <Input
+                id={index === 0 ? id : undefined}
+                aria-label={`Checklist item ${index + 1}`}
+                value={row.text}
+                disabled={disabled}
+                className="min-h-11"
+                onChange={(event) =>
+                  update(
+                    rows.map((item) =>
+                      item.key === row.key
+                        ? { ...item, text: event.target.value }
+                        : item
+                    )
+                  )
+                }
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="min-h-11 min-w-11"
+                aria-label={`Remove item ${index + 1}`}
+                disabled={disabled}
+                onClick={() =>
+                  update(rows.filter((item) => item.key !== row.key))
+                }
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       <Button
         type="button"
         variant="outline"

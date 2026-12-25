@@ -28,7 +28,7 @@ export const ACCESS_HIDES = [
   "when",
 ] as const satisfies readonly AccessHide[]
 
-/** 0 look only, 1 asks every time, 2 asks when it matters. */
+/** 0 look only, 1 asks before every change, 2 makes some changes without asking. */
 export type AccessAct = 0 | 1 | 2
 
 /**
@@ -46,7 +46,7 @@ export type AccessParty = {
 }
 
 export const ACCESS_PARTIES: readonly AccessParty[] = [
-  { id: "eido", name: "Eido", zone: "mac", reads: false },
+  { id: "eido", name: "eido", zone: "mac", reads: false },
   { id: "claude", name: "Claude", zone: "outside", reads: true },
 ]
 
@@ -229,7 +229,7 @@ export type KindAccess = {
    * taken back.
    */
   confirm: AccessConfirm
-  /** Per party, whether the step runs without asking at "asks when it matters". */
+  /** Per party, whether the step runs without asking where a rule has `act` 2. */
   unasked: Readonly<Partial<Record<string, "runs" | "rules">>>
 }
 
