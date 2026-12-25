@@ -1,6 +1,7 @@
 // What approving does, in the words on the button, the line and the row it leaves behind.
 import type { Intent } from "@eido/schemas"
 import { dayTimeWithin } from "@/lib/activity"
+import type { Asker } from "@/lib/activity-steps"
 import { displayName, mailAccountLabel } from "@/lib/connectors"
 import { firstOf, parsePayload } from "@/lib/queue/card"
 
@@ -163,21 +164,28 @@ const REASONS: ReadonlyMap<string, string> = new Map<Intent["kind"], string>([
 export const waitsBecause = (kind: string): string =>
   REASONS.get(kind) ?? "You approve this kind of change yourself."
 
-/** "Claude asked", "You asked" or "eido suggests it", from what the gate says about the proposal. */
-export function whoAsked({
-  origin,
-  rationaleFrom,
-}: {
+type Proposed = {
   origin: "reactive" | "proactive" | "task"
   rationaleFrom?: "gate"
-}): string {
-  if (rationaleFrom === "gate") return "Claude asked"
-  return origin === "reactive" ? "You asked" : "eido suggests it"
 }
+
+/** Who asked, from what the gate says about the proposal. */
+export function askerOf({ origin, rationaleFrom }: Proposed): Asker {
+  if (rationaleFrom === "gate") return "Claude"
+  return origin === "reactive" ? "you" : "eido"
+}
+
+const ASKED: Readonly<Record<Asker, string>> = {
+  Claude: "Claude asked",
+  you: "You asked",
+  eido: "eido suggests it",
+}
+
+export const whoAsked = (proposal: Proposed): string => ASKED[askerOf(proposal)]
 
 /** "Claude asked", for a row, or "Claude asked, yesterday, 9:12 AM" for one from before today. */
 export const askedBriefly = (
-  proposal: Parameters<typeof whoAsked>[0] & { createdAt: string },
+  proposal: Proposed & { createdAt: string },
   now: Date
 ): string => {
   const at = dayTimeWithin(proposal.createdAt, now)
@@ -188,7 +196,7 @@ export const askedBriefly = (
 
 /** "Claude asked, 9:12 AM", or "Claude asked, yesterday, 9:12 AM" for one from before today. */
 export const askedText = (
-  proposal: Parameters<typeof whoAsked>[0] & { createdAt: string },
+  proposal: Proposed & { createdAt: string },
   now: Date
 ): string =>
   `${whoAsked(proposal)}, ${dayTimeWithin(proposal.createdAt, now).replace(/^today, /, "")}`

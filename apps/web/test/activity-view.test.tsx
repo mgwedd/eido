@@ -594,11 +594,36 @@ test("one change lists its steps in order, with when, who and why", async () => 
     (li) => li.textContent
   )
   expect(items).toHaveLength(2)
-  expect(items[0]).toMatch(/^Asked forBy eido, /)
+  // The record read here starts after it was asked for, so it does not say who did.
+  expect(items[0]).toMatch(/^Asked forOct/)
   expect(items[1]).toMatch(/^ApprovedBy you, .*Reason: looks right$/)
   expect(container.querySelector('a[href="/?open=done"]')).not.toBeNull()
   expect(localStorage.length).toBe(0)
 })
+
+test.each([
+  ["eido", ["intent.proposed"]],
+  ["Claude", ["intent.remote_proposed", "intent.proposed"]],
+])(
+  "a change that %s asked for says so in its first step",
+  async (who, asked) => {
+    serveSteps(
+      () => Response.json(history),
+      ...asked.map((action, index) =>
+        entry(110 - index, {
+          actor: "data-plane",
+          displayActor: "auto",
+          action,
+          target: INTENT_ID,
+        })
+      )
+    )
+    await render(INTENT_ID)
+    expect(container.querySelector("ol > li")?.textContent).toContain(
+      `Asked forBy ${who}, `
+    )
+  }
+)
 
 test("an undone change ends as undone, not as done a second time", async () => {
   serveSteps(() =>
