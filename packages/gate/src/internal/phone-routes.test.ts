@@ -3732,7 +3732,7 @@ describe("phoneHandler: approvals", () => {
 
   describe("edit", () => {
     it("lists an edited one at the time and place it was first asked for", async () => {
-      const askedAt = "2026-10-01T09:00:00.000Z"
+      const askedAt = new Date(Date.now() - 3_600_000).toISOString()
       const original = pendingSend()
       s.db
         .prepare("UPDATE intents SET created_at = ? WHERE id = ?")

@@ -1000,12 +1000,31 @@ describe("saving", () => {
     await page.press("Resume")
     await waitUntil(() => said() === "It goes on.", "it did not go on")
     expect(inForce()).toEqual([{ ...later, on: true }, plants])
-    elsewhere([later, { ...plants, alert: true }])
+    elsewhere([
+      { ...later, on: true },
+      { ...plants, alert: true },
+    ])
     await page.press("Rename, pause or delete")
     await page.press("Delete")
     await page.press("Delete")
     await waitUntil(() => page.rows("Routines").length === 1, "it is there")
     expect(inForce()).toEqual([{ ...plants, alert: true }])
+  })
+
+  test("one that changed elsewhere is deleted only once the owner has seen it as it is", async () => {
+    const { inForce, elsewhere } = shared()
+    await show({ routine: rentNote.id })
+    const theirs = { ...rentNote, name: "Rent" }
+    elsewhere([theirs, plants])
+    await page.press("Rename, pause or delete")
+    await page.press("Delete")
+    await page.press("Delete")
+    await waitUntil(() => page.alert() !== undefined, "nothing was said")
+    expect(inForce()).toEqual([theirs, plants])
+    expect(page.text()).toContain("Rent")
+    await page.press("Delete")
+    await waitUntil(() => page.rows("Routines").length === 1, "it is there")
+    expect(inForce()).toEqual([plants])
   })
 
   test("a routine deleted elsewhere while it was changed comes back only when turned on", async () => {

@@ -103,7 +103,7 @@ test("a change that is no longer what the last one was says so in place of when 
 test("a waiting row names its routine too", async () => {
   await show()
   expect(row("plants-2")).toMatch(
-    /^Look at the fernsThings · Add a to-do · From your routine Water the plants, /
+    /^Look at the fernsAdd a to-do · From your routine Water the plants/
   )
 })
 

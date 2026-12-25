@@ -284,10 +284,18 @@ export function RoutineOne({
           onRename={() => setPlace({ blank: "name" })}
           onPause={() => turn(false)}
           onDelete={() =>
-            saver.save((list) => list.filter(({ id }) => id !== saved.id), {
-              said: `${saved.name} is deleted.`,
-              done: onDeleted,
-            })
+            saver.save(
+              // Another look first at one that changed elsewhere since the owner saw it.
+              (list) =>
+                list.every((now) => now.id !== saved.id || same(now, saved))
+                  ? list.filter(({ id }) => id !== saved.id)
+                  : undefined,
+              {
+                said: `${saved.name} is deleted.`,
+                done: onDeleted,
+                stale: standing,
+              }
+            )
           }
         />
       </div>

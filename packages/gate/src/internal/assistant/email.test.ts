@@ -217,7 +217,7 @@ const LOOKS_LIKE =
   "Someone it goes to has a domain that looks like another one you know."
 const SECRET = "The text may hold a password, a code or an account number."
 const TURNED_DOWN =
-  "You turned down or changed an email to the same people with this subject before."
+  "You turned down, changed or did not answer an email to the same people with this subject before."
 const ALTERED =
   "The record of an earlier email was altered, so eido asks about every email for a while."
 

@@ -94,7 +94,7 @@ describe("stepOf", () => {
       text: "Let go",
       mark: "past",
       by: "eido",
-      why: "eido was restored from a backup and cannot tell whether this was done",
+      why: "eido was put back from a backup",
     })
   })
 

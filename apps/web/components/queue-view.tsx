@@ -554,6 +554,7 @@ export function QueueView({
       refocus.current = true
       setNotice(why)
       refresh()
+      changed()
     },
   })
 

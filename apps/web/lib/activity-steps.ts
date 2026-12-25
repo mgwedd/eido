@@ -48,8 +48,7 @@ const NOT_UNDERSTOOD = "Your Mac did not accept the request"
  */
 const REASONS: Readonly<Record<string, string>> = {
   ...LAPSE_REASONS,
-  restored:
-    "eido was restored from a backup and cannot tell whether this was done",
+  restored: "eido was put back from a backup",
   renewed: "You asked for it again",
   resent: "You sent it again as you had approved it",
   closed: "You closed this while it waited",
