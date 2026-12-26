@@ -232,6 +232,21 @@ describe("POST /update/look", () => {
     expect(s.events).toEqual(["history"])
   })
 
+  it("does not call a look over without what it found, when it ends during an answer", async () => {
+    let meanwhile = () => Promise.resolve()
+    const s = setUp({
+      deps: { agentLoaded: () => meanwhile().then(() => true) },
+    })
+    await s.call("POST", "/update/look")
+    meanwhile = () => s.routes.settled()
+    const view = await s.view()
+    expect(view.looking).toBe(true)
+    expect(await s.view()).toMatchObject({
+      looking: false,
+      offer: { commit: NEW },
+    })
+  })
+
   it("keeps what it had when there is no network, and drops it when its tests failed", async () => {
     const offline = setUp({ offline: true, history: { found } })
     await offline.call("POST", "/update/look")

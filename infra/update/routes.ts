@@ -101,7 +101,9 @@ export function createUpdateRoutes(deps: UpdateRouteDeps) {
   }
 
   async function view(): Promise<StackUpdate> {
+    // Both at one moment: a look that ends meanwhile would seem to be over with nothing found.
     const { history, journal } = deps.state()
+    const looks = looking !== undefined
     const running = deps.running()
     const newer = history.found?.from === running ? history.found : undefined
     const known = newer !== undefined && newer.commit === history.wentBack
@@ -120,7 +122,7 @@ export function createUpdateRoutes(deps: UpdateRouteDeps) {
             },
           }),
       daily: deps.env()["EIDO_UPDATE_CHECK"] === "1",
-      looking: looking !== undefined,
+      looking: looks,
       ...(history.lookedAt === undefined
         ? {}
         : { lookedAt: new Date(history.lookedAt).toISOString() }),
