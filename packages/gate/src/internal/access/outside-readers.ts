@@ -9,7 +9,9 @@ import type {
   InferenceBucket,
   InferenceVendor,
 } from "@eido/schemas"
+import { givenOf, listenings } from "../assistant/listening"
 import { REMOTE_ASSISTANT } from "../decisions/places"
+import { stepRules } from "../decisions/step-rules"
 import { apiError } from "../http"
 import type { Reply } from "../http"
 import {
@@ -34,12 +36,22 @@ const vendorsOf = (bucket: InferenceBucket): InferenceVendor[] =>
     typeof step === "string" ? [] : [step.vendor]
   )
 
-/** The assistant that comes to eido by itself, where its link is set up and the rules open something. */
-function assistant(state: PhoneState): Reader[] {
+/**
+ * The assistant that comes to eido by itself, where its link is set up and the rules, or an email
+ * the owner signed with its replies, open something.
+ */
+function assistant(state: PhoneState, now: number): Reader[] {
   if ((state.assistantSurfaces ?? []).length === 0) return []
   const { layers } = accessState(state.db)
+  const rules = stepRules(state.db)
+  const heard = listenings(state.db, now)
+    .filter(({ party }) => party === REMOTE_ASSISTANT)
+    .map((listening) => givenOf(rules, listening).see)
   const reads = ACCESS_AREAS.flatMap((area) => {
-    const { see } = widest(layers, area, REMOTE_ASSISTANT)
+    const see = Math.max(
+      widest(layers, area, REMOTE_ASSISTANT).see,
+      ...(area === "email" ? heard : [])
+    )
     return see === 0 ? [] : [{ area, see }]
   })
   const name = ACCESS_PARTIES.find(({ id }) => id === REMOTE_ASSISTANT)?.name
@@ -82,10 +94,13 @@ async function vendors(state: PhoneState): Promise<Reader[]> {
  * `GET /access/outside`: which AIs outside eido get something now. What cannot be verified or
  * checked is a 503, never "none".
  */
-export async function getOutsideReaders(state: PhoneState): Promise<Reply> {
+export async function getOutsideReaders(
+  state: PhoneState,
+  now: Date
+): Promise<Reply> {
   try {
     const body: GateOutsideReaders = {
-      readers: [...(await vendors(state)), ...assistant(state)],
+      readers: [...(await vendors(state)), ...assistant(state, now.getTime())],
     }
     return { status: 200, body }
   } catch {

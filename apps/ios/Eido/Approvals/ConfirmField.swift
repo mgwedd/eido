@@ -238,7 +238,7 @@ final class ConfirmFieldModel {
                     : "This changed since you opened it. Nothing was saved.",
                 asksToRead: true)
         case _ where isSaved: ConfirmFieldProblem(message: Self.stillOpen)
-        case .alreadyDecided, .notFound:
+        case .alreadyDecided, .notFound, .lapsed:
             ConfirmFieldProblem(message: "This is no longer waiting. Nothing was saved.", canClear: true)
         case .offline: ConfirmFieldProblem(message: "Can't reach your Mac. Nothing was saved.")
         default: ConfirmFieldProblem(message: "eido turned this down. Nothing was saved.")
@@ -277,8 +277,8 @@ final class ConfirmFieldModel {
     /// Someone decided it in the meantime.
     private static func isClosed(_ error: any Error) -> Bool {
         switch error {
-        case APIError.http(_, let code): code == "already_decided" || code == "not_found"
-        case let problem as ApprovalProblem: problem == .alreadyDecided || problem == .notFound
+        case APIError.http(_, let code): ["already_decided", "not_found", "lapsed"].contains(code)
+        case let problem as ApprovalProblem: [.alreadyDecided, .notFound, .lapsed].contains(problem)
         default: false
         }
     }

@@ -83,6 +83,9 @@ export async function prepared(
       ? await aboutApproval(state.db, state.about ?? {}, id)
       : undefined
   const approval = issueNonce(state.db, id, now())
+  // Its time can be up just now, while that was read.
+  const lapsed = approval.ok ? undefined : lapsedIntent(state.db, id)
+  if (lapsed !== undefined) return lapsedReply(lapsed.reason)
   if (!approval.ok) {
     return approval.code === "not_found"
       ? apiError(404, "not_found", "no such intent")

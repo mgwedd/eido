@@ -276,7 +276,7 @@ enum AccessKinds {
         case ("eido", .texts): 1
         case ("eido", _): 2
         case ("claude", .email), ("claude", .todos): 2
-        case (_, .email), (_, .calendar), (_, .todos): 1
+        case (_, .email), (_, .texts), (_, .calendar), (_, .todos): 1
         default: 0
         }
     }

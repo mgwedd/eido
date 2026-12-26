@@ -429,7 +429,7 @@ describe("what the gate says of who a change reaches", () => {
       gate: () => ({ db: g.db, policy: g.policy, webAuthn: WEBAUTHN }),
       allowedHosts: [HOST],
       basePath: "/api/gate",
-      now: () => NOW,
+      now: () => new Date(),
     })
     const cookie = await signIn(g, handler)
     const id = g.waiting(letter({ to: ["billing@examp1e.com"] }), {

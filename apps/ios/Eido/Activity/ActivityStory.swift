@@ -151,6 +151,7 @@ enum ActivityHistoryWords {
             case "hash_mismatch": return "Blocked, it had been altered"
             case "closed": return closed
             case "already_again": return askedAgain
+            case "restored": return restored
             case let reason? where lapses[reason] != nil: return lapses[reason] ?? ""
             default: return "Did not go through"
             }
@@ -170,6 +171,8 @@ enum ActivityHistoryWords {
     private static let closed = "Your rules no longer let this be done, so eido let it go"
     private static let askedAgain = "Asked for again meanwhile, so eido let this one go"
 
+    private static let restored = "eido was put back from a backup, so this was let go"
+
     /// Why its time was up.
     private static let lapses = [
         "lapsed_waited": "It waited too long, so eido let it go",
@@ -188,6 +191,8 @@ enum ActivityHistoryWords {
         case "todo_completed": return "Already done in Things, so eido let it go"
         case "todo_canceled": return "Already cancelled in Things, so eido let it go"
         case "reminder_completed": return "Already done in Apple Reminders, so eido let it go"
+        case "sort_replaced": return "Replaced by a newer choice of what to clear"
+        case "restored": return restored
         default: break
         }
         guard isYours else {

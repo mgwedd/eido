@@ -158,6 +158,16 @@ struct ActivityIssue: Equatable, Sendable {
             Reason(text: "Your rules no longer let this be done, so it was let go. Nothing was done.")
         case "already_again":
             Reason(text: "It was asked for again meanwhile, so this one was not sent.")
+        case "restored":
+            Reason(text: "eido was put back from a backup, so this was stopped. Look at how things are now, then ask for it again.")
+        case "lapsed_waited":
+            Reason(text: "It waited too long, so it was let go. Nothing was done. Ask for it again if you still want it.")
+        case "lapsed_event_began":
+            Reason(text: "The event had begun, so it was let go. Nothing was done.")
+        case "lapsed_moved_on":
+            Reason(text: "The conversation moved on, so it was let go. Nothing was done. Look at what came since, then ask for it again.")
+        case "lapsed_approval_old":
+            Reason(text: "It could not run within a day of your approval, so it was let go. Nothing was done. Ask for it again.")
         case "session_unavailable":
             Reason(text: "Your Mac was signed out, so nothing was sent. Sign in there, then retry.")
         case "connector_unavailable":

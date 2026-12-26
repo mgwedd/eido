@@ -615,7 +615,7 @@ function route(
     case "/access":
       return getAccess(state, now)
     case "/access/outside":
-      return getOutsideReaders(state)
+      return getOutsideReaders(state, now())
     case "/access/prepare":
       return prepareAccessRoute(request, state)
     case "/access/prepare/tools":

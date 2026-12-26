@@ -146,6 +146,8 @@ The gate decides what an approval needs; the phone never lowers it.
 
 Approve, Edit, Turn down and Skip stay off for a second after another proposal comes on screen, so a second quick tap decides nothing unread. Install stays off as long after an update is offered or the offer changes, and Allow after a connection's new rules come up. A forward can be approved only once the email it passes on has loaded, and a second after that: it is eido's own copy from core, not part of the signed payload, and the screen says that it can't be checked against the one that is sent.
 
+Clearing an inbox (`email.sort`) can only be turned down here. Whose mail it is stands only in the list the gate holds, which this app does not read, so Approve stays off and the owner approves it in a browser.
+
 A decision is sent once. When no answer comes back, or a 5xx, the screen says that it may or may not have happened, and opens What eido did. Turning something down needs no Face ID. An edit is stored by the gate as a new proposal, which is shown again and approved like any other.
 
 A change that was altered after it was approved never runs (ADR 0024). What eido did shows the approved copy beside what it became (`GET /api/gate/executions/:id/altered`). The gate matched that copy to the approval; the phone keeps none of its own, so the screen says that the Mac did it. The two are compared as they were stored and drawn through `ApprovalText`. "Send what I approved" ("Do what I approved" where nothing is sent) asks for a new proposal (`POST .../altered/resend`), which opens only when its payload hashes to what the gate says and is, byte for byte, the text on screen. It is read and signed like any other.

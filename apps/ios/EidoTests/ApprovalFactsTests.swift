@@ -76,7 +76,7 @@ struct ApprovalFactsTests {
         // What its guests would be sent is missing.
         ("calendar.edit", ApprovalFactsTests.cancelled, true),
         ("calendar.edit", ApprovalFactsTests.changed, false),
-        ("email.trash", #"{"version":1}"#, true),
+        ("email.trash", #"{"version":1}"#, true), ("email.sort", nil, true),
         ("email.trash", #"{"version":1,"emails":[{"id":"m-1","subject":""}]}"#, false),
         // Some of several could not be found.
         ("email.trash", #"{"version":1,"emails":[{"id":"m-1","subject":""}],"missing":{"text":"1 is gone.","waits":true}}"#, true),

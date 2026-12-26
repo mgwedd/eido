@@ -17,9 +17,11 @@ import { loadPolicy } from "../policy"
 import { SESSION_COOKIE, startSession } from "../sessions"
 import { WEBAUTHN } from "../test-fixtures"
 import { InMemoryVault, KeychainLockedError } from "../vault/vault"
+import { hearing } from "../assistant/replies.test-support"
 import { guardedGate } from "./guarded.test-support"
 import type { GuardedGate } from "./guarded.test-support"
 import { accessHash, accessState, accessTable } from "./layers"
+import { getOutsideReaders } from "./outside-readers"
 
 const HOST = "gate.example.invalid"
 const NOW = new Date("2026-12-20T09:00:00.000Z")
@@ -147,6 +149,36 @@ describe("GET /access/outside", () => {
         ],
       },
     ])
+  })
+
+  it("counts the replies the owner signed with an email, where the rules open no email", async () => {
+    const h = await hearing()
+    try {
+      const state = {
+        db: h.db,
+        policy: h.policy,
+        webAuthn: WEBAUTHN,
+        vault,
+        assistantSurfaces: ["email" as const],
+      }
+      expect(await getOutsideReaders(state, new Date())).toMatchObject({
+        body: { readers: [] },
+      })
+      await h.heard()
+      const [listening] = h.listening()
+      expect(await getOutsideReaders(state, new Date())).toMatchObject({
+        body: {
+          readers: [
+            {
+              party: "claude",
+              reads: [{ area: "email", see: listening?.choice.see }],
+            },
+          ],
+        },
+      })
+    } finally {
+      h.cleanup()
+    }
   })
 
   it("is 503, and not nobody, when the keys cannot be read", async () => {
