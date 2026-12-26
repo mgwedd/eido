@@ -344,9 +344,9 @@ Messages has no credential: the gate reads it through the Messages reader on the
 
 There is nothing to type into `stack.env`. Running the command again is safe: an unchanged build keeps the installed binary and its grants, and a reader that already runs is not restarted. A changed build replaces it, and Full Disk Access must be granted again; macOS may ask for Contacts again too. On the plane split the reader comes from the plane plan (`infra/plane-split.md`, `--messages-reader`) instead.
 
-`pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader and names the fix, and says whether names are on. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
+`pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader, names the fix, and says when Contacts is off for it. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
 
-The Messages card shows each step in order, from `GET /messages/setup`, and one thing to do for the first that is missing: the command to run, the switch to turn on, or a button. The Connections list says why Messages is not connected, from `messagesReader` on `GET /connector-settings` (#1248). Both hold only states and counts, never message content.
+The Messages card shows each step in order, from `GET /messages/setup`, and one thing to do for the first that is missing: the command to run, the switch to turn on, or a button. The Connections list says why Messages does not work in the doctor's words, and reads the conversations only while `messagesReader` on `GET /connector-settings` (#1248) says that the reader is ready. Both routes hold only states and counts, never message content.
 
 ## Extraction backfill
 

@@ -7,7 +7,7 @@ export const inbox = defineFeature({
   id: "inbox",
   title: "Clear the inbox",
   group: "mail",
-  tip: "eido sorts your inbox into groups. One approval clears the ones you pick, and you can put them back for 30 days.",
+  tip: "eido sorts your inbox into groups. You approve what goes, nothing is deleted, and you can put it back for 30 days.",
   steps: [
     {
       id: "mailbox",

@@ -131,7 +131,7 @@ export const updates = defineFeature({
           level: "warn",
           says: "There is too little room on the disk for an update.",
           means:
-            "It needs 6 GB for a moment, to keep the old version beside it.",
+            "It needs at least 6 GB for a moment, to keep the old version and a copy of your data beside it.",
           fix: makeRoom,
         },
         unsupported: {

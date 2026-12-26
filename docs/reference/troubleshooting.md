@@ -14,7 +14,7 @@ Start with `pnpm stack:doctor` (what is wrong, what it means and one next step f
 
 - Symptom: the app or `pnpm stack:update` says that the new version was not kept, or that nothing was changed, and why.
 - Cause: the new version could not be downloaded or built, did not pass its trial on your databases, or did not answer. eido put the databases back and started the version before. Nothing you approved was lost; what core alone had written while the new version ran, such as a sync, is made again. `update.log` has every step ([Log locations](#log-locations)).
-- Fix: for a full disk, free some space (an update needs 6 GB) and update again. For a build or a start that failed, run `pnpm stack:doctor` and fix what it names, then update again (in the app, "Try it again"); when it names nothing, wait for the next version.
+- Fix: for a full disk, free some space (an update needs at least 6 GB) and update again. For a build or a start that failed, run `pnpm stack:doctor` and fix what it names, then update again (in the app, "Try it again"); when it names nothing, wait for the next version.
 - If it says that the update did not finish: the new version is in place but does not work, and eido already recorded something only it can read, so going back would lose that. Run `pnpm stack:doctor`. The databases from before are in `app/backup` in the stack directory for a week.
 - If a start says that an update was cut off: the Mac went down in the middle. With the login agent, eido finishes it by itself within a minute. Otherwise run `pnpm stack:update`.
 - If it says that the update was stopped: `pnpm stack:stop` or Ctrl-C came while the new version was being built. Nothing was changed; after `stack:stop`, eido stays stopped.

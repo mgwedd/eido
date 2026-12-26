@@ -150,7 +150,7 @@ describe("a trial of core", () => {
       // A database that was in use, with a table a store made outside the migrations.
       const db = openDataDb(dbPath)
       db.exec(
-        "CREATE TABLE reply_drafts (kept TEXT); INSERT INTO reply_drafts VALUES ('as it was')"
+        "CREATE TABLE context_packs (kept TEXT); INSERT INTO context_packs VALUES ('as it was')"
       )
       db.close()
       const before = contents()

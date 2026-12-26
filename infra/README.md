@@ -96,7 +96,7 @@ The web app's sign-in settings move to `web.env.local` in the stack dir, taken f
 
 The databases an update copies, tries and puts back are one list, `DATABASES` in `infra/update/databases.ts`. A new database is one more line there; its file may be missing.
 
-An update goes through these steps. It needs 6 GB free.
+An update goes through these steps. It needs 6 GB free and, for the copies and the migrations, three times the size of the databases.
 
 1. The new version is fetched, installed from the lockfile and built beside the running one. eido keeps working.
 2. eido stops, and its databases are copied.
