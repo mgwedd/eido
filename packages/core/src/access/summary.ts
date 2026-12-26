@@ -62,6 +62,11 @@ export interface HiddenFrom extends SensitiveWords {
    * that can be what they wrote by stand-in, with the real name in it (ADR 0025).
    */
   own?: true | undefined
+  /**
+   * No password was left in the item for being a name (`AccessUnit.bare`). What was made of the item
+   * for a reader who has people hidden is another summary, which may repeat what was left.
+   */
+  bare?: true | undefined
 }
 
 /** Someone who may be given a summary: of any length, or only the line that says what it is about. */
@@ -98,7 +103,7 @@ function whoFor(
  */
 export const summaryMaker = (
   modelId: string,
-  { hide, terms, flags, listed, own }: HiddenFrom
+  { hide, terms, flags, listed, own, bare }: HiddenFrom
 ): string => {
   const who = whoFor("", listed)
   return sha256Hex(
@@ -111,6 +116,7 @@ export const summaryMaker = (
         ? [listed.shown, who]
         : []),
       ...(own === undefined ? [] : ["own"]),
+      ...(bare === undefined ? [] : ["bare"]),
     ])
   )
 }

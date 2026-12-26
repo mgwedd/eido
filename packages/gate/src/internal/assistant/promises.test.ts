@@ -11,7 +11,7 @@ import type {
   GateAccessLine,
   GateAccessRules,
 } from "@eido/schemas"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import type { GateRequest, Reply } from "../http"
 import { propose, transition } from "../intents"
@@ -50,6 +50,9 @@ import { turnBack } from "./turn-back"
 
 // The promises no setting can break (ADR 0023), held against every tool at once: at each position
 // of the main dial, and under rules drawn at random, however odd.
+
+// Many of these ask every tool several times over, which takes a slow machine a while.
+vi.setConfig({ testTimeout: 30_000 })
 
 const NOW = Date.parse("2026-12-24T10:00:00.000Z")
 

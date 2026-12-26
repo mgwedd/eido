@@ -134,6 +134,8 @@ export interface AccessUnit {
    * whenever `passwords` is, and then nothing may leave core that was not read by it.
    */
   readBy?: (reader: SeenPeople) => { about?: string; text: string }
+  /** It had `passwords`, and they were all taken out of it for an AI model. */
+  bare?: true
   /** How long the whole text is. */
   length: number
   /** `text` is only the start of a very long one. */

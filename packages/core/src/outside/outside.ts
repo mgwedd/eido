@@ -99,7 +99,11 @@ const stayedHere = (error: unknown): boolean =>
  */
 function withoutLeft(unit: AccessUnit): AccessUnit {
   if (unit.readBy === undefined) return unit
-  const clean = { ...unit, ...unit.readBy(SEES_ALL) }
+  const clean: AccessUnit = {
+    ...unit,
+    ...unit.readBy(SEES_ALL),
+    bare: true,
+  }
   delete clean.readBy
   delete clean.passwords
   return clean
@@ -334,7 +338,8 @@ export function createAskOutside(deps: {
         timezone,
         async (unit, length, hide) => {
           if (repeats.has(unit)) return undefined
-          const hidden = { hide, terms, flags, listed: NOBODY_LISTED }
+          const { bare } = unit
+          const hidden = { hide, terms, flags, listed: NOBODY_LISTED, bare }
           const stored = readSummary(db, unit, length, hidden, mac.modelId)
           if (stored?.cap === length) return stored.text
           const made = await mac.run(party, (asking) =>
