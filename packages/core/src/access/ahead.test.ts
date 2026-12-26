@@ -863,6 +863,32 @@ describe("invariant: a summary of one item that the rules give to nobody any mor
     expect(kept()).toHaveLength(2)
   })
 
+  it("is deleted for an AI model or an assistant alone, when only that one is closed", async () => {
+    const [claude, model] = ["claude", "anthropic"].map((party) =>
+      line("area:email", 45, [], party)
+    )
+    for (const [left, hide] of [
+      [claude, [""]],
+      [model, [" bare"]],
+    ] as const) {
+      letters({ id: `mail${hide[0]}` })
+      const asked = fakeModel()
+      const { ahead } = setUp(asked)
+      const both = [claude, model].flatMap((one) => one ?? [])
+      ahead.learn({ layers: [layer(both)] })
+      await settled(asked)
+      ahead.learn({ layers: [layer(left === undefined ? [] : [left])] })
+      await settled(asked)
+      expect(
+        db
+          .prepare("SELECT DISTINCT hide FROM access_summaries")
+          .all()
+          .map((row) => row["hide"])
+      ).toEqual(hide)
+      await ahead.stop()
+    }
+  })
+
   it("is deleted when it told a reader more than any may have now", async () => {
     const model = fakeModel()
     const ahead = await written(model)

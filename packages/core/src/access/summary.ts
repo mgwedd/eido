@@ -77,8 +77,7 @@ export interface HiddenFrom extends SensitiveWords {
 }
 
 /** Someone who may be given a summary: of any length, or only the line that says what it is about. */
-export interface SummaryReader {
-  hide: readonly AccessHide[]
+export interface SummaryReader extends Pick<HiddenFrom, "hide" | "bare"> {
   line: boolean
 }
 

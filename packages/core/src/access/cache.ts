@@ -215,14 +215,15 @@ export async function dropSummaries(
     .prepare("SELECT cap, hide FROM access_summaries WHERE item = ?")
     .all(item)
     .map((row) => ({ cap: Number(row["cap"]), hide: String(row["hide"]) }))
-    .filter(
-      ({ cap, hide }) =>
-        !readers.some(
-          (reader) =>
-            (!reader.line || cap === TOPIC_LINE) &&
-            reader.hide.every((kind) => hide.split(" ").includes(kind))
-        )
-    )
+    .filter(({ cap, hide }) => {
+      const kept = hide.split(" ")
+      return !readers.some(
+        (reader) =>
+          (!reader.line || cap === TOPIC_LINE) &&
+          (reader.bare === true) === kept.includes("bare") &&
+          reader.hide.every((kind) => kept.includes(kind))
+      )
+    })
   if (closed.length === 0) return
   await writeQueueFor(db).run(() => {
     const drop = db.prepare(

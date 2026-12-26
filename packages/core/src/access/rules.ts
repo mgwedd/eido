@@ -266,6 +266,10 @@ export const opensItem = (layers: AccessLayers, unit: Placed): boolean =>
     (party) => judgementsFor(layers, unit, party, SHOWN_FROM) !== undefined
   )
 
+/** An AI model has summaries of its own. */
+const keptFor = (party: string): Pick<SummaryWanted, "bare"> =>
+  isModelParty(party) ? { bare: true } : {}
+
 /**
  * Who could be given a summary of an item, going by what `judged` says of its topics, and the topics
  * that are not judged and could still tell.
@@ -288,7 +292,7 @@ export function summariesOpen(
     const secret = sensitive || namesSensitive(unit.named, words)
     return see < ABOUT_FROM || (secret && hide.includes("sensitive"))
       ? []
-      : [{ hide, line: seeZone(see) === "about" }]
+      : [{ hide, line: seeZone(see) === "about", ...keptFor(party) }]
   })
   return { to, missing: [...missing.values()] }
 }
@@ -341,7 +345,7 @@ export function preparationFor(
         const one: SummaryWanted = {
           length,
           hide,
-          ...(isModelParty(party) ? { bare: true } : {}),
+          ...keptFor(party),
         }
         wanted.set(summaryKey(one), one)
       }
