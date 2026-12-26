@@ -462,7 +462,7 @@ describe("the single-instance lock", () => {
       expect(() =>
         attachControlCheckpoint(other, {
           store: new MemoryControlStore(),
-          lockPath: join(dir, "missing-directory", "eido-control.lock"),
+          lockPath: join(dir, "missing-directory", "eido-control.held"),
         })
       ).toThrow()
     } finally {

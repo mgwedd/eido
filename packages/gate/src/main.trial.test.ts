@@ -52,6 +52,19 @@ import {
   runTrial,
 } from "./main"
 
+/** Whether a gate has its lock on this file now. */
+function gateHolds(path: string): boolean {
+  const lock = new DatabaseSync(path, { timeout: 0 })
+  try {
+    lock.exec("BEGIN EXCLUSIVE")
+    return false
+  } catch {
+    return true
+  } finally {
+    lock.close()
+  }
+}
+
 // The trial start (ADR 0025). A live start of the gate, step by step: unlocks the keychain, opens
 // and migrates the database, verifies the audit chain, holds the database to the protected
 // checkpoint (or writes the first one), loads the policy (audit rows), rejects waiting changes
@@ -323,7 +336,7 @@ describe("a trial of the whole gate", () => {
     expect(relay.hits).toEqual([])
     expect(supervisor.hits).toEqual([])
     const files = readdirSync(dataDir)
-    expect(files).not.toContain(CONTROL_LOCK_FILE)
+    expect(gateHolds(join(dataDir, CONTROL_LOCK_FILE))).toBe(false)
     expect(
       files.filter((name) => name.startsWith(FILE_HELPER_COPY_PREFIX))
     ).toEqual([])
@@ -346,7 +359,7 @@ describe("a trial of the whole gate", () => {
     }
     expect(await connects(egressPort)).toBe(true)
     const running = readdirSync(dataDir)
-    expect(running).toContain(CONTROL_LOCK_FILE)
+    expect(gateHolds(join(dataDir, CONTROL_LOCK_FILE))).toBe(true)
     expect(
       running.filter((name) => name.startsWith(FILE_HELPER_COPY_PREFIX))
     ).toHaveLength(1)
@@ -482,7 +495,7 @@ describe("what a trial refuses", () => {
     db.close()
     await failsAs(env, "checkpoint")
     expect(logged()).toContain("control_state_mismatch")
-    expect(existsSync(join(dataDir, CONTROL_LOCK_FILE))).toBe(false)
+    expect(gateHolds(join(dataDir, CONTROL_LOCK_FILE))).toBe(false)
   })
 
   it("a migration that breaks the audit chain, but no chain that was broken before it", async () => {

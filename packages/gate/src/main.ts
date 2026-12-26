@@ -219,7 +219,11 @@ import type { GoogleTarget } from "./internal/google-connect"
 // `pnpm --filter @eido/gate start`.
 
 export const CONTROL_DB_FILE = "eido-control.db"
-export const CONTROL_LOCK_FILE = "eido-control.lock"
+/**
+ * Not `eido-control.lock`, which an earlier version keeps its process number in: gone back to, that
+ * version would take this file for a gate that runs.
+ */
+export const CONTROL_LOCK_FILE = "eido-control.held"
 export const GATE_LOG_FILE = "gate.log"
 const CLEAN_SWEEP_MS = 60 * 60 * 1000
 
