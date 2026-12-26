@@ -46,6 +46,17 @@ export const lastChange = (db: DatabaseSync): number =>
       .get()?.["seq"] ?? 0
   )
 
+/** Says of what an area got since the change `after` that it was there before, so it is no news. */
+export function markOld(
+  db: DatabaseSync,
+  area: ChangeArea,
+  after: number
+): void {
+  db.prepare(
+    "UPDATE item_changes SET changed_at = 0 WHERE area = ? AND seq > ?"
+  ).run(area, after)
+}
+
 /**
  * Forgets the days of texts before `day` with nothing left of them. Such a row still names the chat,
  * and by then nobody who was given that day has to be told that it is gone.

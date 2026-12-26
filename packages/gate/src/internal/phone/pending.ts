@@ -140,9 +140,12 @@ export function namedIn(
   return title === undefined ? displayOf(intentKind, payloadJson) : { title }
 }
 
-/** When a proposed new event would be. */
-function eventOf(payloadJson: string): Pick<Summary, "event"> {
+/** When a proposed new event would be, and which mail connection an inbox clearing is for. */
+function whenOrWhere(
+  payloadJson: string
+): Pick<Summary, "event" | "connector"> {
   const intent = intentIn(payloadJson)
+  if (intent?.kind === "email.sort") return { connector: intent.connector }
   if (
     intent?.kind !== "apple.event_create" &&
     intent?.kind !== "calendar.create"
@@ -161,8 +164,8 @@ const ASKED_AT = `WITH RECURSIVE made (id, edited_from, created_at) AS (
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits, who a waiting email or text goes to, which file it is, when a new event would be, and
- * the hash of each payload, which a tap on several names; and, for any kind, that a remote assistant
+ * what waits, who a waiting email or text goes to, which file it is, when a new event would be,
+ * which mail an inbox clearing is for, and the hash of each payload, which a tap on several names; and, for any kind, that a remote assistant
  * proposed it. An edited one keeps its place and the time it was first asked for. Only the phone
  * listener adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
@@ -191,7 +194,7 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
         ? {}
         : {
             ...namedIn(summary.kind, json),
-            ...eventOf(json),
+            ...whenOrWhere(json),
             payloadHash: String(row["payload_hash"]),
           }),
     }

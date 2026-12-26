@@ -32,6 +32,7 @@ describe("actOf", () => {
       "email.label": ["Label", "Gmail", "Labelled", false],
       "email.archive": ["Archive", "Gmail", "Archived", false],
       "email.markRead": ["Mark unread", "Gmail", "Marked unread", false],
+      "email.sort": ["Clear", "Gmail", "Cleared", false],
       "email.trash": ["Move to trash", "Gmail", "Moved to trash", false],
       "email.untrash": ["Restore", "Gmail", "Restored", false],
       "messages.send": ["Send", "Sam Rivera", "Sent", true],
@@ -87,6 +88,19 @@ describe("actOf", () => {
   test("words follow the payload where it leaves something out", () => {
     expect(act("email.archive", { args: {} })[1]).toBe("Your mailbox")
     expect(act("email.markRead", { args: { read: true } })[0]).toBe("Mark read")
+    // Mail that only gets a label or is marked read stays where it is.
+    expect(
+      act("email.sort", {
+        connector: "gmail",
+        args: {
+          listSha256: "ab".repeat(32),
+          count: 3,
+          groups: [
+            { name: "Later", count: 3, change: { to: "stay", read: true } },
+          ],
+        },
+      })
+    ).toEqual(["Update", "Gmail", "Updated", false])
     expect(act("calendar.create", { args: { guests: [] } })).toEqual([
       "Add",
       "Your calendar",
@@ -146,6 +160,7 @@ test("each kind says why it waits, and one without a reason of its own that the 
   expect(waitsBecause("calendar.delete")).toBe(
     "Guests may be told that it is cancelled."
   )
+  expect(waitsBecause("email.sort")).toBe("It changes many emails at once.")
   expect(waitsBecause("things.add_todo")).toBe(
     "You approve this kind of change yourself."
   )

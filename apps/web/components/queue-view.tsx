@@ -42,10 +42,10 @@ import { useStillFirst } from "@/hooks/use-second-press"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { loadAudit } from "@/lib/activity"
-import { queueBanner } from "@/lib/exec-outcome"
+import { queueBanner, RUNNING_TEXT } from "@/lib/exec-outcome"
 import { askedBriefly, askedText } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
-import { canBatch as enoughToBatch } from "@/lib/queue/batch"
+import { canBatch as enoughToBatch, CLEARING_TEXT } from "@/lib/queue/batch"
 import type { Waiting } from "@/lib/queue/batch-stop"
 import { hasFocus, isKeyForCard, mayTakeFocus } from "@/lib/card-keys"
 import {
@@ -168,6 +168,12 @@ function outcomeOf({ intent, decision, at }: Decided): {
         : "Turned down. Nothing changed.",
       alert: false,
     }
+  if (decision.execution === "running")
+    return {
+      mark: "past",
+      text: intent.kind === "email.sort" ? CLEARING_TEXT : RUNNING_TEXT,
+      alert: false,
+    }
   const banner = queueBanner(decision.execution, intent.kind)
   if (banner !== null)
     return { mark: "stopped", text: banner.text, alert: true }
@@ -258,6 +264,17 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
             {rule.label}
           </Link>
         )}
+        {decision.kind === "approved" &&
+        decision.execution === "running" &&
+        intent.kind === "email.sort" ? (
+          <Button
+            variant="outline"
+            className="min-h-11 @md:pointer-fine:min-h-9"
+            onClick={() => openThing("inbox")}
+          >
+            See progress
+          </Button>
+        ) : null}
         {decision.kind === "approved" && decision.execution === "executed" ? (
           <UndoDone intentId={decision.intentId} name={decision.title} />
         ) : null}

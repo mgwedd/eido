@@ -8,17 +8,23 @@ import { beforeAll, describe, expect, it } from "vitest"
 
 const GATE = fileURLToPath(new URL("../../..", import.meta.url))
 const AS_FILE = fileURLToPath(new URL("./bridge.ts", import.meta.url))
+const SORTER = fileURLToPath(new URL("./sorter.ts", import.meta.url))
+const FLAG_CHANGE =
+  "Only bridge/sorter.ts changes a flag, and only \\Seen: a flag is how IMAP deletes."
 const MESSAGE =
   "The gate never deletes mail permanently: move to Trash instead (#195)."
 
 // One instance for every case, so the type-aware program is built once.
 const eslint = new ESLint({ cwd: GATE })
 
-async function banned(code: string): Promise<number> {
-  const [result] = await eslint.lintText(code, { filePath: AS_FILE })
-  return (result?.messages ?? []).filter(
-    (message) => message.message === MESSAGE
-  ).length
+async function banned(
+  code: string,
+  message = MESSAGE,
+  filePath = AS_FILE
+): Promise<number> {
+  const [result] = await eslint.lintText(code, { filePath })
+  return (result?.messages ?? []).filter((found) => found.message === message)
+    .length
 }
 
 const client =
@@ -66,6 +72,24 @@ describe("the no-permanent-delete lint rule", () => {
     async (_name, line) => {
       // A shorthand key is reported twice, once as key and once as value.
       expect(await banned(`${client}${line}\n`)).toBeGreaterThan(0)
+    },
+    30_000
+  )
+
+  it.each([
+    ["adding a flag", "void client.messageFlagsAdd('1', ['x'])"],
+    ["setting the flags", "void client['messageFlagsSet']('1', ['x'])"],
+    ["a destructured one", "export const { messageFlagsRemove } = client"],
+  ])(
+    "lets only the sorter change a flag: %s",
+    async (_name, line) => {
+      const code = `${client}${line}\n`
+      expect(await banned(code, FLAG_CHANGE)).toBeGreaterThan(0)
+      expect(await banned(code, FLAG_CHANGE, SORTER)).toBe(0)
+      // The sorter keeps every other ban.
+      expect(
+        await banned(`${client}void client.expunge()\n`, MESSAGE, SORTER)
+      ).toBeGreaterThan(0)
     },
     30_000
   )

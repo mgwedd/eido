@@ -17,6 +17,8 @@ export type Lifetime = {
 const conversation: Lifetime = { days: 2, conversation: true }
 const event: Lifetime = { days: 14, event: { most: 28 } }
 const mail: Lifetime = { days: 7 }
+/** A list of what is in the inbox now: more has come in by the day after tomorrow. */
+const inbox: Lifetime = { days: 2 }
 const todo: Lifetime = { days: 14 }
 const file: Lifetime = { days: 14 }
 
@@ -32,6 +34,7 @@ export const KIND_LIFETIME: Readonly<Record<Intent["kind"], Lifetime>> = {
   "email.markRead": mail,
   "email.trash": mail,
   "email.untrash": mail,
+  "email.sort": inbox,
   "calendar.create": event,
   "calendar.edit": event,
   "calendar.delete": event,

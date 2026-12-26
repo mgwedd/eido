@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { isPersonalDomain } from "@eido/schemas"
+import type { GateAccessGroup } from "@eido/schemas"
 import { accessState } from "../access/layers"
 import type { AccessState } from "../access/layers"
 import {
@@ -8,6 +9,7 @@ import {
   madeOf,
   plainAddress,
 } from "../assistant/email-rules"
+import { listAddresses } from "../mail-sort/lists"
 import type { StepRules } from "./places"
 
 // What every step in the gate is decided by: the owner's rules in force, and who the gate itself
@@ -40,12 +42,16 @@ export function stepRules(
   db: DatabaseSync,
   { layers, carried }: Pick<AccessState, "layers" | "carried"> = accessState(db)
 ): StepRules {
-  const named = layers.some((layer) =>
-    layer.groups.some((group) => group.kind === "sender")
-  )
+  const names = (...kinds: GateAccessGroup["kind"][]) =>
+    layers.some((layer) =>
+      layer.groups.some((group) => kinds.includes(group.kind))
+    )
   return {
     layers,
     ...(carried === undefined ? {} : { carried }),
-    ...(named ? { senderKinds: senderKinds(db) } : {}),
+    ...(names("sender") ? { senderKinds: senderKinds(db) } : {}),
+    ...(names("person", "company")
+      ? { listedSenders: (sha256) => listAddresses(db, sha256) }
+      : {}),
   }
 }

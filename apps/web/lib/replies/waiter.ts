@@ -158,6 +158,14 @@ export function waitedText(
   return days === 0 ? "today" : days === 1 ? "1 day" : `${String(days)} days`
 }
 
+/** The calendar day of a moment, in this device's days. A day without a time is that day already. */
+export function dayOf(moment: string): string {
+  const at = new Date(moment)
+  if (moment.length <= 10 || Number.isNaN(at.getTime())) return moment
+  const two = (n: number) => String(n).padStart(2, "0")
+  return `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
+}
+
 /** A calendar day as it is said: "today", "Friday", "Jan 4"; with its year when that is another one. */
 export function dayText(day: string, now: Date): string {
   const days = daysTo(day, now)

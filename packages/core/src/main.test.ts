@@ -2579,6 +2579,38 @@ describe("serveDataPlane", () => {
   })
 })
 
+describe("the catch-up over the API", () => {
+  it("serves the inbox of the configured account, and says when it cannot be read", async () => {
+    const env = servedEnv({ EIDO_PROTON_USERNAME: "owner@example.com" })
+    mkdirSync(env.EIDO_DATA_DIR, { recursive: true })
+    openDataDb(join(env.EIDO_DATA_DIR, DATA_DB_FILE)).close()
+    const config = dataPlaneConfig(env)
+    const plane = runDataPlane(config, env)
+    const api = await serveSignedIn(plane, config.api)
+    const catchUp = (): Promise<unknown> =>
+      ownerFetch(`http://127.0.0.1:${String(api.port)}/catch-up`).then(
+        (response) => response.json()
+      )
+    try {
+      expect(await catchUp()).toMatchObject({ state: "reading", groups: [] })
+      await plane.catchUp?.idle()
+      // The gate's socket is missing.
+      expect(await catchUp()).toMatchObject({
+        accounts: [
+          {
+            source: "proton",
+            problem: "unreachable",
+          },
+        ],
+        groups: [],
+      })
+    } finally {
+      await api.close()
+      await plane.close()
+    }
+  })
+})
+
 describe("starting the data plane", () => {
   const MAIN = fileURLToPath(new URL("./main.ts", import.meta.url))
   const HOOKS = fileURLToPath(new URL("./ts-hooks.ts", import.meta.url))

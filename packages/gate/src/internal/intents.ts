@@ -76,6 +76,7 @@ import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendCheck } from "./messages/proposal"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
+import { sortProblem } from "./mail-sort/lists"
 import { bindRequestKey, findRequestKey } from "./request-keys"
 import type { RequestKey } from "./request-keys"
 import {
@@ -85,6 +86,7 @@ import {
 } from "./settled-reasons"
 import { intactIntent, intentIn, isIntact } from "./stored-intent"
 import { encodedField } from "./mail-read-back"
+import type { SettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
@@ -577,6 +579,51 @@ function withKeptName(checked: Checked, before: Intent | undefined): Checked {
   return args.name !== undefined && args.name === kept
     ? checked
     : withRecipientName(checked, kept)
+}
+
+/**
+ * What an `email.sort` must be besides its schema. It names its messages by the hash of a list, so
+ * the list is here and says the same. Only core's own button proposes one: nothing a model or a
+ * remote assistant asks for, nothing that began with a task, and nothing from flagged material.
+ */
+function sortAsListed(
+  db: DatabaseSync,
+  input: ProposeInput,
+  checked: Checked
+): Checked {
+  if (!checked.ok || checked.intent.kind !== "email.sort") return checked
+  const problem =
+    (input.party ?? EIDO) !== EIDO ||
+    input.origin !== "reactive" ||
+    input.contextPackId !== undefined ||
+    input.injection !== undefined
+      ? "$.kind: only the owner can ask for this"
+      : sortProblem(db, checked.intent)
+  return problem === undefined ? checked : { ok: false, errors: [problem] }
+}
+
+/**
+ * Lets the older waiting batches of a connector go when a new one takes their place: the owner chose
+ * again what to clear. Each names a list of up to 5 MiB, so one waits per connector and no more. Not
+ * held back after its card was opened, as in settled.ts, since the owner has a new card.
+ */
+function replaceSort(
+  db: DatabaseSync,
+  { intent }: Extract<Checked, { ok: true }>,
+  id: string
+): void {
+  if (intent.kind !== "email.sort") return
+  const older = db
+    .prepare(
+      `SELECT id FROM intents WHERE kind = 'email.sort' AND state = 'pending' AND id <> ?
+         AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.connector') END = ?`
+    )
+    .all(id, intent.connector)
+  for (const row of older)
+    decidePending(db, String(row["id"]), "rejected", "system", {
+      reason: "sort_replaced" satisfies SettledReason,
+    })
 }
 
 type NewIntent = {
@@ -1334,13 +1381,17 @@ export function propose(
     !("sensitivity" in rawIntent)
       ? { ...rawIntent, sensitivity: "sensitive" }
       : rawIntent
-  const validated = withRecipientName(
-    domainsAsCounted(
-      db,
-      input,
-      repliesAsAsked(input, check(withoutEmptyLists(intentToValidate)))
-    ),
-    input.messages?.refusal === undefined ? input.messages?.name : undefined
+  const validated = sortAsListed(
+    db,
+    input,
+    withRecipientName(
+      domainsAsCounted(
+        db,
+        input,
+        repliesAsAsked(input, check(withoutEmptyLists(intentToValidate)))
+      ),
+      input.messages?.refusal === undefined ? input.messages?.name : undefined
+    )
   )
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
@@ -1391,9 +1442,10 @@ export function propose(
     const decision: TierDecision =
       verdict?.go === true ? { tier: "auto" } : escalated
     // The same change already waits for the owner: answer with it instead of queuing and
-    // notifying again.
+    // notifying again. Core asks again for an `email.sort` whose answer it lost.
     const queued =
-      outside && decision.tier !== "forbidden"
+      (outside || checked.intent.kind === "email.sort") &&
+      decision.tier !== "forbidden"
         ? waitingOf(db, checked.intent.kind, party)
         : []
     const same = isSameProposal(checked.intent)
@@ -1515,6 +1567,7 @@ export function propose(
       })
     if (verdict?.go === true) markEmailLetGo(db, id, checked.hash, verdict.rule)
     applyTier(db, id, decision)
+    if (decision.tier === "approval") replaceSort(db, checked, id)
     return {
       id,
       decision,
@@ -1694,8 +1747,9 @@ export function lapseFor(
  * Whether a run of an intent has begun, in SQL. From then on it neither lapses nor is let go, however
  * long it takes. A kind of write that notes its start in another table is named here as well.
  */
-const BEGUN = `EXISTS (
-  SELECT 1 FROM execution_attempts t WHERE t.intent_id = intents.id AND t.direction = 'execute')`
+const BEGUN = `(EXISTS (
+  SELECT 1 FROM execution_attempts t WHERE t.intent_id = intents.id AND t.direction = 'execute')
+  OR EXISTS (SELECT 1 FROM mail_sort_runs r WHERE r.intent_id = intents.id))`
 
 /**
  * Why an intent has lapsed by `now` on its own time, or undefined while it has not, or once it has
@@ -2026,6 +2080,9 @@ export function editIntent(
   if (original.state !== "pending") return refuse("not_pending")
   if (!checked.ok) return refuse("invalid_payload", checked.errors)
   if (checked.intent.kind !== original.kind) return refuse("kind_changed")
+  // The owner changes the groups where they are made; that proposes a new list.
+  if (checked.intent.kind === "email.sort")
+    return refuse("forbidden", ["not_editable"])
   // The conversation checks need the Messages reader, which an edit does not consult: only the
   // text of a send can change, so the recipient the proposal was checked against stays the one
   // the owner signs (ADR 0017, decision 12).
@@ -2160,6 +2217,9 @@ export function renewable(
   const intent = storedPayload(db, intentId)
   if (
     intent === undefined ||
+    // It names its messages by a list that may be gone, and the inbox has moved on: the owner
+    // chooses again there, which makes a new one.
+    intent.kind === "email.sort" ||
     (lapsed.reason === "lapsed_approval_old" &&
       !isAsApproved(db, intentId, canonicalize(intent)))
   )
@@ -2380,7 +2440,10 @@ export function proposeApprovedAgain(
   if (
     !checked.ok ||
     checked.canonical !== signedJson ||
-    !injectionReadable(original.injectionJson)
+    !injectionReadable(original.injectionJson) ||
+    // The list of messages it names may be gone since: nobody could see whose mail it is.
+    (checked.intent.kind === "email.sort" &&
+      sortProblem(db, checked.intent) !== undefined)
   )
     return { ok: false, code: "invalid_payload" }
   const party = partyOf(db, originalId)
@@ -2425,6 +2488,7 @@ export function proposeApprovedAgain(
     }),
   })
   applyTier(db, id, { tier: "approval" })
+  replaceSort(db, checked, id)
   return { ok: true, intentId: id }
 }
 
@@ -2576,6 +2640,15 @@ export function pendingByKind(
  * list holds, so that however many an assistant proposes, the owner's Queue still loads.
  */
 export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
+  // One goes only with another, so a batch would not take the only one.
+  const oneSort =
+    Number(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM intents WHERE state = 'pending' AND kind = 'email.sort'"
+        )
+        .get()?.["n"]
+    ) < 2
   return db
     .prepare(
       "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json, payload_hash FROM intents WHERE state = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT ?"
@@ -2657,7 +2730,8 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
         ...(messageSha256 === undefined ? {} : { messageSha256 }),
         ...(title === undefined ? {} : { title }),
         ...(subtitle === undefined ? {} : { subtitle }),
-        ...(batchEligible(row["kind"], row["injection_reasons_json"])
+        ...(batchEligible(row["kind"], row["injection_reasons_json"]) &&
+        !(oneSort && row["kind"] === "email.sort")
           ? { batchEligible: true as const }
           : {}),
       }

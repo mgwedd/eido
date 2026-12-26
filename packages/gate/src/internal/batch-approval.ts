@@ -8,7 +8,7 @@ import {
 } from "./approvals"
 import type { RefusalReason, VerifiedApproval } from "./approvals"
 import { append } from "./audit"
-import { batchEligible } from "./batch-kinds"
+import { batchEligible, batchTogether } from "./batch-kinds"
 import { hashCanonicalString, payloadHash } from "./canonical"
 import {
   decidePending,
@@ -43,6 +43,7 @@ type Refused = {
 
 type CheckedItem = {
   intentId: string
+  kind: unknown
   nonce: string
   payloadJson: string
   storedHash: string
@@ -83,6 +84,7 @@ function checkItem(
   }
   return {
     intentId: item.intentId,
+    kind: intent["kind"],
     nonce: item.nonce,
     payloadJson: String(intent["payload_json"]),
     storedHash: String(intent["payload_hash"]),
@@ -115,6 +117,8 @@ function check(
     nonces.add(item.nonce)
     const checked = checkItem(db, item, now)
     if (typeof checked === "string") return refuse(checked, item.intentId)
+    if (!batchTogether(checked.kind, (items[0] ?? checked).kind))
+      return refuse("ineligible", item.intentId)
     items.push(checked)
   }
   const signed = checkSignedAssertion(db, config, request.assertion)

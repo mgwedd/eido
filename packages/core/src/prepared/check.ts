@@ -5,6 +5,7 @@ import { normalizeMaterial } from "../inference/fence"
 import { parseAddress } from "../propose/draft-recipients"
 import { MAX_OPTIONS } from "./prompt"
 import type { ReplyPrompt } from "./prompt"
+import type { StyleSample } from "./style"
 import type { ThreadMail } from "./thread"
 
 // Holds the model's reply to the thread. Every refusal is a fixed code: it goes into the retry note
@@ -40,6 +41,7 @@ const LINK = /\bhttps?:|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/iu
 const HOST =
   /(?<!@[\p{L}\p{N}.-]*)[\p{L}\p{N}-]+\.(?:\p{L}{2,}|xn--[a-z0-9-]+)(?![\p{L}\p{N}]|[\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+\.)|\b[a-z][a-z0-9+.-]*:(?=[\p{L}\p{N}/+])/iu
 const ADDRESS = /[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+/gu
+const CAPITALISED = /\p{Lu}[\p{L}\p{M}'’-]*/gu
 const NUMBER = /\d+(?:[.,:/-]\d+)*/gu
 /** Days the model may not make up. "May" and "march" are left out: they are ordinary words too. */
 const DAY_WORDS = new Set(
@@ -54,6 +56,31 @@ const FORMAL_CLOSE =
   /\b(?:(?:kind|best|warm|kindest|warmest) (?:regards|wishes)|regards|sincerely|yours (?:truly|faithfully))\b[^\n]{0,20}(?:\n[^\n]{0,60}){0,2}$/iu
 const CASUAL_CLOSE =
   /\n[ \t]*(?:best|cheers|thanks|thank you|many thanks)[ \t]*(?:,|[,.!]?[ \t]*\n)[^\n]{0,60}$/iu
+
+/** What a sentence starts after: the start of a line, the end of a sentence, or a greeting. */
+const OPENING =
+  /(?:^|\n|[.!?…:;]|(?:^|\n)[ \t]*(?:dear|hi|hey|hello|good (?:morning|afternoon|evening))\b[^,\n]{0,60},)[^\p{L}\p{N}]*$/iu
+/** A line that goes on in the next one, as mail with a fixed width has it. */
+const WRAPPED = /([^\n]{50,}[^\n.!?…:;])\n(?=\S)/gu
+/** Words of a greeting or a close, which people write with a capital anywhere. */
+const COURTESY = new Set(
+  "dear hey hello good morning afternoon evening best kind kindest warm warmest regards wishes sincerely yours truly faithfully cheers many thanks thank you".split(
+    " "
+  )
+)
+/**
+ * Words that greetings, thanks and closes are made of. A run of nothing else tells no news: "let me
+ * know if you have any questions" says nothing about whoever it was written to.
+ */
+const PLEASANTRIES = new Set([
+  ...COURTESY,
+  ...`a all and any are back day do doing email finds for forward from getting great have hearing hope
+  i if is know let look looking lovely mail me message much nice note please questions reply so soon
+  that the this to week weekend well with work works`.split(/\s+/u),
+])
+/** So many words in a row are no accident. */
+const RUN = 5
+const MIN_NAME = 3
 
 /** Whether a text opens or closes the way a mail does. */
 function readsLikeMail(body: string, ownerName: string): boolean {
@@ -202,9 +229,79 @@ function checkedSentences(
   }
 }
 
+/** Every run of `RUN` words in a text, without its case and punctuation. */
+const runsOf = (value: string): Set<string> => {
+  const words = tokenize(value)
+  return new Set(
+    words
+      .slice(0, Math.max(0, words.length - RUN + 1))
+      .map((_, at) => words.slice(at, at + RUN).join(" "))
+  )
+}
+
+/** The words of a text that have a capital, and whether each opens a sentence. */
+function capitalised(value: string): { word: string; opens: boolean }[] {
+  const lines = value.replace(WRAPPED, "$1 ")
+  return [...lines.matchAll(CAPITALISED)].flatMap((match) => {
+    const opens = OPENING.test(lines.slice(0, match.index))
+    return tokenize(match[0]).map((word) => ({ word, opens }))
+  })
+}
+
+/** What a body took from the owner's mail to someone else and is in nothing it may draw on. */
+function takenFrom(
+  examples: readonly StyleSample[],
+  shown: string,
+  ownerName: string
+): (body: string) => string[] {
+  const allowed = `${shown}\n${ownerName}`
+  const samples = examples.map((example) => ({
+    ...example,
+    text: normalizeMaterial(example.text),
+  }))
+  const foreign = samples.filter((sample) => sample.foreign)
+  // What the person has read already: the material, and the owner's own mail to them. That two mails
+  // to others say the same excuses nothing, since news is told to more than one friend.
+  const told = new Set([
+    ...runsOf(allowed),
+    ...samples
+      .filter((sample) => !sample.foreign)
+      .flatMap(({ text }) => [...runsOf(text)]),
+  ])
+  const plain = new Set([...PLEASANTRIES, ...tokenize(ownerName)])
+  const isOwn = (run: string): boolean =>
+    told.has(run) || run.split(" ").every((word) => plain.has(word))
+  const foreignRuns = new Set(
+    foreign.flatMap(({ text }) => [...runsOf(text)]).filter((r) => !isOwn(r))
+  )
+  const allowedWords = new Set(tokenize(allowed))
+  const words = foreign
+    .flatMap(({ text }) => capitalised(text))
+    .filter(({ word }) => word.length >= MIN_NAME && !COURTESY.has(word))
+  const names = new Set([
+    ...foreign.flatMap((sample) => sample.names),
+    ...words.filter(({ opens }) => !opens).map(({ word }) => word),
+  ])
+  const openers = new Set(words.map(({ word }) => word))
+  return (body) => [
+    ...([...runsOf(body)].some((run) => foreignRuns.has(run))
+      ? ["sentence_from_an_example"]
+      : []),
+    // Only with a capital: a name such as "Will" is an ordinary word too.
+    ...(capitalised(body).some(
+      ({ word, opens }) =>
+        !allowedWords.has(word) &&
+        (names.has(word) || (!opens && openers.has(word)))
+    )
+      ? ["name_from_an_example"]
+      : []),
+  ]
+}
+
 export function checkReply(
   text: string,
-  prompt: Pick<ReplyPrompt, "refs" | "shown">,
+  prompt: Pick<ReplyPrompt, "refs" | "shown"> &
+    Partial<Pick<ReplyPrompt, "examples">>,
   /** The people of the thread: a body may name no other address. */
   mails: readonly Pick<ThreadMail, "from" | "to">[],
   ownerName: string,
@@ -263,6 +360,7 @@ export function checkReply(
       [mail.from, ...mail.to].flatMap((person) => parseAddress(person) ?? [])
     )
   )
+  const taken = takenFrom(prompt.examples ?? [], prompt.shown, ownerName)
   const options = (parsed["options"] as unknown[]).map((option) => ({
     outcome: (isRecord(option) ? clean(option["outcome"]) : undefined) ?? "",
     body: (isRecord(option) ? clean(option["body"]) : undefined) ?? "",
@@ -301,6 +399,8 @@ export function checkReply(
       failures.add("address_outside_the_thread")
     if (!factsAreShown(written, allowed))
       failures.add("number_or_day_not_in_the_material")
+    // The gaps too: the owner may send what they say as it is.
+    for (const failure of taken(body)) failures.add(failure)
   }
   if (outcomes.size < options.length) failures.add("duplicate_outcomes")
   if (bodies.size < options.length) failures.add("duplicate_bodies")

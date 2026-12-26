@@ -1,6 +1,6 @@
 {
   "name": "gmail",
-  "version": 3,
+  "version": 4,
   "description": "Gmail through the Gmail REST API: core reads through the gate's egress proxy and proposes intents; the gate's executor writes.",
   "auth": {
     "type": "oauth2",
@@ -44,6 +44,11 @@
           "host": "gmail.googleapis.com",
           "method": "GET",
           "pathPattern": "/gmail/v1/users/me/profile"
+        },
+        {
+          "host": "gmail.googleapis.com",
+          "method": "GET",
+          "pathPattern": "/gmail/v1/users/me/labels"
         }
       ],
       "sensitivity": "sensitive",
@@ -239,6 +244,28 @@
           "host": "gmail.googleapis.com",
           "method": "POST",
           "pathPattern": "/gmail/v1/users/me/messages/batchModify"
+        }
+      ],
+      "sensitivity": "sensitive",
+      "untrustedOutput": false,
+      "authScopes": ["https://www.googleapis.com/auth/gmail.modify"]
+    },
+    {
+      "name": "sort",
+      "effect": "write",
+      "reversibility": "reversible",
+      "defaultTier": "approval",
+      "intentKind": "email.sort",
+      "routes": [
+        {
+          "host": "gmail.googleapis.com",
+          "method": "POST",
+          "pathPattern": "/gmail/v1/users/me/messages/batchModify"
+        },
+        {
+          "host": "gmail.googleapis.com",
+          "method": "POST",
+          "pathPattern": "/gmail/v1/users/me/labels"
         }
       ],
       "sensitivity": "sensitive",

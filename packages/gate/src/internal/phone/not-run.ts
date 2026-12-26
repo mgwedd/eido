@@ -4,6 +4,7 @@ import type { Reply } from "../http"
 import { approvedCopy } from "../altered-approval"
 import { intentBindings } from "../connectors"
 import { RENEWED, isAsApproved, partyOf } from "../intents"
+import { sortActive } from "../mail-sort/runs"
 import type { Clock } from "../sessions"
 import { ALTERED_DISCARDED, RESOLVED_NOT_HAPPENED } from "../settled-reasons"
 import { intentIn } from "../stored-intent"
@@ -152,17 +153,19 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     })
   }
   for (const row of rows) {
+    const id = String(row["id"])
     const code = attemptCode(String(row["action"]))
     if (
       code === undefined ||
-      (code === "outcome_unresolved" &&
-        isExecuting(state.db, String(row["id"])))
+      sortActive(state.db, id) ||
+      (code === "outcome_unresolved" && isExecuting(state.db, id))
     )
       continue
     add(row, code, row["state"])
   }
   for (const row of state.db.prepare(NEVER_RECORDED).all(LIMIT)) {
-    if (isExecuting(state.db, String(row["id"]))) continue
+    const id = String(row["id"])
+    if (isExecuting(state.db, id) || sortActive(state.db, id)) continue
     const code = row["claimed"] === 1 ? "outcome_unresolved" : "not_started"
     add(row, code, "approved")
   }

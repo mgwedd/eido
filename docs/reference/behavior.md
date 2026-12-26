@@ -166,6 +166,16 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - Asked through the assistant role, settings mode only reads; it proposes nothing.
 - A page left open while eido is updated loads itself again when you come back to it, unless something in it is unsaved or still under way. If you are in it, it says that eido was updated and offers Reload. What you typed and the cards you had open come back.
 
+## Clearing the inbox
+
+- "Clear my inbox" opens a card that puts every message in your Gmail and Proton inboxes into one group. Mail from people, replies you owe, dates, stars, recent mail and what eido is not sure about stay. Opening the card changes nothing in your mailbox.
+- You choose for each group whether it is cleared and what that does: archive or a folder, a label, mark read. A sender can be kept, and the groups hold to that from then on.
+- One passkey clears all of it, for up to 20,000 emails of one account. Who the mail is from, as the gate reads it from the list you sign, is on screen before you can approve, here and in "Waiting for you", and what is folded away is counted beside the button. Mail that comes in later is on no list and stays.
+- It goes on by itself, also through a restart. The card shows how far it is and has Stop. A message that was moved, starred or changed since you signed is left alone, and the card says how many.
+- Nothing is deleted. Undo puts back everything, or one group, for 30 days.
+- Only you can start it. No model, no agent and nothing written in a mail can ask for it.
+- "7 replies wait" opens "Replies you owe", the only place where prepared replies are.
+
 ## Voice turns
 
 - `POST /api/core/voice/turn` takes `{ "transcript": "...", "readOnly"?: true }` and answers `{ "status", "spoken", "proposals"?, "reason"? }`. It runs the Ask pipeline above on one spoken question, with no conversation, and returns the answer as speech: citation tags removed and at most 600 characters.

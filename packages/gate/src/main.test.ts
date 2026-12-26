@@ -69,6 +69,7 @@ import {
   deviceChallenge,
   loggedText,
   manifest,
+  passkeyApprover,
   sample,
   signedPin,
   socketAddress,
@@ -83,6 +84,17 @@ import { createAssistantWorkClient } from "./internal/work-client"
 import { FileVault } from "./internal/vault/file-vault"
 import { InMemoryVault } from "./internal/vault/vault"
 import { vapidPublicKey } from "./internal/push-crypto"
+import { propose } from "./internal/intents"
+import {
+  fakeMailbox,
+  lost,
+} from "./internal/mail-sort/fake-mailbox.test-support"
+import { saveList } from "./internal/mail-sort/lists"
+import {
+  listOf,
+  messages as sortMessages,
+  twoGroups,
+} from "./internal/mail-sort/sort-world.test-support"
 import {
   preparePushRegistration,
   registerPushSubscription,
@@ -183,6 +195,63 @@ function send(
     req.end(text)
   })
 }
+
+it("finishes a cleared inbox that the last gate was stopped in", async () => {
+  const box = fakeMailbox("mail", 10, sortMessages(45))
+  const c: GateConfig = { ...config(), sorters: [box.sorter] }
+  const first = await runGate(c)
+  const { db } = runningGate()
+  signedPin(db, manifest("mail", MAIL_OPS))
+  reloadPolicy()
+  const { policy } = runningGate()
+  const groups = twoGroups(45, 5)
+  const list = saveList(db, listOf(box, groups), new Date())
+  const result = propose(db, policy, {
+    intent: {
+      kind: "email.sort",
+      connector: "mail",
+      args: {
+        ...list,
+        groups: groups.map(({ name, ids, change }) => ({
+          name,
+          count: ids.length,
+          change,
+        })),
+      },
+    },
+    origin: "reactive",
+  })
+  if (!result.ok) throw new Error(result.errors.join("; "))
+  passkeyApprover(db)(result.intentId)
+  // Approved, and the gate stops before anything ran: nobody asks for it again.
+  await first.close()
+  expect(box.calls.apply).toEqual([])
+  const left = () =>
+    [...box.messages.values()].filter((m) => m.place === "inbox").length
+
+  let steps = 0
+  box.at = () => {
+    if (++steps === 15) lost()
+  }
+  const second = await runGate(c)
+  await vi.waitFor(() => expect(steps).toBe(15))
+  // The connection is lost and the gate stops while it waits to try again.
+  await second.close()
+  expect(left()).toBeGreaterThan(5)
+
+  box.at = () => undefined
+  const third = await runGate(c)
+  await vi.waitFor(() => expect(left()).toBe(5))
+  await vi.waitFor(() =>
+    expect(
+      runningGate()
+        .db.prepare("SELECT state FROM intents WHERE id = ?")
+        .get(result.intentId)
+    ).toEqual({ state: "executed" })
+  )
+  expect(Math.max(...box.changes.values())).toBe(1)
+  await third.close()
+}, 30_000)
 
 describe("gateConfig", () => {
   it("requires a pinned absolute file helper path and accepts both values together", () => {

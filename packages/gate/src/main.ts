@@ -2,6 +2,7 @@ import type { Server } from "node:http"
 import { isAbsolute, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { createProtonBridge } from "./internal/bridge/bridge"
+import { createProtonSorter } from "./internal/bridge/sorter"
 import {
   PROTON_CALENDAR_CONNECTOR,
   PROTON_CONNECTOR,
@@ -11,6 +12,7 @@ import type { BridgeConfig } from "./internal/bridge/config"
 import { settleRestored } from "./internal/restored"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
+import { createGmailSorter } from "./internal/gmail-sorter"
 import {
   gmailConversation,
   gmailProbe,
@@ -78,6 +80,9 @@ import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
+import { createMailSorts } from "./internal/mail-sort/run"
+import type { MailSorts } from "./internal/mail-sort/run"
+import type { MailSorter } from "./internal/mail-sort/types"
 import { openControlDb } from "./internal/control-db"
 import { secureDatabase, secureDataDir } from "./internal/data-perms"
 import { createExecutor, writerLookup } from "./internal/executor"
@@ -399,6 +404,8 @@ export type GateConfig = {
   calendarTracker?: CalendarTracker
   /** Overrides the stored attendees reader for policy (#168, #290). */
   storedAttendees?: StoredAttendees
+  /** The mailboxes an inbox can be cleared in. Defaults to Proton and Gmail, where configured. */
+  sorters?: readonly MailSorter[]
 }
 
 /** `stdin`: the gate reads its keychain passphrase from stdin at start (#821). */
@@ -910,6 +917,7 @@ export async function runGate(
   let outages: OutageWatch | undefined
   let clean: CleanStore | undefined
   let cleanSweep: NodeJS.Timeout | undefined
+  let mailSorts: MailSorts | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -926,6 +934,25 @@ export async function runGate(
       ...APPLE_WRITERS,
       MESSAGES_WRITER,
     ]
+    const sorters = config.sorters ?? [
+      ...(config.bridge === undefined
+        ? []
+        : [
+            createProtonSorter({
+              config: config.bridge.config,
+              vault: openVault(config.bridge.vault),
+            }),
+          ]),
+      ...(config.gmail === undefined
+        ? []
+        : [
+            createGmailSorter({
+              db,
+              vault: openVault(config.gmail.vault),
+              clientId: config.gmail.clientId,
+            }),
+          ]),
+    ]
     const overlayErrors = startGate(
       db,
       {
@@ -935,7 +962,7 @@ export async function runGate(
         ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
         storedAttendees,
         storedStart: createStoredStartReader(tracker),
-        hasWriter: writerLookup(writers),
+        hasWriter: writerLookup(writers, sorters),
       },
       config.webAuthn
     )
@@ -1288,6 +1315,7 @@ export async function runGate(
       passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
       ...(cleanStore === undefined ? {} : { clean: cleanStore }),
+      ...(mailSorts === undefined ? {} : { mailSorts }),
       fileHelper: nativeFiles,
       files: fileReads,
       assistantSurfaces: config.assistant?.surfaces ?? [],
@@ -1335,6 +1363,9 @@ export async function runGate(
       reader: messages,
       allowlist: () => approvedMessagesAllowlist(db),
     })
+    const recheck = (id: string) =>
+      recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+    mailSorts = createMailSorts({ db, sorters, now, recheck, log })
     const executor = createExecutor(
       db,
       writers,
@@ -1356,12 +1387,13 @@ export async function runGate(
                       new Error("no write transport for connector")
                     ),
       nativeFiles,
-      conversation
+      conversation,
+      mailSorts
     )
     const execute = (id: string) => executor.execute(id)
     // The owner is waiting on these: a decision or a retry.
     const executeApproved = async (id: string) => {
-      await recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+      await recheck(id)
       return execute(id)
     }
     // The data plane and the assistant run only what needs no approval, and drop its result.
@@ -1374,6 +1406,9 @@ export async function runGate(
         const changes = many(id)
         return changes && notifier?.notifyManyChanges(changes)
       }
+    )
+    const executeLeftOver = executeUnasked(db, execute, (outcome) =>
+      notifier?.notifyExecution(outcome)
     )
     onConnectorStopped(db, () => {
       void notifier?.notifyConnectorStopped().catch(() => undefined)
@@ -1454,6 +1489,8 @@ export async function runGate(
         prepare: prepareSecrets,
         log,
       })
+      // A batch the last run of the gate did not finish goes on now, and nobody waits for a reply.
+      if (!policyPending()) mailSorts?.resume(executeLeftOver)
     }
     // The checkpoint may have verified while the gate was still starting.
     if (checkpoint?.denied() === undefined) onVerified()
@@ -1540,6 +1577,7 @@ export async function runGate(
     await assistantAgent?.stop()
     assistantWork?.stop()
     notifier?.close()
+    await mailSorts?.close()
     await egressProxy?.close()
     await Promise.all(servers.filter((s) => s.listening).map(close))
     stopGate()
@@ -1563,6 +1601,9 @@ export async function runGate(
       await assistantAgent?.stop()
       assistantWork?.stop()
       notifier?.close()
+      // Before the database closes, so that it writes down where it is; after the notifier, since a
+      // batch that goes on at the next start is nothing to alert about.
+      await mailSorts?.close()
       await egressProxy?.close()
       await Promise.all(servers.map(close))
       stopGate()

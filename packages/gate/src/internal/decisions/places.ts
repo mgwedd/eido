@@ -20,6 +20,7 @@ import type {
   GateAccessRules,
   Intent,
 } from "@eido/schemas"
+import { payloadHash } from "../canonical"
 
 // What the owner's access rules say of one item or one step (ADR 0023). `decide` from
 // @eido/schemas decides; this only tells it where the item or step is.
@@ -43,6 +44,11 @@ export type StepRules = {
    * sender counts as one nobody could tell, which only closes.
    */
   senderKinds?: (address: string) => readonly string[]
+  /**
+   * Who the messages that clear an inbox are from. The step names them by the hash of a list the
+   * gate holds. Without it, a line for a person or company does not reach them.
+   */
+  listedSenders?: (listSha256: string) => readonly string[]
 }
 
 /** Nobody sent it: it is the owner's own, so no rule about a sender speaks of it. */
@@ -213,20 +219,71 @@ export function decideRecipient(
   })
 }
 
+/** The least that any of these places is allowed; nothing when there is none. */
+function decideAll(
+  layers: Layers,
+  party: string,
+  area: AccessArea,
+  places: Iterable<StepPlace>
+): StepDecision {
+  let least: StepDecision | undefined
+  for (const place of places) {
+    const found = decidePlace(layers, party, area, place)
+    if (least === undefined || found.act < least.act) least = found
+  }
+  return least ?? { act: 0, actFrom: "dial" }
+}
+
+const KEPT_DECISIONS = 64
+const listDecisions = new Map<string, StepDecision>()
+
+/**
+ * What the rules let a party do with a list of mail. A list can name 20,000 senders and the rules
+ * thousands of addresses, and this is asked before every chunk, so the answer is kept in memory
+ * under a hash of all it follows from: the rules themselves, the party, the area, and the list by
+ * its own hash. The rules are read and verified again each time, so any change to them is another
+ * hash and is decided afresh. No line of the rules depends on the time.
+ */
+function decideList(
+  layers: Layers,
+  party: string,
+  area: AccessArea,
+  listSha256: string,
+  senders: readonly string[]
+): StepDecision {
+  const key = payloadHash({ layers, party, area, listSha256 })
+  const known = listDecisions.get(key)
+  if (known !== undefined) return known
+  // The gate knows who each of these is from, and not what kind of sender they are: a line for a
+  // kind counts as one that only might speak of them.
+  const found = decideAll(
+    layers,
+    party,
+    area,
+    senders.map((address) => ({ facts: { addresses: [address] } }))
+  )
+  const [oldest] = listDecisions.keys()
+  if (listDecisions.size >= KEPT_DECISIONS && oldest !== undefined)
+    listDecisions.delete(oldest)
+  listDecisions.set(key, found)
+  return found
+}
+
 /** What the rules let a party do with this step: the least that any part of it is allowed. */
 export function decideStep(
   rules: StepRules,
   party: string,
   intent: Intent
 ): StepDecision {
-  const { area } = KIND_ACCESS[intent.kind]
-  const layers = layersFor(rules, party, intent.kind)
-  let least: StepDecision | undefined
-  for (const place of placesOf(intent, rules.senderKinds)) {
-    const found = decidePlace(layers, party, area, place)
-    if (least === undefined || found.act < least.act) least = found
+  const { kind, args } = intent
+  const { area } = KIND_ACCESS[kind]
+  const layers = layersFor(rules, party, kind)
+  if ("listSha256" in args) {
+    const senders = rules.listedSenders?.(args.listSha256) ?? []
+    if (senders.length > 0)
+      return decideList(layers, party, area, args.listSha256, senders)
   }
-  return least ?? { act: 0, actFrom: "dial" }
+  return decideAll(layers, party, area, placesOf(intent, rules.senderKinds))
 }
 
 /**

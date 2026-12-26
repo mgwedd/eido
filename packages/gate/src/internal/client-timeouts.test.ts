@@ -76,4 +76,14 @@ describe("gate client default timeouts", () => {
     expect(armed).toBe(60_000)
     expect(armed).toBeGreaterThan(FILE_BRIDGE_TIMEOUT_MS)
   })
+
+  // The gate holds each of up to 20,000 senders to the owner's rules before it answers.
+  test("a clearing of the inbox is waited for longer than any other proposal", async () => {
+    const client = createIntentClient({ socketPath })
+    const propose = (kind: string) =>
+      client.propose({ intent: { kind }, origin: "reactive" })
+    expect(await armedTimeout(() => propose("email.sort"))).toBe(30_000)
+    vi.restoreAllMocks()
+    expect(await armedTimeout(() => propose("email.archive"))).toBe(2_000)
+  })
 })

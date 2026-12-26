@@ -15,7 +15,7 @@ import {
   type ApprovalResult,
 } from "@/lib/approval/sign"
 import { queueBanner, sendsEmail } from "@/lib/exec-outcome"
-import { actOf } from "@/lib/queue/acts"
+import { actOf, loadsMore } from "@/lib/queue/acts"
 import { buildCard, textRecipient, type CardField } from "@/lib/queue/card"
 import { describeKind } from "@/lib/today"
 import { tracedFetch } from "@/lib/traced-fetch"
@@ -226,6 +226,14 @@ const NOTES: Readonly<
 export const decidedAgain = ({ next }: GateAlteredApproval): boolean =>
   next !== undefined && next.state !== "pending"
 
+/**
+ * Whether the approved version has more to read than this card shows before it is signed: it is too
+ * long, or part of it is on a list the gate holds. It is signed among what waits.
+ */
+export const readFirst = ({ approved }: GateAlteredApproval): boolean =>
+  approved !== undefined &&
+  (approved.cut || loadsMore(kindOf(approved.payload) ?? ""))
+
 /** Text no card can be made of, as it is. */
 const raw = (payload: string, changed: boolean): AlteredField[] => [
   {
@@ -266,7 +274,7 @@ export function alteredView(altered: GateAlteredApproval): AlteredView {
     spoken: "",
     ...(open
       ? {
-          again: approved.cut
+          again: readFirst(altered)
             ? "Review it again"
             : sends(kind)
               ? "Send what I approved"

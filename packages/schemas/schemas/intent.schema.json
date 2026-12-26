@@ -16,6 +16,9 @@
       "$ref": "intent-email-markRead.schema.json"
     },
     {
+      "$ref": "intent-email-sort.schema.json"
+    },
+    {
       "$ref": "intent-email-send.schema.json"
     },
     {

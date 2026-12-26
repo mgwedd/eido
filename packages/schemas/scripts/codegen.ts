@@ -234,6 +234,41 @@ function fieldType(schema: Schema): string {
   return schema.type ?? "undefined"
 }
 
+/**
+ * Kinds the model never writes: code builds them from what the owner chose. They are valid intents,
+ * and left out of the prompt, the model's list of kinds and its reply schema, which is also the
+ * check on its reply.
+ */
+const NOT_FOR_THE_MODEL: ReadonlySet<string> = new Set(["email.sort"])
+
+function forTheModel(verb: Schema): boolean {
+  return !NOT_FOR_THE_MODEL.has(verbKind(verb))
+}
+
+/** The reply schema without the kinds the model never writes. */
+function modelResult(result: Schema): Schema {
+  return {
+    ...result,
+    oneOf: (result.oneOf ?? []).map((branch) => {
+      const intents = branch.properties?.intents
+      if (intents?.items?.oneOf === undefined) return branch
+      return {
+        ...branch,
+        properties: {
+          ...branch.properties,
+          intents: {
+            ...intents,
+            items: {
+              ...intents.items,
+              oneOf: intents.items.oneOf.filter(forTheModel),
+            },
+          },
+        },
+      }
+    }),
+  }
+}
+
 // One line per verb plus one line per args field, all read from the verb schema.
 function verbKind(verb: Schema): string {
   const kind = verb.properties?.kind?.const
@@ -301,15 +336,14 @@ function main(): void {
     return resolveSchema(schemas, verb, file)
   })
   const kinds = verbSchemas.map(verbKind)
+  const modelVerbs = verbSchemas.filter(forTheModel)
   const resolvedIntent = resolveSchema(
     schemas,
     intentSchema,
     "intent.schema.json"
   )
-  const resolvedResult = resolveSchema(
-    schemas,
-    resultSchema,
-    "intent-result.schema.json"
+  const resolvedResult = modelResult(
+    resolveSchema(schemas, resultSchema, "intent-result.schema.json")
   )
   const extractionSchema = schemas.get("extraction-candidates.schema.json")
   if (!extractionSchema)
@@ -351,7 +385,10 @@ function main(): void {
     "",
     `export const INTENT_KINDS = ${JSON.stringify(kinds)} as const`,
     "",
-    `export const INTENT_PROMPT_TEXT = ${JSON.stringify(promptText(verbSchemas))}`,
+    "// The kinds a model may be offered: every kind but those only code builds.",
+    `export const MODEL_INTENT_KINDS = ${JSON.stringify(modelVerbs.map(verbKind))} as const`,
+    "",
+    `export const INTENT_PROMPT_TEXT = ${JSON.stringify(promptText(modelVerbs))}`,
     "",
     "// The exact object to pass as json_schema to llama-server.",
     tsConst("INTENT_RESULT_JSON_SCHEMA", resolvedResult, "JsonSchema"),

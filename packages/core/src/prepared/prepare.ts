@@ -38,6 +38,7 @@ import {
   writePreparation,
 } from "./store"
 import type { FailureReason, StoredBrief, StoredPreparation } from "./store"
+import { styleSamples } from "./style"
 import {
   owedThreads,
   replyFingerprint,
@@ -70,6 +71,8 @@ export interface PrepareDeps {
   timezone: string
   /** Patterns for senders whose texts never wait, as for the owed replies. */
   excludeSenders?: readonly string[]
+  /** The owner's signature, which is cut from the mails their way of writing is shown by. */
+  ownerSignature?: string
   now?: () => Date
 }
 
@@ -212,15 +215,24 @@ function mailJob(deps: PrepareDeps, thread: OwedThread): Job {
     material: () => {
       const related = findRelated(db, thread.key, mails, target.to)
       const digest = currentDigest(db, thread.ref, mails)
+      const style = styleSamples(db, target, mails, deps.ownerSignature ?? "")
       const input: ReplyPromptInput = {
         mails,
         related,
         target,
         ownerName,
+        now: deps.now?.() ?? new Date(),
+        timezone: deps.timezone,
+        style,
         ...(digest === undefined ? {} : { digest }),
       }
       return {
-        sources: documentsOf(mails, related),
+        sources: [
+          ...new Set([
+            ...documentsOf(mails, related),
+            ...style.map(({ sha256 }) => sha256),
+          ]),
+        ],
         build: (options) => buildReplyPrompt(input, options),
         check: (text, prompt) =>
           preparationOf(

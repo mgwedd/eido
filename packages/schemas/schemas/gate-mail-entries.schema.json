@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailEntries",
+  "description": "Response of GET /mail/proton/folders/:folder/entries?fromUid=1&limit=500: who and where, for every message in a folder, in UID order. No subject and no body. `next` is the UID to go on from, or null at the end.",
+  "type": "object",
+  "properties": {
+    "uidValidity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "title": "GateMailEntry",
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "id": {
+            "description": "The X-Pm-Internal-Id header, or null when Bridge set none; such a message is never sorted.",
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "messageId": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "from": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 320,
+            "description": "The sender's address in lower case; empty when there is none."
+          },
+          "date": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seen": {
+            "type": "boolean"
+          },
+          "starred": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "uid",
+          "id",
+          "messageId",
+          "from",
+          "date",
+          "seen",
+          "starred"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "next": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": ["uidValidity", "entries", "next"],
+  "additionalProperties": false
+}

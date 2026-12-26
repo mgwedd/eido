@@ -21,6 +21,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `money`         | Money: transactions by account                                        |
 | `done`          | What eido did, with undo and what did not run                         |
 | `chats`         | Past chats: conversations, search in them, and Leanings               |
+| `inbox`         | Clear the inbox: mail in groups, cleared with one approval            |
 | `access`        | Who gets what                                                         |
 | `connections`   | Connections; opens the cards of the folders, messages, pass and drive |
 | `folders`       | The folders eido reads; `folders-review` signs a change to them       |
@@ -53,7 +54,7 @@ To add a card, add a row to `THINGS` in `apps/web/lib/things.ts` (its kind, titl
 - A long text shows its first lines and a list of people its first five. What is folded is named again beside the button ("Not shown above: Message, 12 more lines"), and counted only there. A swipe right approves only once nothing is folded; a touch screen says once what a swipe does. A character nobody can see shows as a mark. Full size shows texts whole.
 - Touch: drag the open one right past 110px to approve, left past 110px to turn down.
 - After a decision its row stays, with a solid or a stopped line and what happened, and Undo when the gate has one. The next one opens.
-- A kind of change gets a body of its own with one line in `BODIES` (`apps/web/components/queue-bodies.tsx`); any other kind shows all of its fields. `apps/web/test/queue-every-field.test.tsx` fails when a payload field does not reach the screen.
+- A kind of change gets a body of its own with one line in `BODIES` (`apps/web/components/queue-bodies.tsx`); any other kind shows all of its fields. `apps/web/test/queue-every-field.test.tsx` fails when a payload field does not reach the screen. A body that has to read more than the payload first, as clearing an inbox does for who the mail is from, says so with `useBodyLoaded`, and nothing can be approved until it has.
 - Card content comes only from the signed payload. One thing is added beside it: the name Things has for a to-do the payload gives only by id, worded as not part of what is signed.
 - A "Needs you" row on My day is one link, at least 44px tall, to its own approval (`/?open=waiting&intent=<id>`). Changes that did not go through share one row above them, which opens What eido did. The five oldest show; when more wait, a link under them says how many and opens Waiting for you.
 

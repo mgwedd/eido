@@ -7,11 +7,9 @@ import {
   validateThingsRestore,
 } from "@eido/schemas"
 import type {
-  GateAuditAction,
   GateFileHelperRequest,
   GateFileHelperResponse,
   GateFileRoot,
-  GateNotPutBack,
   Intent,
   ThingsRestore,
 } from "@eido/schemas"
@@ -21,14 +19,24 @@ import { approvedFileRoot } from "./files/file-roots"
 import { createFile, moveFile, trashFile } from "./files/file-ops"
 import { NothingSentError } from "./mail-send"
 import { outcomeUnknown, sentNothing } from "./session-bridge/client"
-import { append } from "./audit"
+import {
+  auditEvent,
+  checkedIntent,
+  parse,
+  pinnedWrite,
+  readIntent,
+  recorded,
+  verifiedIntent,
+} from "./execution-record"
+import type {
+  Direction,
+  ExecutionResult,
+  Stored,
+  UpstreamResult,
+} from "./execution-record"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./bridge/config"
 import { canonicalize, payloadHash } from "./canonical"
-import {
-  getPinnedManifest,
-  intentBindings,
-  pinnedOperation,
-} from "./connectors"
+import { getPinnedManifest } from "./connectors"
 import { UNDOABLE_KINDS } from "./decisions/places"
 import { ownerApproved, runProblem } from "./decisions/run"
 import { answersConversation } from "./conversation"
@@ -53,6 +61,8 @@ import {
   MESSAGES_CONNECTOR,
   MESSAGES_SEND_DESTINATION,
 } from "./messages/destinations"
+import type { MailSorts } from "./mail-sort/run"
+import type { NotPutBack } from "./things/things-undo"
 
 /** Provider representation before the gate takes an immutable canonical snapshot. */
 export type UpstreamRequest = { method: string; url: string; body: unknown }
@@ -65,12 +75,7 @@ export type WriteRequest = Readonly<{
   intentKind: Intent["kind"]
   idempotencyKey: string
 }>
-export type UpstreamResult = {
-  upstreamRef: string | null
-  result: unknown
-  /** An inverse the transport built from what the item held before. Stored, never returned. */
-  inverse?: unknown
-}
+export type { ExecutionResult, UpstreamResult }
 
 /** Gate-trusted adapters, registered at startup; never loaded from connector/model output. */
 export interface UpstreamWriter {
@@ -136,11 +141,15 @@ export const BRIDGE_DESTINATIONS = {
 /** The connector that owns file writes; the file helper runs in the owner's session. */
 const FILES_CONNECTOR = "files"
 
-/** Whether `writers`, or the file helper for the files connector, runs a connector's kind. */
+/** Whether `writers`, a mail sorter, or the file helper for the files connector, runs a connector's kind. */
 export function writerLookup(
-  writers: readonly UpstreamWriter[]
+  writers: readonly UpstreamWriter[],
+  sorters: readonly { connector: string }[] = []
 ): (kind: string, connector: string) => boolean {
-  const known = new Set(writers.map((w) => `${w.connector}:${w.kind}`))
+  const known = new Set([
+    ...writers.map((w) => `${w.connector}:${w.kind}`),
+    ...sorters.map((s) => `${s.connector}:email.sort`),
+  ])
   return (kind, connector) =>
     connector === FILES_CONNECTOR || known.has(`${connector}:${kind}`)
 }
@@ -158,21 +167,7 @@ export function bridgeDestinationFor(kind: string): string | undefined {
  * was sent: the executor then releases the attempt and the approval stays usable (#893).
  */
 export type WriteTransport = (request: WriteRequest) => Promise<UpstreamResult>
-export type ExecutionResult =
-  | { ok: true; upstreamRef: string | null; result: unknown }
-  | { ok: false; code: string; notPutBack?: readonly NotPutBack[] }
 
-type NotPutBack = GateNotPutBack["field"]
-
-type Direction = "execute" | "undo"
-type Stored = {
-  kind: string
-  json: string
-  hash: string
-  tier: string
-  state: string
-  injectionJson: string | null
-}
 type Ready = {
   connector: string
   operation: string
@@ -191,29 +186,9 @@ type Prepared = {
   restore?: ThingsRestore
 }
 
-function readIntent(db: DatabaseSync, id: string): Stored | undefined {
-  const row = db.prepare("SELECT * FROM intents WHERE id = ?").get(id)
-  if (row === undefined) return undefined
-  return {
-    kind: String(row["kind"]),
-    json: String(row["payload_json"]),
-    hash: String(row["payload_hash"]),
-    tier: String(row["tier"]),
-    state: String(row["state"]),
-    injectionJson:
-      row["injection_reasons_json"] === null
-        ? null
-        : String(row["injection_reasons_json"]),
-  }
-}
-
 /** Whether eido keeps the way back for a step: one that ran by itself, or one a tap can undo. */
 const keepsInverse = (stored: Stored): boolean =>
   stored.tier === "auto" || UNDOABLE_KINDS.includes(stored.kind)
-
-function parse(text: string): unknown {
-  return JSON.parse(text)
-}
 
 /** The lowercase hex SHA-256 of a file create's content as written to disk (UTF-8). */
 function createdContentHash(content: string): string {
@@ -297,62 +272,6 @@ function nameTaken(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function checkedIntent(value: unknown, expectedHash: string): Intent {
-  const checked = validateIntent(value)
-  if (!checked.ok || payloadHash(checked.value) !== expectedHash) {
-    throw new Error("hash_mismatch")
-  }
-  return checked.value
-}
-
-function auditEvent(
-  db: DatabaseSync,
-  id: string,
-  action: GateAuditAction,
-  detail: unknown,
-  state?: { from: string; to: string; reason: string | null }
-): number {
-  const { seq } = append(db, {
-    actor: "executor",
-    action,
-    target: id,
-    detailHash: payloadHash(detail),
-  })
-  if (state !== undefined) {
-    db.prepare(
-      "INSERT INTO intent_events (audit_seq, intent_id, from_state, to_state, reason) VALUES (?, ?, ?, ?, ?)"
-    ).run(seq, id, state.from, state.to, state.reason)
-  }
-  return seq
-}
-
-/** Bind successful records to their append-only audit row before returning or undoing them. */
-function recorded(
-  db: DatabaseSync,
-  id: string,
-  direction: Direction
-): { value: UpstreamResult; inverse: unknown } | undefined {
-  const sql =
-    direction === "execute"
-      ? `SELECT e.*, a.detail_hash, a.action, a.target FROM executions e JOIN audit_log a ON a.seq=e.audit_seq WHERE e.intent_id=?`
-      : `SELECT u.*, e.inverse_op, a.detail_hash, a.action, a.target FROM execution_undos u JOIN executions e ON e.intent_id=u.intent_id JOIN audit_log a ON a.seq=u.audit_seq WHERE u.intent_id=?`
-  const row = db.prepare(sql).get(id)
-  if (row === undefined) return undefined
-  const result = parse(String(row["result"]))
-  const inverse =
-    row["inverse_op"] === null ? null : parse(String(row["inverse_op"]))
-  const upstreamRef =
-    row["upstream_ref"] === null ? null : String(row["upstream_ref"])
-  if (
-    row["action"] !== direction ||
-    row["target"] !== id ||
-    row["detail_hash"] !==
-      payloadHash({ upstream_ref: upstreamRef, result, inverse })
-  )
-    throw new Error("record_mismatch")
-  return { value: { upstreamRef, result }, inverse }
 }
 
 /** The authenticated successful execution receipt used to derive a fresh restore proposal. */
@@ -572,7 +491,8 @@ export function createExecutor(
   transport: WriteTransport,
   files?: FileHelper,
   /** Whether the conversation a reply answers moved on since it was proposed; absent, none is asked. */
-  moved?: ConversationCheck
+  moved?: ConversationCheck,
+  sorts?: MailSorts
 ): {
   execute(id: string): Promise<ExecutionResult>
   undo(id: string): Promise<ExecutionResult>
@@ -784,14 +704,9 @@ export function createExecutor(
     }
     if (claimed(id, direction))
       return refuse(id, direction, "outcome_unresolved")
-    let intent: Intent
-    try {
-      intent = checkedIntent(parse(stored.json), stored.hash)
-      if (stored.kind !== intent.kind || canonicalize(intent) !== stored.json)
-        throw new Error("hash_mismatch")
-    } catch {
-      return mismatch(id, direction)
-    }
+    const verified = verifiedIntent(stored)
+    if (verified === undefined) return mismatch(id, direction)
+    let intent = verified
     if (direction === "execute") {
       const refused = notAllowed(id, stored, intent)
       if (refused !== undefined) return refused
@@ -878,29 +793,11 @@ export function createExecutor(
     let connector: string
     let operation: string
     try {
-      const bindings = intentBindings(db, intent.kind).filter(
-        (binding) =>
-          !("connector" in intent) || binding.connector === intent.connector
-      )
-      const binding = bindings.length === 1 ? bindings[0] : undefined
-      const pinned =
-        binding === undefined
-          ? undefined
-          : pinnedOperation(db, binding.connector, binding.operation)
-      const health =
-        binding === undefined
-          ? undefined
-          : db
-              .prepare("SELECT health FROM connectors WHERE name=?")
-              .get(binding.connector)?.["health"]
-      if (
-        binding === undefined ||
-        pinned?.effect !== "write" ||
-        health === "open"
-      )
+      const target = pinnedWrite(db, intent)
+      if (target === undefined || target.open)
         return refuse(id, direction, "connector_unavailable")
-      connector = binding.connector
-      operation = binding.operation
+      connector = target.connector
+      operation = target.operation
     } catch {
       return refuse(id, direction, "connector_unavailable")
     }
@@ -1106,14 +1003,8 @@ export function createExecutor(
         return refuse(id, direction, "outcome_unresolved")
       const stored = readIntent(db, id)
       if (stored === undefined) return refuse(id, direction, "not_found")
-      let intent: Intent
-      try {
-        intent = checkedIntent(parse(stored.json), stored.hash)
-        if (stored.kind !== intent.kind || canonicalize(intent) !== stored.json)
-          throw new Error("hash_mismatch")
-      } catch {
-        return mismatch(id, direction)
-      }
+      const intent = verifiedIntent(stored)
+      if (intent === undefined) return mismatch(id, direction)
       if (!fileIntent(intent)) return refuse(id, direction, "invalid_state")
       if (
         direction === "execute"
@@ -1137,16 +1028,8 @@ export function createExecutor(
       }
       if (files === undefined)
         return refuse(id, direction, "file_helper_unavailable")
-      const bindings = intentBindings(db, intent.kind)
-      const binding = bindings.length === 1 ? bindings[0] : undefined
-      if (
-        binding?.connector !== FILES_CONNECTOR ||
-        pinnedOperation(db, binding.connector, binding.operation)?.effect !==
-          "write" ||
-        db
-          .prepare("SELECT health FROM connectors WHERE name=?")
-          .get(binding.connector)?.["health"] === "open"
-      )
+      const target = pinnedWrite(db, intent)
+      if (target?.connector !== FILES_CONNECTOR || target.open)
         return refuse(id, direction, "connector_unavailable")
       const root = approvedFileRoot(db, intent.args.root)
       if (root === undefined) return refuse(id, direction, "root_not_allowed")
@@ -1397,8 +1280,15 @@ export function createExecutor(
     id: string,
     direction: Direction
   ): Promise<ExecutionResult> {
-    if (readIntent(db, id)?.kind.startsWith("file."))
-      return runFile(id, direction)
+    const kind = readIntent(db, id)?.kind
+    if (kind?.startsWith("file.")) return runFile(id, direction)
+    if (kind === "email.sort") {
+      // Thousands of messages in many steps: it has its own runner, with the same checks.
+      if (sorts === undefined) return refuse(id, direction, "unknown_writer")
+      if (direction === "execute") return sorts.execute(id)
+      const started = sorts.undo(id)
+      return started.ok ? started.done : started
+    }
     const ready = atomically(db, () => {
       try {
         const existing = recorded(db, id, direction)

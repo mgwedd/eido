@@ -152,6 +152,24 @@ const ROUTE_PERMISSIONS: readonly {
   },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },
   { methods: ["POST"], path: /^\/mail\/archive$/, anyOf: ["draft:create"] },
+  // Who wrote to the owner and what about, for the one who may clear it.
+  {
+    methods: ["GET"],
+    path: /^\/catch-up(\/groups\/[^/]+)?$/,
+    anyOf: ["draft:create"],
+  },
+  // Clearing the inbox: a read asks the mailboxes again, a change is core's own data, and what is
+  // proposed waits for the owner's passkey.
+  {
+    methods: ["PUT"],
+    path: /^\/catch-up$/,
+    anyOf: ["draft:create"],
+  },
+  {
+    methods: ["POST"],
+    path: /^\/catch-up\/(read|clear)$/,
+    anyOf: ["draft:create"],
+  },
   {
     // A mark dismisses the sender's open owed replies.
     methods: ["PUT"],

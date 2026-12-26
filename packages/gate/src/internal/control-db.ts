@@ -529,6 +529,44 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'egress_allowed');
    CREATE INDEX audit_log_sending_check ON audit_log (seq)
      WHERE action GLOB 'messages.sending_check.*';`,
+  // Clearing an inbox (email.sort). A list of messages is stored under the SHA-256 the owner signs.
+  // A run has one row, and one more for each message it reached: `n` is the message's place on the
+  // list, before_json what Undo needs of it. No address and no message id is in either.
+  `CREATE TABLE mail_sort_lists (
+     sha256    TEXT PRIMARY KEY,
+     list_json TEXT NOT NULL,
+     saved_at  TEXT NOT NULL
+   ) STRICT;
+   CREATE TABLE mail_sort_runs (
+     intent_id   TEXT PRIMARY KEY REFERENCES intents(id),
+     phase       TEXT NOT NULL CHECK (phase IN ('run', 'ended', 'undo')),
+     runner      TEXT NOT NULL,
+     paused      INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+     stop        INTEGER NOT NULL DEFAULT 0 CHECK (stop IN (0, 1)),
+     undo_groups INTEGER NOT NULL DEFAULT 0,
+     started_at  TEXT NOT NULL,
+     ended_at    TEXT,
+     counts_json TEXT
+   ) STRICT;
+   CREATE TABLE mail_sort_items (
+     intent_id   TEXT NOT NULL REFERENCES mail_sort_runs(intent_id),
+     n           INTEGER NOT NULL,
+     state       TEXT NOT NULL CHECK (state IN ('claimed', 'done', 'skipped', 'undo_aside', 'undone', 'undo_skipped')),
+     reason      TEXT,
+     before_json TEXT,
+     PRIMARY KEY (intent_id, n)
+   ) STRICT, WITHOUT ROWID;`,
+  // The same index without the reads of who a Proton folder's messages are from: a large inbox
+  // takes dozens of them.
+  `DROP INDEX audit_log_actions;
+   CREATE INDEX audit_log_actions ON audit_log (seq) WHERE action NOT IN (
+     'things.read.lists', 'things.read.items', 'things.read.projects', 'things.read.areas',
+     'things.read.tags', 'messages.read.sync', 'messages.read.present',
+     'messages.read.conversations', 'messages.read.people', 'mail.read.folders', 'mail.read.state', 'mail.read.messages',
+     'mail.read.flags', 'mail.read.entries', 'apple.read.list_calendars',
+     'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
+     'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
+     'egress_allowed');`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */
