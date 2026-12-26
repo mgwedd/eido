@@ -91,7 +91,7 @@ const REFUSALS: Readonly<
   },
   no_assignment: {
     status: 403,
-    message: "no signed bucket sends this task kind to a vendor",
+    message: "no signed bucket sends this task kind to that vendor",
   },
   no_key: { status: 403, message: "the gate holds no key for this vendor" },
   too_large: {
@@ -349,13 +349,15 @@ function plan(
   )
   if (bucket === undefined) return { ok: false, reason: "over_token_limit" }
   // Step 0 is the bucket's `provider`, step n is `escalateTo[n - 1]`. A step the bucket lacks, or
-  // one that is not a vendor, is no assignment: the gate never names a vendor of its own accord.
+  // one that is not the vendor core named, is no assignment: core asked whether the question may go
+  // to that vendor and no other, and it can have matched an older list or another size.
   const provider = [bucket.provider, ...(bucket.escalateTo ?? [])][
     request.step ?? 0
   ]
   if (
     provider === undefined ||
     !isVendor(provider) ||
+    provider.vendor !== request.vendor ||
     !vendorMayTake(provider.vendor, request)
   )
     return { ok: false, reason: "no_assignment", bucket: bucket.name }

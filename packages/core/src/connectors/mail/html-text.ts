@@ -30,7 +30,7 @@ const convert = compile({
 const MAX_ELEMENTS = 250_000
 const MAX_STEPS_PER_CHAR = 30
 export const MAX_TEXT_CHARS = 2_000_000
-export const CUT = "[The rest is too long for Eido to read.]"
+export const CUT = "[The rest is too long for eido to read.]"
 
 const CHUNK = 1024
 

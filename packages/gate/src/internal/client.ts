@@ -93,8 +93,19 @@ import type {
 
 /** The gate could not be reached (socket missing, refused, or no answer in time). */
 export class GateUnavailableError extends Error {
-  override readonly name = "GateUnavailableError"
+  override readonly name: string = "GateUnavailableError"
 }
+
+/**
+ * A proposal was sent and its answer never came, or could not be read: the gate may have stored it,
+ * and may have run it. Proposing it again could make a second change.
+ */
+export class GateUnconfirmedError extends GateUnavailableError {
+  override readonly name = "GateUnconfirmedError"
+}
+
+/** No answer to a request that had gone out: the gate may have acted on it. */
+class NoAnswerError extends GateUnavailableError {}
 
 /** The gate answered and refused the request, or answered with a body outside the contract. */
 export class GateRequestError extends Error {
@@ -119,7 +130,7 @@ export class GateRequestError extends Error {
 
 export type IntentClientOptions = {
   socketPath: string
-  /** Per-call limit; default 2 s. */
+  /** Per-call limit; default 2 s, and `PROPOSE_TIMEOUT_MS` for a proposal. */
   timeoutMs?: number
 }
 
@@ -132,7 +143,11 @@ export type IntentProposal = Omit<GateIntentProposal, "intent"> & {
 }
 
 export type IntentClient = {
-  /** Resolves for a stored intent, including one policy refused (state rejected). */
+  /**
+   * Resolves for a stored intent, including one policy refused (state rejected). A change the
+   * owner's rules let run by itself has run by then. GateUnconfirmedError when it is not known
+   * whether the gate has the proposal; a plain GateUnavailableError when it certainly does not.
+   */
   propose: (proposal: IntentProposal) => Promise<GateProposeResult>
   /** Creates a fresh approval-tier restore proposal from an executed Gmail trash receipt. */
   restoreTrash: (trashIntentId: string) => Promise<GateProposeResult>
@@ -156,6 +171,13 @@ export type Answer = { status: number; body: unknown }
 
 const DEFAULT_TIMEOUT_MS = 2000
 
+/**
+ * The gate runs what the owner's rules let go before it answers a proposal. Above the longest such
+ * run: a Things change is three scripts (the item before, the change, the item after), each with
+ * its own wait on the session bridge.
+ */
+export const PROPOSE_TIMEOUT_MS = 120_000
+
 export function call(
   options: Required<IntentClientOptions> & { signal?: AbortSignal },
   method: "GET" | "POST",
@@ -165,8 +187,13 @@ export function call(
   const text = body === undefined ? undefined : JSON.stringify(body)
   const trace = currentTrace()
   return new Promise((resolve, reject) => {
+    let connected = false
     const unavailable = () =>
-      reject(new GateUnavailableError("the gate is not reachable"))
+      reject(
+        connected
+          ? new NoAnswerError("the gate is not reachable")
+          : new GateUnavailableError("the gate is not reachable")
+      )
     const request = httpRequest(
       {
         socketPath: options.socketPath,
@@ -206,6 +233,14 @@ export function call(
       }
     )
     request.on("error", unavailable)
+    request.on("socket", (socket) => {
+      // A kept-alive socket is connected already.
+      if (socket.connecting)
+        socket.once("connect", () => {
+          connected = true
+        })
+      else connected = true
+    })
     request.end(text)
   })
 }
@@ -239,6 +274,27 @@ export function expect<T>(
 
 const intentPath = (id: string) => `/intents/${encodeURIComponent(id)}`
 
+/**
+ * Sends one proposal. 201 and 403 say what the gate stored, and any other status that it stored
+ * nothing. A 201 that cannot be read and no answer at all say neither.
+ */
+async function sendProposal(
+  options: Required<IntentClientOptions>,
+  proposal: IntentProposal
+): Promise<Answer> {
+  const unconfirmed = () =>
+    new GateUnconfirmedError("the gate did not confirm the proposal")
+  let answer: Answer
+  try {
+    answer = await call(options, "POST", "/intents", proposal)
+  } catch (error) {
+    throw error instanceof NoAnswerError ? unconfirmed() : error
+  }
+  if (answer.status === 201 && !validateGateProposeResult(answer.body).ok)
+    throw unconfirmed()
+  return answer
+}
+
 /** A client for the gate's data-plane listener at `socketPath`. */
 export function createIntentClient(options: IntentClientOptions): IntentClient {
   const resolved = {
@@ -247,7 +303,13 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
   }
   return {
     propose: async (proposal) => {
-      const answer = await call(resolved, "POST", "/intents", proposal)
+      const answer = await sendProposal(
+        {
+          socketPath: options.socketPath,
+          timeoutMs: options.timeoutMs ?? PROPOSE_TIMEOUT_MS,
+        },
+        proposal
+      )
       if (answer.status === 422) {
         const refused = validateGateProposeRefusal(answer.body)
         if (!refused.ok) throw badResponse(422, "GateProposeRefusal")

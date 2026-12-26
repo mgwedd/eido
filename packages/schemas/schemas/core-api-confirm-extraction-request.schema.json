@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiConfirmExtractionRequest",
-  "description": "Request body for POST /extractions/:id/confirm to confirm or edit an extracted field.",
+  "description": "Request body for POST /extractions/:id/confirm to confirm or edit an extracted field. It carries value, shown or both: core refuses a body with neither (invalid).",
   "type": "object",
   "properties": {
     "field": {
@@ -10,7 +10,57 @@
       "description": "Field name to confirm"
     },
     "value": {
-      "description": "User-supplied value when editing the field; if absent, the extracted value is confirmed."
+      "description": "User-supplied value when editing the field; if absent, the value in shown is confirmed."
+    },
+    "shown": {
+      "type": "object",
+      "description": "The value the owner was shown, as the confirm.field proposal has it. When core holds another one by now, it confirms nothing and answers value_changed (409).",
+      "properties": {
+        "raw": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Verbatim quote from document text"
+        },
+        "typed": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "object",
+              "properties": {
+                "amount_minor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currency": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 3,
+                  "pattern": "^[A-Z]{3}$"
+                }
+              },
+              "required": ["amount_minor", "currency"],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Parsed typed value"
+        }
+      },
+      "required": ["raw"],
+      "additionalProperties": false
     }
   },
   "required": ["field"],

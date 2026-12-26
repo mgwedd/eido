@@ -26,6 +26,7 @@ import {
 import { cn } from "@eido/ui/lib/utils"
 import {
   AccessBar,
+  isFeltByNobody,
   noticeOf,
   goneWords,
   NOTHING_CHANGES,
@@ -97,6 +98,7 @@ import {
   withSuggestion,
   type AccessPair,
 } from "@/lib/access/draft"
+import { signedGroupChanges } from "@/lib/access/holdings"
 import { beforeClosing, putBack, waitingIn } from "@/lib/access/extra"
 import {
   fillBlank,
@@ -104,6 +106,7 @@ import {
   type Filled,
   type Placed,
 } from "@/lib/access/sentence"
+import { exact } from "@/lib/replies/plain"
 import { nextDraft, startDraft } from "@/lib/access/state"
 
 type Side =
@@ -141,26 +144,29 @@ const NEXT = "[data-next]:not(:disabled), [data-next] button"
 
 /** What a draft would do, in one breath. */
 function inWords(
-  { dial, opens, closes, gone }: DraftWords,
+  words: DraftWords,
   switches: SwitchesOn,
   strength: AccessConfirm
 ): string {
+  const { dial, opens, closes, groups, gone } = words
   const rows = opens.length > 0 ? opens : closes
   const on =
     switches.state === "known" ? switchedOnWords(switches.tools) : undefined
   const said = [
     dial === undefined ? "" : `${dial}.`,
-    rows.length === 0
-      ? gone.length === 0
-        ? on === undefined
-          ? NOTHING_CHANGES
-          : ""
-        : goneWords(gone)
-      : `${opens.length > 0 ? "Opens" : "Closes"}: ${shortList(rows.map(({ name, text }) => `${name}, ${text}`))}.`,
+    isFeltByNobody(words, switches) ? NOTHING_CHANGES : "",
+    rows.length > 0
+      ? `${opens.length > 0 ? "Opens" : "Closes"}: ${shortList(rows.map(({ name, text }) => `${name}, ${text}`))}.`
+      : gone.length > 0
+        ? goneWords(gone)
+        : "",
+    groups.length === 0
+      ? ""
+      : `People and topics: ${shortList(groups.map(({ name, what }) => `${name}, ${what.toLowerCase()}`))}.`,
     on ?? "",
     strength === "passkey" ? "Needs your passkey." : "",
   ].filter((part) => part !== "")
-  return aloud(said.join(" "))
+  return aloud(exact(said.join(" ")))
 }
 
 export type AccessEditorProps = {
@@ -297,7 +303,7 @@ export function AccessEditor({
     onDraft?.(edited ? { rules: draft, replaces: hash } : undefined)
   }, [onDraft, edited, draft, hash])
   const strength: AccessConfirm =
-    refused === settled ? "passkey" : saveStrength(view, changes)
+    refused === settled ? "passkey" : saveStrength(view, settled, changes)
   const carried = (view.carried ?? []).length > 0
   // What a closing would drop of what waits. The gate is asked only where something waits.
   const shownParty = party?.id ?? ""
@@ -574,6 +580,7 @@ export function AccessEditor({
       ...(dial === undefined ? {} : { dial }),
       opens: rows.filter((row) => row.wider),
       closes: rows.filter((row) => !row.wider),
+      groups: signedGroupChanges(view, settled),
       gone: goneRules(saved, settled),
       drops: drops ?? roughly,
       ...(outside === undefined ? {} : { outside }),
@@ -1006,7 +1013,7 @@ export function AccessEditor({
         strength={strength}
         action={
           strength === "passkey"
-            ? changes.length > 0
+            ? changes.some((change) => change.wider)
               ? "Allow"
               : "Sign"
             : "Save"

@@ -9,7 +9,7 @@ import {
 } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { payloadHash } from "../canonical"
-import { decideRecipient } from "../decisions/places"
+import { decideRecipient, EIDO } from "../decisions/places"
 import type { StepRules } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
@@ -128,16 +128,19 @@ const lookOf = (domain: string) =>
     .replaceAll("5", "s")
     .replaceAll("-", "")
 
-/** Whether a domain is easy to take for one of `known` without being it. */
-function looksLike(domain: string, known: Iterable<string>): boolean {
+/** The one of `known` that a domain is easy to take for without being it. */
+function lookedLike(
+  domain: string,
+  known: Iterable<string>
+): string | undefined {
   for (const other of known)
     if (
       other !== domain &&
       other.length >= 6 &&
       (oneSlipApart(domain, other) || lookOf(domain) === lookOf(other))
     )
-      return true
-  return false
+      return other
+  return undefined
 }
 
 /** Every recipient of an email, in lower case, each once. */
@@ -526,31 +529,49 @@ const knownNow = (db: DatabaseSync, access: EmailAccess): Known => ({
 })
 
 /**
- * Whether an address has a domain that is easy to take for one the owner knows, whatever their
- * rules let go. Not where they wrote down that very address or domain themselves, or answered for
+ * The domain an address is easy to take for, among those the owner knows, whatever their rules let
+ * go. Not where they wrote down that very address or domain themselves, or answered for
  * the domain and wrote to the address.
  */
-function isLookalike(
+function lookalikeOf(
   address: string,
   { access, written, confirmed }: Known
-): boolean {
+): string | undefined {
   const domain = domainOf(address)
   if (plainAddress(address) === undefined || isPersonalDomain(domain))
-    return false
+    return undefined
   if (written.has(address) && madeOf(confirmed, domain) !== undefined)
-    return false
+    return undefined
   const listed = people(access.layers).flatMap((group) =>
     group.match.map((entry) => entry.toLowerCase().replace(/^@/, ""))
   )
-  return (
-    !listed.includes(address) &&
-    !listed.includes(domain) &&
-    looksLike(domain, [
-      ...PERSONAL_DOMAINS,
-      ...[...written, ...listed].map(domainOf),
-      ...confirmed.keys(),
-    ])
-  )
+  if (listed.includes(address) || listed.includes(domain)) return undefined
+  return lookedLike(domain, [
+    ...PERSONAL_DOMAINS,
+    ...[...written, ...listed].map(domainOf),
+    ...confirmed.keys(),
+  ])
+}
+
+/**
+ * Each domain among `addresses` that is easy to take for one the owner knows, with that one. It is
+ * for changes that carry no answer about a domain, so an address they wrote to is one they know.
+ */
+export function lookalikes(
+  db: DatabaseSync,
+  rules: StepRules,
+  addresses: readonly string[]
+): { domain: string; like: string }[] {
+  const known = knownNow(db, { ...rules, party: EIDO })
+  const found = new Map<string, string>()
+  for (const each of addresses) {
+    const address = each.toLowerCase()
+    const like = known.written.has(address)
+      ? undefined
+      : lookalikeOf(address, known)
+    if (like !== undefined) found.set(domainOf(address), like)
+  }
+  return [...found].map(([domain, like]) => ({ domain, like }))
 }
 
 /** Whether what decided is a line about a topic, alone or together with who it is from. */
@@ -592,7 +613,7 @@ function judge(address: string, known: Known): Judged {
   if (listed && names(access, domain)) return { rule: "listed" }
   if (made === "business" && written.has(address))
     return { rule: "known_address" }
-  if (isLookalike(address, known)) return { hold: "lookalike" }
+  if (lookalikeOf(address, known) !== undefined) return { hold: "lookalike" }
   // eido only guesses that a domain it does not know is a business, so the owner sees it first.
   return { hold: made === undefined ? "first_domain" : "first_email" }
 }
@@ -663,7 +684,7 @@ export function emailWarnings(
   const found = new Set<EmailHold>(decided)
   if (holdsSecret(intent.args)) found.add("secret")
   for (const address of recipientsOf(intent.args)) {
-    if (isLookalike(address, known)) found.add("lookalike")
+    if (lookalikeOf(address, known) !== undefined) found.add("lookalike")
     const judged = judge(address, known)
     if ("hold" in judged) found.add(judged.hold)
   }

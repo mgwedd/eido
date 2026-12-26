@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { DatabaseSync } from "node:sqlite"
 import {
+  GateUnconfirmedError,
   createAssistantWorkClient,
   createAuditClient,
   createInferenceClient,
@@ -53,7 +54,12 @@ import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
 import { warmAsk } from "./ask/warm"
 import { createEarlyWork } from "./ask/early"
-import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
+import type {
+  AskDeps,
+  AskProposer,
+  AskRoutingDeps,
+  RouteHistory,
+} from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
 import { cleanNames as findCleanNames } from "./clean/names"
@@ -78,7 +84,7 @@ import type { SimpleFinAccountsDeps } from "./api/simplefin-accounts-route"
 import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
-import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
+import type { ProposalRouteDeps } from "./api/proposal-route"
 import { createReplyPreparer } from "./prepared/prepare"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
@@ -123,6 +129,7 @@ import { ownersTimezone } from "./profile/timezone"
 import { createAccessAuditor } from "./access-audit/index"
 import type { AccessAuditor } from "./access-audit/index"
 import { abortable } from "./inference/abortable"
+import { onlyAsking } from "./inference/agreed"
 import { localOnly } from "./inference/queue"
 import type { InferenceQueue } from "./inference/queue"
 import type { ModelClient } from "./inference/types"
@@ -2218,9 +2225,24 @@ export async function serveDataPlane(
             onFound?: AskDeps["onFound"]
             signal: AbortSignal
             conversationId: string
+            spoken: boolean
+            outside?: readonly string[]
+            askId?: string
           }
         ) => {
-          const { signal, onFound } = caller
+          const { signal, onFound, outside } = caller
+          const propose: AskProposer | undefined =
+            proposeFromText === undefined
+              ? undefined
+              : (text, stop) =>
+                  proposeFromText(
+                    text,
+                    {},
+                    {
+                      spoken: caller.spoken,
+                      ...(stop === undefined ? {} : { signal: stop }),
+                    }
+                  )
           const onText =
             caller.onText === undefined ? {} : { onText: caller.onText }
           const turn = {
@@ -2247,26 +2269,28 @@ export async function serveDataPlane(
               return compactAskResult("Nothing to compact yet")
             }
             const freshened = startFreshen(plane)
-            return askPipeline(question, plane.db, await getQueue(), {
+            const queue = onlyAsking(await getQueue(), outside)
+            return askPipeline(question, plane.db, queue, {
               timezone,
               freshened,
               digest: await getDigestService(),
               settings,
               routing: askRouting(
                 plane.settingsRoutes.inference,
+                outside,
                 {
                   leanings: NO_LEANINGS,
                   timezone,
                   budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
                   ...onText,
                 },
-                proposeFromText
+                propose
               ),
               ...turn,
             })
           }
-          const queue = await getQueue()
-          const { conversationId } = caller
+          const queue = onlyAsking(await getQueue(), outside)
+          const { conversationId, askId = randomUUID() } = caller
           const collectionId =
             conversation.getConversation(conversationId)?.collectionId ?? null
           const askBudgetTokens = Math.max(
@@ -2291,14 +2315,18 @@ export async function serveDataPlane(
             return compactAskResult(command.reply)
           }
           const freshened = startFreshen(plane)
-          const priorTurns = conversation.getTurns(conversationId)
-          await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
-            role: "user",
-            text: question,
-            at: new Date().toISOString(),
-            sources: [],
-          })
+          // A question asked again after a failure is stored already, with no answer.
+          const priorTurns = conversation
+            .getTurns(conversationId)
+            .filter((turn) => turn.id !== askId)
+          if (!conversation.hasTurn(askId))
+            await conversation.appendTurn(conversationId, {
+              id: askId,
+              role: "user",
+              text: question,
+              at: new Date().toISOString(),
+              sources: [],
+            })
           const compacted = await compactConversation(
             priorTurns,
             compactOptions,
@@ -2327,6 +2355,7 @@ export async function serveDataPlane(
             settings,
             routing: askRouting(
               plane.settingsRoutes.inference,
+              outside,
               {
                 // The question was just stored, so the leanings count it.
                 leanings: computeLeanings(
@@ -2338,7 +2367,7 @@ export async function serveDataPlane(
                 budgetTokens: askBudgetTokens,
                 ...onText,
               },
-              proposeFromText,
+              propose,
               {
                 turns: priorTurns,
                 ...(digest === undefined ? {} : { digest: digest.text }),
@@ -2347,14 +2376,21 @@ export async function serveDataPlane(
             ...(collectionId === null ? {} : { collectionId }),
             ...turn,
           })
-          await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
-            role: "assistant",
-            text: result.answer,
-            at: new Date().toISOString(),
-            sources: result.citations.map((citation) => citation.tag),
-            ...(result.route === undefined ? {} : { route: result.route }),
-          })
+          try {
+            await conversation.appendTurn(conversationId, {
+              id: randomUUID(),
+              role: "assistant",
+              text: result.answer,
+              at: new Date().toISOString(),
+              sources: result.citations.map((citation) => citation.tag),
+              ...(result.route === undefined ? {} : { route: result.route }),
+            })
+          } catch (error) {
+            // The change was proposed all the same: only the answer that says so is lost.
+            throw result.route === "propose"
+              ? new GateUnconfirmedError("the answer was not stored")
+              : error
+          }
           // What the next question would summarize before anything else, from the same turns and
           // options. Cut short, it stores nothing and that question does it itself.
           early.start((signal) =>
@@ -2535,9 +2571,9 @@ export async function serveDataPlane(
       ? {}
       : {
           // The request box; Ask's own propose route waits for its turn's freshening.
-          proposeFromText: early.first(async (text, picks) => {
+          proposeFromText: early.first(async (text, picks, options) => {
             await plane.freshen()
-            return proposeFromText(text, picks)
+            return proposeFromText(text, picks, options)
           }),
         }),
     confirmCard: plane.confirmCard,
@@ -2626,11 +2662,13 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
  * this Mac the router's own plan stands: a second local step would only add a wait. Failing to read the buckets counts
  * as no assignment: the router's plan is local. An owner's propose route goes to the proposer behind
  * POST /proposals (#1295), which only queues intents for approval.
- * `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
+ * `outside` names the vendors the owner agreed to for this question: one that is not among them
+ * counts as no assignment. `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
  * step never receives a prior turn.
  */
 function askRouting(
   inference: InferenceRoutesReader,
+  outside: readonly string[] | undefined,
   chat: {
     leanings: Leanings
     conversation?: readonly Turn[]
@@ -2638,19 +2676,22 @@ function askRouting(
     budgetTokens: number
     onText?: (delta: string) => void
   },
-  propose: Proposer | undefined,
+  propose: AskProposer | undefined,
   history?: RouteHistory
 ): AskRoutingDeps {
   return {
     ...(history === undefined ? {} : { history }),
     chat: (question, _topic, client) => runChat(question, chat, client),
-    ...(propose === undefined
-      ? {}
-      : { propose: (text, signal) => propose(text, undefined, signal) }),
-    planAssigned: async () =>
-      typeof (await inference.routes()).buckets.find((bucket) =>
+    ...(propose === undefined ? {} : { propose }),
+    planAssigned: async () => {
+      const provider = (await inference.routes()).buckets.find((bucket) =>
         bucket.kinds.includes("ask.plan")
-      )?.provider === "object",
+      )?.provider
+      return (
+        typeof provider === "object" &&
+        (outside === undefined || outside.includes(provider.vendor))
+      )
+    },
   }
 }
 

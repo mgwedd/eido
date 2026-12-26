@@ -47,6 +47,7 @@ import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import {
   actionableFollowUps,
   MODEL_DOWN_TEXT,
+  UNCONFIRMED_TEXT,
   type AskState,
   type ProposalLoad,
 } from "@/lib/ask"
@@ -604,14 +605,18 @@ export function TurnReply({
       return (
         <Message>
           <MessageContent>
-            <ReadProblem
-              text={
-                turn.reason === "busy"
-                  ? MODEL_DOWN_TEXT
-                  : "eido couldn't answer this."
-              }
-              onRetry={onRetry}
-            />
+            {turn.reason === "unconfirmed" ? (
+              <ProblemLine>{UNCONFIRMED_TEXT}</ProblemLine>
+            ) : (
+              <ReadProblem
+                text={
+                  turn.reason === "busy"
+                    ? MODEL_DOWN_TEXT
+                    : "eido couldn't answer this."
+                }
+                onRetry={onRetry}
+              />
+            )}
             {/* The words may have been a request, and a to-do needs no model. */}
             <KeepAsTodo request={turn.question} onProposed={onProposed} />
           </MessageContent>

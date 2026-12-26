@@ -23,10 +23,20 @@ export type CardEntry = KeptCard & {
   unsaved?: boolean
 }
 
+/** A question's own name in core, and when it was first asked. Asking it again keeps both. */
+export type Asked = { askId: string; askedAt: number }
+
+export type TurnEntry = {
+  type: "turn"
+  id: string
+  asked: Asked
+  turn: TurnState
+}
+
 /** What this session added under the stored conversation, in the order it happened. */
 export type ChatEntry =
   | CardEntry
-  | { type: "turn"; id: string; turn: TurnState }
+  | TurnEntry
   /** The owner's words that opened a card without a question to the model. */
   | { type: "said"; id: string; text: string }
   /** A request the gate refused, offered again under the answer that says why. */
@@ -92,7 +102,7 @@ export type ChatAction =
   | { type: "unsaved"; id: string; unsaved: boolean }
   | { type: "touch"; id: string }
   | { type: "full"; id: string | null }
-  | { type: "turn"; id: string; turn: TurnState }
+  | TurnEntry
   | { type: "drop-turn"; id: string }
   | { type: "retry"; id: string; request: string }
   /** Core's copy of the conversation now holds this session's turns. */
@@ -116,9 +126,7 @@ export function activeCard(log: ChatLog): CardEntry | undefined {
   return open.find((card) => card.id === log.active) ?? open.at(-1)
 }
 
-export function latestTurn(
-  log: ChatLog
-): Extract<ChatEntry, { type: "turn" }> | undefined {
+export function latestTurn(log: ChatLog): TurnEntry | undefined {
   return log.entries.filter((entry) => entry.type === "turn").at(-1)
 }
 
@@ -328,8 +336,8 @@ function goToAnnounced(log: ChatLog): ChatLog {
   }
 }
 
-function withTurn(log: ChatLog, id: string, turn: TurnState): ChatLog {
-  const said: ChatEntry = { type: "turn", id, turn }
+function withTurn(log: ChatLog, said: TurnEntry): ChatLog {
+  const { id, turn } = said
   if (log.entries.some((entry) => entry.id === id))
     return {
       ...log,
@@ -414,7 +422,7 @@ export function chatLog(log: ChatLog, action: ChatAction): ChatLog {
       }
     }
     case "turn":
-      return withTurn(log, action.id, action.turn)
+      return withTurn(log, action)
     case "drop-turn":
       return {
         ...log,

@@ -60,6 +60,7 @@ import { requireControlState } from "./control-checkpoint"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
+import { recipientErrors } from "./recipients"
 import {
   ALTERED_DISCARDED,
   isSettledReason,
@@ -67,6 +68,7 @@ import {
 } from "./settled-reasons"
 import { intactIntent, intentIn, isIntact } from "./stored-intent"
 import { encodedField } from "./mail-read-back"
+import { todoWords } from "./things/todo-words"
 import { atomically } from "./transaction"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
@@ -81,6 +83,8 @@ export type IntentOrigin = "reactive" | "proactive" | "task"
 export type Actor = "data-plane" | "policy" | "approver" | "executor" | "system"
 
 export type ProposeInput = {
+  /** The id core picked for the intent, so it can ask after one whose answer it never got. */
+  id?: string
   intent: unknown
   origin: IntentOrigin
   taskId?: string
@@ -90,6 +94,8 @@ export type ProposeInput = {
   rationale?: string
   /** Why core flagged the source material; stored next to the intent, never hashed with it. */
   injection?: GateIntentInjection
+  /** The owner said the request aloud. No spoken word approves a change, so it waits for them. */
+  spoken?: true
   /** When 'sensitive', core's classifier flagged the text as sensitive. Inside the hashed payload. */
   sensitivity?: "sensitive"
   /**
@@ -104,7 +110,7 @@ export type ProposeInput = {
    * and for an email within the email checks, does anything a connector proposes run without them.
    */
   party?: string
-  /** Nothing here can run it now, so it waits whatever the rules say. */
+  /** It waits whatever the rules say: nothing here can run it now, or its proposer asked for that. */
   waits?: true
   /**
    * It holds something its party is not shown, so it is never answered as the same as one that
@@ -300,7 +306,10 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
 }
 
 /** What the intent stored under `id` holds; undefined when there is none or its text was altered. */
-function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
+export function storedPayload(
+  db: DatabaseSync,
+  id: string
+): Intent | undefined {
   const row = db
     .prepare("SELECT payload_json, payload_hash FROM intents WHERE id = ?")
     .get(id)
@@ -481,6 +490,11 @@ function check(value: unknown): Checked {
     const error = appleEventDatesError(result.value.args)
     if (error !== undefined) return { ok: false, errors: [error] }
   }
+  if (
+    result.value.kind === "things.add_todo" &&
+    todoWords(result.value.args).title === ""
+  )
+    return { ok: false, errors: ["$.args.title: a to-do needs a title"] }
   const encoded = encodedHeader(result.value)
   if (encoded !== undefined)
     return {
@@ -489,6 +503,8 @@ function check(value: unknown): Checked {
         `$.args.${encoded}: holds an encoded word, which a mail app shows as something else`,
       ],
     }
+  const recipients = recipientErrors(result.value)
+  if (recipients.length > 0) return { ok: false, errors: recipients }
   let canonical: string
   try {
     canonical = canonicalize(result.value)
@@ -518,6 +534,8 @@ function bindConnector(
 }
 
 type NewIntent = {
+  /** Omitted, the gate makes one. */
+  id?: string
   checked: Extract<Checked, { ok: true }>
   tier: Tier
   origin: IntentOrigin
@@ -531,7 +549,7 @@ type NewIntent = {
 }
 
 function insert(db: DatabaseSync, intent: NewIntent): string {
-  const id = randomUUID()
+  const id = intent.id ?? randomUUID()
   db.prepare(
     `INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, reason, created_at)
      VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
@@ -606,6 +624,26 @@ export function partyOf(db: DatabaseSync, intentId: string): string {
       .get(id, REMOTE_MARK, id) !== undefined
   // Only the remote assistant proposed anything before the party was stored.
   return remote ? (party ?? REMOTE_ASSISTANT) : EIDO
+}
+
+// The reason on the first history entry of an intent that waits for the owner whatever the rules
+// say: it was said aloud, or whoever proposed it asked for that.
+const SPOKEN = "spoken"
+const WAITS = "waits"
+
+/** Whether this intent, or the one the owner edited it from, was proposed as one that always waits. */
+function alwaysWaits(db: DatabaseSync, intentId: string): boolean {
+  return (
+    db
+      .prepare(
+        `WITH RECURSIVE line(id) AS (
+           SELECT ? UNION SELECT i.edited_from FROM intents i JOIN line ON i.id = line.id
+           WHERE i.edited_from IS NOT NULL)
+         SELECT 1 FROM intent_events e JOIN line ON e.intent_id = line.id
+         WHERE e.from_state IS NULL AND e.reason IN (?, ?)`
+      )
+      .get(intentId, SPOKEN, WAITS) !== undefined
+  )
 }
 
 /** The altered intent that this one, or the one it is an edit of, puts up again. */
@@ -798,7 +836,10 @@ type EmailSays = {
 function emailSays(
   db: DatabaseSync,
   policy: Policy,
-  input: Pick<ProposeInput, "party" | "origin" | "injection" | "waits">,
+  input: Pick<
+    ProposeInput,
+    "party" | "origin" | "injection" | "waits" | "spoken"
+  >,
   intent: Intent,
   edited?: string
 ): EmailSays {
@@ -809,6 +850,7 @@ function emailSays(
   const verdict = (): EmailVerdict | undefined => {
     if (
       input.waits === true ||
+      input.spoken === true ||
       input.origin !== "reactive" ||
       unaskedKind(intent.kind, party) !== "rules"
     )
@@ -892,11 +934,10 @@ export function propose(
     !("sensitivity" in rawIntent)
       ? { ...rawIntent, sensitivity: "sensitive" }
       : rawIntent
-  const validated = domainsAsCounted(
-    db,
-    input,
-    check(withoutEmptyLists(intentToValidate))
-  )
+  const validated: Checked =
+    input.id !== undefined && stored(db, input.id) !== undefined
+      ? { ok: false, errors: ["$.id: already names an intent"] }
+      : domainsAsCounted(db, input, check(withoutEmptyLists(intentToValidate)))
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
     append(db, {
@@ -914,6 +955,8 @@ export function propose(
   }
   const party = input.party ?? EIDO
   const outside = party !== EIDO
+  const held =
+    input.spoken === true ? SPOKEN : input.waits === true ? WAITS : null
   const result = atomically(db, () => {
     const tiered = intentTier(db, policy, checked.intent, party)
     // Whoever may only look cannot fill the owner's list either: refused before anything is stored.
@@ -927,7 +970,7 @@ export function propose(
         : tiered
     const asked = escalateInjected(
       escalateProactive(base, input.origin),
-      input.injection !== undefined || input.waits === true
+      input.injection !== undefined || held !== null
     )
     // A draft goes to the mail provider as it is saved, so one with a password in it is read first.
     const secretDraft =
@@ -963,6 +1006,7 @@ export function propose(
       }
     }
     const id = insert(db, {
+      ...(input.id === undefined ? {} : { id: input.id }),
       checked,
       tier: decision.tier,
       origin: input.origin,
@@ -996,12 +1040,12 @@ export function propose(
       from: null,
       to: "proposed",
       actor: "data-plane",
-      reason: null,
+      reason: held,
       action: "intent.proposed",
       detailHash: payloadHash({
         from: null,
         to: "proposed",
-        reason: null,
+        reason: held,
         payload_hash: checked.hash,
         origin: input.origin,
         context_pack_id: contextPackId,
@@ -1308,7 +1352,8 @@ export function editIntent(
     ),
     original.injectionJson !== null ||
       party !== EIDO ||
-      original.kind === "email.draft"
+      original.kind === "email.draft" ||
+      alwaysWaits(db, originalId)
   )
   if (decision.tier === "forbidden") {
     return refuse("forbidden", [decision.reason])
@@ -1323,6 +1368,7 @@ export function editIntent(
         party,
         origin: original.origin,
         ...(injection === null ? {} : { injection }),
+        ...(alwaysWaits(db, originalId) ? { waits: true } : {}),
       },
       checked.intent,
       original.rationale,

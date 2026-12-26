@@ -323,6 +323,25 @@ describe("Proton Calendar iCalendar Builder", () => {
       expect(parsed.summary).toBe("[Astrea Labs LLC] Company Offsite")
     })
 
+    it.each(["+02:00", "-10:00", "Z"])(
+      "writes an all-day event on the dates it names, at offset %s",
+      (offset) => {
+        const ics = buildRequestIcs({
+          uid: "eido-cal-allday-2",
+          sequence: 0,
+          title: "Workshop",
+          entity: "Personal",
+          start: `2027-01-07T00:00:00${offset}`,
+          end: `2027-01-31T00:00:00${offset}`,
+          allDay: true,
+          organizer: { address: "assistant@example.invalid" },
+          attendees: [{ address: "owner@example.invalid" }],
+        })
+        expect(ics).toContain("DTSTART;VALUE=DATE:20270107\r\n")
+        expect(ics).toContain("DTEND;VALUE=DATE:20270201\r\n")
+      }
+    )
+
     it("validates CANCEL method and status", () => {
       const ics = buildCancelIcs({
         uid: "eido-cal-cancel-1",

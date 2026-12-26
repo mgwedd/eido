@@ -542,13 +542,12 @@ const clean = async (into: HTMLElement) => {
   })
 }
 
+test("clean card: empty, it says nothing", () => {
+  expect(field("Text to clean").value).toBe("")
+  expect(container.querySelector("[role=alert]")).toBeNull()
+})
+
 describeStates("clean card", [
-  {
-    state: "empty",
-    render: card,
-    role: "status",
-    message: null,
-  },
   {
     state: "gate unreachable",
     render: card,

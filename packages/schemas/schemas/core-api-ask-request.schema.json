@@ -22,7 +22,22 @@
       "minLength": 36,
       "maxLength": 36,
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-      "description": "The caller's own id for this question, a random UUID. POST /ask/stop names it to stop the question."
+      "description": "The caller's own id for this question, a random UUID. POST /ask/stop names it to stop the question. Sent again with the same id, the question is answered with the first one's answer and proposes nothing more; it runs again only when the first one failed before anything was proposed."
+    },
+    "spoken": {
+      "type": "boolean",
+      "description": "True when the question was said aloud and not typed. A change proposed from it then always waits for the owner, whatever their permissions let run by itself."
+    },
+    "outside": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60,
+        "pattern": "^[a-z][a-z0-9:_-]*$"
+      },
+      "description": "The AIs outside eido that the owner agreed to on this device, by their access party. Core asks no other one about this question, whatever the owner's rules allow; with none it stays on the Mac. It opens nothing: the rules still decide. Omitted, the rules alone decide."
     }
   },
   "required": ["question"],

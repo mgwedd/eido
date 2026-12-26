@@ -10,12 +10,11 @@ import {
   approvedIntent,
 } from "../altered-approval"
 import type { AlteredRefusal } from "../altered-approval"
-import { issueNonce } from "../approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { messagesSendRefusal } from "../messages/refusal"
 import type { MessagesSendRefusalCode } from "../messages/refusal"
-import { prepared } from "./approvals"
+import { prepare } from "./approvals"
 import { invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
 
@@ -118,7 +117,7 @@ export async function resendAltered(
   const result = resendApproved(state.db, state.policy, id, messagesRefusal)
   if (!result.ok) return refusal(result.code)
   if (result.created) state.push?.notifyPending()
-  return prepared(state, issueNonce(state.db, result.intentId))
+  return prepare(state, result.intentId)
 }
 
 /** POST: the owner drops the altered change. */

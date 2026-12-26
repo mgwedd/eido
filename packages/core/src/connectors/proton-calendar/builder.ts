@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import type { CalendarCreateIntent } from "@eido/schemas"
+import { addDays } from "../../brief/local-time"
 
 export type CalendarEventParams = {
   uid: string
@@ -137,19 +138,9 @@ export function formatUtcDateTime(isoOrDate: string | Date): string {
   )
 }
 
-export function formatDateOnly(isoOrDate: string | Date): string {
-  const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate
-  return (
-    String(d.getUTCFullYear()) +
-    pad2(d.getUTCMonth() + 1) +
-    pad2(d.getUTCDate())
-  )
-}
-
-function addDays(isoOrDate: string | Date, days: number): Date {
-  const d = new Date(isoOrDate)
-  d.setUTCDate(d.getUTCDate() + days)
-  return d
+/** The date an all-day bound is written with, whatever its offset, as an iCalendar DATE. */
+export function formatDateOnly(iso: string, days = 0): string {
+  return addDays(iso.slice(0, 10), days).replaceAll("-", "")
 }
 
 /** Folds an RFC 5545 line to at most 75 octets per section 3.1. */
@@ -208,7 +199,7 @@ function buildVCalendar(
   if (params.allDay) {
     const startDate = formatDateOnly(params.start)
     // RFC 5545 non-inclusive end date for all-day events
-    const endDate = formatDateOnly(addDays(params.end, 1))
+    const endDate = formatDateOnly(params.end, 1)
     lines.push(`DTSTART;VALUE=DATE:${startDate}`)
     lines.push(`DTEND;VALUE=DATE:${endDate}`)
   } else {

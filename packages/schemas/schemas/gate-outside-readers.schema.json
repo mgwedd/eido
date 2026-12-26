@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateOutsideReaders",
+  "description": "Response of GET /access/outside on the phone listener: every AI outside eido that gets something as the owner's settings are now, so the app can name it before a question reaches it. Empty when everything stays on the Mac.",
+  "type": "object",
+  "properties": {
+    "readers": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "title": "GateOutsideReader",
+        "type": "object",
+        "properties": {
+          "party": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[a-z][a-z0-9:_-]*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "asked": {
+            "type": "boolean",
+            "description": "eido may ask it about a question the owner types, and sends it that question. `outside` of POST /ask says no to it for one question. False: it gets what `reads` says in another way, such as Claude, which comes to eido by itself."
+          },
+          "reads": {
+            "type": "array",
+            "maxItems": 6,
+            "description": "The areas it gets something of, each with the most any item of it gives. What is hidden from it is in the rules.",
+            "items": {
+              "title": "GateOutsideShare",
+              "type": "object",
+              "properties": {
+                "area": { "$ref": "access-area.schema.json" },
+                "see": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100,
+                  "description": "As `see` of an access line."
+                }
+              },
+              "required": ["area", "see"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["party", "name", "asked", "reads"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["readers"],
+  "additionalProperties": false
+}

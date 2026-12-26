@@ -10,7 +10,11 @@ import {
 import type { BridgeConfig } from "./internal/bridge/config"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
-import { gmailProbe, gmailWriteTransport } from "./internal/gmail-transport"
+import {
+  gmailProbe,
+  gmailSummaries,
+  gmailWriteTransport,
+} from "./internal/gmail-transport"
 import { bridgeProbe } from "./internal/connector-connect"
 import type {
   ConnectorProbe,
@@ -76,6 +80,7 @@ import type { HeadroomAddress } from "./internal/inference/headroom"
 import { createRemoteInference } from "./internal/inference/proxy"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
+import type { AboutSources } from "./internal/phone/about"
 import { executeUnasked } from "./internal/phone/approvals"
 import { manyChanges } from "./internal/phone/many-changes"
 import { phoneHandler } from "./internal/phone-routes"
@@ -1093,6 +1098,21 @@ export async function runGate(
       db,
       now: () => now().getTime(),
     })
+    const about: AboutSources = {
+      calendar: tracker,
+      mail: {
+        ...(gmailOptions === undefined
+          ? {}
+          : {
+              [GMAIL_CONNECTOR]: (ids: readonly string[]) =>
+                gmailSummaries(gmailOptions, ids),
+            }),
+        ...(mail === undefined
+          ? {}
+          : { [PROTON_CONNECTOR]: (ids) => mail.summaries(ids) }),
+      },
+      ...(config.appleHelper === undefined ? {} : { reminders: apple }),
+    }
     const messages =
       config.messagesReader === undefined
         ? undefined
@@ -1233,6 +1253,7 @@ export async function runGate(
     })
     const state = () => ({
       inference,
+      about,
       probes,
       ...(messages === undefined ? {} : { messages }),
       ...(google === undefined ? {} : { google }),

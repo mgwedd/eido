@@ -17,6 +17,8 @@ final class AskModel {
         case modelUnavailable
         /// Core turned the request away although the gate session is still open.
         case refused
+        /// The question was sent and no clear answer came back, so a change it asked for may have been made.
+        case unclear
     }
 
     enum State: Equatable {
@@ -28,48 +30,91 @@ final class AskModel {
         /// counts with a stored turn, so none are shown.
         case restored(String)
         case failed(Failure)
+        /// The owner stopped it. The Mac may have made a change it asked for before that.
+        case stopped
 
         /// Waiting for the answer, with or without text to show.
         var isWorking: Bool {
             switch self {
             case .pending, .streaming: true
-            case .answered, .restored, .failed: false
+            case .answered, .restored, .failed, .stopped: false
             }
         }
     }
 
-    /// Where one follow-up proposal stands. The app only proposes: the owner signs in the web app.
+    /// Where one follow-up proposal stands. Proposing approves nothing: that is a step of its own.
     enum Proposal: Equatable {
         case proposing
-        /// The gate stored the intent. `destination` is the web screen that shows it.
-        case proposed(WebDestination)
+        /// The gate stored the intent with this id, and it waits for the owner.
+        case waiting(String)
+        /// The gate ran the intent with this id on its own policy.
+        case ran(String)
         /// The proposal could not be confirmed. It may still have reached the gate, so the owner
         /// checks Activity; there is no retry that could propose it twice.
         case failed
     }
 
+    /// A question that was a request for a change, and where it stands.
+    struct Request: Equatable {
+        enum Step: Equatable {
+            case sending
+            case answered(ProposalResult)
+            case failed(String)
+            /// No clear answer came back, so it may have gone through.
+            case unclear
+        }
+
+        var step: Step
+        /// What the owner picked so far, so a request that core asks about twice keeps both.
+        var connector: String?
+        var picks = ProposalPicks()
+    }
+
     struct Entry: Identifiable, Equatable {
         let id = UUID()
+        /// The question's own name on the Mac, by which it is stopped. Trying again keeps it, so core
+        /// never carries out one question twice.
+        let askId = UUID().uuidString.lowercased()
         let question: String
         var state: State
         /// The state of each follow-up of an answered turn, by its position in the answer.
         var proposals: [Int: Proposal] = [:]
+        /// Set when the answer says what came of a request.
+        var request: Request?
+        /// What the search found, shown while the answer is on its way.
+        var found: [AskFoundItem] = []
+        /// The owner said it and did not type it.
+        var isSpoken = false
     }
 
     private(set) var entries: [Entry] = []
     var draft = ""
 
     private let core: CoreClient
+    /// The AIs outside eido that the owner agreed to on this iPhone. Core asks no other.
+    private let agreed: @MainActor () -> [String]
     private let onRefused: () async -> Bool
-    private var task: Task<Void, Never>?
+    /// Called when a request may have put something in line.
+    @ObservationIgnored var onProposed: (@MainActor () -> Void)?
+    /// The answers still being read, by question.
+    @ObservationIgnored private var tasks: [Entry.ID: Task<Void, Never>] = [:]
+    /// Who waits for what became of a spoken question.
+    @ObservationIgnored private var waiters: [Entry.ID: CheckedContinuation<Void, Never>] = [:]
+    /// How long the answer to a stopped question is still heard, for a change that got through.
+    private let lateAnswer: Duration
     /// The restored thread, which later questions continue. Nil: core's default thread.
     private var threadId: String?
     private var restoreStarted = false
 
     /// - Parameter onRefused: called when core answers 401 or 403. It checks the gate session; when
     ///   that has ended the app goes to the unlock screen. Returns true in that case.
-    init(core: CoreClient, onRefused: @escaping () async -> Bool) {
+    init(
+        core: CoreClient, lateAnswer: Duration = .seconds(3), agreed: @escaping @MainActor () -> [String] = { [] },
+        onRefused: @escaping () async -> Bool
+    ) {
         self.core = core
+        self.agreed = agreed
+        self.lateAnswer = lateAnswer
         self.onRefused = onRefused
     }
 
@@ -110,6 +155,16 @@ final class AskModel {
         }
     }
 
+    /// Continues a stored chat: its questions take the place of those on screen, and the next one
+    /// goes to it. False while an answer is still coming.
+    func resume(_ conversation: Conversation) -> Bool {
+        guard !isPending else { return false }
+        restoreStarted = true
+        threadId = conversation.id
+        entries = Self.entries(from: conversation.turns)
+        return true
+    }
+
     /// Pairs each user turn with the assistant turn that answers it. A question with no answer, an
     /// answer with no question and digest turns are left out.
     static func entries(from turns: [Conversation.Turn]) -> [Entry] {
@@ -139,19 +194,18 @@ final class AskModel {
     }
 
     /// Asks a question the owner spoke and waits for the outcome. The question joins the thread
-    /// like a typed one. Returns nil when another question is pending, or when this one was
-    /// cancelled before it was answered.
+    /// like a typed one. Returns nil when another question is pending.
     func sendSpoken(_ question: String) async -> State? {
         guard !isPending, !question.isEmpty, question.count <= Self.maxQuestionLength else { return nil }
-        let entry = Entry(question: question, state: .pending)
+        let entry = Entry(question: question, state: .pending, isSpoken: true)
         entries.append(entry)
         run(entry.id)
-        await task?.value
+        await withCheckedContinuation { waiters[entry.id] = $0 }
         return entries.first { $0.id == entry.id }?.state
     }
 
-    /// Proposes follow-up `index` of an answered turn to core, once. The intent waits in the gate's
-    /// approval queue; opening it in the web app and signing there is the owner's step.
+    /// Proposes follow-up `index` of an answered turn to core, once. The intent waits in the gate
+    /// until the owner approves it with Face ID, unless the gate's own policy runs it.
     func propose(_ id: Entry.ID, followUp index: Int) async {
         guard let position = entries.firstIndex(where: { $0.id == id }),
               case .answered(let answer) = entries[position].state,
@@ -163,7 +217,7 @@ final class AskModel {
         let outcome: Proposal
         do {
             let result = try await core.propose(followUp.intent)
-            outcome = AskPresentation.destination(for: result).map(Proposal.proposed) ?? .failed
+            outcome = AskPresentation.outcome(of: result)
         } catch APIError.http(let status, _) where status == 401 || status == 403 {
             _ = await onRefused()
             outcome = .failed
@@ -175,39 +229,69 @@ final class AskModel {
         entries[current].proposals[index] = outcome
     }
 
+    /// Sends a question again that was not answered, unless it may have changed something.
     func retry(_ id: Entry.ID) {
-        guard !isPending, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        guard !isPending, let index = entries.firstIndex(where: { $0.id == id }),
+              case .failed(let failure) = entries[index].state, failure != .unclear
+        else { return }
         entries[index].state = .pending
+        entries[index].found = []
         run(id)
     }
 
-    /// Stops waiting for the pending answer and takes the question back out of the thread.
+    /// Stops the pending question, here and on the Mac. It stays in the thread, because a change it
+    /// asked for may have been made before the stop arrived. When one was, the Mac still sends its
+    /// answer, so that is heard for a moment longer.
     func cancel() {
-        task?.cancel()
-        task = nil
-        entries.removeAll { $0.state.isWorking }
+        guard let index = entries.firstIndex(where: { $0.state.isWorking }) else { return }
+        entries[index].state = .stopped
+        entries[index].found = []
+        let id = entries[index].id
+        let askId = entries[index].askId
+        waiters.removeValue(forKey: id)?.resume()
+        Task { [core, weak self] in
+            await core.stopAsk(askId)
+            self?.onProposed?()
+        }
+        Task { [lateAnswer, weak self] in
+            try? await Task.sleep(for: lateAnswer)
+            self?.tasks[id]?.cancel()
+        }
+    }
+
+    /// The session is over. The question goes on at the Mac, where its answer is kept.
+    func drop() {
+        for task in tasks.values { task.cancel() }
     }
 
     /// Adds streamed text to the entry that is still waiting. A late piece for an entry that was
-    /// cancelled or answered is dropped.
+    /// stopped or answered is dropped.
     private func append(_ text: String, to id: Entry.ID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         switch entries[index].state {
         case .pending: entries[index].state = .streaming(text)
         case .streaming(let shown): entries[index].state = .streaming(shown + text)
-        case .answered, .restored, .failed: break
+        case .answered, .restored, .failed, .stopped: break
         }
     }
 
     private func run(_ id: Entry.ID) {
-        guard let question = entries.first(where: { $0.id == id })?.question else { return }
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
         let threadId = threadId
-        task = Task { [core] in
+        let outside = agreed()
+        tasks[id] = Task { [core] in
+            defer {
+                tasks[id] = nil
+                waiters.removeValue(forKey: id)?.resume()
+            }
             let state: State
             do {
-                state = .answered(try await core.ask(question, conversationId: threadId) { [weak self] text in
-                    self?.append(text, to: id)
-                })
+                let answer = try await core.ask(
+                    entry.question, conversationId: threadId, spoken: entry.isSpoken, askId: entry.askId,
+                    outside: outside,
+                    onText: { [weak self] text in self?.append(text, to: id) },
+                    onFound: { [weak self] items in self?.show(items, for: id) })
+                state = .answered(answer)
             } catch is CancellationError {
                 return
             } catch APIError.unreachable {
@@ -217,11 +301,95 @@ final class AskModel {
                 // thread; otherwise core refused this request on its own.
                 _ = await onRefused()
                 state = .failed(.refused)
+            } catch let error where APIError.isUnclear(error) {
+                state = .failed(.unclear)
             } catch {
                 state = .failed(.modelUnavailable)
             }
             guard !Task.isCancelled, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+            // A stopped question changes only when what came of it is known.
+            if entries[index].state == .stopped { guard case .answered = state else { return } }
             entries[index].state = state
+            entries[index].found = []
+            if case .answered(let answer) = state, let result = answer.proposalResult {
+                entries[index].request = Request(step: .answered(result))
+                if !result.intents.isEmpty { onProposed?() }
+            }
+            if state == .failed(.unclear) { onProposed?() }
         }
+    }
+
+    private func show(_ items: [AskFoundItem], for id: Entry.ID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].state.isWorking else { return }
+        entries[index].found = items
+    }
+
+    // MARK: Requests
+
+    /// Answers core's question about a request, by sending the request again with the pick.
+    func choose(_ id: Entry.ID, _ value: String) async {
+        guard let entry = entries.first(where: { $0.id == id }), var request = entry.request,
+              case .answered(let result) = request.step, let asked = ProposalQuestion(result)
+        else { return }
+        switch asked.target {
+        case .connector: request.connector = value
+        case .appleCalendar: request.picks.appleCalendar = value
+        case .appleReminderList: request.picks.appleReminderList = value
+        case .thingsList: request.picks.thingsList = value
+        }
+        let body = ProposalRequestBody(
+            text: entry.question, connector: request.connector, picks: request.picks.isEmpty ? nil : request.picks,
+            spoken: entry.isSpoken ? true : nil)
+        await carryOut(id, request) { core in try await core.requestProposals(body) }
+    }
+
+    /// Proposes the owner's words as a to-do in Things, with no model reading them.
+    func keepAsTodo(_ id: Entry.ID) async {
+        guard let entry = entries.first(where: { $0.id == id }), let request = entry.request,
+              case .answered(let result) = request.step, ProposalWords.nothing(result) != nil
+        else { return }
+        let todo = Self.todoAsWritten(entry.question)
+        await carryOut(id, request) { core in
+            let made = try await core.propose(["kind": "things.add_todo", "args": todo])
+            let intent = ProposalResult.Intent(
+                intentId: made.id, kind: "things.add_todo", title: todo["title"]?.string, state: made.state, reason: nil)
+            return ProposalResult(status: "proposed", intents: [intent], reason: nil, connectors: nil, choice: nil)
+        }
+    }
+
+    /// The first line is the title and the rest are the notes. A first line too long for a title is
+    /// cut there and kept whole in the notes.
+    static func todoAsWritten(_ text: String) -> JSONValue {
+        let most = 500
+        let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = String(written.prefix { !$0.isNewline }).trimmingCharacters(in: .whitespaces)
+        let rest = written.drop { !$0.isNewline }.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The gate counts a title in UTF-16 units, as JavaScript does.
+        let isLong = first.utf16.count > most
+        var title = first
+        while title.utf16.count > most { title.removeLast() }
+        let notes = isLong ? written : rest
+        return notes.isEmpty
+            ? ["title": .string(title)] : ["title": .string(title), "notes": .string(notes)]
+    }
+
+    private func carryOut(
+        _ id: Entry.ID, _ request: Request, _ step: @MainActor (CoreClient) async throws -> ProposalResult
+    ) async {
+        set(id, request, .sending)
+        do {
+            set(id, request, .answered(try await step(core)))
+        } catch {
+            if LoadProblem(error) == .refused { _ = await onRefused() }
+            set(id, request, APIError.isUnclear(error) ? .unclear : .failed(ProposalWords.failure(error)))
+        }
+        onProposed?()
+    }
+
+    private func set(_ id: Entry.ID, _ request: Request, _ step: Request.Step) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        var request = request
+        request.step = step
+        entries[index].request = request
     }
 }

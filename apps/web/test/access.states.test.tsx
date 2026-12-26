@@ -3,6 +3,7 @@ import { act } from "react"
 import { vi } from "vitest"
 import type { AccessTryAnswer } from "@eido/schemas"
 import { AccessBar, type DraftWords } from "../components/access/access-bar"
+import { AccessChanges } from "../components/access/access-changes"
 import { AccessBench, TRY_AFTER_MS } from "../components/access/access-bench"
 import AccessCard from "../components/access/access-card"
 import {
@@ -244,9 +245,11 @@ const OPENS: DraftWords = {
       short: "Email",
       text: "nothing → every word",
       wider: true,
+      holdings: [],
     },
   ],
   closes: [],
+  groups: [],
   gone: [],
   drops: 0,
 }
@@ -349,6 +352,64 @@ describeStates("The bar", [
     { words: undefined, notice: { role: "status", text: "It’s in force." } },
     { selector: "[role=status]", message: "It’s in force." }
   ),
+])
+
+const changed = (index: number): DraftWords["groups"][number] => ({
+  id: `person-${String(index)}`,
+  name: `Person ${String(index)}`,
+  what: "Changed",
+  parts: [{ label: "Added", entries: [`p${String(index)}@example.com`] }],
+})
+const four = {
+  ...OPENS,
+  opens: [],
+  groups: [1, 2, 3, 4].map(changed),
+}
+describeStates("The people and topics a signature covers", [
+  barRow(
+    "one that changed",
+    { words: { ...OPENS, opens: [], groups: [changed(1)] }, action: "Sign" },
+    {
+      selector: "[aria-label='People and topics'] li",
+      message: "Person 1: changedAdded: p1@example.com",
+    }
+  ),
+  barRow(
+    "a character nobody can see in a name",
+    { words: { ...four, groups: [{ ...changed(1), name: "Per\u200bson" }] } },
+    {
+      selector: "[aria-label='People and topics'] li span",
+      message: "Per\ufffdson:",
+    }
+  ),
+  barRow(
+    "more than the bar has room for",
+    { words: four, action: "Sign" },
+    { selector: "[data-next]", message: "See all 4" }
+  ),
+  {
+    state: "all of them in the list",
+    render: () => (
+      <AccessChanges
+        words={four}
+        switches={{ state: "known", tools: [] }}
+        held={false}
+        strength="passkey"
+        busy={false}
+        notice={null}
+        onSave={() => Promise.resolve()}
+        onBack={() => undefined}
+      />
+    ),
+    role: "status",
+    selector: "section",
+    message: `Sign all of this?${four.groups
+      .map(
+        ({ name, parts }) =>
+          `${name}: changedAdded: ${parts[0]?.entries.join() ?? ""}`
+      )
+      .join("")}BackSign with passkey`,
+  },
 ])
 
 const card = (over: Parameters<typeof passwordNotice>[0], failed = false) => (

@@ -206,6 +206,7 @@ describe("the gate's codes", () => {
     "item_changed",
     "old_text_not_kept",
     "event_changed",
+    "bad_recipient",
     "automation_denied",
     "unknown_script",
     "unknown_op",

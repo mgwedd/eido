@@ -3,6 +3,7 @@ import type { Intent } from "@eido/schemas"
 import MailComposer from "nodemailer/lib/mail-composer"
 import { simpleParser } from "mailparser"
 import type { UpstreamRequest, UpstreamWriter } from "./executor"
+import { withAsciiDomain } from "./recipients"
 
 // Gmail write adapters for the executor. They hold no token: the gate's write transport adds the
 // compose client's (gmail.modify) credential. Mark read, label, archive, trash and untrash use
@@ -418,7 +419,7 @@ function mailIntent(
       const groups =
         value === undefined ? [] : Array.isArray(value) ? value : [value]
       return groups.flatMap((group) =>
-        group.value.map((entry) => entry.address ?? "")
+        group.value.map((entry) => withAsciiDomain(entry.address ?? ""))
       )
     }
     const subject = mail.subject

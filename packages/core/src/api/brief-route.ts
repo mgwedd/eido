@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiBrief, CoreApiError, SourceSpan } from "@eido/schemas"
 import { getBrief, getLatestBrief, withoutSettled } from "../brief/index"
 import type { Brief, BriefLine } from "../brief/index"
+import { isCalendarDate } from "../brief/local-time"
 import { looksPaid } from "../ledger/looks-paid"
 
 /** GET /brief/latest and GET /brief/:date (#480). */
@@ -10,21 +11,6 @@ export const BRIEF_PATH = /^\/brief\/([^/]+)$/
 export type BriefRouteResult =
   | { ok: true; body: CoreApiBrief }
   | { ok: false; code: CoreApiError["error"]["code"]; message: string }
-
-const DATE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/
-
-/** True for a real calendar date written YYYY-MM-DD ("2026-02-30" is not one). */
-function isCalendarDate(value: string): boolean {
-  const match = DATE.exec(value)
-  if (match === null) return false
-  const [year, month, day] = [match[1], match[2], match[3]].map(Number)
-  const parsed = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1))
-  return (
-    parsed.getUTCFullYear() === year &&
-    parsed.getUTCMonth() === (month ?? 1) - 1 &&
-    parsed.getUTCDate() === day
-  )
-}
 
 function toLine(line: BriefLine): CoreApiBrief["lines"][number] {
   if (line.kind === "deferred") return line

@@ -732,9 +732,95 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
       ),
     }
     expect(opensAccess([closed], [other], parties)).toBe(true)
-    expect(opensAccess([rules([])], [{ ...other, lines: [] }], parties)).toBe(
-      false
-    )
+  })
+
+  describe("a group no rule names", () => {
+    const none = rules([])
+    const withKai = (change: Partial<GateAccessGroup>, id = "kai") => ({
+      ...none,
+      groups: none.groups.map((group) =>
+        group.id === "kai" ? { ...kai, ...change, id } : group
+      ),
+    })
+    const two = [...kai.match, "kai@else.example"]
+
+    it.each([
+      ["another address", withKai({ match: two })],
+      ["one address in place of another", withKai({ match: ["else.example"] })],
+      ["another name", withKai({ name: "Someone else" })],
+      ["another kind", withKai({ kind: "company" })],
+      ["another group under its name", withKai({ match: two }, "kai-2")],
+      [
+        "its name in other letters",
+        withKai({ name: ` ${kai.name.toUpperCase()}` }, "kai-2"),
+      ],
+      [
+        "other words for a topic",
+        {
+          ...none,
+          groups: none.groups.map((group) =>
+            group.id === "garden" ? { ...group, about: "everything" } : group
+          ),
+        },
+      ],
+    ])("takes a signature for %s", (_, after) => {
+      expect(opensAccess([none], [after], parties)).toBe(true)
+    })
+
+    it("takes one for two that swap their names", () => {
+      const swapped = none.groups.map((group) =>
+        group.id === "kai"
+          ? { ...group, name: greenhouse.name }
+          : group.id === "greenhouse"
+            ? { ...group, name: kai.name }
+            : group
+      )
+      expect(opensAccess([none], [{ ...none, groups: swapped }], parties)).toBe(
+        true
+      )
+    })
+
+    it("can lose an address or go, and a new one can come, with a tap", () => {
+      const wide = withKai({ match: two })
+      const without = none.groups.filter(({ id }) => id !== "kai")
+      expect(opensAccess([wide], [none], parties)).toBe(false)
+      expect(opensAccess([none], [{ ...none, groups: without }], parties)).toBe(
+        false
+      )
+      const rowan = { ...kai, id: "rowan", name: "Rowan Hale" }
+      expect(
+        opensAccess(
+          [none],
+          [{ ...none, groups: [...none.groups, rowan] }],
+          parties
+        )
+      ).toBe(false)
+    })
+
+    it("does not come back wider after it went", () => {
+      const gone = {
+        ...none,
+        groups: none.groups.filter(({ id }) => id !== "kai"),
+      }
+      expect(opensAccess([none, gone], [none], parties)).toBe(false)
+      for (const id of ["kai", "kai-2"])
+        expect(
+          opensAccess([none, gone], [withKai({ match: two }, id)], parties)
+        ).toBe(true)
+    })
+  })
+
+  it("counts an address taken out of a group a rule closes as opening", () => {
+    const closed = rules([line("group:kai", { see: 0, hide: [] })])
+    const wide = {
+      ...closed,
+      groups: closed.groups.map((group) =>
+        group.id === "kai"
+          ? { ...group, match: [...group.match, "kai@else.example"] }
+          : group
+      ),
+    }
+    expect(opensAccess([wide], [closed], parties)).toBe(true)
   })
 
   it("counts letting earlier settings speak again as opening, and ending them as closing", () => {

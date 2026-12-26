@@ -9,6 +9,7 @@ import {
 import { readsAsWritten } from "../mail-read-back"
 import type { WrittenMail } from "../mail-read-back"
 import { sentFromApproved } from "../mail-send"
+import { withAsciiDomain } from "../recipients"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -106,7 +107,7 @@ const lower = (address: string) => address.toLowerCase()
 
 function addresses(list: readonly Address[]): string[] {
   return list
-    .map((entry) => entry.address ?? "")
+    .map((entry) => withAsciiDomain(entry.address ?? ""))
     .filter((address) => address !== "")
 }
 

@@ -11,6 +11,7 @@ import {
   ownerClock,
   proposedOn,
   splitEvents,
+  unavailableMessage,
   weekdayOf,
   type TodayEvent,
 } from "../lib/today-events"
@@ -256,4 +257,10 @@ describe("proposedOn", () => {
       expected
     )
   })
+})
+
+test("a day the calendar sync has not read is not called an empty day", () => {
+  expect(unavailableMessage("not_synced")).toBe(
+    "eido hasn't read this day from Apple Calendar."
+  )
 })

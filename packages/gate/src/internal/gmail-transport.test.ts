@@ -7,7 +7,11 @@ import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { PROTON_CONNECTOR } from "./bridge/config"
 import { createExecutor } from "./executor"
 import type { WriteTransport } from "./executor"
-import { gmailProbe, gmailWriteTransport } from "./gmail-transport"
+import {
+  gmailProbe,
+  gmailSummaries,
+  gmailWriteTransport,
+} from "./gmail-transport"
 import { BRIDGE_WRITERS } from "./bridge/writers"
 import {
   GMAIL_BATCH_MODIFY_PATH,
@@ -963,6 +967,36 @@ describe("Gmail draft and send through fake Gmail", () => {
     expect(parsed.subject).toBe("Re:")
     expect(parsed.headers.get("in-reply-to")).toBeUndefined()
     expect(parsed.headers.get("references")).toBeUndefined()
+  })
+
+  it("replies to a sender with an international domain, approved in its xn-- form", async () => {
+    const setUp = pinnedGmail(true)
+    const original = Buffer.from(
+      "From: info@xn--mller-kva.example\r\nTo: signed-sender@example.invalid\r\n\r\nOriginal body.\r\n"
+    )
+    const gmail = fakeGmailApi(
+      {},
+      {
+        "original-249": {
+          threadId: "thread-249",
+          raw: original.toString("base64url"),
+        },
+      }
+    )
+    const executor = await gmailExecutor(setUp, gmail)
+    const { intentId } = proposeIntent(setUp, {
+      kind: "email.reply",
+      connector: "gmail",
+      args: {
+        messageId: "original-249",
+        messageSha256: sha256(original),
+        replyAll: false,
+        to: ["info@xn--mller-kva.example"],
+        body: "Approved reply body.",
+      },
+    })
+    approve(setUp, intentId)
+    expect((await executor.execute(intentId)).ok).toBe(true)
   })
 
   it("sends no reply under a subject that reads as something else than it says", async () => {
@@ -2117,5 +2151,70 @@ describe("gmailProbe", () => {
       fetch: send,
     })
     expect(await probe()).toBe("unavailable")
+  })
+})
+
+describe("gmailSummaries", () => {
+  const letter = (subject: string) =>
+    Response.json({
+      payload: {
+        headers: [
+          { name: "SUBJECT", value: subject },
+          { name: "From", value: "Ada <ada@example.com>" },
+          { name: "Date", value: "Mon, 01 Oct 2029 09:00:00 +0200" },
+        ],
+      },
+    })
+
+  it("reads the headers of each message and leaves out one that is gone", async () => {
+    s = pinnedGmail(true)
+    const asked: URL[] = []
+    const found = await gmailSummaries(
+      {
+        db: s.db,
+        vault: await vaultWithToken(),
+        fetch: (input) => {
+          const url = new URL(input instanceof Request ? input.url : input)
+          asked.push(url)
+          return Promise.resolve(
+            url.pathname.endsWith("/gone")
+              ? new Response("{}", { status: 404 })
+              : letter("Slides")
+          )
+        },
+      },
+      ["m1", "gone"]
+    )
+    expect([...found]).toEqual([
+      [
+        "m1",
+        {
+          subject: "Slides",
+          from: "Ada <ada@example.com>",
+          date: "2029-10-01T07:00:00.000Z",
+        },
+      ],
+    ])
+    // Nothing of a message but these headers is asked for.
+    expect(asked[0]?.searchParams.get("format")).toBe("metadata")
+    expect(asked[0]?.searchParams.getAll("metadataHeaders")).toEqual([
+      "Subject",
+      "From",
+      "Date",
+    ])
+  })
+
+  it("fails rather than leave out a message Gmail could not answer for", async () => {
+    s = pinnedGmail(true)
+    await expect(
+      gmailSummaries(
+        {
+          db: s.db,
+          vault: await vaultWithToken(),
+          fetch: () => Promise.resolve(new Response("{}", { status: 500 })),
+        },
+        ["m1"]
+      )
+    ).rejects.toThrow("500")
   })
 })

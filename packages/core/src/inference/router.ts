@@ -111,6 +111,9 @@ function labelOf(step: Step): string {
   return "remote"
 }
 
+const mayAsk = (vendor: string, opts: CompleteOptions | undefined): boolean =>
+  opts?.outside === undefined || opts.outside.includes(vendor)
+
 /**
  * Throws `ReplyRejectedError` when the reply is empty or, for a request in JSON-schema mode, is
  * not JSON or does not match the schema. A request with no schema takes free text, so only
@@ -323,13 +326,13 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
     if (provider === "apple-on-device")
       return apple === undefined ? undefined : attempt(apple, req, opts)
     // Refuses fenced material, tools and token probabilities before anything is serialised.
-    toRemoteRequest(req)
+    toRemoteRequest(req, provider.vendor)
     // Mail reaches a vendor only from the bucket the owner signed for it.
     if (carriesProtonMail(req) && !forProtonMail)
       throw new RemoteRequestRefusedError("fenced-material")
-    // The gate resolves the vendor from the bucket it matches; `index` is the position in
-    // `[provider, ...escalateTo]`, which `chainOf` keeps even when it drops a trailing local.
-    return attempt(remote.atStep(index), req, opts)
+    // `index` is the position in `[provider, ...escalateTo]`, which `chainOf` keeps even when it
+    // drops a trailing local. The gate matches the bucket again, and refuses any other vendor.
+    return attempt(remote.atStep(index, provider.vendor), req, opts)
   }
 
   return {
@@ -344,6 +347,8 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
       }
       for (const [index, provider] of steps.entries()) {
         if (index > 0) opts?.signal?.throwIfAborted()
+        if (typeof provider === "object" && !mayAsk(provider.vendor, opts))
+          continue
         try {
           const reply = await step(
             provider,

@@ -150,6 +150,13 @@ describeStates("What a request came to, designed states", [
     message: "Couldn't send the request. Try again.",
   },
   {
+    state: "a change that may have been made",
+    render: () => render(done({ status: "unconfirmed" })),
+    role: "alert",
+    message:
+      "This may have gone through. Look at What eido did before you ask again.",
+  },
+  {
     state: "gate unreachable",
     render: () => render(done({ status: "unreachable" })),
     role: "alert",

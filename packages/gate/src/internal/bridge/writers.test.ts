@@ -3,11 +3,11 @@ import { simpleParser } from "mailparser"
 import { afterEach, describe, expect, it } from "vitest"
 import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { issueNonce, verifyApproval } from "../approvals"
-import { canonicalize } from "../canonical"
+import { canonicalize, payloadHash } from "../canonical"
 import { beginRegistration, registerCredential } from "../credentials"
 import { createExecutor } from "../executor"
 import type { WriteRequest } from "../executor"
-import { propose } from "../intents"
+import { intentStatus, propose } from "../intents"
 import {
   BODY_MARKER,
   MAIL_OPS,
@@ -312,6 +312,25 @@ describe("Bridge writers through the executor", () => {
     expect(w.fake.sent).toHaveLength(1)
   })
 
+  it("sends nothing for an entry with two addresses that was stored before the gate checked them", async () => {
+    const w = await world()
+    const id = w.propose(hello)
+    const stored: Intent = {
+      ...hello,
+      args: {
+        ...hello.args,
+        to: ["guest@example.invalid\n\n,evil@example.invalid"],
+      },
+    }
+    w.db
+      .prepare("UPDATE intents SET payload_json=?, payload_hash=? WHERE id=?")
+      .run(canonicalize(stored), payloadHash(stored), id)
+    approve(w, id)
+    expect(await w.run(id)).toEqual({ ok: false, code: "bad_recipient" })
+    expect(w.fake.smtpCommands).toEqual([])
+    expect(intentStatus(w.db, id)?.state).toBe("failed")
+  })
+
   it.each([
     ["the connection breaks after the message", { afterData: "drop" }],
     [
@@ -467,6 +486,29 @@ describe("Bridge writers through the executor", () => {
     const data = w.fake.sent[0]?.data ?? ""
     expect(data).toContain("lorem ipsum")
     expect(data).not.toContain("planted-body-5e1c")
+  })
+
+  it("replies to a sender whose domain is in another alphabet", async () => {
+    const raw = rawMessage({
+      messageId: "<umlaut@example.invalid>",
+      subject: "Plans",
+      body: "lorem ipsum",
+      replyTo: "info@müller.example",
+      to: USER,
+    })
+    const w = await world(protonManifest(), [{ uid: 9, raw, flags: [] }])
+    const id = w.propose(
+      sample("email.reply", {
+        messageId: "<umlaut@example.invalid>",
+        messageSha256: rawSha256(raw),
+        replyAll: false,
+        to: ["info@xn--mller-kva.example"],
+        body: BODY_MARKER,
+      })
+    )
+    approve(w, id)
+    expect(await w.run(id)).toMatchObject({ ok: true })
+    expect(w.fake.sent[0]?.to).toEqual(["info@xn--mller-kva.example"])
   })
 
   it("sends no reply when only a planted message carries the id", async () => {

@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "vitest"
-import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
+import type { IntentProposal } from "@eido/gate"
 import { attachment, ingest, mail } from "../context/context.test-support"
 import { proposeIntents } from "./propose"
 import type { ProposalRequest } from "./propose"
@@ -101,6 +106,34 @@ describe("proposeIntents", () => {
     )
     expect(h.gate.proposals.map((p) => p.intent)).toEqual([
       { ...DRAFT, connector: "gmail" },
+    ])
+  })
+
+  test("a recipient written with a name goes to the gate as its bare address", async () => {
+    const { h, request } = await setup({
+      replies: [
+        reply([
+          {
+            ...DRAFT,
+            args: {
+              ...DRAFT.args,
+              to: ['"Varn, Cleo" <Cleo.Varn@Example.Invalid>'],
+              cc: ["Desk <desk@m\u00fcller.example>"],
+            },
+          },
+        ]),
+      ],
+    })
+    await proposeIntents({ ...request, kinds: ["email.draft"] }, h.deps)
+    expect(h.gate.proposals.map((p) => p.intent)).toEqual([
+      {
+        ...DRAFT,
+        args: {
+          ...DRAFT.args,
+          to: ["Cleo.Varn@Example.Invalid"],
+          cc: ["desk@xn--mller-kva.example"],
+        },
+      },
     ])
   })
 
@@ -272,7 +305,7 @@ describe("proposeIntents", () => {
     )
   })
 
-  test("a gate refusal without field paths names the intent, and a stored intent is not proposed again", async () => {
+  test("when the gate took a part, the rest is not asked of the model again, which could word that part anew", async () => {
     const forward = {
       kind: "email.forward",
       args: {
@@ -284,37 +317,41 @@ describe("proposeIntents", () => {
     const { h, request } = await setup({
       replies: [reply([ARCHIVE, forward]), reply([ARCHIVE, forward])],
       gate: [
-        { id: "int_a", tier: "approval", state: "pending" },
+        { id: "int_a", tier: "auto", state: "executed" },
         new GateRequestError(409, "conflict", "refused"),
-        { id: "int_b", tier: "approval", state: "pending" },
       ],
     })
     const result = await proposeIntents(request, h.deps)
-    expect(lastContent(h, 1)).toMatch(/- conflict at \$\.intents\[1\]$/)
-    expect(h.gate.proposals.map((p) => p.intent)).toEqual([
-      ARCHIVE,
-      forward,
-      forward,
-    ])
+    expect(h.completions()).toHaveLength(1)
+    expect(h.gate.proposals.map((p) => p.intent)).toEqual([ARCHIVE, forward])
+    expect(failureRows(h)[0]?.["failure_codes_json"]).toBe('["conflict"]')
     expect(result).toEqual({
-      status: "proposed",
+      status: "rejected",
       intents: [
         {
           intentId: "int_a",
           kind: "email.archive",
-          status: "pending",
-          tier: "approval",
-        },
-        {
-          intentId: "int_b",
-          kind: "email.forward",
-          status: "pending",
-          tier: "approval",
+          status: "executed",
+          tier: "auto",
         },
       ],
-      retried: true,
+      retried: false,
       limited: 0,
+      reason: "part_failed",
     })
+  })
+
+  test("a gate refusal without field paths names the intent in the retry", async () => {
+    const { h, request } = await setup({
+      replies: [reply([ARCHIVE]), reply([ARCHIVE])],
+      gate: [
+        new GateRequestError(409, "conflict", "refused"),
+        { id: "int_a", tier: "approval", state: "pending" },
+      ],
+    })
+    const result = await proposeIntents(request, h.deps)
+    expect(lastContent(h, 1)).toMatch(/- conflict at \$\.intents\[0\]$/)
+    expect(result).toMatchObject({ status: "proposed", retried: true })
   })
 
   test("a kind the request was not offered is refused", async () => {
@@ -565,8 +602,47 @@ describe("proposeIntents", () => {
       }
       await expect(
         proposeIntents(request, { ...h.deps, gate })
-      ).rejects.toThrow(GateUnavailableError)
+      ).rejects.toMatchObject({ name: "GateUnavailableError" })
       expect(h.completions()).toHaveLength(1)
+    })
+
+    test("a gate that goes away after it took one intent leaves the request unconfirmed", async () => {
+      const second = {
+        kind: "email.archive",
+        args: { messageIds: ["nl-2"] },
+      }
+      const { h, request } = await setup({
+        replies: [reply([ARCHIVE, second])],
+      })
+      const gate = {
+        propose: (proposal: IntentProposal) =>
+          h.gate.proposals.length === 0
+            ? h.gate.propose(proposal)
+            : Promise.reject(new GateUnavailableError("down")),
+      }
+      await expect(
+        proposeIntents(request, { ...h.deps, gate })
+      ).rejects.toThrow(GateUnconfirmedError)
+    })
+
+    test("a gate that goes away after it refused one intent leaves nothing behind", async () => {
+      const second = {
+        kind: "email.archive",
+        args: { messageIds: ["nl-2"] },
+      }
+      const { h, request } = await setup({
+        replies: [reply([ARCHIVE, second])],
+        gate: [{ id: "int_1", tier: "forbidden", state: "rejected" }],
+      })
+      const gate = {
+        propose: (proposal: IntentProposal) =>
+          h.gate.proposals.length === 0
+            ? h.gate.propose(proposal)
+            : Promise.reject(new GateUnavailableError("down")),
+      }
+      await expect(
+        proposeIntents(request, { ...h.deps, gate })
+      ).rejects.toMatchObject({ name: "GateUnavailableError" })
     })
 
     test("a model server error rejects instead of retrying", async () => {

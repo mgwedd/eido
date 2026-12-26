@@ -54,6 +54,16 @@ describe("replyRecipients", () => {
     ).toEqual({ to: ["bob@example.com"], cc: [] })
   })
 
+  test("an international domain is written as it is sent, so the gate takes it", () => {
+    expect(
+      replyRecipients(
+        [at("from", "info@m\u00fcller.example")],
+        false,
+        "assistant@example.com"
+      )
+    ).toEqual({ to: ["info@xn--mller-kva.example"], cc: [] })
+  })
+
   test("a reply to the assistant's own message has no recipient", () => {
     expect(
       replyRecipients(

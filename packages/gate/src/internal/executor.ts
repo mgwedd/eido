@@ -35,6 +35,7 @@ import {
   clearConnectorSessionUnavailable,
   markConnectorSessionUnavailable,
 } from "./connector-health"
+import { recipientErrors } from "./recipients"
 import { appleDestination } from "./apple/destinations"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
 import { thingsDestination } from "./things/destinations"
@@ -842,6 +843,9 @@ export function createExecutor(
       )
         return refuse(id, direction, "invalid_restore_source")
     }
+    // Stored before the gate checked its recipients: an entry may hold more than the owner saw.
+    if (direction === "execute" && recipientErrors(intent).length > 0)
+      return fail(id, direction, "bad_recipient")
     // Stored pre-binding email intents have no authenticated destination; refuse rather than
     // redirect them after another connector is pinned or the original is disabled.
     if (intent.kind.startsWith("email.") && !("connector" in intent))

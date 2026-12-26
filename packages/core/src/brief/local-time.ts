@@ -35,6 +35,21 @@ export function localParts(now: Date, timezone: string): LocalParts {
   }
 }
 
+const DATE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/
+
+/** True for a real calendar date written YYYY-MM-DD ("2026-02-30" is not one). */
+export function isCalendarDate(value: string): boolean {
+  const match = DATE.exec(value)
+  if (match === null) return false
+  const [year, month, day] = [match[1], match[2], match[3]].map(Number)
+  const parsed = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1))
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === (month ?? 1) - 1 &&
+    parsed.getUTCDate() === day
+  )
+}
+
 const DAY_MS = 86_400_000
 
 function dayNumber(date: string): number {

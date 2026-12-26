@@ -1,7 +1,7 @@
 import Foundation
 
 /// The parts of core's `POST /api/core/ask` response (`CoreApiAskResponse`) the app shows.
-/// Fields the app does not show (citation excerpts, settings proposals) are not decoded.
+/// Fields the app does not show (citation excerpts, what a settings proposal says of itself) are not decoded.
 struct AskAnswer: Decodable, Equatable, Sendable {
     enum Status: String, Decodable, Sendable { case answered, noMatch = "no_match", refused }
 
@@ -18,11 +18,25 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     /// Changes core offers to propose, each a validated intent. Absent from a core that sends none.
     /// Nothing runs when one is shown: proposing queues it for the owner's signed approval.
     let followUps: [FollowUp]?
+    /// Set when the question was a request for a change: what was proposed, or what core asks first.
+    var proposalResult: ProposalResult?
+    /// Changes to eido's own settings that core put together. None is made until the owner confirms it.
+    var proposals: [SettingsProposal]?
 
     /// Schema `ask-follow-up`. The intent is passed back to core untouched.
     struct FollowUp: Decodable, Equatable, Sendable {
         let label: String
         let intent: JSONValue
+    }
+
+    /// Schema `ask-settings-proposal`: which setting it would change, and how that is signed.
+    struct SettingsProposal: Decodable, Equatable, Sendable {
+        struct Ceremony: Decodable, Equatable, Sendable {
+            let purpose: String
+            let target: String
+        }
+
+        let ceremony: Ceremony
     }
 
     /// Schema `ask-route`. A value this app does not know reads as `search`, so a newer core
@@ -70,10 +84,27 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     }
 }
 
+/// Something a search found, sent before the answer's first word (`AskFound`).
+struct AskFoundItem: Decodable, Equatable, Sendable {
+    let documentId: String
+    let source: String
+    /// Absent when its text looks like it tried to give instructions.
+    let title: String?
+}
+
 struct AskRequest: Encodable, Sendable {
     let question: String
     /// The thread the question continues. Omitted, core uses its default thread.
     let conversationId: String?
+    /// True for a question the owner spoke, left out for a typed one. Core then lets no change that
+    /// comes of it run by itself: each waits for a press.
+    let spoken: Bool?
+    /// This question's own name, a random UUID in lower case, by which it can be stopped. The same
+    /// question sent again has the same one, and core then carries out nothing twice.
+    let askId: String?
+    /// The AIs outside eido that the owner agreed to on this iPhone. Always sent, also when there are none:
+    /// left out, the settings on the Mac alone would decide.
+    let outside: [String]
 }
 
 /// Body of core's `POST /api/core/intents` (`GateIntentProposal`): one proposed write. Core takes
@@ -89,6 +120,7 @@ struct IntentProposalResult: Decodable, Equatable, Sendable {
 
     let id: String
     let tier: Tier
+    let state: String
 }
 
 /// The parts of core's `GET /api/core/conversations` response (`CoreApiConversationList`) the app

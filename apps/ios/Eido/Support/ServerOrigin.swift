@@ -8,6 +8,12 @@ struct ServerOrigin: Equatable, Sendable {
     let host: String
     let port: Int?
 
+    /// A host the app itself names.
+    init(host: String) {
+        self.host = host
+        port = nil
+    }
+
     /// Accepts `https://host[:port]` or a bare `host[:port]`. Nil for any other scheme, a path,
     /// query, fragment or credentials.
     init?(parsing input: String) {

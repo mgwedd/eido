@@ -107,7 +107,7 @@ describe("connectorProblem", () => {
         }),
         NOW
       )?.why
-    ).toBe("An eido update changed how it reads Bank.")
+    ).toBe("An eido update changed its rules for Bank.")
   })
 
   test("a connector turned off for no reason the gate gives offers no step it cannot take", () => {

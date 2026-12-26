@@ -32,6 +32,7 @@ import {
   type AlteredLoad,
   type Notice,
 } from "@/lib/altered-approval"
+import { saysMore } from "@/lib/approval/about"
 import { signApproval, type ApprovalFailure } from "@/lib/approval/sign"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { exact } from "@/lib/replies/plain"
@@ -215,10 +216,11 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
     if (
       altered.approved?.cut ||
       injection !== undefined ||
-      rationale !== undefined
+      rationale !== undefined ||
+      saysMore(prepared.value)
     ) {
-      // Too long to show whole here, or the gate warns of something that is not on screen (ADR
-      // 0024): nothing is signed unseen.
+      // Too long to show whole here, or the gate says something that is not on screen (ADR 0024):
+      // nothing is signed unseen.
       setAction({ status: "idle" })
       return open("waiting", { intent: prepared.value.intentId })
     }

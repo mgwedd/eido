@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiError",
-  "description": "Body of a non-2xx response from core's HTTP API. `fields` carries one entry per invalid field for code invalid; `referencedBy` names the tables that reference an entity for code entity_in_use. invalid_transition: the obligation is not in a state the requested change applies to, or an Ask thread's collection is archived, so the question was not answered. connector_paused: the connector the request needs is paused or disabled, so nothing was proposed. no_draft: the model produced no usable draft. draft_exists (409): the thread already has a live draft, so the text sent was not proposed; `live` names that intent, for the owner to sign or reject. gate_refused (422): the gate refused or policy-rejected the proposal, so nothing is pending. rate_limited (429): this hour's proposals are used up, so nothing was proposed. unauthenticated (401): the request carries no valid role assertion. forbidden (403): the assertion lacks the permission the route needs. entity_required: the request needs an entity, names none, and the owner has no default entity to use. unsupported_format: the uploaded file's type is not one core parses in v1, so nothing was stored.",
+  "description": "Body of a non-2xx response from core's HTTP API. `fields` carries one entry per invalid field for code invalid; `referencedBy` names the tables that reference an entity for code entity_in_use. invalid_transition: the obligation is not in a state the requested change applies to, or an Ask thread's collection is archived, so the question was not answered. gate_unavailable (503): the gate could not be reached, so nothing was proposed. unconfirmed (503): a proposal was sent to the gate and what became of it is not known, or the request failed after one was taken: the change may wait, or may have been made, so the request must not simply be sent again. connector_paused: the connector the request needs is paused or disabled, so nothing was proposed. no_draft: the model produced no usable draft. draft_exists (409): the thread already has a live draft, so the text sent was not proposed; `live` names that intent, for the owner to sign or reject. value_changed (409): the field to confirm no longer holds the value the owner was shown, so nothing was confirmed. gate_refused (422): the gate refused or policy-rejected the proposal, so nothing is pending. rate_limited (429): this hour's proposals are used up, so nothing was proposed. unauthenticated (401): the request carries no valid role assertion. forbidden (403): the assertion lacks the permission the route needs. entity_required: the request needs an entity, names none, and the owner has no default entity to use. unsupported_format: the uploaded file's type is not one core parses in v1, so nothing was stored.",
   "type": "object",
   "properties": {
     "error": {
@@ -23,10 +23,12 @@
             "busy",
             "rate_limited",
             "gate_unavailable",
+            "unconfirmed",
             "gate_refused",
             "connector_paused",
             "no_draft",
             "draft_exists",
+            "value_changed",
             "unauthenticated",
             "forbidden",
             "internal",

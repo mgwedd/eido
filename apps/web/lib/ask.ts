@@ -20,6 +20,10 @@ import { isInjectionSuspected } from "@/lib/injection"
 /** Why a question or a request got no answer when core said the model failed, and where to look. */
 export const MODEL_DOWN_TEXT = "The AI model is not answering. Check the Mac."
 
+/** A change whose outcome core does not know: asking again could make it twice. */
+export const UNCONFIRMED_TEXT =
+  "This may have gone through. Look at What eido did before you ask again."
+
 /** A turn in flight, one that was stopped or failed, or one whose connection dropped. */
 export type PendingAsk =
   | {
@@ -36,7 +40,11 @@ export type PendingAsk =
       text: string
       found?: readonly FoundItem[]
     }
-  | { status: "error"; question: string; reason: "busy" | "other" }
+  | {
+      status: "error"
+      question: string
+      reason: "busy" | "unconfirmed" | "other"
+    }
   | {
       status: "dropped"
       question: string
@@ -64,7 +72,7 @@ export type AskLoad =
  * was found and the provisional text as it is written, and the returned value is the checked
  * answer, which replaces whatever the stream showed. A plain JSON answer is read without it.
  * A question goes to the Main thread unless `conversationId` names another thread. `askId`, a
- * random UUID, is the name `stopAnswer` stops it by.
+ * random UUID, is the name `stopAnswer` stops it by, and the same one again gets the first answer.
  */
 export async function loadAnswer(
   question: string,

@@ -52,23 +52,71 @@ enum AskPresentation {
         result.status == .answered ? result.followUps ?? [] : []
     }
 
-    /// The web screen that shows a proposed intent: the approval queue when the owner must sign
-    /// it, Activity when the gate ran it on its own policy. Nil for a forbidden intent, which was
-    /// not stored and has nothing to open.
-    static func destination(for result: IntentProposalResult) -> WebDestination? {
-        switch result.tier {
-        case .approval: .queue
-        case .auto: .activity
-        case .forbidden: nil
+    /// The setting a proposed change is about, named here and not in core's words.
+    static func title(of proposal: AskAnswer.SettingsProposal) -> String {
+        if let name = connector(of: proposal) { return KnownConnector.name(name) }
+        return switch proposal.ceremony.target {
+        case "inference-routes": "AI model"
+        case "settings-tools": "Settings tools"
+        case "file-roots": "Folders"
+        default: "A setting"
         }
     }
+
+    /// The connection whose new rules a proposed change asks to allow. Its card here lists all of them.
+    static func connector(of proposal: AskAnswer.SettingsProposal) -> String? {
+        proposal.ceremony.purpose == "manifest.pin" ? proposal.ceremony.target : nil
+    }
+
+    /// Said of every other change to a setting. This app has no card that lists all it would do, so it
+    /// offers no button for one.
+    static let confirmedOnMac = "Nothing has changed. To read all it changes and confirm it, ask for it in eido on your Mac."
+
+    /// Whether an answer proposes a change that only eido on the Mac can confirm.
+    static func hasChangeForMac(_ result: AskAnswer) -> Bool {
+        (result.proposals ?? []).contains { connector(of: $0) == nil }
+    }
+
+    /// What became of a proposed intent: it waits for the owner, or the gate ran it on its own
+    /// policy. A forbidden intent was not stored, so there is nothing to open.
+    static func outcome(of result: IntentProposalResult) -> AskModel.Proposal {
+        switch result.tier {
+        case .approval: .waiting(result.id)
+        case .auto: .ran(result.id)
+        case .forbidden: .failed
+        }
+    }
+
+    static let stopped = "Stopped. If this asked for a change, it may have gone through."
 
     /// The plain sentence for a failed question, shown and spoken.
     static func message(for failure: AskModel.Failure) -> String {
         switch failure {
-        case .offline: "Ask needs a connection to the Mac."
-        case .modelUnavailable: "Ask could not reach the local model. Check the Mac and try again."
-        case .refused: "Eido refused this question. Try again."
+        case .offline: "Can't reach your Mac."
+        case .modelUnavailable: "eido could not answer. The AI on your Mac may still be starting."
+        case .refused: "eido turned this question down. Try again."
+        case .unclear: ProposalWords.unclear
+        }
+    }
+
+    /// What VoiceOver says once a question has its answer. Nil while it is on its way, for an answer read
+    /// back from before, and for one the voice reads aloud itself.
+    static func announcement(for entry: AskModel.Entry) -> String? {
+        guard !entry.isSpoken else { return nil }
+        if let request = entry.request {
+            switch request.step {
+            case .sending: return nil
+            case .failed(let text): return text
+            case .unclear: return ProposalWords.unclear
+            case .answered(let result):
+                return ProposalQuestion(result)?.text ?? ProposalWords.nothing(result)
+                    ?? [ProposalWords.summary(result.intents), ProposalWords.rest(result)].compactMap(\.self).joined(separator: ". ")
+            }
+        }
+        switch entry.state {
+        case .answered(let answer): return SpokenText.make(from: answer)
+        case .failed(let failure): return message(for: failure)
+        case .pending, .streaming, .restored, .stopped: return nil
         }
     }
 
@@ -82,33 +130,35 @@ enum AskPresentation {
 
     /// A citation's one-line label: its title, else where it came from.
     static func label(for citation: AskAnswer.Citation) -> String {
-        if let title = citation.title, !title.isEmpty { return title }
-        return citation.source
+        if let title = citation.title, !title.isEmpty { return ApprovalText.line(title) }
+        return DocumentText.place(citation.source)
     }
 
     // MARK: Search snippets
 
     /// Core marks matched text in a snippet between U+E000 and U+E001 (private-use characters).
-    static let matchStart: Character = "\u{E000}"
-    static let matchEnd: Character = "\u{E001}"
+    static let matchStart: Unicode.Scalar = "\u{E000}"
+    static let matchEnd: Unicode.Scalar = "\u{E001}"
 
-    /// The snippet as styled text, with each matched run in bold. Markers never show.
+    /// The snippet as one line of styled text, with each matched run in bold. Markers never show.
     static func highlighted(snippet: String) -> AttributedString {
         var result = AttributedString()
         var bold = false
-        var run = ""
+        var run = String.UnicodeScalarView()
         func flush() {
             guard !run.isEmpty else { return }
-            var piece = AttributedString(run)
+            var piece = AttributedString(ApprovalText.line(String(run)))
             if bold { piece.inlinePresentationIntent = .stronglyEmphasized }
             result.append(piece)
-            run = ""
+            run = String.UnicodeScalarView()
         }
-        for character in snippet {
-            switch character {
+        for scalar in snippet.unicodeScalars {
+            switch scalar {
             case matchStart: flush(); bold = true
             case matchEnd: flush(); bold = false
-            default: run.append(character)
+            // It is cut out of a longer text, whose lines run on here.
+            case "\n", "\r": run.append(" ")
+            default: run.append(scalar)
             }
         }
         flush()

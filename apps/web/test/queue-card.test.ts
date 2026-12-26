@@ -253,6 +253,35 @@ describe("Things cards", () => {
     )
   })
 
+  test("new tags and a saved draft say what they take away", () => {
+    for (const [tags, value] of [
+      [["Boat", "Errand"], "Boat, Errand"],
+      [[], "None"],
+    ])
+      expect(card("things.update_todo", { id: "t1", tags })?.fields[1]).toEqual(
+        {
+          label: "Tags",
+          value,
+          remark: "This replaces all the tags the to-do has now",
+        }
+      )
+    expect(
+      card("things.add_todo", { title: "Order rope", tags: ["Boat"] })?.fields
+    ).toContainEqual({ label: "Tags", value: "Boat" })
+    expect(
+      card("email.send", {
+        to: ["ada@example.com"],
+        subject: "Slides",
+        body: "Hi",
+        draftId: "d1",
+      })?.fields
+    ).toContainEqual({
+      label: "Saved draft",
+      value: "d1",
+      remark: "Sending uses up this draft, so it leaves your drafts",
+    })
+  })
+
   test("days read as days, and one that is over says so", () => {
     expect(
       card("things.schedule_todo", { id: "t1", when: "2026-10-17" })?.fields[1]

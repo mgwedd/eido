@@ -48,6 +48,12 @@ struct WireFormatTests {
         #expect(String(decoding: json, as: UTF8.self).hasPrefix(#"{"type":"eido.device.create","#))
     }
 
+    @Test("a login has a type of its own, so its signature never passes for an approval")
+    func loginType() {
+        let json = WireFormat.clientDataJSON(type: .login, challenge: "abc", origin: "https://eido.example.invalid")
+        #expect(String(decoding: json, as: UTF8.self).hasPrefix(#"{"type":"eido.device.login","#))
+    }
+
     @Test("the signed message is authenticator data followed by the hash of the client data")
     func signedMessage() throws {
         let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid:8443"))

@@ -367,7 +367,7 @@ describe("the text of a message with parts of both kinds", () => {
       ),
     })
     expect(text).toBe(
-      "Subject: Lunch menu\n\nEido could not read this message. Open it in your mail app."
+      "Subject: Lunch menu\n\neido could not read this message. Open it in your mail app."
     )
   })
 
@@ -404,7 +404,7 @@ describe("the text of a message with parts of both kinds", () => {
 
 // The long messages take seconds on a busy machine.
 describe("htmlToText on what a stranger can write", { timeout: 30_000 }, () => {
-  const cut = /(?:^|\n\n)\[The rest is too long for Eido to read\.\]$/
+  const cut = /(?:^|\n\n)\[The rest is too long for eido to read\.\]$/
 
   test.each(["b", "div", "table><tr><td", "ul><li", "blockquote", "a href=x"])(
     "<%s> in itself without end keeps the text inside",
@@ -573,7 +573,7 @@ describe("readMessage", () => {
     subject: "Lunch",
     from: [{ name: "Ada Example", address: "ada@example.com" }],
     date: "2026-10-05T10:00:00.000Z",
-    text: "Eido could not read this message. Open it in your mail app.",
+    text: "eido could not read this message. Open it in your mail app.",
     attachments: [],
   }
 

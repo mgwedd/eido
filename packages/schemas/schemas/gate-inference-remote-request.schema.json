@@ -39,6 +39,10 @@
       "additionalProperties": false
     },
     "maxTokens": { "type": "integer", "minimum": 1, "maximum": 8192 },
+    "vendor": {
+      "$ref": "inference-vendor.schema.json",
+      "description": "The vendor core chose, which is the one the question may go to. The gate matches the bucket again and refuses the request when the step it finds belongs to another vendor."
+    },
     "step": {
       "type": "integer",
       "minimum": 0,
@@ -46,6 +50,6 @@
       "description": "Which provider of the matching bucket answers: 0 is its provider, n is escalateTo[n - 1]. Omitted means 0. The gate refuses a step the bucket lacks or one that is not a vendor, and applies the same checks to every step (ADR 0012, escalation amendment)."
     }
   },
-  "required": ["kind", "system", "messages"],
+  "required": ["kind", "system", "messages", "vendor"],
   "additionalProperties": false
 }

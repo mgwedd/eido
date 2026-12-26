@@ -6,6 +6,7 @@ import {
   validateGateIntentHistory,
   validateGatePendingIntentList,
   validateGatePrepareApproval,
+  type CoreApiConfirmExtractionRequest,
   type GateDecisionRequest,
   type GateDecisionResult,
   type GateEditRequest,
@@ -18,6 +19,7 @@ import {
   stillAsShown,
   type ApprovalResult,
 } from "@/lib/approval/sign"
+import type { ConfirmFieldCardData } from "@/lib/queue/card"
 import type { PendingIntent } from "@/lib/today"
 
 const APPROVALS_URL = "/api/gate/approvals"
@@ -323,27 +325,29 @@ export async function editIntent(
 
 /**
  * Keeps the owner's answer about a field eido read. Core keeps it as a fact and then the gate closes
- * the question, so the gate is asked first whether the question is still the one on screen.
+ * the question, so the gate is asked first whether the question is still the one on screen. Core
+ * refuses when it holds another value by now, unless `correction` takes its place.
  */
 export async function confirmFieldIntent(
   shown: GatePrepareApproval,
-  extractionId: string | number,
-  field: string,
-  value?: unknown
+  { extractionId, field, value }: ConfirmFieldCardData,
+  correction?: string
 ): Promise<ApprovalResult<GateDecisionResult>> {
   const held = await stillAsShown(shown)
   if (!held.ok) return held
   try {
     const coreRes = await tracedFetch(
-      `/api/core/extractions/${encodeURIComponent(String(extractionId))}/confirm`,
+      `/api/core/extractions/${encodeURIComponent(extractionId)}/confirm`,
       {
         method: "POST",
         cache: "no-store",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           field,
-          ...(value !== undefined ? { value } : {}),
-        }),
+          ...(correction === undefined
+            ? { shown: value }
+            : { value: correction }),
+        } satisfies CoreApiConfirmExtractionRequest),
       }
     )
     if (!coreRes.ok) {

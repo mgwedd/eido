@@ -14,7 +14,7 @@ import type {
   GateTapRequest,
 } from "@eido/schemas"
 import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
-import type { PreparedApproval, TapResult } from "../approvals"
+import type { TapResult } from "../approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { EIDO } from "../decisions/places"
@@ -32,14 +32,23 @@ import { proposeDraftDiscard } from "../draft-discard"
 import { resolveUnknownOutcome } from "../resolve-unknown"
 import { worstOutcome } from "../push-notify"
 import type { Clock } from "../sessions"
+import { aboutApproval } from "./about"
 import { notRunOutcome } from "./execution-outcome"
 import type { NotRunOutcome } from "./execution-outcome"
 import { unaskedNow } from "./retry-tier"
 import { approvalRefused, jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
-/** The prepare response for an intent issueNonce just prepared. */
-export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
+/**
+ * Prepares an intent for approval: its payload with a fresh nonce, and what the gate can say beside
+ * it. That is read first, since it can take a while, and an intent's payload never changes.
+ */
+export async function prepare(state: PhoneState, id: string): Promise<Reply> {
+  const about =
+    intentSummary(state.db, id)?.state === "pending"
+      ? await aboutApproval(state.db, state.about ?? {}, id)
+      : undefined
+  const approval = issueNonce(state.db, id)
   if (!approval.ok) {
     return approval.code === "not_found"
       ? apiError(404, "not_found", "no such intent")
@@ -71,6 +80,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
     confirm: card.confirm,
+    ...(about === undefined ? {} : { about }),
   }
   return { status: 200, body }
 }
@@ -410,7 +420,7 @@ export async function edit(
     return apiError(status, code, detail)
   }
   state.push?.notifyPending()
-  return prepared(state, issueNonce(state.db, result.intentId))
+  return prepare(state, result.intentId)
 }
 
 export async function discardDraft(

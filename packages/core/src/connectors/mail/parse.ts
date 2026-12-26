@@ -131,7 +131,7 @@ export async function parseMessage(
 /** The kind of a message whose text could not be read. No part of Eido takes it for mail to act on. */
 export const UNREAD_MIME = "application/x-eido-mail-not-read"
 const UNREAD_TEXT =
-  "Eido could not read this message. Open it in your mail app."
+  "eido could not read this message. Open it in your mail app."
 
 const MAX_HEAD_BYTES = 256 * 1024
 const MAX_HEAD_LINES = 1000

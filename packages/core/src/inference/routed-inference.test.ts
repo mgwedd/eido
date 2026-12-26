@@ -396,6 +396,30 @@ describe("routed inference through the real gate", () => {
     expect(inferenceAudit(world.gate)).toEqual([])
   }, 30_000)
 
+  it("stays on the Mac when the list changed to another vendor after core read it", async () => {
+    const world = await setup(
+      vendorAnswers({ [OPENAI_PATH]: openaiOk("must not be asked") })
+    )
+    await signKey(world, "anthropic")
+    await signKey(world, "openai")
+    await sign(world, [bucket(openai)])
+    const client = createRoutedClient({
+      local: world.local,
+      remote: createRemoteClient(world.gate.inference),
+      routes: () => Promise.resolve({ buckets: [bucket(anthropic)] }),
+    })
+
+    const result = await client.complete(planRequest(), {
+      outside: ["anthropic"],
+    })
+
+    expect(result.text).toBe(LOCAL_TEXT)
+    expect(world.vendor.seen).toEqual([])
+    expect(readRemoteCalls(world.gate.controlDb)).toMatchObject([
+      { vendor: null, outcome: "refused:no_assignment" },
+    ])
+  }, 30_000)
+
   it("refuses a vendor call for an ineligible kind even under a signed list and a key, and keeps the request local", async () => {
     const world = await setup(() => anthropicOk("must not be asked"))
     await signKey(world, "anthropic")
@@ -413,6 +437,7 @@ describe("routed inference through the real gate", () => {
         kind: "ask.answer",
         system: "You answer.",
         messages: [{ role: "user", content: "What is due Friday?" }],
+        vendor: "anthropic",
       })
       .catch((error: unknown) => error)
     expect(direct).toBeInstanceOf(RemoteInferenceError)

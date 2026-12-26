@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import { GateUnconfirmedError } from "@eido/gate"
 import type { AppleClient, IntentClient } from "@eido/gate"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import type { AppleCalendarSelection } from "../connectors/apple-calendar/config"
@@ -70,14 +71,20 @@ export interface ProposalPicks {
   thingsList?: string
 }
 
-/**
- * With `signal`, a stopped request proposes nothing more. What the gate had accepted by then stays
- * there, so the request ends with those intents; with none it rejects with the signal's reason.
- */
+export interface ProposerOptions {
+  /** The owner said the text aloud, so whatever it proposes waits for them. */
+  spoken?: boolean
+  /**
+   * A stopped request proposes nothing more. What the gate had accepted by then stays there, so the
+   * request ends with those intents; with none it rejects with the signal's reason.
+   */
+  signal?: AbortSignal
+}
+
 export type Proposer = (
   text: string,
   picks?: ProposalPicks,
-  signal?: AbortSignal
+  options?: ProposerOptions
 ) => Promise<ProposalOutcome>
 
 /** `gate` that refuses to be asked once `signal` aborts. */
@@ -94,7 +101,7 @@ function untilStopped(
 }
 
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text, picks = {}, signal) => {
+  return async (text, picks = {}, { spoken = false, signal } = {}) => {
     const { connector, appleCalendar, appleReminderList, thingsList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
@@ -107,6 +114,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
       {
         id: `proposal-${randomUUID()}`,
         text,
+        spoken,
         ...(connector === undefined ? {} : { emailConnector: connector }),
         ...(appleCalendar === undefined ? {} : { appleCalendar }),
         ...(appleReminderList === undefined ? {} : { appleReminderList }),
@@ -133,7 +141,11 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
         onProposed: (intent) => accepted.push(intent),
       }
     ).catch((error: unknown) => {
+      // Only the stop itself ends it well. When the gate gave no clear answer, one more may have run
+      // than the ones it accepted.
+      const cause = error instanceof GateUnconfirmedError ? error.cause : error
       if (signal?.aborted !== true || accepted.length === 0) throw error
+      if (cause !== signal.reason) throw error
       return {
         status: "proposed",
         intents: accepted,

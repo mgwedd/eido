@@ -192,6 +192,7 @@ export function refusalText(reason: Refusal, undone: Undone): string {
   switch (reason) {
     case "unreachable":
     case "unreadable":
+    case "unconfirmed":
       // The answer may have been lost on its way, so only what needs a signature surely did not run.
       return undone === "sent" || undone === "archived"
         ? `Can't reach eido. ${nothing} Try again.`

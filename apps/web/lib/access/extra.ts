@@ -62,7 +62,7 @@ export const putBack = (
  * What the owner could switch off before there were rules, in words. No one can add to the list any
  * more: the gate only reads that old setting.
  */
-const TOOLS: Readonly<Record<string, string>> = {
+export const TOOLS: Readonly<Record<string, string>> = {
   approvals_waiting: "seeing what waits for you",
   proposal_status: "seeing how a change ended",
   connector_health: "seeing which apps work",

@@ -1,6 +1,7 @@
 import {
   validateIntent,
   type ConfirmFieldIntent,
+  type GateApprovalAboutEvent,
   type GateRejectReason,
 } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
@@ -177,13 +178,20 @@ function dayText(text: string): string {
 
 const pad = (value: number) => String(value).padStart(2, "0")
 
-/** Said beside a day to schedule for that is over on this device: approving still runs as signed. */
-function passedRemark(
+/**
+ * What a value does beyond what it says: tags and a draft take something away, and a day to schedule
+ * for may be over on this device, though approving still runs as signed.
+ */
+function remarkOn(
   kind: string,
   key: string,
   value: unknown,
   now: Date
 ): string | undefined {
+  if (kind === "things.update_todo" && key === "tags")
+    return "This replaces all the tags the to-do has now"
+  if (kind === "email.send" && key === "draftId")
+    return "Sending uses up this draft, so it leaves your drafts"
   if (!isThings(kind) || key !== "when") return undefined
   if (typeof value !== "string" || !DATE_ONLY.test(value)) return undefined
   const today = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
@@ -568,7 +576,7 @@ function fieldsOf(
       return { label: "When", value: when }
     const value = args[key]
     const source = Object.hasOwn(SOURCES, key) ? SOURCES[key] : undefined
-    const remark = passedRemark(kind, key, value, now)
+    const remark = remarkOn(kind, key, value, now)
     const files = key === "attachments" ? filesOf(value) : undefined
     if (files !== undefined)
       return {
@@ -616,6 +624,19 @@ export function restOfFields(
   const parsed = parsePayload(payload)
   return parsed === undefined ? [] : fieldsOf(kind, parsed, new Date(), drawn)
 }
+
+/** An event the gate describes beside a payload, in the words and the order a new one is shown in. */
+export const eventFields = (event: GateApprovalAboutEvent): CardField[] =>
+  fieldsOf(
+    "calendar.create",
+    { args: { ...event }, beside: {} },
+    new Date()
+  ).map((field) =>
+    field.label === LABELS["guests"] ? { ...field, label: "Guests" } : field
+  )
+
+/** A moment in the device's zone, with the zone named. */
+export const momentText = (iso: string): string => timeText("", "at", iso, {})
 
 /** "Gmail": the account a payload is carried out by; null when it names none. */
 export const accountIn = (kind: string, payload: string): string | null =>

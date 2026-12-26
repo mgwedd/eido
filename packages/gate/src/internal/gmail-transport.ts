@@ -28,6 +28,9 @@ import {
   sendOutcomeUnknown,
   sentFromApproved,
 } from "./mail-send"
+import { mailSummary } from "./mail-summary"
+import type { MailSummary } from "./mail-summary"
+import { withAsciiDomain } from "./recipients"
 import { authorizedCall } from "./vault/authorized-call"
 import { connectorRevocationDeps, refreshGoogleToken } from "./oauth-refresh"
 import { ConnectorDisabledError, GrantRevokedError } from "./vault/revocation"
@@ -68,7 +71,7 @@ function messageReadUrl(
   db: DatabaseSync,
   connector: string,
   messageId: string,
-  format: "minimal" | "raw" = "minimal"
+  format: "minimal" | "raw" | "metadata" = "minimal"
 ): string {
   const manifest = getPinnedManifest(db, connector)
   const pinned = (manifest?.operations ?? []).some(
@@ -119,6 +122,16 @@ function profileReadUrl(db: DatabaseSync, connector: string): string {
   )
   if (!pinned || !hostAllowed) throw new Error("unpinned Gmail profile route")
   return `https://${GMAIL_HOST}${PROFILE_PATH_PATTERN}`
+}
+
+/** An answer from Gmail that is not a success, and was not retried. */
+class GmailStatusError extends Error {
+  readonly status: number
+  constructor(method: string, status: number) {
+    super(`gmail ${method} failed with ${String(status)}`)
+    this.name = "GmailStatusError"
+    this.status = status
+  }
 }
 
 /**
@@ -195,8 +208,66 @@ async function call(
       throw sendOutcomeUnknown(
         `gmail send ended with ${String(response.status)}`
       )
-    throw new Error(`gmail ${init.method} failed with ${response.status}`)
+    throw new GmailStatusError(init.method, response.status)
   }
+}
+
+/** Messages asked about at once, so a long list neither waits for each nor floods Gmail. */
+const SUMMARY_BATCH = 10
+const SUMMARY_HEADERS = ["Subject", "From", "Date"]
+
+/** The headers in a metadata answer, by lower-case name. */
+function headersIn(message: unknown): Map<string, string> {
+  const payload = isRecord(message) ? message["payload"] : undefined
+  const list = isRecord(payload) ? payload["headers"] : undefined
+  if (!Array.isArray(list)) throw new Error("unreadable message headers")
+  const found = new Map<string, string>()
+  for (const entry of list as unknown[])
+    if (
+      isRecord(entry) &&
+      typeof entry["name"] === "string" &&
+      typeof entry["value"] === "string"
+    )
+      found.set(entry["name"].toLowerCase(), entry["value"])
+  return found
+}
+
+/**
+ * Subject, sender and date of each message, by id, for the owner to see what a change is about.
+ * Only headers are read, through the pinned messages.get route. One Gmail does not have is left out.
+ */
+export async function gmailSummaries(
+  options: Options,
+  messageIds: readonly string[]
+): Promise<Map<string, MailSummary>> {
+  const found = new Map<string, MailSummary>()
+  const query = SUMMARY_HEADERS.map((name) => `&metadataHeaders=${name}`).join(
+    ""
+  )
+  const read = async (id: string) => {
+    const url = messageReadUrl(options.db, GMAIL_CONNECTOR, id, "metadata")
+    let response: Response
+    try {
+      response = await call(options, `${url}${query}`, GMAIL_CONNECTOR, {
+        method: "GET",
+      })
+    } catch (error) {
+      if (error instanceof GmailStatusError && error.status === 404) return
+      throw error
+    }
+    const headers = headersIn(await response.json())
+    found.set(
+      id,
+      mailSummary({
+        subject: headers.get("subject"),
+        from: headers.get("from"),
+        date: headers.get("date"),
+      })
+    )
+  }
+  for (let at = 0; at < messageIds.length; at += SUMMARY_BATCH)
+    await Promise.all(messageIds.slice(at, at + SUMMARY_BATCH).map(read))
+  return found
 }
 
 /** Each message's labels before the write, read through the pinned messages.get route. */
@@ -400,7 +471,9 @@ function addressList(
   const groups =
     value === undefined ? [] : Array.isArray(value) ? value : [value]
   return groups.flatMap((group) =>
-    group.value.flatMap((entry) => (entry.address ? [entry.address] : []))
+    group.value.flatMap((entry) =>
+      entry.address ? [withAsciiDomain(entry.address)] : []
+    )
   )
 }
 

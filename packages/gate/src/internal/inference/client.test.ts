@@ -60,6 +60,7 @@ const REQUEST: GateInferenceRemoteRequest = {
   kind: "ask.plan",
   system: "lorem-system",
   messages: [{ role: "user", content: "lorem-prompt" }],
+  vendor: "openai",
 }
 
 const REPLY = {

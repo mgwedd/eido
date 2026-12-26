@@ -177,6 +177,7 @@ export function statusTime(asOf: string | undefined): Date {
   return new Date(asOf ?? 0)
 }
 
+/** Turned off for drift. `update` has the whole difference once eido has the new setup. */
 export type DriftedConnector = Connector & {
   drift: NonNullable<Connector["drift"]>
 }

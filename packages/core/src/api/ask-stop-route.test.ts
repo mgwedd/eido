@@ -105,15 +105,19 @@ describe("POST /ask/stop", () => {
         }
       })
     })
-    for (const headers of [STREAM, {}]) {
+    // An id stands for one question, so each round asks under its own.
+    for (const [askId, headers] of [
+      [ID, STREAM],
+      [ID.replace(/^./, "1"), {}],
+    ] as const) {
       const response = send(
         handler,
         "/ask",
-        { question: "Add milk", askId: ID },
+        { question: "Add milk", askId },
         headers
       )
       await vi.waitFor(() => expect(signals.at(-1)?.aborted).toBe(false))
-      await send(handler, "/ask/stop", { askId: ID })
+      await send(handler, "/ask/stop", { askId })
       expect(signals.at(-1)?.aborted).toBe(true)
       end()
       const text = await (await response).text()

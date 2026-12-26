@@ -6,13 +6,13 @@ import {
   opensAccess,
   validateGateAccessRules,
   type AccessArea,
+  type GateAccessGroup,
   type GateAccessRules,
 } from "@eido/schemas"
 import { adviceFor } from "../lib/access/advice"
 import {
   actLimit,
   besideDial,
-  changesOf,
   closePair,
   decidedBy,
   drawLine,
@@ -252,8 +252,7 @@ describe("places and names", () => {
 describe("what a change comes to", () => {
   test("invariant: opening takes the passkey, closing never does", () => {
     const view = accessView()
-    const strength = (next: GateAccessRules) =>
-      saveStrength(view, changesOf(view.rules, next))
+    const strength = (next: GateAccessRules) => saveStrength(view, next)
     expect(strength(accessRules({ dial: 4 }))).toBe("passkey")
     expect(strength(accessRules({ dial: 2 }))).toBe("tap")
     expect(strength(closePair(accessRules(), ON_GARDEN, true))).toBe("tap")
@@ -264,7 +263,19 @@ describe("what a change comes to", () => {
   })
 
   test("rules nobody could verify are signed, even to close them", () => {
-    expect(saveStrength({ verified: false }, [])).toBe("passkey")
+    const view = accessView({ verified: false })
+    expect(saveStrength(view, view.rules)).toBe("passkey")
+  })
+
+  test("a change of who or what a group in force stands for takes the passkey", () => {
+    const view = accessView()
+    const strength = (group: GateAccessGroup) =>
+      saveStrength(view, saveGroup(view.rules, group))
+    expect(strength(ROWAN)).toBe("tap")
+    expect(strength({ ...ROWAN, match: ["other@example.com"] })).toBe("passkey")
+    expect(strength({ ...GARDEN, about: "sheds" })).toBe("passkey")
+    // Someone new changes no rule in force.
+    expect(strength({ ...ROWAN, id: "kai", name: "Kai Mercer" })).toBe("tap")
   })
 
   test("the rules beside the dial are told apart: held back, and going further", () => {

@@ -599,8 +599,10 @@ describe("the email rules", () => {
       "approver"
     )
     if (!edited.ok) throw new Error(edited.code)
-    // The owner has not answered for the domain yet, so the reason stands.
-    expect(m.note(edited.intentId)).toContain("You haven't confirmed how")
+    // It is judged again, and its domain is still one they did not confirm.
+    expect(m.note(edited.intentId).split("You haven't confirmed")).toHaveLength(
+      2
+    )
     m.approve(edited.intentId)
     await m.execute(edited.intentId)
     expect(m.gmail.sent).toHaveLength(1)
@@ -1385,6 +1387,7 @@ describe("the floors under the rules", () => {
     ],
     ["one marked sensitive", { sensitivity: "sensitive" as const }],
     ["one that nothing could send", { waits: true as const }],
+    ["one said aloud", { spoken: true as const }],
   ])("hold %s", async (_, extra) => {
     const m = await made(1, { allow: ["example.com"] })
     const from = (more: Partial<ProposeInput>) =>

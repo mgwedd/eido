@@ -216,6 +216,28 @@ describe("a change altered after it was approved", slow, () => {
     expect(onSettled).not.toHaveBeenCalled()
   })
 
+  test("goes to its own card when the gate says something beside it that was not on screen", async () => {
+    gate({
+      [GET]: [ready()],
+      [RESEND]: [
+        {
+          body: {
+            ...prepared(),
+            about: {
+              version: 1,
+              notes: [{ text: "Someone it goes to is new.", warns: true }],
+            },
+          },
+        },
+      ],
+    })
+    await render(SEND)
+    press(SEND)
+    await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
+    expect(open).toHaveBeenCalledWith("waiting", { intent: NEXT_ID })
+    expect(signApproval).not.toHaveBeenCalled()
+  })
+
   test("keeps both choices after a cancelled passkey prompt", async () => {
     const calls = gate({ [GET]: [ready()], [RESEND]: [{ body: prepared() }] })
     signApproval.mockResolvedValue({

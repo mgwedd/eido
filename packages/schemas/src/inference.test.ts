@@ -323,6 +323,7 @@ describe("the remote call shapes", () => {
     kind: KIND,
     system: "Plan the question.",
     messages: [{ role: "user", content: "What is due today?" }],
+    vendor: "openai",
   }
 
   it("takes a request with the required fields and the optional ones", () => {
@@ -334,6 +335,13 @@ describe("the remote call shapes", () => {
         maxTokens: 256,
       }).ok
     ).toBe(true)
+  })
+
+  it("refuses a request that names no vendor the gate may call", () => {
+    for (const vendor of [undefined, "someone-else"])
+      expect(
+        validateGateInferenceRemoteRequest({ ...request, vendor }).ok
+      ).toBe(false)
   })
 
   it("takes a step from 0 to 2 and refuses one outside a chain of three providers", () => {

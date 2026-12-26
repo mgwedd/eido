@@ -4,6 +4,13 @@
   "description": "Body of POST /intents on the gate's data-plane listener (#42): one proposed write. The gate checks intent against the intent schemas, then canonicalizes, hashes and tiers it itself. The body carries no hash or tier.",
   "type": "object",
   "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "The id for the stored intent, a random UUID (version 4). A caller that notes it before it sends the proposal can ask GET /intents/:id what became of one whose answer was lost. An id that already names an intent is refused as invalid_payload. Omitted, the gate makes one."
+    },
     "intent": {
       "type": "object",
       "description": "A whole intent ({ kind, args }). The gate validates it against the intent schemas and refuses it with GateProposeRefusal when it does not match."
@@ -50,6 +57,14 @@
       "enum": ["sensitive"],
       "maxLength": 20,
       "description": "Escalation flag from core's classifier: when 'sensitive', escalates an auto write to approval. Absence means not flagged; 'normal' is not allowed."
+    },
+    "spoken": {
+      "const": true,
+      "description": "The owner said the request aloud, so the intent waits for their approval whatever tier policy gives it. Stored as the reason of its first history entry, never in the payload or its hash. It only asks for more caution: absence means not known to be spoken."
+    },
+    "waits": {
+      "const": true,
+      "description": "The intent waits for the owner's approval whatever their rules say. Stored as the reason of its first history entry, never in the payload or its hash. It only asks for more caution: absence leaves the tier to policy."
     },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"

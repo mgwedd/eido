@@ -20,6 +20,7 @@ import { ReadProblem } from "@/components/day-section"
 import { RunningLine } from "@/components/trace-lines"
 import { formatDayTime, formatTimestamp, intentHref } from "@/lib/activity"
 import { stepOf, type Asker } from "@/lib/activity-steps"
+import { aboutOf } from "@/lib/approval/about"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { askerOf, waitsBecause } from "@/lib/queue/acts"
@@ -529,25 +530,46 @@ export type DetailsOf = {
   editedFrom?: string
 } & Parameters<typeof askerOf>[0]
 
+/** What the gate warns of before a signature. */
+export function Warning({ text }: { text: string }) {
+  return (
+    <p
+      data-slot="warning"
+      className="flex items-start gap-2 text-sm font-medium text-destructive"
+    >
+      <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="sr-only">Warning: </span>
+        <Exact>{text}</Exact>
+      </span>
+    </p>
+  )
+}
+
 /**
  * Why it waits, in view over the action: the gate's own note whole, with each sentence that
- * warns marked, or what is so of every change of its kind. A model's note is never here.
+ * warns marked, or what is so of every change of its kind, unless `ApprovalNotes` says what is so
+ * of this one. A model's note is never here.
  */
 export function WhyItWaits({
-  of: { kind, rationale, rationaleFrom, warnings = [] },
+  of: { kind, about, rationale, rationaleFrom, warnings = [] },
 }: {
   of: Pick<
     GatePrepareApproval,
-    "kind" | "rationale" | "rationaleFrom" | "warnings"
+    "kind" | "about" | "rationale" | "rationaleFrom" | "warnings"
   >
 }) {
   const note =
-    (rationaleFrom === "gate" ? rationale : undefined) ?? waitsBecause(kind)
+    (rationaleFrom === "gate" ? rationale : undefined) ??
+    (aboutOf({ about })?.notes?.some(({ warns }) => !warns)
+      ? ""
+      : waitsBecause(kind))
   const rest = warnings.reduceRight(
     (left, warning) =>
       left.endsWith(warning) ? left.slice(0, -warning.length).trimEnd() : left,
     note
   )
+  if (rest === "" && warnings.length === 0) return null
   return (
     <div data-slot="why" className="flex flex-col gap-1.5 text-sm">
       {rest === "" ? null : (
@@ -556,17 +578,7 @@ export function WhyItWaits({
         </p>
       )}
       {warnings.map((warning) => (
-        <p
-          key={warning}
-          data-slot="warning"
-          className="flex items-start gap-2 font-medium text-destructive"
-        >
-          <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0">
-            <span className="sr-only">Warning: </span>
-            <Exact>{warning}</Exact>
-          </span>
-        </p>
+        <Warning key={warning} text={warning} />
       ))}
     </div>
   )

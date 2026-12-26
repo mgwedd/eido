@@ -41,6 +41,8 @@ const REASONS: Readonly<Record<string, string>> = {
   closed: "You closed this while it waited",
   asks_now: "Your rule now asks you first",
   needs_passkey: "It needs your passkey",
+  spoken: "It was said aloud, so it waits for you",
+  waits: "It always waits for you",
   already_again: "It was asked for again meanwhile",
   todo_completed: "Already done in Things",
   todo_canceled: "Already cancelled in Things",

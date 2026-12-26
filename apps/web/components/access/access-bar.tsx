@@ -7,8 +7,10 @@ import { ArrowRight } from "lucide-react"
 import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { GroupRows, Holdings } from "@/components/access/access-holdings"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { ReadProblem } from "@/components/day-section"
+import { Exact } from "@/components/exact"
 import { ProblemLine } from "@/components/trace-lines"
 import type { SwitchesOn } from "@/hooks/use-switched-on"
 import type { AccessSave } from "@/lib/access/api"
@@ -19,6 +21,7 @@ import {
   leavesMac,
   type ChangeRow,
 } from "@/lib/access/changes"
+import type { GroupChange } from "@/lib/access/holdings"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 
 export type BarNotice = {
@@ -147,13 +150,18 @@ export function ArrowText({ text }: { text: string }) {
 export function ChangeRows({
   rows,
 }: {
-  rows: readonly Pick<ChangeRow, "name" | "text">[]
+  rows: readonly (Pick<ChangeRow, "name" | "text"> &
+    Partial<Pick<ChangeRow, "holdings">>)[]
 }) {
   return (
     <ul className="flex flex-col gap-1">
-      {rows.map(({ name, text }, index) => (
+      {rows.map(({ name, text, holdings }, index) => (
         <li key={`${name} ${String(index)}`}>
-          <span className="font-medium">{name}:</span> <ArrowText text={text} />
+          <span className="font-medium">
+            <Exact>{name}</Exact>:
+          </span>{" "}
+          <ArrowText text={text} />
+          {holdings === undefined ? null : <Holdings holdings={holdings} />}
         </li>
       ))}
     </ul>
@@ -178,6 +186,8 @@ export type DraftWords = {
   dial?: string
   opens: readonly ChangeRow[]
   closes: readonly ChangeRow[]
+  /** People, senders and topics that are not as they were last signed. */
+  groups: readonly GroupChange[]
   /** Rules in force that it takes out. */
   gone: readonly string[]
   /** How many waiting changes it drops. */
@@ -195,14 +205,32 @@ const AlsoLess = ({ rows }: { rows: readonly ChangeRow[] }) => (
   <p>Also less: {shortList(rows.map((row) => row.short))}.</p>
 )
 
+/**
+ * Whether a draft makes no difference yet, as with a person or topic that is new and has no rule.
+ * While the gate has not said what a signature switches on, nobody can say.
+ */
+export const isFeltByNobody = (
+  { opens, closes, groups, gone }: DraftWords,
+  switches: SwitchesOn
+): boolean =>
+  opens.length === 0 &&
+  closes.length === 0 &&
+  gone.length === 0 &&
+  groups.every((group) => group.what === "New") &&
+  switches.state === "known" &&
+  switchedOnWords(switches.tools) === undefined
+
 export const dropsWords = (drops: number): string =>
   drops === 1
     ? "1 change waiting for you will be dropped."
     : `${String(drops)} changes waiting for you will be dropped.`
 
 /** Whether there is more than the bar has room for, so the one list holds the button. */
-const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
-  opens.length > BAR_ROWS
+const needsList = ({
+  opens,
+  groups,
+}: Pick<DraftWords, "opens" | "groups">): boolean =>
+  opens.length > BAR_ROWS || groups.length > BAR_ROWS
 
 /** "Switches on what you had off: writing email." Undefined when nothing was. */
 export const switchedOnWords = (
@@ -247,7 +275,7 @@ export function SwitchesOnLine({ switches }: { switches: SwitchesOn }) {
   }
 }
 
-/** The words between the rows and the button: what else goes, and what cannot be taken back. */
+/** What is between the rows and the button: who changes, what else goes, and what cannot be taken back. */
 export function AfterRows({
   words,
   switches,
@@ -255,9 +283,10 @@ export function AfterRows({
   words: DraftWords
   switches: SwitchesOn
 }) {
-  const { closes, gone, drops, outside, opens } = words
+  const { closes, gone, groups, drops, outside, opens } = words
   return (
     <>
+      <GroupRows changes={groups} />
       {opens.length > 0 && closes.length > 0 ? (
         <AlsoLess rows={closes} />
       ) : null}
@@ -331,7 +360,7 @@ export function AccessBar({
           )}
           {listed ? (
             <Button data-next className="min-h-11" onClick={onList}>
-              See all {words.opens.length}
+              See all {words.opens.length || words.groups.length}
             </Button>
           ) : (
             <ConfirmButton
@@ -359,13 +388,8 @@ function BarWords({
   switches: SwitchesOn
   listed: boolean
 }) {
-  const { dial, opens, closes, gone } = words
+  const { dial, opens, closes, groups } = words
   const rows = opens.length > 0 ? opens : closes
-  const nothing =
-    rows.length === 0 &&
-    gone.length === 0 &&
-    switches.state === "known" &&
-    switchedOnWords(switches.tools) === undefined
   return (
     <>
       {dial === undefined ? null : (
@@ -374,14 +398,18 @@ function BarWords({
         </p>
       )}
       {listed ? (
-        <p>This opens {opens.length} things.</p>
+        <p>
+          {opens.length > 0
+            ? `This opens ${String(opens.length)} things.`
+            : `This changes ${String(groups.length)} people and topics.`}
+        </p>
       ) : (
         <>
           <ChangeRows rows={rows.slice(0, BAR_ROWS)} />
           {rows.length > BAR_ROWS ? (
             <AlsoLess rows={rows.slice(BAR_ROWS)} />
           ) : null}
-          {nothing ? <p>{NOTHING_CHANGES}</p> : null}
+          {isFeltByNobody(words, switches) ? <p>{NOTHING_CHANGES}</p> : null}
           <AfterRows words={words} switches={switches} />
         </>
       )}

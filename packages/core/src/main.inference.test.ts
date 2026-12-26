@@ -61,6 +61,8 @@ type FakeGate = {
   seen: string[]
   /** JSON bodies of the `POST /inference/remote` requests. */
   remoteBodies: unknown[]
+  /** JSON bodies of the `POST /intents` requests, each of which it stores as waiting. */
+  proposals: unknown[]
   close: () => Promise<void>
 }
 
@@ -79,6 +81,7 @@ const UNUSABLE_ROUTE = "not a route"
 async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
   const seen: string[] = []
   const remoteBodies: unknown[] = []
+  const proposals: unknown[] = []
   const server: Server = createServer((request, response) => {
     let body = ""
     request.setEncoding("utf8")
@@ -101,6 +104,12 @@ async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
             outputTokens: 12,
           })
         )
+      } else if (line === "POST /intents") {
+        proposals.push(JSON.parse(body) as unknown)
+        response.writeHead(201)
+        response.end(
+          JSON.stringify({ id: "int-1", tier: "approval", state: "pending" })
+        )
       } else {
         response.writeHead(404)
         response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
@@ -113,6 +122,7 @@ async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
     socketPath,
     seen,
     remoteBodies,
+    proposals,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections()
@@ -149,7 +159,10 @@ async function startLocalModel(
 }
 
 /** A plane with one indexed message the question finds, served on an ephemeral port. */
-async function askPlane(env: Record<string, string>) {
+async function askPlane(
+  env: Record<string, string>,
+  ask: object = { question: "When was the invoice paid?" }
+) {
   const config = dataPlaneConfig({
     EIDO_DATA_DIR: join(dir, "data"),
     EIDO_CORE_PORT: "0",
@@ -186,7 +199,7 @@ async function askPlane(env: Record<string, string>) {
   const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: "When was the invoice paid?" }),
+    body: JSON.stringify(ask),
   })
   const answer: unknown = await response.json()
   await api.close()
@@ -275,6 +288,37 @@ describe("the data plane's inference queue", () => {
     expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
   })
 
+  // What the owner agreed to on their device goes with each question, beside the signed list.
+  it.each([
+    [[], 0],
+    [["openai"], 0],
+    [["openai", "anthropic"], 1],
+  ])(
+    "asks no vendor but those the question names: %j",
+    async (outside, remoteCalls) => {
+      gate = await startFakeGate([PLAN_BUCKET])
+      const local = await startLocalModel([
+        ROUTE_SEARCH,
+        "The invoice was paid [M1].",
+      ])
+      model = local.model
+
+      const { status, answer } = await askPlane(
+        {
+          EIDO_GATE_SOCKET: gate.socketPath,
+          EIDO_LLAMA_HOST: "127.0.0.1",
+          EIDO_LLAMA_PORT: local.port,
+        },
+        { question: "Was the invoice paid?", outside }
+      )
+
+      expect(status).toBe(200)
+      expect(answer).toMatchObject(ANSWERED)
+      expect(gate.remoteBodies).toHaveLength(remoteCalls)
+      expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
+    }
+  )
+
   it("runs the plan step locally when the gate refuses the remote call", async () => {
     gate = await startFakeGate([PLAN_BUCKET])
     // The gate fails every remote call: the fake answers 404 for it.
@@ -306,6 +350,135 @@ describe("the data plane's inference queue", () => {
       refusing.closeAllConnections()
       await new Promise<void>((resolve) => refusing.close(() => resolve()))
     }
+  })
+})
+
+describe("a change asked for in Ask", () => {
+  const TODO = { kind: "things.add_todo", args: { title: "Water the plants" } }
+
+  it.each([
+    [{ spoken: true }, { spoken: true }],
+    [{ spoken: false }, {}],
+    [{}, {}],
+  ])("with %j reaches the gate with %j", async (asked, marked) => {
+    gate = await startFakeGate([])
+    const local = await startLocalModel([
+      JSON.stringify({ route: "propose" }),
+      JSON.stringify({ result: "intents", intents: [TODO] }),
+    ])
+    model = local.model
+    const { status, answer } = await askPlane(
+      {
+        EIDO_GATE_SOCKET: gate.socketPath,
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: local.port,
+      },
+      { question: "Add a to-do to water the plants", ...asked }
+    )
+    expect(status).toBe(200)
+    expect(answer).toMatchObject({ route: "propose" })
+    expect(gate.proposals).toEqual([
+      {
+        intent: TODO,
+        origin: "reactive",
+        sources: expect.any(Object) as unknown,
+        ...marked,
+      },
+    ])
+  })
+
+  describe("sent again", () => {
+    const ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    const ASKED = { question: "Add a to-do to water the plants", askId: ID }
+
+    /** Core's API over a plane whose model writes `replies`; `restart` forgets what it remembers. */
+    async function served(replies: string[]) {
+      gate = await startFakeGate([])
+      const local = await startLocalModel(replies)
+      model = local.model
+      const env = {
+        EIDO_GATE_SOCKET: gate.socketPath,
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: local.port,
+      }
+      const config = dataPlaneConfig({
+        EIDO_DATA_DIR: join(dir, "data"),
+        EIDO_CORE_PORT: "0",
+        ...env,
+      })
+      const running = (plane = runDataPlane(config, env))
+      let api = await serveDataPlane(running, config.api)
+      return {
+        turns: () => running.conversation?.getTurns("ask") ?? [],
+        restart: async () => {
+          await api.close()
+          api = await serveDataPlane(running, config.api)
+        },
+        close: () => api.close(),
+        post: async (path: string, body: object) => {
+          const url = `http://127.0.0.1:${String(api.port)}${path}`
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+          const answer: unknown = await response.json()
+          return { status: response.status, answer }
+        },
+      }
+    }
+
+    const PROPOSE = JSON.stringify({ route: "propose" })
+    const PROPOSED = JSON.stringify({ result: "intents", intents: [TODO] })
+
+    it("with its askId proposes once, and is unconfirmed after a restart", async () => {
+      const core = await served([PROPOSE, PROPOSED, PROPOSE, PROPOSED])
+      const first = await core.post("/ask", ASKED)
+      expect(first.status).toBe(200)
+      expect(await core.post("/ask", ASKED)).toEqual(first)
+      await core.restart()
+      expect(await core.post("/ask", ASKED)).toMatchObject({
+        status: 503,
+        answer: { error: { code: "unconfirmed" } },
+      })
+      expect(gate?.proposals).toHaveLength(1)
+      expect(core.turns().map(({ id, role }) => [role, id === ID])).toEqual([
+        ["user", true],
+        ["assistant", false],
+      ])
+      await core.close()
+    })
+
+    it("after a failure that proposed nothing runs again, with the question in the thread once", async () => {
+      const core = await served([PROPOSE, PROPOSED, PROPOSE, PROPOSED])
+      await gate?.close()
+      expect(await core.post("/ask", ASKED)).toMatchObject({
+        status: 503,
+        answer: { error: { code: "gate_unavailable" } },
+      })
+      gate = await startFakeGate([])
+      expect((await core.post("/ask", ASKED)).status).toBe(200)
+      expect(gate.proposals).toHaveLength(1)
+      expect(core.turns().map(({ role }) => role)).toEqual([
+        "user",
+        "assistant",
+      ])
+      const [, , routed] = model?.completions() ?? []
+      const said = JSON.stringify(routed?.turns).split(ASKED.question)
+      expect(said).toHaveLength(2)
+      await core.close()
+    })
+
+    it("as a request with a pick keeps the mark that it was said aloud", async () => {
+      const core = await served([PROPOSED])
+      await core.post("/proposals", {
+        text: ASKED.question,
+        picks: { thingsList: "inbox" },
+        spoken: true,
+      })
+      expect(gate?.proposals).toMatchObject([{ spoken: true }])
+      await core.close()
+    })
   })
 })
 

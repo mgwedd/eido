@@ -4,13 +4,14 @@ import Observation
 /// What the app needs from the system for push, so tests can stand in for it.
 @MainActor
 protocol PushSystem: AnyObject {
+    /// Whether this iPhone lets the app show alerts. Never asks.
+    func permission() async -> AlertPermission
     /// Asks the owner for permission to show alerts, once. True when alerts are allowed.
     func requestAuthorization() async -> Bool
     func registerForRemoteNotifications()
     func unregisterForRemoteNotifications()
     /// Removes the notifications already delivered, so a signed-out device shows none.
     func clearDeliveredNotifications()
-    func open(_ url: URL)
 }
 
 /// A plain message for a tap that opens nothing.
@@ -29,18 +30,18 @@ enum PushNotice: Equatable {
     var message: String {
         switch self {
         case .nothingWaiting: "That approval was already decided, or is no longer waiting."
-        case .unreachable: "Eido could not be reached. Check that you are on your tailnet and tap the notification again."
-        case .sessionEnded: "Your session ended. Unlock Eido and tap the notification again."
+        case .unreachable: "Can't reach your Mac. Check that Tailscale is connected and tap the notification again."
+        case .sessionEnded: "Your session ended. Unlock eido and tap the notification again."
         }
     }
 }
 
 /// Registers this device for push, keeps the gate's copy of the token current, and turns a tap on
-/// a notification into the web app's approval card.
+/// a notification into the card that settles it.
 ///
 /// A push carries only a category and an opaque id; for an approval the id is the approval's. The
-/// app asks the gate what is waiting with the device session, and opens the card whose id matches
-/// there (approvals are signed in the web app), so a stale push opens nothing that was decided.
+/// app asks the gate what is waiting with the device session, and opens the approval whose id
+/// matches there, so a stale push opens nothing that was decided. Opening one approves nothing.
 /// The app holds no token it was not given and logs nothing.
 @MainActor
 @Observable
@@ -50,28 +51,32 @@ final class PushCoordinator {
     private enum Standing { case launching, locked, open, lost }
 
     private let gate: () -> GateClient?
-    private let origin: () -> ServerOrigin?
+    /// Opens a card over the chat.
+    private let open: (ThingRef) -> Void
     private let system: any PushSystem
     private let sessionRefused: () async -> Void
+    /// Whether the open session still waits for the gate's word, after the app was in the background.
+    private let isHeld: () -> Bool
 
     private var standing = Standing.launching
-    private var authorization: Task<Bool, Never>?
+    private var isAsking = false
     /// Whether the owner allows alerts; a token is useless to the gate without that.
     private var alertsAllowed = false
     private var token: String?
     /// The token the gate last accepted, so an unchanged token is not sent again.
     private var registered: String?
-    /// A tap that arrived before the session was open; opened when it is.
+    /// A tap that arrived before the session was open and confirmed; opened when it is.
     private var queued: PushEvent?
 
     init(
-        gate: @escaping () -> GateClient?, origin: @escaping () -> ServerOrigin?,
-        system: any PushSystem, sessionRefused: @escaping () async -> Void
+        gate: @escaping () -> GateClient?, open: @escaping (ThingRef) -> Void,
+        system: any PushSystem, sessionRefused: @escaping () async -> Void, isHeld: @escaping () -> Bool
     ) {
         self.gate = gate
-        self.origin = origin
+        self.open = open
         self.system = system
         self.sessionRefused = sessionRefused
+        self.isHeld = isHeld
     }
 
     func dismissNotice() { notice = nil }
@@ -91,28 +96,54 @@ final class PushCoordinator {
 
     private func sessionOpened() async {
         standing = .open
-        let task = authorization ?? Task { await system.requestAuthorization() }
-        authorization = task
-        alertsAllowed = await task.value
+        await settleQueued()
+        await followPermission()
+    }
+
+    /// The app came back and the gate said that the session still runs. The owner may have been in the
+    /// iPhone's settings meanwhile.
+    func sessionConfirmed() async {
+        await settleQueued()
+        await followPermission()
+    }
+
+    /// Registers where the owner allows alerts. Never asks for that.
+    private func followPermission() async {
+        alertsAllowed = await system.permission() == .allowed
         guard alertsAllowed, standing == .open else { return }
         system.registerForRemoteNotifications()
         await sendToken()
-        if let event = queued {
-            queued = nil
-            await open(event)
-        }
+    }
+
+    /// Asks the owner to allow alerts, when nobody has yet and the Mac says that it can send them. Called
+    /// after the owner decided something that waited, which is what an alert would have told them of, and
+    /// when they ask for alerts themselves.
+    func offerAlerts() async {
+        guard standing == .open, !isHeld(), !isAsking, let gate = gate() else { return }
+        isAsking = true
+        defer { isAsking = false }
+        guard await system.permission() == .notAsked, await AlertSender.read(gate.api) == .ready,
+              standing == .open, !isHeld() else { return }
+        if await system.requestAuthorization() { await followPermission() }
+    }
+
+    private func settleQueued() async {
+        guard standing == .open, !isHeld(), let event = queued else { return }
+        queued = nil
+        await settle(event)
     }
 
     private func lock() {
         if standing != .lost { standing = .locked }
     }
 
-    /// The app is signing out while its session cookie is still held: ask the gate to drop this
-    /// device's tokens, then forget them here. A refusal or no answer changes nothing: a revoked
-    /// device's tokens are dropped by the gate itself, and the local cleanup runs either way.
-    func signOut() async {
-        if let gate = gate() { try? await gate.removeApns() }
+    /// The app signed out: push stops here at once, then the gate is asked to drop this device's tokens,
+    /// with the `cookies` of the session that was open. A refusal or no answer changes nothing: a
+    /// revoked device's tokens are dropped by the gate itself.
+    func signOut(from gate: GateClient, carrying cookies: [String: String]) async {
         deviceLost()
+        guard !cookies.isEmpty else { return }
+        try? await gate.removeApns(carrying: cookies)
     }
 
     /// Revoked, key lost or never enrolled: stop push for this device and forget what it held.
@@ -160,26 +191,25 @@ final class PushCoordinator {
         switch standing {
         case .launching, .locked: queued = event
         case .lost: break
-        case .open: await open(event)
+        case .open: if isHeld() { queued = event } else { await settle(event) }
         }
     }
 
-    private func open(_ event: PushEvent) async {
-        guard let origin = origin() else { return }
+    private func settle(_ event: PushEvent) async {
         switch event.category {
-        case .recoveryStarted: show(origin, "/settings/recovery")
-        case .executionNotRun: show(origin, "/activity")
-        case .connectorStopped: show(origin, "/connectors")
-        case .manyChanges: show(origin, "/activity", query: URLQueryItem(name: "run", value: event.id))
-        case .approvalWaiting: await openApproval(event, origin: origin)
+        case .recoveryStarted: open(ThingRef(.recovery))
+        case .executionNotRun: open(ThingRef(.done))
+        case .connectorStopped: open(ThingRef(.connections))
+        case .manyChanges: open(ThingRef(.done, ["run": event.id]))
+        case .approvalWaiting: await openApproval(event)
         }
     }
 
-    private func openApproval(_ event: PushEvent, origin: ServerOrigin) async {
+    private func openApproval(_ event: PushEvent) async {
         guard let gate = gate() else { return }
-        let waiting: [PendingApproval]
+        let waiting: [WaitingItem]
         do {
-            waiting = try await gate.pendingApprovals()
+            waiting = try await gate.waitingApprovals()
         } catch APIError.http(let status, _) where status == 401 || status == 403 {
             notice = .sessionEnded
             await sessionRefused()
@@ -189,23 +219,13 @@ final class PushCoordinator {
             return
         }
         if let match = waiting.first(where: { $0.id == event.id }) {
-            show(origin, "/queue", query: URLQueryItem(name: "intent", value: match.id))
+            open(ThingRef(.waiting, ["intent": match.id]))
         } else if waiting.count == 1, let only = waiting.first {
-            show(origin, "/queue", query: URLQueryItem(name: "intent", value: only.id))
+            open(ThingRef(.waiting, ["intent": only.id]))
         } else if waiting.isEmpty {
             notice = .nothingWaiting
         } else {
-            show(origin, "/queue")
+            open(ThingRef(.waiting))
         }
-    }
-
-    private func show(_ origin: ServerOrigin, _ path: String, query: URLQueryItem? = nil) {
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = origin.host
-        components.port = origin.port
-        components.path = path
-        components.queryItems = query.map { [$0] }
-        if let url = components.url { system.open(url) }
     }
 }

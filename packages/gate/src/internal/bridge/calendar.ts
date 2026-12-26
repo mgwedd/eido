@@ -3,8 +3,11 @@ import type {
   CalendarCreateIntent,
   CalendarDeleteIntent,
   CalendarEditIntent,
+  GateApprovalAboutEvent,
 } from "@eido/schemas"
+import { WriteRefusedError } from "../executor"
 import type { UpstreamResult } from "../executor"
+import { isOneAddress } from "../recipients"
 import type { OutgoingMail, ProtonBridge } from "./bridge"
 import { BridgeError } from "./errors"
 
@@ -63,6 +66,100 @@ export function formatSummary(
   return `${prefix} ${title}`
 }
 
+type EventParts = {
+  entity: string
+  category?: string
+  title: string
+  start: string
+  end: string
+  allDay: boolean
+  location?: string
+  description?: string
+  guests: string[]
+}
+
+const textIn = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== "" ? value : undefined
+
+/** What a stored event says, with what stands in for a part it lacks. */
+function eventParts(event: Record<string, unknown>, now: string): EventParts {
+  const category = textIn(event["category"])
+  const location = textIn(event["location"])
+  const description = textIn(event["description"])
+  const guests: unknown = event["guests"]
+  return {
+    entity: textIn(event["entity"]) ?? "Personal",
+    title: textIn(event["title"]) ?? "Event",
+    start: textIn(event["start"]) ?? now,
+    end: textIn(event["end"]) ?? now,
+    allDay: Boolean(event["allDay"]),
+    ...(category === undefined ? {} : { category }),
+    ...(location === undefined ? {} : { location }),
+    ...(description === undefined ? {} : { description }),
+    guests: Array.isArray(guests)
+      ? guests.filter((guest): guest is string => typeof guest === "string")
+      : [],
+  }
+}
+
+/** The event as an edit leaves it. All of it goes to every guest, changed or not. */
+const edited = (
+  stored: Record<string, unknown>,
+  args: CalendarEditIntent["args"]
+): Record<string, unknown> => ({ ...stored, ...args })
+
+/** An event with the title its guests see. */
+function asSent(parts: EventParts): GateApprovalAboutEvent {
+  const { entity, category, title, ...rest } = parts
+  return { title: formatSummary(title, entity, category), ...rest }
+}
+
+/**
+ * The event before a calendar change and as every guest is sent it, worked out the way
+ * `executeCalendarIntent` does. `cancelled` when the last thing its guests got was a cancellation:
+ * an edit then invites them again. Undefined when eido does not have the event, and then the change
+ * cannot run either.
+ */
+export function eventBehind(
+  intent: CalendarIntent,
+  tracker: CalendarTracker,
+  now: string
+):
+  | {
+      now?: GateApprovalAboutEvent
+      sent?: GateApprovalAboutEvent
+      cancelled: boolean
+    }
+  | undefined {
+  if (intent.kind === "calendar.create")
+    return { sent: asSent(eventParts(intent.args, now)), cancelled: false }
+  const tracked = tracker.get(intent.args.eventUid)
+  if (tracked === undefined) return undefined
+  const { event: stored, lastMethod } = tracked
+  const cancelled = lastMethod === "CANCEL"
+  const before = asSent(eventParts(stored, now))
+  return intent.kind === "calendar.delete"
+    ? { now: before, cancelled }
+    : {
+        now: before,
+        sent: asSent(eventParts(edited(stored, intent.args), now)),
+        cancelled,
+      }
+}
+
+/**
+ * Who a calendar mail goes to: the owner, then the guests. The guests of an edit or a cancellation
+ * can come from what eido stored, which the payload does not say, so each is checked here to be
+ * exactly one bare address, as those of a payload are.
+ */
+function addressed(
+  ownerAddress: string,
+  guests: readonly string[]
+): { address: string }[] {
+  if (!guests.every(isOneAddress)) throw new WriteRefusedError("bad_recipient")
+  return [ownerAddress, ...guests].map((address) => ({ address }))
+}
+
 function escapeText(text: string): string {
   return text
     .replace(/\\/g, "\\\\")
@@ -86,18 +183,14 @@ function formatUtc(isoOrDate: string | Date): string {
   )
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return (
-    String(d.getUTCFullYear()) + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate())
-  )
-}
-
-function addDays(iso: string, days: number): string {
-  const d = new Date(iso)
+/**
+ * The date an all-day bound is written with, `days` later, as an iCalendar DATE. The owner approved
+ * that date: its offset only says where midnight is, so it never moves the event to another day.
+ */
+function formatDate(iso: string, days = 0): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString()
+  return d.toISOString().slice(0, 10).replaceAll("-", "")
 }
 
 /** Folds lines to max 75 octets per RFC 5545 section 3.1. */
@@ -171,11 +264,7 @@ export function buildIcs(params: IcsParams): string {
   if (params.allDay) {
     const startDate = formatDate(params.start)
     // Non-inclusive DTEND for all-day: if same day or before, end date + 1 day
-    const endDate = formatDate(
-      params.start === params.end
-        ? addDays(params.end, 1)
-        : addDays(params.end, 1)
-    )
+    const endDate = formatDate(params.end, 1)
     lines.push(`DTSTART;VALUE=DATE:${startDate}`)
     lines.push(`DTEND;VALUE=DATE:${endDate}`)
   } else {
@@ -252,10 +341,7 @@ export async function executeCalendarIntent(
       const sequence = 0
       const summary = formatSummary(args.title, args.entity, args.category)
 
-      const attendees = [
-        { address: ownerAddress },
-        ...(args.guests ?? []).map((address) => ({ address })),
-      ]
+      const attendees = addressed(ownerAddress, args.guests ?? [])
 
       const ics = buildIcs({
         method: "REQUEST",
@@ -321,22 +407,13 @@ export async function executeCalendarIntent(
       }
 
       const sequence = prev.sequence + 1
-      const merged = { ...prev.event, ...args }
-      const entity = (merged["entity"] as string) ?? "Personal"
-      const category = merged["category"]
-      const title = (merged["title"] as string) ?? "Event"
-      const start = (merged["start"] as string) ?? new Date().toISOString()
-      const end = (merged["end"] as string) ?? new Date().toISOString()
-      const allDay = Boolean(merged["allDay"])
-      const location = merged["location"]
-      const description = merged["description"]
-      const guests = (merged["guests"] as string[]) ?? []
+      const merged = edited(prev.event, args)
+      const parts = eventParts(merged, now)
+      const { entity, category, title, start, end, allDay } = parts
+      const { location, description, guests } = parts
 
       const summary = formatSummary(title, entity, category)
-      const attendees = [
-        { address: ownerAddress },
-        ...guests.map((address) => ({ address })),
-      ]
+      const attendees = addressed(ownerAddress, guests)
 
       const ics = buildIcs({
         method: "REQUEST",
@@ -399,19 +476,11 @@ export async function executeCalendarIntent(
       }
 
       const sequence = prev.sequence + 1
-      const entity = (prev.event["entity"] as string) ?? "Personal"
-      const category = prev.event["category"] as string | undefined
-      const title = (prev.event["title"] as string) ?? "Event"
-      const start = (prev.event["start"] as string) ?? new Date().toISOString()
-      const end = (prev.event["end"] as string) ?? new Date().toISOString()
-      const allDay = Boolean(prev.event["allDay"])
-      const guests = (prev.event["guests"] as string[]) ?? []
+      const { entity, category, title, start, end, allDay, guests } =
+        eventParts(prev.event, now)
 
       const summary = formatSummary(title, entity, category)
-      const attendees = [
-        { address: ownerAddress },
-        ...guests.map((address) => ({ address })),
-      ]
+      const attendees = addressed(ownerAddress, guests)
 
       const ics = buildIcs({
         method: "CANCEL",

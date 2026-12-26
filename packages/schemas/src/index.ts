@@ -108,6 +108,7 @@ export {
   validateGateAccessSwitchedOn,
   validateGateAccessValue,
   validateGateAccessView,
+  validateGateOutsideReaders,
   validateGateAssistantLookFacts,
   validateGateAssistantLookTexts,
   validatePasswordNotice,
@@ -453,6 +454,7 @@ export {
   areaThing,
   decide,
   groupAreas,
+  groupChanges,
   groupThing,
   itemThing,
   heldTo,
@@ -464,7 +466,12 @@ export {
   opensAccess,
   widest,
 } from "./access/decide"
-export type { AccessChange, AccessDecision, AccessPlace } from "./access/decide"
+export type {
+  AccessChange,
+  AccessDecision,
+  AccessPlace,
+  GroupChange,
+} from "./access/decide"
 export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
 export { groupsOf, lacksCountryCode, matchEntry } from "./access/groups"
 export type { AccessFacts, AccessMatch } from "./access/groups"

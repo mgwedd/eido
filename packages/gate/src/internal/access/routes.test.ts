@@ -508,6 +508,44 @@ describe("what the screen says beside the rules", () => {
     expect(closed.waiting).toEqual([])
   })
 
+  it("changes who a group is only with a signature, also while no rule names it", async () => {
+    const rowan = {
+      id: "rowan",
+      kind: "person" as const,
+      name: "Rowan Hale",
+      match: ["rowan@example.org"],
+      about: "",
+      areas: [],
+    }
+    const first = await view()
+    const known = { ...first.rules, groups: [rowan] }
+    const now = viewOf(await sign(known, first.hash))
+    for (const change of [
+      { match: [...rowan.match, "other@example.net"] },
+      { name: "Someone else" },
+    ])
+      expect(
+        refused(
+          await close({ ...known, groups: [{ ...rowan, ...change }] }, now.hash)
+        )
+      ).toEqual([409, "opens_access"])
+    expect((await view()).rules).toEqual(known)
+
+    // Taken out and put in again with a tap, it is still held to what was signed.
+    const gone = viewOf(await close({ ...known, groups: [] }, now.hash))
+    expect(
+      refused(
+        await close(
+          {
+            ...known,
+            groups: [{ ...rowan, id: "again", match: ["other@example.net"] }],
+          },
+          gone.hash
+        )
+      )
+    ).toEqual([409, "opens_access"])
+  })
+
   it("keeps the rules from before a closing, to start a draft from", async () => {
     const first = await view()
     expect(first.signed).toBeUndefined()

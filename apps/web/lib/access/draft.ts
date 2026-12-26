@@ -10,6 +10,7 @@ import {
   AREA_WORDS,
   decide,
   groupAreas,
+  groupChanges,
   groupThing,
   itemThing,
   joinReading,
@@ -538,14 +539,20 @@ export const changesOf = (
 }
 
 /**
- * How saving is confirmed: the passkey exactly when something opens. Rules eido could not verify
- * are nobody's yet, so putting any in their place is signed too.
+ * How saving is confirmed: the passkey when something opens, and when a group's name comes to stand
+ * for something else, since every rule about it goes by that. Rules eido could not verify are
+ * nobody's yet, so putting any in their place is signed too.
  */
 export const saveStrength = (
-  view: Pick<GateAccessView, "verified">,
-  changes: readonly AccessChange[]
+  view: Pick<GateAccessView, "verified" | "rules">,
+  draft: GateAccessRules,
+  changes: readonly AccessChange[] = changesOf(view.rules, draft)
 ): AccessConfirm =>
-  !view.verified || changes.some((change) => change.wider) ? "passkey" : "tap"
+  !view.verified ||
+  changes.some((change) => change.wider) ||
+  groupChanges([view.rules], draft).length > 0
+    ? "passkey"
+    : "tap"
 
 /** The rules that hold back what the main dial would give, and those that go further than it. */
 export function besideDial(rules: GateAccessRules): {

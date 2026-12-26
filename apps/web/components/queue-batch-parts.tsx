@@ -10,6 +10,7 @@ import type {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
+import { ApprovalAbout, ApprovalNotes } from "@/components/approval-about"
 import { AskedBy, WhyItWaits } from "@/components/approval-parts"
 import { Exact } from "@/components/exact"
 import { ApprovalBody } from "@/components/queue-bodies"
@@ -168,7 +169,9 @@ export function ReviewedItem({
         ) : null}
         {settled ? <p className="text-sm">{settled}</p> : null}
         <ApprovalBody intent={prepared} />
+        <ApprovalAbout prepared={prepared} />
         <WhyItWaits of={prepared} />
+        <ApprovalNotes prepared={prepared} />
         <AskedBy
           summary={
             intent === undefined

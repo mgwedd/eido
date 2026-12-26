@@ -22,6 +22,12 @@ struct CredentialStatus: Decodable, Equatable, Sendable {
     let sessionExpiresAt: String?
     /// Present while a recovery is pending (`GateRecoveryWindow`).
     let recovery: RecoveryWindowBody?
+
+    /// When this iPhone's session ends. Nil when none is running.
+    func sessionEnds(after now: Date) -> Date? {
+        guard let ends = sessionExpiresAt.flatMap(ISODate.parse), ends > now else { return nil }
+        return ends
+    }
 }
 
 /// A pending recovery as the gate sends it: it matures 24 hours after it starts and lapses 24
@@ -71,11 +77,18 @@ struct GateClient: Sendable {
     }
 
     func loginOptions() async throws -> GateChallenge {
-        try await api.post("/api/gate/auth/login/options", body: EmptyBody())
+        try await api.post("/api/gate/auth/login/options", body: NoFields())
     }
 
     func login(assertion: DeviceAssertion) async throws -> GateSession {
         try await api.post("/api/gate/auth/login", body: LoginBody(assertion: assertion))
+    }
+
+    /// Ends the session that `cookies` opened. They have left this iPhone by then, so the request
+    /// carries them itself.
+    func logOut(carrying cookies: [String: String]) async throws {
+        let _: LoggedOut = try await api.post(
+            "/api/gate/auth/logout", body: NoFields(), carrying: cookies, timeout: 5)
     }
 
     /// Starts the recovery delay. The gate answers one generic 403 for any refusal.
@@ -108,5 +121,5 @@ struct GateClient: Sendable {
         let registration: DeviceRegistration
     }
     private struct LoginBody: Encodable { let assertion: DeviceAssertion }
-    private struct EmptyBody: Encodable {}
+    private struct LoggedOut: Decodable {}
 }

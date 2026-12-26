@@ -1,10 +1,18 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiTodayEvents, GateConnectorHealth } from "@eido/schemas"
-import { APPLE_CALENDAR_CONNECTOR } from "../connectors/apple-calendar/sync"
+import { addDays, isCalendarDate } from "../brief/local-time"
+import {
+  APPLE_CALENDAR_CONNECTOR,
+  appleCalendarCovers,
+} from "../connectors/apple-calendar/sync"
 import { writtenDate } from "../context/owners-time"
-import { localDay } from "../triage/day"
+import { isIanaTimezone } from "../profile/validate"
+import { dayOf, localDay } from "../triage/day"
 
-/** GET /today/events (#833): the day's Apple Calendar events. */
+/**
+ * GET /today/events (#833): today's Apple Calendar events, or those of `?day=YYYY-MM-DD`, in the
+ * owner's zone or, with `day`, the one `?timezone=` names.
+ */
 export const TODAY_EVENTS_PATH = "/today/events"
 
 /** The gate's `lastError` for a connector it disabled after the platform refused access. */
@@ -14,6 +22,8 @@ const ACCESS_REFUSED = "auth_failed"
 export const MAX_TODAY_EVENTS = 200
 /** A title is cut at this many characters (the schema's `maxLength`). */
 export const MAX_TODAY_EVENT_TITLE_CHARS = 200
+/** `day` may be at most this many days before or after today. */
+export const MAX_DAYS_FROM_TODAY = 366
 
 // Live event heads only: syncing a calendar that was retired, excluded or disabled removes its
 // heads (`retireCalendar`), so its events are not here. Past versions of an edited event have no
@@ -61,6 +71,9 @@ export type AppleCalendarCause = Extract<
   { appleCalendarAvailable: false }
 >["unavailableCause"]
 
+/** The causes the connector's health gives; `not_synced` comes from the index instead. */
+type HealthCause = Exclude<AppleCalendarCause, "not_synced">
+
 /**
  * Why Today cannot treat Apple Calendar as reachable (#982, #1011), or null when it can. Core
  * knows this only from the gate's connector health for `apple-eventkit`. A refused read (calendar
@@ -74,31 +87,96 @@ export type AppleCalendarCause = Extract<
  */
 export function appleCalendarCause(
   connectors: GateConnectorHealth["connectors"]
-): AppleCalendarCause | null {
+): HealthCause | null {
   const apple = connectors.find((c) => c.name === APPLE_CALENDAR_CONNECTOR)
   if (apple === undefined || apple.health === "healthy") return null
   if (apple.lastError === ACCESS_REFUSED) return "access_refused"
   return apple.health
 }
 
+export type TodayEventsRouteResult =
+  | { ok: true; body: CoreApiTodayEvents }
+  | {
+      ok: false
+      code: "invalid"
+      message: string
+      fields: { field: string; message: string }[]
+    }
+
 /**
- * The current Apple Calendar events that overlap the local day containing `now` in `timezone`,
- * earliest start first (all-day events share the day's first instant, so ties go by uid). An
- * event overlaps when it starts before the day ends and ends after the day starts; an event with
- * no length counts when it starts within the day. An all-day event is on the dates it is written
- * with, whatever zone the Mac wrote them in. Titles are cut at 200 characters and at most
- * 200 events are listed. A non-null `unavailable` makes the reply `appleCalendarAvailable: false`
- * with that cause; the events core already indexed are still listed.
+ * The zone a named day is read in: the one `timezone` in `params` names, or undefined for the
+ * owner's. Read only beside a `day`.
+ */
+function requestedZone(
+  params: URLSearchParams
+): { zone: string | undefined } | { error: string } {
+  const [zone, ...rest] = params.has("day") ? params.getAll("timezone") : []
+  if (zone === undefined) return { zone: undefined }
+  if (rest.length > 0 || zone.length > 64 || !isIanaTimezone(zone))
+    return { error: "must be one IANA time zone" }
+  return { zone }
+}
+
+/**
+ * The day `params` asks for: null for none (today), or an error message for anything but one real
+ * date within `MAX_DAYS_FROM_TODAY` of `today`.
+ */
+function requestedDay(
+  params: URLSearchParams,
+  today: string
+): { day: string | null } | { error: string } {
+  const [day, ...rest] = params.getAll("day")
+  if (day === undefined) return { day: null }
+  if (rest.length > 0 || !isCalendarDate(day))
+    return { error: "must be one date, written YYYY-MM-DD" }
+  // Dates of this shape compare as text.
+  if (
+    day < addDays(today, -MAX_DAYS_FROM_TODAY) ||
+    day > addDays(today, MAX_DAYS_FROM_TODAY)
+  )
+    return { error: `must be within ${MAX_DAYS_FROM_TODAY} days of today` }
+  return { day }
+}
+
+/**
+ * The current Apple Calendar events that overlap one local day in the owner's zone: the day
+ * containing `now`, or the one `day` in `params` names, read in the zone `timezone` in `params`
+ * names when it does. An all-day event is on the dates it is written with, whatever zone the Mac
+ * wrote them in. Earliest start first (all-day events share the day's first instant, so ties go by
+ * uid). An event overlaps when it starts before the day ends and ends after the day starts; an
+ * event with no length counts when it starts within the day. Titles are
+ * cut at 200 characters and at most 200 events are listed. A connector `health` that is not null
+ * makes the reply `appleCalendarAvailable: false` with that cause; the events core already indexed
+ * are still listed. A named day the calendar sync has not read in full is unavailable too, as
+ * `not_synced`: what is missing from it is unknown.
  */
 export function todayEventsRoute(
   db: DatabaseSync,
-  timezone: string,
+  params: URLSearchParams,
+  ownZone: string,
   now: Date,
-  unavailable: AppleCalendarCause | null
-): CoreApiTodayEvents {
-  const day = localDay(now, timezone)
+  health: HealthCause | null
+): TodayEventsRouteResult {
+  const invalid = (field: string, message: string): TodayEventsRouteResult => ({
+    ok: false,
+    code: "invalid",
+    message: "invalid input",
+    fields: [{ field, message }],
+  })
+  const asking = requestedZone(params)
+  if ("error" in asking) return invalid("timezone", asking.error)
+  const timezone = asking.zone ?? ownZone
+  const today = localDay(now, timezone)
+  const asked = requestedDay(params, today.date)
+  if ("error" in asked) return invalid("day", asked.error)
+  const day = asked.day === null ? today : dayOf(asked.day, timezone)
   const dayStart = Date.parse(day.start)
   const dayEnd = Date.parse(day.end)
+  const unavailable: AppleCalendarCause | null =
+    health ??
+    (asked.day === null || appleCalendarCovers(db, dayStart, dayEnd)
+      ? null
+      : "not_synced")
   const events = db
     .prepare(LIVE_APPLE_EVENTS)
     .all(APPLE_CALENDAR_CONNECTOR)
@@ -131,13 +209,17 @@ export function todayEventsRoute(
       end,
       allDay,
     }))
-  return unavailable === null
-    ? { timezone, date: day.date, appleCalendarAvailable: true, events }
-    : {
-        timezone,
-        date: day.date,
-        appleCalendarAvailable: false,
-        unavailableCause: unavailable,
-        events,
-      }
+  return {
+    ok: true,
+    body:
+      unavailable === null
+        ? { timezone, date: day.date, appleCalendarAvailable: true, events }
+        : {
+            timezone,
+            date: day.date,
+            appleCalendarAvailable: false,
+            unavailableCause: unavailable,
+            events,
+          },
+  }
 }

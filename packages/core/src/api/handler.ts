@@ -1,4 +1,8 @@
-import { GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
 import type {
   AskFound,
   AccessTryAnswer,
@@ -51,6 +55,7 @@ import {
   askLeaningsResetRoute,
   askLeaningsRoute,
 } from "./ask-leanings-route"
+import { createAskOnce } from "./ask-once"
 import { ASK_STOP_PATH, askStopRoute, createAskStops } from "./ask-stops"
 import { assignableAccounts } from "../connectors/accounts"
 import type { KnownAccount } from "../connectors/accounts"
@@ -215,6 +220,15 @@ export interface ApiDeps {
       signal: AbortSignal
       /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
       conversationId: string
+      /** The question was said aloud, so a change proposed from it waits for the owner. */
+      spoken: boolean
+      /**
+       * The AIs outside eido that may be asked about it, of those the owner's rules allow. Unset, the
+       * rules alone decide.
+       */
+      outside?: readonly string[]
+      /** The caller's id for the question, which its stored turn takes. */
+      askId?: string
     }
   ) => Promise<AskResult>
   /**
@@ -300,9 +314,11 @@ const STATUS: Record<ErrorCode, number> = {
   busy: 503,
   rate_limited: 429,
   gate_unavailable: 503,
+  unconfirmed: 503,
   gate_refused: 422,
   connector_paused: 409,
   draft_exists: 409,
+  value_changed: 409,
   no_draft: 422,
   unauthenticated: 401,
   forbidden: 403,
@@ -351,6 +367,8 @@ function wantsStream(request: Request): boolean {
  * - `error`: a `CoreApiError`, the last event of a failed stream; the `delta` text before it was
  *   never checked and must not be kept.
  *
+ * An `error` with code `unconfirmed` means that a change the question asked for may have been made.
+ *
  * Failures before the first byte (invalid input, no ask configured) are the ordinary JSON errors
  * with their status; once the stream has started the status is already 200, so a failure is an
  * `error` event, with no text from the cause.
@@ -382,11 +400,8 @@ function askEventStream(
             onFound: (items) => send("found", { items } satisfies AskFound),
           })
           send("final", result, true)
-        } catch {
-          const error: CoreApiError = {
-            error: { code: "busy", message: "ask is temporarily unavailable" },
-          }
-          send("error", error)
+        } catch (error) {
+          send("error", { error: askError(error) } satisfies CoreApiError)
         }
         if (open) controller.close()
         open = false
@@ -403,6 +418,20 @@ function askEventStream(
       "cache-control": "no-store",
     },
   })
+}
+
+/** What a gate that did not answer means: that nothing was proposed, or that nobody can say. */
+function gateError(error: GateUnavailableError): CoreApiError["error"] {
+  return error instanceof GateUnconfirmedError
+    ? { code: "unconfirmed", message: "a change may have been made" }
+    : { code: "gate_unavailable", message: "gate unavailable" }
+}
+
+/** Why an ask failed, with no text from the cause. Busy means that it proposed nothing. */
+function askError(error: unknown): CoreApiError["error"] {
+  return error instanceof GateUnavailableError
+    ? gateError(error)
+    : { code: "busy", message: "ask is temporarily unavailable" }
 }
 
 /**
@@ -505,6 +534,9 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
   const { profile } = deps
   const basePath = deps.basePath ?? ""
   const allowedHosts = new Set(deps.allowedHosts.map((h) => h.toLowerCase()))
+  const once = createAskOnce(
+    (askId) => deps.conversations?.hasTurn(askId) ?? false
+  )
   const stops = createAskStops()
 
   async function route(request: Request): Promise<Response> {
@@ -711,25 +743,46 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           return failure("invalid_transition", "the collection is archived")
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
+      const { askId, spoken = false, outside } = validation.value
+      const asked = { role, conversationId, question }
+      const earlier =
+        askId === undefined ? undefined : once.earlier(askId, asked)
+      if (earlier === "other")
+        return failure("invalid", "invalid input", {
+          fields: [{ field: "askId", message: "names another question" }],
+        })
       const { ask } = deps
-      const stopping = stops.begin(validation.value.askId)
+      // Stop ends the first one, whose answer a repeat waits for.
+      const stopping = stops.begin(earlier === undefined ? askId : undefined)
+      const answered = (
+        signal: AbortSignal,
+        hears: Partial<Pick<AskDeps, "onText" | "onFound">> = {}
+      ): Promise<AskResult> => {
+        if (earlier !== undefined) return earlier.finally(stopping.end)
+        const answer = ask(question, {
+          role,
+          conversationId,
+          spoken,
+          signal,
+          ...(outside === undefined ? {} : { outside }),
+          ...(askId === undefined ? {} : { askId }),
+          ...hears,
+        }).finally(stopping.end)
+        if (askId !== undefined) once.remember(askId, asked, answer)
+        return answer
+      }
       if (wantsStream(request)) {
         const { signal } = stopping
-        return askEventStream(signal, (hears) =>
-          ask(question, { role, ...hears, signal, conversationId }).finally(
-            stopping.end
-          )
-        )
+        return askEventStream(signal, (hears) => answered(signal, hears))
       }
       const signal = AbortSignal.any([stopping.signal, request.signal])
       let result: AskResult
       try {
-        result = await ask(question, { role, signal, conversationId })
-      } catch {
+        result = await answered(signal)
+      } catch (error) {
         if (signal.aborted) return stopped()
-        return failure("busy", "ask is temporarily unavailable")
-      } finally {
-        stopping.end()
+        const { code, message } = askError(error)
+        return failure(code, message)
       }
       const body: CoreApiAskResponse = result
       return json(body)
@@ -889,11 +942,12 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let outcome: ProposalOutcome
       try {
-        const { text, connector, picks } = validation.value
-        outcome = await deps.proposeFromText(text, {
-          ...(connector === undefined ? {} : { connector }),
-          ...picks,
-        })
+        const { text, connector, picks, spoken = false } = validation.value
+        outcome = await deps.proposeFromText(
+          text,
+          { ...(connector === undefined ? {} : { connector }), ...picks },
+          { spoken }
+        )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "proposing is temporarily unavailable")
@@ -947,11 +1001,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         ...validation.value,
         intent: intent.value,
         origin: "reactive",
-        // Core's API has no caller check, so nothing arriving here may run on the auto tier: the
-        // gate raises auto to approval for a sensitive proposal.
+        // Core's API has no caller check, so nothing arriving here may run by itself.
+        waits: true,
         sensitivity: "sensitive",
       }
-      const result: GateProposeResult = await deps.propose(proposal)
+      let result: GateProposeResult
+      try {
+        result = await deps.propose(proposal)
+      } catch (error) {
+        if (!(error instanceof GateRequestError)) throw error
+        return error.status < 500
+          ? failure("gate_refused", "the gate refused the proposal")
+          : failure("gate_unavailable", "gate unavailable")
+      }
       return json({ id: result.id, tier: result.tier, state: result.state })
     }
 
@@ -1205,14 +1267,15 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       } catch {
         // No health to read: report the calendar as available.
       }
-      return json(
-        todayEventsRoute(
-          deps.documents.db,
-          timezone,
-          deps.now?.() ?? new Date(),
-          appleCalendarCause(connectors)
-        )
+      const result = todayEventsRoute(
+        deps.documents.db,
+        url.searchParams,
+        timezone,
+        deps.now?.() ?? new Date(),
+        appleCalendarCause(connectors)
       )
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message, { fields: result.fields })
     }
 
     const briefMatch = BRIEF_PATH.exec(path)
@@ -1363,11 +1426,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: toFieldErrors(valid.errors),
         })
       }
+      const { field, value, shown } = valid.value
+      if (value === undefined && shown === undefined) {
+        const message = "say which value is confirmed"
+        return failure("invalid", message, {
+          fields: [{ field: "shown", message }],
+        })
+      }
       try {
         const result = await confirmExtractionField(deps.documents.db, {
           extractionId: Number(confirmMatch[1]),
-          field: valid.value.field,
-          value: valid.value.value,
+          field,
+          value,
+          shown,
           threshold: deps.documents.threshold,
         })
         return json(result)
@@ -1380,6 +1451,9 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
             return failure("invalid", error.message, {
               fields: [{ field: "value", message: error.message }],
             })
+          }
+          if (error.code === "value_changed") {
+            return failure("value_changed", error.message)
           }
           return failure("bad_request", error.message)
         }
@@ -1421,8 +1495,10 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     } catch (error) {
       if (error instanceof ProfileError) return profileFailure(error)
       if (error instanceof HttpError) return failure(error.code, error.message)
-      if (error instanceof GateUnavailableError)
-        return failure("gate_unavailable", "gate unavailable")
+      if (error instanceof GateUnavailableError) {
+        const { code, message } = gateError(error)
+        return failure(code, message)
+      }
       // Unexpected: say nothing about the cause, since it may quote stored values.
       return failure("internal", "internal error")
     }

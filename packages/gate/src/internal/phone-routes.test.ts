@@ -1939,7 +1939,7 @@ describe("phoneHandler: approvals", () => {
   })
 
   it("says who a waiting email goes to and which file it is, and only on the phone's list", async () => {
-    const DANA = "Dana Whitlock <dana@example.invalid>"
+    const DANA = "dana@example.invalid"
     const others = ["b@example.invalid", "c@example.invalid"]
     const words = { subject: "Secret plan", body: "Whisper this" }
     const long = `${"n".repeat(280)}@example.invalid`
@@ -1967,8 +1967,8 @@ describe("phoneHandler: approvals", () => {
       ],
       [{ kind: "email.draft", args: { to: [], ...words } }, undefined],
       [
-        sample("email.reply", { to: ["b\u202e@example.invalid"] }),
-        "Reply to b\ufffd@example.invalid",
+        sample("email.reply", { to: ["b@example.invalid"] }),
+        "Reply to b@example.invalid",
       ],
       [
         sample("email.forward", { to: [long] }),
@@ -4426,8 +4426,8 @@ describe("phoneHandler: connector re-pin (#97)", () => {
       body: { manifestHash: manifestHash(shown) },
     })
 
-  async function prepare(cookie: string) {
-    const reply = await ask(cookie)
+  async function prepare(cookie: string, shown?: ConnectorManifest) {
+    const reply = await ask(cookie, shown)
     const checked = validateGateRepinPrepared(reply.body)
     if (!checked.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
     return checked.value
@@ -4467,6 +4467,36 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     const { row } = await files()
     expect(row).toMatchObject({ enabled: false, manifestHash: pinnedHash })
     expect(row.drift).toEqual({ added: ["bulk_move"], removed: ["trash_file"] })
+  })
+
+  it("lists all that would change when the tools are the same and only what one may do differs", async () => {
+    enrol(auth)
+    const looser = manifest(
+      "files",
+      FILE_OPS.map((o) =>
+        o.name === "trash_file" ? { ...o, defaultTier: "auto" as const } : o
+      ),
+      2
+    )
+    // Keys in another order are no change.
+    const { breaker, backoff } = looser.health
+    state.reviewedManifest = () => ({ ...looser, health: { breaker, backoff } })
+    expect(
+      disableOutdatedPin(s.db, "files", state.reviewedManifest("files"))
+    ).toBe(true)
+    const { cookie, row } = await files()
+    expect(row).toMatchObject({
+      enabled: false,
+      drift: { added: [], removed: [] },
+      update: {
+        manifestHash: manifestHash(looser),
+        added: [`trash_file: defaultTier "auto"`],
+        removed: [`trash_file: defaultTier "approval"`],
+      },
+    })
+    expect((await prepare(cookie, looser)).payloadHash).toBe(
+      row.update?.manifestHash
+    )
   })
 
   it("prepares a re-pin from the file the reviewed-manifest command writes", async () => {

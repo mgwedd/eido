@@ -8,9 +8,9 @@ import {
   prepareAccessRoute,
   switchedOnRoute,
 } from "./access/routes"
+import { getOutsideReaders } from "./access/outside-readers"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
-import { issueNonce } from "./approvals"
 import { adminRoute } from "./admin-routes"
 import { apiError, NOT_FOUND } from "./http"
 import type { GateRequest, Handler, Reply } from "./http"
@@ -83,7 +83,7 @@ import {
   history,
   retry,
   resolve,
-  prepared,
+  prepare,
   decision,
   edit,
   discardDraft,
@@ -270,6 +270,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
   { method: "GET", path: "/access", tier: "session" },
+  { method: "GET", path: "/access/outside", tier: "session" },
   { method: "POST", path: "/access/prepare", tier: "session" },
   { method: "POST", path: "/access/prepare/tools", tier: "session" },
   { method: "POST", path: "/access/complete", tier: "signed" },
@@ -444,7 +445,7 @@ function route(
     case "/approvals/:id/history":
       return history(state, matched.id)
     case "/approvals/:id/nonce":
-      return prepared(state, issueNonce(state.db, matched.id))
+      return prepare(state, matched.id)
     case "/approvals/batch/decision":
       return batchDecision(state, request, now, execute, batchReplyMs)
     case "/approvals/:id/decision":
@@ -564,6 +565,8 @@ function route(
     // closing, here and on the other signed settings, needs the session only.
     case "/access":
       return getAccess(state, now)
+    case "/access/outside":
+      return getOutsideReaders(state)
     case "/access/prepare":
       return prepareAccessRoute(request, state)
     case "/access/prepare/tools":
