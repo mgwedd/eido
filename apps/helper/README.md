@@ -1007,12 +1007,11 @@ host.
 ## On-device model
 
 Apple's on-device language model (`SystemLanguageModel`, macOS 26 and later, about
-3 billion parameters, an 8,192-token context on macOS 27.2 and 4,096 tokens on macOS 26) is a local inference provider for
-core (#1064, ADR 0012, "Apple"). The helper runs one prompt on this Mac and returns
-the reply. Core's `apple-on-device` provider (`packages/core/src/inference/apple.ts`)
-is the client. Prompts hold mail and documents, so they never go to the gate and
-never through the session bridge's operation table: the helper serves them on a
-second socket, for core's OS user only.
+3 billion parameters, an 8,192-token context on macOS 27.2 and 4,096 tokens on macOS 26) answers for
+core where the owner's access rules open content to it (#1064, ADR 0012). The helper runs one prompt on this Mac and returns
+the reply. Core's client (`packages/core/src/inference/apple.ts`)
+sends what the gate cleared. Prompts hold mail and documents, so they never go through the session bridge's
+operation table: the helper serves them on a second socket, for core's OS user only.
 
 ```sh
 eido-helper --bridge ... \

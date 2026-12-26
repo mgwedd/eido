@@ -482,12 +482,9 @@ describe(
 
 const CORE_SRC = fileURLToPath(new URL("..", import.meta.url))
 
-// The harnesses are the only core files that name the gate's control DB and control socket: they
-// start the gate. They run only in tests and never in the data plane.
-const HARNESSES = [
-  "planes/spawn-planes.ts",
-  "inference/routed-inference.test-support.ts",
-]
+// The harness is the only core file that names the gate's control DB and control socket: it starts
+// the gate. It runs only in tests and never in the data plane.
+const HARNESSES = ["planes/spawn-planes.ts"]
 
 const CONTROL_DB_ACCESS = [
   "eido-control.db",

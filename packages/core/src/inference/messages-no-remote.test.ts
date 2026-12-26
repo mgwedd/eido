@@ -1,121 +1,144 @@
+import type { DatabaseSync } from "node:sqlite"
+import { ACCESS_AREAS, MODEL_PARTIES } from "@eido/schemas"
 import type {
-  GateInferenceRemoteRequest,
-  GateInferenceRoutes,
-  GateMessagesSyncPage,
+  AccessArea,
+  GateAccessLine,
+  GateOutsideRequest,
 } from "@eido/schemas"
-import { describe, expect, test } from "vitest"
+import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { layer, nothingUnasked } from "../access/access.test-support"
+import { createUnitReader } from "../access/units"
+import { ask } from "../ask/ask"
+import { syncTexts, text } from "../connectors/messages/messages.test-support"
 import { assembleContext } from "../context/assemble"
+import { mail } from "../context/context.test-support"
 import { packParts } from "../context/pack-store"
-import {
-  TOBIN,
-  TOBIN_CHAT,
-  nameMira,
-  syncTexts,
-  text,
-} from "../connectors/messages/messages.test-support"
-import { syncMessages } from "../connectors/messages/sync"
-import { openIndex } from "../index/schema"
+import { ingestBatch } from "../index/ingest"
 import { search } from "../index/search"
 import { ledgerFixture } from "../ledger/ledger.test-support"
-import { syncTextObligations } from "../obligations/texts"
-import { prepareReplies } from "../prepared/prepare"
-import { NOW, depsFor } from "../prepared/prepared.test-support"
+import { createAskOutside } from "../outside/outside"
 import { plainContent } from "./fence"
 import type { PromptPart } from "./fence"
 import { createInferenceQueue } from "./queue"
-import { createRemoteClient } from "./remote"
-import { createRoutedClient } from "./router"
-import type { InferenceRequest, ModelClient } from "./types"
+import type { InferenceRequest } from "./types"
 
-// ADR 0012 and ADR 0017: message content never leaves the Mac, even when the owner signed a
-// bucket that sends the task kind to a vendor. The message travels the real path: synced into
-// the index, assembled into a pack, fenced, and sent as prompt parts.
+// ADR 0012 and ADR 0017: a text message stays on the Mac until the owner's rules open texts,
+// whatever else they open and however many providers have a key. The message travels the real path:
+// synced into the index, found by a question, and offered to the readers outside eido.
 
 const SECRET = "the spare key sits under the third flowerpot"
-const CHAT = "iMessage;-;jordan@example.invalid"
+const SENDER = "+15555550123"
+const QUESTION = "Where is the spare key?"
+/** The choice of conversations in force, as the gate names it. */
+const CHOICE = "a".repeat(64)
 
-const syncPage: GateMessagesSyncPage = {
-  choice: "a".repeat(64),
-  conversations: [CHAT],
-  messages: [
-    {
-      rowid: 1,
-      guid: "g-secret",
-      chat: CHAT,
-      service: "iMessage",
-      sender: "jordan@example.invalid",
-      fromMe: false,
-      sentAt: "2026-11-04T18:30:00Z",
-      content: { kind: "text", text: `Reminder: ${SECRET}` },
-      attachments: [],
-    },
-  ],
-  nextCursor: { rowid: 1, changedAt: "0" },
-  more: false,
-}
+let db: DatabaseSync
+let entityId: string
+
+beforeEach(async () => {
+  const fixture = await ledgerFixture()
+  db = fixture.db
+  entityId = fixture.property.id
+  await syncTexts(db, entityId, [
+    text("g-secret", "2030-01-04T18:30:00Z", `Reminder: ${SECRET}`),
+  ])
+})
+
+afterEach(() => {
+  db.close()
+})
 
 const textOf = (part: PromptPart): string =>
   typeof part === "string" ? part : ""
 
-/** A routed client whose signed bucket sends these kinds to a vendor, with what each side was asked. */
-function vendorFor(
-  kinds: GateInferenceRoutes["buckets"][number]["kinds"],
-  answer: string
+/** Every word of these areas for every AI model eido can ask, `when` said. */
+const opening = (
+  areas: readonly AccessArea[],
+  when: GateAccessLine["when"]
+): GateAccessLine[] =>
+  MODEL_PARTIES.flatMap(({ id }) =>
+    areas.map((area) => ({
+      party: id,
+      thing: `area:${area}`,
+      see: 100,
+      hide: [],
+      ...(when === undefined ? {} : { when }),
+    }))
+  )
+
+const NOT_TEXTS = ACCESS_AREAS.filter((area) => area !== "texts")
+
+/** Asks where the key is, with `reply` as the Mac's answer; `sent` is all the gate was handed. */
+async function askUnder(
+  lines: GateAccessLine[],
+  reply: string,
+  read: () => string = () => CHOICE
 ) {
-  const remoteCalls: GateInferenceRemoteRequest[] = []
+  const sent: GateOutsideRequest[] = []
   const local: InferenceRequest[] = []
-  const localClient: ModelClient = {
-    complete(req) {
+  const client = {
+    complete(req: InferenceRequest) {
       local.push(req)
       return Promise.resolve({
-        text: answer,
+        text:
+          req.kind === "ask.plan"
+            ? JSON.stringify({ terms: ["key"], wants: "find" })
+            : reply,
         estimatedPromptTokens: 1,
         reportedPromptTokens: 1,
         truncationSuspected: false,
-        finishReason: "stop",
+        finishReason: "stop" as const,
       })
     },
   }
-  const routes: GateInferenceRoutes = {
-    buckets: [
-      {
-        name: "answers",
-        kinds,
-        provider: { vendor: "anthropic", model: "model-a" },
+  let rulesRead = 0
+  const queue = createInferenceQueue(client)
+  const result = await ask(QUESTION, {
+    db,
+    queue,
+    budgetTokens: 4000,
+    timezone: "Etc/UTC",
+    outside: createAskOutside({
+      db,
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      textsOf: (choice) => choice === read(),
+      gate: {
+        rules: () => {
+          rulesRead += 1
+          return Promise.resolve({
+            layers: [layer(lines)],
+            terms: [],
+            messages: CHOICE,
+          })
+        },
+        capabilities: () =>
+          Promise.resolve({
+            providers: (["lumo", "anthropic", "openai", "gemini"] as const).map(
+              (vendor) => ({ vendor, key: true, model: "model-a" })
+            ),
+            ended: [],
+          }),
+        outside: (request) => {
+          sent.push(request)
+          return Promise.resolve({
+            status: "answered",
+            text: `Answered outside [${request.items[0]?.tag ?? ""}].`,
+            model: "model-a",
+            standIns: [],
+          })
+        },
       },
-    ],
-  }
-  const client = createRoutedClient({
-    local: localClient,
-    remote: createRemoteClient({
-      remote: (req) => {
-        remoteCalls.push(req)
-        return Promise.resolve({
-          text: "answered remotely",
-          bucket: "answers",
-          vendor: "anthropic",
-          model: "model-a",
-          inputTokens: 1,
-          outputTokens: 1,
-        })
-      },
+      model: () =>
+        Promise.resolve({ queue, modelId: "test-model", contextTokens: 8192 }),
+      log: () => undefined,
     }),
-    routes: () => Promise.resolve(routes),
-    log: () => undefined,
   })
-  return { client, remoteCalls, local }
+  expect(rulesRead).toBe(1)
+  return { result, sent, kinds: local.map(({ kind }) => kind) }
 }
 
-describe("message material and remote inference", () => {
-  test("a vendor bucket for the kind still answers locally, and the gate never sees the text", async () => {
-    const db = openIndex(":memory:")
-    await syncMessages({
-      db,
-      client: {
-        sync: () => Promise.resolve(syncPage),
-      },
-      entities: { getDefaultEntityId: () => Promise.resolve(null) },
-    })
+describe("message material and an AI outside eido", () => {
+  test("a message is fenced as a message, and absent from every trusted part of a prompt", async () => {
     const [hit] = search(db, { text: "flowerpot" })
     if (hit === undefined) throw new Error("the message was not indexed")
     const pack = await assembleContext(
@@ -129,74 +152,97 @@ describe("message material and remote inference", () => {
     )
     if ("refused" in pack) throw new Error("the pack was refused")
     const parts = packParts(pack)
-
-    // The message is material: fenced as a message, and absent from every trusted text part.
     expect(plainContent(parts, "pack")).toContain(
-      `<material id="pack" source="message" from="jordan@example.invalid" date="Wed, Nov 4, 2026, 6:30 PM">\nReminder: ${SECRET}\n</material id="pack">`
+      `<material id="pack" source="message" from="${SENDER}" date="Fri, Jan 4, 2030, 6:30 PM">\nReminder: ${SECRET}\n</material id="pack">`
     )
     expect(parts.map(textOf).join("")).not.toContain("flowerpot")
-
-    const { client, remoteCalls, local } = vendorFor(
-      ["ask.answer"],
-      "answered on the Mac"
-    )
-
-    const reply = await client.complete({
-      kind: "ask.answer",
-      system: "Answer from the material.",
-      messages: [{ role: "user", content: ["Where is the key?", ...parts] }],
-    })
-
-    expect(remoteCalls).toEqual([])
-    expect(reply.text).toBe("answered on the Mac")
-    expect(local).toHaveLength(1)
   })
 
-  test("the brief and the drafts of a conversation are written on the Mac too", async () => {
-    const { db, property } = await ledgerFixture()
-    const at = "2030-03-01T10:00:00Z"
-    await syncTexts(db, property.id, [
-      text("waits", at, `Reminder: ${SECRET}`),
-      text("asks", at, `Can you check that ${SECRET}?`, {
-        chat: TOBIN_CHAT,
-        sender: TOBIN,
-      }),
-    ])
-    nameMira(db)
-    await syncTextObligations(NOW, {
-      db,
-      ownerName: "",
-      timezone: "Etc/UTC",
-      excludeSenders: [],
+  test.each([
+    ["no area", opening([], undefined)],
+    ["every other area", opening(NOT_TEXTS, undefined)],
+    ["every other area, ahead of the Mac", opening(NOT_TEXTS, "first")],
+    ["every other area, in place of the Mac", opening(NOT_TEXTS, "only")],
+  ])(
+    "stays on the Mac under rules that open %s, whether the Mac can answer or not",
+    async (_name, lines) => {
+      const answered = await askUnder(lines, "Under a flowerpot [M1].")
+      expect(answered.sent).toEqual([])
+      expect(answered.result.answer).toBe("Under a flowerpot [M1].")
+      expect(answered.result.readBy).toBeUndefined()
+
+      const failed = await askUnder(lines, "no match found")
+      expect(failed.sent).toEqual([])
+      expect(failed.result.readBy).toBeUndefined()
+      expect(failed.kinds).toEqual(["ask.plan", "ask.answer"])
+    }
+  )
+
+  test("is left out when a mail found beside it is sent", async () => {
+    ingestBatch(db, {
+      connector: "gmail",
+      stream: "INBOX",
+      documents: [
+        {
+          ...mail({
+            id: "lock",
+            date: "2030-01-05T09:00:00Z",
+            subject: "Front door key",
+            body: "The locksmith cuts the new key on Tuesday.",
+          }),
+          entityId,
+        },
+      ],
+      nextCursor: "c",
     })
-    const { client, remoteCalls, local } = vendorFor(
-      ["reply.prepare"],
-      JSON.stringify({
-        topic: "Spare key",
-        summary: ["It is about a key."],
-        ask: null,
-        deadline: null,
-        options: [{ outcome: "Answer", body: "Will do" }],
-      })
+    const { result, sent } = await askUnder(
+      opening(NOT_TEXTS, "first"),
+      "no match found"
     )
-    const run = await prepareReplies(
-      depsFor(db, {
-        queue: createInferenceQueue(client),
-        requests: [],
-        prompts: [],
-      }),
-      new AbortController().signal
+    // It cannot go first, since it may not have all that was found.
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.items.map(({ area }) => area)).toEqual(["email"])
+    const wire = JSON.stringify(sent)
+    expect(wire).toContain("locksmith")
+    expect(wire).not.toContain("flowerpot")
+    expect(wire).not.toContain(SENDER)
+    expect(result.readBy).toMatchObject({ items: 1 })
+  })
+
+  test("is sent once the owner opens texts, to one reader and no other", async () => {
+    const { sent } = await askUnder(
+      opening(["texts"], undefined).filter(
+        ({ party }) => party === "anthropic"
+      ),
+      "no match found"
     )
-    expect(run).toEqual({ prepared: 2, failed: 0 })
-    expect(local.map(({ kind }) => kind)).toEqual([
-      "reply.prepare",
-      "reply.prepare",
-    ])
-    for (const { messages } of local)
-      expect(
-        messages.map(({ content }) => plainContent(content)).join()
-      ).toContain("flowerpot")
-    expect(remoteCalls).toEqual([])
-    db.close()
+    expect(sent.map(({ party }) => party)).toEqual(["anthropic"])
+    expect(JSON.stringify(sent)).toContain(SECRET)
+    // The gate checks that this is still the choice in force.
+    expect(sent[0]?.messages).toBe(CHOICE)
+  })
+
+  test.each([undefined, "first", "only"] as const)(
+    "stays on the Mac until core has read the conversations the owner has open now (%s)",
+    async (when) => {
+      const { sent, result } = await askUnder(
+        opening(["texts"], when),
+        "no match found",
+        () => "b".repeat(64)
+      )
+      expect(sent).toEqual([])
+      expect(result.readBy).toBeUndefined()
+    }
+  )
+
+  test("stays on the Mac when core reads them again while the Mac writes its answer", async () => {
+    // The words were taken from what was stored before, so they can be of a closed conversation.
+    let asked = 0
+    const { sent } = await askUnder(
+      opening(["texts"], undefined),
+      "no match found",
+      () => ((asked += 1) === 1 ? "b".repeat(64) : CHOICE)
+    )
+    expect(sent).toEqual([])
   })
 })

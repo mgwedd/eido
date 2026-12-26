@@ -21,8 +21,8 @@ import type { DigestSubject } from "./types"
 // reply stays with the message it answers when the pair fits. A message or page that alone
 // exceeds the budget is split at paragraph boundaries, and a single paragraph that is itself too
 // large at a line, a sentence or a space, so every character reaches the model. Only one with no
-// such place is cut between code points, and that section says so (`torn`). A section can be halved
-// again when the model's reply to it is cut short.
+// such place is cut between code points. A section can be halved again when the model's reply to it
+// is cut short.
 //
 // Sizes are in estimator characters (`sizeOf`), not code points: the token estimate counts a
 // code point of a non-Latin script as a whole token.
@@ -33,7 +33,6 @@ interface Segment {
   /** The normalized text in the block. */
   body: string
   part: string | undefined
-  torn: boolean
   provenance: InjectionFlag
   block: FencedBlock
   /** Size of the block as the model reads it. */
@@ -43,11 +42,6 @@ interface Segment {
 export interface Section {
   /** The content of one model input: material blocks, then the task line. */
   content: PromptPart[]
-  /**
-   * Whether a text in it was cut where a number or a name may go on. Masking finds only whole ones,
-   * so such a section is summarized on the Mac.
-   */
-  torn: boolean
   /** The same text as two smaller sections, or undefined when it is too small to split. */
   halve(): [Section, Section] | undefined
 }
@@ -97,12 +91,6 @@ function sectionContent(blocks: readonly FencedBlock[]): PromptPart[] {
 // Reserves room for the longest part label so a split piece never overflows once labelled.
 const WIDEST_PART = "99999 of 99999"
 
-interface Piece {
-  text: string
-  /** Its start or end is no place a reader would pause, so it can hold half a number or a name. */
-  torn: boolean
-}
-
 /** A word that may be one part of a number, a date, an address or a name written with spaces. */
 const PART_OF_DETAIL = /[\p{Lu}\p{N}]/u
 const SENTENCE_END = /[.!?\u2026\u3002\uFF01\uFF1F]["'\u2019\u201D)\]]{0,3}$/u
@@ -112,7 +100,7 @@ const PAUSE = /\s+|(?<=[\u3002\uFF01\uFF1F])(?=\S)/gu
 /**
  * Where to end a piece that starts at `from` and may reach `most`: the last line end in its second
  * half, else the last sentence end, else the last space. Never between two words that may be one
- * number or name, since each half would go out unmasked. Undefined when there is no such place.
+ * number or name, which half of it no longer says. Undefined when there is no such place.
  */
 function pauseBefore(
   text: string,
@@ -151,29 +139,24 @@ function reach(text: string, from: number, room: number): number {
 }
 
 /** Cuts `text` into pieces of at most `room`, at a pause where there is one. */
-function chunk(text: string, room: number): Piece[] {
-  const pieces: Piece[] = []
+function chunk(text: string, room: number): string[] {
+  const pieces: string[] = []
   let from = 0
-  let torn = false
   while (from < text.length) {
     const most = reach(text, from, room)
-    const pause = most === text.length ? most : pauseBefore(text, from, most)
-    const end = pause ?? most
-    pieces.push({
-      text: text.slice(from, end),
-      torn: torn || pause === undefined,
-    })
-    torn = pause === undefined
+    const end =
+      most === text.length ? most : (pauseBefore(text, from, most) ?? most)
+    pieces.push(text.slice(from, end))
     from = end
   }
   return pieces
 }
 
-function splitBody(body: string, room: number): Piece[] {
-  const pieces: Piece[] = []
+function splitBody(body: string, room: number): string[] {
+  const pieces: string[] = []
   let current = ""
   const flush = (): void => {
-    if (current !== "") pieces.push({ text: current, torn: false })
+    if (current !== "") pieces.push(current)
     current = ""
   }
   for (const paragraph of body.split(/\n{2,}/)) {
@@ -194,7 +177,7 @@ function splitBody(body: string, room: number): Piece[] {
 }
 
 /** Two non-empty halves of `body`: at the paragraph break nearest the middle, when one is near. */
-function cutInTwo(body: string): [Piece, Piece] {
+function cutInTwo(body: string): [string, string] {
   const middle = body.length / 2
   let best: { start: number; end: number } | undefined
   for (const match of body.matchAll(/\n{2,}/g)) {
@@ -207,24 +190,16 @@ function cutInTwo(body: string): [Piece, Piece] {
       best = { start, end: start + match[0].length }
   }
   if (best !== undefined)
-    return [
-      { text: body.slice(0, best.start), torn: false },
-      { text: body.slice(best.end), torn: false },
-    ]
+    return [body.slice(0, best.start), body.slice(best.end)]
   const most = reach(body, 0, Math.ceil(sizeOf(body) / 2))
-  const pause = pauseBefore(body, 0, most)
-  const at = pause ?? most
-  const torn = pause === undefined
-  return [
-    { text: body.slice(0, at), torn },
-    { text: body.slice(at), torn },
-  ]
+  const at = pauseBefore(body, 0, most) ?? most
+  return [body.slice(0, at), body.slice(at)]
 }
 
 function segment(
   source: MaterialSource,
   ref: string,
-  { text: body, torn }: Piece,
+  body: string,
   part?: string,
   provenance?: InjectionFlag
 ): Segment {
@@ -240,7 +215,6 @@ function segment(
     ref,
     body,
     part,
-    torn,
     provenance: provenance ?? block,
     block,
     chars: blockChars(block),
@@ -250,7 +224,6 @@ function segment(
 function section(segments: readonly Segment[]): Section {
   return {
     content: sectionContent(segments.map((s) => s.block)),
-    torn: segments.some((s) => s.torn),
     halve() {
       if (segments.length > 1) {
         const middle = Math.ceil(segments.length / 2)
@@ -262,12 +235,12 @@ function section(segments: readonly Segment[]): Section {
       const [only] = segments
       if (only === undefined || sizeOf(only.body) < 2 * MIN_HALF_CHARS)
         return undefined
-      const half = (piece: Piece, i: number): Section =>
+      const half = (piece: string, i: number): Section =>
         section([
           segment(
             only.source,
             only.ref,
-            { ...piece, torn: piece.torn || only.torn },
+            piece,
             only.part === undefined
               ? `${String(i)} of 2`
               : `${only.part}, half ${String(i)}`,
@@ -298,7 +271,6 @@ function segmentsOf(
           ref,
           body,
           part: undefined,
-          torn: false,
           provenance,
           block: provenance,
           chars: blockChars(provenance),

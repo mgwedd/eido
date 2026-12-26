@@ -78,9 +78,11 @@ import {
   ruleName,
 } from "@/lib/access/changes"
 import {
+  carriedFor,
   changesOf,
   closePair,
   drawLine,
+  graphParties,
   levelAt,
   lineOf,
   nameOf,
@@ -275,6 +277,10 @@ export function AccessEditor({
 
   const saved = view.rules
   const parties = React.useMemo(() => partiesOf(saved, draft), [saved, draft])
+  const drawnParties = React.useMemo(
+    () => graphParties(parties, [saved, draft], selection.party),
+    [parties, saved, draft, selection.party]
+  )
   // A group can be gone after an undo; its line then shows on the area it was looked at in.
   const thing =
     partsOf(draft, selection.thing) === undefined
@@ -320,7 +326,8 @@ export function AccessEditor({
     // Worked out only when it is asked: with hundreds of rules it takes a moment.
     const still = (reads ? see : act) > 0 ? [] : stillGives(draft, pair)
     const gets = (reads && see > 0) || act > 0
-    const more = still.length > 0 || (carried && shown.area === "todos")
+    const more =
+      still.length > 0 || (carried && carriedFor(shownParty, shown.area))
     return { still, stops: !compact && (gets || (whole && more)) }
   }, [draft, thing, shownParty, party, shown.area, whole, carried, compact])
   /** What the buttons beside the rule close, together. */
@@ -784,7 +791,7 @@ export function AccessEditor({
       <AccessGraph
         saved={saved}
         draft={draft}
-        parties={parties}
+        parties={drawnParties}
         selection={shown}
         room={room}
         compact={compact}

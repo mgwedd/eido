@@ -31,7 +31,7 @@ export type Lane = "foreground" | "assistant" | "background"
 export interface RunOptions {
   /** Aborting removes a still-queued job, which rejects with `AbortError`. A running job is not interrupted. */
   signal?: AbortSignal
-  /** The client the job gets in place of the queue's own (`localOnly`). */
+  /** The client the job gets in place of the queue's own (`onlyFor`). */
   client?: ModelClient
 }
 
@@ -378,18 +378,18 @@ export function createInferenceQueue(
 }
 
 /**
- * The queue's lanes and order, with every job handed `local` in place of the queue's own client.
- * A caller whose content must stay on the Mac (#1338) uses this view: a signed assignment can
- * send a task kind to a remote bucket through the routed client, never through this one.
+ * The queue's lanes and order, with every job handed `model` in place of the queue's own client.
+ * A caller whose answers rest on one model (what the access rules judge, #1338) uses this view, so
+ * the small model never takes one of its jobs.
  */
-export function localOnly(
+export function onlyFor(
   queue: InferenceQueue,
-  local: ModelClient
+  model: ModelClient
 ): InferenceQueue {
   return {
-    run: (lane, job, opts) => queue.run(lane, job, { ...opts, client: local }),
+    run: (lane, job, opts) => queue.run(lane, job, { ...opts, client: model }),
     runBatched: (items, plan, job, opts) =>
-      queue.runBatched(items, plan, job, { ...opts, client: local }),
+      queue.runBatched(items, plan, job, { ...opts, client: model }),
     get pending() {
       return queue.pending
     },

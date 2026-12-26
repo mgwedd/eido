@@ -2,7 +2,6 @@ import {
   opensNoMore,
   type AccessConfirm,
   type GateFileRoots,
-  type GateInferenceRoutes,
   type GateMessagesAllowlist,
   type GatePassSettings,
   type GateProtonDriveSettings,
@@ -13,7 +12,7 @@ import { anyJson, callGate, type GateOutcome } from "@/lib/admin/gate"
 import { managerOf } from "@/lib/password-manager"
 
 // Settings the owner signs whole, when a change only takes something away (ADR 0023): a folder, a
-// conversation, a route, a tool or a key fewer. That needs no passkey, so the page asks for a tap.
+// conversation, a tool or a key fewer. That needs no passkey, so the page asks for a tap.
 // What the page thinks decides only what its button says. The gate checks again and refuses
 // anything that opens something; the page then asks for the passkey after all.
 
@@ -21,7 +20,6 @@ import { managerOf } from "@/lib/password-manager"
 export type NarrowValues = {
   "file-roots": GateFileRoots
   "messages-conversations": GateMessagesAllowlist
-  "inference-routes": GateInferenceRoutes
   "settings-tools": GateSettingsTools
   "proton-drive": GateProtonDriveSettings
   "proton-pass": GatePassSettings
@@ -34,24 +32,6 @@ const textOf = (value: unknown) => new TextDecoder().decode(canonicalize(value))
 function subset(before: readonly unknown[], after: readonly unknown[]) {
   const kept = new Set(before.map(textOf))
   return after.every((entry) => kept.has(textOf(entry)))
-}
-
-/** The first bucket that fits a request wins, so taking one away can hand its requests on. */
-function fewerRoutes(before: GateInferenceRoutes, after: GateInferenceRoutes) {
-  const left = after.buckets.map(textOf)
-  const kept = before.buckets.filter((bucket) => left.includes(textOf(bucket)))
-  if (kept.map(textOf).join("\n") !== left.join("\n")) return false
-  return before.buckets.every(
-    (bucket, at) =>
-      kept.includes(bucket) ||
-      !before.buckets
-        .slice(at + 1)
-        .some(
-          (later) =>
-            kept.includes(later) &&
-            later.kinds.some((kind) => bucket.kinds.includes(kind))
-        )
-  )
 }
 
 const STRICTNESS = { none: 0, "step-up": 1, signed: 2 } as const
@@ -81,7 +61,6 @@ const NARROWER: {
 } = {
   "file-roots": (before, after) => subset(before.roots, after.roots),
   "messages-conversations": opensNoMore,
-  "inference-routes": fewerRoutes,
   "settings-tools": tighterTools,
   "proton-drive": (before, after) => subset(before.folders, after.folders),
   "proton-pass": (before, after) =>

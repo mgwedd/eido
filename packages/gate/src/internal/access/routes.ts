@@ -18,7 +18,6 @@ import { fileRoots } from "../files/file-roots"
 import { controlRefusal } from "../control-approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
 import { OpensAccess, OwnerTableInvalid, SettingStale } from "../owner-table"
 import {
@@ -311,8 +310,6 @@ function narrow(db: DatabaseSync, change: GateControlNarrow): void {
       return void fileRoots.narrow(db, change.value)
     case "messages-conversations":
       return void messagesAllowlist.narrow(db, change.value)
-    case "inference-routes":
-      return void inferenceRoutes.narrow(db, change.value, change.replaces)
     case "settings-tools":
       return void settingsTools.narrow(db, change.value, change.replaces)
     case "proton-drive":

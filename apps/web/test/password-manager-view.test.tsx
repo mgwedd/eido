@@ -209,7 +209,7 @@ describe("the vendor keys", () => {
     expect(button("Save").disabled).toBe(true)
     await press("Choose from Proton Pass")
     const select = container.querySelector(
-      "select[aria-label='Item with the Lumo key']"
+      "select[aria-label='Item with the Proton Lumo key']"
     )
     expect(select?.textContent).toContain("Lumo API (eido)")
     type(select, "share-1/item-1")
@@ -245,7 +245,9 @@ describe("the vendor keys", () => {
       { settings: { keys: [{ ...LUMO, field: "API key" }] } },
     ])
     type(
-      container.querySelector("select[aria-label='Item with the Lumo key']"),
+      container.querySelector(
+        "select[aria-label='Item with the Proton Lumo key']"
+      ),
       ""
     )
     // Going back to nothing only takes the key away, so the same button is now a tap.
@@ -269,7 +271,7 @@ describe("the vendor keys", () => {
       }
     )
     await press("Test")
-    expect(text()).toContain("Lumo: the item or field could not be read")
+    expect(text()).toContain("Proton Lumo: the item or field could not be read")
   })
 
   test("say why the list could not be read, or that it is empty", async () => {
@@ -362,7 +364,9 @@ describe("choosing the manager", () => {
     )
     await press("Choose from Bitwarden")
     type(
-      container.querySelector("select[aria-label='Item with the Lumo key']"),
+      container.querySelector(
+        "select[aria-label='Item with the Proton Lumo key']"
+      ),
       "share-1/item-1"
     )
     expect(text()).not.toContain("Field with the")

@@ -1,7 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "InferenceSource",
-  "description": "Where the material in a model call came from, when it may leave the Mac at all (ADR 0012, Lumo amendment). Proton Mail is the only one: every other source has no name here, so no bucket or request can name it.",
-  "type": "string",
-  "enum": ["proton-mail"]
-}

@@ -38,7 +38,11 @@ export const placesOf = (text: string, pattern: RegExp): Span[] =>
     end: index + match.length,
   }))
 
-const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/gu
+/**
+ * What Unicode says a reader never sees: soft hyphens, joiners, fillers, tags and the marks of the
+ * writing direction.
+ */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu
 
 const plainDigits = new Map<string, string>()
 

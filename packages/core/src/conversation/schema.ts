@@ -116,6 +116,14 @@ DELETE FROM conversation_turns WHERE EXISTS (
 DROP TABLE edited_citations;
 `
 
+// The AIs outside eido that were sent items for an assistant turn, as the schema's `AskReader` in
+// JSON (ADR 0012): the one that wrote it, or null when a model on this Mac did, and a list of the
+// others, or null when there were none.
+export const CONVERSATION_TURN_READERS_SQL = `
+ALTER TABLE conversation_turns ADD COLUMN read_by_json TEXT;
+ALTER TABLE conversation_turns ADD COLUMN also_asked_json TEXT;
+`
+
 // When the owner last reset Ask's leanings (#1298): one row, rewritten on each reset. Turns are
 // never deleted; counting starts again after this moment.
 export const ASK_LEANINGS_RESET_SQL = `

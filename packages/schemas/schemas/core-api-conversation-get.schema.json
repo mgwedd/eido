@@ -4,27 +4,55 @@
   "description": "Response of GET /conversations/:id: a stored conversation's raw turns in order, with digests marked, so Ask can open a search hit and scroll to the hit's turn.",
   "type": "object",
   "properties": {
-    "id": { "type": "string" },
-    "conversationId": { "type": "string" },
+    "id": {
+      "type": "string"
+    },
+    "conversationId": {
+      "type": "string"
+    },
     "turns": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" },
+          "id": {
+            "type": "string"
+          },
           "role": {
             "type": "string",
             "enum": ["user", "assistant", "summary"]
           },
-          "text": { "type": "string" },
-          "at": { "type": "string" },
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
           "sources": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
-          "digested": { "type": "boolean" },
-          "digest": { "type": "boolean" },
-          "route": { "$ref": "ask-route.schema.json" }
+          "digested": {
+            "type": "boolean"
+          },
+          "digest": {
+            "type": "boolean"
+          },
+          "route": {
+            "$ref": "ask-route.schema.json"
+          },
+          "readBy": {
+            "$ref": "ask-reader.schema.json"
+          },
+          "alsoAsked": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "ask-reader.schema.json"
+            }
+          }
         },
         "required": ["id", "role", "text", "at", "sources", "digested"],
         "additionalProperties": false
@@ -32,13 +60,22 @@
     },
     "digest": {
       "oneOf": [
-        { "type": "null" },
+        {
+          "type": "null"
+        },
         {
           "type": "object",
           "properties": {
-            "text": { "type": "string" },
-            "createdAt": { "type": "string" },
-            "coveredTurns": { "type": "integer", "minimum": 0 }
+            "text": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "coveredTurns": {
+              "type": "integer",
+              "minimum": 0
+            }
           },
           "required": ["text", "createdAt", "coveredTurns"],
           "additionalProperties": false

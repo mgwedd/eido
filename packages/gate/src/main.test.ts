@@ -79,7 +79,7 @@ import {
 } from "./internal/test-fixtures"
 import { reloadPolicy } from "./internal/runtime"
 import { validateGatePrepareApproval } from "@eido/schemas"
-import type { WorkAccess } from "./internal/assistant/work"
+import type { GateAccessInForce } from "@eido/schemas"
 import { createAssistantWorkClient } from "./internal/work-client"
 import { FileVault } from "./internal/vault/file-vault"
 import { InMemoryVault } from "./internal/vault/vault"
@@ -389,7 +389,6 @@ describe("gateConfig", () => {
       socketPath: "/d/gate.sock",
       controlSocketPath: "/d/control.sock",
       webAuthn: WEBAUTHN,
-      headroom: { kind: "tcp", host: "127.0.0.1", port: 8787 },
       settingNames: [
         "EIDO_GATE_CONTROL_SOCKET",
         "EIDO_GATE_DATA_DIR",
@@ -421,7 +420,7 @@ describe("gateConfig", () => {
   // The same settings, with the same literals, are planned in infra/host/egress.test.ts (the pf
   // rule on the gate user's loopback port): the port the gate dials is the port pf opens (#1076).
   it.each([
-    ["unset", {}, { kind: "tcp", host: "127.0.0.1", port: 8787 }],
+    ["unset", {}, undefined],
     [
       "a URL with another port",
       { EIDO_HEADROOM_URL: "http://127.0.0.1:9100" },
@@ -893,7 +892,7 @@ describe.skipIf(process.platform === "win32")("the work channel", () => {
       assistant: { host: "127.0.0.1", port: 9, surfaces: ["status"] },
     }
     const gate = await runGate(c)
-    const told: WorkAccess[] = []
+    const told: GateAccessInForce[] = []
     const client = createAssistantWorkClient({
       socketPath: c.socketPath,
       onAccess: (access) => told.push(access),

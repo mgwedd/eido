@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "InferenceTaskKind",
-  "description": "The kind of task a model call performs (ADR 0012). Every call site in core names one. Which kinds may leave the Mac is the gate's REMOTE_ELIGIBLE_KINDS constant, not this enum.",
+  "description": "The kind of task a model call performs (ADR 0012). Every call site in core names one, which picks between the two local models. None of these calls leaves the Mac.",
   "type": "string",
   "enum": [
     "ask.plan",
@@ -17,7 +17,6 @@
     "extraction.document_type",
     "propose.intents",
     "propose.sensitivity",
-    "reply.prepare",
-    "voice.turn"
+    "reply.prepare"
   ]
 }

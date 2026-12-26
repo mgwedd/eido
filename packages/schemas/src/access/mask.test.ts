@@ -953,6 +953,26 @@ describe("sensitiveText", () => {
   const words = { terms, flags: ["\\d{12,}", "(", "[a-z]+@[a-z]+"] }
 
   it.each([
+    0x00ad, 0x034f, 0x061c, 0x115f, 0x180e, 0x200b, 0x200f, 0x202a, 0x202e,
+    0x2060, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfe0f, 0xfeff, 0xe0041,
+  ])(
+    "invariant: the unseen character %i hides neither a code nor a subject",
+    (point) => {
+      const unseen = String.fromCodePoint(point)
+      const code = `Your sign-${unseen}in code is 48${unseen}29${unseen}13.`
+      expect(maskedText(maskText(code, { hide: [], terms: {} }))).toMatch(
+        /^Your sign-in code is \[hidden\]\.?$/
+      )
+      expect(
+        sensitiveText(`Before the sur${unseen}gery`, {
+          terms: { health: ["surgery"] },
+          flags: [],
+        })
+      ).toBe(true)
+    }
+  )
+
+  it.each([
     ["Surgery at noon", true],
     // Beside another script, or an invisible character.
     ["\u624bsurgery", true],

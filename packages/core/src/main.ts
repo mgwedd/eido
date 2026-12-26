@@ -30,6 +30,8 @@ import { createReplies } from "./access/replies"
 import { tryAccess } from "./access/try"
 import type { UnaskedMail } from "./access/senders"
 import { createUnitReader } from "./access/units"
+import { createAskOutside } from "./outside/outside"
+import type { AskOutside } from "./ask/types"
 import { assistantAsk } from "./assistant/ask"
 import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
@@ -76,10 +78,11 @@ import { cleanNames as findCleanNames } from "./clean/names"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
 import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
-import type { FileRootsReader, InferenceRoutesReader } from "./mcp"
+import type { FileRootsReader } from "./mcp"
 import { coverageLabel } from "./ask/answer"
 import type {
   AskFigure,
+  CoreApiAskReaders,
   CoreApiConnectorSyncStatus,
   Logger,
 } from "@eido/schemas"
@@ -122,16 +125,14 @@ import {
   readModelId,
   createInferenceQueue,
   createAppleOnDeviceClient,
-  createRemoteClient,
-  createRoutedClient,
   createSmallModelClient,
   pairModels,
 } from "./inference/index"
-import type { InferenceGate } from "./inference/index"
 import { LedgerError } from "./ledger/errors"
 import { createObligationStateStore } from "./ledger/obligation-state"
 import type { ObligationStateStore } from "./ledger/obligation-state"
 import type { MailOwner } from "./mail/list"
+import { createConversationOrder } from "./conversation/order"
 import { createConversationStore } from "./conversation/store"
 import type { ConversationStore } from "./conversation/store"
 import { openConversationIndex } from "./conversation/search-index"
@@ -149,11 +150,10 @@ import { ownersTimezone } from "./profile/timezone"
 import { createAccessAuditor } from "./access-audit/index"
 import type { AccessAuditor } from "./access-audit/index"
 import { abortable } from "./inference/abortable"
-import { localOnly } from "./inference/queue"
+import { onlyFor } from "./inference/queue"
 import type { InferenceQueue } from "./inference/queue"
 import type { ModelClient } from "./inference/types"
 import { createDigestService } from "./digest/service"
-import { protonMailOrigin } from "./digest/origin"
 import type { DigestService } from "./digest/service"
 import { scheduleIngestedDigests } from "./digest/ingest"
 import { isOutgoingMail, ownerAddresses } from "./connectors/mail/sent"
@@ -308,12 +308,8 @@ export const DEFAULT_CORE_HOST = "127.0.0.1"
 export const DEFAULT_CORE_PORT = 8789
 export const ASK_CONTEXT_BUDGET_TOKENS = 3000
 export const ASK_REPLY_TOKENS = 512
-/**
- * How long the router waits for the remote provider, the on-device one or the small local model
- * before it tries the next one. The helper waits up to 60 s for Apple's model, so the limit sits
- * just above it; the router's own 30 s would cut off an answer the helper is still giving.
- */
-export const INFERENCE_PROVIDER_TIMEOUT_MS = 65_000
+/** How long a job waits for the small model on this Mac before the main one takes it. */
+const SMALL_MODEL_TIMEOUT_MS = 65_000
 /** Reply drafts (`POST /replies/draft`) core may propose per hour; past it the route answers busy. */
 export const DRAFT_PROPOSALS_PER_HOUR = 30
 /** Requests to `POST /proposals` core may answer per hour; past it the route answers busy. */
@@ -464,8 +460,8 @@ export type DataPlaneConfig = {
   /** Apple calendars core reads through the gate (#751); sync is off when `EIDO_APPLE_CALENDARS` is unset. */
   appleCalendars?: AppleCalendarSelection
   /**
-   * Eido Helper's inference socket (`EIDO_ON_DEVICE_SOCKET`, an absolute path). Unset leaves the
-   * router's Apple slot empty, so a bucket naming `apple-on-device` runs on the local model.
+   * Eido Helper's inference socket (`EIDO_ON_DEVICE_SOCKET`, an absolute path). Unset, Apple's
+   * model is never asked, whatever the access rules open to it.
    */
   onDeviceSocket?: string
 }
@@ -774,8 +770,12 @@ export type DataPlane = {
   gate: IntentClient
   /** The gate's settings view, tool limits and tool-call audit, for the Ask panel's settings mode (ADR 0015). */
   settings: SettingsClient
-  /** The signed inference buckets and allowed folders the settings mode reads (#1192). */
-  settingsRoutes: { inference: InferenceRoutesReader; files: FileRootsReader }
+  /** The signed allowed folders, for the settings tools. */
+  fileRoots: FileRootsReader
+  /** Asks an AI outside eido where the access rules say so; unset without a local model. */
+  outside?: AskOutside
+  /** What `GET /ask/readers` says: whether Eido Helper is set up to ask Apple's model. */
+  askReaders: CoreApiAskReaders
   /** The owner profile and entities; each entity or assignment change is audited by the gate. */
   profile: ProfileStore
   files: FilesFacade
@@ -818,8 +818,6 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
-  /** The same queue, whose jobs run on the local model whatever the routes say. */
-  getLocalQueue: () => Promise<InferenceQueue>
   /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
   tryAccess?: NonNullable<ApiDeps["tryAccess"]>
   /** The model-backed digest service; Ask reads thread digests through it. */
@@ -1326,32 +1324,28 @@ export function dataPlaneParser(
 }
 
 /**
- * The inference queue over the routed client (ADR 0012). The local llama.cpp models answer every
- * request no signed bucket sends elsewhere, and every fallback: the small one, when there is one,
- * takes its kinds of job (`SMALL_MODEL_KINDS`), and is connected by the first of them, so it can be
- * down without the main one noticing. `inference` is the gate's data-plane route to the signed
- * bucket list and the remote proxy; `onDeviceSocket` fills the router's Apple slot. The main model
- * unset still means no queue: neither a remote provider nor the small model replaces it.
+ * The inference queue over the models on this Mac, the only ones a job can reach (ADR 0012). The
+ * small one, when there is one, takes its kinds of job (`SMALL_MODEL_KINDS`), and is connected by
+ * the first of them, so it can be down without the main one noticing. The main model unset means
+ * no queue: the small model does not replace it.
  */
 function createModelQueueProvider(
   { modelBaseUrl, smallModelBaseUrl, chatTemplateKwargs }: CoreApiConfig,
-  inference: Pick<InferenceGate, "routes" | "remote">,
-  log: DataPlane["log"],
-  onDeviceSocket?: string
+  log: DataPlane["log"]
 ): {
   getQueue: () => Promise<InferenceQueue>
-  /** The same queue, but every job runs on the main local model whatever the routes say. */
-  getLocalQueue: () => Promise<InferenceQueue>
+  /** The same queue, but every job runs on the main model, whose judgements the rules rest on. */
+  getMainQueue: () => Promise<InferenceQueue>
   getModelId: () => Promise<string>
   getContextTokens: () => number
 } {
   let queuePromise:
-    Promise<{ queue: InferenceQueue; local: ModelClient }> | undefined
+    Promise<{ queue: InferenceQueue; main: ModelClient }> | undefined
   let modelIdPromise: Promise<string> | undefined
   let modelContextTokens = 0
   const connect = async (): Promise<{
     queue: InferenceQueue
-    local: ModelClient
+    main: ModelClient
   }> => {
     if (modelBaseUrl === undefined)
       throw new Error("local model is not configured")
@@ -1366,7 +1360,7 @@ function createModelQueueProvider(
             ...(chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs }),
           })
           modelContextTokens = contextTokens
-          const local =
+          const models =
             smallModelBaseUrl === undefined
               ? client
               : pairModels({
@@ -1377,29 +1371,11 @@ function createModelQueueProvider(
                     baseUrl: smallModelBaseUrl,
                     maxReplyTokens: ASK_REPLY_TOKENS,
                   }),
-                  timeoutMs: INFERENCE_PROVIDER_TIMEOUT_MS,
+                  timeoutMs: SMALL_MODEL_TIMEOUT_MS,
                   log,
                 })
-          const queue = createInferenceQueue(
-            createRoutedClient({
-              local,
-              remote: createRemoteClient(inference),
-              ...(onDeviceSocket === undefined
-                ? {}
-                : {
-                    apple: createAppleOnDeviceClient({
-                      socketPath: onDeviceSocket,
-                      onFallback: (reason) =>
-                        log("inference.apple_fallback", { reason }),
-                    }),
-                  }),
-              routes: inference.routes,
-              remoteTimeoutMs: INFERENCE_PROVIDER_TIMEOUT_MS,
-              log,
-            }),
-            { log }
-          )
-          return { queue, local: client }
+          const queue = createInferenceQueue(models, { log })
+          return { queue, main: client }
         } catch (error) {
           queuePromise = undefined
           throw error
@@ -1421,9 +1397,9 @@ function createModelQueueProvider(
   }
   return {
     getQueue: async () => (await connect()).queue,
-    getLocalQueue: async () => {
-      const { queue, local } = await connect()
-      return localOnly(queue, local)
+    getMainQueue: async () => {
+      const { queue, main } = await connect()
+      return onlyFor(queue, main)
     },
     getModelId,
     getContextTokens: () => modelContextTokens,
@@ -1487,12 +1463,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     socketPath: config.gateSocket,
   })
   const fileClient = createFileClient({ socketPath: config.gateSocket })
-  const model = createModelQueueProvider(
-    config.api,
-    inferenceClient,
-    log,
-    config.onDeviceSocket
-  )
+  const model = createModelQueueProvider(config.api, log)
   const db = openDataPlaneDb(config.dbPath, log)
   const conversationIndex = openConversationIndex(conversationIndexPath)
   secureDataFiles([config.dbPath, conversationIndexPath])
@@ -1547,7 +1518,6 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             queue,
             modelId,
             config: { sectionTokens: config.api.digest.sectionTokens },
-            origin: (subject) => protonMailOrigin(db, subject, ownAccounts()),
             onError: (error) =>
               log("digest_build_failed", {
                 reason:
@@ -1690,7 +1660,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       }
     })
   }
-  // Replies are prepared by the main local model whatever routes are signed, behind every other lane.
+  // Replies are prepared by the main local model, behind every other lane.
   const hasPreparations =
     db
       .prepare(
@@ -1702,7 +1672,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       ? undefined
       : createReplyPreparer(async () => {
           const [queue, modelId, owner, timezone] = await Promise.all([
-            model.getLocalQueue(),
+            model.getMainQueue(),
             model.getModelId(),
             profile.getProfile(),
             ownersTimezone(profile),
@@ -1718,11 +1688,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             excludeSenders: mailOwner().excludeSenders,
           }
         }, log)
-  // What a remote agent may be given of an item is judged and summed up by the local model
-  // whatever routes are signed (ADR 0023).
+  // What a reader outside the Mac may be given of an item is judged and summed up by the main model
+  // (ADR 0023).
   const accessModel = async (): Promise<AccessModel> => {
     const [queue, modelId] = await Promise.all([
-      model.getLocalQueue(),
+      model.getMainQueue(),
       model.getModelId(),
     ])
     return { queue, modelId, contextTokens: model.getContextTokens() }
@@ -1734,6 +1704,46 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     () => ownerAddresses(db, ownAccounts()),
     () => unaskedMail
   )
+  const { onDeviceSocket } = config
+  const outside =
+    config.api.modelBaseUrl === undefined
+      ? undefined
+      : createAskOutside({
+          db,
+          reader: accessItems,
+          textsOf: messagesChoice.isOf,
+          gate: {
+            ...inferenceClient,
+            rules: async () => {
+              const access = await inferenceClient.rules()
+              unaskedMail = access.unasked
+              messagesChoice.heard(access.messages)
+              return access
+            },
+          },
+          model: accessModel,
+          ...(onDeviceSocket === undefined
+            ? {}
+            : {
+                apple: createAppleOnDeviceClient({
+                  socketPath: onDeviceSocket,
+                  onFallback: (reason) =>
+                    log("inference.apple_failed", { reason }),
+                }),
+              }),
+          log,
+        })
+  /** The owner's own patterns, which the gate hides by; undefined when it cannot be asked. */
+  const ownPatterns = async (): Promise<readonly string[] | undefined> => {
+    try {
+      return (await inferenceClient.rules()).patterns ?? []
+    } catch (error) {
+      log("access.patterns_unreadable", {
+        reason: error instanceof Error ? error.name : "unknown",
+      })
+      return undefined
+    }
+  }
   const ahead = createAhead({
     db,
     reader: accessItems,
@@ -2016,10 +2026,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         ...(config.api.modelBaseUrl === undefined
           ? {}
           : {
-              // Senders and subjects stay on this Mac whatever routes are signed.
+              // Senders and subjects stay on this Mac whatever the rules open.
               model: async () => {
                 const [queue, modelId] = await Promise.all([
-                  model.getLocalQueue(),
+                  model.getMainQueue(),
                   model.getModelId(),
                 ])
                 return { queue, modelId }
@@ -2290,7 +2300,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     conversationIndex,
     gate,
     settings: createSettingsClient({ socketPath: config.gateSocket }),
-    settingsRoutes: { inference: inferenceClient, files: fileClient },
+    fileRoots: fileClient,
+    ...(outside === undefined ? {} : { outside }),
+    askReaders: { apple: onDeviceSocket !== undefined },
     profile,
     files,
     obligations,
@@ -2322,18 +2334,24 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     ...(catchUp === undefined ? {} : { catchUp }),
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
-    getLocalQueue: model.getLocalQueue,
     ...(config.api.modelBaseUrl === undefined
       ? {}
       : {
-          tryAccess: async (request, signal) =>
-            tryAccess(
+          tryAccess: async (request, signal) => {
+            const own = await ownPatterns()
+            const words = ahead.words()
+            return tryAccess(
               request,
               await accessModel(),
-              ahead.words(),
+              {
+                ...words,
+                flags: own ?? words.flags,
+                current: own !== undefined,
+              },
               accessItems.senders,
               signal
-            ),
+            )
+          },
         }),
     getDigestService,
     getModelContextTokens: model.getContextTokens,
@@ -2403,8 +2421,9 @@ export async function serveDataPlane(
   const conversation = plane.conversation
   const getQueue = plane.getInferenceQueue
   const getDigestService = plane.getDigestService
+  const inOrder = createConversationOrder()
   const early = createEarlyWork(async (signal) =>
-    warmAsk(abortable(await plane.getLocalQueue(), signal))
+    warmAsk(abortable(await getQueue(), signal))
   )
   const ask =
     modelBaseUrl === undefined
@@ -2417,6 +2436,7 @@ export async function serveDataPlane(
             onFound?: AskDeps["onFound"]
             signal: AbortSignal
             conversationId: string
+            spoken: boolean
           }
         ) => {
           const { signal, onFound } = caller
@@ -2425,10 +2445,17 @@ export async function serveDataPlane(
           const turn = {
             signal,
             ...onText,
-            // What was found and not cited is for the owner's eyes only.
+            // What was found and not cited is for the owner's eyes only, and so is asking an AI
+            // outside eido: their rules opened it to answer them. A spoken answer has no place to
+            // say who read what, so that one stays on the Mac.
             ...(onFound === undefined || caller.role !== "owner"
               ? {}
               : { onFound }),
+            ...(plane.outside === undefined ||
+            caller.role !== "owner" ||
+            caller.spoken
+              ? {}
+              : { outside: plane.outside }),
           }
           const settings: AskSettingsDeps = {
             role: caller.role,
@@ -2436,7 +2463,7 @@ export async function serveDataPlane(
               createGateSettingsToolkit({
                 docsRoot: DOCS_ROOT,
                 gate: plane.settings,
-                ...plane.settingsRoutes,
+                files: plane.fileRoots,
                 posture,
               }),
           }
@@ -2452,7 +2479,6 @@ export async function serveDataPlane(
               digest: await getDigestService(),
               settings,
               routing: askRouting(
-                plane.settingsRoutes.inference,
                 {
                   leanings: NO_LEANINGS,
                   timezone,
@@ -2515,69 +2541,76 @@ export async function serveDataPlane(
           const digest = conversation.getConversationDigest(conversationId)
           // From here a stopped turn rejects: its question is stored, and no answer is.
           signal.throwIfAborted()
-          const result = await askPipeline(question, plane.db, queue, {
-            timezone,
-            freshened,
-            digest: await getDigestService(),
-            budgetTokens: askBudgetTokens,
-            conversation: compacted.turns,
-            allocateSourceTag: (sourceRef) =>
-              conversation.allocateSourceTag(conversationId, sourceRef),
-            settings,
-            routing: askRouting(
-              plane.settingsRoutes.inference,
+          return inOrder(conversationId, signal, async () => {
+            const result = await askPipeline(question, plane.db, queue, {
+              timezone,
+              freshened,
+              digest: await getDigestService(),
+              budgetTokens: askBudgetTokens,
+              conversation: compacted.turns,
+              allocateSourceTag: (sourceRef) =>
+                conversation.allocateSourceTag(conversationId, sourceRef),
+              settings,
+              routing: askRouting(
+                {
+                  // The question was just stored, so the leanings count it.
+                  leanings: computeLeanings(
+                    conversation,
+                    conversation.leaningsResetAt()
+                  ),
+                  conversation: compacted.turns,
+                  timezone,
+                  budgetTokens: askBudgetTokens,
+                  ...onText,
+                },
+                proposeFromText,
+                {
+                  turns: priorTurns,
+                  ...(digest === undefined ? {} : { digest: digest.text }),
+                }
+              ),
+              ...(collectionId === null ? {} : { collectionId }),
+              ...turn,
+            })
+            // Refused, as any answer whose source went meanwhile is, when a text it cites was removed.
+            await conversation.appendTurn(
+              conversationId,
               {
-                // The question was just stored, so the leanings count it.
-                leanings: computeLeanings(
-                  conversation,
-                  conversation.leaningsResetAt()
-                ),
-                conversation: compacted.turns,
-                timezone,
-                budgetTokens: askBudgetTokens,
-                ...onText,
+                id: randomUUID(),
+                role: "assistant",
+                text: result.answer,
+                at: new Date().toISOString(),
+                sources: result.citations.map((citation) => citation.tag),
+                ...(result.route === undefined ? {} : { route: result.route }),
+                ...(result.readBy === undefined
+                  ? {}
+                  : { readBy: result.readBy }),
+                ...(result.alsoAsked === undefined
+                  ? {}
+                  : { alsoAsked: result.alsoAsked }),
               },
-              proposeFromText,
-              {
-                turns: priorTurns,
-                ...(digest === undefined ? {} : { digest: digest.text }),
-              }
-            ),
-            ...(collectionId === null ? {} : { collectionId }),
-            ...turn,
-          })
-          // Refused, as any answer whose source went meanwhile is, when a text it cites was removed.
-          await conversation.appendTurn(
-            conversationId,
-            {
-              id: randomUUID(),
-              role: "assistant",
-              text: result.answer,
-              at: new Date().toISOString(),
-              sources: result.citations.map((citation) => citation.tag),
-              ...(result.route === undefined ? {} : { route: result.route }),
-            },
-            result.citations.map((citation) => citation.documentId)
-          )
-          // What the next question would summarize before anything else, from the same turns and
-          // options. Cut short, it stores nothing and that question does it itself.
-          early.start((signal) =>
-            compactConversation(
-              conversation.getTurns(conversationId),
-              compactOptions,
-              {
-                queue: abortable(queue, signal),
-                lane: "background",
-                timezone,
-                stored: storedSummary(
-                  conversation,
-                  conversationId,
-                  () => new Date()
-                ),
-              }
+              result.citations.map((citation) => citation.documentId)
             )
-          )
-          return result
+            // What the next question would summarize before anything else, from the same turns and
+            // options. Cut short, it stores nothing and that question does it itself.
+            early.start((signal) =>
+              compactConversation(
+                conversation.getTurns(conversationId),
+                compactOptions,
+                {
+                  queue: abortable(queue, signal),
+                  lane: "background",
+                  timezone,
+                  stored: storedSummary(
+                    conversation,
+                    conversationId,
+                    () => new Date()
+                  ),
+                }
+              )
+            )
+            return result
+          })
         }
   // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).
   const voiceTurn =
@@ -2609,17 +2642,17 @@ export async function serveDataPlane(
                 createGateSettingsToolkit({
                   docsRoot: DOCS_ROOT,
                   gate: plane.settings,
-                  ...plane.settingsRoutes,
+                  files: plane.fileRoots,
                   posture,
                 }),
             },
           })
         }
-  // The text stays on the Mac whatever the owner's model routes say: the local queue only.
+  // The text stays on the Mac, whatever the owner's rules open: the queue holds only its models.
   const cleanNames = (text: string) =>
     findCleanNames(text, {
       db: plane.db,
-      ...(modelBaseUrl === undefined ? {} : { queue: plane.getLocalQueue }),
+      ...(modelBaseUrl === undefined ? {} : { queue: getQueue }),
     })
   const draftReply =
     modelBaseUrl === undefined
@@ -2728,6 +2761,7 @@ export async function serveDataPlane(
     ...(ask === undefined
       ? {}
       : { ask: early.first(ask), onOpened: early.opened }),
+    askReaders: plane.askReaders,
     ...(voiceTurn === undefined ? {} : { voiceTurn: early.first(voiceTurn) }),
     cleanNames: early.first(cleanNames),
     ...(draftReply === undefined
@@ -2845,17 +2879,12 @@ function askPipeline(
 const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
 
 /**
- * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call, and a
- * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a vendor,
- * so the router never takes over a request the owner assigned. Under an assignment to a model on
- * this Mac the router's own plan stands: a second local step would only add a wait. Failing to read the buckets counts
- * as no assignment: the router's plan is local. An owner's propose route goes to the proposer behind
- * POST /proposals (#1295), which only queues intents for approval.
- * `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
- * step never receives a prior turn.
+ * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call. An
+ * owner's propose route goes to the proposer behind POST /proposals (#1295), which only queues
+ * intents for approval. `history` (recent raw turns and the stored digest) goes to the router only
+ * (#1293); the plan step never receives a prior turn.
  */
 function askRouting(
-  inference: InferenceRoutesReader,
   chat: {
     leanings: Leanings
     conversation?: readonly Turn[]
@@ -2872,10 +2901,6 @@ function askRouting(
     ...(propose === undefined
       ? {}
       : { propose: (text, signal) => propose(text, undefined, signal) }),
-    planAssigned: async () =>
-      typeof (await inference.routes()).buckets.find((bucket) =>
-        bucket.kinds.includes("ask.plan")
-      )?.provider === "object",
   }
 }
 

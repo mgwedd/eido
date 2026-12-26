@@ -3,8 +3,10 @@
 import * as React from "react"
 
 import {
+  ACCESS_AREAS,
   accessOffers,
   areaThing,
+  widest,
   type GateAccessValue,
   type GateAccessView,
 } from "@eido/schemas"
@@ -44,19 +46,25 @@ import { startDraft } from "@/lib/access/state"
 
 type Load = AccessLoad | { status: "loading" }
 
-/** The rule a link names, when these rules have it; with only a party, everything it gets. */
+/**
+ * The rule a link names, when these rules have it. A link that names only who opens on everything
+ * they get, at the first area that gives them something.
+ */
 function startAt(
   { rules }: GateAccessView,
   { thing, party }: Readonly<Record<string, string>>
 ): AccessStart | undefined {
-  if (thing === undefined && party === undefined) return undefined
-  if (thing !== undefined && partsOf(rules, thing) === undefined)
-    return undefined
   const known = partiesOf(rules).find((one) => one.id === (party ?? "claude"))
   if (known === undefined) return undefined
-  return thing === undefined
-    ? { thing: areaThing("email"), party: known.id, by: "party" }
-    : { thing, party: known.id }
+  if (thing !== undefined)
+    return partsOf(rules, thing) === undefined
+      ? undefined
+      : { thing, party: known.id }
+  if (party === undefined) return undefined
+  const area = ACCESS_AREAS.find(
+    (one) => widest([rules], one, known.id).see > 0
+  )
+  return { thing: areaThing(area ?? "email"), party: known.id, by: "party" }
 }
 
 /** What to say over the rules this tab kept unsaved. Undefined when they are what is in force. */
@@ -278,7 +286,7 @@ export default function AccessCard({
             }
             onRetry={() => {
               setLoad({ status: "loading" })
-              setAttempt((n) => n + 1)
+              readAgain()
             }}
           />
         </div>

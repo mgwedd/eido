@@ -430,6 +430,59 @@ describe("filling a blank", () => {
     )
   })
 
+  test("moved from Claude to a model and back, it says only what the new one can be told", () => {
+    const reading = { see: 100, hide: ["numbers" as const] }
+    const rules = rulesWith([{ thing: "area:email", ...reading, act: 2 }])
+    const model = fill(rules, at("area:email"), {
+      blank: "party",
+      party: "openai",
+    })
+    expect(model.rules.lines).toEqual([
+      { party: "openai", thing: "area:email", ...reading },
+    ])
+    const sooner = fill(model.rules, model.at, { blank: "when", when: "only" })
+    expect(sooner.rules.lines).toEqual([
+      { party: "openai", thing: "area:email", ...reading, when: "only" },
+    ])
+    const other = fill(sooner.rules, sooner.at, {
+      blank: "party",
+      party: "gemini",
+    })
+    expect(other.rules.lines).toMatchObject([{ party: "gemini", when: "only" }])
+    const back = fill(other.rules, other.at, {
+      blank: "party",
+      party: "claude",
+    })
+    expect(back.rules.lines).toEqual([
+      { party: "claude", thing: "area:email", ...reading },
+    ])
+  })
+
+  test("a rule only about what Claude may do says nothing about a model", () => {
+    const rules = rulesWith([{ thing: "area:email", act: 0 }])
+    expect(
+      fill(rules, at("area:email"), { blank: "party", party: "lumo" }).rules
+        .lines
+    ).toEqual([])
+  })
+
+  test("a rule made narrower from the one on screen asks a model as that does", () => {
+    const rules: GateAccessRules = {
+      ...rulesWith(),
+      lines: [{ party: "openai", thing: "area:email", ...LINE, when: "first" }],
+    }
+    const placed = placeRule(
+      rules,
+      at("group:garden", { party: "openai" }),
+      { party: "openai", area: "email", topic: "garden" },
+      { moves: false, draws: true }
+    )
+    expect(placed?.rules.lines.at(-1)).toMatchObject({
+      thing: "group:email/garden",
+      when: "first",
+    })
+  })
+
   test("how much, what is hidden and what it may do are the dials' own edits", () => {
     const rules = rulesWith()
     const see = fill(rules, at("area:email"), { blank: "see", see: 100 })

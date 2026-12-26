@@ -328,9 +328,7 @@ export function itemView(
     sensitive: fact.sensitive,
     length: Math.min(fact.length, text.length ?? fact.length),
     ...(text.who === undefined ? {} : { who: text.who }),
-    ...(Number.isFinite(Date.parse(text.when ?? ""))
-      ? { when: text.when }
-      : {}),
+    ...(text.when === undefined ? {} : { when: text.when }),
     ...(text.about === undefined ? {} : { about: text.about }),
     ...(answers === "" ? {} : { answers }),
     ...(text.text === undefined ? {} : { text: text.text }),

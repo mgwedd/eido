@@ -3,12 +3,8 @@ import { describe, expect, it } from "vitest"
 import { parseHeadroomSetting } from "./headroom-setting"
 
 describe("parseHeadroomSetting", () => {
-  it("defaults to headroom proxy's own address", () => {
-    expect(parseHeadroomSetting({})).toEqual({
-      kind: "tcp",
-      host: "127.0.0.1",
-      port: 8787,
-    })
+  it("leaves Headroom off when neither is set", () => {
+    expect(parseHeadroomSetting({})).toBeUndefined()
   })
 
   it("reads a loopback URL with a port", () => {
@@ -74,6 +70,6 @@ describe("parseHeadroomSetting", () => {
   it("treats an empty variable as unset", () => {
     expect(
       parseHeadroomSetting({ EIDO_HEADROOM_URL: "", EIDO_HEADROOM_SOCKET: "" })
-    ).toEqual({ kind: "tcp", host: "127.0.0.1", port: 8787 })
+    ).toBeUndefined()
   })
 })

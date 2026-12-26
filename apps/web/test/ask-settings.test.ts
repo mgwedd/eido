@@ -6,27 +6,24 @@ import {
   checkToolsPrepared,
   outcomeMessage,
   signedOnCard,
-  signInferenceRoutes,
   signProposal,
   signToolLimits,
   type CardCeremony,
 } from "@/lib/ask-settings"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
-  movedRoutes,
-  routesAnswered,
-  routesInForce,
+  folderAnswered,
   settingsAnswered,
   toolLimits,
   toolLimitsPrepared,
   toolsInForce,
+  turnedOff,
+  turnOnAnswered,
 } from "./fixtures/ask"
-import { routesPrepared } from "./fixtures/inference"
 import { settingHash } from "./owner-gate"
 
 const prepared = toolLimitsPrepared
 const TOOLS_HASH = settingHash(toolsInForce)
-const ROUTES_HASH = settingHash(routesInForce)
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })
@@ -217,58 +214,6 @@ describe("signToolLimits", () => {
   })
 })
 
-describe("signInferenceRoutes", () => {
-  it("prepares the bucket list, signs the checked challenge and sends the prepared list with the authorization", async () => {
-    const get = stubPasskey(async () => new FakeCredential())
-    const prepared = routesPrepared(movedRoutes)
-    const calls = stubGate(json(200, prepared), json(200, { saved: true }))
-    expect(await signInferenceRoutes(movedRoutes, ROUTES_HASH)).toEqual({
-      status: "saved",
-    })
-    expect(get).toHaveBeenCalledTimes(1)
-    expect(calls).toEqual([
-      {
-        url: "/api/gate/inference/routes/prepare",
-        body: { routes: movedRoutes, replaces: ROUTES_HASH },
-      },
-      {
-        url: "/api/gate/inference/routes/complete",
-        body: {
-          routes: movedRoutes,
-          authorization: {
-            id: "routes-1",
-            nonce: "R".repeat(43),
-            assertion: FAKE_ASSERTION,
-          },
-        },
-      },
-    ])
-  })
-
-  it("signs nothing when the gate prepared another list", async () => {
-    const get = stubPasskey(async () => new FakeCredential())
-    const calls = stubGate(json(200, routesPrepared({ buckets: [] })))
-    expect(await signInferenceRoutes(movedRoutes, ROUTES_HASH)).toEqual({
-      status: "mismatch",
-    })
-    expect(get).not.toHaveBeenCalled()
-    expect(calls).toHaveLength(1)
-  })
-
-  it("passes on the gate's refusal of a kind that may not leave the Mac", async () => {
-    stubGate(
-      json(400, {
-        code: "invalid_request",
-        message: "ask.answer may not run on a vendor",
-      })
-    )
-    expect(await signInferenceRoutes(movedRoutes, ROUTES_HASH)).toEqual({
-      status: "refused",
-      message: "ask.answer may not run on a vendor",
-    })
-  })
-})
-
 /** The ceremony of the answer's first card. */
 function ceremonyOf({ proposals }: CoreApiAskResponse): CardCeremony {
   const ceremony = proposals?.[0]?.ceremony
@@ -278,23 +223,6 @@ function ceremonyOf({ proposals }: CoreApiAskResponse): CardCeremony {
 }
 
 describe("signProposal", () => {
-  it("runs the inference routes ceremony for an inference route card", async () => {
-    stubPasskey(async () => new FakeCredential())
-    const calls = stubGate(
-      json(200, routesPrepared(movedRoutes)),
-      json(200, { saved: true }),
-      routesInForce
-    )
-    expect(await signProposal(ceremonyOf(routesAnswered), "passkey")).toEqual({
-      status: "saved",
-    })
-    expect(calls.map((call) => call.url)).toEqual([
-      "/api/gate/inference/routes",
-      "/api/gate/inference/routes/prepare",
-      "/api/gate/inference/routes/complete",
-    ])
-  })
-
   it("runs the tool limits ceremony for a tool-limit card", async () => {
     stubPasskey(async () => new FakeCredential())
     const calls = stubGate(
@@ -330,13 +258,13 @@ describe("signProposal", () => {
     ])
   })
 
-  it("asks for the passkey after all when the gate says a route opens something", async () => {
+  it("asks for the passkey after all when the gate says the change opens something", async () => {
     stubGate(
       json(200, {}),
       json(409, { code: "opens_access", message: "it opens something" }),
-      routesInForce
+      turnedOff
     )
-    expect(await signProposal(ceremonyOf(routesAnswered), "tap")).toEqual({
+    expect(await signProposal(ceremonyOf(turnOnAnswered), "tap")).toEqual({
       status: "opens",
     })
   })
@@ -348,13 +276,13 @@ describe("signProposal", () => {
     "sends nothing with %s once another list is in force",
     async (_name, strength) => {
       const get = stubPasskey(async () => new FakeCredential())
-      const calls = stubGate(json(200, {}), json(200, {}), { buckets: [] })
-      expect(await signProposal(ceremonyOf(routesAnswered), strength)).toEqual({
+      const calls = stubGate(json(200, {}), json(200, {}), toolsInForce)
+      expect(await signProposal(ceremonyOf(turnOnAnswered), strength)).toEqual({
         status: "stale",
       })
       expect(get).not.toHaveBeenCalled()
       expect(calls.map((call) => call.url)).toEqual([
-        "/api/gate/inference/routes",
+        "/api/gate/permissions/tools",
       ])
     }
   )
@@ -373,9 +301,9 @@ describe("signProposal", () => {
     expect(
       [
         ...(settingsAnswered.proposals ?? []),
-        ...(routesAnswered.proposals ?? []),
+        ...(folderAnswered.proposals ?? []),
       ].map((proposal) => signedOnCard(proposal.ceremony))
-    ).toEqual([true, false, true, false])
+    ).toEqual([true, false, false])
   })
 })
 

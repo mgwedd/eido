@@ -10,6 +10,7 @@ import {
   type AccessArea,
   type AccessDecision,
   type AccessHide,
+  type AccessWhen,
   type GateAccessGroup,
   type GateAccessRules,
   type RuleBlank,
@@ -27,6 +28,7 @@ import {
   saveGroup,
   setAct,
   setReading,
+  setWhen,
   thingOf,
   withLine,
   type AccessPair,
@@ -155,6 +157,7 @@ export type Filled =
   | { blank: "who"; id?: string }
   | { blank: "hide"; hide: readonly AccessHide[] }
   | { blank: "act"; act: AccessAct }
+  | { blank: "when"; when: AccessWhen }
 
 /** What a choice in the "from whom" list stands for: a group, or a kind of sender not used yet. */
 export const kindChoice = (id: string): string => `kind:${id}`
@@ -199,7 +202,7 @@ function drawn(
   const reads = partiesOf(rules).find((one) => one.id === pair.party)?.reads
   return reads === false
     ? withLine(rules, pair, { act: level.act })
-    : setReading(rules, pair, level, area)
+    : setReading(rules, pair, { when: "fails", ...level }, area)
 }
 
 /** Moves a line to other blanks, where there is none. It keeps what it says, within the limits. */
@@ -214,7 +217,12 @@ function moved(
   const reads = partiesOf(rules).find((one) => one.id === to.party)?.reads
   let next = removeLine(rules, from)
   if (line.see !== undefined && reads !== false)
-    next = setReading(next, to, { see: line.see, hide: line.hide ?? [] }, area)
+    next = setReading(
+      next,
+      to,
+      { see: line.see, hide: line.hide ?? [], when: line.when ?? "fails" },
+      area
+    )
   if (line.act !== undefined) {
     const most = actLimit(next, to, area)
     next = setAct(next, to, line.act < most ? line.act : most, area)
@@ -335,6 +343,8 @@ export function fillBlank(
       )
     case "act":
       return same(setAct(rules, at, filled.act, at.area))
+    case "when":
+      return same(setWhen(rules, at, filled.when, at.area))
     case "party":
     case "area":
     case "topic":

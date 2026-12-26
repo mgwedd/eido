@@ -1,4 +1,4 @@
-import type { AskRoute } from "@eido/schemas"
+import type { AskReader, AskRoute } from "@eido/schemas"
 import type { InjectionReason } from "../inference/fence"
 
 // Conversation types. The raw transcript (user and assistant turns) is authoritative and kept;
@@ -22,6 +22,10 @@ export type Turn = {
    * turns and on turns stored before routing existed.
    */
   route?: AskRoute
+  /** The AI outside eido that wrote an assistant turn. Absent, a model on this Mac did. */
+  readBy?: AskReader
+  /** The AIs outside eido that were sent items for an assistant turn and did not write it. */
+  alsoAsked?: readonly AskReader[]
 }
 
 /** A conversation's own row: its collection (write-once) and title are set when it is created. */

@@ -660,11 +660,11 @@ export function createMessagesClient(
  * with no account, credential, error text or secret. `tools` is the owner-signed tool-limit table
  * (empty when none is signed). `stack` says which stack settings are set, with a value only for a
  * port, flag, count, time or fixed word (503 when the supervisor does not answer). `models` lists the
- * local model profiles by id, size and disk check, on the same terms. `inferenceCapabilities` is what
- * the owner may route off the Mac: the remote-eligible kinds, the vendors, whether each vendor has a
- * key (never the key) and the list limits. `webSessionKey` is the public key that verifies the owner's
- * `eido_web_session` cookie (#1330), and `webSessionLive` says whether the session behind one still
- * runs. `recordToolCall` appends one hash-only audit row per tool
+ * local model profiles by id, size and disk check, on the same terms. `inferenceCapabilities` is the
+ * providers of AI models outside eido: whether each has a key (never the key), which of its models
+ * eido asks, and the routes from before the access rules that ended. `webSessionKey` is the public key
+ * that verifies the owner's `eido_web_session` cookie (#1330), and `webSessionLive` says whether the
+ * session behind one still runs. `recordToolCall` appends one hash-only audit row per tool
  * call and rejects when the gate does not write it, so the caller can fail the call closed. Every call
  * rejects with GateRequestError on a refusal (503 when the stored limits do not verify) and with
  * GateUnavailableError when the gate cannot be reached.

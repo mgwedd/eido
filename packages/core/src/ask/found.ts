@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { isDateTime } from "@eido/schemas"
 import type { AskFound } from "@eido/schemas"
 import { fence, toMaterial } from "../inference/fence"
+import type { PackMember } from "../context/pack-store"
 import type { RankedHit } from "../index/search"
 import { focusDoc } from "./pack"
 
@@ -25,7 +26,9 @@ export function foundItems(
     return {
       documentId: hit.sha256,
       source: hit.source,
-      ...(title === "" || suspected(db, hit.sha256) ? {} : { title }),
+      ...(title === "" || suspicion(db, hit.sha256).injectionSuspected
+        ? {}
+        : { title }),
       ...(occurredAt !== undefined && isDateTime(occurredAt)
         ? { occurredAt }
         : {}),
@@ -33,13 +36,17 @@ export function foundItems(
   })
 }
 
-/** Whether the fence would flag the document: the check behind a citation's `injectionSuspected`. */
-function suspected(db: DatabaseSync, sha256: string): boolean {
+/** Whether the fence flags the document, as a citation says it. */
+export function suspicion(
+  db: DatabaseSync,
+  sha256: string
+): Pick<PackMember, "injectionSuspected" | "injectionReasons"> {
   const { title, body, from } = focusDoc(db, sha256)
-  return fence(
+  const { injectionSuspected, reasons } = fence(
     toMaterial(`${title}\n${body}`, {
       source: "document",
       ...(from === undefined ? {} : { from }),
     })
-  ).injectionSuspected
+  )
+  return { injectionSuspected, injectionReasons: [...reasons] }
 }

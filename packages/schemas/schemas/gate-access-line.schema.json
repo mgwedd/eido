@@ -34,6 +34,10 @@
       "type": "integer",
       "enum": [0, 1, 2],
       "description": "0 look only, 1 asks before every change, 2 makes some changes without asking."
+    },
+    "when": {
+      "$ref": "access-when.schema.json",
+      "description": "For an AI model that eido can ask. Left out, `fails`."
     }
   },
   "required": ["party", "thing"],

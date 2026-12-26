@@ -37,6 +37,7 @@ let logged: unknown[]
 beforeEach(async () => {
   fixture = await ledgerFixture()
   logged = []
+  flags = WORDS.flags
 })
 afterEach(() => {
   fixture.db.close()
@@ -58,6 +59,9 @@ const request = (
   ...over,
 })
 
+/** The owner's own patterns, as the gate says them; undefined when it could not be asked. */
+let flags: readonly string[] | undefined
+
 const handlerFor = (model: FakeModel | undefined) =>
   createApiHandler({
     profile: fixture.profile,
@@ -71,7 +75,11 @@ const handlerFor = (model: FakeModel | undefined) =>
             tryAccess(
               body,
               model,
-              WORDS,
+              {
+                terms: SENSITIVE_TERMS,
+                flags: flags ?? [],
+                current: flags !== undefined,
+              },
               createSenderReader(fixture.db, () => new Set(), nothingUnasked),
               signal
             ),
@@ -540,5 +548,90 @@ describe("POST /access/try", () => {
     expect(
       await model.queue.run("foreground", () => Promise.resolve("free"))
     ).toBe("free")
+  })
+})
+
+describe("an AI that eido can ask", () => {
+  const answerFor = async (
+    rules: GateAccessRules,
+    party: string,
+    over: Partial<AccessTryRequest> = {}
+  ) => {
+    const answer = await tryAccess(
+      request(rules, {
+        party,
+        text: "Call Dana Whitlock on (555) 010-4477. The wifi password is hunterhunter9.",
+        ...over,
+      }),
+      fakeModel(),
+      {
+        terms: SENSITIVE_TERMS,
+        flags: flags ?? [],
+        current: flags !== undefined,
+      },
+      createSenderReader(fixture.db, () => new Set(), nothingUnasked),
+      new AbortController().signal
+    )
+    expect(validateAccessTryAnswer(answer)).toMatchObject({ ok: true })
+    return answer
+  }
+
+  it("shows the item as it would be sent, with stand-ins for what is hidden", async () => {
+    const answer = await answerFor(
+      layer([
+        {
+          ...line("area:email", 100, ["contact", "people"], "openai"),
+          when: "first",
+        },
+      ]),
+      "openai"
+    )
+    expect(answer.when).toBe("first")
+    expect(answer.sends).toMatch(/^\[M1\]\n<item id="0{16}">/)
+    expect(answer.sends).toMatch(/PERSON_[A-Z]{6} on PHONE_[A-Z]{6}/)
+    expect(answer.sends).not.toMatch(/Whitlock|4477|hunterhunter9/)
+  })
+
+  it("hides by the owner's own patterns and by the names in an address, as the gate does", async () => {
+    flags = ["berth [A-Z]\\d+", "("]
+    const rules = layer([
+      line("area:email", 100, ["sensitive", "people"], "openai"),
+    ])
+    const text = "We moved to berth Q7. It suits dana whitlock."
+    const { sends, text: shown } = await answerFor(rules, "openai", {
+      who: "Dana Whitlock <dana.whitlock@example.com>",
+      text,
+    })
+    // The name as the text writes it, found whole because it is a name on the item.
+    expect(sends).toMatch(/\n\[hidden\] It suits PERSON_[A-Z]{6}\./)
+    expect(said(shown)).not.toMatch(/Q7|whitlock/)
+    const assistant = await answerFor(
+      layer([line("area:email", 100, ["sensitive"])]),
+      "claude",
+      { text }
+    )
+    expect(said(assistant.text)).not.toContain("Q7")
+  })
+
+  it("does not say what would be sent when the gate cannot tell the patterns", async () => {
+    flags = undefined
+    const answer = await answerFor(
+      layer([line("area:email", 100, [], "openai")]),
+      "openai"
+    )
+    expect(answer).toMatchObject({ gets: "view", when: "fails" })
+    expect(answer).not.toHaveProperty("sends")
+  })
+
+  it("shows nothing to send where the rules open nothing, and asks after the Mac by default", async () => {
+    const closed = await answerFor(layer([]), "openai")
+    expect(closed).toMatchObject({ gets: "nothing", when: "fails" })
+    expect(closed.sends).toBeUndefined()
+  })
+
+  it("says none of this for a reader that asks eido", async () => {
+    const answer = await answerFor(layer([line("area:email", 100)]), "claude")
+    expect(answer).not.toHaveProperty("when")
+    expect(answer).not.toHaveProperty("sends")
   })
 })

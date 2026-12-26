@@ -407,7 +407,7 @@ describe("--code-only", () => {
     expect(output).toContain("code only + amounts + dates | 0/")
     await expect(
       main(["--out", dir], { EIDO_LLAMA_PORT: "1" })
-    ).rejects.toThrow("which a live request does not")
+    ).rejects.toThrow("which every rule does not")
   })
 
   test("says how to make the spans when they are not there", async () => {
