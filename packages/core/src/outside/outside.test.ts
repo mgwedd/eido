@@ -535,30 +535,39 @@ describe("what the gate is handed", () => {
     }
   )
 
-  it("invariant: nor one that another mail of the thread gives away and that is a name", async () => {
-    letters(
-      {
-        id: "a",
-        threadId: "t",
-        body: "The survey. The wifi password is marisol",
-      },
-      {
-        id: "b",
-        threadId: "t",
-        from: "Marisol Vane",
-        body: "The survey: marisol works.",
+  it.each([
+    ["is a name", "marisol"],
+    ["has a name in it", "correct marisol!7 battery staple"],
+    ["is a name and a year", "Marisol!2024"],
+  ])(
+    "invariant: nor one that %s, all of it, wherever the thread repeats it",
+    async (_, password) => {
+      letters(
+        {
+          id: "a",
+          threadId: "t",
+          body: `The survey. The wifi password is: ${password}`,
+        },
+        {
+          id: "b",
+          threadId: "t",
+          from: "Marisol Vane",
+          subject: `Is ${password} right?`,
+          body: `The survey: is ${password} right?`,
+        }
+      )
+      for (const hide of [[], ["people"]] satisfies AccessHide[][]) {
+        const { sent } = await turn({
+          layers: [layer([allMail("anthropic", undefined, { hide })])],
+        })
+        expect(sent).toHaveLength(1)
+        expect(sent[0]?.items).toHaveLength(2)
+        expect(
+          JSON.stringify(sent[0]?.items.map(({ about, text }) => [about, text]))
+        ).not.toMatch(/marisol|!7|2024|correct|battery|staple/iu)
       }
-    )
-    for (const hide of [[], ["people"]] satisfies AccessHide[][]) {
-      const { sent } = await turn({
-        layers: [layer([allMail("anthropic", undefined, { hide })])],
-      })
-      expect(sent).toHaveLength(1)
-      expect(
-        JSON.stringify(sent[0]?.items.map(({ text }) => text))
-      ).not.toMatch(/marisol/iu)
     }
-  })
+  )
 
   it("invariant: nor one that an item this reader gets nothing of gives away", async () => {
     letters(

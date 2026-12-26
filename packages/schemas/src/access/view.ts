@@ -193,7 +193,9 @@ function cut(segments: readonly AccessSegment[], most: number) {
 export function viewItem(
   item: AccessItem,
   level: { see: number; hide: readonly AccessHide[] },
-  words: SensitiveWords & PeopleOptions & Pick<MaskOptions, "given" | "standIn">
+  words: SensitiveWords &
+    PeopleOptions &
+    Pick<MaskOptions, "given" | "standIn" | "secretsFirst">
 ): AccessItemView | "count" | undefined {
   const zone = seeZone(level.see)
   if (zone === "nothing") return undefined

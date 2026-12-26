@@ -117,7 +117,12 @@ function sent(
   const { standIn } = createStandIns([JSON.stringify(item)], (below) =>
     randomInt(below)
   )
-  const view = viewItem(item, level, { terms, flags, standIn })
+  const view = viewItem(item, level, {
+    terms,
+    flags,
+    standIn,
+    secretsFirst: true,
+  })
   if (typeof view !== "object" || view.withheld === true) return {}
   // The mark is a new one for each question.
   return { sends: outsideItem({ tag: "M1", view }, "0".repeat(16)) }

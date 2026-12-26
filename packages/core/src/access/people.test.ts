@@ -506,6 +506,22 @@ describe("a password that is somebody's name", () => {
   )
 
   it.each(places)(
+    "invariant: said %s is hidden whole where people show and it has more in it than the name",
+    async (_, more) => {
+      const said = "Is correct whitlock!7 battery staple right at ten?"
+      const from = { ...more, body: said }
+      const password = "correct whitlock!7 battery staple"
+      const shown = await given(password, [], from)
+      expect(shown.text).toBe("Is [hidden] right at ten?")
+      expect(shown.summary).not.toMatch(/whitlock|battery|!7/iu)
+      // Where people are hidden, it reads as it would had the name in it been a wrong guess.
+      expect((await given(password, hidden, from)).text).toBe(
+        "Is correct whitlock[hidden] battery staple right at ten?"
+      )
+    }
+  )
+
+  it.each(places)(
     "invariant: said %s is hidden like any other where people show",
     async (_, more) => {
       const shown = await given("Whitlock", [], more)

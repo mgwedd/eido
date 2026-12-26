@@ -93,6 +93,11 @@ export type MaskOptions = Finds & {
    * stranger can call anybody's name a password, and an item must not read differently for it.
    */
   secretsFirst?: true
+  /**
+   * For whoever hands the text on together with the passwords: one that such a name is a part of
+   * stays whole. Cut here, what is left of it could no longer be found by it.
+   */
+  leaveWhole?: true
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
   /**
@@ -715,8 +720,9 @@ function stretchesIn(raw: string, options: MaskOptions) {
   for (const each of all.secrets.filter(isWho))
     asWho.fill(1, each.start, each.end)
   const people = FIRST.indexOf("people")
-  for (const each of besideNames(text, who, options))
-    mark(each, FIRST.indexOf("secret"))
+  if (options.leaveWhole !== true)
+    for (const each of besideNames(text, who, options))
+      mark(each, FIRST.indexOf("secret"))
   const guessed = (i: number) =>
     cover[i] === people && labels[i] === 0 && /\s/u.test(text.charAt(i))
   const planted = plantedIn(text, options.letters)

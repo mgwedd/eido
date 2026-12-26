@@ -34,6 +34,7 @@ import {
   breathe,
   cutToWords,
   partsOf,
+  namesOn,
   withNamesLeft,
   withoutSecrets,
 } from "./text"
@@ -742,7 +743,15 @@ export function createUnitReader(
     const titled =
       placed.area === "docs"
         ? ""
-        : (within?.titled ?? about.slice(0, MAX_TITLED))
+        : (within?.titled ??
+          (passwords === undefined
+            ? about
+            : withoutSecrets(about, {
+                given: passwords,
+                names: namesOn({ names, who }),
+                hide: ["people", "contact"],
+              })
+          ).slice(0, MAX_TITLED))
     return {
       ...factsOnly(placed),
       names,

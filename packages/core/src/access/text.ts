@@ -29,7 +29,10 @@ export function readOf(text: string): string {
  */
 export function withoutSecrets(
   raw: string,
-  part: Pick<MaskOptions, "under" | "item" | "given" | "names" | "shown"> & {
+  part: Pick<
+    MaskOptions,
+    "under" | "item" | "given" | "names" | "shown" | "leaveWhole"
+  > & {
     hide?: MaskOptions["hide"]
   } = {}
 ): string {
@@ -87,9 +90,9 @@ export function itemWithoutSecrets(
 }
 
 /**
- * The same with the names on the item and its addresses left (`withoutSecrets`). Where one is, or
- * whom the item is from is a password, all of them come with it, to take them out for a reader who
- * sees people.
+ * The same with the names on the item and its addresses left (`withoutSecrets`), and whole any
+ * password that one is a part of. Where one is, or whom the item is from is a password, all of them
+ * come with it: what to hide of one hangs on whether the reader sees people.
  */
 export function withNamesLeft(
   whole: TitledText,
@@ -107,7 +110,14 @@ export function withNamesLeft(
     safe.text === without.text &&
     withoutSecrets(who, { given }) === withoutSecrets(who)
     ? without
-    : { ...safe, passwords: given }
+    : {
+        ...itemWithoutSecrets(whole, item, {
+          given,
+          ...left,
+          leaveWhole: true,
+        }),
+        passwords: given,
+      }
 }
 
 /** At most `cap` characters of a text, ending with a whole word. */

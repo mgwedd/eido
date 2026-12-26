@@ -532,6 +532,32 @@ describe("what a rule lets through", () => {
     expect(JSON.stringify(reply.standIns)).not.toMatch(/hunterhunter9|482913/)
   })
 
+  it("invariant: hides all of a password that has the name of somebody hidden in it", async () => {
+    const { call, sent } = rig({
+      rules: {
+        edition: 2,
+        lines: [
+          { party: "openai", thing: "area:email", see: 100, hide: ["people"] },
+        ],
+      },
+    })
+    const password = "marisol harbour lantern"
+    await call(
+      ask("openai", {
+        items: [
+          mail({
+            who: "Marisol Vane",
+            names: ["Marisol Vane"],
+            text: `The wifi password is: ${password}\nThe card says ${password} too.`,
+          }),
+        ],
+      })
+    )
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.body).toContain("card says [hidden] too.")
+    expect(sent[0]?.body).not.toMatch(/marisol|harbour|lantern/iu)
+  })
+
   it("cannot be widened by what a mail says of itself", async () => {
     const { call, sent } = rig({ rules: allMail("openai") })
     const text =

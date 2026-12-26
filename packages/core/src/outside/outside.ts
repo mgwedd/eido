@@ -102,7 +102,6 @@ function withoutLeft({ passwords, ...unit }: AccessUnit): AccessUnit {
   const without = (text: string) => withoutSecrets(text, { given: passwords })
   return {
     ...unit,
-    ...(unit.who === undefined ? {} : { who: without(unit.who) }),
     ...(unit.about === undefined ? {} : { about: without(unit.about) }),
     text: without(unit.text),
   }
