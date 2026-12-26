@@ -149,8 +149,11 @@ export interface PromptInput {
   appleTargets?: readonly PromptPart[]
 }
 
-/** What only the gate sets on an email: the sending address, and how it counts each domain. */
-const GATE_SETS = ["from", "recipientDomains"]
+/**
+ * What only the gate sets on an email: the sending address, how it counts each domain, and which
+ * replies a remote assistant hears.
+ */
+const GATE_SETS = ["from", "recipientDomains", "replies", "answers"]
 
 /** An intent's schema without what the gate sets, so the model never writes it. */
 function withoutGateFields(branch: JsonSchema): JsonSchema {

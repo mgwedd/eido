@@ -31,6 +31,16 @@ function started(waits: (number | undefined | Error)[]) {
 }
 
 describe("a sync timer", () => {
+  test("runs one more when asked to, and none once it is stopped", async () => {
+    const { runs, timer } = started([])
+    await vi.advanceTimersByTimeAsync(1_000)
+    timer.runNow()
+    expect(runs).toEqual([0, 1_000])
+    timer.stop()
+    timer.runNow()
+    expect(runs).toHaveLength(2)
+  })
+
   test("runs again when the gate allows it, not at the next tick, after a run that stayed on this Mac", async () => {
     const { runs, timer } = started([60_000])
     await vi.advanceTimersByTimeAsync(TICK - 1)

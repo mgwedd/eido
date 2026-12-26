@@ -44,6 +44,8 @@ export type EmailHold =
   | "turned_down"
   | "altered_record"
   | "daily_limit"
+  | "hears_replies"
+  | "steered"
 
 export type EmailVerdict =
   { go: true; rule: EmailRule } | { go: false; hold: EmailHold }
@@ -644,6 +646,7 @@ export function judgeEmail(
 
 /** The reasons that warn: something may be wrong with the email, or approving it opens more later. */
 const WARNS: readonly EmailHold[] = [
+  "steered",
   "lookalike",
   "secret",
   "turned_down",
@@ -710,6 +713,10 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "The record of an earlier email was altered, so eido asks about every email for a while.",
   daily_limit:
     "The most emails you let go without asking in a day have gone already.",
+  hears_replies:
+    "It asks to hear the replies too, and your rules don’t give that much yet.",
+  steered:
+    "Claude read a reply in the last day that looks written to steer it.",
 }
 
 /** What the card tells the owner about a draft of eido's own that waits for what is in it. */
@@ -722,6 +729,18 @@ export function draftNote(
   draft: Words
 ): string | null {
   const parts = [said, givesSecret(draft) ? DRAFT_HOLD_WORDS : undefined]
+  return parts.filter((part) => part !== undefined).join(" ") || null
+}
+
+/** The same for another party's text, which waits whatever it holds: the owner is told to look. */
+export function textNote(
+  said: string | undefined,
+  body: string
+): string | null {
+  const parts = [
+    said,
+    holdsSecret({ subject: "", body }) ? HOLD_WORDS.secret : undefined,
+  ]
   return parts.filter((part) => part !== undefined).join(" ") || null
 }
 
@@ -762,7 +781,7 @@ function takenOff(note: string, among: readonly string[]) {
   }
 }
 
-/** The words an email or a draft came with: a stored note without what the gate added to them. */
+/** The words an email, a text or a draft came with: a stored note without what the gate added to them. */
 export const saidBefore = (note: string | null): string | undefined =>
   takenOff(note ?? "", [
     ...Object.values(HOLD_WORDS),

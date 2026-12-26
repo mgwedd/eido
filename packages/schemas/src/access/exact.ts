@@ -1,7 +1,7 @@
 import type { AccessHide } from "../generated/types"
 import { AMOUNT_RULES, DATE_RULES } from "./mask-figures"
 import { ADDRESS_RULES } from "./mask-places"
-import { BARE_LINK, foldText, plainLetters } from "./mask-text"
+import { BARE_LINK, foldText, onItsOwn, plainLetters } from "./mask-text"
 import type { Span } from "./mask-text"
 import { isFirstName } from "./mask-words"
 
@@ -195,7 +195,11 @@ export const foldCase = (text: string) =>
   text.toLowerCase().replaceAll("\u017F", "s").replaceAll("\u212A", "k")
 const PLAIN = /^[\x20-\x7e]*$/
 
-/** The words of a name that are long enough to look for, without accents (`plainLetters`). */
+/**
+ * The words of a name that are long enough to look for, without accents (`plainLetters`). Each has a
+ * letter or a digit: one of signs alone could also be what stands between two words, and a search
+ * would try every way to split them.
+ */
 export const nameWords = (name: string): string[] =>
   plainLetters(foldText(name))
     .split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
@@ -205,11 +209,14 @@ export const nameWords = (name: string): string[] =>
 export const mayHold = (folded: string, words: readonly string[]): boolean =>
   words.every((word) => !PLAIN.test(word) || folded.includes(foldCase(word)))
 
-/** The body as words of their own. In the name of a file "_" stands between words, as a space does. */
-const whole = (body: string, flags: string) =>
-  new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, flags)
+/** The body as words of their own. `word` is the text that it finds. */
+const whole = (word: string, body: string, flags: string) =>
+  new RegExp(onItsOwn(word, body), flags)
 
-/** What may stand between the words of a name. Run together, two short ones can make a word. */
+/**
+ * What may stand between the words of a name: in the name of a file "_" does, as a space does. Run
+ * together, two short ones can make a word.
+ */
 const nameGap = (words: readonly string[]): string =>
   `[\\s,._-]${words.join("").length < 6 ? "+" : "*"}`
 
@@ -225,7 +232,13 @@ function namePatterns(name: string, text: string, folded: string): RegExp[] {
   const parts = nameWords(name)
   if (parts.length === 0) return []
   const full = mayHold(folded, parts)
-    ? [whole(parts.map(escapeRegex).join(nameGap(parts)), "giu")]
+    ? [
+        whole(
+          parts.join(" "),
+          parts.map(escapeRegex).join(nameGap(parts)),
+          "giu"
+        ),
+      ]
     : []
   const first = parts[0] ?? ""
   const last = parts.at(-1) ?? ""
@@ -237,7 +250,11 @@ function namePatterns(name: string, text: string, folded: string): RegExp[] {
         ]
           .filter((words) => mayHold(folded, words))
           .map((words) =>
-            whole(`(?<=@)${words.map(escapeRegex).join("[._-]?")}`, "giu")
+            whole(
+              words.join(""),
+              `(?<=@)${words.map(escapeRegex).join("[._-]?")}`,
+              "giu"
+            )
           )
       : []
   const single = parts
@@ -245,7 +262,7 @@ function namePatterns(name: string, text: string, folded: string): RegExp[] {
     .flatMap((part) => {
       if (isFirstName(part))
         return mayHold(folded, [part])
-          ? [whole(`${escapeRegex(part)}s?`, "giu")]
+          ? [whole(part, `${escapeRegex(part)}s?`, "giu")]
           : []
       const [first = "", ...rest] = [...part]
       const tail = rest.join("")
@@ -256,7 +273,7 @@ function namePatterns(name: string, text: string, folded: string): RegExp[] {
       ])
       return [...forms]
         .filter((form) => text.includes(form))
-        .map((form) => whole(escapeRegex(form), "gu"))
+        .map((form) => whole(form, escapeRegex(form), "gu"))
     })
   return parts.length === 1 ? single : [...full, ...online, ...single]
 }

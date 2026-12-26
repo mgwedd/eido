@@ -685,7 +685,7 @@ The relay's agent port, which the gate long-polls for tool calls. Unset means th
 The most the connector may offer, as a comma-separated list of surfaces. Within it, your access rules decide what the assistant gets and may do (the "Who gets what" card; ADR 0023).
 
 - Default: unset, which allows every surface; the access rules then decide.
-- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
+- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `texts`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
 - Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey.
 
@@ -1220,7 +1220,7 @@ The enrolled passkeys, by short fingerprint, with a way to add a device and to r
 
 Three cards about who may read or do what.
 
-- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. Below the rules are the emails whose replies Claude hears, each with a Stop (ADR 0026). The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
 - **Password manager** (`/?open=pass`): model keys eido reads from 1Password, Bitwarden or Proton Pass ([password-managers.md](../password-managers.md)).
 - **Proton Drive**: shared folders eido may read and search ([proton-drive.md](../proton-drive.md)).
 

@@ -16,6 +16,7 @@ import type { GateSessions } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { ACCESS_TRY_PATH } from "../access/try"
+import type { CatchUpDeps } from "./catch-up-route"
 import {
   createApiHandler,
   MAX_BODY_BYTES,
@@ -31,6 +32,7 @@ import type { ConfirmCardResolver } from "./confirm-card-route"
 import type { PendingApprovals } from "./brief-route"
 import type { Proposer } from "./proposal-route"
 import type { MailDeps } from "./mail-route"
+import type { TextsDeps } from "./texts-route"
 import type { ReplyDrafter } from "./reply-draft-route"
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import type { SimpleFinSyncer } from "./simplefin-sync-route"
@@ -128,6 +130,10 @@ export type CoreApiOptions = {
   uploads?: UploadsDeps
   /** The Mail page's data and gate calls, behind `/mail` (#1425). */
   mail?: MailDeps
+  /** The conversations that wait for the owner, behind `/texts`. */
+  texts?: TextsDeps
+  /** The catch-up, behind `/catch-up`. */
+  catchUp?: CatchUpDeps
   /** The access test bench behind `POST /access/try`; unset without a local model. */
   tryAccess?: ApiDeps["tryAccess"]
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
@@ -207,6 +213,8 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       onOpened: options.onOpened,
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
       ...(options.mail === undefined ? {} : { mail: options.mail }),
+      ...(options.texts === undefined ? {} : { texts: options.texts }),
+      ...(options.catchUp === undefined ? {} : { catchUp: options.catchUp }),
       ...(options.tryAccess === undefined
         ? {}
         : { tryAccess: options.tryAccess }),

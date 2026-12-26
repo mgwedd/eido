@@ -98,6 +98,44 @@ function recordTodoFacts(db: DatabaseSync, items: GateThingsTodoItem[]): void {
 }
 
 /**
+ * Keep each to-do as Things gave it, and mark the ones that left Things. The document holds only the
+ * fields its digest covers, so a to-do moved to another project or day is told from here. A to-do
+ * that is as it was is not written, so it does not count as changed.
+ */
+function recordTodosNow(
+  db: DatabaseSync,
+  items: readonly GateThingsTodoItem[],
+  gone: readonly string[]
+): void {
+  const put = db.prepare(
+    `INSERT INTO things_todo_now (todo_id, item_json) VALUES (?, ?)
+     ON CONFLICT (todo_id) DO UPDATE SET item_json = excluded.item_json, gone = 0
+     WHERE item_json <> excluded.item_json OR gone = 1`
+  )
+  for (const item of items) {
+    // Written out field by field, so the order they came in is no difference.
+    const now: GateThingsTodoItem = {
+      id: item.id,
+      name: item.name,
+      status: item.status,
+      notes: item.notes,
+      tags: item.tags,
+      area: item.area,
+      project: item.project,
+      dueDate: item.dueDate,
+      activationDate: item.activationDate,
+      modificationDate: item.modificationDate,
+      creationDate: item.creationDate,
+    }
+    put.run(item.id, JSON.stringify(now))
+  }
+  const leave = db.prepare(
+    "UPDATE things_todo_now SET gone = 1 WHERE todo_id = ? AND gone = 0"
+  )
+  for (const id of gone) leave.run(id)
+}
+
+/**
  * Resolve the obligations that versions of a to-do left open, except those of `currentDocId`, so a
  * changed to-do keeps one and a to-do that is gone keeps none. Each version is its own document and
  * an obligation keeps its source document, so the previous obligation is closed and the new version
@@ -184,7 +222,8 @@ function readCursor(cursor: string | undefined): {
 type Lookup =
   | { status: "open" | "missing" | "failed" }
   | { status: "completed"; item: GateThingsTodoItem }
-  | { status: "gone"; closeAs: ObligationStatus }
+  /** With the to-do itself when it is only canceled: Things still has it. */
+  | { status: "gone"; closeAs: ObligationStatus; item?: GateThingsTodoItem }
 
 /** What Things says about one to-do that is in none of the lists. */
 async function lookUp(client: ThingsClient, id: string): Promise<Lookup> {
@@ -192,7 +231,11 @@ async function lookUp(client: ThingsClient, id: string): Promise<Lookup> {
     const item = await client.getItem(id)
     if (item.status === "open") return { status: "open" }
     if (item.status === "canceled")
-      return { status: "gone", closeAs: "dismissed" }
+      return {
+        status: "gone",
+        closeAs: "dismissed",
+        ...("modificationDate" in item ? { item } : {}),
+      }
     // A to-do turned into a project keeps its id, and a project is not indexed.
     return "modificationDate" in item
       ? { status: "completed", item }
@@ -244,13 +287,16 @@ export async function syncThingsTodos({
   // Missing once already, and not asked for in this run: still missing once.
   const missed = new Set([...known.missed].filter((id) => lookups.has(id)))
   const gone: { id: string; closeAs: ObligationStatus }[] = []
+  const canceled: GateThingsTodoItem[] = []
   const unsettled: { id: string; missing: boolean }[] = []
   let lookupFailed = false
   for (const id of due.slice(0, THINGS_LOOKUPS_PER_RUN)) {
     const found = await lookUp(client, id)
     if (found.status === "completed") byId.set(id, found.item)
-    else if (found.status === "gone") gone.push({ id, closeAs: found.closeAs })
-    else if (found.status === "failed") {
+    else if (found.status === "gone") {
+      gone.push({ id, closeAs: found.closeAs })
+      if (found.item !== undefined) canceled.push(found.item)
+    } else if (found.status === "failed") {
       // Things or the gate may be away, and the rest would fail too.
       lookups.set(id, now() + THINGS_LOOKUP_RETRY_MS)
       if (known.missed.has(id)) missed.add(id)
@@ -284,6 +330,15 @@ export async function syncThingsTodos({
     missed: [...missed],
   })
 
+  const recordNow = (): void =>
+    recordTodosNow(
+      db,
+      [...items, ...canceled],
+      gone
+        .map(({ id }) => id)
+        .filter((id) => !canceled.some((item) => item.id === id))
+    )
+
   if (changedItems.length === 0 && gone.length === 0) {
     if (nextCursor !== cursor)
       ingestBatch(db, {
@@ -293,6 +348,7 @@ export async function syncThingsTodos({
         nextCursor,
       })
     recordTodoFacts(db, items)
+    await writeQueueFor(db).run(recordNow)
     return {
       itemsFetched,
       itemsIngested: 0,
@@ -365,6 +421,7 @@ export async function syncThingsTodos({
     documents,
     heads: headChanges,
     nextCursor,
+    beforeCommit: recordNow,
   })
   recordTodoFacts(db, items)
 

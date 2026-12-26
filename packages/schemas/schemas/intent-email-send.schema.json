@@ -44,6 +44,49 @@
       },
       "description": "How eido counts each domain the email goes to. The gate sets it on an email a remote assistant proposed, so the owner sees it, can correct it, and signs it with the email. Leave it out otherwise."
     },
+    "replies": {
+      "$ref": "email-replies-choice.schema.json"
+    },
+    "answers": {
+      "type": "object",
+      "properties": {
+        "conversation": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The id of the email that opened the conversation"
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 998,
+          "pattern": "^<[!-;=?-~]+>$",
+          "description": "The Message-ID of the mail it answers"
+        },
+        "references": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 998,
+            "pattern": "^<[!-;=?-~]+>$"
+          },
+          "description": "The Message-IDs before it, oldest first"
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[0-9A-Za-z]+$",
+          "description": "Gmail's own id of the thread"
+        }
+      },
+      "required": ["conversation", "messageId"],
+      "additionalProperties": false,
+      "description": "The conversation this email goes on with: one whose replies a remote assistant hears (ADR 0026). The gate sets it. Leave it out otherwise."
+    },
     "args": {
       "type": "object",
       "properties": {

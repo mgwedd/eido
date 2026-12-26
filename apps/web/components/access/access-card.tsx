@@ -4,6 +4,7 @@ import * as React from "react"
 
 import {
   accessOffers,
+  areaThing,
   type GateAccessValue,
   type GateAccessView,
 } from "@eido/schemas"
@@ -12,7 +13,11 @@ import {
   STALE_NOTICE,
   type BarNotice,
 } from "@/components/access/access-bar"
-import { AccessEditor, savedNotice } from "@/components/access/access-editor"
+import {
+  AccessEditor,
+  savedNotice,
+  type AccessStart,
+} from "@/components/access/access-editor"
 import { AccessReview } from "@/components/access/access-review"
 import { ReadProblem } from "@/components/day-section"
 import { PasswordRemindersOff } from "@/components/password-notice"
@@ -33,21 +38,25 @@ import {
   tryAccess,
   type AccessLoad,
 } from "@/lib/access/api"
-import { partiesOf, partsOf, type AccessPair } from "@/lib/access/draft"
+import { partiesOf, partsOf } from "@/lib/access/draft"
 import { keepAccessDraft, readAccessDraft } from "@/lib/access/kept-draft"
 import { startDraft } from "@/lib/access/state"
 
 type Load = AccessLoad | { status: "loading" }
 
-/** The rule a link names, when these rules have it. */
+/** The rule a link names, when these rules have it; with only a party, everything it gets. */
 function startAt(
   { rules }: GateAccessView,
   { thing, party }: Readonly<Record<string, string>>
-): AccessPair | undefined {
-  if (thing === undefined || partsOf(rules, thing) === undefined)
+): AccessStart | undefined {
+  if (thing === undefined && party === undefined) return undefined
+  if (thing !== undefined && partsOf(rules, thing) === undefined)
     return undefined
   const known = partiesOf(rules).find((one) => one.id === (party ?? "claude"))
-  return known === undefined ? undefined : { thing, party: known.id }
+  if (known === undefined) return undefined
+  return thing === undefined
+    ? { thing: areaThing("email"), party: known.id, by: "party" }
+    : { thing, party: known.id }
 }
 
 /** What to say over the rules this tab kept unsaved. Undefined when they are what is in force. */
@@ -73,7 +82,8 @@ function unsavedNotice(
 /**
  * Who gets what, on its own: a card in the chat, or full size on its page. `params.review` "1"
  * opens the list of what the newest defaults would open; `params.thing` and `params.party` open
- * the editor on one rule, also while new defaults wait. It says no title, because what holds it does.
+ * the editor on one rule, also while new defaults wait, and `params.party` alone on everything that
+ * party gets. It says no title, because what holds it does.
  */
 export default function AccessCard({
   params,

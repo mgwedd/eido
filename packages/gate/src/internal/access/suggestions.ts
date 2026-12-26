@@ -20,7 +20,7 @@ import { intactIntent } from "../stored-intent"
 const DAY_MS = 86_400_000
 const SUGGEST_WINDOW_MS = 30 * DAY_MS
 const RELAX_AFTER = 8
-const TIGHTEN_AFTER = 4
+export const TIGHTEN_AFTER = 4
 /** An approval faster than this after the card was opened was a reflex, so it says nothing. */
 const REFLEX_MS = 3_000
 const MOST_SUGGESTIONS = 10
@@ -106,6 +106,8 @@ export function accessSuggestions(
     const { kind } = intent
     // A question about a document, not a change someone wants to make.
     if (kind === "confirm.field") continue
+    // The owner's own button asks for it, and turning it down is how they go back to the groups.
+    if (kind === "email.sort") continue
     const answer = answerOf(row)
     // These wait whatever the rules say, so approving them says nothing about the rules.
     if (

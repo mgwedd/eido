@@ -1,6 +1,6 @@
 import { ASK_TIMEOUT_MS } from "@eido/gate"
 import { askedFor } from "@eido/schemas"
-import type { GateAssistantAskAnswer } from "@eido/schemas"
+import type { AccessArea, GateAssistantAskAnswer } from "@eido/schemas"
 import { createAskSources } from "../access/sources"
 import type { AccessModel } from "../access/model"
 import type { AccessRules } from "../access/rules"
@@ -34,6 +34,8 @@ export type AssistantAskDeps = Pick<
   "db" | "queue" | "budgetTokens" | "timezone"
 > & {
   reader: UnitReader
+  /** Whether the texts that are stored are those of the conversations the owner has open now. */
+  textsCurrent: () => boolean
   model: Pick<AccessModel, "modelId">
 } & Pick<Parameters<typeof createAskSources>[0], "wanted" | "stepMs">
 
@@ -60,9 +62,17 @@ export async function assistantAsk(
   let documents: readonly string[] = []
   const { db, queue, budgetTokens, timezone, reader, model, wanted, stepMs } =
     deps
+  const openNow = <Unit extends { area: AccessArea }>(
+    unit: Unit | undefined
+  ): Unit | undefined =>
+    unit?.area === "texts" && !deps.textsCurrent() ? undefined : unit
   const sources = createAskSources({
     db,
-    reader,
+    reader: {
+      ...reader,
+      placed: (ref) => openNow(reader.placed(ref)),
+      read: (ref) => openNow(reader.read(ref)),
+    },
     model,
     rules,
     party,
@@ -90,12 +100,16 @@ export async function assistantAsk(
     })
     if (result.status !== "answered") return nothing(result.status)
     if (repeatsMaterial(result.answer, material)) return nothing("withheld")
+    const used = sources.used(documents)
+    // Closed while the model wrote the answer.
+    if (used.some(({ area }) => area === "texts") && !deps.textsCurrent())
+      return nothing("withheld")
     return {
       status: "answered",
       answer: withoutSecrets(result.answer, {
         under: askedFor(question),
       }).slice(0, ANSWER_MAX),
-      used: sources.used(documents),
+      used,
     }
   } finally {
     clearTimeout(timer)

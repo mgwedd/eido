@@ -152,10 +152,40 @@ const ROUTE_PERMISSIONS: readonly {
   },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },
   { methods: ["POST"], path: /^\/mail\/archive$/, anyOf: ["draft:create"] },
+  // Who wrote to the owner and what about, for the one who may clear it.
+  {
+    methods: ["GET"],
+    path: /^\/catch-up(\/groups\/[^/]+)?$/,
+    anyOf: ["draft:create"],
+  },
+  // Clearing the inbox: a read asks the mailboxes again, a change is core's own data, and what is
+  // proposed waits for the owner's passkey.
+  {
+    methods: ["PUT"],
+    path: /^\/catch-up$/,
+    anyOf: ["draft:create"],
+  },
+  {
+    methods: ["POST"],
+    path: /^\/catch-up\/(read|clear)$/,
+    anyOf: ["draft:create"],
+  },
   {
     // A mark dismisses the sender's open owed replies.
     methods: ["PUT"],
     path: /^\/mail\/senders$/,
+    anyOf: ["obligation:resolve"],
+  },
+  {
+    // Sorting a conversation dismisses its open owed reply, and undoing it brings the reply back.
+    methods: ["POST"],
+    path: /^\/texts\/clear$/,
+    anyOf: ["obligation:resolve"],
+  },
+  // A read of what people wrote to the owner, for the ones who may sort it.
+  {
+    methods: ["GET"],
+    path: /^\/texts\/waiting$/,
     anyOf: ["obligation:resolve"],
   },
   { methods: ["POST"], path: /^\/proposals$/, anyOf: ["ask:query"] },

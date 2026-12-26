@@ -1,3 +1,4 @@
+import { getListening, stopListeningRoute } from "./assistant/listening-routes"
 import {
   closeAccessRoute,
   closeDropsRoute,
@@ -42,6 +43,11 @@ import {
   getMessagesConversations,
   prepareMessagesConversationsRoute,
 } from "./messages/routes"
+import {
+  askContactsRoute,
+  checkSendingRoute,
+  getMessagesSetup,
+} from "./messages/setup"
 import {
   listPushSubscriptions,
   removePushSubscription,
@@ -154,6 +160,13 @@ import {
   cleanSaveRoute,
   cleanSavedRoute,
 } from "./clean/routes"
+import {
+  sortIds,
+  sortSenders,
+  sortStatus,
+  sortStop,
+  sortUndo,
+} from "./mail-sort/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -247,6 +260,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/executions/:id/altered/resend", tier: "session" },
   { method: "POST", path: "/executions/:id/altered/discard", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
+  { method: "GET", path: "/mail/sort", tier: "session" },
+  { method: "GET", path: "/mail/sort/:id", tier: "session" },
+  { method: "GET", path: "/mail/sort/:id/senders", tier: "session" },
+  { method: "POST", path: "/mail/sort/:id/stop", tier: "session" },
+  { method: "POST", path: "/mail/sort/:id/undo", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
   { method: "POST", path: "/push/prepare", tier: "session" },
@@ -271,6 +289,9 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/messages/conversations", tier: "session" },
   { method: "POST", path: "/messages/conversations/prepare", tier: "session" },
   { method: "POST", path: "/messages/conversations/complete", tier: "signed" },
+  { method: "GET", path: "/messages/setup", tier: "session" },
+  { method: "POST", path: "/messages/setup/contacts", tier: "session" },
+  { method: "POST", path: "/messages/setup/sending", tier: "session" },
   { method: "GET", path: "/permissions/tools", tier: "session" },
   { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
@@ -281,6 +302,9 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/access/close", tier: "session" },
   { method: "POST", path: "/access/close/drops", tier: "session" },
   { method: "POST", path: "/access/suggestions/decline", tier: "session" },
+  { method: "GET", path: "/assistant/listening", tier: "session" },
+  // Ending what an assistant hears only takes access away.
+  { method: "POST", path: "/assistant/listening/stop", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
   { method: "POST", path: "/pass/prepare", tier: "session" },
@@ -380,7 +404,7 @@ function route(
   elevations: Elevations,
   execute?: (id: string) => Promise<ExecutionResult>,
   executeUndo?: (id: string) => Promise<ExecutionResult>,
-  batchReplyMs?: number
+  replyMs?: number
 ): Reply | Promise<Reply> {
   const path: RoutePath = matched.route.path
   switch (path) {
@@ -456,27 +480,39 @@ function route(
     case "/approvals/:id/nonce":
       return prepare(state, matched.id, now)
     case "/approvals/batch/decision":
-      return batchDecision(state, request, now, execute, batchReplyMs)
+      return batchDecision(state, request, now, execute, replyMs)
     case "/approvals/:id/decision":
-      return decision(state, request, matched.id, now, execute)
+      return decision(state, request, matched.id, now, execute, replyMs)
     case "/approvals/:id/edit":
       return edit(state, request, matched.id, now)
     case "/intents/:id/tap":
       return tap(state, request, matched.id, now, execute)
     case "/intents/tap":
-      return tapMany(state, request, now, execute, batchReplyMs)
+      return tapMany(state, request, now, execute, replyMs)
     case "/approvals/:id/again":
       return again(state, request, matched.id, now)
     case "/executions/undo":
-      return undoRun(state, request, executeUndo, batchReplyMs)
+      return undoRun(state, request, executeUndo, replyMs)
     case "/executions/:id/undo":
-      return undo(state, request, matched.id, executeUndo)
+      return undo(state, request, matched.id, executeUndo, replyMs)
     case "/executions/:id/retry":
-      return retry(state, request, matched.id, execute)
+      return retry(state, request, matched.id, execute, replyMs)
     case "/executions/:id/resolve":
       return resolve(state, request, matched.id)
     case "/executions/:id/discard-draft":
       return discardDraft(state, request, matched.id)
+    // Clearing an inbox. Undo needs no new passkey, as for a change to a to-do: it only puts back
+    // what the signed batch moved.
+    case "/mail/sort":
+      return sortIds(state.mailSorts)
+    case "/mail/sort/:id":
+      return sortStatus(state.mailSorts, matched.id)
+    case "/mail/sort/:id/senders":
+      return sortSenders(state.mailSorts, request, matched.id)
+    case "/mail/sort/:id/stop":
+      return sortStop(state.mailSorts, request, matched.id)
+    case "/mail/sort/:id/undo":
+      return sortUndo(state.mailSorts, request, matched.id)
     case "/executions/not-run":
       return notRunList(state, now)
     case "/executions/:id/altered":
@@ -588,6 +624,11 @@ function route(
       return closeDropsRoute(request, state)
     case "/access/suggestions/decline":
       return declineSuggestionRoute(request, state, now)
+    // The emails whose replies a remote assistant hears (ADR 0026).
+    case "/assistant/listening":
+      return getListening(state, now)
+    case "/assistant/listening/stop":
+      return stopListeningRoute(request, state, now)
     case "/control/narrow":
       return narrowRoute(request, state)
     // The owner's password manager (ADR 0021): the signed list of vendor keys read from it and its access token.
@@ -626,6 +667,13 @@ function route(
       return prepareMessagesConversationsRoute(request, state)
     case "/messages/conversations/complete":
       return completeMessagesConversationsRoute(request, state)
+    // What texts need on the Mac; the POSTs only make macOS ask the owner for a permission.
+    case "/messages/setup":
+      return getMessagesSetup(state)
+    case "/messages/setup/contacts":
+      return askContactsRoute(request, state)
+    case "/messages/setup/sending":
+      return checkSendingRoute(request, state)
     // The text cleaner: finds a text's private details, and keeps the way back on this Mac.
     case "/clean/find":
       return cleanFindRoute(request, state)
@@ -673,7 +721,7 @@ export type PhoneOptions = {
   now: Clock
   execute?: (id: string) => Promise<ExecutionResult>
   undo?: (id: string) => Promise<ExecutionResult>
-  /** How long a batch reply waits for its writes; BATCH_REPLY_MS unless a test shortens it. */
+  /** How long a batch's or a sort's reply waits for it; REPLY_WAIT_MS unless a test shortens it. */
   batchReplyMs?: number
 }
 

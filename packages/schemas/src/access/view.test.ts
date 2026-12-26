@@ -82,6 +82,23 @@ describe("viewItem along the scale", () => {
     ).toMatchObject({ text: "Here it is.\nSoon.\n[hidden]" })
   })
 
+  it("invariant: hides a code that only the mail it answers asks for, and never shows that mail", () => {
+    const reply = {
+      about: "Re: Saturday",
+      text: "4821, see you there.",
+      summary: "It gives 4821.",
+      answers: "What is the gate code?",
+    }
+    for (const see of [25, 60, 100]) {
+      const view = JSON.stringify(shown(see, reply))
+      expect(view).toContain("Saturday")
+      expect(view).not.toMatch(/4821|gate code/u)
+    }
+    expect(JSON.stringify(shown(100, { ...reply, answers: "" }))).toContain(
+      "4821"
+    )
+  })
+
   it("invariant: hides a password in the subject that only the text calls one", () => {
     const change = {
       about: "Re: velvetharbor for the cabin",
@@ -230,6 +247,7 @@ describe("how a step is confirmed", () => {
 
   it("knows the most each party can be allowed", () => {
     expect(mostAct("claude", "calendar")).toBe(1)
+    expect(mostAct("claude", "texts")).toBe(1)
     expect(mostAct("claude", "money")).toBe(0)
     expect(mostAct("claude", "docs")).toBe(0)
     expect(mostAct("claude", "todos")).toBe(2)

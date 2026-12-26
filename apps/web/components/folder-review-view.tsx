@@ -73,6 +73,8 @@ function useFolderReview(
   const [state, setState] = React.useState<FolderReviewState>({
     status: "preparing",
   })
+  /** Set, and read again, once the gate said that the change opens something after all. */
+  const [opens, setOpens] = React.useState(false)
   const signing = React.useRef<AbortController | null>(null)
 
   React.useEffect(() => {
@@ -122,11 +124,13 @@ function useFolderReview(
         settle({
           status: "review",
           folders: prepared.value,
-          strength: changeStrength(
-            "file-roots",
-            before,
-            prepared.value.prepared.roots
-          ),
+          strength: opens
+            ? "passkey"
+            : changeStrength(
+                "file-roots",
+                before,
+                prepared.value.prepared.roots
+              ),
         })
       else if (prepared.expired) goToUnlock()
       else
@@ -136,7 +140,7 @@ function useFolderReview(
         })
     })()
     return () => controller.abort()
-  }, [edited])
+  }, [edited, opens])
 
   React.useEffect(() => () => signing.current?.abort(), [])
 
@@ -156,9 +160,10 @@ function useFolderReview(
         (outcome) => {
           if (outcome.status === "closed") {
             saved()
-          } else if (outcome.status === "opens")
-            setState({ status: "review", folders, strength: "passkey" })
-          else if (outcome.status === "expired") goToUnlock()
+          } else if (outcome.status === "opens") {
+            setState({ status: "preparing" })
+            setOpens(true)
+          } else if (outcome.status === "expired") goToUnlock()
           else
             setState({
               status: "failed",

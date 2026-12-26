@@ -180,10 +180,10 @@ const leaves = (value: unknown, at = ""): string[] =>
       : [`${at}=${JSON.stringify(value)}`]
 
 /**
- * What the update narrows, because the rules have no place that means the same (ADR 0023,
+ * What the update changes. It narrows, because the rules have no place that means the same (ADR 0023,
  * section 7). Everything else is what it was.
  */
-const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
+const CHANGED: Readonly<Record<string, (before: unknown) => unknown>> = {
   // eido's own step about a mail is in a part that is closed.
   approvals_waiting: (before) => {
     const byKind = { ...fields(fields(before)["byKind"]) }
@@ -205,6 +205,9 @@ const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
   // One tool that changes to-dos was off, and reminders have no setting of their own any more.
   propose_reminder: () => "not offered",
   propose_reminder_complete: () => "not offered",
+  // It says since whether core answers (ADR 0018), and what waits, as approvals_waiting did.
+  connector_health: (before) =>
+    isFields(before) ? { ...before, core: "away", waiting: 2 } : before,
   // Contact details are hidden, and a street address is one.
   calendar_events: (before): unknown =>
     JSON.parse(
@@ -212,21 +215,40 @@ const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
     ),
 }
 
+/**
+ * What eido can do since the recording, as the update shows it: a connector there was none of, off
+ * and not set up. Anything else about it, on or read from, fails here.
+ */
+const SINCE: Readonly<Record<string, (recorded: unknown) => unknown>> = {
+  connector_health: (recorded) => ({
+    // Listed after the three that are set up, by name.
+    connectors: [
+      ...listOf(fields(recorded)["connectors"]).slice(0, 3),
+      { name: "messages", enabled: false, health: "not_set_up" },
+      ...listOf(fields(recorded)["connectors"]).slice(3),
+    ],
+  }),
+}
+
 describe("invariant: the update opens nothing for anyone", () => {
-  it.each(CALLS)("claude: $tool $args", async ({ tool, args, before }) => {
-    expect(guard.denied()).toBeUndefined()
-    const after = await claude(tool, args)
-    if (typeof before === "string") {
-      expect(FREEDOM).toContain(after)
-      expect(FREEDOM.indexOf(String(after))).toBeLessThanOrEqual(
-        FREEDOM.indexOf(before)
-      )
-    } else if (after !== "not offered")
-      expect([...leaves(before), ...leaves(NARROWER[tool]?.(before))]).toEqual(
-        expect.arrayContaining(leaves(after))
-      )
-    expect(after).toEqual(NARROWER[tool]?.(before) ?? before)
-  })
+  it.each(CALLS)(
+    "claude: $tool $args",
+    async ({ tool, args, before: recorded }) => {
+      expect(guard.denied()).toBeUndefined()
+      const before = SINCE[tool]?.(recorded) ?? recorded
+      const after = await claude(tool, args)
+      if (typeof before === "string") {
+        expect(FREEDOM).toContain(after)
+        expect(FREEDOM.indexOf(String(after))).toBeLessThanOrEqual(
+          FREEDOM.indexOf(before)
+        )
+      } else if (after !== "not offered")
+        expect([...leaves(before), ...leaves(CHANGED[tool]?.(before))]).toEqual(
+          expect.arrayContaining(leaves(after))
+        )
+      expect(after).toEqual(CHANGED[tool]?.(before) ?? before)
+    }
+  )
 
   it.each(OWN)("eido: $kind", ({ kind, before }) => {
     // The owner had eido ask before it archives. Rules speak of an area, so it asks about all mail.
@@ -245,7 +267,13 @@ describe("invariant: the update opens nothing for anyone", () => {
       .offers()
       .map(({ tool }) => tool.name)
     expect(names).toContain("propose_things_todo")
-    expect(names.filter((name) => !were.has(name))).toEqual(["proposal_status"])
+    // These give nothing but what became of the party's own proposals, or pass on to the tools that
+    // were on.
+    expect(names.filter((name) => !were.has(name)).sort()).toEqual([
+      "email_replies",
+      "proposal_status",
+      "propose_group",
+    ])
     expect(
       assistant("somebody")
         .offers()

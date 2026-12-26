@@ -35,6 +35,8 @@ export interface IndexedDocument {
     listUnsubscribe: boolean
     autoSubmitted?: string
     precedence?: string
+    /** Whether the mail held characters that hide text, which its stored text does not. */
+    hiddenText?: boolean
   }
   /** Phishing signals computed when the message was parsed; absent or empty means none. */
   mailSignals?: MailSignal[]
@@ -89,12 +91,15 @@ function storeMailMetadata(db: DatabaseSync, doc: IndexedDocument): void {
   }
   if (doc.mailFacts !== undefined) {
     db.prepare(
-      "INSERT OR IGNORE INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence) VALUES (?, ?, ?, ?)"
+      "INSERT OR IGNORE INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence, hidden_text) VALUES (?, ?, ?, ?, ?)"
     ).run(
       doc.sha256,
       doc.mailFacts.listUnsubscribe ? 1 : 0,
       doc.mailFacts.autoSubmitted ?? null,
-      doc.mailFacts.precedence ?? null
+      doc.mailFacts.precedence ?? null,
+      doc.mailFacts.hiddenText === undefined
+        ? null
+        : Number(doc.mailFacts.hiddenText)
     )
   }
   const insertSignal = db.prepare(

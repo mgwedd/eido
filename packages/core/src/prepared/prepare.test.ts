@@ -95,6 +95,45 @@ const textMessage = (body: string): void => {
 const plain = (): ScriptedModel => scriptedModel([{ json: PLAIN_REPLY }])
 
 describe("prepareReplies", () => {
+  test("shows the model the owner's own day, not the one it already is in UTC", async () => {
+    // 8 and 8:30 PM on March 1 in New York.
+    await oweThread({
+      mails: [
+        {
+          body: "Case 44120: is tomorrow fine?",
+          date: "2030-03-02T01:00:00.000Z",
+        },
+      ],
+    })
+    addDocs(db, [
+      {
+        ...mail({
+          id: "other",
+          date: "2030-02-20T02:15:00.000Z",
+          subject: "Case 44120",
+          from: "Dov Pellam",
+          body: "Case 44120 is open.",
+          threadId: "other",
+        }),
+        entityId,
+      },
+    ])
+    const model = plain()
+    await run(
+      depsFor(db, model, {
+        timezone: "America/New_York",
+        now: () => new Date("2030-03-02T01:30:00.000Z"),
+      })
+    )
+    const [prompt = ""] = model.prompts
+    expect(prompt).toContain(
+      "It is now Friday, March 1, 2030, 8:30 PM (America/New_York)."
+    )
+    expect(prompt).toContain("Fri, Mar 1, 2030, 8:00 PM")
+    expect(prompt).toContain("Case 44120 | Tue, Feb 19, 2030, 9:15 PM | ")
+    expect(prompt).not.toMatch(/2030-0|Mar 2|March 2/u)
+  })
+
   test("prepares an open owed reply and nothing else", async () => {
     await oweThread()
     await oweThread({

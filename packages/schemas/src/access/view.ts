@@ -50,6 +50,11 @@ export type AccessItem = {
   when?: string
   /** Its subject or title. */
   about?: string
+  /**
+   * The text it answers, which is never shown: "What is the gate code?" over a bare number is what
+   * says that the number is one.
+   */
+  answers?: string
   /** Its whole text, and a summary of it within `summaryCap`. */
   text?: string
   summary?: string
@@ -107,13 +112,16 @@ export function viewItem(
     ...(item.names ?? []),
     ...(item.who === undefined ? [] : [item.who]),
   ]
+  const under = [item.about, item.answers]
+    .filter((text) => text !== undefined)
+    .join("\n")
   const options: MaskOptions = {
     hide: level.hide,
     names,
     ...words,
     item: [
       { text: item.about ?? "" },
-      { text: item.text ?? item.summary ?? "", under: item.about ?? "" },
+      { text: item.text ?? item.summary ?? "", under },
     ],
   }
   if (
@@ -136,7 +144,7 @@ export function viewItem(
   if (zone === "about") return view
   const body: MaskOptions = {
     ...options,
-    ...(item.about === undefined ? {} : { under: item.about }),
+    ...(under === "" ? {} : { under }),
   }
   if (zone === "every") {
     if (item.text !== undefined) view.text = maskText(item.text, body)

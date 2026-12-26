@@ -34,5 +34,7 @@ export type ParsedMessage = {
   html?: string
   /** The text part when there is one, otherwise the HTML part reduced to text. */
   text: string
+  /** The subject or the text held characters that hide text, which are in neither of them now. */
+  hiddenText: boolean
   attachments: ParsedAttachment[]
 }

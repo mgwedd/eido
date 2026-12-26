@@ -195,6 +195,8 @@ function linesIn(
       if (thing.kind === "area") return [{ line: said, about: undefined }]
       if (thing.kind === "item")
         return [{ line: said, about: { id: thing.id } }]
+      // Only the replies to one email are under it (`decideReply`), and it is not in the rules here.
+      if (thing.kind === "conversation") return []
       return thing.ids.every((id) => groups.has(id))
         ? [{ line: said, about: { groups: thing.ids } }]
         : []

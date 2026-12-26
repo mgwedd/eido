@@ -14,7 +14,7 @@ const WINDOWS = [INBOX_STATE_DAYS, 14, 7, 3, 1] as const
 const encoder = new TextEncoder()
 
 /** The id the index stores for a Message-ID header: the same parser reads both. */
-async function sourceRef(messageId: string): Promise<string> {
+export async function sourceRef(messageId: string): Promise<string> {
   const parsed = await parseMessage(
     encoder.encode(`Message-ID: ${messageId}\r\n\r\n`)
   )

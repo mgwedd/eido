@@ -239,9 +239,14 @@ describe("propose_email", () => {
     openRules(db, 0)
     expect(offered()).toEqual([])
     openRules(db, 1)
-    expect(offered()).toEqual([["propose_email", undefined]])
+    // What came back to such an email is asked with a tool of its own, which gives nothing by itself.
+    const others = [
+      ["email_replies", undefined],
+      ["propose_group", undefined],
+    ]
+    expect(offered()).toEqual([["propose_email", undefined], ...others])
     openRules(db, 2)
-    expect(offered()).toEqual([["propose_email", "rules"]])
+    expect(offered()).toEqual([["propose_email", "rules"], ...others])
   })
 
   it("waits with the account, every recipient and the whole text in what the owner signs, then sends exactly that once", async () => {
@@ -498,6 +503,25 @@ describe("propose_email", () => {
     ).rejects.toThrow("at most 20")
     for (let i = 0; i < 10; i++) await m.email({ subject: `Note ${String(i)}` })
     await expect(m.email({ subject: "One more" })).rejects.toThrow("Too many")
+  })
+
+  it("lets ten wait at once, and says no more of them than that", async () => {
+    const m = await made()
+    const ids: string[] = []
+    for (let i = 0; i < 10; i++)
+      ids.push((await m.email({ subject: `Note ${String(i)}` })).id)
+    vi.setSystemTime(START + 2 * HOUR)
+    await expect(m.email({ subject: "One more" })).rejects.toThrow(
+      "10 emails you proposed already wait for the owner"
+    )
+    expect(pendingIntents(m.s.db)).toHaveLength(10)
+    // One that waits already is still answered with, and eido's own do not count.
+    expect(await m.email({ subject: "Note 3" })).toMatchObject({
+      id: ids[3],
+      duplicate: true,
+    })
+    decidePending(m.s.db, ids[0] ?? "", "rejected", "approver", {})
+    expect((await m.email({ subject: "One more" })).state).toBe("pending")
   })
 
   it("asks which account when both can send, and refuses when none can", async () => {

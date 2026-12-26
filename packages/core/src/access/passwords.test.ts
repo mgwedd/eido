@@ -93,7 +93,7 @@ describe("the password notice", () => {
       { id: "c", body: "Your sign-in code is 482913." }
     )
     await syncTexts(db, entityId, [
-      text("t1", "2030-01-06T09:00:00.000Z", `gate passcode: ${SECRET}`),
+      text("t1", "2030-01-06T09:00:00.000Z", `gate password: ${SECRET}`),
     ])
     expect(await findPasswords(db, never)).toBe(2)
     const notice = await call()
@@ -199,7 +199,7 @@ describe("the password notice", () => {
 
   it("starts at what is stored when it first runs, so old mail raises nothing", () => {
     letters({ id: "a" })
-    // The last migration again, on a file that already holds mail.
+    // The migration that made it, on a file that already holds mail.
     for (const table of [
       "password_notice",
       "password_finds",
@@ -212,7 +212,7 @@ describe("the password notice", () => {
     ])
       db.exec(`DROP TABLE ${table}`)
     db.exec("DROP TRIGGER transactions_drop_access")
-    db.exec(MIGRATIONS.at(-1) ?? "")
+    db.exec(MIGRATIONS[27] ?? "")
     return expect(findPasswords(db, never)).resolves.toBe(0)
   })
 

@@ -88,7 +88,8 @@ export function checkMessagesReader(
 
 /**
  * What launchd runs: the root-owned copy, the socket, and the uid the reader admits for every
- * operation (the gate's). The reader itself admits the owner's uid for `status` and `doctor`.
+ * operation (the gate's). The reader itself admits the owner's uid for `status`, `doctor`
+ * and `ask_contacts`.
  */
 export function messagesReaderProgramArguments(
   paths: MessagesReaderPaths,

@@ -71,7 +71,12 @@ const idOf = (reply: { structuredContent: Record<string, unknown> }) =>
 describe("what a client is told", () => {
   it("asks every proposing tool for a key, and says when to use it again", async () => {
     const tools = await connect().list()
-    const proposing = tools.filter(({ name }) => name.startsWith("propose_"))
+    const group = tools.find(({ name }) => name === "propose_group")
+    expect(group?.annotations["idempotentHint"]).toBe(true)
+    expect(JSON.stringify(group?.inputSchema)).toContain('"request_key"')
+    const proposing = tools.filter(
+      ({ name }) => name.startsWith("propose_") && name !== "propose_group"
+    )
     expect(proposing.length).toBeGreaterThan(3)
     for (const { inputSchema, annotations } of proposing) {
       expect(inputSchema.required).toContain("request_key")

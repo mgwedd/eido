@@ -3,7 +3,7 @@ import type { GateRequest, Reply } from "../http"
 import { issueNonce } from "../approvals"
 import { renewable, renewIntent } from "../intents"
 import type { RenewResult } from "../intents"
-import { messagesSendRefusal } from "../messages/refusal"
+import { sendRefusalNow } from "../messages/proposal"
 import type { MessagesSendRefusalCode } from "../messages/refusal"
 import type { Clock } from "../sessions"
 import { prepared } from "./approvals"
@@ -58,9 +58,10 @@ export async function again(
     // The conversation may have changed since it was proposed, as for a new proposal.
     try {
       if (state.messages === undefined) throw new Error("no reader")
-      messagesRefusal = messagesSendRefusal(
-        found.intent.args,
-        await state.messages.conversations()
+      messagesRefusal = await sendRefusalNow(
+        state.db,
+        state.messages,
+        found.intent.args
       )
     } catch {
       return apiError(

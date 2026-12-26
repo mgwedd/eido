@@ -95,7 +95,10 @@ export const topicsTask = (count: number): string =>
 
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim()
 
-/** A text in parts of at most `tokens` each, split between words. */
+/**
+ * A text in parts of at most `tokens` each, split between words. A part keeps the space its first
+ * line begins with: in a conversation it says that the line goes on with the text before it.
+ */
 export function partsOf(text: string, tokens: number): string[] {
   const parts: string[] = []
   let rest = text.trim()
@@ -104,11 +107,11 @@ export function partsOf(text: string, tokens: number): string[] {
     while (end > 1 && estimateTokens(rest.slice(0, end)) > tokens)
       end = Math.floor(end / 2)
     if (end < rest.length) {
-      const space = rest.slice(0, end).search(/\s\S*$/u)
+      const space = rest.slice(0, end).search(/(?<!\s)\s+\S*$/u)
       if (space > end / 2) end = space
     }
     parts.push(rest.slice(0, end))
-    rest = rest.slice(end).trimStart()
+    rest = rest.slice(end).replace(/^\s/u, "")
   }
   return parts
 }

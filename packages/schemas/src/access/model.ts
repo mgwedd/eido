@@ -248,6 +248,8 @@ export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
   "email.label": kind("email", "tap", { eido: "runs" }),
   "email.archive": kind("email", "tap", { eido: "runs" }),
   "email.markRead": kind("email", "tap", { eido: "runs" }),
+  // One of these can move a whole inbox, so the owner signs the exact list every time.
+  "email.sort": kind("email", "passkey"),
   // `rules`: only when every recipient and the text pass the email checks (gate email-checks.ts).
   "email.send": kind("email", "passkey", { claude: "rules" }),
   "email.reply": kind("email", "passkey"),
@@ -280,6 +282,7 @@ export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
 /** The kinds the remote assistant has a tool for. */
 export const ASSISTANT_KINDS: readonly IntentKind[] = [
   "email.send",
+  "messages.send",
   "apple.event_create",
   "apple.event_update",
   "apple.reminder_create",

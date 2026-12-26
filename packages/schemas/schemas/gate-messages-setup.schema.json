@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMessagesSetup",
+  "description": "Response of GET /messages/setup, POST /messages/setup/contacts and POST /messages/setup/sending on the phone listener (owner session): each thing texts need on the Mac, and its state. No identifiers and no message text.",
+  "type": "object",
+  "properties": {
+    "reader": {
+      "description": "not_installed: the gate has no reader configured. not_running: nothing answers on its socket. outdated: it answers, but does not know a request this eido makes. no_disk_access: it has no Full Disk Access. unknown_layout: macOS changed the Messages database. failed: any other failure.",
+      "type": "string",
+      "enum": [
+        "ready",
+        "not_installed",
+        "not_running",
+        "outdated",
+        "no_disk_access",
+        "unknown_layout",
+        "failed"
+      ]
+    },
+    "connector": {
+      "description": "Whether the owner turned Messages on in eido.",
+      "type": "string",
+      "enum": ["on", "off"]
+    },
+    "contacts": {
+      "description": "unknown while the reader cannot say.",
+      "type": "string",
+      "enum": ["granted", "denied", "not_asked", "unknown"]
+    },
+    "sending": {
+      "description": "The last check or real send. not_checked: none yet. not_allowed: macOS refused control of Messages. no_account: Messages has no account signed in. failed: the check could not finish.",
+      "type": "string",
+      "enum": ["ready", "not_checked", "not_allowed", "no_account", "failed"]
+    },
+    "sendsOver": {
+      "description": "The services the last check found an enabled account for.",
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "string",
+        "enum": ["iMessage", "SMS"]
+      }
+    },
+    "open": {
+      "description": "How many conversations the signed choice opens now, or null when that cannot be read.",
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "reader",
+    "connector",
+    "contacts",
+    "sending",
+    "sendsOver",
+    "open"
+  ],
+  "additionalProperties": false
+}
