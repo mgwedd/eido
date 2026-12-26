@@ -650,6 +650,8 @@ export async function createRehearsal() {
           } catch {
             // It went with another.
           }
+        // A process that was killed is still listed until the kernel has cleared it away.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
       }
       throw new Error("something of the rehearsal does not die")
     },

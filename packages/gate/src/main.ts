@@ -1433,6 +1433,10 @@ export async function runGate(
       headroom: config.headroom ?? headroomAddress({}),
       log,
     })
+    const messagesScripts = runsMessagesScripts(config)
+    const messagesSendingCheck = messagesScripts
+      ? createSendingCheck(gate.db)
+      : undefined
     const coreFacts = createCoreFacts()
     const facts = () =>
       healthFacts({
@@ -1460,10 +1464,6 @@ export async function runGate(
         log,
         now,
       })
-    const messagesScripts = runsMessagesScripts(config)
-    const messagesSendingCheck = messagesScripts
-      ? createSendingCheck(gate.db)
-      : undefined
     const state = () => ({
       inference,
       seen,
