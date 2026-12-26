@@ -55,7 +55,7 @@ xcodebuild test -project Eido.xcodeproj -scheme Eido -only-testing:EidoTests \
   -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=-
 ```
 
-`CODE_SIGN_IDENTITY=-` signs ad hoc, which the simulator needs for the Keychain. Without `-only-testing` it also runs `EidoUITests`, which walks through the demo and takes much longer: `PictureTests` keeps a picture of each main screen in light, dark and large text, `StorePictureTests` makes the App Store pictures, and `AccessibilityTests` runs Apple's accessibility audit.
+`CODE_SIGN_IDENTITY=-` signs ad hoc, which the simulator needs for the Keychain. Without `-only-testing` it also runs `EidoUITests`, which walks through the demo and takes much longer: `PictureTests` keeps a picture of each main screen in light, dark and large text, `StorePictureTests` makes the App Store pictures, and `AccessibilityTests` runs Apple's accessibility audit. CI runs them one test at a time with `scripts/ci-test.sh`, so one that is stuck costs only its own pictures, and starts the simulator over after a failure.
 
 `.github/workflows/ios.yml` does all of it for every change here and keeps the pictures with the run, except the App Store pictures. The newest round is also on the branch `ios-pictures`, which holds pictures of the demo and nothing else, and is never merged. Those it makes on `main`, and for a pull request with the label `store pictures`. The build is not part of `pnpm verify`.
 
