@@ -524,7 +524,7 @@ describe.runIf(smallDisks)("a disk with room for two of three", () => {
 })
 
 describe.runIf(smallDisks)("a disk without any room", () => {
-  it("does not make a runner think that another one is at work", () => {
+  it("lets a runner take the lock, and makes none think that another one is at work", () => {
     const script = `
       import { closeSync, openSync, writeSync } from "node:fs"
       const { lockHeld, takeLock } =
@@ -535,7 +535,7 @@ describe.runIf(smallDisks)("a disk without any room", () => {
       try { for (;;) writeSync(rest, "x".repeat(512)) } catch {}
       closeSync(rest)
       let said = "taken"
-      try { if (takeLock(lock, 0) === undefined) said = "held" } catch (error) { said = String(error) }
+      try { const release = takeLock(lock, 0); if (release === undefined) said = "held"; release?.() } catch (error) { said = String(error) }
       console.log(JSON.stringify({ said, held: lockHeld(lock) }))`
     const done = onSmallDisk(200, [
       process.execPath,
@@ -552,7 +552,7 @@ describe.runIf(smallDisks)("a disk without any room", () => {
       said: string
       held: boolean
     }
-    expect(said).toMatch(/taken|full/)
+    expect(said).toBe("taken")
     expect(held).toBe(false)
   })
 })

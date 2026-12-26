@@ -423,7 +423,8 @@ export function takeLock(
 ): (() => void) | undefined {
   const db = new DatabaseSync(path, { timeout: waitMs })
   try {
-    db.exec("BEGIN EXCLUSIVE")
+    // No journal file, which would need room: a full disk may not keep anyone from going back.
+    db.exec("PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE")
   } catch (error) {
     db.close()
     if (isBusy(error)) return undefined
