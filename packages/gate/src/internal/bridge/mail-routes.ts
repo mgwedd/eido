@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type {
+  GateMailEntries,
   GateMailFlagList,
   GateMailFolderList,
   GateMailFolderState,
@@ -28,11 +29,13 @@ import {
 /** The adapter reads these routes use. */
 export type MailReads = Pick<
   ProtonBridge,
-  "listFolders" | "folderState" | "fetchRaw" | "listFlags"
+  "listFolders" | "folderState" | "fetchRaw" | "listFlags" | "listEntries"
 >
 
 export const DEFAULT_PAGE_LIMIT = 50
 export const MAX_PAGE_LIMIT = 100
+/** Entries hold no content, so a page of them is larger. Also the default. */
+export const MAX_ENTRY_LIMIT = 500
 /** Folders one listing returns at most (the schema's cap). */
 export const MAX_FOLDERS = 1000
 const MAX_UID = 4294967295
@@ -40,9 +43,11 @@ const MAX_UID = 4294967295
 export const BUSY_RETRY_AFTER_SECONDS = 5
 
 const FOLDERS_PATH = "/mail/proton/folders"
-const FOLDER_PATH = /^\/mail\/proton\/folders\/([^/]+)\/(state|messages|flags)$/
+const FOLDER_PATH =
+  /^\/mail\/proton\/folders\/([^/]+)\/(state|messages|flags|entries)$/
 
-type Read = "folders" | "state" | "messages" | "flags"
+const READS = ["folders", "state", "messages", "flags", "entries"] as const
+type Read = (typeof READS)[number]
 
 function audit(
   db: DatabaseSync,
@@ -132,26 +137,11 @@ async function messages(
   db: DatabaseSync,
   bridge: MailReads,
   folder: string,
-  query: URLSearchParams
+  from: { uid: number; limit: number }
 ): Promise<Reply> {
-  const fromUid = integer(query.get("fromUid"), 1, MAX_UID)
-  const rawLimit = query.get("limit")
-  const limit =
-    rawLimit === null
-      ? DEFAULT_PAGE_LIMIT
-      : integer(rawLimit, 1, Number.MAX_SAFE_INTEGER)
-  if (fromUid === undefined) {
-    return invalid(db, "messages", "fromUid must be a UID from 1 to 4294967295")
-  }
-  if (limit === undefined)
-    return invalid(db, "messages", "limit must be a whole number from 1")
   let page: Awaited<ReturnType<MailReads["fetchRaw"]>>
   try {
-    page = await bridge.fetchRaw(
-      folder,
-      fromUid,
-      Math.min(limit, MAX_PAGE_LIMIT)
-    )
+    page = await bridge.fetchRaw(folder, from.uid, from.limit)
   } catch (error) {
     return failed(db, "messages", error)
   }
@@ -200,6 +190,41 @@ async function flags(
   return { status: 200, body }
 }
 
+async function entries(
+  db: DatabaseSync,
+  bridge: MailReads,
+  folder: string,
+  from: { uid: number; limit: number }
+): Promise<Reply> {
+  let page: Awaited<ReturnType<MailReads["listEntries"]>>
+  try {
+    page = await bridge.listEntries(folder, from.uid, from.limit)
+  } catch (error) {
+    return failed(db, "entries", error)
+  }
+  if (page === undefined) return missing(db, "entries")
+  const body: GateMailEntries = page
+  audit(db, "entries", undefined, { messages: page.entries.length })
+  return { status: 200, body }
+}
+
+/** Where a page starts and how long it is, or what is wrong with the query. */
+function pageStart(
+  query: URLSearchParams,
+  defaultLimit: number,
+  maxLimit: number
+): { uid: number; limit: number } | string {
+  const uid = integer(query.get("fromUid"), 1, MAX_UID)
+  const rawLimit = query.get("limit")
+  const limit =
+    rawLimit === null
+      ? defaultLimit
+      : integer(rawLimit, 1, Number.MAX_SAFE_INTEGER)
+  if (uid === undefined) return "fromUid must be a UID from 1 to 4294967295"
+  if (limit === undefined) return "limit must be a whole number from 1"
+  return { uid, limit: Math.min(limit, maxLimit) }
+}
+
 /** The mail read routes, or undefined when the request is not one of them. */
 export function mailRoute(
   request: GateRequest,
@@ -210,14 +235,7 @@ export function mailRoute(
   const match =
     request.path === FOLDERS_PATH ? undefined : FOLDER_PATH.exec(request.path)
   if (request.path !== FOLDERS_PATH && match === null) return undefined
-  const read =
-    request.path === FOLDERS_PATH
-      ? "folders"
-      : match?.[2] === "state"
-        ? "state"
-        : match?.[2] === "flags"
-          ? "flags"
-          : "messages"
+  const read: Read = READS.find((name) => name === match?.[2]) ?? "folders"
   let folder: string | undefined
   if (match !== null && match !== undefined) {
     try {
@@ -228,22 +246,13 @@ export function mailRoute(
       )
     }
   }
-  if (read === "messages") {
-    const fromUid = integer(request.query.get("fromUid"), 1, MAX_UID)
-    const rawLimit = request.query.get("limit")
-    const limit =
-      rawLimit === null
-        ? DEFAULT_PAGE_LIMIT
-        : integer(rawLimit, 1, Number.MAX_SAFE_INTEGER)
-    if (fromUid === undefined)
-      return Promise.resolve(
-        invalid(db, "messages", "fromUid must be a UID from 1 to 4294967295")
-      )
-    if (limit === undefined)
-      return Promise.resolve(
-        invalid(db, "messages", "limit must be a whole number from 1")
-      )
-  }
+  const from =
+    read === "messages"
+      ? pageStart(request.query, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)
+      : read === "entries"
+        ? pageStart(request.query, MAX_ENTRY_LIMIT, MAX_ENTRY_LIMIT)
+        : undefined
+  if (typeof from === "string") return Promise.resolve(invalid(db, read, from))
   const since =
     read === "flags" ? utcDay(request.query.get("since")) : undefined
   if (read === "flags" && since === undefined)
@@ -265,13 +274,18 @@ export function mailRoute(
     )
   }
   const operation =
-    request.path === FOLDERS_PATH
-      ? folders(db, bridge)
-      : read === "state"
-        ? state(db, bridge, folder ?? "")
-        : since !== undefined
-          ? flags(db, bridge, folder ?? "", since)
-          : messages(db, bridge, folder ?? "", request.query)
+    from !== undefined
+      ? (read === "entries" ? entries : messages)(
+          db,
+          bridge,
+          folder ?? "",
+          from
+        )
+      : since !== undefined
+        ? flags(db, bridge, folder ?? "", since)
+        : read === "state"
+          ? state(db, bridge, folder ?? "")
+          : folders(db, bridge)
   return operation
     .then((reply) => {
       const code =

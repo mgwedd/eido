@@ -273,8 +273,8 @@ describe("what a change comes to", () => {
         { party: "claude", thing: "group:garden", see: 100, hide: ["numbers"] },
         { party: "claude", thing: "area:texts", see: 0, hide: [] },
         { party: "claude", thing: "group:rowan-hale", act: 2 },
-        // Says nothing of its own: in Texts it only follows the area.
-        { party: "claude", thing: "group:example-nursery", act: 1 },
+        // Says what the dial says.
+        { party: "claude", thing: "area:email", act: 1 },
       ],
     })
     const things = (pairs: readonly { thing: string }[]) =>

@@ -16,6 +16,7 @@ import { createExecutor } from "./executor"
 import type { ExecutionResult } from "./executor"
 import type { GateRequest, Handler, Reply } from "./http"
 import { propose } from "./intents"
+import { saveList } from "./mail-sort/lists"
 import { phoneHandler } from "./phone-routes"
 import type { PhoneState } from "./phone-routes"
 import { SESSION_COOKIE, startSession } from "./sessions"
@@ -28,6 +29,7 @@ import {
   manifest,
   sample,
   setup,
+  signedPin,
   testAuthenticator,
 } from "./test-fixtures"
 import type { Setup, TestAuthenticator } from "./test-fixtures"
@@ -119,6 +121,26 @@ function pending(
   return result.intentId
 }
 
+/** A waiting `email.sort` of one message in this connector's inbox. */
+function pendingSort(connector: string): string {
+  const { listSha256 } = saveList(
+    s.db,
+    {
+      connector,
+      uidValidity: null,
+      groups: [{ messages: [{ id: "m1", from: "shop@example.com" }] }],
+    },
+    NOW
+  )
+  const intent = sample("email.sort") as Extract<Intent, { kind: "email.sort" }>
+  const result = propose(s.db, s.policy, {
+    intent: { ...intent, connector, args: { ...intent.args, listSha256 } },
+    origin: "reactive",
+  })
+  if (!result.ok) throw new Error(result.errors.join("; "))
+  return result.intentId
+}
+
 type Item = { intentId: string; nonce: string; payloadHash: string }
 
 function prepare(intentId: string): Item {
@@ -199,7 +221,7 @@ describe("batch approval challenge", () => {
     }
   })
 
-  it("lists only to-do, reminder and event changes", () => {
+  it("lists only to-do, reminder and event changes, and clearing an inbox", () => {
     expect(
       INTENT_KINDS.filter((kind) => batchEligible(kind, null)).sort()
     ).toEqual([
@@ -207,6 +229,7 @@ describe("batch approval challenge", () => {
       "apple.event_update",
       "apple.reminder_complete",
       "apple.reminder_create",
+      "email.sort",
       "things.add_project",
       "things.add_todo",
       "things.cancel_todo",
@@ -356,6 +379,25 @@ describe("POST /approvals/batch/decision", () => {
       reason: "ineligible",
       intentId: items[1]?.intentId,
     })
+  })
+
+  it.each([
+    ["a to-do after it", [0, 1, 2]],
+    ["a to-do before it", [2, 0, 1]],
+  ])("refuses clearing two inboxes with %s", async (_name, order) => {
+    signedPin(s.db, manifest("other", MAIL_OPS))
+    const all = [pendingSort("mail"), pendingSort("other"), pending()]
+    const items = order.map((at) => prepare(all[at] ?? ""))
+    await refused(items, request(items), {
+      status: 409,
+      reason: "ineligible",
+      // The first that does not go with the ones before it.
+      intentId: all[order[0] === 0 ? 2 : 0],
+    })
+    expect(actions()).toContain("approval.batch_refused.ineligible")
+    const sorts = items.filter(({ intentId }) => intentId !== all[2])
+    await post(handler(ok), request(sorts))
+    expect(states(sorts)).toEqual(["approved", "approved"])
   })
 
   it("refuses a batch holding a confirm.field", async () => {
@@ -646,5 +688,22 @@ describe("GET /approvals", () => {
     expect(
       parsed.value.intents.filter((i) => i.batchEligible).map((i) => i.id)
     ).toEqual([eligible])
+  })
+
+  it("marks clearing an inbox only when another could go with it", async () => {
+    const marked = async () => {
+      const reply = await send(handler(), "GET", "/approvals")
+      const parsed = validateGatePendingIntentList(reply.body)
+      if (!parsed.ok) throw new Error("list does not match its schema")
+      return parsed.value.intents
+        .filter((i) => i.batchEligible)
+        .map((i) => i.id)
+    }
+    signedPin(s.db, manifest("other", MAIL_OPS))
+    const todo = pending()
+    const first = pendingSort("mail")
+    expect(await marked()).toEqual([todo])
+    const second = pendingSort("other")
+    expect(await marked()).toEqual([todo, first, second])
   })
 })

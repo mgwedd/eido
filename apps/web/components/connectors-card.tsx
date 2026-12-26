@@ -8,7 +8,6 @@ import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { MAC_OFFLINE, macOffline } from "@/lib/connector-trouble"
 import type { Connector } from "@/lib/connectors"
 import type { SetupProblem } from "@/lib/setup/setup"
-import { thingHref } from "@/lib/things"
 import { catalogConnectorRows, connectorSummary } from "@/lib/today-connectors"
 
 export type ConnectorsState =
@@ -76,14 +75,14 @@ export function ConnectorsSection({
                 >
                   {row.action === null ? null : (
                     <Link
-                      href={thingHref("connections", { connector: row.id })}
-                      aria-label={`${row.action}: ${row.name}`}
+                      href={row.action.href}
+                      aria-label={`${row.action.label}: ${row.name}`}
                       className={buttonVariants({
                         variant: "outline",
                         className: "min-h-11",
                       })}
                     >
-                      {row.action}
+                      {row.action.label}
                     </Link>
                   )}
                 </ThingRow>

@@ -22,6 +22,7 @@ it("exports only the intent API, audit, mail/file/inference/settings/health/assi
     "createHealthClient",
     "createInferenceClient",
     "createIntentClient",
+    "createMailSortClient",
     "createMessagesClient",
     "createProtonDriveClient",
     "createProtonMailClient",

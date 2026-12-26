@@ -8,6 +8,7 @@ import {
 import { anyJson, callGate, type GateOutcome } from "@/lib/admin/gate"
 import { callElevated, type ElevatedResult } from "@/lib/owner-settings"
 import { count } from "@/lib/setup/words"
+import { isThingKind, thingHref } from "@/lib/things"
 
 // The guided setup and the doctor are both drawn from one answer of the gate, whose words are
 // final. What was done or left for later is kept on the Mac, so nothing here has to be remembered
@@ -17,6 +18,21 @@ export type SetupFeature = GateSetup["features"][number]
 export type SetupStep = SetupFeature["steps"][number]
 export type SetupProblem = GateSetup["problems"][number]
 export type SettingAction = Extract<SetupActionView, { kind: "setting" }>
+
+/**
+ * The card an action opens. The gate can be a version ahead for a moment and name one this page has
+ * not got.
+ */
+export const openHref = ({
+  thing,
+  params = [],
+}: Extract<SetupActionView, { kind: "open" }>): string | undefined =>
+  isThingKind(thing)
+    ? thingHref(
+        thing,
+        Object.fromEntries(params.map(({ name, value }) => [name, value]))
+      )
+    : undefined
 
 export const loadSetup = (
   signal: AbortSignal

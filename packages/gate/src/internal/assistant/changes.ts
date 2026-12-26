@@ -14,6 +14,7 @@ import { accessHash } from "../access/layers"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
+import { choiceInForce } from "../messages/scope"
 import { THINGS_CONNECTOR } from "../things/things-routes"
 import { atomically } from "../transaction"
 import { onlyKeys, optionalText } from "./args"
@@ -331,8 +332,13 @@ export async function changesSince(
   const stored =
     token === undefined ? undefined : readBookmark(db, party, token)
 
+  // Which conversations are open, for texts: core may hold one the owner has closed since.
+  const chosen = choiceInForce(db)
   const areas: FeedArea[] = [
-    ...LOOK_AREAS.filter((area) => reads("look", area)),
+    ...LOOK_AREAS.filter(
+      (area) =>
+        reads("look", area) && (area !== "texts" || chosen !== undefined)
+    ),
     ...(reads("things_list", "todos") ? (["todos"] as const) : []),
   ]
   const readsEvents = reads("calendar_events", "calendar")
@@ -432,7 +438,9 @@ export async function changesSince(
 
   // Decided again: core and the lists took a while. From here on nothing waits.
   const now = asNow(context)
-  const isOpen = (area: AccessArea): boolean => opens(now, area)
+  const sameChoice = !areas.includes("texts") || choiceInForce(db) === chosen
+  const isOpen = (area: AccessArea): boolean =>
+    opens(now, area) && (area !== "texts" || sameChoice)
   const sight = sights(now)
   const items: { item: Record<string, unknown>; dated: boolean }[] = []
   const shown = new Set<string>()

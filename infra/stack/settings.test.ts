@@ -92,6 +92,9 @@ describe("settingProblem", () => {
       /EIDO_GATE_EGRESS_PORT/
     )
     expect(settingProblem("EIDO_GATE_EGRESS_PORT", "8792")).toBeUndefined()
+    expect(settingProblem("EIDO_LLAMA_SMALL_PORT", "eighty")).toMatch(
+      /EIDO_LLAMA_SMALL_PORT must be a port number/
+    )
     expect(settingProblem("EIDO_PUSH_VAPID_SUBJECT", "owner")).toBe(
       "EIDO_PUSH_VAPID_SUBJECT must be a mailto: address or an https: URL"
     )
@@ -320,8 +323,9 @@ describe("settingProblem", () => {
     expect(apiSettingProblem("EIDO_WEB_PORT", "3001")).toBeUndefined()
   })
 
-  it("accepts the llama model key written by llama use", () => {
+  it("accepts the llama model keys written by llama use", () => {
     expect(settingProblem("EIDO_LLAMA_MODEL", "gemma-4")).toBeUndefined()
+    expect(settingProblem("EIDO_LLAMA_SMALL_MODEL", "e4b")).toBeUndefined()
   })
 })
 

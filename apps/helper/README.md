@@ -877,7 +877,8 @@ that reads the Messages database (`~/Library/Messages/chat.db`) for the gate. It
 does not link `EidoHelperKit`: the Full Disk Access grant it needs goes to this
 binary alone, not to the EventKit helper. Its logic lives in the
 `EidoMessagesReaderKit` library target. Its embedded Info.plist carries the bundle
-identifier `com.eido.messages-reader`.
+identifier `com.eido.messages-reader` and the reason macOS shows when it asks for
+Contacts.
 
 ```sh
 swift build --package-path apps/helper -c release --product eido-messages-reader
@@ -905,8 +906,8 @@ accepted requests finish, remove the socket and exit.
 ### Peers and framing
 
 Each connection's peer uid comes from `getpeereid`. The gate's uid may call every
-operation. The owner may call `status` and `doctor` only; anything else answers
-`not_permitted`. Any other uid is disconnected without a reply. With
+operation. The owner may call `status`, `doctor` and `ask_contacts` only; anything
+else answers `not_permitted`. Any other uid is disconnected without a reply. With
 `--gate-is-owner` the owner is the gate, so every process the owner runs may call
 every operation (ADR 0017, "Amendment: the login stack").
 
@@ -921,25 +922,56 @@ Replies are `{"ok":true,"result":...}` or `{"ok":false,"code":...}` with code
 
 ### Operations
 
-- `status`: the SHA-256 of the reader's executable and whether the database
-  opened read-only.
-- `doctor`: whether the database opened, and row counts of chats, messages,
-  handles and attachments (null without Full Disk Access). No identifiers or text.
+- `status`: the SHA-256 of the reader's executable, whether the database opened
+  read-only, and the reader's Contacts permission (`granted`, `denied` or
+  `not_asked`). It never prompts.
+- `doctor`: whether the database opened, row counts of chats, messages, handles
+  and attachments (null without Full Disk Access), and the Contacts permission. No
+  identifiers or text, and no prompt.
 - `conversations`: every chat with its guid, service, style, display name,
-  participant handles and last message time. No message text.
-- `sync`: up to `limit` (1 to 500) messages of the named chats, oldest first,
+  participant handles, last message time and `writtenTo`: whether the owner ever
+  sent a message there (a tapback or a system row does not count). A chat whose own
+  service is none of iMessage, SMS and RCS has the service of its newest message.
+  No message text.
+- `names`: the Contacts name of each asked handle (up to 2,000) that exactly one
+  name matches, and the Contacts permission. See [Names](#names).
+- `ask_contacts`: when the owner was never asked, makes macOS ask for Contacts
+  access and answers the permission. It waits 20 seconds for the owner and answers
+  `not_asked` after that; the prompt stays open and is not repeated.
+- `sync`: up to `limit` (1 to 500) messages of the named chats (up to 1,000), oldest first,
   that are new since `cursor.rowid` or edited or unsent since `cursor.changedAt`
   (Apple nanoseconds as a decimal string). A null cursor starts from the
   beginning. The reply's `nextCursor` resumes the sync and `more` says another
-  page is waiting.
+  page is waiting. A last page with room to spare also repeats the edits and unsends of
+  the ten minutes before `cursor.changedAt`, since one can reach the Mac late with an
+  earlier time; repeats never move the cursor.
 - `present`: which of the given message guids are still linked to the named
   chats, so core can drop messages deleted on the Mac.
 - `tail`: the newest `limit` (1 to 50) messages of the one named chat, newest
   first, in the shape `sync` returns. Each of the owner's own messages carries
-  `delivery`: `sent` when chat.db has it sent and delivered without an error,
-  `failed` when it carries an error, otherwise `pending`. The gate reads it before
+  `delivery`: `sent` when chat.db has it sent without an error, `failed` when it
+  carries an error, and nothing while neither is known. The gate reads it before
   and after a send to find the message it sent: `osascript` exits 0 on an
   undelivered send, so this is the only proof.
+
+### Names
+
+The reader takes the given name, family name, nickname, organization, phone numbers
+and email addresses from Contacts, and no other field; only `handle` and `name` leave
+it. It keeps them in memory until Contacts changes or five minutes pass, and then forgets
+them.
+
+- An email address matches without regard to case.
+- A number saved with a `+` matches only a handle with the same digits.
+- A number saved without a country code matches in the country of the Mac's region
+  (System Settings, Language & Region), less a leading 0, or an equal handle that has no
+  country code either. The +1 countries dial no leading 0, so there it is kept and such a
+  number matches no +1 handle. The end of a longer number never matches.
+- A number under seven digits, or with letters or an extension, matches nothing.
+- Two contacts with different names on one number give no name.
+- A name loses control, invisible and direction characters and is cut to 100
+  characters. One that holds an address or a phone number is not shown, but its number still
+  counts as shared.
 
 ### What it reads
 
@@ -949,10 +981,16 @@ It never reads `chat_recoverable_message_join`, so messages in Recently Deleted
 are not returned.
 
 A message's content is its `text`, or the text decoded from its
-`attributedBody` typedstream when `text` is NULL. An edited message carries its
-current text and `editedAt`. Content is `unsent` when the sender retracted it,
-`redacted` when it holds a one-time code, and `none` for an attachment-only
-message. Tapbacks, system rows and empty rows are dropped. Attachments are
+`attributedBody` typedstream when `text` holds nothing to show. An edited message
+carries its current text and `editedAt`. Content is `unsent` when the sender
+retracted it, `redacted` when it holds a one-time code or a sign-in link, and
+`none` for an attachment-only message. When `text` holds nothing and Messages lists unsent
+parts, the message is `unsent` and `attributedBody` is not read, since it can still hold
+the old text. The rule for codes is written at the top of
+`Redaction.swift`; its cases are in `fixtures/messages/one-time-codes.json`.
+A code sent alone in a message of its own, with no word around it, is not caught: it
+reads like any other number.
+Tapbacks, system rows and empty rows are dropped. Attachments are
 `{name, mime, bytes}` only, with stickers and hidden attachments left out. Dates
 are ISO 8601 UTC.
 
@@ -961,8 +999,9 @@ Settings, Privacy & Security. The reader sends nothing and has no network client
 
 ### What the reader tests do not prove
 
-The tests build synthetic `chat.db` files from column lists written to match
-macOS 14 and later. They do not show the real schema on every macOS release, the
+The tests use an in-memory fake of Contacts, so they do not show the macOS prompt or a
+real grant. They build synthetic `chat.db` files from column lists written to match
+macOS 14 and later, and do not show the real schema on every macOS release, the
 exact typedstream layout Messages writes for every kind of message, or how Full
 Disk Access is credited when launchd starts the reader. Those are checked on the
 host.

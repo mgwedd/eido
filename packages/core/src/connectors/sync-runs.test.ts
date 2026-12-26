@@ -222,11 +222,13 @@ describe("each source", () => {
           if (page === 1 && away) return Promise.reject(new Error("away"))
           return Promise.resolve({
             conversations: [MIRA_CHAT],
+            choice: "a".repeat(64),
             messages: pages[page] ?? [],
             nextCursor: { rowid: page + 1, changedAt: "0" },
             more: page === 0,
           })
         },
+        people: () => Promise.resolve({ names: "known", people: [] }),
         present: ({ guids }) => Promise.resolve({ present: guids }),
       },
     })

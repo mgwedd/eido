@@ -16,8 +16,7 @@ import {
 } from "@/components/setup/terminal-command"
 import { ProblemLine } from "@/components/trace-lines"
 import { useLate } from "@/hooks/use-live"
-import { askRepair } from "@/lib/setup/setup"
-import { isThingKind, thingHref } from "@/lib/things"
+import { askRepair, openHref } from "@/lib/setup/setup"
 
 type Of<K extends SetupActionView["kind"]> = Extract<
   SetupActionView,
@@ -124,21 +123,14 @@ function ActionButton({
     PRESS
   )
   switch (action.kind) {
-    case "open":
-      // The gate can be a version ahead for a moment and name a card this page has not got.
-      return isThingKind(action.thing) ? (
-        <Link
-          href={thingHref(
-            action.thing,
-            Object.fromEntries(
-              (action.params ?? []).map(({ name, value }) => [name, value])
-            )
-          )}
-          className={button}
-        >
+    case "open": {
+      const href = openHref(action)
+      return href === undefined ? null : (
+        <Link href={href} className={button}>
           {action.label}
         </Link>
-      ) : null
+      )
+    }
     case "link":
       // Only a real web address becomes a link, whatever sent it.
       return action.url.startsWith("https://") ? (

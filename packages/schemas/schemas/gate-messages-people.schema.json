@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMessagesPeople",
+  "description": "Response of POST /messages/people on the gate's data-plane socket (ADR 0017): who is in each conversation the owner's signed choice opens, with Contacts names. Core keeps it beside the messages and drops it when the conversation closes. No message text. The request body is an empty object.",
+  "type": "object",
+  "properties": {
+    "people": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "title": "GateMessagesPeopleEntry",
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[\\x21-\\x7e]+$"
+          },
+          "group": {
+            "type": "boolean"
+          },
+          "title": {
+            "description": "The group's own name, or null.",
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service": {
+            "type": "string",
+            "enum": ["iMessage", "SMS", "RCS", "other"]
+          },
+          "participants": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "handle": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 320
+                },
+                "name": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["handle", "name"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "conversation",
+          "group",
+          "title",
+          "service",
+          "participants"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "names": {
+      "type": "string",
+      "enum": ["known", "unknown"],
+      "description": "Whether the names here stand. known: a null name means that the handle has none to show, or that the owner turned Contacts off. unknown: the names were not read, every name here is null and says nothing about the handle."
+    }
+  },
+  "required": ["people", "names"],
+  "additionalProperties": false
+}

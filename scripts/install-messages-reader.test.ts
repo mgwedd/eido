@@ -74,13 +74,17 @@ describe("installReaderBinary", () => {
 })
 
 const reply = (body: unknown): ReaderReply => ({ kind: "reply", body })
-const READY = reply({
-  ok: true,
-  result: {
-    fullDiskAccess: true,
-    counts: { chats: 1, messages: 1, handles: 1, attachments: 0 },
-  },
-})
+const ready = (contacts: string) =>
+  reply({
+    ok: true,
+    result: {
+      fullDiskAccess: true,
+      counts: { chats: 1, messages: 1, handles: 1, attachments: 0 },
+      contacts,
+    },
+  })
+const READY = ready("granted")
+const asked = (contacts: string) => reply({ ok: true, result: { contacts } })
 const DENIED = reply({ ok: false, code: "no_full_disk_access" })
 
 function world(
@@ -90,6 +94,8 @@ function world(
     settings?: string
     /** The reader's answers in order; the last one repeats. */
     answers?: ReaderReply[]
+    /** The answers to the Contacts request in order; the last one repeats. */
+    contacts?: ReaderReply[]
     stackCodes?: number[]
     uid?: number
   } = {}
@@ -104,6 +110,8 @@ function world(
   const out: string[] = []
   const recorded: string[] = []
   const answers = [...(options.answers ?? [READY])]
+  const contacts = [...(options.contacts ?? [asked("granted")])]
+  let contactsAsked = 0
   const codes = [...(options.stackCodes ?? [])]
   let now = 0
   let built = 0
@@ -150,6 +158,11 @@ function world(
       const next = answers.length > 1 ? answers.shift() : answers[0]
       return Promise.resolve(next ?? { kind: "absent" })
     },
+    askContacts: () => {
+      contactsAsked++
+      const next = contacts.length > 1 ? contacts.shift() : contacts[0]
+      return Promise.resolve(next ?? { kind: "absent" })
+    },
     stack: (args) => {
       stack.push(args.join(" "))
       return codes.shift() ?? 0
@@ -157,7 +170,18 @@ function world(
     record: (binary) => recorded.push(binary),
     out: (line) => out.push(line),
   }
-  return { deps, commands, stack, out, recorded, stackDir, built: () => built }
+  return {
+    deps,
+    commands,
+    stack,
+    out,
+    recorded,
+    stackDir,
+    source,
+    codes,
+    built: () => built,
+    contactsAsked: () => contactsAsked,
+  }
 }
 
 describe("installMessagesReader", () => {
@@ -196,6 +220,93 @@ describe("installMessagesReader", () => {
     expect(w.out).toContain(
       "eido did not start again. Run pnpm stack:doctor before going on."
     )
+  })
+
+  test("does nothing again when the reader is unchanged and answers", async () => {
+    const w = world()
+    await installMessagesReader(w.deps)
+    w.commands.length = 0
+    w.stack.length = 0
+    expect(await installMessagesReader(w.deps)).toBe(0)
+    expect(w.commands).toEqual([])
+    expect(w.stack).toEqual(["gate connect messages"])
+  })
+
+  test("restarts the stack for an unchanged reader only when the gate cannot connect", async () => {
+    const w = world()
+    await installMessagesReader(w.deps)
+    w.stack.length = 0
+    w.codes.push(1)
+    expect(await installMessagesReader(w.deps)).toBe(0)
+    expect(w.stack).toEqual([
+      "gate connect messages",
+      "reload",
+      "gate connect messages",
+    ])
+  })
+
+  test("loads an unchanged reader again when it does not answer", async () => {
+    const w = world({ answers: [READY, READY, { kind: "absent" }, READY] })
+    await installMessagesReader(w.deps)
+    w.commands.length = 0
+    expect(await installMessagesReader(w.deps)).toBe(0)
+    expect(w.commands.at(-1)).toContain("launchctl bootstrap gui/501")
+  })
+
+  test("says before building that a changed reader needs access again, but not at the first install", async () => {
+    const w = world()
+    await installMessagesReader(w.deps)
+    expect(w.out.join("\n")).not.toContain("again")
+    w.out.length = 0
+    writeFileSync(w.source, "another build")
+    const lines: string[][] = []
+    const { build } = w.deps
+    w.deps.build = () => {
+      lines.push([...w.out])
+      return build()
+    }
+    expect(await installMessagesReader(w.deps)).toBe(0)
+    expect(lines).toEqual([
+      ["If the reader changed, macOS needs Full Disk Access for it again."],
+    ])
+    expect(w.out.join("\n")).toContain("remove the entry and add it again")
+  })
+
+  test("asks for Contacts once access is there, saying what it is for", async () => {
+    const w = world({
+      answers: [ready("not_asked")],
+      contacts: [asked("not_asked"), asked("granted")],
+    })
+    expect(await installMessagesReader(w.deps)).toBe(0)
+    expect(w.contactsAsked()).toBe(2)
+    expect(w.out.join("\n")).toContain("names beside numbers")
+    expect(w.out.join("\n")).not.toContain("No names")
+  })
+
+  test.each([
+    ["refuses", [asked("denied")], 1, "Privacy & Security > Contacts"],
+    ["does not answer", [asked("not_asked")], 3, "still answer"],
+    [
+      "has a reader that cannot ask",
+      [reply({ ok: false, code: "invalid_request" })],
+      1,
+      "No names",
+    ],
+  ])(
+    "goes on without names when the owner %s",
+    async (_name, contacts, tries, line) => {
+      const w = world({ answers: [ready("not_asked")], contacts })
+      expect(await installMessagesReader(w.deps)).toBe(0)
+      expect(w.contactsAsked()).toBe(tries)
+      expect(w.out.join("\n")).toContain(line)
+      expect(w.stack).toEqual(["reload", "gate connect messages"])
+    }
+  )
+
+  test("does not ask for Contacts again after a no", async () => {
+    const w = world({ answers: [ready("denied")] })
+    expect(await installMessagesReader(w.deps)).toBe(0)
+    expect(w.contactsAsked()).toBe(0)
   })
 
   test("gives up after five minutes without the grant, and connects nothing", async () => {

@@ -22,7 +22,7 @@
           },
           "names": {
             "type": "array",
-            "maxItems": 60,
+            "maxItems": 120,
             "items": {
               "type": "string",
               "minLength": 1,

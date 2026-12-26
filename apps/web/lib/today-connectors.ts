@@ -1,3 +1,4 @@
+import type { SetupActionView } from "@eido/schemas"
 import {
   connectorTrouble,
   connectorWorks,
@@ -6,13 +7,14 @@ import {
 } from "@/lib/connector-trouble"
 import {
   catalogRows,
+  CONNECTOR_CATALOG,
   displayName,
   isSetUp,
   sessionUnavailable,
   type CatalogRow,
   type Connector,
 } from "@/lib/connectors"
-import type { SetupProblem } from "@/lib/setup/setup"
+import { openHref, type SetupProblem } from "@/lib/setup/setup"
 import { thingHref } from "@/lib/things"
 
 const MINUTE_MS = 60_000
@@ -27,8 +29,8 @@ export type ConnectorRow = {
   status: string
   /** The secondary text: the last sync, or what is wrong and what it means. */
   detail: string
-  /** What the owner can do about it in Connections; null when nothing there helps. */
-  action: string | null
+  /** What the owner can do about it here, and where; null when nothing here helps. */
+  action: { label: string; href: string } | null
 }
 
 export type CatalogConnectorRow = ConnectorRow & { id: string }
@@ -46,6 +48,12 @@ export function formatSynced(iso: string, now: Date): string {
   const elapsed = Math.max(0, now.getTime() - new Date(iso).getTime())
   return elapsed < MINUTE_MS ? "Synced just now" : `Synced ${span(elapsed)} ago`
 }
+
+/** Where a connector is put right: the card that does it, else the one that sets it up. */
+const repairHref = (id: string, fix: SetupActionView | undefined): string =>
+  (fix?.kind === "open" ? openHref(fix) : undefined) ??
+  CONNECTOR_CATALOG.find((entry) => entry.id === id)?.setup?.href ??
+  thingHref("connections", { connector: id })
 
 /** One Connectors row from the gate's connector state; text is composed from its fields only. */
 export function connectorRow(
@@ -65,7 +73,10 @@ export function connectorRow(
       detail: [why, nextTry === undefined ? undefined : `Next try ${nextTry}.`]
         .filter((part) => part !== undefined)
         .join(" "),
-      action: fix?.label ?? null,
+      action:
+        fix === undefined
+          ? null
+          : { label: fix.label, href: repairHref(connector.name, fix) },
     }
   }
   return {
@@ -103,7 +114,10 @@ export function catalogConnectorRows(
           mark: "past",
           status: "Not connected",
           detail: "",
-          action: row.setup === null ? null : "Connect",
+          action:
+            row.setup === null
+              ? null
+              : { label: "Connect", href: row.setup.href },
         }
   )
 }
@@ -135,26 +149,31 @@ export function stoppedConnections(
   connectors: readonly Connector[],
   problems: readonly SetupProblem[]
 ): StoppedConnections[] {
-  const byReason = new Map<string | undefined, Connector[]>()
+  const byReason = new Map<
+    string | undefined,
+    { name: string; href: string }[]
+  >()
   for (const connector of connectors) {
     const trouble = connectorTrouble(connector, problems, new Date(0))
     if (trouble?.needsOwner !== true || connectorWorks(connector)) continue
     const why = sessionUnavailable(connector) ? SIGNED_OUT : trouble.why
-    byReason.set(why, [...(byReason.get(why) ?? []), connector])
+    const { name } = connector
+    byReason.set(why, [
+      ...(byReason.get(why) ?? []),
+      { name: displayName(name), href: repairHref(name, trouble.fix) },
+    ])
   }
   return [...byReason].map(([why, stopped]) => {
     const [first] = stopped
     return {
       names: new Intl.ListFormat("en-US").format(
-        stopped.map(({ name }) => displayName(name))
+        stopped.map(({ name }) => name)
       ),
       why,
-      href: thingHref(
-        "connections",
+      href:
         first !== undefined && stopped.length === 1
-          ? { connector: first.name }
-          : {}
-      ),
+          ? first.href
+          : thingHref("connections"),
     }
   })
 }

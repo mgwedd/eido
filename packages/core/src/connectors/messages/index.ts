@@ -1,3 +1,4 @@
+export { createMessagesChoice } from "./choice"
 export { messagesManifest } from "./manifest"
 export {
   MESSAGES_CONNECTOR,
@@ -18,7 +19,9 @@ export type {
   MessagesSyncResult,
 } from "./sync"
 export {
+  MESSAGES_PEOPLE_INTERVAL_MS,
   MESSAGES_PRESENT_INTERVAL_MS,
   createMessagesSyncRuntime,
 } from "./runtime"
+export { HISTORY_PAGES_PER_RUN, readHistory } from "./history"
 export type { MessagesSyncLog, MessagesSyncRuntime } from "./runtime"

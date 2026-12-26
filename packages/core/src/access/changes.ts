@@ -8,6 +8,7 @@ import type {
   GateThingsTodoItem,
 } from "@eido/schemas"
 import { firstReads, syncRuns } from "../connectors/sync-runs"
+import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { writeQueueFor } from "../db/write-queue"
 import { sha256Hex } from "../digest/fingerprint"
 import { renewFeed } from "../index/schema"
@@ -50,7 +51,7 @@ const CONNECTOR_AREAS: Readonly<
 > = {
   gmail: ["email"],
   "proton-mail": ["email"],
-  messages: ["texts"],
+  [MESSAGES_CONNECTOR]: ["texts"],
   simplefin: ["money"],
   drive: ["docs"],
   "proton-drive": ["docs"],
@@ -66,7 +67,13 @@ const SOURCE_NAMES: Readonly<Record<string, string | undefined>> = {
 
 export interface ChangesDeps extends Pick<
   FactsDeps,
-  "db" | "reader" | "model" | "opensArea" | "now" | "deadlineMs"
+  | "db"
+  | "reader"
+  | "model"
+  | "opensArea"
+  | "textsCurrent"
+  | "now"
+  | "deadlineMs"
 > {
   facts: Facts
   /** How often core reads each source it is set up to read, by the gate's connector name. */
@@ -203,7 +210,9 @@ export function createChanges(deps: ChangesDeps): Changes {
         {
           connector: run.connector,
           areas,
-          syncing: behind(run, everyMs),
+          syncing:
+            behind(run, everyMs) ||
+            (run.connector === MESSAGES_CONNECTOR && !deps.textsCurrent()),
           ...(run.syncedAt === undefined ? {} : { lastSyncedAt: run.syncedAt }),
         },
       ]
@@ -382,7 +391,10 @@ export function createChanges(deps: ChangesDeps): Changes {
         }
         for (const [i, from] of job.areas.entries()) {
           room.share(job.areas.length - i)
-          areas.push(await pageOf(from, job, reading))
+          // Texts may still be of a conversation the owner has closed. Left out, they keep their place.
+          const held = () => from.area === "texts" && !deps.textsCurrent()
+          const page = held() ? undefined : await pageOf(from, job, reading)
+          if (page !== undefined && !held()) areas.push(page)
         }
         signal.throwIfAborted()
         return { feed, areas, sources: read }

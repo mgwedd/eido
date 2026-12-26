@@ -94,6 +94,17 @@ Lumo, Proton's own model, becomes a fourth vendor, and the only one that may sum
 - **Off by default.** With no signed bucket, or no Lumo key, nothing changes.
 - **Residual risk.** (a) The source rests on core's word: the gate cannot see where a string came from, so a compromised core could label other mail as Proton mail, up to the limits above, and each call is audited. (b) Masking is not anonymity: a person named only in the body, a rare event or a turn of phrase can still identify someone. (c) A contact whose own domain is hosted at Proton, or who writes with PGP, looks like someone outside Proton, so that mail could be new to Proton's servers. (d) A mail can carry instructions to the model; the reply is parsed as summary lines that cite real messages and nothing else, and no tool is offered.
 
+## Amendment: a second, smaller local model
+
+A second llama.cpp server can run a smaller model beside the main one, for work that needs a quick answer more than a careful one. "Local" in the decisions above is then the two together. This adds nothing that a bucket can name.
+
+- **Local, so the invariant is untouched (1).** Core reaches it on the same loopback host as the main model, at its own port (`EIDO_LLAMA_SMALL_PORT`), behind the same `loopbackBaseUrl` guard and with the same client. Fenced material reaches it as token ids, never as plain text. Which of the two reads a text is no question of access, so it is a setting of the Mac and needs no signature.
+- **Its jobs are a list in code** (`SMALL_MODEL_KINDS`): picking what a typed question asks for, summing up a thread, and naming a document's type. The check on a proposed write stays with the main model, because it is a guard. So does all that a reader outside the Mac may get under the access rules, and a remote assistant's question.
+- **The main model stands behind it (8).** When the small one is down, slow or not set up, has too small a context, or gives an answer that is empty, not JSON, off the schema or from a prompt that seems cut, the main model takes the job. A local model that is down is never a reason to send work off the Mac.
+- **A saved summary is filed under the main model.** Its id is part of the key whichever of the two wrote the summary, so turning the small one on or off keeps saved summaries and touches only new ones. Changing the main model makes them all again, as before.
+- **Not set up is the default.** Core connects on the first job that needs it and again after any failure, so it can start later, stop and come back without a restart of core, and the main model never waits for it at start.
+- **One job at a time.** The inference queue still runs one job at a time across both servers, because they share one GPU and its memory. A second model can make a job shorter; it does not run two at once.
+
 ## Apple
 
 - Private Cloud Compute is not a remote vendor (#306): it needs a managed entitlement and an App Store or ad-hoc provisioned app, takes strings only, can run on Google Cloud with no way to pin, leaves through macOS system daemons the gate cannot proxy, audit or allowlist, and has no API to confirm "Improve Siri & Apple Intelligence" is off.
@@ -104,7 +115,7 @@ Lumo, Proton's own model, becomes a fourth vendor, and the only one that may sum
 ## Not decided, not built
 
 - Which further task kinds become remote-eligible. With (5), only `ask.plan` qualifies today, so the first build mostly proves the path (#1059).
-- Sending redacted or summarised material beyond the Lumo amendment, streaming, tool use by a remote model, token probabilities, cost budgets, more than one local model.
+- Sending redacted or summarised material beyond the Lumo amendment, streaming, tool use by a remote model, token probabilities, cost budgets, more than two local models, running two local jobs at once.
 
 ## Consequences
 

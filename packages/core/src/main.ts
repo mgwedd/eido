@@ -11,6 +11,7 @@ import {
   createFileClient,
   createHealthClient,
   createProtonDriveClient,
+  createMailSortClient,
   createProtonMailClient,
   createAppleClient,
   createThingsClient,
@@ -43,6 +44,7 @@ import { createCoreHealth, modelCode } from "./health/facts"
 import { createHealthReporter, HEALTH_TICK_MS } from "./health/report"
 import {
   MESSAGES_CONNECTOR,
+  createMessagesChoice,
   createMessagesSyncRuntime,
 } from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
@@ -103,6 +105,10 @@ import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
 import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
+import { createEmailCatchUp } from "./catch-up/email"
+import type { EmailCatchUp } from "./catch-up/email"
+import { gmailCatchUpAccount, protonCatchUpAccount } from "./catch-up/read"
+import type { CatchUpAccount } from "./catch-up/types"
 import { createReplyPreparer } from "./prepared/prepare"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
@@ -124,6 +130,8 @@ import {
   createAppleOnDeviceClient,
   createRemoteClient,
   createRoutedClient,
+  createSmallModelClient,
+  pairModels,
 } from "./inference/index"
 import type { InferenceGate } from "./inference/index"
 import { LedgerError } from "./ledger/errors"
@@ -255,7 +263,7 @@ import type { RepliesConfig } from "./obligations/replies"
 // in its environment, it re-runs itself with only the allowlisted variables. Start it with `pnpm --filter @eido/core start`.
 
 /**
- * The only variables the data plane may see: data dir, gate socket, llama-server address, and
+ * The only variables the data plane may see: data dir, gate socket, llama-server addresses, and
  * where core's API listens (loopback host, port, base path, extra Host headers to answer).
  * `EIDO_PROTON_USERNAME` is the Bridge account address, not a secret: the gate holds the password.
  */
@@ -264,6 +272,7 @@ export const DATA_PLANE_ENV = [
   "EIDO_GATE_SOCKET",
   "EIDO_LLAMA_HOST",
   "EIDO_LLAMA_PORT",
+  "EIDO_LLAMA_SMALL_PORT",
   "EIDO_LLAMA_CHAT_TEMPLATE_KWARGS",
   "EIDO_CORE_HOST",
   "EIDO_CORE_PORT",
@@ -312,9 +321,9 @@ export const DEFAULT_CORE_PORT = 8789
 export const ASK_CONTEXT_BUDGET_TOKENS = 3000
 export const ASK_REPLY_TOKENS = 512
 /**
- * How long the router waits for the remote or the on-device provider before it runs the request on
- * the local model. The helper waits up to 60 s for Apple's model, so the limit sits just above it;
- * the router's own 30 s would cut off an answer the helper is still giving.
+ * How long the router waits for the remote provider, the on-device one or the small local model
+ * before it tries the next one. The helper waits up to 60 s for Apple's model, so the limit sits
+ * just above it; the router's own 30 s would cut off an answer the helper is still giving.
  */
 export const INFERENCE_PROVIDER_TIMEOUT_MS = 65_000
 /** Reply drafts (`POST /replies/draft`) core may propose per hour; past it the route answers busy. */
@@ -372,6 +381,8 @@ const DRIVE_BUDGET_RESERVE = 0.2
 /** Drive is one Google account behind the gate's read client; its assignments name it by this ref. */
 export const DRIVE_ACCOUNT_REF = "drive"
 export const CONVERSATION_DIGEST_SWEEP_INTERVAL_MS = 60_000
+/** How often core asks the gate about the inbox batches that wait or run. With none it asks nothing. */
+export const CATCH_UP_TICK_INTERVAL_MS = 30_000
 /** How often triage looks at the ledger, so a date that passes raises its due event. */
 export const TRIAGE_TICK_INTERVAL_MS = 15 * 60_000
 
@@ -422,6 +433,11 @@ export type CoreApiConfig = {
   rolePublicKey?: KeyObject
   /** Present only when a local llama-server host and port are configured. */
   modelBaseUrl?: string
+  /**
+   * The second, smaller llama-server (`EIDO_LLAMA_SMALL_PORT`, on the same loopback host). Unset
+   * means every local job runs on the main model.
+   */
+  smallModelBaseUrl?: string
   /**
    * The pinned model's chat template kwargs (`EIDO_LLAMA_CHAT_TEMPLATE_KWARGS`, a JSON object),
    * sent as `chat_template_kwargs` on every `/apply-template` call, as the eval does for its
@@ -486,6 +502,13 @@ function portOf(value: string, name = "EIDO_CORE_PORT"): number {
   return port
 }
 
+function llamaBaseUrl(host: string, value: string, name: string): string {
+  const port = portOf(value, name)
+  if (port === 0) throw new Error(`${name} must be between 1 and 65535`)
+  const literal = host.includes(":") ? `[${host}]` : host
+  return loopbackBaseUrl(`http://${literal}:${String(port)}`)
+}
+
 /** Core's API settings. A bind address other than 127.0.0.1 or ::1 throws. */
 export function coreApiConfig(env: Env): CoreApiConfig {
   const modelHost = env["EIDO_LLAMA_HOST"]
@@ -500,14 +523,17 @@ export function coreApiConfig(env: Env): CoreApiConfig {
   }
   const modelBaseUrl =
     modelHost && modelPort
-      ? (() => {
-          const port = portOf(modelPort, "EIDO_LLAMA_PORT")
-          if (port === 0)
-            throw new Error("EIDO_LLAMA_PORT must be between 1 and 65535")
-          const host = modelHost.includes(":") ? `[${modelHost}]` : modelHost
-          return loopbackBaseUrl(`http://${host}:${String(port)}`)
-        })()
+      ? llamaBaseUrl(modelHost, modelPort, "EIDO_LLAMA_PORT")
       : undefined
+  const smallPort = env["EIDO_LLAMA_SMALL_PORT"]
+  if (smallPort && !modelHost)
+    throw new Error("EIDO_LLAMA_SMALL_PORT needs EIDO_LLAMA_HOST")
+  const smallModelBaseUrl =
+    modelHost && smallPort
+      ? llamaBaseUrl(modelHost, smallPort, "EIDO_LLAMA_SMALL_PORT")
+      : undefined
+  if (smallModelBaseUrl !== undefined && smallModelBaseUrl === modelBaseUrl)
+    throw new Error("EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT")
   const chatTemplateKwargs = chatTemplateKwargsOf(
     env["EIDO_LLAMA_CHAT_TEMPLATE_KWARGS"]
   )
@@ -570,6 +596,7 @@ export function coreApiConfig(env: Env): CoreApiConfig {
       ? {}
       : { replies: parseRepliesConfig(env["EIDO_REPLIES_CONFIG"]) }),
     ...(modelBaseUrl === undefined ? {} : { modelBaseUrl }),
+    ...(smallModelBaseUrl === undefined ? {} : { smallModelBaseUrl }),
     ...(chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs }),
     ...(configuredGmailProxyUrl === undefined
       ? {}
@@ -790,6 +817,8 @@ export type DataPlane = {
   connectorAccounts: () => readonly KnownAccount[]
   /** Who the owner is in mail, and which senders never count as people (#1425). */
   mailOwner: () => MailOwner
+  /** The whole inbox in groups, to clear in approved batches; absent while the ledger waits. */
+  catchUp?: EmailCatchUp
   /** Each connector's last sync outcome since core started (#1249). */
   connectorSyncStatus: () => CoreApiConnectorSyncStatus["connectors"]
   /**
@@ -1327,14 +1356,15 @@ export function dataPlaneParser(
 }
 
 /**
- * The inference queue over the routed client (ADR 0012). The local llama.cpp client answers every
- * request no signed bucket sends elsewhere, and every fallback. `inference` is the gate's data-plane
- * route to the signed bucket list and the remote proxy; `onDeviceSocket` fills the router's Apple
- * slot. Local model unset still means no queue: a remote provider never replaces the local one.
+ * The inference queue over the routed client (ADR 0012). The local llama.cpp models answer every
+ * request no signed bucket sends elsewhere, and every fallback: the small one, when there is one,
+ * takes its kinds of job (`SMALL_MODEL_KINDS`), and is connected by the first of them, so it can be
+ * down without the main one noticing. `inference` is the gate's data-plane route to the signed
+ * bucket list and the remote proxy; `onDeviceSocket` fills the router's Apple slot. The main model
+ * unset still means no queue: neither a remote provider nor the small model replaces it.
  */
 function createModelQueueProvider(
-  modelBaseUrl: string | undefined,
-  chatTemplateKwargs: Readonly<Record<string, unknown>> | undefined,
+  { modelBaseUrl, smallModelBaseUrl, chatTemplateKwargs }: CoreApiConfig,
   inference: Pick<InferenceGate, "routes" | "remote">,
   log: DataPlane["log"],
   onDeviceSocket?: string
@@ -1342,7 +1372,7 @@ function createModelQueueProvider(
   getQueue: () => Promise<InferenceQueue>
   /** Whether the local model can be used; undefined before anything asked for it. */
   health: () => CheckCode<"model.use"> | undefined
-  /** The same queue, but every job runs on the local model whatever the routes say. */
+  /** The same queue, but every job runs on the main local model whatever the routes say. */
   getLocalQueue: () => Promise<InferenceQueue>
   getModelId: () => Promise<string>
   getContextTokens: () => number
@@ -1369,9 +1399,23 @@ function createModelQueueProvider(
             ...(chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs }),
           })
           modelContextTokens = contextTokens
+          const local =
+            smallModelBaseUrl === undefined
+              ? client
+              : pairModels({
+                  main: client,
+                  // Its own launcher gives it its template settings; the ones here are the main
+                  // model's.
+                  small: createSmallModelClient({
+                    baseUrl: smallModelBaseUrl,
+                    maxReplyTokens: ASK_REPLY_TOKENS,
+                  }),
+                  timeoutMs: INFERENCE_PROVIDER_TIMEOUT_MS,
+                  log,
+                })
           const queue = createInferenceQueue(
             createRoutedClient({
-              local: client,
+              local,
               remote: createRemoteClient(inference),
               ...(onDeviceSocket === undefined
                 ? {}
@@ -1486,8 +1530,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   })
   const fileClient = createFileClient({ socketPath: config.gateSocket })
   const model = createModelQueueProvider(
-    config.api.modelBaseUrl,
-    config.api.chatTemplateKwargs,
+    config.api,
     inferenceClient,
     log,
     config.onDeviceSocket
@@ -1599,8 +1642,14 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     if (!hasEvents) return
     try {
       const ownerName = (await profile.getProfile())?.displayName ?? ""
+      const timezone = await ownersTimezone(profile)
       const result = await writeQueueFor(db).run(() =>
-        syncTextObligations(new Date(), { db, ownerName, excludeSenders })
+        syncTextObligations(new Date(), {
+          db,
+          ownerName,
+          excludeSenders,
+          timezone,
+        })
       )
       if (result.created + result.resolved + result.dismissed > 0)
         log("text_obligations_synced", {
@@ -1683,7 +1732,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       }
     })
   }
-  // Replies are prepared by the local model whatever routes are signed, behind every other lane.
+  // Replies are prepared by the main local model whatever routes are signed, behind every other lane.
   const hasPreparations =
     db
       .prepare(
@@ -1694,10 +1743,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     config.api.modelBaseUrl === undefined || !hasPreparations
       ? undefined
       : createReplyPreparer(async () => {
-          const [queue, modelId, owner] = await Promise.all([
+          const [queue, modelId, owner, timezone] = await Promise.all([
             model.getLocalQueue(),
             model.getModelId(),
             profile.getProfile(),
+            ownersTimezone(profile),
           ])
           return {
             db,
@@ -1705,6 +1755,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             modelId,
             contextTokens: model.getContextTokens(),
             ownerName: owner?.displayName ?? "",
+            ownerSignature: owner?.signature ?? "",
+            timezone,
+            excludeSenders: mailOwner().excludeSenders,
           }
         }, log)
   // What a remote agent may be given of an item is judged and summed up by the local model
@@ -1717,6 +1770,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     return { queue, modelId, contextTokens: model.getContextTokens() }
   }
   let unaskedMail: UnaskedMail | undefined
+  const messagesChoice = createMessagesChoice(() => messagesTimer?.runNow())
   const accessItems = createUnitReader(
     db,
     () => ownerAddresses(db, ownAccounts()),
@@ -1733,6 +1787,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     reader: accessItems,
     model: accessModel,
     opensArea: ahead.opensArea,
+    textsCurrent: messagesChoice.current,
     words: ahead.words,
     wanted: ahead.want,
   }
@@ -1924,14 +1979,18 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     }
   }, FIRST_ENTITY_RETRY_INTERVAL_MS)
   let gmailTimer: ReturnType<typeof startSyncTimer> | undefined
-  if (config.api.gmailProxyUrl !== undefined) {
+  const gmailClient =
+    config.api.gmailProxyUrl === undefined
+      ? undefined
+      : createGmailClient(
+          createGmailEgressTransport({ proxyUrl: config.api.gmailProxyUrl })
+        )
+  if (gmailClient !== undefined) {
     const sync = createGmailSyncRuntime({
       db,
       gate: syncGate,
       profile,
-      client: createGmailClient(
-        createGmailEgressTransport({ proxyUrl: config.api.gmailProxyUrl })
-      ),
+      client: gmailClient,
       parser,
       onIngested,
       onBatchCommitted,
@@ -1951,6 +2010,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     )
   }
   let protonTimer: ReturnType<typeof startSyncTimer> | undefined
+  const protonSource = createProtonMailClient({ socketPath: config.gateSocket })
   if (config.api.protonUsername !== undefined) {
     addAccount({
       connector: PROTON_CONNECTOR,
@@ -1962,7 +2022,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       db,
       gate: syncGate,
       profile,
-      source: createProtonMailClient({ socketPath: config.gateSocket }),
+      source: protonSource,
       username: config.api.protonUsername,
       parser,
       onIngested,
@@ -1975,6 +2035,52 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       macRetryAt(syncGate, PROTON_HEALTH_NAME)
     )
   }
+  /** The mail accounts whose inbox can be read. Gmail's address is known after its first sync. */
+  const catchUpAccounts = (): CatchUpAccount[] => [
+    ...(config.api.protonUsername === undefined
+      ? []
+      : [protonCatchUpAccount(protonSource, config.api.protonUsername)]),
+    ...(gmailClient === undefined
+      ? []
+      : accounts
+          .list()
+          .filter(({ connector }) => connector === GMAIL_CONNECTOR)
+          .map(({ accountRef }) =>
+            gmailCatchUpAccount(
+              db,
+              gmailClient,
+              { accountRef, entities: profile },
+              { onIndexed: onBatchCommitted }
+            )
+          )),
+  ]
+  const catchUp = !hasEvents
+    ? undefined
+    : createEmailCatchUp({
+        db,
+        owner: mailOwner,
+        accounts: catchUpAccounts,
+        gate,
+        lists: createMailSortClient({ socketPath: config.gateSocket }),
+        health: syncGate,
+        ...(config.api.modelBaseUrl === undefined
+          ? {}
+          : {
+              // Senders and subjects stay on this Mac whatever routes are signed.
+              model: async () => {
+                const [queue, modelId] = await Promise.all([
+                  model.getLocalQueue(),
+                  model.getModelId(),
+                ])
+                return { queue, modelId }
+              },
+            }),
+        log,
+      })
+  const catchUpTimer =
+    catchUp === undefined
+      ? undefined
+      : startSyncTimer(catchUp.tick, CATCH_UP_TICK_INTERVAL_MS)
   let appleCalendarTimer: ReturnType<typeof startSyncTimer> | undefined
   let apple: DataPlane["apple"]
   if (config.appleCalendars !== undefined) {
@@ -2049,7 +2155,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             gate: syncGate,
             client: createMessagesClient({ socketPath: config.gateSocket }),
             entities: profile,
-            onBatchCommitted,
+            onBatchCommitted: () => {
+              conversation?.refreshIndex()
+              onBatchCommitted()
+            },
+            onChoice: messagesChoice.synced,
             syncStatus: syncStatus.recorder,
             log,
           }),
@@ -2183,6 +2293,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       socketPath: config.gateSocket,
       onAccess: (access) => {
         unaskedMail = access.unasked
+        messagesChoice.heard(access.messages)
         ahead.learn(access)
       },
     }),
@@ -2211,13 +2322,15 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           return replies.mine(job)
             ? replies.texts(job, signal)
             : look.texts(job, signal)
+        case "text_target":
+          return look.target(job, signal)
         case "changes":
           return changes.changes(job, signal)
         case "sources":
           return changes.sources()
         case "ask": {
-          // Local model only (#1338): the question came from outside, and the answer leaves. It
-          // stops at the gate's deadline, or when core stops.
+          // The main local model only (#1338): the question came from outside, and the answer
+          // leaves. It stops at the gate's deadline, or when core stops.
           ahead.learn({ layers: job.layers })
           const local = await accessModel()
           return assistantAsk(
@@ -2229,6 +2342,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               db,
               reader: accessItems,
+              textsCurrent: messagesChoice.current,
               model: local,
               wanted: ahead.want,
               queue: local.queue,
@@ -2289,6 +2403,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
     connectorAccounts: accounts.list,
     mailOwner,
+    ...(catchUp === undefined ? {} : { catchUp }),
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
     getLocalQueue: model.getLocalQueue,
@@ -2331,6 +2446,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       clearInterval(accessTimer)
       passwordAbort.abort()
       extractionAbort.abort()
+      catchUpTimer?.stop()
+      await catchUp?.stop()
       await replyPreparer?.stop()
       brief.stop()
       await assistantWork.stop()
@@ -2550,14 +2667,19 @@ export async function serveDataPlane(
             ...(collectionId === null ? {} : { collectionId }),
             ...turn,
           })
-          await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
-            role: "assistant",
-            text: result.answer,
-            at: new Date().toISOString(),
-            sources: result.citations.map((citation) => citation.tag),
-            ...(result.route === undefined ? {} : { route: result.route }),
-          })
+          // Refused, as any answer whose source went meanwhile is, when a text it cites was removed.
+          await conversation.appendTurn(
+            conversationId,
+            {
+              id: randomUUID(),
+              role: "assistant",
+              text: result.answer,
+              at: new Date().toISOString(),
+              sources: result.citations.map((citation) => citation.tag),
+              ...(result.route === undefined ? {} : { route: result.route }),
+            },
+            result.citations.map((citation) => citation.documentId)
+          )
           // What the next question would summarize before anything else, from the same turns and
           // options. Cut short, it stores nothing and that question does it itself.
           early.start((signal) =>
@@ -2733,6 +2855,20 @@ export async function serveDataPlane(
       ? {}
       : { draftReply: early.first(draftReply) }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
+    texts: {
+      db: plane.db,
+      rules: async () => ({
+        ownerName: (await plane.profile.getProfile())?.displayName ?? "",
+        excludeSenders: plane.mailOwner().excludeSenders,
+        timezone: await ownersTimezone(plane.profile),
+      }),
+      prepares: config.modelBaseUrl !== undefined,
+      gate: plane.gate,
+      changed: plane.scheduleReplyObligations,
+    },
+    ...(plane.catchUp === undefined
+      ? {}
+      : { catchUp: { db: plane.db, area: plane.catchUp } }),
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),
     ...(proposeFromText === undefined
       ? {}

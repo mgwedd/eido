@@ -7,6 +7,7 @@ import type {
   GateAssistantLookReplies,
   GateAssistantLookTexts,
   GateAssistantReplyTracking,
+  GateAssistantTextTarget,
   GateAssistantSources,
   GateAssistantWorkFailure,
   GateAssistantWorkPoll,
@@ -32,6 +33,7 @@ export type AssistantWorkAnswer =
   | GateAssistantLookTexts
   | GateAssistantChanges
   | GateAssistantSources
+  | GateAssistantTextTarget
   | GateAssistantWorkFailure
 /** The owner's rules in force and words for sensitive subjects, as a poll carries them (ADR 0023). */
 export type AssistantWorkAccess = NonNullable<GateAssistantWorkPoll["access"]>

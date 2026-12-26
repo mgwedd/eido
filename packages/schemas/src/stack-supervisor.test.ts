@@ -45,6 +45,16 @@ describe("stack supervisor schemas (#644)", () => {
         settings: { EIDO_LLAMA_MODEL: "gpt-oss-20b" },
       }).ok
     ).toBe(true)
+    const small = {
+      EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b",
+      EIDO_LLAMA_SMALL_PORT: "8082",
+    }
+    expect(validateStackSettings({ sha256: HASH, settings: small }).ok).toBe(
+      true
+    )
+    expect(
+      validateStackSettingsWrite({ expectedSha256: HASH, set: small }).ok
+    ).toBe(true)
     expect(validateStackSettings({ sha256: null, settings: {} }).ok).toBe(true)
     expect(validateStackSettings({ sha256: "abc", settings: {} }).ok).toBe(
       false

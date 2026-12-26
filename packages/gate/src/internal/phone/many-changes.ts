@@ -7,7 +7,7 @@ import { partyOf } from "../intents"
 import { MANY } from "../push-notify"
 import type { ManyChanges } from "../push-notify"
 import { RUN_GAP_MS, runFinder } from "./activity-runs"
-import { CHANGE_QUERY } from "./pages"
+import { changeQuery } from "./pages"
 
 // Nothing holds back a party that the owner's rules let work without asking (ADR 0023). When it
 // changes very much very fast they are told, once for each run in Activity, where Undo and Stop are.
@@ -102,7 +102,8 @@ export function manyChanges(
     if (count < MANY) return undefined
     told.set(party, change.at)
     if (toldOf(db, party, change)) return undefined
-    const run = runFinder(db, CHANGE_QUERY).runOf(change.seq)?.id ?? intentId
+    const run =
+      runFinder(db, changeQuery(undefined)).runOf(change.seq)?.id ?? intentId
     append(db, {
       actor: "gate",
       action: ACTION,

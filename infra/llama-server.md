@@ -42,20 +42,47 @@ The web app is served only at `https://<host>.ts.net:8443`. `llama-server` has n
 `infra/model.lock` pins one llama.cpp build and a set of model profiles:
 
 - **llama.cpp:** release `b11149` (commit `d2e54583c`), with the SHA-256 of each release asset: `llama-b11149-bin-macos-arm64.tar.gz`, `llama-b11149-bin-win-vulkan-x64.zip`, `llama-b11149-bin-win-cpu-arm64.zip`, `llama-b11149-bin-ubuntu-vulkan-x64.tar.gz` and `llama-b11149-bin-ubuntu-arm64.tar.gz`.
-- **Profiles:** each `[profile <id>]` names a GGUF file, its `source` URL at a fixed revision, its size and SHA-256, a `chat_template_marker` unique to that model's template, and optional `chat_template_kwargs` and extra `flags`. `default_profile` names the one used when none is chosen.
+- **Profiles:** each `[profile <id>]` names a GGUF file, its `source` URL at a fixed revision, its size and SHA-256, a `chat_template_marker` unique to that model's template, and optional `chat_template_kwargs` and extra `flags`. `default_profile` names the one used when none is chosen, and `former_default_profile` the default before it (see "The default model").
 
 The curated profiles:
 
-| Profile                     | Model                                                                                                    | Template settings                                             | Verified |
-| --------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------- |
-| `gemma-4-26b-a4b` (default) | Gemma 4 26B-A4B instruct, Google's QAT Q4_0 GGUF (`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`, Apache 2.0) | `--reasoning off`                                             | yes      |
-| `qwen3.6-35b-a3b`           | Qwen3.6 35B-A3B, Unsloth's UD-Q4_K_M GGUF (`unsloth/Qwen3.6-35B-A3B-GGUF`)                               | `{"enable_thinking": false}`                                  | yes      |
-| `gpt-oss-20b`               | gpt-oss 20B, MXFP4 (`ggml-org/gpt-oss-20b-GGUF`)                                                         | `{"reasoning_effort": "low"}`; reasoning cannot be turned off | yes      |
-| `gemma-4-e4b`               | Gemma 4 E4B instruct, Google's QAT Q4_0 GGUF (`google/gemma-4-E4B-it-qat-q4_0-gguf`, Apache 2.0)         | `--reasoning off`                                             | yes      |
+| Profile                 | Model                                                                                                    | Template settings                                             | Verified |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------- |
+| `gemma-4-26b-a4b`       | Gemma 4 26B-A4B instruct, Google's QAT Q4_0 GGUF (`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`, Apache 2.0) | `--reasoning off`                                             | yes      |
+| `qwen3.6-35b-a3b`       | Qwen3.6 35B-A3B, Unsloth's UD-Q4_K_M GGUF (`unsloth/Qwen3.6-35B-A3B-GGUF`)                               | `{"enable_thinking": false}`                                  | yes      |
+| `gpt-oss-20b`           | gpt-oss 20B, MXFP4 (`ggml-org/gpt-oss-20b-GGUF`)                                                         | `{"reasoning_effort": "low"}`; reasoning cannot be turned off | yes      |
+| `gemma-4-e4b` (default) | Gemma 4 E4B instruct, Google's QAT Q4_0 GGUF (`google/gemma-4-E4B-it-qat-q4_0-gguf`, Apache 2.0)         | `--reasoning off`                                             | yes      |
 
-Gemma 4 26B-A4B is a mixture-of-experts model: 128 experts, 8 active per token, about 4B active parameters. gpt-oss 20B is the smallest mid-size choice (about 12 GB). Gemma 4 E4B (7.5B parameters including the per-layer embeddings, about 4B active; a 5.2 GB file) is the profile for a 32 GB Mac that is also doing other work: `llama use gemma-4-e4b` after `llama fetch --model gemma-4-e4b`. It keeps the default's tool-call syntax. Its template is a newer revision than the 26B-A4B one: with thinking off it adds no empty thought channel to the generation prompt, so its reference prompt ends at `<|turn>model`, and `--reasoning off` pins thinking off whatever the server's default becomes. gpt-oss's harmony template always reasons on the analysis channel; `reasoning_effort` only lowers how much. The markers and thinking settings were read from the chat template embedded in each GGUF (`tokenizer.chat_template`). Any other model can be added for your own use with `llama add` (below).
+Gemma 4 26B-A4B is a mixture-of-experts model: 128 experts, 8 active per token, about 4B active parameters. gpt-oss 20B is the smallest mid-size choice (about 12 GB). Gemma 4 E4B (7.5B parameters including the per-layer embeddings, about 4B active; a 5.2 GB file) is the default. It has the 26B-A4B's tool-call syntax. Its template is a newer revision than the 26B-A4B one: with thinking off it adds no empty thought channel to the generation prompt, so its reference prompt ends at `<|turn>model`, and `--reasoning off` pins thinking off whatever the server's default becomes. gpt-oss's harmony template always reasons on the analysis channel; `reasoning_effort` only lowers how much. The markers and thinking settings were read from the chat template embedded in each GGUF (`tokenizer.chat_template`). Any other model can be added for your own use with `llama add` (below).
 
-The MVP starts on the default. Llama 3.1 8B Q4_0, the earlier stand-in from #69, has no tool-call support in its template (#473). The candidates are benchmarked during the dogfood week (#532), and #28 makes the final choice.
+Llama 3.1 8B Q4_0, the earlier stand-in from #69, has no tool-call support in its template (#473).
+
+### The default model
+
+The default is `gemma-4-e4b`. The default before it was `gemma-4-26b-a4b`.
+
+- **Why:** models of 4 to 8 billion parameters fit machines from 16 GB. The 26B-A4B's server held 15.0 to 16.6 GB on the measuring Mac, which leaves little for anything else on 32 GB and does not fit in 16 GB. E4B's held 5.1 GiB there. E4B has run on that 36 GB Mac only, not yet on one with 16 GB.
+- **What is not known:** how good E4B's answers are next to the 26B-A4B's. The two have not been compared on eido's own evals. `eval` and `eval-content` runs on a Mac, with both as candidates (`docs/eval.md`), settle the choice.
+- **A machine that already runs the 26B-A4B keeps it.** Where no model was chosen and the 26B-A4B's file is in the model directory, the 26B-A4B stays the active model, also when E4B's file is there too. An update switches nothing and deletes nothing.
+- **The model a machine runs is written down.** The first `launch`, `fetch` or `use <id> --small` with that model's file on disk writes its id to `EIDO_LLAMA_MODEL` in `stack.env`. From then on the id is read, not worked out from the files. If the 26B-A4B's file is lost, the server refuses to start until you fetch it again or run `llama use` for another model.
+
+To move such a machine to E4B:
+
+```bash
+pnpm --filter @eido/infra llama fetch --model gemma-4-e4b
+pnpm --filter @eido/infra llama use gemma-4-e4b
+```
+
+If E4B is already its small model, run `llama use --small --off` before `use`: one profile cannot be in both slots. The 26B-A4B's file stays on disk until you delete it.
+
+To go back, or to run the 26B-A4B on a new machine:
+
+```bash
+pnpm --filter @eido/infra llama fetch --model gemma-4-26b-a4b   # when its file is not there
+pnpm --filter @eido/infra llama use gemma-4-26b-a4b
+```
+
+Downloading a model does not change the active one: `fetch` writes down the model the machine runs before the new file arrives, and Fetch on the AI model card does the same. One case is left open, a machine with nothing written down and neither E4B's nor the 26B-A4B's file. There the first of the two you fetch becomes the active model, and is written down. A machine that has E4B as its small model and lost its 26B-A4B keeps the 26B-A4B as its main model, since the small model is never the main one.
 
 ### Verified profiles
 
@@ -77,19 +104,19 @@ Each can be overridden by env; none is a secret.
 | `llama-server`        | `~/Library/Application Support/eido-dev/llama.cpp/<build>/llama-server` | `%LOCALAPPDATA%\eido-dev\llama.cpp\<build>\llama-server.exe` | `<data>/eido-dev/llama.cpp/<build>/llama-server`        | `EIDO_LLAMA_SERVER_BIN` |
 | port (on `127.0.0.1`) | `8080`, the same variable core reads                                    | the same                                                     | the same                                                | `EIDO_LLAMA_PORT`       |
 | stack directory       | `~/Library/Application Support/eido-dev`                                | `%LOCALAPPDATA%\eido-dev`                                    | `<data>/eido-dev`                                       | `EIDO_STACK_DIR`        |
-| active profile        | `EIDO_LLAMA_MODEL` in `<stack dir>/stack.env`, else `default_profile`   | the same                                                     | the same                                                | `EIDO_LLAMA_MODEL`      |
+| active profile        | `EIDO_LLAMA_MODEL` in `<stack dir>/stack.env`, else see below           | the same                                                     | the same                                                | `EIDO_LLAMA_MODEL`      |
 
-The active profile is, in order: an exported `EIDO_LLAMA_MODEL`, then `EIDO_LLAMA_MODEL` in `stack.env`, then the lock's `default_profile`. The launcher loads only the active profile's file. It never falls back to another file.
+The active profile is, in order: an exported `EIDO_LLAMA_MODEL`, then `EIDO_LLAMA_MODEL` in `stack.env`, then the lock's `former_default_profile` when its file is in the model directory or the `default_profile` is the small model, then the lock's `default_profile`. The last two count only until the model is written down (see "The default model"). The launcher loads only the active profile's file. When that file is missing or does not match the pin, it exits and tries no other.
 
 The stack directory also holds `profiles.lock` (profiles you added with `llama add`) and `verified-profiles` (the passes recorded on this machine). Neither is committed.
 
 ### Install the build and a model
 
-`pnpm stack:bootstrap` already installs the build (`llama fetch --build-only`). The model is downloaded and switched on the AI model card. The commands below are the terminal route to the same thing.
+`pnpm stack:bootstrap` already installs the build (`llama fetch --build-only`). The model is downloaded and switched on the AI model card; on a new machine, fetch `gemma-4-e4b` there, which is active without a "Use". The commands below are the terminal route to the same thing.
 
 ```bash
 pnpm --filter @eido/infra llama fetch --build-only       # the build alone
-pnpm --filter @eido/infra llama fetch                    # the build and the active profile's model
+pnpm --filter @eido/infra llama fetch                    # the build and the active profile's model: E4B on a new machine
 pnpm --filter @eido/infra llama fetch --model gpt-oss-20b
 ```
 
@@ -112,6 +139,33 @@ pnpm --filter @eido/infra llama use qwen3.6-35b-a3b
 ```
 
 `use` refuses a profile that is not on disk or not verified. It sets `EIDO_LLAMA_MODEL` in `stack.env` through the shared stack settings store (mode 0600, the same file `pnpm stack:setup` writes) and keeps every other setting. Then, when the LaunchAgent is installed, it restarts it with `launchctl kickstart -k`; the new launcher verifies and loads the new profile. An `EIDO_LLAMA_MODEL` exported in your shell still wins over the file, and `use` says so. Core needs no change: the stack points it at `127.0.0.1:8080`, so it talks to whichever model serves that port, and the profile's `chat_template_kwargs` become the server's defaults through `--chat-template-kwargs`.
+
+### A second, smaller model
+
+A small model can run beside a larger active one, on its own llama-server and port, so that a quick job can use it in place of the big one. E4B is the smallest curated profile, so this is for a machine whose active model is another one, such as `gemma-4-26b-a4b`; while E4B is the active model, the command below is refused. Core still runs one job at a time across both. One command sets it up, once its file is there (`llama fetch --model gemma-4-e4b`):
+
+```bash
+pnpm --filter @eido/infra llama use gemma-4-e4b --small
+```
+
+It checks that the profile is on disk and verified, as `use` does, and that both models fit in memory. Then it writes down the main model when none was chosen, sets `EIDO_LLAMA_SMALL_MODEL` in `stack.env` and, on macOS, installs a second LaunchAgent, `com.eido.llama-server-small`, or restarts it when it is there. When launchd refuses it, the setting and the agent go back to what they were: the small model you had before, or none and no plist. The agent runs `llama launch --small`: the same launcher, which reads the setting at each start, checks the build and the file against the pin, and never loads another file. Its logs are `llama-server-small.out.log` and `.err.log` in `~/Library/Logs/eido`. On Windows and Linux, run `llama launch --small` in a terminal of its own.
+
+Core learns the port when it starts. The first time, restart it: press Restart on the health card, which restarts core and the main model, or run `pnpm stack:stop`, then `pnpm stack:prod --background`. In the plane split, run the plane plan again and apply it, which also opens the port to core (`infra/plane-split.md`, "Update"). Changing from one small model to another needs neither. The small model then takes the short jobs: picking what a typed question asks for, summing up a thread and naming a document's type. When it does not answer well, eido uses the main model.
+
+To turn it off:
+
+```bash
+pnpm --filter @eido/infra llama use --small --off
+```
+
+This stops the server, removes the LaunchAgent and its plist, and clears the setting. Restart core once more, so it stops trying the port. `llama uninstall` removes only the main agent.
+
+- **Port:** `127.0.0.1:8082`, or `EIDO_LLAMA_SMALL_PORT` in `stack.env`. It must differ from the main model's port and the stack's own. After changing it, run `llama use <id> --small` again and restart core. The plist holds neither the port nor the profile.
+- **State:** `llama list` marks the profile `small`, `llama status` shows the second agent, port and `/health` after the main one, and `pnpm stack:doctor` warns, and never fails, when the small model's file or server is out. When the pair cannot run together, `llama status` and the doctor say why and name `llama use --small --off`.
+- **After upgrading node or moving the checkout:** run `llama use <id> --small` again. It writes the plist anew.
+- **Memory guard:** two models that do not fit bring a Mac to a halt, so `use <id> --small`, and `use <id>` while a small model is set, refuse a pair when 1.25 times the two file sizes is more than the share of memory macOS lets the GPU wire by default: 75% on a machine with 36 GB or more, where it was measured, and two thirds below that, where Macs are reported to allow less. The 1.25 comes from the results below: 16.6 GB resident for the 14.4 GB Gemma 4 26B-A4B file, 1.15 times (1.23 if `ps` meant GiB), and 5242 MiB for the 5.2 GB E4B file, 1.07 times. On 36 GB the limit is 29.0 GB: Gemma 4 26B-A4B with E4B takes about 24.5 GB and passes, Qwen3.6 35B-A3B with E4B takes about 34.1 GB and is refused. The guard counts the models alone, not what else the Mac is doing. `stack.env` can also be edited by hand, so both launchers check the pair again at each start, and `check-template --model` checks it while a small server is running. The same profile cannot be in both slots, and the check refuses that too.
+- **The main model comes first:** when the pair cannot run together, the small launcher refuses to start. The main one, once its own build and file match the pin, stops the small agent, removes its plist and starts. `EIDO_LLAMA_SMALL_MODEL` stays set, so `llama status` and the doctor can say what happened. Run `llama use --small --off`, or choose a pair that fits and run `llama use <id> --small` to bring the small one back. The main launcher cannot stop a `llama launch --small` that you run in a terminal: while anything answers on the small port, it refuses to start and says so. A server that does not answer within 1.5 s counts as running.
+- **Not measured:** two servers have not been run at once on the Mac. The memory both take together, the speed of either beside the other, and the second LaunchAgent under launchd are untested; the numbers above are from one server at a time. After the first setup, run `llama status` and look at memory pressure in Activity Monitor while a job runs.
 
 ### Add a profile
 
@@ -142,6 +196,7 @@ pnpm --filter @eido/infra llama fetch           # download and verify the build 
 pnpm --filter @eido/infra llama list            # the profiles and their state
 pnpm --filter @eido/infra llama add REPO FILE   # add a Hugging Face GGUF to your own profiles
 pnpm --filter @eido/infra llama use ID          # make ID the active profile, restart the LaunchAgent
+pnpm --filter @eido/infra llama use ID --small  # run ID beside it as the small model; --small --off turns that off
 pnpm --filter @eido/infra llama launch          # verify, then run llama-server in the foreground (launchd runs this)
 pnpm --filter @eido/infra llama start           # alias for launch (what doctor names off macOS)
 pnpm --filter @eido/infra llama check-template  # against the running server; --model ID starts and checks that profile
@@ -153,11 +208,12 @@ pnpm --filter @eido/infra llama status          # launchd's view, who listens on
 
 `launch` does these steps in order:
 
-1. Refuses an unverified profile, then verifies the binary and the model; on any failure it exits 1 and does not start the server.
-2. Starts `llama-server -m <model> --jinja --host 127.0.0.1 --port <port> -c 8192 -fa on --cache-type-k q8_0 --cache-type-v q8_0 -ngl 99 -b 2048 -ub 2048 -t 8 --swa-full --cache-ram 1024`, then `--chat-template-kwargs <json>` when the profile has kwargs, then the profile's `flags`. These are the flags measured in #69, `--swa-full` (#732, below), `--cache-ram 1024` (#1461, below), plus the fixed loopback bind. Gemma 4's `flags: --reasoning off` keeps it out of thinking mode: with the default (`auto`) the template injects `<|think|>` into the system turn and a schema-constrained completion comes back with empty content.
-3. Waits up to 180 s for `/health`.
-4. Checks that `/props` reports a chat template containing the profile's `chat_template_marker` (or any template, for a profile without one). If not, it stops the server and exits 1.
-5. Stays in the foreground. It exits non-zero if the server dies, and on SIGTERM it stops the server and exits 0.
+1. Writes the active profile to `stack.env` when none was chosen, refuses an unverified profile, then verifies the binary and the model; on any failure it exits 1 and does not start the server.
+2. Stops a small model that cannot run beside it (see "A second, smaller model").
+3. Starts `llama-server -m <model> --jinja --host 127.0.0.1 --port <port> -c 8192 -fa on --cache-type-k q8_0 --cache-type-v q8_0 -ngl 99 -b 2048 -ub 2048 -t 8 --swa-full --cache-ram 1024`, then `--chat-template-kwargs <json>` when the profile has kwargs, then the profile's `flags`. These are the flags measured in #69, `--swa-full` (#732, below), `--cache-ram 1024` (#1461, below), plus the fixed loopback bind. Gemma 4's `flags: --reasoning off` keeps it out of thinking mode: with the default (`auto`) the template injects `<|think|>` into the system turn and a schema-constrained completion comes back with empty content.
+4. Waits up to 180 s for `/health`.
+5. Checks that `/props` reports a chat template containing the profile's `chat_template_marker` (or any template, for a profile without one). If not, it stops the server and exits 1.
+6. Stays in the foreground. It exits non-zero if the server dies, and on SIGTERM it stops the server and exits 0.
 
 ### Windows and Linux
 
@@ -318,7 +374,7 @@ The checks:
 3. One `/v1/chat/completions` request constrained by a strict JSON schema (four required string fields, no others) must return content that parses and matches the schema.
 4. No hidden tokens (#707). `/apply-template` renders the fixed conversation again and its generation prompt must not open a `<think>` (or `<thinking>`) block it never closes, which means the profile's `chat_template_kwargs` or flags did not turn thinking off. Then one plain `/v1/chat/completions` request, with no schema, must return a reply with none of the profile's `hidden_tokens`. The list is a whitespace-separated `hidden_tokens` line in the profile (optional); without one the default set applies: `<think>`, `</think>`, `<|channel|>`, `<|start|>`, `<|end|>`, `<|im_start|>`, `<|im_end|>` and `<unused`. It prints `ok: no hidden tokens`, or `FAIL: no hidden tokens:` with the token and the character where it appeared. This check runs for every profile, with or without a reference prompt. Stripping these tokens from replies inside core is not part of it.
 
-The Gemma 4 reference fixture was written by hand from the Gemma 4 template embedded in the GGUF (`tokenizer.chat_template`), not captured from the server:
+The Gemma 4 26B-A4B reference fixture was written by hand from the template embedded in the GGUF (`tokenizer.chat_template`), not captured from the server:
 
 - **System message:** the template renders it in its own `<|turn>system` turn.
 - **Assistant turns:** each one becomes a `<|turn>model` turn.

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MessagesReaderStatus",
-  "description": "Result of the reader's status op: the SHA-256 of its own executable, computed at start, and whether chat.db opened read-only.",
+  "description": "Result of the reader's status op: the SHA-256 of its own executable, computed at start, and whether chat.db opened read-only. contacts is the reader's own Contacts permission (absent from a reader older than the field).",
   "type": "object",
   "properties": {
     "buildSha256": {
@@ -10,6 +10,10 @@
     },
     "fullDiskAccess": {
       "type": "boolean"
+    },
+    "contacts": {
+      "type": "string",
+      "enum": ["granted", "denied", "not_asked"]
     }
   },
   "required": ["buildSha256", "fullDiskAccess"],

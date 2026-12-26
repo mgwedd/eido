@@ -33,6 +33,7 @@ import {
   sharedBridgeOpen,
   thingsRunFailed,
 } from "./fixtures/connectors"
+import { data as conversations } from "./fixtures/messages"
 import { setup, told } from "./fixtures/setup"
 import { stubIphone } from "./platform"
 
@@ -71,6 +72,7 @@ afterEach(() => {
 
 const SETTINGS = "/api/gate/connector-settings"
 const SETUP = "/api/gate/setup"
+const CONVERSATIONS = "/api/gate/messages/conversations"
 const SYNC = "/api/core/connectors/sync-status"
 const roots = (...ids: string[]) => ({
   roots: ids.map((id) => ({
@@ -447,54 +449,36 @@ describe("folders, conversations, keys and shared folders", () => {
     expect(open).toHaveBeenLastCalledWith("folders", {}, { full: true })
   })
 
-  test("Messages lists who eido may read, a group by its name", async () => {
-    const conversation = (
-      guid: string,
-      displayName: string | null,
-      approved: boolean
-    ) => ({
-      approved,
-      conversation: {
-        guid,
-        service: "iMessage",
-        style: displayName === null ? "direct" : "group",
-        displayName,
-        participants: [`${guid}@example.invalid`],
-        lastMessageAt: null,
-      },
-    })
+  test("Messages names the first of who eido reads, each with its handle, and opens its own card", async () => {
     serve([connector("messages")], {
-      [SETTINGS]: {
-        connectors: [connector("messages")],
-        messagesReader: "ready",
-      },
-      "/api/gate/messages/conversations": {
-        conversations: [
-          conversation("friend", null, true),
-          conversation("crew", "Boat crew", true),
-          conversation("stranger", null, false),
-        ],
+      [CONVERSATIONS]: {
+        ...conversations,
+        conversations: conversations.conversations.map((entry) => ({
+          ...entry,
+          open: entry.conversation.guid === "chat-code" ? null : "picked",
+        })),
       },
     })
-    await render({ connector: "messages" }, "full")
-    expect(rowsOf("Allowed conversations")).toEqual([
+    await render({ connector: "messages" })
+    expect(rowsOf("Who eido reads")).toEqual([
+      "Sam Rivera+15555550101",
+      "Trip planningAna Lima +15555550102, +15555550103",
       "friend@example.invalid",
-      "Boat crewcrew@example.invalid",
     ])
-    expect(panel().textContent).toContain("Full Disk AccessGranted")
-    await click("Choose conversations")
-    expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
+    await click("4 more")
+    expect(open).toHaveBeenLastCalledWith("messages", {}, { full: true })
+    await click("Open Messages")
+    expect(open).toHaveBeenLastCalledWith("messages")
   })
 
-  test("without its reader Messages leads to the setup and does not ask for conversations", async () => {
+  test("without Full Disk Access Messages leads to its setup and does not ask for conversations", async () => {
     const { reads } = serve([], {
       [SETTINGS]: { connectors: [], messagesReader: "no_full_disk_access" },
     })
     await render({ connector: "messages" }, "full")
-    expect(panel().textContent).toContain("Full Disk AccessMissing")
+    expect(reads).not.toContain(CONVERSATIONS)
     await click("Set up Messages")
-    expect(open).toHaveBeenCalledWith("setup", { feature: "messages" })
-    expect(reads).not.toContain("/api/gate/messages/conversations")
+    expect(open).toHaveBeenLastCalledWith("messages")
   })
 
   test("a password manager lists the keys it hands over, Proton Drive its folders", async () => {
@@ -524,7 +508,6 @@ describe("folders, conversations, keys and shared folders", () => {
 describe("the things that open from here", () => {
   const all: [string, React.ReactElement, string][] = [
     ["folders", <FoldersCard key="f" params={{}} size="card" />, "Folders"],
-    ["messages", <MessagesCard key="m" params={{}} size="card" />, "Messages"],
     ["pass", <PassCard key="p" params={{}} size="card" />, "Password manager"],
     ["drive", <DriveCard key="d" params={{}} size="card" />, "Proton Drive"],
   ]
@@ -540,27 +523,13 @@ describe("the things that open from here", () => {
 
   test("at full size each is where the choice is made", async () => {
     serve([], {
-      "/api/gate/messages/conversations": {
-        conversations: [
-          {
-            approved: true,
-            conversation: {
-              guid: "friend",
-              service: "SMS",
-              style: "direct",
-              displayName: null,
-              participants: ["friend@example.invalid"],
-              lastMessageAt: null,
-            },
-          },
-        ],
-      },
+      [CONVERSATIONS]: conversations,
     })
     await show(<FoldersCard params={{}} size="full" />)
     expect(container.textContent).toContain("No folders yet.")
     await show(<MessagesCard params={{ saved: "1" }} size="full" />)
-    expect(container.textContent).toContain("Saved.")
-    expect(container.textContent).toContain("1 of 1 allowed")
+    expect(container.textContent).toContain("Your choice is in use.")
+    expect(container.textContent).toContain("People2 of 6 open")
     await show(<PassCard params={{}} size="full" />)
     expect(button("Save token with passkey")).toBeTruthy()
     await show(<DriveCard params={{}} size="full" />)

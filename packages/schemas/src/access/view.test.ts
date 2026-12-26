@@ -247,6 +247,7 @@ describe("how a step is confirmed", () => {
 
   it("knows the most each party can be allowed", () => {
     expect(mostAct("claude", "calendar")).toBe(1)
+    expect(mostAct("claude", "texts")).toBe(1)
     expect(mostAct("claude", "money")).toBe(0)
     expect(mostAct("claude", "docs")).toBe(0)
     expect(mostAct("claude", "todos")).toBe(2)

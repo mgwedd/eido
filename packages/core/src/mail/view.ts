@@ -145,6 +145,7 @@ function textMessages(
   const from = `FROM message_facts f JOIN documents d ON d.sha256 = f.sha256
     JOIN document_text t ON t.sha256 = f.sha256 WHERE f.chat = ? AND d.entity_id IS ?`
   const values = [chatOf(key), key.entityId]
+  const nameOf = counterpartyReader(db)
   const messages = db
     .prepare(
       `SELECT f.sha256, f.sender, f.from_me, f.attachments_json, t.body, t.occurred_at ${from}
@@ -158,7 +159,7 @@ function textMessages(
         documentId: String(row["sha256"]),
         fromOwner: row["from_me"] === 1,
         sender: {
-          name: null,
+          name: nameOf(String(row["sha256"]), sender, "owed"),
           address: sender === null ? null : shortAddress(sender),
         },
         to: [],

@@ -41,8 +41,8 @@ const APPLE = validateConnectorManifest(
 )
 if (!APPLE.ok) throw new Error("no Apple manifest")
 
-/** Every tool the owner could switch off before there were rules: all but the one newer than them. */
-const NEW_TOOLS = ["look", "changes_since", "propose_group"]
+/** Every tool the owner could switch off before there were rules: all but the ones newer than them. */
+const NEW_TOOLS = ["look", "changes_since", "propose_group", "propose_text"]
 const OLD_TOOLS = ASSISTANT_TOOLS.map((tool) => tool.name).filter(
   (name) => !NEW_TOOLS.includes(name)
 )

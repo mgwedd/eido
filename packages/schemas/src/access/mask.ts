@@ -17,6 +17,7 @@ import {
   MONTH,
   foldKeepingPlace,
   foldText,
+  onItsOwn,
   placesOf,
   plainLetters,
   sentences,
@@ -83,15 +84,18 @@ export type MaskOptions = Pick<SensitiveWords, "terms"> & {
 function termPattern(terms: MaskOptions["terms"]): RegExp | undefined {
   const words = Object.values(terms)
     .flat()
-    .map((term) => escape(term.trim()))
+    .map((term) => term.trim())
     .filter((term) => term !== "")
-  // Beside a letter of another script a word still stands alone, so \b counts too.
-  return words.length === 0
-    ? undefined
-    : new RegExp(
-        `(?:(?<![\\p{L}\\p{N}])|\\b)(?:${words.join("|")})(?:(?![\\p{L}\\p{N}])|\\b)`,
-        "iu"
-      )
+  if (words.length === 0) return undefined
+  const any = words.map(escape).join("|")
+  return new RegExp(
+    [
+      // Beside a letter of another script a word still stands alone, so \b counts too.
+      `(?:(?<![\\p{L}\\p{N}])|\\b)(?:${any})(?:(?![\\p{L}\\p{N}])|\\b)`,
+      ...words.map((word) => onItsOwn(word, escape(word))),
+    ].join("|"),
+    "iu"
+  )
 }
 
 /** Whether a text, as it stands, holds one of the owner's words or what one of their patterns finds. */
@@ -282,20 +286,31 @@ function namePlaces(names: readonly string[], given: string): Span[] {
   const folded = foldCase(text)
   const forms = names.flatMap((name) => {
     const words = nameWords(name)
-    // Run together as well, as in the name of a file or an account.
-    return [words.join(" "), words.join(""), ...words]
+    return [
+      // As it is written too: an initial or an emoji in it would tell as much as the rest.
+      {
+        words: plainLetters(foldText(name)).trim().split(/\s+/u),
+        between: "\\s+",
+      },
+      { words, between: "[\\s,._-]+" },
+      // Run together as well, as in the name of a file or an account.
+      ...[words.join(""), ...words].map((word) => ({
+        words: [word],
+        between: "",
+      })),
+    ]
   })
-  return [...new Set(forms)]
-    .filter((part) => part !== "" && mayHold(folded, part.split(" ")))
-    .flatMap((part) =>
-      placesOf(
-        text,
-        new RegExp(
-          `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,._-]+")}(?:['\\u2019]?s)?(?![\\p{L}\\p{N}])`,
-          "giu"
-        )
+  const patterns = forms
+    .filter(({ words }) => words.join("") !== "" && mayHold(folded, words))
+    .map(({ words, between }) =>
+      onItsOwn(
+        words.join(" "),
+        `${words.map(escape).join(between)}(?:['\\u2019]?s)?`
       )
     )
+  return [...new Set(patterns)].flatMap((pattern) =>
+    placesOf(text, new RegExp(pattern, "giu"))
+  )
 }
 
 /** First names in a short title, which stand there without a sentence: "Dana dentist". */
@@ -375,6 +390,7 @@ function findAll(raw: string, options: MaskOptions) {
   const { text } = folded
   const hidden = new Set<AccessHide>(options.hide)
   const under = foldText(options.under ?? "")
+  const names = (options.names ?? []).map(foldText)
   const given = [
     ...(options.item === undefined ? [] : secretsOf(options.item)),
     ...(options.given ?? []),
@@ -415,7 +431,7 @@ function findAll(raw: string, options: MaskOptions) {
         end,
       })),
     ],
-    secrets: both((form) => findSecrets(form, under, given)),
+    secrets: both((form) => findSecrets(form, under, names, given)),
     /** What has a label, whole; `more` is joined with what it overlaps. */
     exact: (more: readonly Found[] = []) =>
       joined([...exact, ...more]).filter(
@@ -476,6 +492,11 @@ export function findPrivate(
   raw: string,
   options: MaskOptions
 ): { text: string; stretches: PrivateStretch[] } {
+  const { folded, stretches } = stretchesIn(raw, options)
+  return { text: folded.text, stretches }
+}
+
+function stretchesIn(raw: string, options: MaskOptions) {
   const { folded, guesses, secrets, exact } = findAll(raw, options)
   const { text } = folded
   // For each character, the rank of the first kind that covers it.
@@ -531,15 +552,43 @@ export function findPrivate(
     }
     i = end
   }
-  return { text, stretches }
+  return { folded, stretches }
 }
 
 /** Splits a text into what a reader gets and what is hidden from it. */
 export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
   const { text, stretches } = findPrivate(raw, options)
+  return segmentsOf(text, stretches, { start: 0, end: text.length })
+}
+
+/**
+ * The same for parts of one text, each read with all that stands around it: the password in one
+ * message is told by the word in the message before.
+ */
+export function maskParts(
+  raw: string,
+  parts: readonly { start: number; end: number }[],
+  options: MaskOptions
+): AccessSegment[][] {
+  const { folded, stretches } = stretchesIn(raw, options)
+  return parts.map((part) =>
+    part.end > part.start
+      ? segmentsOf(folded.text, stretches, folded.fold(part))
+      : []
+  )
+}
+
+function segmentsOf(
+  text: string,
+  stretches: readonly PrivateStretch[],
+  { start, end }: Span
+): AccessSegment[] {
   const out: AccessSegment[] = []
-  let at = 0
+  let at = start
   for (const stretch of stretches) {
+    const stop = stretch.at + stretch.value.length
+    if (stop <= start) continue
+    if (stretch.at >= end) break
     if (stretch.at > at) out.push({ text: text.slice(at, stretch.at) })
     const last = out.at(-1)
     if (
@@ -548,9 +597,9 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
       last.hidden !== stretch.kind
     )
       out.push({ hidden: stretch.kind })
-    at = stretch.at + stretch.value.length
+    at = stop
   }
-  if (at < text.length) out.push({ text: text.slice(at) })
+  if (at < end) out.push({ text: text.slice(at, end) })
   return out
 }
 

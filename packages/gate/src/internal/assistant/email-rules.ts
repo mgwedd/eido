@@ -732,6 +732,18 @@ export function draftNote(
   return parts.filter((part) => part !== undefined).join(" ") || null
 }
 
+/** The same for another party's text, which waits whatever it holds: the owner is told to look. */
+export function textNote(
+  said: string | undefined,
+  body: string
+): string | null {
+  const parts = [
+    said,
+    holdsSecret({ subject: "", body }) ? HOLD_WORDS.secret : undefined,
+  ]
+  return parts.filter((part) => part !== undefined).join(" ") || null
+}
+
 /**
  * What the gate writes on the card of an email that waits, after the words it came with: what holds
  * it, then all that warns.
@@ -769,7 +781,7 @@ function takenOff(note: string, among: readonly string[]) {
   }
 }
 
-/** The words an email or a draft came with: a stored note without what the gate added to them. */
+/** The words an email, a text or a draft came with: a stored note without what the gate added to them. */
 export const saidBefore = (note: string | null): string | undefined =>
   takenOff(note ?? "", [
     ...Object.values(HOLD_WORDS),

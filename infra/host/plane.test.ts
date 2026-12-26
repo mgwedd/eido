@@ -441,6 +441,39 @@ describe("planeServices", () => {
     expect(services.core.env["EIDO_LLAMA_PORT"]).toBe("8080")
   })
 
+  it("opens the small model's port to core, in the profile and pf, only when one is set", () => {
+    const services = (settings: Record<string, string>) =>
+      planeServices(
+        input({ settings: { EIDO_LLAMA_PORT: "8080", ...settings } })
+      )
+    const small = services({ EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" })
+    expect(small.ports).toEqual({ core: 8789, llama: 8080, llamaSmall: 8082 })
+    expect(small.core.env["EIDO_LLAMA_SMALL_PORT"]).toBe("8082")
+    expect(small.gate.env).not.toHaveProperty("EIDO_LLAMA_SMALL_PORT")
+    expect(
+      services({
+        EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b",
+        EIDO_LLAMA_SMALL_PORT: "18082",
+      }).ports.llamaSmall
+    ).toBe(18082)
+
+    const none = services({ EIDO_LLAMA_SMALL_PORT: "18082" })
+    expect(none.ports).toEqual({ core: 8789, llama: 8080 })
+    expect(none.core.env).not.toHaveProperty("EIDO_LLAMA_SMALL_PORT")
+
+    // One more port in each file, and nothing else.
+    const added = (before: string, after: string) =>
+      after.split("\n").filter((line) => !before.split("\n").includes(line))
+    expect(
+      added(coreProfile(layout, none.ports), coreProfile(layout, small.ports))
+    ).toEqual(['(allow network-outbound (remote ip "localhost:8082"))'])
+    expect(
+      added(pfAnchor(layout, none.ports), pfAnchor(layout, small.ports))
+    ).toEqual([
+      "pass out quick on lo0 inet proto tcp from any to 127.0.0.1 port { 8080, 8082 } user 452 flags S/SA keep state",
+    ])
+  })
+
   it("derives the egress port from the settings when --egress-port is left out (#936)", () => {
     const services = planeServices(
       input({

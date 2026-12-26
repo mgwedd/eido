@@ -694,7 +694,7 @@ The relay's agent port, which the gate long-polls for tool calls. Unset means th
 The most the connector may offer, as a comma-separated list of surfaces. Within it, your access rules decide what the assistant gets and may do (the "Who gets what" card; ADR 0023).
 
 - Default: unset, which allows every surface; the access rules then decide.
-- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
+- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `texts`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
 - Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey.
 
@@ -870,10 +870,28 @@ Extra keyword arguments passed to the model's chat template.
 
 The id of the model profile the llama server runs.
 
-- Default: set by `llama use <id>`.
+- Default: unset until a model runs. The server then takes `gemma-4-e4b`, or `gemma-4-26b-a4b`, the default before it, when that file is in the model directory or `gemma-4-e4b` is the small model, and writes the id down here at its first start.
 - Values: a profile id from `infra/llama-server.md`.
-- Change: `llama use <id>` ("Use" on the AI model card), which writes it to `stack.env`; restart the llama server.
+- Change: `llama use <id>` ("Use" on the AI model card), which writes it to `stack.env`; restart the llama server. A fetch writes down the model that runs before the new file arrives, so a download does not change the active model.
 - Risk: medium. A model that fails the chat template check gives poor or unsafe extractions.
+
+### `EIDO_LLAMA_SMALL_MODEL`
+
+The id of the profile that runs as the second, smaller model, on a llama-server of its own beside the main one. It takes the short jobs: picking what a typed question asks for, summing up a thread and naming a document's type. When it does not answer well, the main one does.
+
+- Default: unset, which means there is no small model.
+- Values: a profile id from `infra/llama-server.md`, not the one the main server runs.
+- Change: `pnpm --filter @eido/infra llama use <id> --small`, which refuses a pair that does not fit in memory, writes `stack.env` and starts the server; `pnpm --filter @eido/infra llama use --small --off` turns it off. Restart core after turning it on or off. In a plane split, run the plane plan again instead.
+- Risk: medium. Two models take the memory of both. A value written by hand skips the check until a server starts: the small one then refuses to run, and the main one stops it.
+
+### `EIDO_LLAMA_SMALL_PORT`
+
+The port of the small model's server, on the same loopback host as the main one.
+
+- Default: 8082. The stack passes it to core only when `EIDO_LLAMA_SMALL_MODEL` is set.
+- Values: a port that differs from `EIDO_LLAMA_PORT` and the web, core, gate and egress ports.
+- Change: `stack.env`, then `pnpm --filter @eido/infra llama use <id> --small` and restart core. In a plane split, run the plane plan again instead of restarting core.
+- Risk: low.
 
 ### `EIDO_MODEL_DIR`
 

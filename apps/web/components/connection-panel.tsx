@@ -24,6 +24,7 @@ import {
   useGoogleSignIn,
   type ConnectorActions,
 } from "@/components/connector-sign-in"
+import { RowName } from "@/components/messages-parts"
 import { ActionButton } from "@/components/setup/action-button"
 import { NoticeLine } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
@@ -59,8 +60,8 @@ import {
   type Connector,
   type SyncOutcome,
 } from "@/lib/connectors"
+import { rowsOf } from "@/lib/messages-choice"
 import {
-  handlesOf,
   loadConversations,
   type ConversationsLoad,
 } from "@/lib/messages-conversations"
@@ -183,7 +184,7 @@ function Options({
   onMore,
 }: {
   label: string
-  rows: readonly { id: string; title: string; detail?: string }[]
+  rows: readonly { id: string; title: React.ReactNode; detail?: string }[]
   full: boolean
   onMore: () => void
 }) {
@@ -565,8 +566,9 @@ const CONVERSATION_FAILURES: Readonly<
   unreachable: "The conversations could not be read.",
 }
 
+/** Texts are set up, and whom eido reads is chosen, in their own card. */
 function MessagesPanel(props: PanelProps) {
-  const { connection, data, full } = props
+  const { connection, data } = props
   const open = useOpenThing()
   const reader = data.gate.messagesReader
   const readable = reader === undefined || reader === "ready"
@@ -578,62 +580,40 @@ function MessagesPanel(props: PanelProps) {
       if (!controller.signal.aborted) setLoad(next)
     })
     return () => controller.abort()
-    // Read again with the rest, so a list signed meanwhile shows.
+    // Read again with the rest, so a choice confirmed meanwhile shows.
   }, [readable, data])
-  const choose = () => open("messages", {}, { full: true })
-  const allowed =
+  const works = connection.mark === "so" || connection.mark === "waits"
+  const people =
     load?.status === "ready"
-      ? load.conversations.filter(({ approved }) => approved)
+      ? rowsOf(load.value.conversations.filter((entry) => entry.open !== null))
       : []
   return (
     <>
       <Standing connection={connection} data={data}>
-        {connection.mark === "none" && !readable ? (
-          // Its reader is put in on the Mac, one step at a time.
-          <OpenButton
-            connection={connection}
-            label="Set up"
-            what="Messages"
-            onOpen={() => open("setup", { feature: "messages" })}
-          />
-        ) : (
-          <OpenButton
-            connection={connection}
-            label="Choose"
-            what="conversations"
-            onOpen={choose}
-          />
-        )}
+        <OpenButton
+          connection={connection}
+          label={works ? "Open" : "Set up"}
+          what="Messages"
+          onOpen={() => open("messages")}
+        />
       </Standing>
       <Review {...props} />
-      {full && (reader === "ready" || reader === "no_full_disk_access") ? (
-        <ThingRow
-          title="Full Disk Access"
-          detail={reader === "ready" ? "Granted" : "Missing"}
-        />
-      ) : null}
-      {load === null ? null : load.status !== "ready" ? (
+      {!readable || load === null ? null : load.status !== "ready" ? (
         <ProblemLine>{CONVERSATION_FAILURES[load.status]}</ProblemLine>
-      ) : allowed.length === 0 ? (
+      ) : people.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
-          No conversations allowed yet.
+          Nobody is chosen yet.
         </p>
       ) : (
         <Options
-          label="Allowed conversations"
-          rows={allowed.map(({ conversation }) => {
-            const handles = handlesOf(conversation)
-            return conversation.style === "group" &&
-              conversation.displayName !== null
-              ? {
-                  id: conversation.guid,
-                  title: conversation.displayName,
-                  detail: handles,
-                }
-              : { id: conversation.guid, title: handles }
-          })}
-          full={full}
-          onMore={choose}
+          label="Who eido reads"
+          rows={people.map((row) => ({
+            id: row.key,
+            title: <RowName row={row} />,
+          }))}
+          // A rule can open a thousand chats, so the whole list is in the picker only.
+          full={false}
+          onMore={() => open("messages", {}, { full: true })}
         />
       )}
     </>

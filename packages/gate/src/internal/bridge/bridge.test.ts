@@ -9,12 +9,17 @@ import {
   rawSha256,
   smtpOptions,
 } from "./bridge"
-import type { ProtonBridge } from "./bridge"
+import type { EntryPage, ProtonBridge } from "./bridge"
 import type { BridgeConfig } from "./config"
 import { BridgeError } from "./errors"
 import { closedPort, rawMessage, startFakeBridge } from "./fake-bridge"
 import { createTestCertificate } from "./test-certificate"
-import type { FakeBridge, FakeBridgeOptions, FakeMailbox } from "./fake-bridge"
+import type {
+  FakeBridge,
+  FakeBridgeOptions,
+  FakeMailbox,
+  FakeMessage,
+} from "./fake-bridge"
 
 const USER = "assistant@example.invalid"
 const PASSWORD = "synthetic-bridge-password-3c9e"
@@ -1158,5 +1163,207 @@ describe("connection failures", () => {
       .catch((e: unknown) => e)
     expect(String(error)).not.toContain("wrong-password-0b1d")
     expect(JSON.stringify(error)).not.toContain("wrong-password-0b1d")
+  })
+})
+
+describe("listEntries against the fake Bridge", () => {
+  const entry = (uid: number, fields: Partial<FakeMessage> = {}) => ({
+    uid,
+    flags: [],
+    raw: rawMessage({
+      protonId: `Id-${uid}==`,
+      messageId: `<${uid}@example.invalid>`,
+      from: "Shop <News@Shop.Example.com>",
+      subject: "Lorem",
+      body: "Ipsum",
+    }),
+    received: "2026-10-03T09:00:00Z",
+    ...fields,
+  })
+  const folder = (messages: FakeMessage[]): FakeMailbox => ({
+    uidValidity: 1700000001,
+    uidNext: (messages.at(-1)?.uid ?? 0) + 1,
+    messages,
+  })
+
+  it("answers who, where and when, and changes no flag", async () => {
+    const { fake, bridge } = await start({
+      mailboxes: {
+        INBOX: folder([
+          entry(4, { flags: ["\\Flagged"] }),
+          entry(9, {
+            flags: ["\\Seen"],
+            // The sender's own Date is left out of it, and so is a header it smuggled.
+            raw: Buffer.from(
+              [
+                "X-Pm-Internal-Id:",
+                ` ${"A".repeat(86)}==`,
+                "Received: from example.invalid",
+                "X-Pm-Internal-Id: Id-4==",
+                'From: "boss@example.com" <evil@example.net>',
+                "Date: Mon, 19 Oct 2099 09:00:00 +0000",
+                "",
+                "Ipsum",
+              ].join("\r\n")
+            ),
+          }),
+          // One that Bridge could not build has no id and no sender.
+          entry(12, { raw: Buffer.from("Subject: failed\r\n\r\nIpsum") }),
+        ]),
+      },
+    })
+    expect(await bridge.listEntries("INBOX", 1, 500)).toEqual({
+      uidValidity: "1700000001",
+      entries: [
+        {
+          uid: 4,
+          id: "Id-4==",
+          messageId: "<4@example.invalid>",
+          from: "news@shop.example.com",
+          date: "2026-10-03T09:00:00.000Z",
+          seen: false,
+          starred: true,
+        },
+        {
+          uid: 9,
+          id: `${"A".repeat(86)}==`,
+          messageId: null,
+          from: "evil@example.net",
+          date: "2026-10-03T09:00:00.000Z",
+          seen: true,
+          starred: false,
+        },
+        {
+          uid: 12,
+          id: null,
+          messageId: null,
+          from: "",
+          date: "2026-10-03T09:00:00.000Z",
+          seen: false,
+          starred: false,
+        },
+      ],
+      next: null,
+    })
+    expect(fake.imapCommands).toContain("EXAMINE INBOX")
+    expect(fake.imapCommands.join("\n")).not.toMatch(/SELECT|BODY\[/)
+  })
+
+  it.each([
+    ["Two Words==", null],
+    ["x".repeat(257), null],
+    ["x".repeat(256), "x".repeat(256)],
+  ])("takes no id that Bridge would not write (%#)", async (protonId, id) => {
+    const { bridge } = await start({
+      mailboxes: {
+        INBOX: folder([
+          entry(1, {
+            raw: rawMessage({
+              protonId,
+              messageId: `<${"m".repeat(2000)}@example.invalid>`,
+              from: `${"a".repeat(320)}@example.com`,
+              subject: "Lorem",
+              body: "Ipsum",
+            }),
+          }),
+        ]),
+      },
+    })
+    expect((await bridge.listEntries("INBOX", 1, 5))?.entries).toMatchObject([
+      { id, messageId: null, from: "" },
+    ])
+  })
+
+  it("pages through twenty thousand messages with no gap or repeat", async () => {
+    const messages = Array.from({ length: 20_000 }, (_, n) =>
+      entry(3 * n + 5, { envelopeFrom: "NIL" })
+    )
+    const { fake, bridge } = await start({
+      mailboxes: { INBOX: folder(messages) },
+    })
+    const uids: number[] = []
+    let from: number | null = 1
+    let pages = 0
+    while (from !== null) {
+      const page: EntryPage | undefined = await bridge.listEntries(
+        "INBOX",
+        from,
+        500
+      )
+      if (page === undefined) throw new Error("no page")
+      uids.push(...page.entries.map((one) => one.uid))
+      from = page.next
+      pages += 1
+    }
+    expect(uids).toEqual(messages.map(({ uid }) => uid))
+    expect(pages).toBe(40)
+    // Finding the start of a page costs a few one-line answers, never a list of the folder.
+    const fetches = fake.imapCommands.filter((sent) =>
+      /^(UID )?FETCH/.test(sent)
+    )
+    expect(fetches.length).toBeLessThan(40 * 18)
+    expect(fetches.filter((sent) => sent.includes(":*"))).toEqual([])
+  }, 60_000)
+
+  it.each([
+    [1, [4, 9], 10],
+    [5, [9, 12], null],
+    [12, [12], null],
+    [13, [], null],
+  ])("starts at the first UID from %i on", async (from, uids, next) => {
+    const { bridge } = await start({
+      mailboxes: { INBOX: folder([entry(4), entry(9), entry(12)]) },
+    })
+    const page = await bridge.listEntries("INBOX", from, 2)
+    expect(page?.entries.map(({ uid }) => uid)).toEqual(uids)
+    expect(page?.next).toBe(next)
+  })
+
+  it("lists a message once when Bridge also reports its flags", async () => {
+    const { bridge } = await start({
+      flagNews: true,
+      mailboxes: { INBOX: folder([entry(1), entry(2)]) },
+    })
+    const page = await bridge.listEntries("INBOX", 1, 500)
+    expect(page?.entries.map(({ id }) => id)).toEqual(["Id-1==", "Id-2=="])
+  })
+
+  it("answers an empty folder, and undefined for one that is not there", async () => {
+    const { bridge } = await start({ mailboxes: { INBOX: folder([]) } })
+    expect(await bridge.listEntries("INBOX", 1, 500)).toEqual({
+      uidValidity: "1700000001",
+      entries: [],
+      next: null,
+    })
+    expect(await bridge.listEntries("Nope", 1, 500)).toBeUndefined()
+  })
+
+  it("lists a message Bridge cannot open without an id, and the others in full", async () => {
+    const { bridge } = await start({
+      mailboxes: {
+        INBOX: folder([
+          entry(1),
+          entry(2, { broken: "failed to build message" }),
+          entry(3),
+        ]),
+      },
+    })
+    const page = await bridge.listEntries("INBOX", 1, 500)
+    expect(page?.entries.map(({ uid, id, from }) => [uid, id, from])).toEqual([
+      [1, "Id-1==", "news@shop.example.com"],
+      [2, null, "news@shop.example.com"],
+      [3, "Id-3==", "news@shop.example.com"],
+    ])
+  })
+
+  it("fails when the message is only out of reach, so core asks again", async () => {
+    const { bridge } = await start({
+      mailboxes: {
+        INBOX: folder([entry(1, { broken: "dial tcp: no such host" })]),
+      },
+    })
+    await expect(bridge.listEntries("INBOX", 1, 500)).rejects.toMatchObject({
+      code: "bridge_error",
+    })
   })
 })

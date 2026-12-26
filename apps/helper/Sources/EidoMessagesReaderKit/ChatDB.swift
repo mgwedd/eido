@@ -30,6 +30,9 @@ private let directStyle: Int64 = 45
 /// Read-only access to chat.db for the reader's operations.
 public final class ChatDB {
   let db: ReadOnlyDatabase
+  /// Whether `chat_message_join` has `message_date`, Messages' own copy of `message.date`, which an
+  /// index covers together with the chat. Without it the date is read from every message row.
+  private let hasJoinDate: Bool
 
   /// Opens chat.db read-only and checks every column the reader needs.
   public init(path: String) throws {
@@ -38,6 +41,7 @@ public final class ChatDB {
       let present = try db.columns(of: table)
       guard columns.allSatisfy(present.contains) else { throw ChatDBError.schemaMismatch }
     }
+    hasJoinDate = try db.columns(of: "chat_message_join").contains("message_date")
   }
 
   /// True when chat.db opens read-only and answers a query. No schema check: `status` reports
@@ -63,38 +67,63 @@ public final class ChatDB {
   /// on the wire is left out.
   public func conversations() throws -> [Conversation] {
     try db.snapshot {
-      var participants: [Int64: [String]] = [:]
-      for (chat, handle) in try db.rows(
+      let participants = try participantsByChat()
+      let scanned = """
+        (SELECT MAX(m.date) FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
+         WHERE j.chat_id = c.ROWID)
         """
-        SELECT j.chat_id, h.id FROM chat_handle_join j JOIN handle h ON h.ROWID = j.handle_id
-        ORDER BY j.rowid
-        """, map: { ($0.int(0), $0.text(1)) })
-      {
-        guard let handle = bounded(handle, WireLimits.handleLength),
-          participants[chat, default: []].count < WireLimits.participants
-        else { continue }
-        participants[chat, default: []].append(handle)
-      }
+      // One index seek per chat. A chat whose copies were never filled in (0) is read the long way.
+      let last =
+        hasJoinDate
+        ? """
+        COALESCE(NULLIF((SELECT MAX(j.message_date) FROM chat_message_join j
+          WHERE j.chat_id = c.ROWID), 0), \(scanned))
+        """ : scanned
+      // EXISTS stops at the owner's first message, so only chats never written to are read whole.
       let chats = try db.rows(
         """
-        SELECT c.ROWID, c.guid, c.service_name, c.style, c.display_name,
-          (SELECT MAX(m.date) FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
-           WHERE j.chat_id = c.ROWID) AS last
+        SELECT c.ROWID, c.guid, c.style, c.display_name, \(last) AS last,
+          EXISTS (SELECT 1 FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
+            WHERE j.chat_id = c.ROWID AND m.is_from_me = 1 AND IFNULL(m.is_system_message, 0) = 0
+              AND IFNULL(m.item_type, 0) = 0 AND IFNULL(m.associated_message_type, 0) = 0),
+          CASE WHEN c.service_name IN ('iMessage', 'SMS', 'RCS') THEN c.service_name ELSE
+            (SELECT m.service FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
+             WHERE j.chat_id = c.ROWID ORDER BY j.message_id DESC LIMIT 1) END
         FROM chat c ORDER BY last IS NULL, last DESC, c.ROWID DESC
         """
       ) { row -> Conversation? in
         guard let guid = row.text(1), isWireGUID(guid) else { return nil }
         let members = participants[row.int(0)] ?? []
-        let style = row.optionalInt(3)
+        let style = row.optionalInt(2)
         let isGroup = style == groupStyle || (style != directStyle && members.count > 1)
-        let name = row.text(4).map { clipped($0, to: WireLimits.displayNameLength) }
+        let name = row.text(3).map { clipped($0, to: WireLimits.displayNameLength) }
         return Conversation(
-          guid: guid, service: wireService(row.text(2)), style: isGroup ? "group" : "direct",
+          guid: guid, service: wireService(row.text(6)), style: isGroup ? "group" : "direct",
           displayName: name?.isEmpty == false ? name : nil, participants: members,
-          lastMessageAt: row.optionalInt(5).map(isoDate))
+          lastMessageAt: row.optionalInt(4).map(isoDate), writtenTo: row.int(5) != 0)
       }
       return Array(chats.compactMap { $0 }.prefix(WireLimits.conversations))
     }
+  }
+
+  /// The other people's handles by chat, in join order. One address has a `handle` row per service,
+  /// and a chat that carries both iMessage and SMS (macOS 26 and later) joins each of them, so a
+  /// repeated address is one participant.
+  private func participantsByChat() throws -> [Int64: [String]] {
+    var participants: [Int64: [String]] = [:]
+    for (chat, handle) in try db.rows(
+      """
+      SELECT j.chat_id, h.id FROM chat_handle_join j JOIN handle h ON h.ROWID = j.handle_id
+      ORDER BY j.rowid
+      """, map: { ($0.int(0), $0.text(1)) })
+    {
+      let members = participants[chat] ?? []
+      guard let handle = bounded(handle, WireLimits.handleLength),
+        members.count < WireLimits.participants, !members.contains(handle)
+      else { continue }
+      participants[chat] = members + [handle]
+    }
+    return participants
   }
 
   // MARK: present
@@ -126,9 +155,7 @@ public final class ChatDB {
   /// it back after a send, to learn whether Messages delivered the message (`delivery`).
   public func tail(chat: String, limit: Int) throws -> [Message] {
     try db.snapshot {
-      let rows = try fetch(
-        chats: [chat], condition: "1 = 1", values: [], order: "m.ROWID DESC", limit: limit)
-      return try rows.compactMap(message)
+      try fetch(.newest, chats: [chat], limit: limit).compactMap(message)
     }
   }
 
@@ -138,7 +165,8 @@ public final class ChatDB {
   /// whose edit or unsend time is after `cursor.changedAt`, in change order; then, with the room
   /// left, the messages above `cursor.rowid` in ROWID order. Rows that are not returned (tapbacks,
   /// system rows, empty rows) still move the cursor, so a page can hold fewer messages than
-  /// `limit` while `more` is true. The page itself is sorted oldest first.
+  /// `limit` while `more` is true. A last page with room to spare also repeats the changes of the
+  /// `lateChange` before `cursor.changedAt`. The page itself is sorted oldest first.
   public func sync(chats: [String], cursor: SyncCursor?, limit: Int) throws -> SyncPage {
     let start = cursor ?? SyncCursor(rowid: 0, changedAt: 0)
     return try db.snapshot {
@@ -146,9 +174,7 @@ public final class ChatDB {
       var taken: [RawMessage]
       var more: Bool
       let changed = try fetch(
-        chats: chats, condition: "m.ROWID <= ? AND \(changeExpression) > ?",
-        values: [.int(start.rowid), .int(start.changedAt)],
-        order: "\(changeExpression), m.ROWID", limit: limit + 1)
+        .changed(upTo: start.rowid, since: start.changedAt), chats: chats, limit: limit + 1)
       if changed.count > limit {
         // The cursor keeps one change time, so a page must not end inside a run of equal times:
         // the rest of the run would be skipped. The run is dropped and comes on the next page,
@@ -162,9 +188,7 @@ public final class ChatDB {
       } else {
         next.changedAt = changed.last?.change ?? start.changedAt
         let room = limit - changed.count
-        let fresh = try fetch(
-          chats: chats, condition: "m.ROWID > ?", values: [.int(start.rowid)], order: "m.ROWID",
-          limit: room + 1)
+        let fresh = try fetch(.added(after: start.rowid), chats: chats, limit: room + 1)
         let added = Array(fresh.prefix(room))
         next.rowid = added.last?.rowid ?? start.rowid
         // Every change after `start.changedAt` at or below the old ROWID is on this page, and the
@@ -173,13 +197,36 @@ public final class ChatDB {
         next.changedAt = max(next.changedAt, added.map(\.change).max() ?? 0)
         taken = changed + added
         more = fresh.count > room
+        // Neither the cursor nor `more` depends on these, so repeats never hold up the sync.
+        if !more, added.count < room, start.changedAt > 0 {
+          taken += try fetch(
+            .repeated(
+              upTo: start.rowid, after: max(0, start.changedAt - Self.lateChange),
+              through: start.changedAt),
+            chats: chats, limit: room - added.count)
+        }
       }
       let messages = try taken.sorted { $0.rowid < $1.rowid }.compactMap(message)
       return SyncPage(messages: messages, nextCursor: next, more: more)
     }
   }
 
-  private let changeExpression = "MAX(IFNULL(m.date_edited, 0), IFNULL(m.date_retracted, 0))"
+  /// An edit or unsend carries the time it was made, so one that reaches the Mac late can be older
+  /// than the cursor. Ten minutes, in chat.db's nanoseconds, cover a slow delivery and clocks that
+  /// differ; the caller already has most of what is read again, and a repeat changes nothing.
+  static let lateChange: Int64 = 600 * 1_000_000_000
+
+  /// Which messages `fetch` reads.
+  private enum Selection {
+    /// Above a ROWID, in ROWID order.
+    case added(after: Int64)
+    /// At or below a ROWID and edited or unsent after a time, in change order.
+    case changed(upTo: Int64, since: Int64)
+    /// At or below a ROWID and edited or unsent after a time up to another, latest change first.
+    case repeated(upTo: Int64, after: Int64, through: Int64)
+    /// The highest ROWIDs, highest first.
+    case newest
+  }
 
   /// A message row as read, before it is filtered and shaped.
   struct RawMessage {
@@ -206,24 +253,50 @@ public final class ChatDB {
   }
 
   /// Messages linked to one of `chats` through `chat_message_join` (never the Recently Deleted
-  /// join), with the first requested chat each is linked to.
-  private func fetch(
-    chats: [String], condition: String, values: [SQLValue], order: String, limit: Int
-  ) throws -> [RawMessage] {
-    try db.rows(
+  /// join), with the first requested chat each is linked to. The ROWID bound and, where the order
+  /// allows it, the limit apply to the join, so a sync with nothing new reads no message row for
+  /// them. A join row without its message still counts and carries no guid.
+  private func fetch(_ selection: Selection, chats: [String], limit: Int) throws -> [RawMessage] {
+    let change = "MAX(IFNULL(m.date_edited, 0), IFNULL(m.date_retracted, 0))"
+    let bound: String
+    let cut: String
+    let rest: String
+    let values: [SQLValue]
+    switch selection {
+    case .added(let after):
+      bound = "AND j.message_id > ?"
+      cut = "ORDER BY j.message_id LIMIT ?"
+      rest = "ORDER BY p.mid"
+      values = [.int(after), .int(Int64(limit))]
+    case .newest:
+      bound = ""
+      cut = "ORDER BY j.message_id DESC LIMIT ?"
+      rest = "ORDER BY p.mid DESC"
+      values = [.int(Int64(limit))]
+    case .changed(let upTo, let since):
+      bound = "AND j.message_id <= ?"
+      cut = ""
+      rest = "WHERE \(change) > ? ORDER BY \(change), p.mid LIMIT ?"
+      values = [.int(upTo), .int(since), .int(Int64(limit))]
+    case .repeated(let upTo, let after, let through):
+      bound = "AND j.message_id <= ?"
+      cut = ""
+      rest = "WHERE \(change) > ? AND \(change) <= ? ORDER BY \(change) DESC, p.mid LIMIT ?"
+      values = [.int(upTo), .int(after), .int(through), .int(Int64(limit))]
+    }
+    return try db.rows(
       """
       WITH picked AS (
         SELECT j.message_id AS mid, MIN(c.ROWID) AS cid FROM chat_message_join j
-        JOIN chat c ON c.ROWID = j.chat_id WHERE c.guid IN (\(placeholders(chats.count)))
-        GROUP BY j.message_id)
-      SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.service, m.is_from_me, m.date,
+        JOIN chat c ON c.ROWID = j.chat_id WHERE c.guid IN (\(placeholders(chats.count))) \(bound)
+        GROUP BY j.message_id \(cut))
+      SELECT p.mid, m.guid, m.text, m.attributedBody, m.service, m.is_from_me, m.date,
         m.date_edited, m.date_retracted, m.associated_message_type, m.item_type,
         m.is_system_message, m.thread_originator_guid, m.message_summary_info, h.id, c.guid,
         c.service_name, m.is_sent, m.error
-      FROM picked p JOIN message m ON m.ROWID = p.mid JOIN chat c ON c.ROWID = p.cid
-      LEFT JOIN handle h ON h.ROWID = m.handle_id
-      WHERE \(condition) ORDER BY \(order) LIMIT ?
-      """, chats.map(SQLValue.text) + values + [.int(Int64(limit))]
+      FROM picked p JOIN chat c ON c.ROWID = p.cid LEFT JOIN message m ON m.ROWID = p.mid
+      LEFT JOIN handle h ON h.ROWID = m.handle_id \(rest)
+      """, chats.map(SQLValue.text) + values
     ) { row in
       RawMessage(
         rowid: row.int(0), guid: row.text(1), text: row.text(2), attributedBody: row.blob(3),
@@ -241,14 +314,18 @@ public final class ChatDB {
     guard let guid = raw.guid, isWireGUID(guid), isWireGUID(raw.chat), raw.associatedType == 0,
       raw.itemType == 0, !raw.system
     else { return nil }
-    let body = Self.bodyText(raw)
+    // `attributedBody` can still hold what was unsent, so it is not read when `text` shows nothing
+    // and the summary lists retracted parts.
+    let unsent =
+      raw.retracted > 0
+      || (Self.shownText(raw.text) == nil && Self.hasRetractedParts(raw.summary))
     let attachments = try attachments(of: raw.rowid)
     let content: MessageContent
     var shown = attachments
-    if raw.retracted > 0 || (body == nil && Self.hasRetractedParts(raw.summary)) {
+    if unsent {
       content = .unsent
       shown = []
-    } else if let body {
+    } else if let body = Self.bodyText(raw) {
       content = OneTimeCode.contains(body) ? .redacted : .text(clipped(body, to: WireLimits.textLength))
     } else if !attachments.isEmpty {
       content = .none
@@ -274,13 +351,15 @@ public final class ChatDB {
     return raw.isSent ? "sent" : nil
   }
 
-  /// The body: `text` when it is set, otherwise the string in `attributedBody`. Attachment
-  /// (U+FFFC) and app payload (U+FFFD) markers are removed, then surrounding white space. Nil
-  /// when nothing is left.
+  /// The body: `text`, or the string in `attributedBody` when `text` holds nothing to show.
+  /// Attachment (U+FFFC) and app payload (U+FFFD) markers are removed, then surrounding white
+  /// space. Nil when nothing is left.
   static func bodyText(_ raw: RawMessage) -> String? {
-    guard let source = raw.text ?? raw.attributedBody.flatMap(TypedStream.body) else {
-      return nil
-    }
+    shownText(raw.text) ?? shownText(raw.attributedBody.flatMap(TypedStream.body))
+  }
+
+  private static func shownText(_ source: String?) -> String? {
+    guard let source else { return nil }
     let cleaned = String(
       String.UnicodeScalarView(source.unicodeScalars.filter { $0 != "\u{FFFC}" && $0 != "\u{FFFD}" })
     ).trimmingCharacters(in: .whitespacesAndNewlines)

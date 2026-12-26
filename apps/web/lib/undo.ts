@@ -14,10 +14,12 @@ export const undoUrl = (executionId: string) =>
 
 /**
  * One undo control's state. `undone` comes only from a confirmed gate response;
- * `failed` covers every unconfirmed answer (refused, network, unreadable).
+ * `going` is an undo the gate took and is still working on, such as thousands of emails; the next
+ * read of the list says how it ended. `failed` covers every unconfirmed answer (refused, network,
+ * unreadable).
  */
-export type UndoState = "idle" | "undoing" | "undone" | "failed"
-export type UndoEvent = "start" | "confirmed" | "unconfirmed"
+export type UndoState = "idle" | "undoing" | "going" | "undone" | "failed"
+export type UndoEvent = "start" | "confirmed" | "going" | "unconfirmed"
 
 /** Pure transitions. A start while undoing or undone does nothing, so a second click issues no call. */
 export function nextUndoState(state: UndoState, event: UndoEvent): UndoState {
@@ -26,20 +28,23 @@ export function nextUndoState(state: UndoState, event: UndoEvent): UndoState {
       return state === "idle" || state === "failed" ? "undoing" : state
     case "confirmed":
       return state === "undoing" ? "undone" : state
+    case "going":
+      return state === "undoing" ? "going" : state
     case "unconfirmed":
       return state === "undoing" ? "failed" : state
   }
 }
 
 export type UndoOutcome = {
-  status: "confirmed" | "unconfirmed" | "unauthenticated"
+  status: "confirmed" | "going" | "unconfirmed" | "unauthenticated"
   /** What the undo left as it is: some of the item, or, unconfirmed, all of it. */
   notPutBack?: readonly GateNotPutBack[]
 }
 
 /**
- * POSTs the empty undo request. Only a 200 whose body is a GateUndoResult for this id
- * confirms the undo; anything else is unconfirmed and the caller re-reads the audit log.
+ * POSTs the empty undo request. Only a 200 whose body is a GateUndoResult for this id is an answer,
+ * and its `undone` says whether it is finished; anything else is unconfirmed and the caller re-reads
+ * the audit log.
  */
 export async function requestUndo(executionId: string): Promise<UndoOutcome> {
   try {
@@ -59,9 +64,9 @@ export async function requestUndo(executionId: string): Promise<UndoOutcome> {
     const parsed = validateGateUndoResult(await response.json())
     if (!parsed.ok || parsed.value.id !== executionId)
       return { status: "unconfirmed" }
-    const { notPutBack } = parsed.value
+    const { undone, notPutBack } = parsed.value
     return {
-      status: "confirmed",
+      status: undone ? "confirmed" : "going",
       ...(notPutBack === undefined ? {} : { notPutBack }),
     }
   } catch {

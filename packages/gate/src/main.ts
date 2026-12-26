@@ -2,6 +2,7 @@ import type { Server } from "node:http"
 import { isAbsolute, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { createProtonBridge } from "./internal/bridge/bridge"
+import { createProtonSorter } from "./internal/bridge/sorter"
 import {
   PROTON_CALENDAR_CONNECTOR,
   PROTON_CONNECTOR,
@@ -11,6 +12,7 @@ import type { BridgeConfig } from "./internal/bridge/config"
 import { settleRestored } from "./internal/restored"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
+import { createGmailSorter } from "./internal/gmail-sorter"
 import {
   gmailConversation,
   gmailProbe,
@@ -54,7 +56,11 @@ import { watchThings } from "./internal/things/things-settled"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
 import { messagesReaderConfig } from "./internal/messages/config"
-import { directSenderFor } from "./internal/messages/direct-send"
+import {
+  directMessagesSender,
+  runsMessagesScripts,
+} from "./internal/messages/direct-send"
+import { createSendingCheck } from "./internal/messages/sending-check"
 import type { MessagesReaderConfig } from "./internal/messages/config"
 import { createMessagesReader } from "./internal/messages/reader-client"
 import { approvedMessagesAllowlist } from "./internal/messages/allowlist"
@@ -62,7 +68,9 @@ import {
   MESSAGES_WRITER,
   createMessagesTransport,
 } from "./internal/messages/send"
-import { MESSAGES_CONNECTOR, messagesProbe } from "./internal/messages/routes"
+import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
+import { messagesProbe } from "./internal/messages/routes"
+import { choiceInForce } from "./internal/messages/scope"
 import type { SessionBridgeConfig } from "./internal/session-bridge/config"
 import {
   THINGS_WRITERS,
@@ -71,6 +79,9 @@ import {
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
+import { createMailSorts } from "./internal/mail-sort/run"
+import type { MailSorts } from "./internal/mail-sort/run"
+import type { MailSorter } from "./internal/mail-sort/types"
 import { openControlDb } from "./internal/control-db"
 import { secureDatabase, secureDataDir } from "./internal/data-perms"
 import { createExecutor, writerLookup } from "./internal/executor"
@@ -407,6 +418,8 @@ export type GateConfig = {
   calendarTracker?: CalendarTracker
   /** Overrides the stored attendees reader for policy (#168, #290). */
   storedAttendees?: StoredAttendees
+  /** The mailboxes an inbox can be cleared in. Defaults to Proton and Gmail, where configured. */
+  sorters?: readonly MailSorter[]
 }
 
 /** `stdin`: the gate reads its keychain passphrase from stdin at start (#821). */
@@ -828,11 +841,56 @@ export type RunningGate = {
   close: () => Promise<void>
 }
 
+/** A mailbox an inbox can be cleared in; `open` makes its sorter, which a trial has no use for. */
+type Sortable = {
+  connector: string
+  open: (
+    db: DatabaseSync,
+    openVault: (vault: VaultConfig) => Vault
+  ) => MailSorter
+}
+
+function sortable({ sorters, bridge, gmail }: GateConfig): Sortable[] {
+  if (sorters !== undefined)
+    return sorters.map((sorter) => ({
+      connector: sorter.connector,
+      open: () => sorter,
+    }))
+  return [
+    ...(bridge === undefined
+      ? []
+      : [
+          {
+            connector: PROTON_CONNECTOR,
+            open: (_db, openVault) =>
+              createProtonSorter({
+                config: bridge.config,
+                vault: openVault(bridge.vault),
+              }),
+          } satisfies Sortable,
+        ]),
+    ...(gmail === undefined
+      ? []
+      : [
+          {
+            connector: GMAIL_CONNECTOR,
+            open: (db, openVault) =>
+              createGmailSorter({
+                db,
+                vault: openVault(gmail.vault),
+                clientId: gmail.clientId,
+              }),
+          } satisfies Sortable,
+        ]),
+  ]
+}
+
 /** What the policy loads from, and the writers it asks for: the same for a live start and a trial. */
 function policySource(config: GateConfig): {
   tracker: CalendarTracker
   calendarOwner: string
   writers: readonly UpstreamWriter[]
+  mailboxes: readonly Sortable[]
   options: PolicyOptions
 } {
   // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -847,10 +905,12 @@ function policySource(config: GateConfig): {
     ...APPLE_WRITERS,
     MESSAGES_WRITER,
   ]
+  const mailboxes = sortable(config)
   return {
     tracker,
     calendarOwner,
     writers,
+    mailboxes,
     options: {
       dataDir: config.dataDir,
       // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
@@ -860,7 +920,7 @@ function policySource(config: GateConfig): {
       storedAttendees:
         config.storedAttendees ?? createStoredAttendeesReader(tracker),
       storedStart: createStoredStartReader(tracker),
-      hasWriter: writerLookup(writers),
+      hasWriter: writerLookup(writers, mailboxes),
     },
   }
 }
@@ -987,6 +1047,7 @@ export async function runGate(
   let outages: OutageWatch | undefined
   let clean: CleanStore | undefined
   let cleanSweep: NodeJS.Timeout | undefined
+  let mailSorts: MailSorts | undefined
   try {
     // Before anything can be approved or run: what waited in a backup may have run since.
     const restored = settleRestored(db)
@@ -1023,7 +1084,9 @@ export async function runGate(
     }
     const reviewed = (connector: string) =>
       readReviewedManifest(config.dataDir, connector)
-    const { tracker, calendarOwner, writers, options } = policySource(config)
+    const { tracker, calendarOwner, writers, mailboxes, options } =
+      policySource(config)
+    const sorters = mailboxes.map(({ open }) => open(db, openVault))
     const overlayErrors = startGate(db, options, config.webAuthn)
     const push =
       config.push === undefined
@@ -1221,8 +1284,6 @@ export async function runGate(
             config.messagesReader.socketPath,
             config.messagesReader.ownerUid
           )
-    const allowedConversations = () =>
-      approvedMessagesAllowlist(db).conversations
     const conversation = conversationCheck(db, {
       ...(gmailOptions === undefined
         ? {}
@@ -1233,10 +1294,7 @@ export async function runGate(
       ...(messages === undefined
         ? {}
         : {
-            [MESSAGES_CONNECTOR]: messagesConversation(
-              messages,
-              allowedConversations
-            ),
+            [MESSAGES_CONNECTOR]: messagesConversation(db, messages),
           }),
     })
     const probes: ConnectorProbes = {
@@ -1401,6 +1459,10 @@ export async function runGate(
         log,
         now,
       })
+    const messagesScripts = runsMessagesScripts(config)
+    const messagesSendingCheck = messagesScripts
+      ? createSendingCheck(gate.db)
+      : undefined
     const state = () => ({
       inference,
       seen,
@@ -1409,6 +1471,7 @@ export async function runGate(
       probes,
       conversation,
       ...(messages === undefined ? {} : { messages }),
+      ...(messagesSendingCheck === undefined ? {} : { messagesSendingCheck }),
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       ...(bridge === undefined ? {} : { bridge }),
@@ -1416,6 +1479,7 @@ export async function runGate(
       passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
       ...(cleanStore === undefined ? {} : { clean: cleanStore }),
+      ...(mailSorts === undefined ? {} : { mailSorts }),
       fileHelper: nativeFiles,
       files: fileReads,
       ...(config.assistant === undefined
@@ -1460,10 +1524,13 @@ export async function runGate(
     const appleTransport = createAppleTransport(appleRunner)
     const messagesTransport = createMessagesTransport({
       bridge: sessionBridge,
-      direct: directSenderFor(config),
+      direct: messagesScripts ? directMessagesSender() : undefined,
       reader: messages,
-      allowlist: allowedConversations,
+      allowlist: () => approvedMessagesAllowlist(db),
     })
+    const recheck = (id: string) =>
+      recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+    mailSorts = createMailSorts({ db, sorters, now, recheck, log })
     const executor = createExecutor(
       db,
       writers,
@@ -1485,12 +1552,13 @@ export async function runGate(
                       new Error("no write transport for connector")
                     ),
       nativeFiles,
-      conversation
+      conversation,
+      mailSorts
     )
     const execute = (id: string) => executor.execute(id)
     // The owner is waiting on these: a decision or a retry.
     const executeApproved = async (id: string) => {
-      await recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+      await recheck(id)
       return execute(id)
     }
     // The data plane and the assistant run only what needs no approval, and drop its result.
@@ -1504,6 +1572,9 @@ export async function runGate(
         return changes && notifier?.notifyManyChanges(changes)
       }
     )
+    const executeLeftOver = executeUnasked(db, execute, (outcome) =>
+      notifier?.notifyExecution(outcome)
+    )
     onConnectorStopped(db, () => {
       void notifier?.notifyConnectorStopped().catch(() => undefined)
     })
@@ -1514,10 +1585,14 @@ export async function runGate(
         access: (asOf) => {
           const { db: current, policy } = state()
           const mails = mailsSentUnasked(current)
+          const messages = choiceInForce(current)
           return workAccess(
             accessState(current).layers,
             sensitiveWords(policy.sensitivity),
-            mails === undefined ? undefined : { asOf, mails }
+            {
+              ...(mails === undefined ? {} : { unasked: { asOf, mails } }),
+              ...(messages === undefined ? {} : { messages }),
+            }
           )
         },
       })
@@ -1578,6 +1653,8 @@ export async function runGate(
         prepare: prepareSecrets,
         log,
       })
+      // A batch the last run of the gate did not finish goes on now, and nobody waits for a reply.
+      if (!policyPending()) mailSorts?.resume(executeLeftOver)
     }
     // The checkpoint may have verified while the gate was still starting.
     if (checkpoint?.denied() === undefined) onVerified()
@@ -1622,6 +1699,9 @@ export async function runGate(
                       },
                     }),
               }),
+            ...(current.messages === undefined
+              ? {}
+              : { messages: current.messages }),
             ...(assistantWork === undefined ? {} : { work: assistantWork }),
             now: () => now().getTime(),
           }
@@ -1667,6 +1747,7 @@ export async function runGate(
     await assistantAgent?.stop()
     assistantWork?.stop()
     notifier?.close()
+    await mailSorts?.close()
     await egressProxy?.close()
     await Promise.all(servers.filter((s) => s.listening).map(close))
     stopGate()
@@ -1691,6 +1772,9 @@ export async function runGate(
       await assistantAgent?.stop()
       assistantWork?.stop()
       notifier?.close()
+      // Before the database closes, so that it writes down where it is; after the notifier, since a
+      // batch that goes on at the next start is nothing to alert about.
+      await mailSorts?.close()
       await egressProxy?.close()
       await Promise.all(servers.map(close))
       stopGate()

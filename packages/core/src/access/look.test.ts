@@ -2,11 +2,19 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateAssistantLookFacts,
   validateGateAssistantLookTexts,
+  validateGateAssistantTextTarget,
 } from "@eido/schemas"
 import type { AccessHide, GateAccessRules } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import {
+  GROUP_CHAT,
   MIRA,
+  MIRA_CHAT,
+  TOBIN,
+  chatWith,
+  nameMira,
+  namePeople,
+  own as ownText,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
@@ -71,6 +79,7 @@ function setUp(model: FakeModel, over: Partial<LookDeps> = {}) {
     reader: createUnitReader(db, () => new Set(), nothingUnasked),
     model: () => Promise.resolve(model),
     opensArea: () => true,
+    textsCurrent: () => true,
     wanted: (unit, _topics, summary) => wanted.push({ unit, ...summary }),
     words: () => ({ terms: SENSITIVE_TERMS, flags: [] }),
     now: () => NOW,
@@ -779,6 +788,31 @@ describe("look_texts", () => {
     })
   })
 
+  it("invariant: a group's own name can make it sensitive, and no search finds it by that name", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-09T09:00:00.000Z", "At six in the hall?", {
+        chat: GROUP_CHAT,
+      }),
+    ])
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        { [MIRA]: null },
+        { group: true, title: "Biopsy support" }
+      ),
+    ])
+    const { look } = setUp(fakeModel())
+    const { items } = await look(
+      ask({ area: "texts", hide: ["sensitive"] }),
+      never
+    )
+    expect(items).toMatchObject([{ sensitive: true }])
+    for (const about of ["biopsy", "hall"])
+      expect(
+        (await look(ask({ area: "texts", hide: [], about }), never)).items
+      ).toHaveLength(about === "hall" ? 1 : 0)
+  })
+
   it("invariant: gives each of two looks no other version of an item than the one it saw", async () => {
     await syncTexts(db, entityId, [
       text("t1", "2030-01-09T09:00:00.000Z", "Lunch?"),
@@ -1030,6 +1064,124 @@ describe("look_texts", () => {
       for (const said of [facts, answer, model.prompts, cachedText(db)])
         expect(JSON.stringify(said)).not.toMatch(/Maple7Lantern|482913/)
     }
+  })
+})
+
+describe("a search in texts", () => {
+  it("invariant: finds texts by someone's name only for who may see names", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-09T09:00:00.000Z", "Is lunch at noon?"),
+    ])
+    nameMira(db)
+    const { look } = setUp(fakeModel())
+    const found = async (about: string, see: number, hide: AccessHide[]) =>
+      (await look(ask({ area: "texts", about, topics: [], see, hide }), never))
+        .items
+    expect(await found("mira", 100, ["contact"])).toMatchObject([{ words: 1 }])
+    expect(await found("mira", 15, ["contact"])).toMatchObject([{ words: 1 }])
+    expect(await found("mira lunch", 100, [])).toMatchObject([{ words: 2 }])
+    expect(await found("mira", 100, ["people"])).toEqual([])
+    // A word that is hidden counts as one that stands nowhere.
+    expect(await found("mira lunch", 100, ["people"])).toMatchObject([
+      { words: 1 },
+    ])
+    expect(await found("dana lunch", 100, ["people"])).toMatchObject([
+      { words: 1 },
+    ])
+    // The number is on it, and nobody is given it: not even that it is there.
+    expect(await found("5555550123", 100, [])).toEqual([])
+  })
+})
+
+describe("text_target", () => {
+  const target = (item: string, topic = garden) => {
+    const { party, layers } = ask({ area: "texts", topics: [topic], hide: [] })
+    return { kind: "text_target" as const, item, party, layers }
+  }
+  const idOf = async (): Promise<string> => {
+    const { items } = await setUp(fakeModel()).look(
+      ask({ area: "texts" }),
+      never
+    )
+    return items[0]?.id ?? ""
+  }
+
+  it("names the one person a conversation is with, on the service they last used, and judges the item", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-08T09:00:00.000Z", "Hi", { service: "iMessage" }),
+      text("t2", "2030-01-09T09:00:00.000Z", "The hedge?", { service: "SMS" }),
+    ])
+    nameMira(db)
+    const { look, target: find } = setUp(fakeModel({ topic: () => 0.9 }))
+    const { items } = await look(ask({ area: "texts", hide: [] }), never)
+    const answer = await find(target(items[0]?.id ?? ""), never)
+    expect(validateGateAssistantTextTarget(answer).ok).toBe(true)
+    expect(answer).toMatchObject({
+      target: {
+        item: {
+          addresses: [MIRA],
+          matches: { topics: [{ group: "garden", sure: 90 }], unjudged: [] },
+          sensitive: true,
+        },
+        conversation: MIRA_CHAT,
+        to: MIRA,
+        service: "SMS",
+      },
+    })
+    expect(JSON.stringify(answer)).not.toMatch(/Holt|The hedge/)
+  })
+
+  it("says that a topic was not judged while the model is away", async () => {
+    await syncTexts(db, entityId, [text("t1", "2030-01-09T09:00:00.000Z", "a")])
+    const id = await idOf()
+    const { target: find } = setUp(fakeModel(), {
+      model: () => Promise.reject(new Error("away")),
+    })
+    // Another topic: the first is known from the look above.
+    const dogs = { id: "dogs", name: "Dogs", about: "" }
+    expect(await find(target(id, dogs), never)).toMatchObject({
+      target: { item: { matches: { topics: [], unjudged: ["dogs"] } } },
+    })
+  })
+
+  it("gives none for a group, a service eido cannot send over, a closed area or an id of nothing", async () => {
+    const { target: find } = setUp(fakeModel())
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-08T09:00:00.000Z", "Hi all", { chat: GROUP_CHAT }),
+    ])
+    const group = await idOf()
+    expect(await find(target(group), never)).toEqual({})
+    // One person writes, and the gate knows of another who only reads.
+    namePeople(db, [chatWith(GROUP_CHAT, { [MIRA]: null, [TOBIN]: null })])
+    expect(await find(target(group), never)).toEqual({})
+    const [mailed = ""] = letters({ id: "a" })
+    for (const other of [mailed, "nothing", MIRA_CHAT, MIRA])
+      expect(await find(target(other), never), other).toEqual({})
+
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-09T09:00:00.000Z", "Hi", { service: "RCS" }),
+    ])
+    const direct = await idOf()
+    expect(await find(target(direct), never)).toEqual({})
+    await syncTexts(db, entityId, [
+      text("t2", "2030-01-09T10:00:00.000Z", "Hi", { service: "SMS" }),
+    ])
+    expect(await find(target(direct), never)).toHaveProperty("target")
+    const { target: closed } = setUp(fakeModel(), { opensArea: () => false })
+    expect(await closed(target(direct), never)).toEqual({})
+  })
+
+  it("gives none once the conversation closed, nor where the other person never wrote", async () => {
+    await syncTexts(db, entityId, [
+      ownText("t1", "2030-01-08T09:00:00.000Z", "Hi"),
+    ])
+    const { target: find } = setUp(fakeModel())
+    expect(await find(target(await idOf()), never)).toEqual({})
+    await syncTexts(db, entityId, [text("t2", "2030-01-09T09:00:00.000Z", "a")])
+    const id = await idOf()
+    expect(await find(target(id), never)).toHaveProperty("target")
+    await syncTexts(db, entityId, [], [GROUP_CHAT])
+    expect(await find(target(id), never)).toEqual({})
   })
 })
 

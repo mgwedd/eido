@@ -15,7 +15,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { homedir, uptime } from "node:os"
+import { homedir, totalmem, uptime } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"

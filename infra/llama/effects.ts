@@ -14,7 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, totalmem } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
@@ -116,6 +116,7 @@ export function llamaEffects(): Deps {
           return undefined
         }
       },
+      // The launcher writes it at login, while the stack may be reading it.
       replace: writeWhole,
       ensurePrivateDir: (path) => {
         mkdirSync(path, { recursive: true, mode: 0o700 })
@@ -126,6 +127,7 @@ export function llamaEffects(): Deps {
     home: homedir(),
     platform: { os: process.platform, arch: process.arch },
     uid: process.getuid?.(),
+    totalMemory: totalmem(),
     node: stableNodePath(),
     // The LaunchAgent names both, so never one version's own directory: an update removes it.
     launcher: join(infra, "llama", "bin.ts"),

@@ -57,6 +57,8 @@ export const DEFAULTS = {
   egressPort: 8792,
   /** llama-server's own default port (`infra/llama/config.ts`); core reads the model here unless told otherwise. */
   llamaPort: 8080,
+  /** The second, smaller model's llama-server, when EIDO_LLAMA_SMALL_MODEL names one. */
+  smallLlamaPort: 8082,
 } as const
 
 /** Environment variables that override a default; each is read in `buildStackConfig`. */
@@ -87,6 +89,9 @@ export const OVERRIDES = [
   "EIDO_CORE_BASE_PATH",
   "EIDO_GATE_PHONE_ALLOWED_HOSTS",
   "EIDO_CORE_ALLOWED_HOSTS",
+  // The second, smaller model (`llama use ID --small`): its profile id and its loopback port.
+  "EIDO_LLAMA_SMALL_MODEL",
+  "EIDO_LLAMA_SMALL_PORT",
   // `1`: eido asks GitHub once a day whether there is a newer version (infra/update).
   "EIDO_UPDATE_CHECK",
   // The one 1Password host `host plane` lets the gate reach (`infra/host/egress.ts`).
@@ -244,6 +249,31 @@ export function egressPlan(env: Env): EgressPlan | undefined {
     simplefin,
   }
 }
+
+/** The small model's port: `EIDO_LLAMA_SMALL_PORT`, else the default. */
+export const smallLlamaPortOf = (env: Env): number =>
+  readPort(env, "EIDO_LLAMA_SMALL_PORT", DEFAULTS.smallLlamaPort)
+
+/** Why the small model's port cannot be used, or undefined: something else of eido's has it. */
+export function smallPortProblem(env: Env): string | undefined {
+  const others = [
+    // Core refuses a main port that is no port; this only has to see a clash.
+    set(env, "EIDO_LLAMA_PORT")
+      ? Number(env["EIDO_LLAMA_PORT"])
+      : DEFAULTS.llamaPort,
+    readPort(env, "EIDO_WEB_PORT", DEFAULTS.webPort),
+    readPort(env, "EIDO_CORE_PORT", DEFAULTS.corePort),
+    readPort(env, "EIDO_GATE_PHONE_PORT", DEFAULTS.gatePort),
+    egressPlan(env)?.port,
+  ]
+  return others.includes(smallLlamaPortOf(env))
+    ? "EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT, EIDO_WEB_PORT, EIDO_CORE_PORT, EIDO_GATE_PHONE_PORT and EIDO_GATE_EGRESS_PORT"
+    : undefined
+}
+
+/** Where the small model is served, or undefined when `EIDO_LLAMA_SMALL_MODEL` names none. */
+export const smallLlamaPort = (env: Env): number | undefined =>
+  set(env, "EIDO_LLAMA_SMALL_MODEL") ? smallLlamaPortOf(env) : undefined
 
 export type ProcessSpec = {
   name: ProcessName
@@ -463,6 +493,10 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       "EIDO_GATE_EGRESS_PORT must differ from EIDO_WEB_PORT, EIDO_CORE_PORT and EIDO_GATE_PHONE_PORT"
     )
 
+  const smallLlama = smallLlamaPort(env)
+  const clash = smallLlama === undefined ? undefined : smallPortProblem(env)
+  if (clash !== undefined) throw new Error(clash)
+
   const dirs = defaultDirs(platform, env, input.home)
   const stackDir = read(env, "EIDO_STACK_DIR", dirs.stackDir)
   const logDir = read(env, "EIDO_STACK_LOG_DIR", dirs.logDir)
@@ -582,6 +616,10 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       EIDO_LLAMA_HOST: LOOPBACK,
       EIDO_LLAMA_PORT: String(DEFAULTS.llamaPort),
       ...passThrough(env, PASS_THROUGH.core),
+      // Only with a small model: core takes the port alone as the sign that there is one.
+      ...(smallLlama === undefined
+        ? {}
+        : { EIDO_LLAMA_SMALL_PORT: String(smallLlama) }),
       // Core reads through the gate's proxy on loopback, the same one for each connector (#936).
       ...(egress?.gmail === true
         ? { EIDO_GMAIL_PROXY_URL: `http://${LOOPBACK}:${egress.port}` }

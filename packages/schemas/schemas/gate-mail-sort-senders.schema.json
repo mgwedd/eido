@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailSortSenders",
+  "description": "Response of GET /mail/sort/:id/senders?group=&offset= (phone, session tier): one page of who a group's mail is from, read from the list the owner signs. Those with the most messages first. Sender addresses are untrusted text.",
+  "type": "object",
+  "properties": {
+    "senders": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "title": "GateMailSortListedSender",
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 320
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20000
+          }
+        },
+        "required": ["address", "count"],
+        "additionalProperties": false
+      }
+    },
+    "next": {
+      "description": "The offset of the next page, or null at the end.",
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": ["senders", "next"],
+  "additionalProperties": false
+}

@@ -16,6 +16,7 @@ import {
   TODAY,
 } from "./fixtures/connections"
 import { gmailNoEntity, macOfflineConnectors } from "./fixtures/connectors"
+import { data as conversations } from "./fixtures/messages"
 import { told } from "./fixtures/setup"
 import { describeStates } from "./render-states"
 import { waitUntil } from "./wait-until"
@@ -165,7 +166,7 @@ describeStates("Connections", [
     message: "The allowed folders could not be read.",
   },
   {
-    state: "no conversations allowed yet",
+    state: "nobody chosen for Messages yet",
     render: () => (
       <ConversationsAnswer>
         {ready(data({ connectors: [connector("messages")] }))()}
@@ -173,12 +174,12 @@ describeStates("Connections", [
     ),
     settle: (container) =>
       waitUntil(
-        () => container.textContent?.includes("allowed yet") === true,
+        () => container.textContent?.includes("chosen yet") === true,
         "the conversations never loaded"
       ),
     role: "status",
     selector: 'section [role="status"]',
-    message: "No conversations allowed yet.",
+    message: "Nobody is chosen yet.",
   },
   {
     state: "the conversations cannot be read",
@@ -189,11 +190,20 @@ describeStates("Connections", [
   },
 ])
 
-/** A reader that answers with an empty list, whatever is asked. */
+/** A reader with conversations of which none is open, whatever is asked. */
 function ConversationsAnswer({ children }: { children: ReactNode }) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => Promise.resolve(Response.json({ conversations: [] })))
+    vi.fn(() =>
+      Promise.resolve(
+        Response.json({
+          ...conversations,
+          conversations: conversations.conversations.filter(
+            ({ open }) => open === null
+          ),
+        })
+      )
+    )
   )
   return children
 }

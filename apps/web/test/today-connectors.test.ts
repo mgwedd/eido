@@ -18,6 +18,7 @@ import {
   sharedBridgeOpen,
   thingsUnavailable,
 } from "./fixtures/connectors"
+import type { Connector } from "../lib/connectors"
 import { formatTime } from "../lib/simplefin-sync"
 import { told } from "./fixtures/setup"
 import { NOW } from "./fixtures/today"
@@ -66,7 +67,10 @@ describe("connectorRow", () => {
       mark: "stopped",
       status: "Stopped",
       detail: `${problem?.says ?? ""} ${problem?.means ?? ""}`,
-      action: "Restart Bridge",
+      action: {
+        label: "Restart Bridge",
+        href: "/?open=connections&connector=proton-mail",
+      },
     })
   })
   test("one that passes by itself is paused, and says when eido tries next", () => {
@@ -91,7 +95,10 @@ describe("connectorRow", () => {
         told(fact("google-drive.connection", "changed")),
         NOW
       ).action
-    ).toBe("Review the change")
+    ).toEqual({
+      label: "Review the change",
+      href: "/?open=connections&connector=drive",
+    })
   })
   test("one that works, with something left for the owner, waits", () => {
     expect(
@@ -130,7 +137,9 @@ describe("connectorSummary", () => {
 describe("catalogConnectorRows", () => {
   test("a fresh install lists every built-in connector as Not connected, with setup where the web app has one", () => {
     const rows = catalogConnectorRows([], [], NOW)
-    expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
+    expect(
+      rows.map((row) => [row.name, row.status, row.action?.label])
+    ).toEqual([
       ["Gmail", "Not connected", "Connect"],
       ["Google Drive", "Not connected", "Connect"],
       ["Proton Mail", "Not connected", "Connect"],
@@ -139,8 +148,9 @@ describe("catalogConnectorRows", () => {
       ["Folders", "Not connected", "Connect"],
       ["Things", "Not connected", "Connect"],
       ["Apple Calendar", "Not connected", "Connect"],
-      ["Messages", "Not connected", null],
+      ["Messages", "Not connected", "Connect"],
     ])
+    expect(rows.at(-1)?.action?.href).toBe("/?open=messages")
     expect(rows[0]).toMatchObject({
       mark: "past",
       detail: "",
@@ -164,7 +174,7 @@ describe("catalogConnectorRows", () => {
       NOW
     )[0]
     expect(row?.status).toBe("Not connected")
-    expect(row?.action).toBe("Connect")
+    expect(row?.action?.label).toBe("Connect")
   })
 })
 
@@ -201,5 +211,26 @@ describe("stoppedConnections", () => {
         href: "/?open=connections",
       },
     ])
+  })
+  test("Messages alone leads to its own card, and to the review when its setup changed", () => {
+    const refused = { ...gmail, name: "messages", enabled: false }
+    const hrefs = (connector: Connector) =>
+      stoppedConnections([connector], NOW).map(({ href }) => href)
+    expect(hrefs({ ...refused, lastError: "auth_failed" })).toEqual([
+      "/?open=messages",
+    ])
+    expect(hrefs({ ...refused, drift: driveDrifted.drift })).toEqual([
+      "/?open=connections&connector=messages",
+    ])
+  })
+  test("Messages alone leads to its own card, and to the review when its setup changed", () => {
+    const messages = { ...gmail, name: "messages", enabled: false }
+    const hrefs = (code: "refused" | "changed") =>
+      stoppedConnections(
+        [messages],
+        told(fact("messages.connection", code))
+      ).map(({ href }) => href)
+    expect(hrefs("refused")).toEqual(["/?open=messages"])
+    expect(hrefs("changed")).toEqual(["/?open=connections&connector=messages"])
   })
 })

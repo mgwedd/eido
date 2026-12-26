@@ -10,8 +10,9 @@ import type { AssistantContext, GroupCall, ToolResult } from "./types"
 export const GROUP_MOST = 10
 export const GROUP_BYTES = 64 * 1024
 /**
- * How long into a group another call is still begun. The relay gives a whole call 60 s, and the
- * slowest thing one call does before it can answer is a read of up to 30 s.
+ * How long into a group another call is still begun. The relay gives a whole call 60 s, and a read
+ * takes up to 30 s. Only a text can take longer, when core and Messages are both slow: the answer of
+ * its group is then lost, and the same group sent again gets it.
  */
 export const GROUP_BEGIN_MS = 25_000
 

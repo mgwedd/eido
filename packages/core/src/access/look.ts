@@ -1,8 +1,10 @@
 import type {
+  AccessArea,
   AccessDecision,
   AccessTopicMatches,
   GateAssistantLookFacts,
   GateAssistantLookTexts,
+  GateAssistantTextTarget,
   GateAssistantWorkPoll,
 } from "@eido/schemas"
 import {
@@ -12,6 +14,7 @@ import {
   viewHolds,
   viewItem,
 } from "@eido/schemas"
+import { conversationKey, textTarget } from "../prepared/conversation"
 import { readSummary } from "./cache"
 import {
   DAY_MS,
@@ -20,6 +23,7 @@ import {
   asking,
   bytes,
   createFacts,
+  isOpen,
   orNothing,
   within,
 } from "./facts"
@@ -49,10 +53,17 @@ import type { AccessUnit, PlacedUnit } from "./units"
 // summary that is not written yet is said to come later. A search goes by what the reader is given
 // of each item and nothing else. It asks no model and answers on a whole step (`pace.ts`), so
 // neither its answer nor its time says what was left out.
+//
+// `text_target` says who a text about one item would go to. Core knows the conversation, so it
+// names it, and decides nothing: the gate, the Messages reader and the owner each check it.
+//
+// None of them gives anything of a text while the texts that are stored may be of a conversation
+// the owner has closed (`textsCurrent`).
 
 type Job = GateAssistantWorkPoll["jobs"][number]["job"]
 type LookJob = Extract<Job, { kind: "look" }>
 type LookTextsJob = Extract<Job, { kind: "look_texts" }>
+type TextTargetJob = Extract<Job, { kind: "text_target" }>
 type Fact = GateAssistantLookFacts["items"][number]
 type Text = GateAssistantLookTexts["items"][number]
 
@@ -95,6 +106,10 @@ export interface Look {
     job: LookTextsJob,
     signal: AbortSignal
   ) => Promise<GateAssistantLookTexts>
+  target: (
+    job: TextTargetJob,
+    signal: AbortSignal
+  ) => Promise<GateAssistantTextTarget>
 }
 
 export function createLook(
@@ -450,13 +465,15 @@ export function createLook(
     look: async (job, signal) => {
       facts.forget()
       // The gate asks only about what is open. A mistake there must not get the owner's texts.
-      if (!deps.opensArea(job.area)) return { items: [], more: false }
+      const nothing = { items: [], more: false }
+      if (!isOpen(deps, job.area)) return nothing
       const found =
         searchWords(job.about).length > 0
           ? await search(job, signal)
           : await list(job, signal)
       signal.throwIfAborted()
-      return reportOf(found)
+      // What was closed while the model read it is not given.
+      return isOpen(deps, job.area) ? reportOf(found) : nothing
     },
     facts: async (units, topics, signal) => {
       facts.forget()
@@ -491,6 +508,7 @@ export function createLook(
           ? await orNothing(deps.model(), deadline)
           : undefined
         const items: Text[] = []
+        const areas = new Map<string, AccessArea>()
         const passwords = new Set<string>()
         for (const asked of job.items) {
           await breathe()
@@ -503,7 +521,8 @@ export function createLook(
           // Gone since: there is nothing to say about it.
           if (unit === undefined) continue
           // Closed since it was reported.
-          if (!deps.opensArea(unit.area)) continue
+          if (!isOpen(deps, unit.area)) continue
+          areas.set(unit.id, unit.area)
           // Something else than what the gate decided on. The next look judges it as it is now, and
           // for one that asked what changed it is listed once more, since it asks for an item once.
           if (unit.version !== asked.version) {
@@ -518,16 +537,44 @@ export function createLook(
           await breathe()
           const known = facts.known(other)
           const unit = known && reader.read(known.ref)
-          if (unit === undefined || !deps.opensArea(unit.area)) continue
+          if (unit === undefined || !isOpen(deps, unit.area)) continue
           for (const word of reader.passwordsOf(unit)) passwords.add(word)
         }
+        const fit = await fitted(
+          withoutPasswords(items, [...passwords]),
+          new Map(job.items.map(({ id, hide }) => [id, hide]))
+        )
         signal.throwIfAborted()
+        // Nor is what was closed while the model wrote.
         return {
-          items: await fitted(
-            withoutPasswords(items, [...passwords]),
-            new Map(job.items.map(({ id, hide }) => [id, hide]))
-          ),
+          items: fit.filter(({ id }) => {
+            const area = areas.get(id)
+            return area === undefined || isOpen(deps, area)
+          }),
         }
+      }),
+    target: ({ item, party, layers }, signal) =>
+      within(deadlineMs, signal, async (deadline) => {
+        const unit = isOpen(deps, "texts") ? reader.ofTexts(item) : undefined
+        if (unit === undefined) return {}
+        const { conversation, to, service } = textTarget(db, {
+          key: conversationKey({ entityId: "", chat: unit.ref.chat }),
+          anchorSha256: unit.sources.at(-1) ?? unit.id,
+        })
+        const needed = judgementsFor(layers, unit, party, 1)
+        if (to === null || service === null || needed === undefined) return {}
+        const model = await orNothing(deps.model(), deadline)
+        const fact = await facts.judgeBy(
+          unit,
+          { needed, topics: topicsIn(layers, unit.area) },
+          false,
+          model,
+          deadline
+        )
+        signal.throwIfAborted()
+        return isOpen(deps, "texts")
+          ? { target: { item: fact, conversation, to, service } }
+          : {}
       }),
   }
 }

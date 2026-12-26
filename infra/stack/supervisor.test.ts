@@ -10,6 +10,10 @@ import {
 } from "@eido/schemas"
 
 import {
+  E4B,
+  E4B_SHA,
+  E4B_SIZE,
+  MODEL,
   OK,
   OSS,
   OSS_SHA,
@@ -20,6 +24,8 @@ import {
   QWEN_PASS,
   RECORD,
   SETTINGS as LLAMA_SETTINGS,
+  SHA,
+  SIZE,
   harness,
 } from "../llama/test-support.ts"
 import { main } from "./cli.ts"
@@ -386,8 +392,13 @@ describe("models", () => {
     )
     expect(byId["gemma-4-26b-a4b"]).toMatchObject({
       disk: "present",
-      isDefault: true,
+      isDefault: false,
       origin: "lock",
+    })
+    expect(byId["gemma-4-e4b"]).toMatchObject({
+      disk: "missing",
+      isDefault: true,
+      sizeBytes: E4B_SIZE,
     })
     expect(byId["gpt-oss-20b"]).toMatchObject({
       disk: "missing",
@@ -418,6 +429,42 @@ describe("models", () => {
     expect(checked.ok && checked.value.active).toBe("qwen3.6-35b-a3b")
   })
 
+  it("keeps E4B active when the 26B-A4B is downloaded on a machine that chose nothing", async () => {
+    const { supervisor, h, written } = setup({
+      llama: { files: { [E4B]: "" } },
+    })
+    delete h.files[MODEL]
+    h.deps.probe = {
+      ...h.deps.probe,
+      size: (path) =>
+        Promise.resolve(
+          !(path in h.files)
+            ? undefined
+            : path.startsWith(MODEL)
+              ? SIZE
+              : E4B_SIZE
+        ),
+      sha256: (path) => Promise.resolve(path.startsWith(MODEL) ? SHA : E4B_SHA),
+    }
+    const active = async () => {
+      const reply = await supervisor.handle("GET", "/models", "")
+      const checked = validateStackModelList(reply.body)
+      return checked.ok ? checked.value.active : checked.errors
+    }
+    expect(await active()).toBe("gemma-4-e4b")
+    await supervisor.handle(
+      "POST",
+      "/models/fetch",
+      body({ id: "gemma-4-26b-a4b" })
+    )
+    await supervisor.settled()
+    expect(h.files[MODEL]).toBe("")
+    expect(await active()).toBe("gemma-4-e4b")
+    // The setting goes through the supervisor's atomic writer.
+    expect(written.map((w) => w.path)).toEqual([LLAMA_SETTINGS])
+    expect(h.privately).toEqual([])
+  })
+
   it("answers 404 for an unknown profile", async () => {
     const { supervisor } = setup()
     for (const path of ["/models/use", "/models/fetch"]) {
@@ -436,6 +483,28 @@ describe("models", () => {
     )
     expect(reply.status).toBe(409)
     expect(errorOf(reply).error).toBe("failed")
+  })
+
+  it("says why a model that does not fit beside the small one is refused", async () => {
+    const { supervisor, written } = setup({
+      llama: {
+        files: {
+          [QWEN]: "",
+          [RECORD]: QWEN_PASS,
+          [LLAMA_SETTINGS]: "EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\n",
+        },
+      },
+    })
+    const reply = await supervisor.handle(
+      "POST",
+      "/models/use",
+      body({ id: "qwen3.6-35b-a3b" })
+    )
+    expect(reply.status).toBe(409)
+    expect(errorOf(reply).message).toMatch(
+      /^qwen3\.6-35b-a3b \(22\.1 GB file\) and gemma-4-e4b \(5\.2 GB file\) do not fit in memory together/
+    )
+    expect(written).toEqual([])
   })
 
   it("downloads a model as a task with its progress, one at a time", async () => {
