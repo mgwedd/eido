@@ -22,7 +22,8 @@ import { judgeUnit, summarizeUnit } from "./model"
 import { topicsIn } from "./rules"
 import { speaksToAssistant } from "./steering"
 import type { SummaryWanted } from "./summary"
-import { withoutSecrets } from "./text"
+import { LEAVES_NAMES, namesOn, withoutSecrets } from "./text"
+import type { SeenPeople } from "./text"
 import { SENSITIVE_TOPIC } from "./topics"
 import type { AccessTopic } from "./topics"
 import type { AccessUnit, StoredUnit } from "./units"
@@ -167,20 +168,26 @@ export function createReplies(deps: RepliesDeps): Replies {
     const part = replyText(mail.text)
     // What its thread gives away is hidden already. This finds what only a question in it tells.
     const given = passwordsOf(mail)
-    const said = withoutSecrets(part.text, {
-      under: `${mail.about ?? ""}\n${asked(mail.version)}`,
-      given,
-    })
+    const under = `${mail.about ?? ""}\n${asked(mail.version)}`
+    const names = namesOn(mail)
+    /** With the names on it left where the reader has them hidden, as in the mail itself. */
+    const readBy = (from: SeenPeople) => {
+      const { about, text: whole } = mail.readBy?.(from) ?? mail
+      const more = { given, names, ...from }
+      return {
+        ...(about === undefined ? {} : { about: withoutSecrets(about, more) }),
+        text: withoutSecrets(replyText(whole).text, { ...more, under }),
+      }
+    }
+    const left = readBy(LEAVES_NAMES)
     return {
       unit: {
         ...mail,
-        ...(mail.about === undefined
-          ? {}
-          : { about: withoutSecrets(mail.about, { given }) }),
+        ...left,
+        ...(given.length === 0 ? {} : { passwords: given, readBy }),
         id: `${REPLY_ID}${mail.id}`,
         version: `${mail.version}:${PART}`,
-        text: said,
-        length: said.length,
+        length: left.text.length,
         cut: false,
       },
       cut: part.cut || mail.cut,

@@ -1,5 +1,10 @@
 import { findPrivate, maskedText, sentences } from "@eido/schemas"
-import type { AccessSegment, MaskOptions, MaskedItem } from "@eido/schemas"
+import type {
+  AccessHide,
+  AccessSegment,
+  MaskOptions,
+  MaskedItem,
+} from "@eido/schemas"
 
 // How a text is made safe and short before anything outside this folder sees it.
 
@@ -29,10 +34,7 @@ export function readOf(text: string): string {
  */
 export function withoutSecrets(
   raw: string,
-  part: Pick<
-    MaskOptions,
-    "under" | "item" | "given" | "names" | "shown" | "leaveWhole"
-  > & {
+  part: Pick<MaskOptions, "under" | "item" | "given" | "names" | "shown"> & {
     hide?: MaskOptions["hide"]
   } = {}
 ): string {
@@ -62,6 +64,20 @@ export const namesOn = ({
 
 export type TitledText = { title: string; text: string }
 
+/** What a reader has hidden of who is on an item, and the names that show all the same. */
+export type SeenPeople = {
+  hide: readonly AccessHide[]
+  shown: readonly string[]
+}
+export type ReadBy = (reader: SeenPeople) => TitledText
+/** Every name on an item stays for the gate to hide. */
+export const LEAVES_NAMES: SeenPeople = {
+  hide: ["people", "contact"],
+  shown: [],
+}
+/** Whoever sees everyone, and an AI model, which no name may explain a password to. */
+export const SEES_ALL: SeenPeople = { hide: [], shown: [] }
+
 /** Every part of an item, so what one of them gives away is hidden in all of them. */
 export const partsOf = (
   { title, text }: TitledText,
@@ -90,33 +106,37 @@ export function itemWithoutSecrets(
 }
 
 /**
- * The same with the names on the item and its addresses left (`withoutSecrets`), and whole any
- * password that one is a part of. Where one is, or whom the item is from is a password, all of them
- * come with it: what to hide of one hangs on whether the reader sees people.
+ * The same with the names on the item and its addresses left (`withoutSecrets`). Where one is, or
+ * whom the item is from is a password, all of them come with it, and `readBy`, which reads the item
+ * again for one reader. A password with a name in it is hidden only in part here, and the rest of it
+ * can't be found once that is done.
  */
 export function withNamesLeft(
   whole: TitledText,
   item: MaskedItem,
   given: readonly string[],
   from: Parameters<typeof namesOn>[0]
-): TitledText & { passwords?: readonly string[] } {
+): TitledText & { passwords?: readonly string[]; readBy?: ReadBy } {
   const names = namesOn(from)
   const without = itemWithoutSecrets(whole, item, { given, names })
   if (given.length === 0) return without
-  const left = { names, hide: ["people", "contact"] as const }
-  const safe = itemWithoutSecrets(whole, item, { given, ...left })
+  const readBy: ReadBy = ({ hide, shown }) =>
+    itemWithoutSecrets(whole, item, {
+      given,
+      names,
+      shown,
+      hide: hide.filter((kind) => LEAVES_NAMES.hide.includes(kind)),
+    })
+  const safe = readBy(LEAVES_NAMES)
   const { who = "" } = from
   return safe.title === without.title &&
     safe.text === without.text &&
     withoutSecrets(who, { given }) === withoutSecrets(who)
     ? without
     : {
-        ...itemWithoutSecrets(whole, item, {
-          given,
-          ...left,
-          leaveWhole: true,
-        }),
+        ...safe,
         passwords: given,
+        readBy,
       }
 }
 

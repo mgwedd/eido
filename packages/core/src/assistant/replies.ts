@@ -6,7 +6,7 @@ import { listedOn } from "../access/listed"
 import type { ThreadMail } from "../access/look"
 import { accessTo } from "../access/rules"
 import type { AccessRules } from "../access/rules"
-import { cutFor, withoutPasswords } from "../access/summary"
+import { cutFor, forReader, withoutPasswords } from "../access/summary"
 import type { HiddenFrom } from "../access/summary"
 import { namesOn } from "../access/text"
 import type { AccessUnit } from "../access/units"
@@ -44,11 +44,9 @@ function ageDays(occurredAt: string | null, now: Date): number | null {
 }
 
 /** A mail's subject without a password in it, for the gate to hide the rest that is hidden. */
-const subjectOf = (
-  { about, passwords = [], ...mail }: AccessUnit,
-  hidden: HiddenFrom
-): string | null =>
-  about === undefined || containsAddress(about)
+const subjectOf = (unit: AccessUnit, hidden: HiddenFrom): string | null => {
+  const { about, passwords = [], ...mail } = forReader(unit, hidden)
+  return about === undefined || containsAddress(about)
     ? null
     : cutFor(
         "about",
@@ -56,6 +54,7 @@ const subjectOf = (
         hidden,
         MAX_SUBJECT
       )
+}
 
 /** The names of one thread that the gate can be told of. */
 const MAX_NAMES = 60

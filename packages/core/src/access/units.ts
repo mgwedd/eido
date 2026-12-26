@@ -34,10 +34,10 @@ import {
   breathe,
   cutToWords,
   partsOf,
-  namesOn,
   withNamesLeft,
   withoutSecrets,
 } from "./text"
+import type { SeenPeople } from "./text"
 
 // The items the owner's access rules are about (ADR 0023), read from the index: one mail, one
 // file, one transaction, or one day of a text conversation (a single text says too little to judge
@@ -126,9 +126,14 @@ export interface AccessUnit {
    * The passwords that it, its thread or the days beside it give away, where one of them is also a
    * name or an address on it. That one is left in its title and its text, since who somebody is must
    * be hidden in the same way whatever a stranger calls a password. Whoever sees people gets the item
-   * without it.
+   * without it, as `readBy` gives it.
    */
   passwords?: readonly string[]
+  /**
+   * The title and the text for one reader, with every password hidden that they must not see. There
+   * whenever `passwords` is, and then nothing may leave core that was not read by it.
+   */
+  readBy?: (reader: SeenPeople) => { about?: string; text: string }
   /** How long the whole text is. */
   length: number
   /** `text` is only the start of a very long one. */
@@ -730,7 +735,7 @@ export function createUnitReader(
     const body = String(row["body"])
     const place = placeOf(sha256)
     const item = partsOf({ title, text: body }, place)
-    const { passwords, ...safe } = withNamesLeft(
+    const { passwords, readBy, ...safe } = withNamesLeft(
       { title, text: body },
       item,
       passwordsWith(row),
@@ -743,15 +748,7 @@ export function createUnitReader(
     const titled =
       placed.area === "docs"
         ? ""
-        : (within?.titled ??
-          (passwords === undefined
-            ? about
-            : withoutSecrets(about, {
-                given: passwords,
-                names: namesOn({ names, who }),
-                hide: ["people", "contact"],
-              })
-          ).slice(0, MAX_TITLED))
+        : (within?.titled ?? about.slice(0, MAX_TITLED))
     return {
       ...factsOnly(placed),
       names,
@@ -778,6 +775,18 @@ export function createUnitReader(
       text: `${line}${text}`,
       length: line.length + length,
       ...(passwords === undefined ? {} : { passwords }),
+      ...(readBy === undefined
+        ? {}
+        : {
+            readBy: (from: SeenPeople) => {
+              const read = readBy(from)
+              const title = read.title.trim()
+              return {
+                ...(title === "" ? {} : { about: title }),
+                text: `${line}${read.text}`,
+              }
+            },
+          }),
       // What it is about cannot be told without its text.
       cut: cut || row["mime"] === UNREAD_MIME,
       material:
@@ -1004,7 +1013,7 @@ export function createUnitReader(
     const found = textsDay(chat, day)
     if (found === undefined) return undefined
     const { placed, who, names, title, when, text } = found
-    const { passwords, ...safe } = withNamesLeft(
+    const { passwords, readBy, ...safe } = withNamesLeft(
       { title: "", text },
       [],
       passwordsAround(chat, day),
@@ -1020,6 +1029,9 @@ export function createUnitReader(
       when,
       ...safeText(text, safe.text),
       ...(passwords === undefined ? {} : { passwords }),
+      ...(readBy === undefined
+        ? {}
+        : { readBy: (from: SeenPeople) => ({ text: readBy(from).text }) }),
       material: "message",
     }
   }

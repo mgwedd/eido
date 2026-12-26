@@ -117,7 +117,17 @@ export const summaryMaker = (
 
 /** An item by the names on it and the title its text stands under. */
 type Titled = Pick<JudgedText, "who" | "about"> &
-  Partial<Pick<AccessUnit, "names" | "passwords">>
+  Partial<Pick<AccessUnit, "names" | "passwords" | "readBy">>
+
+/** The title and the text of an item as one reader may have them: see `AccessUnit.readBy`. */
+export function forReader<T extends Titled & { text?: string }>(
+  { readBy, ...item }: T,
+  { hide, listed }: Pick<HiddenFrom, "hide" | "listed">
+): Omit<T, "readBy"> {
+  return readBy === undefined
+    ? item
+    : { ...item, ...readBy({ hide, shown: listed.shown }) }
+}
 
 /**
  * A text of an item for the gate, without these passwords. Where people are hidden from the reader,
@@ -173,7 +183,7 @@ export function cutFor(
   hidden: HiddenFrom,
   most: number
 ): string {
-  const whole = (item[part] ?? "").trim()
+  const whole = (forReader(item, hidden)[part] ?? "").trim()
   return whole.length <= most
     ? whole
     : cutToWords(
@@ -192,7 +202,7 @@ export function withoutHidden(
   item: JudgedText & Titled,
   hidden: HiddenFrom
 ): JudgedText {
-  const { who, about, text, material } = item
+  const { who, about, text, material } = forReader(item, hidden)
   const from =
     who === undefined || !hidden.hide.includes("people")
       ? who

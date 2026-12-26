@@ -38,7 +38,7 @@ import {
 } from "../access/rules"
 import type { AccessLayers } from "../access/rules"
 import { matchesOf } from "../access/topics"
-import { breathe, withoutSecrets } from "../access/text"
+import { SEES_ALL, breathe } from "../access/text"
 import { unitKey } from "../access/units"
 import type { AccessUnit, UnitReader } from "../access/units"
 import { ownersNow } from "../context/owners-time"
@@ -94,17 +94,15 @@ const stayedHere = (error: unknown): boolean =>
           ((error.status >= 400 && error.status < 500) || error.status === 503))
 
 /**
- * The item without the passwords that are a name or an address on it. They are left in it for the
+ * The item without the passwords that hold a name or an address on it. They are left in it for the
  * gate's own stand-ins (`withNamesLeft`), and nobody outside may read one here.
  */
-function withoutLeft({ passwords, ...unit }: AccessUnit): AccessUnit {
-  if (passwords === undefined) return unit
-  const without = (text: string) => withoutSecrets(text, { given: passwords })
-  return {
-    ...unit,
-    ...(unit.about === undefined ? {} : { about: without(unit.about) }),
-    text: without(unit.text),
-  }
+function withoutLeft(unit: AccessUnit): AccessUnit {
+  if (unit.readBy === undefined) return unit
+  const clean = { ...unit, ...unit.readBy(SEES_ALL) }
+  delete clean.readBy
+  delete clean.passwords
+  return clean
 }
 
 export function createAskOutside(deps: {

@@ -93,11 +93,6 @@ export type MaskOptions = Finds & {
    * stranger can call anybody's name a password, and an item must not read differently for it.
    */
   secretsFirst?: true
-  /**
-   * For whoever hands the text on together with the passwords: one that such a name is a part of
-   * stays whole. Cut here, what is left of it could no longer be found by it.
-   */
-  leaveWhole?: true
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
   /**
@@ -720,15 +715,16 @@ function stretchesIn(raw: string, options: MaskOptions) {
   for (const each of all.secrets.filter(isWho))
     asWho.fill(1, each.start, each.end)
   const people = FIRST.indexOf("people")
-  if (options.leaveWhole !== true)
-    for (const each of besideNames(text, who, options))
-      mark(each, FIRST.indexOf("secret"))
+  for (const each of besideNames(text, who, options))
+    mark(each, FIRST.indexOf("secret"))
   const guessed = (i: number) =>
     cover[i] === people && labels[i] === 0 && /\s/u.test(text.charAt(i))
   const planted = plantedIn(text, options.letters)
+  const shows = new Uint8Array(text.length)
   for (const { start, end } of placesOfNames(text, options.shown ?? []))
     // Whoever may be named could still call themselves what a stand-in is.
     if (!planted.some((one) => one.start < end && start < one.end)) {
+      shows.fill(1, start, end)
       for (let i = start; i < end; i++)
         if (cover[i] === people) {
           cover[i] = asWho[i] === 1 ? FIRST.indexOf("secret") : FIRST.length
@@ -738,6 +734,15 @@ function stretchesIn(raw: string, options: MaskOptions) {
       for (let i = start - 1; guessed(i); i--) cover[i] = FIRST.length
       for (let i = end; guessed(i); i++) cover[i] = FIRST.length
     }
+  // A name that shows explains nothing: a password with no other name in it is hidden whole.
+  for (const each of all.secrets.filter(isWho)) {
+    const { start, end } = each
+    if (who.subarray(start, end).every((is, i) => is === 0 || shows[start + i]))
+      for (let i = start; i < end; i++) {
+        cover[i] = FIRST.indexOf("secret")
+        labels[i] = 0
+      }
+  }
 
   const stretches: PrivateStretch[] = []
   for (let i = 0; i < text.length;) {

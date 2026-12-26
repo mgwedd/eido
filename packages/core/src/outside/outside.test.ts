@@ -536,12 +536,32 @@ describe("what the gate is handed", () => {
   )
 
   it.each([
-    ["is a name", "marisol"],
-    ["has a name in it", "correct marisol!7 battery staple"],
-    ["is a name and a year", "Marisol!2024"],
+    ["is a name", "marisol", "is marisol right?"],
+    [
+      "has a name in it",
+      "correct marisol!7 battery staple",
+      "is correct marisol!7 battery staple right?",
+    ],
+    ["is a name and a year", "Marisol!2024", "is Marisol!2024 right?"],
+    // A part of it is found by the words around it, or is a password told by itself.
+    [
+      "has a name in it and reads as a code",
+      "correct marisol!7 battery staple",
+      '"correct marisol!7 battery staple" is the code.',
+    ],
+    [
+      "has a name in it and stands after a login",
+      "correct marisol!7 battery staple",
+      "login: mv / correct marisol!7 battery staple",
+    ],
+    [
+      "has another password and a name in it",
+      "correct marisol!7 battery staple\nThe door password is: battery",
+      "is correct marisol!7 battery staple right?",
+    ],
   ])(
     "invariant: nor one that %s, all of it, wherever the thread repeats it",
-    async (_, password) => {
+    async (_, password, repeated) => {
       letters(
         {
           id: "a",
@@ -552,8 +572,8 @@ describe("what the gate is handed", () => {
           id: "b",
           threadId: "t",
           from: "Marisol Vane",
-          subject: `Is ${password} right?`,
-          body: `The survey: is ${password} right?`,
+          subject: repeated,
+          body: `The survey: ${repeated}`,
         }
       )
       for (const hide of [[], ["people"]] satisfies AccessHide[][]) {

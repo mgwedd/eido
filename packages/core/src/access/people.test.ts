@@ -505,19 +505,45 @@ describe("a password that is somebody's name", () => {
     }
   )
 
-  it.each(places)(
-    "invariant: said %s is hidden whole where people show and it has more in it than the name",
-    async (_, more) => {
-      const said = "Is correct whitlock!7 battery staple right at ten?"
+  it.each([
+    [
+      "in another mail",
+      "Is correct whitlock!7 battery staple right at ten?",
+      {},
+    ],
+    ...[
+      "Is correct whitlock!7 battery staple right at ten?",
+      // A part of it is found by the words around it.
+      '"correct whitlock!7 battery staple" is the code at ten.',
+      "At ten. login: dana / correct whitlock!7 battery staple",
+    ].map((said) => ["in the same thread", said, { thread: "t1" }] as const),
+  ] as const)(
+    "invariant: one said %s with more in it than the name is hidden whole where that name shows: %j",
+    async (_, said, more) => {
       const from = { ...more, body: said }
       const password = "correct whitlock!7 battery staple"
-      const shown = await given(password, [], from)
-      expect(shown.text).toBe("Is [hidden] right at ten?")
-      expect(shown.summary).not.toMatch(/whitlock|battery|!7/iu)
-      // Where people are hidden, it reads as it would had the name in it been a wrong guess.
-      expect((await given(password, hidden, from)).text).toBe(
-        "Is correct whitlock[hidden] battery staple right at ten?"
+      const parts = /whitlock!|correct|battery|staple|!7/iu
+      for (const shown of [
+        await given(password, [], from),
+        await given(password, ["people"], { ...from, groups: [dana] }),
+      ]) {
+        expect(shown.text).toContain("[hidden]")
+        expect(shown.text).not.toMatch(parts)
+        expect(shown.summary).not.toMatch(parts)
+      }
+      // Where people are hidden, it says nothing of whether the name in it was a right guess.
+      const right = await given(password, hidden, from)
+      const wrong = await given(
+        password.replace("whitlock", "seabright"),
+        hidden,
+        from
       )
+      expect([right.who, right.text, right.length, right.summary]).toEqual([
+        wrong.who,
+        wrong.text,
+        wrong.length,
+        wrong.summary,
+      ])
     }
   )
 
