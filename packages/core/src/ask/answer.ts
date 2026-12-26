@@ -1,3 +1,12 @@
+import { ACCESS_PARTIES } from "@eido/schemas"
+import type { AskReader } from "@eido/schemas"
+import type {
+  AskResult,
+  OnlyFailure,
+  OutsideAnswer,
+  OutsideTurn,
+} from "./types"
+
 // Pure post-processing of the model's answer. Every number and every citation the response
 // reports is decided here, by code.
 
@@ -19,6 +28,47 @@ export function coverageLabel(
   return readPartially === 0
     ? full
     : `${full} and passages of ${formatCount(readPartially)}`
+}
+
+const partyName = (party: string): string =>
+  ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? party
+
+const ONLY_FAILURES: Readonly<Record<OnlyFailure, string>> = {
+  not_asked: ", and it could not be asked.",
+  not_all: ", and not all of what was found could be got ready for it.",
+  no_answer: ". It was asked and did not answer.",
+  key_refused: ", and it refused your key.",
+  no_use: ". It was asked and gave no usable answer.",
+}
+
+/** Why a question has no answer when only one reader may give it and it gave none. */
+export const onlyReason = (party: string, why: OnlyFailure): string =>
+  `Your rules let only ${partyName(party)} answer this${ONLY_FAILURES[why]}`
+
+/** Who read how many items, for the result. */
+export const readerOf = ({
+  party,
+  model,
+  tags,
+}: {
+  party: string
+  model?: string | undefined
+  tags: readonly string[]
+}): AskReader => ({
+  party,
+  ...(model === undefined ? {} : { model }),
+  items: tags.length,
+})
+
+/** The result, with every reader that was sent items for it and did not write it. */
+export function withAlsoAsked(
+  result: AskResult,
+  turn: Pick<OutsideTurn, "sent"> | undefined
+): AskResult {
+  const others = (turn?.sent ?? []).filter(
+    ({ party }) => party !== result.readBy?.party
+  )
+  return others.length === 0 ? result : { ...result, alsoAsked: others }
 }
 
 /** The answer for a plan with no matches, written by code. */
@@ -112,10 +162,30 @@ const ABSENCE = [
   /\bnothing\s+(like\s+that\s+)?(ever\s+)?(happened|occurred)\b/i,
 ]
 
+/** True when the text says that the messages do not hold the answer. */
+export function saysNoMatch(text: string): boolean {
+  return /\bno\s+match(?:es)?\s+(?:was\s+|were\s+)?found\b/i.test(text)
+}
+
 /** True when the text claims that something never happened, rather than that nothing matched. */
 export function claimsAbsence(text: string): boolean {
   return ABSENCE.some((re) => re.test(text))
 }
+
+/** Whether an answer names one of the items its writer was given. */
+const cites = (text: string, tags: readonly string[]): boolean =>
+  checkTags(text, new Set(tags)).cited.length > 0
+
+/** Whether an answer says something, and says where from. */
+export const saysWhere = (text: string, tags: readonly string[]): boolean =>
+  !saysNoMatch(text) && !claimsAbsence(text) && cites(text, tags)
+
+export const isGoodAnswer = ({ text, tags }: OutsideAnswer): boolean =>
+  saysWhere(text, tags)
+
+/** Whether an answer can stand when nobody else may give one: "no match found" is one too. */
+export const isUsableAnswer = ({ text, tags }: OutsideAnswer): boolean =>
+  saysNoMatch(text) || cites(text, tags)
 
 // Owner data a reply could state: mail, calendar, files, to-dos and what they hold.
 const DATA_NOUN =

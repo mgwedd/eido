@@ -3,6 +3,7 @@ import type {
   AskCitation as SchemaAskCitation,
   AskCoverage as SchemaAskCoverage,
   AskFound,
+  AskReader,
   CoreApiAskResponse,
 } from "@eido/schemas"
 import type { Period, SearchHit } from "../index/search"
@@ -71,13 +72,6 @@ export interface AskRoutingDeps {
   /** Answers a chat route. Unset, a chat route is answered by search, as before routing. */
   chat?: AskChatHandler
   /**
-   * Whether a signed assignment sends `ask.plan` to a vendor. When it does, a search route runs
-   * the plan step on the assigned model, as an unrouted turn does, and the router only picks the
-   * route. An assignment to a model on this Mac does not count: the router's call has already
-   * written the plan, and a second one would only add a wait. Unset or failing, the router's plan is used.
-   */
-  planAssigned?: () => Promise<boolean>
-  /**
    * Proposes intents for a propose route (#1295): the owner's question goes to the gate's approval
    * queue and nothing runs. Called only for an owner turn (`settings.role`), after the routing job,
    * since the proposer runs jobs of its own on the queue. Unset, a propose route runs the search.
@@ -85,8 +79,7 @@ export interface AskRoutingDeps {
   propose?: AskProposer
   /**
    * The conversation so far, for the router only (#1293): recent raw turns and the stored digest.
-   * It goes into the local `ask.route` call and nowhere else; the plan step never sees it, so
-   * when a signed assignment sends `ask.plan` to a bucket no prior turn leaves the Mac.
+   * It goes into the local `ask.route` call and nowhere else.
    */
   history?: RouteHistory
 }
@@ -116,10 +109,96 @@ export interface OpenHits {
   spelled: ReadonlySet<string>
 }
 
+/** One item the Mac found for a question, by its tag and document. */
+export interface OutsideSource {
+  /** Without brackets: `M2`. */
+  tag: string
+  documentId: string
+  /** The passages the Mac's own prompt holds of it. Left out, the prompt holds all of it. */
+  passages?: readonly string[]
+}
+
+/** What an AI outside eido answered (ADR 0012). */
+export interface OutsideAnswer {
+  party: string
+  model?: string
+  /** As it came, with stand-ins such as PERSON_QKXWZT for the details that stayed on the Mac. */
+  text: string
+  /** It stopped at the most words an answer may have. */
+  cutShort: boolean
+  /** The tags of the items it was given. */
+  tags: readonly string[]
+  /**
+   * How many of the Mac's sources those items hold: every word of, and a part of. A day of texts
+   * is one item and several sources.
+   */
+  read: { inFull: number; partially: number }
+  /** Puts the details back. */
+  putBack: (text: string) => string
+}
+
+/** Why the one reader that may answer did not. */
+export type OnlyFailure =
+  /** It has no key or model, the gate refused, or its time was up before it was asked. */
+  | "not_asked"
+  /** Not everything the Mac found could be got ready for it. */
+  | "not_all"
+  | "no_answer"
+  | "key_refused"
+  /** Its answer names no source and does not say that nothing was found. */
+  | "no_use"
+
+/** The outside readers the owner's rules open something of one question's items to. */
+export interface OutsideTurn {
+  /**
+   * One that answers in the Mac's place. `unavailable` names a reader that alone may answer and
+   * did not; undefined leaves the question to the Mac. Absent when no reader goes ahead of it.
+   */
+  before?: () => Promise<
+    | {
+        answer: OutsideAnswer
+        /** Nobody else may answer. */
+        alone: boolean
+      }
+    | { unavailable: string; why: OnlyFailure }
+    | undefined
+  >
+  /** One that answers after the Mac could not. */
+  after: () => Promise<OutsideAnswer | undefined>
+  /** The readers that were sent items so far, whatever became of their answers. */
+  sent: readonly AskReader[]
+}
+
+/** One question of the owner's, with what the Mac found for it. */
+export interface OutsideQuestion {
+  question: string
+  sources: readonly OutsideSource[]
+  /** The words it was searched by. */
+  terms: ReadonlySet<string>
+  /**
+   * The conversation has earlier turns, which no AI outside is told. The Mac knows what a question
+   * such as "and the other one?" is about, so a reader that may only go first goes after it.
+   */
+  followUp: boolean
+  now: Date
+  /** The owner's IANA time zone: what a reader is told of a date or a time is on their clock. */
+  timezone: string
+  signal: AbortSignal | undefined
+}
+
+/** Asks an AI outside eido where the owner's rules say so (`createAskOutside`). */
+export interface AskOutside {
+  /** Undefined when the rules open none of these items to any of them. */
+  open: (asked: OutsideQuestion) => Promise<OutsideTurn | undefined>
+}
+
 export interface AskDeps {
   /** The index (`openIndex`). */
   db: DatabaseSync
-  /** The shared inference queue; the whole ask runs as one foreground job. */
+  /**
+   * The shared inference queue. An ask runs as one foreground job, which it gives back while an AI
+   * outside eido is asked.
+   */
   queue: InferenceQueue
   /**
    * The one input cap for each Ask model request, in estimated tokens. The answer request's
@@ -165,7 +244,7 @@ export interface AskDeps {
    * Stops the turn: a queued job is dropped, a running model call is cut off, nothing more is
    * proposed, and `ask` rejects with the signal's reason. A turn whose proposal the gate had
    * accepted by then cannot be taken back, so it ends as any other, with what was proposed. A stop
-   * is not a model failure, so no other provider is tried.
+   * is not a poor answer, so no AI outside eido is asked after it.
    */
   signal?: AbortSignal
   /**
@@ -183,8 +262,7 @@ export interface AskDeps {
    * Hears the answer step's text as the local model writes it, for a streamed response. The text
    * is provisional: counts are filled in and citation tags are left out, and the returned
    * `AskResult` replaces it. Never called for a result built by code (no match, refused, settings
-   * mode) or when a remote or Apple provider wrote the answer; an answer that falls back to the
-   * local model is heard.
+   * mode) or for an answer that an AI outside eido wrote.
    */
   onText?: (delta: string) => void
   /**
@@ -195,6 +273,12 @@ export interface AskDeps {
    * search.
    */
   routing?: AskRoutingDeps
+  /**
+   * Set for a question the owner typed: where their rules say so, an AI outside eido answers it
+   * from the items the Mac found. A remote assistant's question (`fenceQuestion`) and the
+   * assistant role never use it.
+   */
+  outside?: AskOutside
   /**
    * The question came from a remote assistant through the gate (#1338), not from the owner: it
    * is fenced as material in the plan and answer prompts, and the notes lookup, settings mode and

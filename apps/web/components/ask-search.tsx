@@ -225,7 +225,13 @@ function Turn({
       ) : turn.role === "summary" ? (
         <CondensedText label="Summary" text={turn.text} />
       ) : (
-        <PlainReply text={turn.text}>
+        <PlainReply
+          text={turn.text}
+          cites={turn.sources.length > 0}
+          route={turn.route}
+          readBy={turn.readBy}
+          alsoAsked={turn.alsoAsked}
+        >
           <SourceLabels sources={turn.sources} />
         </PlainReply>
       )}

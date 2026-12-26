@@ -4,7 +4,11 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import {
   ACCESS_PARTIES,
+  accessRulesProblem,
   opensAccess,
+  LEAST_TO_ASK,
+  WHEN_WORDS,
+  type AccessWhen,
   type GateAccessLine,
   type GateAccessRules,
   type GateAccessView,
@@ -1488,7 +1492,8 @@ describe("the graph's question and its room", () => {
       await click(node("eido"))
       await click(node("area:docs"))
       expect(caption()).toBe("Who gets Documents?")
-      expect(lines()).toHaveLength(ACCESS_PARTIES.length)
+      // eido and Claude: a model that gets nothing is not drawn.
+      expect(lines()).toEqual(["open", "open"])
       expect(node("claude").textContent).toBe("ClaudeShort summary")
     })
 
@@ -1721,6 +1726,253 @@ describe("the test", () => {
       "Nothing. Not even that it exists."
     )
     expect(onTry.mock.calls[0]?.[1].aborted).toBe(true)
+  })
+})
+
+describe("a model eido can ask", () => {
+  const parties = () =>
+    all('[data-column="party"]').map((one) => one.getAttribute("data-node"))
+  const rules = (see = 45) =>
+    accessRules({
+      edition: 2,
+      lines: [{ party: "openai", thing: "area:email", see, hide: ["numbers"] }],
+    })
+  const start = { thing: "area:email", party: "openai" }
+
+  test("is drawn once a rule names it, and can be picked wherever a party is", async () => {
+    render()
+    expect(parties()).toEqual(["eido", "claude"])
+    await openBlank("party")
+    expect(options().map((one) => one.textContent)).toEqual([
+      "eido",
+      "Claude",
+      "Apple’s model",
+      "Proton Lumo",
+      "Anthropic",
+      "OpenAI",
+      "Gemini",
+    ])
+    await pickIn("party", "Gemini")
+    expect(parties()).toEqual(["eido", "claude", "gemini"])
+    await click(node("claude"))
+    expect(parties()).toEqual(["eido", "claude"])
+    await click(button("Guide me"))
+    await click(choice("Proton Lumo"))
+    expect(choice("Proton Lumo").getAttribute("aria-pressed")).toBe("true")
+    render(accessView({ rules: rules(), hash: "d".repeat(64) }))
+    expect(parties()).toEqual(["eido", "claude", "openai"])
+  })
+
+  test("has no say in what may be done, and one in when it is asked", async () => {
+    render(accessView({ rules: rules() }), { start })
+    expect(() => slider("May act")).toThrow()
+    expect(document.body.textContent).not.toContain(
+      "can’t change anything here"
+    )
+    expect(choice(WHEN_WORDS.fails).getAttribute("aria-pressed")).toBe("true")
+    expect(sentence()).toMatch(
+      /and eido asks it only when my Mac’s answer isn’t good enough\.$/
+    )
+    await click(choice(WHEN_WORDS.first))
+    expect(sentence()).toContain("and eido asks it before my Mac")
+    expect(bar()?.textContent).toContain(
+      "Email for OpenAI: asked before your Mac"
+    )
+    expect(strength()).toBe("passkey")
+    // The sentence changes the same line.
+    await pickIn("when", WHEN_WORDS.only)
+    expect(choice(WHEN_WORDS.only).getAttribute("aria-pressed")).toBe("true")
+    await click(confirm())
+    expect(draft().lines).toEqual([
+      {
+        party: "openai",
+        thing: "area:email",
+        see: 45,
+        hide: ["numbers"],
+        when: "only",
+      },
+    ])
+  })
+
+  /** The rule on screen, with when it is asked. */
+  const askedWhen = (when: AccessWhen) => {
+    const of = rules()
+    return { ...of, lines: of.lines.map((line) => ({ ...line, when })) }
+  }
+  const LEAVES = "What OpenAI reads leaves your Mac"
+
+  test("asked in place of the Mac rather than before it opens, and says that it leaves the Mac", async () => {
+    render(accessView({ rules: askedWhen("first") }), { start })
+    await click(choice(WHEN_WORDS.only))
+    expect(changes()[0]).toBe("Email for OpenAI: asked in place of your Mac")
+    expect(bar()?.textContent).toContain(LEAVES)
+    expect(confirm().textContent).toBe("Allow with passkey")
+    await act(() => vi.advanceTimersByTimeAsync(READ_OUT_MS))
+    expect(document.querySelector("[data-read-out]")?.textContent).toBe(
+      "Opens: Email for OpenAI, asked in place of your Mac. Needs your passkey."
+    )
+  })
+
+  test("asked before the Mac rather than in its place closes on a tap", async () => {
+    render(accessView({ rules: askedWhen("only") }), { start })
+    await click(choice(WHEN_WORDS.first))
+    expect(changes()).toEqual(["Email for OpenAI: asked before your Mac"])
+    expect(confirm().textContent).toBe("Save")
+    await act(() => vi.advanceTimersByTimeAsync(READ_OUT_MS))
+    expect(document.querySelector("[data-read-out]")?.textContent).toBe(
+      "Closes: Email for OpenAI, asked before your Mac."
+    )
+    // Beside something that opens it is less.
+    key(slider("Main dial"), "End")
+    await click(button(/^See all/))
+    expect(document.body.textContent).toContain("Also less: Email for OpenAI.")
+  })
+
+  test("a sender anyone can be has it asked no more than the area, and says why the rest is off", async () => {
+    const area = askedWhen("first")
+    render(
+      accessView({
+        rules: {
+          ...area,
+          groups: [...area.groups, NEW],
+          lines: [
+            ...area.lines,
+            {
+              party: "openai",
+              thing: "group:email/new",
+              see: 30,
+              hide: ["numbers"],
+              when: "first",
+            },
+          ],
+        },
+      }),
+      { start: { thing: "group:email/new", party: "openai" } }
+    )
+    const why =
+      "The rest are off. Anyone can be this, so it’s asked no more than your Email rule says."
+    expect(choice(WHEN_WORDS.only).disabled).toBe(true)
+    const group = choice(WHEN_WORDS.only).closest('[role="group"]')
+    expect(
+      document.getElementById(group?.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe(why)
+    await openBlank("when")
+    expect(
+      options().map((one) => one.getAttribute("aria-disabled") === "true")
+    ).toEqual([false, false, true])
+    const menu = options()[0]?.parentElement
+    expect(
+      document.getElementById(menu?.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe(why)
+    // Less than the area is kept.
+    await pickIn("when", WHEN_WORDS.fails)
+    expect(choice(WHEN_WORDS.fails).getAttribute("aria-pressed")).toBe("true")
+    expect(confirm().textContent).toBe("Save")
+  })
+
+  test("a test for one party never shows under another's name", async () => {
+    render(accessView({ rules: rules() }), {
+      start: { thing: "area:email", party: "claude" },
+    })
+    await settle()
+    expect(document.body.textContent).toContain("Visit on Tuesday")
+    onTry.mockReturnValue(new Promise(() => undefined))
+    await click(node("openai"))
+    expect(document.body.textContent).not.toContain("Visit on Tuesday")
+    await settle()
+    expect(lastTry().party).toBe("openai")
+    expect(document.body.textContent).not.toContain("Visit on Tuesday")
+  })
+
+  test.each([
+    ["nothing", 0],
+    ["only a count", LEAST_TO_ASK - 1],
+  ])("that gets %s has no time to be asked, and says why", (_, see) => {
+    render(accessView({ rules: rules(see) }), { start })
+    for (const words of Object.values(WHEN_WORDS)) {
+      expect(choice(words).disabled).toBe(true)
+      expect(choice(words).getAttribute("aria-pressed")).toBe("false")
+    }
+    const group = choice(WHEN_WORDS.first).closest('[role="group"]')
+    expect(
+      document.getElementById(group?.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe("Not asked. To answer, it has to get at least who and when.")
+    expect(document.querySelector('[data-blank="when"]')).toBeNull()
+    expect(sentence()).not.toContain("eido asks it")
+  })
+
+  test("that gets who and when can be asked", () => {
+    render(accessView({ rules: rules(LEAST_TO_ASK) }), { start })
+    expect(choice(WHEN_WORDS.first).disabled).toBe(false)
+    expect(document.body.textContent).not.toContain("Not asked.")
+    expect(sentence()).toContain("and eido asks it only when")
+  })
+
+  test("the stop takes all it gets, and never offers to end to-do changes that are not its own", async () => {
+    const carried: GateAccessView["carried"] = [
+      { kind: "things.update_todo", act: 2 },
+    ]
+    render(accessView({ rules: rules(), carried }), { start })
+    await click(button("Stop all email for OpenAI"))
+    expect(onSave.mock.lastCall?.[1]).toBe("tap")
+    expect(draft().lines).toEqual([
+      {
+        party: "openai",
+        thing: "area:email",
+        see: 0,
+        hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+      },
+    ])
+    await click(node("area:todos"))
+    await click(node("openai"))
+    expect(sentence()).toMatch(/^OpenAI gets nothing from to-dos/)
+    expect(has("Stop all to-dos for OpenAI")).toBe(false)
+    await click(node("claude"))
+    expect(has("Stop all to-dos for Claude")).toBe(true)
+  })
+
+  test("the guide asks how much and when", async () => {
+    render()
+    await click(button("Guide me"))
+    await click(choice("Anthropic"))
+    for (let step = 0; step < 3; step += 1) await click(button("Next"))
+    expect(document.activeElement?.textContent).toBe(
+      "How much should Anthropic get, and when?"
+    )
+    expect(sentence()).toMatch(/^Anthropic gets nothing from email/)
+  })
+
+  test("the test shows how the one item would be sent, as text, and says the question goes too and nothing was sent", async () => {
+    const sends =
+      '[M1]\n<item id="example">\nFrom or with: PERSON_ABCDEF\n\n<img src="https://example.invalid/x.png"> [a](https://example.invalid)\n</item id="example">'
+    onTry.mockResolvedValue({
+      status: "ready",
+      answer: tryAnswer({ sends, act: 0, readFrom: "area:email" }),
+    })
+    render(accessView({ rules: rules() }), { start })
+    await settle()
+    const block = document.querySelector("pre")
+    expect(block?.textContent).toBe(sends)
+    expect(block?.children).toHaveLength(0)
+    // It scrolls, so the keyboard reaches it, and it has a name there.
+    expect(block?.tabIndex).toBe(0)
+    expect(block?.getAttribute("role")).toBe("region")
+    expect(
+      document.getElementById(block?.getAttribute("aria-labelledby") ?? "")
+        ?.textContent
+    ).toBe("How this item would be sent")
+    expect(block?.nextElementSibling?.textContent).toBe(
+      "Your question is sent too, with the same details hidden. This is a test. Nothing was sent."
+    )
+  })
+
+  test("the test of anyone else shows no such block", async () => {
+    render()
+    await settle()
+    expect(document.querySelector("pre")).toBeNull()
   })
 })
 
@@ -2274,7 +2526,24 @@ describe("invariant: opening takes the passkey, and closing never does", () => {
         if (one === undefined) throw new Error("nothing to pick from")
         return one
       }
-      const saved = accessRules({ dial: pick([0, 1, 2, 3, 4, 5]) })
+      const saved = accessRules({
+        edition: pick([1, 2]),
+        dial: pick([0, 1, 2, 3, 4, 5]),
+        lines: [
+          ...accessRules().lines,
+          {
+            party: "openai",
+            thing: "area:email",
+            see: 45,
+            hide: ["numbers"],
+            ...pick([
+              {},
+              { when: "first" as const },
+              { when: "only" as const },
+            ]),
+          },
+        ],
+      })
       render(accessView({ rules: saved }))
       const KEYS = ["Home", "End", "ArrowLeft", "ArrowRight", "PageUp"]
       for (let step = 0; step < 12; step += 1) {
@@ -2299,7 +2568,7 @@ describe("invariant: opening takes the passkey, and closing never does", () => {
           const free = all<HTMLButtonElement>("button").filter(
             (one) =>
               !one.disabled &&
-              /^(Account numbers|Amounts|Names|Sensitive subjects|Reset .*|Close access|Undo|Money|Texts|Remove .*)$/.test(
+              /^(Account numbers|Amounts|Names|Sensitive subjects|Reset .*|Close access|Undo|Money|Texts|Remove .*|Only when my Mac.*|Before my Mac.*|In place of my Mac.*)$/.test(
                 one.getAttribute("aria-label") ?? one.textContent
               )
           )
@@ -2309,6 +2578,7 @@ describe("invariant: opening takes the passkey, and closing never does", () => {
         const label = confirm().textContent
         const said = strength()
         await click(confirm())
+        expect(accessRulesProblem(draft())).toBeUndefined()
         const opens = opensAccess(
           [saved],
           [draft()],

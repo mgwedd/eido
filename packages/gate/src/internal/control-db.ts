@@ -567,6 +567,37 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
      'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
      'egress_allowed');`,
+  // The access rules decide what an AI outside eido reads (ADR 0012). A call's row says which one
+  // was asked, what opened the items, how many there were and how many details were hidden.
+  // A call has two rows: one with outcome `started`, written before anything is sent, and one that
+  // names it in `started_seq` and says how it ended. A refusal, or a prompt handed to core for
+  // Apple's model, is one row.
+  // The model of each provider is a plain choice: it opens nothing, so it is not signed.
+  // The index is the one above without the rows that say how a call ended: the page of the `actions`
+  // view shows them on the row of the call.
+  `ALTER TABLE inference_remote_calls ADD COLUMN party TEXT;
+   ALTER TABLE inference_remote_calls ADD COLUMN rules TEXT;
+   ALTER TABLE inference_remote_calls ADD COLUMN items INTEGER;
+   ALTER TABLE inference_remote_calls ADD COLUMN hidden INTEGER;
+   ALTER TABLE inference_remote_calls ADD COLUMN started_seq INTEGER REFERENCES inference_remote_calls (audit_seq);
+   CREATE UNIQUE INDEX inference_remote_calls_started ON inference_remote_calls (started_seq);
+   CREATE TABLE outside_models (
+     vendor TEXT PRIMARY KEY,
+     model  TEXT NOT NULL
+   ) STRICT;
+   CREATE TABLE inference_ended_dismissed (
+     singleton    INTEGER PRIMARY KEY CHECK (singleton = 1),
+     dismissed_at TEXT NOT NULL
+   ) STRICT;
+   DROP INDEX audit_log_actions;
+   CREATE INDEX audit_log_actions ON audit_log (seq) WHERE action NOT IN (
+     'things.read.lists', 'things.read.items', 'things.read.projects', 'things.read.areas',
+     'things.read.tags', 'messages.read.sync', 'messages.read.present',
+     'messages.read.conversations', 'messages.read.people', 'mail.read.folders', 'mail.read.state', 'mail.read.messages',
+     'mail.read.flags', 'mail.read.entries', 'apple.read.list_calendars',
+     'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
+     'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
+     'egress_allowed', 'inference.remote.ended');`,
   // For a proposal of a remote assistant (ADR 0025). `wording` tells what it wrote from anything
   // else when it named people by their stand-ins, NULL otherwise: two proposals are the same only
   // when this is too. It is a hash made with the key of the sealed file. `written` holds the texts

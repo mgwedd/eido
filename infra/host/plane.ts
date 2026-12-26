@@ -11,6 +11,7 @@
 import { parsePort } from "../tailscale/serve-routes.ts"
 import {
   buildStackConfig,
+  smallLlamaPort,
   stackDirOf,
   SUPERVISOR_DIR_NAME,
   SUPERVISOR_SOCKET_NAME,
@@ -365,6 +366,8 @@ export type PlanePorts = {
   core: number
   /** llama-server on 127.0.0.1, when core is configured to use it. */
   llama?: number
+  /** The second, smaller model's llama-server on 127.0.0.1, when one is set. */
+  llamaSmall?: number
   /** The gate's read egress proxy on 127.0.0.1, when a read connector is set up. */
   egress?: number
 }
@@ -382,7 +385,7 @@ export function coreProfile(
   ports: PlanePorts,
   inferenceSocket?: string
 ): string {
-  const outbound = [ports.llama, ports.egress]
+  const outbound = [ports.llama, ports.llamaSmall, ports.egress]
     .filter((port) => port !== undefined)
     .map(
       (port) =>
@@ -410,8 +413,8 @@ export function coreProfile(
 export { parserProfile }
 
 /**
- * The pf anchor: the data-plane user may open TCP to the egress proxy and llama-server on
- * 127.0.0.1 and nothing else, and may send no UDP. Rules match the numeric uid, so the file
+ * The pf anchor: the data-plane user may open TCP to the egress proxy, llama-server and, when
+ * there is one, the small model's llama-server on 127.0.0.1 and nothing else, and may send no UDP. Rules match the numeric uid, so the file
  * parses before the user exists. The TCP block matches only a connection's first packet (SYN
  * without ACK): core's replies on connections others open to it (tailscale serve) carry ACK and
  * pass, since macOS's default ruleset keeps no state for them. The parser user's rules follow:
@@ -421,7 +424,7 @@ export { parserProfile }
  */
 export function pfAnchor(layout: PlaneLayout, ports: PlanePorts): string {
   const uid = String(layout.ids.dataUid)
-  const allowed = [ports.egress, ports.llama]
+  const allowed = [ports.egress, ports.llama, ports.llamaSmall]
     .filter((port) => port !== undefined)
     .map(String)
   const pass =
@@ -500,9 +503,11 @@ export function planePorts(
   egressPort: number | undefined
 ): PlanePorts {
   const llama = portOf(input.settings, "EIDO_LLAMA_PORT")
+  const llamaSmall = smallLlamaPort(input.settings)
   return {
     core: core.port,
     ...(llama === undefined ? {} : { llama }),
+    ...(llamaSmall === undefined ? {} : { llamaSmall }),
     ...(egressPort === undefined ? {} : { egress: egressPort }),
   }
 }

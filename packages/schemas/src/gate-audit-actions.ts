@@ -84,7 +84,11 @@ const LABELS = {
   // The network.
   egress_allowed: "Fetched data from a connected service",
   egress_refused: "Blocked a request to a service",
-  "inference.remote": "Asked a remote AI model",
+  "inference.remote": "Asked an outside AI",
+  "inference.remote.refused": "Did not ask an outside AI",
+  "inference.remote.ended": "A question to an outside AI ended",
+  "inference.models.listed": "Asked a provider which models your key may use",
+  "inference.model.set": "Chose a provider's model",
   "pass.read": "Looked up an AI model key in your password manager",
   // Connectors.
   "connector.connected": "Connected",
@@ -142,6 +146,7 @@ const LABELS = {
   "inference.routes.changed": "You changed which AI models are used",
   "inference.key.set": "You saved an AI model key",
   "inference.key.remove": "You removed an AI model key",
+  "inference.ended.dismissed": "You cleared the list of AI routes that ended",
   "settings.tools.changed": "You changed what the chat may do to your settings",
   "settings.tool_call.ok": "The chat used a settings tool",
   "settings.tool_call.proposed": "The chat suggested a settings change",
@@ -349,9 +354,10 @@ export function gateAuditActionLabel(action: string): string | undefined {
 }
 
 /**
- * The rows the `actions` view of the audit page leaves out: background reads that worked, and
- * requests to a connected service that it answered. A read that was refused or failed is another
- * action and stays in. `things.read.items.not_found` is Things answering that a to-do is gone.
+ * The rows the `actions` view of the audit page leaves out: background reads that worked, requests
+ * to a connected service that it answered, and how a question to an outside AI ended, which the row
+ * of the question says itself. A read that was refused or failed is another action and stays in.
+ * `things.read.items.not_found` is Things answering that a to-do is gone.
  *
  * The gate's partial index `audit_log_actions` holds exactly the other rows. A change here needs a
  * migration that builds the index again; a gate test fails until it has one.
@@ -360,4 +366,5 @@ export const GATE_AUDIT_READ_ACTIONS: readonly GateAuditAction[] = [
   ...(Object.keys(READS) as ReadAction[]),
   "things.read.items.not_found",
   "egress_allowed",
+  "inference.remote.ended",
 ]

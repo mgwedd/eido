@@ -2,6 +2,7 @@ import {
   ACCESS_PARTIES,
   type GateAccessGroup,
   type GateAccessRules,
+  isModelParty,
 } from "@eido/schemas"
 import { removeGroup, saveGroup } from "@/lib/access/draft"
 import {
@@ -15,11 +16,14 @@ import {
 // The people and companies whose real name always shows (ADR 0025): a flag on a group of the access
 // rules. This only changes the rules; showing a name is opening, which the owner signs.
 
-/** Everyone outside the Mac who reads, by name: "Claude". */
+/**
+ * Everyone outside the Mac who gets a steady stand-in, or a listed name, by name: "Claude". An AI
+ * model eido asks gets neither, but a stand-in made for that one question (ADR 0012).
+ */
 export const READERS = new Intl.ListFormat("en").format(
-  ACCESS_PARTIES.filter(({ reads, zone }) => reads && zone !== "mac").map(
-    ({ name }) => name
-  )
+  ACCESS_PARTIES.filter(
+    ({ id, reads, zone }) => reads && zone !== "mac" && !isModelParty(id)
+  ).map(({ name }) => name)
 )
 
 export const readerName = (party: string): string =>

@@ -618,6 +618,30 @@ describe("invariant: an event's notes", () => {
     const { status, prompt } = await asked(80, ["when"])
     expect(status).toBe("answered")
     expect(prompt).not.toMatch(/Fern Road|greenhouse key/)
+    const every = await asked(100, ["when"])
+    expect(every.prompt).toContain("greenhouse key")
+    expect(every.prompt).not.toContain("Fern Road")
+    // Stored before eido could tell its place from its notes, so it gives neither.
+    event({ uid: "e2", title: "Fence inspection", detailsKnown: false })
+    const old = await asked(100, ["when"], "fence")
+    expect(old.status).toBe("answered")
+    expect(old.prompt).toContain("Fence inspection")
+    expect(old.prompt).not.toMatch(/Fern Road|greenhouse key/)
+  })
+
+  it("give nothing of a title where the place is too long to look for", async () => {
+    const long = `Quarry Hall North\n${"Dial in by phone. ".repeat(80)}`
+    event({ title: "Quarry Hall North inspection", location: long })
+    for (const see of [60, 100]) {
+      const { prompt } = await asked(see, ["when"])
+      expect(prompt).not.toMatch(/Quarry|Dial/)
+    }
+  })
+
+  it("give no rest of a password that has the place in it", async () => {
+    event({ notes: "The door password is Fern Road Velvet Lantern" })
+    for (const hide of [[], ["when"]] satisfies AccessHide[][])
+      expect((await asked(100, hide)).prompt).not.toMatch(/velvet|lantern/i)
   })
 
   it("stay out when they were stored before they could be told from the place", async () => {

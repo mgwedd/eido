@@ -25,6 +25,9 @@ import {
   ACCESS_EDITIONS,
   ACCESS_HIDES,
   dialLevel,
+  LATEST_EDITION,
+  MODEL_PARTIES,
+  mostAct,
 } from "./model"
 import { isListed, namesShown } from "./people"
 import type { KnownPerson } from "./people"
@@ -628,6 +631,7 @@ describe("the main dial", () => {
       )
     ).toEqual([
       "80bb6612206c9d8e990f815b4656a0644972535b751f81c4a9cbf4f76edbb4c2",
+      "b9656b83a7bd612db211c2aa73e8a87dbe8544a73631a262f9dfcb581094fdb1",
     ])
   })
 
@@ -1231,6 +1235,135 @@ describe("accessRulesProblem", () => {
   })
 })
 
+describe("AI models eido can ask", () => {
+  const everywhere = ACCESS_EDITIONS.flatMap((ticks, at) =>
+    ticks.flatMap((_, dial) =>
+      ACCESS_AREAS.map((area) => ({ edition: at + 1, dial, area }))
+    )
+  )
+  const own = (extra: Partial<GateAccessLine>): GateAccessRules => ({
+    edition: LATEST_EDITION,
+    dial: 0,
+    groups: [],
+    lines: [
+      {
+        party: "anthropic",
+        thing: "area:email",
+        see: 100,
+        hide: [],
+        ...extra,
+      },
+    ],
+  })
+  const at = { area: "email", groups: [] } as const
+
+  it("invariant: no dial setting opens a model outside the Mac", () => {
+    for (const { id, zone } of MODEL_PARTIES)
+      if (zone === "outside")
+        for (const { area, ...rules } of everywhere)
+          expect(dialLevel(rules, area, id).see, id).toBe(0)
+  })
+
+  it("invariant: the dial opens Apple's model at its widest setting alone, and nothing sensitive", () => {
+    const open = everywhere.filter(
+      ({ area, ...rules }) => dialLevel(rules, area, "apple").see > 0
+    )
+    expect(open.map(({ edition, dial }) => [edition, dial])).toEqual(
+      ACCESS_AREAS.map(() => [2, 5])
+    )
+    for (const { area, ...rules } of open)
+      expect(dialLevel(rules, area, "apple").hide).toContain("sensitive")
+  })
+
+  it("changes nothing, whatever a line says", () => {
+    for (const { id } of MODEL_PARTIES)
+      for (const area of ACCESS_AREAS) expect(mostAct(id, area)).toBe(0)
+    expect(accessRulesProblem(own({ act: 1 }))).toMatch(/can only read/)
+    expect(accessRulesProblem(own({ act: 0 }))).toBeUndefined()
+  })
+
+  it("is asked when the Mac's answer is not good enough, unless the line says otherwise", () => {
+    expect(decide([own({})], at, "anthropic").when).toBeUndefined()
+    expect(decide([own({ when: "first" })], at, "anthropic").when).toBe("first")
+    expect(accessRulesProblem(own({ when: "only" }))).toBeUndefined()
+    expect(accessRulesProblem(own({ party: "claude", when: "first" }))).toMatch(
+      /cannot ask/
+    )
+    const { party, thing } = own({}).lines[0] ?? { party: "", thing: "" }
+    expect(
+      accessRulesProblem({
+        ...own({}),
+        lines: [{ party, thing, act: 0, when: "first" }],
+      })
+    ).toBeDefined()
+  })
+
+  it("invariant: being asked before the Mac opens more, and back again never does", () => {
+    const opens = (
+      before: GateAccessLine["when"],
+      after: GateAccessLine["when"]
+    ) =>
+      opensAccess(
+        [own(before === undefined ? {} : { when: before })],
+        [own(after === undefined ? {} : { when: after })],
+        ["anthropic"]
+      )
+    for (const wide of ["first", "only"] as const) {
+      expect(opens(undefined, wide)).toBe(true)
+      expect(opens("fails", wide)).toBe(true)
+      expect(opens(wide, "fails")).toBe(false)
+      expect(opens(wide, undefined)).toBe(false)
+    }
+    // Later questions of a conversation go to the Mac before one, and never before the other.
+    expect(opens("first", "only")).toBe(true)
+    expect(opens("only", "first")).toBe(false)
+    expect(
+      accessChanges(
+        [own({ when: "only" })],
+        [own({ when: "first" })],
+        ["anthropic"]
+      )
+    ).toHaveLength(1)
+  })
+
+  it("invariant: every layer and every matching line has to let it be asked first", () => {
+    const when = (layers: GateAccessRules[], place: AccessPlace = at) =>
+      decide(layers, place, "anthropic").when ?? "fails"
+    expect(when([own({ when: "first" }), own({})])).toBe("fails")
+    expect(when([own({}), own({ when: "first" })])).toBe("fails")
+    expect(when([own({ when: "first" }), own({ when: "only" })])).toBe("first")
+    expect(when([own({ when: "only" }), own({ when: "first" })])).toBe("first")
+    const group = (id: string): GateAccessGroup => ({
+      id,
+      kind: "person",
+      name: id,
+      match: [`${id}@example.com`],
+      about: "",
+      areas: [],
+    })
+    const line = (id: string, more: Partial<GateAccessLine>) => ({
+      party: "anthropic",
+      thing: `group:${id}`,
+      see: 100,
+      hide: [],
+      ...more,
+    })
+    const both = {
+      ...own({}),
+      groups: [group("ada"), group("bea")],
+      lines: [line("ada", { when: "only" }), line("bea", {})],
+    }
+    const groups = [
+      { id: "ada", sure: 100 },
+      { id: "bea", sure: 100 },
+    ]
+    expect(when([both], { area: "email", groups })).toBe("fails")
+    expect(when([both], { area: "email", groups: groups.slice(0, 1) })).toBe(
+      "only"
+    )
+  })
+})
+
 describe("what an item is kept in", () => {
   const layers = [
     rules([
@@ -1260,6 +1393,38 @@ describe("what an item is kept in", () => {
     expect(heldTo(own, layers, { ...todos, party: "scout" }).see).toBe(0)
     // Nothing in the owner's mail is kept in anything else that a line can name.
     expect(heldTo(own, layers, { ...todos, area: "email" })).toEqual(own)
+  })
+
+  it("invariant: taking away a line that may hold another item back opens that one", () => {
+    const event = line("item:calendar:e1", { see: 60 })
+    const before = rules([event, line("item:calendar:home", { see: 15 })])
+    const after = rules([event])
+    const place = { area: "calendar" as const, party: "claude" }
+    const sees = (one: GateAccessRules) =>
+      heldTo(
+        decide([one], { area: "calendar", groups: [], item: "e1" }, "claude"),
+        [one],
+        place,
+        ["home"]
+      ).see
+    expect([sees(before), sees(after)]).toEqual([15, 60])
+    expect(opensAccess([before], [after], ["claude"])).toBe(true)
+    // One that held nothing back is closed with a tap, and so is one of another area.
+    const dropsLast = (...all: GateAccessLine[]) =>
+      opensAccess(
+        [{ ...rules(all), dial: 0 }],
+        [{ ...rules(all.slice(0, 1)), dial: 0 }],
+        ["claude"]
+      )
+    expect(dropsLast(event, line("item:calendar:home", { see: 60 }))).toBe(
+      false
+    )
+    expect(
+      dropsLast(
+        line("item:email:m1", { see: 60 }),
+        line("item:email:m2", { see: 15 })
+      )
+    ).toBe(false)
   })
 
   it("finds the lines about single items in every layer", () => {

@@ -8,7 +8,7 @@ export const GATE_URL = "/api/gate"
  * What one Admin call to the gate came to. `unreachable`: fetch itself failed (the gate is not
  * answering on the host). `expired`: 401, the passkey session ended. `step-up`: 403
  * `step_up_required`, the route needs a fresh step-up. `refused`: any other answer the gate
- * gave with its code, and its own `message` when the body was the gate's error shape.
+ * gave with its code, and its own `message` and `reason` when the body was the gate's error shape.
  * `invalid`: the answer did not match its schema.
  */
 export type GateOutcome<T> =
@@ -16,7 +16,13 @@ export type GateOutcome<T> =
   | { kind: "unreachable" }
   | { kind: "expired" }
   | { kind: "step-up" }
-  | { kind: "refused"; status: number; code: string; message?: string }
+  | {
+      kind: "refused"
+      status: number
+      code: string
+      message?: string
+      reason?: string
+    }
   | { kind: "invalid" }
 
 type Init = {
@@ -77,6 +83,9 @@ export async function callGate<T>(
       status: response.status,
       code,
       ...(error.ok ? { message: error.value.message } : {}),
+      ...(error.ok && "reason" in error.value
+        ? { reason: error.value.reason }
+        : {}),
     }
   }
   const parsed = validate(json)

@@ -51,25 +51,14 @@ export type {
   CompleteOptions,
   FinishReason,
   InferenceRequest,
-  MaterialOrigin,
   InferenceResult,
   ModelClient,
   ModelClientDeps,
   ModelServerConfig,
   ToolDef,
 } from "./types"
-export {
-  RemoteRequestRefusedError,
-  createRemoteClient,
-  toRemoteRequest,
-} from "./remote"
-export type { InferenceGate, RemoteRefusalReason } from "./remote"
-export {
-  DEFAULT_REMOTE_TIMEOUT_MS,
-  createRoutedClient,
-  matchBucket,
-} from "./router"
-export type { RouteLog, RoutedClientDeps } from "./router"
+export { createSmallModelClient, pairModels } from "./small"
+export type { SmallModelConfig } from "./small"
 export { abortable, untilAborted } from "./abortable"
 export { createInferenceQueue, splitIntoBatches } from "./queue"
 export type {

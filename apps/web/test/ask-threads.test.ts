@@ -227,6 +227,14 @@ describe("stored transcript", () => {
       turns: [
         ...conversation.turns,
         {
+          id: "cited",
+          role: "assistant" as const,
+          text: "In March.",
+          at: "2030-10-16T08:00:00Z",
+          sources: ["Gmail"],
+          digested: false,
+        },
+        {
           id: "summary-1",
           role: "summary" as const,
           text: "digest",
@@ -241,12 +249,15 @@ describe("stored transcript", () => {
         id: "conv-rental-turn-1",
         role: "user",
         text: "Which roof invoices did I pay?",
+        cites: false,
       },
       {
         id: "conv-rental-turn-2",
         role: "assistant",
         text: "Two, both in March.",
+        cites: false,
       },
+      { id: "cited", role: "assistant", text: "In March.", cites: true },
     ])
   })
   test("a thread core has nothing for is an empty transcript", async () => {
@@ -266,7 +277,9 @@ describe("stored transcript", () => {
     )
     expect(await loadTranscript("conv-rental", signal())).toEqual({
       status: "ready",
-      turns: [{ id: "conv-rental-turn-1", role: "user", text: "Hi" }],
+      turns: [
+        { id: "conv-rental-turn-1", role: "user", text: "Hi", cites: false },
+      ],
     })
   })
   test("a core error is an error, not an empty transcript", async () => {

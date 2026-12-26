@@ -10,7 +10,7 @@ When an access rule hides people from a remote assistant, every name reads `[hid
 
 ### 1. What the reader sees
 
-Where a hidden person's name stood, the reader gets a stand-in such as `[Person KQR26]`.
+Where a hidden person's name stood, the reader gets a stand-in such as `[Person KQR26]`. A reader here is a remote assistant. An AI model that eido itself asks gets other stand-ins, made anew for each question and put back in its answer on the Mac (ADR 0012).
 
 - **The letters** say whose stand-in it is. Each reader outside the Mac has three of its own, at least two of them different from any other reader's.
 - **The number** is the person's place in that reader's table and a check digit after it. One digit changed, or two swapped, is no stand-in at all, so a slip never names somebody else.
@@ -94,7 +94,7 @@ Whoever changes this must keep one rule: **nothing may depend on whether a name 
 
 ### 6. Names the owner lets everyone see
 
-A person or company in the access rules can have `showName`. Their real name then shows to every reader, in every area, whatever a rule hides. It is a flag in the signed rules and not a list of its own, so there is one place that says who gets what.
+A person or company in the access rules can have `showName`. Their real name then shows to every remote assistant, in every area, whatever a rule hides. An AI model eido asks still gets a stand-in for them (ADR 0012), since the answer it gives has the name put back. It is a flag in the signed rules and not a list of its own, so there is one place that says who gets what.
 
 - **Adding someone opens access** and takes the passkey. So do another name and one more address on a listed one. `opensAccess` finds this out, and `accessChanges` names it. **Taking someone off** is a tap and holds at once. What was closed is a second layer, and a name shows only when every layer lists it.
 - The name that shows is the one on the item. In a text that is what the owner's Contacts call them.

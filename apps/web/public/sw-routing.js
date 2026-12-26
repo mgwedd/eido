@@ -20,7 +20,7 @@ var SENSITIVE_SEGMENTS = [
   "executions",
   "connector-settings",
   "file-roots",
-  // The bucket list reaches the phone the same way (#1055).
+  // Which AI models outside eido may be asked, and whether each has a key (ADR 0012).
   "inference",
   // Messages conversation metadata reaches the phone the same way (#1147).
   "messages",

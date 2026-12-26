@@ -44,6 +44,7 @@ function added(before: AccessDecision, after: AccessDecision): AccessDecision {
   return {
     see: read.see,
     hide: read.hide,
+    ...(read.when === undefined ? {} : { when: read.when }),
     readFrom: read.readFrom,
     act: act.act,
     actFrom: act.actFrom,
@@ -90,8 +91,17 @@ export function takeOffers(
         ? added(before, after)
         : before
       if (same(want, after)) return []
-      const { see, hide, act } = want
-      return [{ party, thing: areaThing(area), see, hide: [...hide], act }]
+      const { see, hide, act, when } = want
+      return [
+        {
+          party,
+          thing: areaThing(area),
+          see,
+          hide: [...hide],
+          act,
+          ...(when === undefined ? {} : { when }),
+        },
+      ]
     })
   )
   const replaced = new Set(kept.map(({ party, thing }) => `${party} ${thing}`))

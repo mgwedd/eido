@@ -806,7 +806,7 @@ describe("the test bench", () => {
         party: "claude",
       },
       fakeModel(),
-      { terms: SENSITIVE_TERMS, flags: [] },
+      { terms: SENSITIVE_TERMS, flags: [], current: true },
       reader.senders,
       never
     )

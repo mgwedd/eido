@@ -96,6 +96,12 @@ export type MaskOptions = Finds & {
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
   /**
+   * What to write for a detail found whole, so that it can be put back into an answer. Without it,
+   * and for a password, a code or a guess at where something starts and ends, the reader gets only
+   * the kind of thing that was there.
+   */
+  standIn?: (label: PrivateLabel, value: string) => string
+  /**
    * A hidden amount or date gets its label only where this asks for it: those are mostly left out,
    * and a reader who needs them back asks.
    */
@@ -841,7 +847,16 @@ function segmentsOf(
       named = { as, pieces: out.length, end: stop }
       continue
     }
-    const { value, kind } = stretch
+    const { value, kind, label } = stretch
+    if (
+      options.standIn !== undefined &&
+      label !== undefined &&
+      kind !== "secret" &&
+      kind !== "sensitive"
+    ) {
+      out.push({ text: options.standIn(label, stretch.given?.value ?? value) })
+      continue
+    }
     if (held?.as !== undefined) {
       // "Dana's": the ending of a name that something stands for tells nothing.
       const [beside = ""] = /^(?:['\u2019]s(?=\s|$))?\s*/iu.exec(value) ?? []

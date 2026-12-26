@@ -385,9 +385,7 @@ function itemView(
       ? {}
       : { who: own === undefined ? text.who : "" }),
     ...(standsFor === undefined ? {} : { whoAs: standsFor }),
-    ...(Number.isFinite(Date.parse(text.when ?? ""))
-      ? { when: text.when }
-      : {}),
+    ...(text.when === undefined ? {} : { when: text.when }),
     ...(about === undefined ? {} : { about }),
     ...(answers === "" ? {} : { answers }),
     ...(every === undefined ? {} : { text: every }),

@@ -10,6 +10,7 @@ import {
   seeZone,
   tokenize,
   widest,
+  withoutPlace,
   wordsHeld,
 } from "@eido/schemas"
 import type {
@@ -32,6 +33,7 @@ import type { AccessRules } from "./rules"
 import { MAX_TEXT, breathe, namesOn, readOf } from "./text"
 import { matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
+import { wordsWithoutPlace } from "./units"
 import type { AccessUnit, Candidate, PlacedUnit, UnitReader } from "./units"
 
 // What a remote agent's question may draw on (ADR 0023). A document the owner's rules do not open
@@ -135,7 +137,9 @@ export function createAskSources(deps: {
     // The calendar tools never give an event's notes, so an answer draws on them only where the
     // owner gives every word. Its place goes with its time, as there.
     const place =
-      unit.place === undefined || seeZone(level.see) === "every"
+      unit.place === undefined ||
+      (seeZone(level.see) === "every" &&
+        (when || wordsWithoutPlace(unit) !== undefined))
         ? undefined
         : when
           ? unit.place
@@ -150,13 +154,20 @@ export function createAskSources(deps: {
       given: [...own, ...given],
       shown: listed.shown,
     })
-    const shown = (text: string, under?: string): string =>
-      maskedText(
-        maskText(text, {
-          ...options(),
-          ...(under === undefined ? {} : { under }),
-        })
-      )
+    const shown = (text: string, under?: string): string => {
+      const hidden = (value: string, kinds: typeof hide): string =>
+        maskedText(
+          maskText(value, {
+            ...options(),
+            hide: kinds,
+            ...(under === undefined ? {} : { under }),
+          })
+        )
+      if (when || unit.place === undefined) return hidden(text, hide)
+      // A password goes first: with a place taken out of it, nobody could tell the rest for one.
+      const placeless = withoutPlace(hidden(text, []), unit.place)
+      return withoutPlace(hidden(placeless, hide), unit.place)
+    }
     let texts:
       { given: typeof given; shown: ReadonlyMap<string, string> } | undefined
     const shownText = (body: string): string => {

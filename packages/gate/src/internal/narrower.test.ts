@@ -1,17 +1,14 @@
 import type {
   GateFileRoots,
-  GateInferenceRoutes,
   GateMessagesAllowlist,
   GatePassSettings,
   GateSettingsTools,
-  InferenceBucket,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { guardedGate } from "./access/guarded.test-support"
 import type { GuardedGate } from "./access/guarded.test-support"
 import { ControlStateError, controlTransaction } from "./control-checkpoint"
 import { approvedFileRoots, fileRoots } from "./files/file-roots"
-import { inferenceRoutes } from "./inference/assignments"
 import { messagesAllowlist } from "./messages/allowlist"
 import { storeNarrowing } from "./narrowing"
 import { auditRows, WEBAUTHN } from "./test-fixtures"
@@ -203,101 +200,6 @@ describe("the limits on what Ask may do in Settings", () => {
     ],
   ])("refuse %s", (_, after) => {
     refuses(settingsTools, before, after)
-  })
-})
-
-describe("the AI models a task may go to", () => {
-  const vendor = (name: "openai" | "gemini" | "lumo") => ({
-    vendor: name,
-    model: "example",
-  })
-  const bucket = (
-    name: string,
-    rest: Partial<InferenceBucket> = {}
-  ): InferenceBucket => ({
-    name,
-    kinds: ["ask.plan"],
-    provider: "local",
-    ...rest,
-  })
-  const list = (...buckets: InferenceBucket[]): GateInferenceRoutes => ({
-    buckets,
-  })
-  const small = bucket("small", {
-    maxInputTokens: 100,
-    provider: vendor("openai"),
-  })
-  const large = bucket("large", {
-    provider: vendor("gemini"),
-    escalateTo: [vendor("openai")],
-  })
-  const mail = bucket("mail", {
-    kinds: ["digest.summarize"],
-    sources: ["proton-mail"],
-    provider: vendor("lumo"),
-  })
-
-  it.each<[string, GateInferenceRoutes, GateInferenceRoutes]>([
-    ["every route", list(small, large, mail), list()],
-    ["the last route", list(small, large), list(small)],
-    ["a route no other stands behind", list(mail, large), list(large)],
-    [
-      "the last step of a route",
-      list(large),
-      list(bucket("large", { provider: vendor("gemini"), escalateTo: [] })),
-    ],
-    [
-      "a route whose tasks then stay on the Mac",
-      list(small, bucket("rest")),
-      list(bucket("rest")),
-    ],
-  ])("lose %s without a passkey", (_, before, after) => {
-    closes(inferenceRoutes, before, after)
-  })
-
-  it.each<[string, GateInferenceRoutes, GateInferenceRoutes]>([
-    ["a new route", list(small), list(small, large)],
-    [
-      "another vendor on a known route",
-      list(small),
-      list({ ...small, provider: vendor("gemini") }),
-    ],
-    ["a larger limit", list(small), list({ ...small, maxInputTokens: 200 })],
-    [
-      "no local route in front of a vendor's",
-      list(bucket("mac"), large),
-      list(large),
-    ],
-    [
-      "no small route in front of another vendor's",
-      list(small, large),
-      list(large),
-    ],
-    ["another order", list(small, large), list(large, small)],
-    [
-      "no local route in front of Proton mail's",
-      list(bucket("mac", { kinds: ["digest.summarize"] }), mail),
-      list(mail),
-    ],
-    [
-      "no first Proton mail route in front of a second, whatever core asks for",
-      list(
-        bucket("mac", { kinds: ["digest.summarize"] }),
-        { ...mail, maxInputTokens: 100 },
-        {
-          ...mail,
-          name: "mail two",
-          provider: { vendor: "lumo", model: "other" },
-        }
-      ),
-      list(bucket("mac", { kinds: ["digest.summarize"] }), {
-        ...mail,
-        name: "mail two",
-        provider: { vendor: "lumo", model: "other" },
-      }),
-    ],
-  ])("refuse %s", (_, before, after) => {
-    refuses(inferenceRoutes, before, after)
   })
 })
 

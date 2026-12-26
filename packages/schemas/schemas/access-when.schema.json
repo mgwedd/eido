@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AccessWhen",
+  "description": "When eido may ask an AI model that a rule opens something to (ADR 0023): `fails` only when the answer from the model on the Mac is not good enough, `first` before it, with the Mac answering when the other cannot, and `only` in its place, so that nobody answers when the other cannot.",
+  "type": "string",
+  "enum": ["fails", "first", "only"]
+}

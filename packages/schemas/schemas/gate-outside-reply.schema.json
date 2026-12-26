@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateOutsideReply",
+  "description": "The gate's answer to POST /inference/outside. `answered`: the provider's reply, with the model that wrote it. `cleared`: the prompt as it may be read, for a model that runs in a process on this Mac (Apple's), which core asks itself. Both are in the audit log.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "answered"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "cutShort": {
+          "const": true,
+          "description": "The provider stopped at the most words an answer may have, so its end is missing."
+        },
+        "standIns": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16000
+              }
+            },
+            "required": ["label", "value"],
+            "additionalProperties": false,
+            "title": "GateOutsideStandIn"
+          },
+          "description": "What each stand-in in the text stands for. It came from core and goes back only to core, which puts it into the answer."
+        },
+        "inputTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outputTokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["status", "text", "model", "standIns"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "cleared"
+        },
+        "system": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200000
+        },
+        "standIns": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16000
+              }
+            },
+            "required": ["label", "value"],
+            "additionalProperties": false,
+            "title": "GateOutsideStandIn"
+          },
+          "description": "What each stand-in in the text stands for. It came from core and goes back only to core, which puts it into the answer."
+        }
+      },
+      "required": ["status", "system", "prompt", "standIns"],
+      "additionalProperties": false
+    }
+  ]
+}

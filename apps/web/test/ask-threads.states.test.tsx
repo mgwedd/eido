@@ -24,8 +24,13 @@ function render(thread: Thread, transcript: TranscriptState) {
 }
 
 const stored = [
-  { id: "t1", role: "user", text: "Which roof invoices did I pay?" },
-  { id: "t2", role: "assistant", text: "Two, both in March." },
+  {
+    id: "t1",
+    role: "user",
+    text: "Which roof invoices did I pay?",
+    cites: false,
+  },
+  { id: "t2", role: "assistant", text: "Two, both in March.", cites: true },
 ] as const
 
 describeStates("Ask threads designed states", [

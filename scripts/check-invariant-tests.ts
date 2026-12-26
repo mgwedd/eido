@@ -341,27 +341,71 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: who a conversation is with, at every setting of the dial",
   ],
   [
-    "packages/gate/src/internal/inference/masking.test.ts",
+    "packages/gate/src/internal/inference/outside.test.ts",
+    "invariant: without a rule nothing reaches an outside AI",
+  ],
+  [
+    "packages/gate/src/internal/inference/outside.test.ts",
+    "invariant: never goes to an outside AI, whatever the rules open: %s",
+  ],
+  [
+    "packages/gate/src/internal/inference/outside.test.ts",
+    "invariant: a sensitive subject stays on the Mac under the default rules",
+  ],
+  [
+    "packages/gate/src/internal/inference/outside.test.ts",
+    "invariant: takes a text only under the choice of conversations in force",
+  ],
+  [
+    "packages/core/src/main.access.test.ts",
+    "invariant: sends an outside AI no text until a sync ran under the choice in force",
+  ],
+  [
+    "packages/core/src/outside/outside.test.ts",
+    "invariant: never a password or a code that only %s gives away",
+  ],
+  [
+    "packages/core/src/outside/outside.test.ts",
+    "invariant: nor one that an item this reader gets nothing of gives away",
+  ],
+  [
+    "packages/core/src/outside/outside.test.ts",
+    "invariant: never an item the rules close, by topic or because it is sensitive",
+  ],
+  [
+    "packages/core/src/outside/outside.test.ts",
+    "invariant: not because the model on the Mac is down",
+  ],
+  [
+    "packages/core/src/outside/outside.test.ts",
+    "invariant: gives an attachment no more than its mail",
+  ],
+  [
+    "packages/core/src/outside/outside.test.ts",
+    "invariant: gives no attachment of a mail whose title names a sensitive subject",
+  ],
+  [
+    "packages/gate/src/internal/inference/outside.test.ts",
+    "invariant: a place goes with the time, also from among an event's own words",
+  ],
+  [
+    "packages/core/src/main.inference.test.ts",
+    "invariant: a spoken question asks no outside AI",
+  ],
+  [
+    "packages/gate/src/internal/inference/outside.test.ts",
+    "invariant: is opened by who sent an item, never by who else is on it",
+  ],
+  [
+    "packages/gate/src/internal/inference/finder.test.ts",
     "invariant: a password or a code never goes: %s",
   ],
   [
-    "packages/gate/src/internal/inference/proxy.test.ts",
-    "invariant: %s goes to no vendor, whatever the owner signed",
-  ],
-  [
-    "packages/gate/src/internal/inference/proxy.test.ts",
-    "invariant: nor in the system text or the shape asked for",
-  ],
-  [
-    "packages/gate/src/internal/inference/proton-mail.test.ts",
-    "invariant: never reaches Lumo, masked or refused: %s",
-  ],
-  [
-    "packages/gate/src/internal/inference/masking-before.test.ts",
+    "packages/gate/src/internal/inference/finder-before.test.ts",
     "invariant: masking never leaves readable what it hid before",
   ],
   [
-    "packages/gate/src/internal/inference/masking-before.test.ts",
+    "packages/gate/src/internal/inference/finder-before.test.ts",
     "invariant: nor what the masking of #1489 hid, asked to hide %j",
   ],
   [

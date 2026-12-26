@@ -56,7 +56,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "Short sentence for a change eido made, such as Marked 4 messages read in Gmail, or for a decision about one, such as You approved it. The gate writes it from the intent's kind, counts, connector and state, never from its content or model text. Absent on every other row."
+            "description": "Short sentence for a change eido made, such as Marked 4 messages read in Gmail, or for a decision about one, such as You approved it, or for a question to an outside AI, sent or refused: which AI, how many items, how many details were hidden, which rules let it through and how it ended. The gate writes it from kinds, counts, connectors, states and the names of the owner's own rules, never from content or model text. Absent on every other row."
           },
           "title": {
             "type": "string",

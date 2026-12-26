@@ -4,6 +4,7 @@ import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   gateAuditActionLabel,
+  MODEL_PARTIES,
   validateGateAuditChainStatus,
   validateGateAuditPage,
   validateGateIntentHistory,
@@ -62,8 +63,13 @@ export function formatAction(action: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** The connector a row is about, for the rows whose words do not name it already. */
+/**
+ * The connector a row is about, or the model outside eido that was asked, for the rows whose words
+ * do not name it already.
+ */
 export function entryConnector(entry: AuditEntry): string | null {
+  if (entry.action === "inference.remote")
+    return MODEL_PARTIES.find(({ id }) => id === entry.target)?.name ?? null
   return /^(?:connector\.|egress_|grant_revoked$)/.test(entry.action)
     ? displayName(entry.target)
     : null
@@ -88,11 +94,28 @@ export function entryName(
     : todos.get(entry.thingsTodoId)?.title || undefined
 }
 
-export const ACTOR_LABEL = {
+const ACTOR_LABEL = {
   you: "you",
   auto: "eido on its own",
   gate: "eido",
 } as const
+
+/**
+ * Who a row is by. An AI outside eido is asked for one thing, to answer a question the owner typed
+ * (ADR 0012), so that is never something eido did on its own, whoever the gate says wrote the row.
+ */
+export const entryActor = (
+  entry: Pick<AuditEntry, "action" | "displayActor">
+): AuditEntry["displayActor"] =>
+  entry.action === "inference.remote" ? "you" : entry.displayActor
+
+/** The same in words, for the end of a row's line. */
+export const actorWords = (
+  entry: Pick<AuditEntry, "action" | "displayActor">
+): string =>
+  entry.action === "inference.remote"
+    ? "for your question"
+    : ACTOR_LABEL[entry.displayActor]
 
 /** "Oct 18, 2026, 9:04:12 AM" in the viewer's locale and time zone. */
 export function formatTimestamp(iso: string): string {
@@ -223,7 +246,7 @@ export function latestDeeds(
     if (known === undefined || (known.undo === "none" && entry.undo !== "none"))
       deeds.set(key, entry)
   }
-  return [...deeds.values()].filter((entry) => entry.displayActor === actor)
+  return [...deeds.values()].filter((entry) => entryActor(entry) === actor)
 }
 
 /** Who asked for a change, from its own rows; undefined when they start after it was asked for. */

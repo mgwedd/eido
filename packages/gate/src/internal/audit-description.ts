@@ -1,5 +1,11 @@
-import { LAPSE_REASONS, isLapseReason, validateIntent } from "@eido/schemas"
-import type { GateAuditActor } from "@eido/schemas"
+import {
+  LAPSE_REASONS,
+  MODEL_PARTIES,
+  isLapseReason,
+  thingWords,
+  validateIntent,
+} from "@eido/schemas"
+import type { GateAccessGroup, GateAuditActor } from "@eido/schemas"
 import { AGAIN_REASON, CLOSED_REASON, RENEWED } from "./intents"
 import {
   RESOLVED_HAPPENED,
@@ -187,4 +193,104 @@ export function describeTransition(
     default:
       return undefined
   }
+}
+
+/** Why nothing was sent, by the reason in a refused row. */
+const NOT_ASKED: Readonly<Record<string, string>> = {
+  not_a_model: "eido asks no such reader",
+  not_open: "your rules do not open every item to it",
+  sensitive: "it was about a sensitive subject that you hide",
+  still_there: "a detail that you hide could not be taken out",
+  too_large: "there was too much text for one question",
+  no_model: "you have chosen no model for it",
+  no_key: "eido has no key for it",
+  rate_limited: "it was asked too often in that hour",
+  timeout: "its key could not be read in time",
+  stopped: "the question was stopped first",
+}
+
+/** How a call that was sent ended without an answer, by the reason in its last row. */
+const NO_ANSWER: Readonly<Record<string, string>> = {
+  vendor_error: "It did not answer correctly",
+  key_refused: "It refused your key",
+  timeout: "It did not answer in time",
+  invalid_reply: "Its answer could not be read",
+  not_open: "Your rules changed, so it was not sent once more",
+  stopped: "The question was stopped before it answered",
+}
+
+const counted = (count: number, one: string): string =>
+  `${String(count)} ${count === 1 ? one : `${one}s`}`
+
+const MOST_DESCRIPTION = 200
+
+/** The columns of a call's rows in `inference_remote_calls` (outside.ts). */
+export type StoredCall = {
+  party: string
+  outcome: string
+  items: number
+  hidden: number
+  /** The `rules` column: a JSON list of things. */
+  rules: string
+  /** Whether this row only says how an earlier one ended. */
+  isEnd: boolean
+  /** The outcome of the row that says how this one ended, when there is one. */
+  end: string | undefined
+}
+
+/**
+ * What a question to an AI outside eido came to, for What eido did: whom it went to, how much went,
+ * what let it through and how it ended, or why nothing went. It holds counts and the names the
+ * owner gave their own rules, and nothing of the question, an item or the answer. `groups` is read
+ * only when a rule has to be named.
+ */
+export function describeCall(
+  call: StoredCall,
+  groups: () => readonly GateAccessGroup[]
+): string {
+  const name =
+    MODEL_PARTIES.find(({ id }) => id === call.party)?.name ?? "an outside AI"
+  const [state = "", reason = ""] = call.outcome.split(":")
+  if (state === "refused") {
+    const why = NOT_ASKED[reason]
+    return `Did not ask ${name}${why === undefined ? "" : `: ${why}`}`
+  }
+  const ended = (outcome: string): string =>
+    outcome === "ok"
+      ? ""
+      : (NO_ANSWER[outcome.split(":")[1] ?? ""] ?? "It did not answer")
+  if (call.isEnd) {
+    const problem = ended(call.outcome)
+    return problem === ""
+      ? `${name} answered`
+      : `A question to ${name} had no answer. ${problem}`
+  }
+  const how = [
+    `with ${counted(call.items, "item")}`,
+    ...(call.hidden === 0 ? [] : [`${counted(call.hidden, "detail")} hidden`]),
+  ].join(", ")
+  const what =
+    state === "cleared"
+      ? `Let ${name} answer a question ${how}`
+      : `Asked ${name} a question ${how}`
+  const problem =
+    state === "cleared"
+      ? ""
+      : call.end === undefined
+        ? "No answer was recorded"
+        : ended(call.end)
+  const sentence = (under: string) =>
+    [`${what}${under}`, problem].filter((part) => part !== "").join(". ")
+  const things: unknown = JSON.parse(call.rules)
+  const rules = Array.isArray(things) ? things.map(String) : []
+  if (rules.length === 0) return sentence("")
+  const named =
+    rules.length > 2
+      ? undefined
+      : sentence(
+          `, under ${rules.map((thing) => thingWords(thing, groups())).join(" and ")}`
+        )
+  return named === undefined || named.length > MOST_DESCRIPTION
+    ? sentence(`, under ${counted(rules.length, "rule")} of yours`)
+    : named
 }

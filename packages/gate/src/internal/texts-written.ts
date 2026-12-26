@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { textKey } from "@eido/schemas"
-import type { GateAccessRules } from "@eido/schemas"
+import type { GateAccessInForce, GateAccessRules } from "@eido/schemas"
 import { readings } from "./assistant/shown"
-import type { WorkAccess } from "./assistant/work"
 import { textWrites } from "./party-writes"
 
 // The texts that a remote agent wrote, for core to hide (ADR 0025). An agent from which people are
@@ -16,7 +15,7 @@ const MOST_TEXTS = 2000
 export function textsWritten(
   db: DatabaseSync,
   layers: readonly GateAccessRules[]
-): NonNullable<WorkAccess["written"]> {
+): NonNullable<GateAccessInForce["written"]> {
   const hides = new Map<string, boolean>()
   const hidesFrom = (party: string): boolean => {
     const known =

@@ -22,7 +22,6 @@ const PREFIXES: readonly { kind: InferenceTaskKind; system: string }[] = [
  * Has the local model read what every Ask turn begins with, so its prompt cache holds it before the
  * question. Nothing of the owner's is in it and the one token written is dropped. It is background
  * work: a question stops it. What the cache still holds costs next to nothing to read again.
- * `queue` is the local-only view.
  */
 export async function warmAsk(queue: InferenceQueue): Promise<void> {
   for (const { kind, system } of PREFIXES)

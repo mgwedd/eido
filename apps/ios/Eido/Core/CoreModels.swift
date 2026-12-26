@@ -18,6 +18,10 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     /// Changes core offers to propose, each a validated intent. Absent from a core that sends none.
     /// Nothing runs when one is shown: proposing queues it for the owner's signed approval.
     let followUps: [FollowUp]?
+    /// The AI outside eido that wrote the answer. Absent, a model on the Mac did.
+    var readBy: AskReader?
+    /// The AIs outside eido that were sent items for the question and did not write the answer.
+    var alsoAsked: [AskReader]?
 
     /// Schema `ask-follow-up`. The intent is passed back to core untouched.
     struct FollowUp: Decodable, Equatable, Sendable {
@@ -70,10 +74,20 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     }
 }
 
+/// Schema `ask-reader`: an AI outside eido that was sent items for a question, and how many.
+struct AskReader: Decodable, Equatable, Sendable {
+    /// Its id in the owner's access rules.
+    let party: String
+    let items: Int
+}
+
 struct AskRequest: Encodable, Sendable {
     let question: String
     /// The thread the question continues. Omitted, core uses its default thread.
     let conversationId: String?
+    /// True for a question asked out loud. The answer is read aloud, where nothing says who read
+    /// an item, so core asks no AI outside eido. Omitted for a typed one.
+    var spoken: Bool?
 }
 
 /// Body of core's `POST /api/core/intents` (`GateIntentProposal`): one proposed write. Core takes
@@ -125,5 +139,9 @@ struct Conversation: Decodable, Equatable, Sendable {
         let role: Role
         let text: String
         let at: String
+        /// The tags of the items an answer cited, and who outside eido was sent any for it.
+        var sources: [String]?
+        var readBy: AskReader?
+        var alsoAsked: [AskReader]?
     }
 }

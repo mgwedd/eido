@@ -135,6 +135,11 @@ const SAID_BEFORE: readonly RegExp[] = [
 ]
 /** Looks made up: a digit, a sign, or a capital inside the word. */
 const MADE_UP = /\d|\p{Ll}\p{Lu}|[!@#$%^&*_+=]\S/u
+/** Whether a piece of a text reads as a password or a code by itself, with no word before it. */
+export const looksSecret = (text: string): boolean =>
+  text.search(SECRET_VALUE) !== -1 ||
+  text.split(/\s+/u).some((word) => word.length > 3 && MADE_UP.test(word))
+
 /** A made-up word and the words that belong to it, up to one that a sentence goes on with. */
 const MADE_UP_RUN =
   /^\S+(?:(?<![.,;:!?)])[ \t](?!(?:and|or|but|for|so|if|ok|okay|please|thanks|then|when|because|on|in|at|to|until|which|that|now|you|we|i|it|is|was|the|a|by|from|with|today|tonight|tomorrow|here|there|still|again)\b|[-\u2013\u2014(|])\S+){0,6}/iu

@@ -13,6 +13,9 @@ export interface Listed {
   whoAs?: readonly AccessSegment[]
 }
 
+/** For an AI that eido asks: it gets a stand-in for every name, and eido puts each back (ADR 0012). */
+export const NOBODY_LISTED: Listed = { shown: [] }
+
 /** The areas whose items are from or with someone who has an address. */
 const FROM_SOMEONE: readonly AccessArea[] = ["email", "texts"]
 

@@ -5,6 +5,7 @@ import {
   CONVERSATION_COLLECTION_SQL,
   CONVERSATION_REMOVED_TEXTS_SQL,
   CONVERSATION_SCHEMA_SQL,
+  CONVERSATION_TURN_READERS_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
 } from "../conversation/schema"
 import { TRIAGE_SCHEMA_SQL } from "../triage/schema"
@@ -302,6 +303,8 @@ BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
   REPLY_PREPARATIONS_SQL,
   // Ask's answers go with the texts they cite.
   CONVERSATION_REMOVED_TEXTS_SQL,
+  // The AIs outside eido that were sent items for an assistant turn (ADR 0012).
+  CONVERSATION_TURN_READERS_SQL,
 ]
 
 export const LEDGER_SCHEMA_VERSION = LEDGER_MIGRATIONS.length
