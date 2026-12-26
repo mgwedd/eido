@@ -36,12 +36,14 @@
         "$TURBO_ROOT$/packages/schemas/vectors/**",
         "$TURBO_ROOT$/packages/core/src/api/caller-role.ts",
         "$TURBO_ROOT$/packages/core/src/main.ts",
+        "$TURBO_ROOT$/packages/core/src/index/schema.ts",
+        "$TURBO_ROOT$/packages/core/src/uploads/uploads.ts",
         "$TURBO_ROOT$/packages/ui/src/**",
         "$TURBO_ROOT$/apps/web/app/**",
         "$TURBO_ROOT$/apps/web/components/**",
         "$TURBO_ROOT$/apps/web/lib/**"
       ],
-      "env": ["EIDO_FILE_HELPER", "EIDO_EVENTKIT_HELPER"],
+      "env": ["EIDO_FILE_HELPER", "EIDO_EVENTKIT_HELPER", "EIDO_ZSH_TESTS"],
       "outputs": ["coverage/**"]
     },
     "test:watch": {
@@ -135,6 +137,25 @@
         "!**/.next*/**",
         "!**/dist/**"
       ]
+    },
+    "//#check:setup-steps": {
+      "inputs": [
+        "packages/schemas/src/**/*.ts",
+        "packages/schemas/schemas/whats-new.schema.json",
+        "infra/**/*.ts",
+        "infra/package.json",
+        "package.json",
+        "whats-new/**",
+        "**/*.md",
+        "scripts/setup-steps.ts",
+        "!**/*.test.ts",
+        "!**/node_modules/**",
+        "!**/.turbo/**",
+        "!**/coverage/**",
+        "!**/.next*/**",
+        "!**/dist/**"
+      ],
+      "dependsOn": ["@eido/schemas#codegen"]
     },
     "//#check:no-telemetry": {
       "inputs": [

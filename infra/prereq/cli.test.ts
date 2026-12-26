@@ -134,6 +134,19 @@ describe("prereq check", () => {
     }
   })
 
+  it("reads the pnpm version also when its download is pinned by a hash", async () => {
+    const h = harness(
+      { "pnpm --version": [ok("10.34.7\n")] },
+      {
+        packageJson: JSON.stringify({
+          engines: { node: ">=24" },
+          packageManager: `pnpm@10.34.7+sha512.${"a".repeat(128)}`,
+        }),
+      }
+    )
+    expect(await main([], h.deps)).toBe(0)
+  })
+
   it("prints usage when given arguments", async () => {
     const h = harness({})
     expect(await main(["--fix"], h.deps)).toBe(2)

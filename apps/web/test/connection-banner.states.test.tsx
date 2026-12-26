@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
+import { afterEach, beforeEach, describe } from "vitest"
 import { ConnectionBanner } from "../components/connection-banner"
 import { ReachabilityProvider } from "../components/reachability"
+import { forgetRun, rememberRun } from "../lib/update/watch"
 import { reachabilityProbes } from "./fixtures/reachability"
 import { describeStates } from "./render-states"
 
@@ -11,6 +13,28 @@ const banner = () => (
 )
 
 // Worked example of the state table: one row per designed state of the shell's banner.
+describe("while this tab follows an update", () => {
+  beforeEach(() => rememberRun(Date.now()))
+  afterEach(forgetRun)
+
+  describeStates("connection banner", [
+    {
+      state: "away, which is part of it",
+      render: banner,
+      fetch: reachabilityProbes.unreachable,
+      role: "status",
+      message: "eido is updating. This page comes back by itself.",
+    },
+    {
+      state: "reachable",
+      render: banner,
+      fetch: reachabilityProbes.reachable,
+      role: "status",
+      message: null,
+    },
+  ])
+})
+
 describeStates("connection banner", [
   {
     state: "reachable",

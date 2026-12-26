@@ -2,7 +2,7 @@
 
 Symptom, cause and fix for the problems an owner meets when running the stack on the Mac.
 
-Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, "Is eido healthy" shows the same: its parts and doctor checks. Connections has connector health, and Developer (only under `next dev`) has redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
+Start with `pnpm stack:doctor` (what is wrong, what it means and one next step for each; `--fix` runs the repairs eido can make by itself, `--details` adds paths and codes) or `pnpm stack:status` (what runs). Each ends with one `Next:` line when something is wrong. In the app, "Is eido healthy" says the same as the doctor and shows the parts that run. Connections has connector health, and Developer (only under `next dev`) has redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
 
 ## The stack is not running
 
@@ -10,11 +10,15 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 - Cause: the gate is not up. With the login agent installed, a process that crashed is started again within about a minute, and after a failed try again 1, 2, 5 and then every 15 minutes later (`heal:` lines in `supervisor.log` say what it did), so a stack that stays down was stopped on purpose or keeps failing to start. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
 - Fix: run `pnpm stack:prod --background`. To start the stack at login on a Mac, run `pnpm stack:install` (`pnpm stack:status` prints "login agent: not installed (pnpm stack:install starts the stack at login)", or "installed but not loaded; pnpm stack:install loads it"). If a process exits at start, the failure line ends with its log path; read that log (see [Log locations](#log-locations)).
 
-## An update stopped with "Kept the version that was running"
+## An update did not go through
 
-- Symptom: `pnpm stack:update` exits 1 with "Kept the version that was running (gate, core, web). Fix that, then run pnpm stack:update again."
-- Cause: a start check or the build of the new version failed. The lines above it name the check and its fix, or are the build's own output. Nothing was stopped.
-- Fix: do what the `fix:` line says (for Tailscale, `open -a Tailscale`) and run `pnpm stack:update` again. If it instead ends with "eido is down", the new version passed its checks and its build but did not come up: run `pnpm stack:doctor`, and read the log the `FAIL` line names.
+- Symptom: the app or `pnpm stack:update` says that the new version was not kept, or that nothing was changed, and why.
+- Cause: the new version could not be downloaded or built, did not pass its trial on your databases, or did not answer. eido put the databases back and started the version before. Nothing you approved was lost; what core alone had written while the new version ran, such as a sync, is made again. `update.log` has every step ([Log locations](#log-locations)).
+- Fix: for a full disk, free some space (an update needs at least 6 GB) and update again. For a build or a start that failed, run `pnpm stack:doctor` and fix what it names, then update again (in the app, "Try it again"); when it names nothing, wait for the next version.
+- If it says that the update did not finish: the new version is in place but does not work, and eido already recorded something only it can read, so going back would lose that. Run `pnpm stack:doctor`. The databases from before are in `app/backup` in the stack directory for a week.
+- If a start says that an update was cut off: the Mac went down in the middle. With the login agent, eido finishes it by itself within a minute. Otherwise run `pnpm stack:update`.
+- If it says that the update was stopped: `pnpm stack:stop` or Ctrl-C came while the new version was being built. Nothing was changed; after `stack:stop`, eido stays stopped.
+- If `pnpm stack:update` ends with "Kept the version that was running" (Windows and the split plane, which update in place): a start check or the build failed, and nothing was stopped. Do what the last line under `FAIL` says and run it again.
 
 ## The logs have a gap, with `log.lines_dropped`
 
@@ -26,7 +30,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 - Symptom: you edited `stack.env` and nothing changed.
 - Cause: a change applies only when the process that reads it restarts, and an environment variable of the same name wins over the file. The Restart button on the Admin status page restarts only core and llama.
-- Fix: `pnpm stack:stop`, then `pnpm stack:prod --background`. Check that the name is allowlisted: `pnpm stack:setup` and the settings endpoint refuse an unknown key, and a name that is not a `stack.env` key (for example `EIDO_APPROVAL_NUDGE_THRESHOLD`) must be exported in the shell that starts the stack. See [How to read an entry](settings.md#how-to-read-an-entry).
+- Fix: `pnpm stack:reload` starts the running parts again with the new settings. A setting saved in the app does this by itself. Check that the name is allowlisted: nothing starts while the file holds an unknown key, and `pnpm stack:doctor` names it. A name that is not a `stack.env` key (for example `EIDO_APPROVAL_NUDGE_THRESHOLD`) must be exported in the shell that starts the stack. See [How to read an entry](settings.md#how-to-read-an-entry).
 
 ## A connector is unpinned and skipped
 
@@ -63,14 +67,10 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 ## Messages: the reader is missing or has no Full Disk Access
 
-- Symptom: `pnpm stack:doctor` reports the Messages reader as "not installed (optional)", "not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log", "the socket refused this account", or "no Full Disk Access". The Messages connector reads nothing.
+- Symptom: `pnpm stack:doctor` or the app says "The Messages reader is not running.", "The Messages reader has no Full Disk Access." or "The Messages reader is older than this eido." The Messages connector reads nothing.
 - Cause: Messages are read by a separate process, `eido-messages-reader`, in the owner's login session; macOS lets it open the Messages database only with Full Disk Access (ADR 0017 Messages). The gate serves no Messages read unless `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` are both set, and the socket must be owned by that user with no group or world write bit.
-- Fix by message:
-  - "not installed (optional)": add `--messages-reader <path to eido-messages-reader>` to the plane plan and apply it (`infra/plane-split.md`).
-  - "not running": log in as the owner, read `~/Library/Logs/eido-dev/messages-reader.err.log`, or run the plane plan again.
-  - "the socket refused this account": run the plane plan again to restore the directory's mode and ACL.
-  - "no Full Disk Access": in System Settings, Privacy & Security, Full Disk Access, add and enable `eido-messages-reader`, then run `launchctl kickstart -k gui/$(id -u)/<the reader's launchd label>` (the doctor prints the exact label and path).
-  - "its answer does not match the reader contract": the reader and this checkout are different versions; reinstall the reader from this checkout.
+- Fix: run `pnpm install:messages-reader`. It builds and loads the reader again and waits while you turn on `eido-messages-reader` under System Settings, Privacy & Security, Full Disk Access. `pnpm stack:doctor --details` prints the exact path of the binary and what the reader answered; its log is `~/Library/Logs/eido-dev/messages-reader.err.log`.
+- On the split plane the plane plan installs the reader: apply it again with `--messages-reader <path to eido-messages-reader>` (`infra/plane-split.md`), which also restores the socket directory's mode and ACL. After granting access there, run `launchctl kickstart -k gui/$(id -u)/com.eido.messages.reader`.
 
 ## The backup shows "No backup yet" or "Stale"
 
@@ -93,6 +93,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 ## Log locations
 
 - Stack processes (gate, core, web, edge and egress where present): one file per process, `<log dir>/<name>.log`. The log dir is `EIDO_STACK_LOG_DIR`, by default `~/Library/Logs/eido-dev` on macOS, `logs` under the stack directory on Windows, and `$XDG_STATE_HOME/eido-dev/logs` (or `~/.local/state/eido-dev/logs`) on Linux. `pnpm stack:prod --background` prints each process's log path at start.
+- Updates: `update.log` in the same directory, each step and what git, pnpm and the build said.
 - Login agent: `stack.out.log` and `stack.err.log` in the same directory.
 - Messages reader: `~/Library/Logs/eido-dev/messages-reader.err.log`.
 - Plane daemons (split plane): `/Library/Logs/Eido`; `pnpm stack:status` names the log when a daemon is loaded but not running.

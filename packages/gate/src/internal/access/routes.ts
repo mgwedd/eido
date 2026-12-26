@@ -32,12 +32,12 @@ import { settleTokens } from "../pass/routes"
 import type { PassRouteState } from "../pass/routes"
 import { passSettings } from "../pass/settings"
 import { invalid, jsonBody } from "../phone/shared"
+import type { PhoneState } from "../phone/types"
 import { settleLinks } from "../proton-drive/routes"
 import type { DriveRouteState } from "../proton-drive/routes"
 import { driveSettings } from "../proton-drive/settings"
 import type { Clock } from "../sessions"
 import { settingsTools } from "../settings-tools"
-import type { WebAuthnConfig } from "../webauthn"
 import {
   accessHash,
   accessState,
@@ -45,6 +45,7 @@ import {
   afterClosing,
   checkNewRules,
   closeAccess,
+  offeredToNobody,
   partiesIn,
 } from "./layers"
 import type { AccessState } from "./layers"
@@ -55,10 +56,10 @@ import { accessSuggestions, declineSuggestion } from "./suggestions"
 // ceremony over the whole new rules and the hash of the ones they replace. Closing needs only the
 // session, here and for the other signed settings, so taking access away never waits for a passkey.
 
-type AccessRouteState = {
-  db: DatabaseSync
-  webAuthn?: WebAuthnConfig
-}
+type AccessRouteState = Pick<
+  PhoneState,
+  "db" | "webAuthn" | "assistantSurfaces"
+>
 
 /** The tools that read the owner's mail, which the update to access rules closed for everyone. */
 const READ_MAIL = { reply_tracking: "replies", ask_local: "questions" } as const
@@ -86,7 +87,10 @@ function stoppedByUpdate(
   return stopped.length === 0 ? undefined : stopped
 }
 
-function accessView(db: DatabaseSync, now: number): GateAccessView {
+function accessView(
+  { db, assistantSurfaces }: AccessRouteState,
+  now: number
+): GateAccessView {
   const state = accessState(db)
   const { verified, chosen, layers, carried, off } = state
   const [signed, closed] = layers
@@ -103,6 +107,9 @@ function accessView(db: DatabaseSync, now: number): GateAccessView {
       : [],
     review:
       verified && accessOffers(rules, chosen, partiesIn([rules])).length > 0,
+    ...(offeredToNobody(state, assistantSurfaces !== undefined)
+      ? { nobody: true }
+      : {}),
     ...(carried === undefined
       ? {}
       : {
@@ -117,9 +124,9 @@ function accessView(db: DatabaseSync, now: number): GateAccessView {
   }
 }
 
-const viewed = (db: DatabaseSync, now: Clock): Reply => ({
+const viewed = (state: AccessRouteState, now: Clock): Reply => ({
   status: 200,
-  body: accessView(db, now().getTime()),
+  body: accessView(state, now().getTime()),
 })
 
 /** What a refused change answers. Anything the owner cannot act on is only "unavailable". */
@@ -135,7 +142,7 @@ function refusal(error: unknown): Reply {
 
 /** `GET /access`: the rules in force, and what eido suggests. */
 export function getAccess(state: AccessRouteState, now: Clock): Reply {
-  return viewed(state.db, now)
+  return viewed(state, now)
 }
 
 /** `POST /access/prepare`: the ceremony over exactly these rules and what they replace. */
@@ -178,7 +185,7 @@ const ends = (
  */
 export async function switchedOnRoute(
   request: GateRequest,
-  state: AccessRouteState
+  state: Pick<AccessRouteState, "db">
 ): Promise<Reply> {
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
@@ -237,7 +244,7 @@ export async function completeAccessRoute(
     stopAllListening(state.db)
   // What waits and may no longer be done is let go now, not when someone next opens it.
   expireAllClosed(state.db)
-  return viewed(state.db, now)
+  return viewed(state, now)
 }
 
 /** `POST /access/close`: puts rules in force that only take access away. No passkey. */
@@ -263,7 +270,7 @@ export async function closeAccessRoute(
     return refusal(error)
   }
   expireAllClosed(state.db)
-  return viewed(state.db, now)
+  return viewed(state, now)
 }
 
 /** `POST /access/close/drops`: the waiting steps that closing would let go of. Changes nothing. */
@@ -301,7 +308,7 @@ export async function declineSuggestionRoute(
     )
   )
     return apiError(404, "not_found", "eido does not suggest that now")
-  return viewed(state.db, now)
+  return viewed(state, now)
 }
 
 function narrow(db: DatabaseSync, change: GateControlNarrow): void {

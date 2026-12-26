@@ -68,6 +68,7 @@ const LABELS = {
   "intent.invalid": "Refused a suggestion that was not valid",
   "intent.undo": "Undid a change",
   "mail.sort.list_saved": "Noted which emails you may clear",
+  "mail.sort.resumed": "Went on with your inbox after a restart",
   "mail.sort.stopped": "You stopped clearing your inbox",
   "files.create.requested": "Started creating a file",
   "files.create.done": "Created a file",
@@ -152,6 +153,8 @@ const LABELS = {
   "settings.tool_call.refused": "The chat was refused a settings tool",
   "settings.tool_call.invalid": "The chat used a settings tool wrongly",
   "settings.tool_call.error": "A settings tool did not work for the chat",
+  "setup.setting.changed": "You changed a setting of eido",
+  "setup.repair": "You had eido repair itself",
   // Claude's access to eido.
   "assistant.access.changed": "You changed what Claude can do",
   "assistant.replies.read": "Claude read replies to an email you approved",
@@ -195,6 +198,12 @@ const LABELS = {
   "outage.crashed": "eido stopped unexpectedly for a while",
   "outage.mac_asleep": "eido was away while the Mac was asleep",
   "outage.relay_unreachable": "Claude could not reach eido for a while",
+  // Updates of eido itself.
+  "update.approved": "You approved an update of eido",
+  "update.refused": "An update of eido was not started",
+  "update.installed": "A new version of eido was installed",
+  "update.went_back":
+    "An update of eido did not start, so eido went back to the version before it",
   // Notifications.
   "push.registered": "Notifications were turned on for a device",
   "push.removed": "Notifications were turned off for a device",

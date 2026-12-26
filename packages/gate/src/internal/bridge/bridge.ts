@@ -223,16 +223,20 @@ export type BridgeOptions = {
   vault: Vault
   /** Reads that may run at once; the rest fail with `busy`. Defaults to one. */
   maxConcurrentReads?: number
+  /** Told at each connection whether Bridge still shows the pinned certificate. */
+  onCertificate?: (trusted: boolean) => void
 }
 
 export function createProtonBridge({
   config,
   vault,
   maxConcurrentReads = DEFAULT_MAX_CONCURRENT_READS,
+  onCertificate,
 }: BridgeOptions): ProtonBridge {
   const { password, remember, withImap } = createBridgeSessions({
     config,
     vault,
+    onCertificate,
   })
   let activeReads = 0
 

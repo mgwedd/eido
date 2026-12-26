@@ -28,9 +28,11 @@ LaunchAgent in one step ([`scripts/install-eventkit-helper.ts`](../../scripts/in
 writes `~/Library/LaunchAgents/com.eido.eventkit-helper.plist` and (re)loads it, so launchd runs
 `eido-helper --eventkit-agent --socket <stack dir>/run/eventkit-helper/helper.sock` now and at every
 login, restarting it ten seconds after it exits; it makes that socket's directory with mode `0700`.
-It prints the two `stack.env` lines (they go in `~/Library/Application Support/eido-dev/stack.env`, or
-in `$EIDO_STACK_DIR/stack.env`) and the next steps: `pnpm install:eventkit-helper --authorize`, restart,
-then `pnpm stack:gate connect apple-eventkit`. It takes another absolute install directory as its
+It then writes the two settings to `stack.env`, starts the running parts of eido again so the gate reads
+them, and has macOS ask for Calendars and Reminders. Where no `stack.env` takes them (none is set up, or
+the plane split runs the gate) it prints the two lines instead. It records the hash of the sources it
+built beside the binary (`eido-helper.source`), which is how `pnpm stack:doctor` tells that a Helper is
+older than eido. What is left is `pnpm stack:gate connect apple-eventkit`, or Connect in the app. It takes another absolute install directory as its
 one argument. Run it again after a Helper change: it reloads the agent from the new bytes.
 `pnpm stack:status` shows whether the agent is loaded. The agent logs to
 `~/Library/Logs/eido-dev/eventkit-helper.{out,err}.log`; a start it refuses is named there by its code.

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StackSetup",
+  "description": "Response of the supervisor's GET /setup: what the Mac knows by itself.",
+  "type": "object",
+  "properties": {
+    "install": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": ["darwin", "win32", "linux"]
+        },
+        "plane": {
+          "type": "string",
+          "enum": ["single", "split"]
+        }
+      },
+      "required": ["platform", "plane"],
+      "additionalProperties": false
+    },
+    "facts": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "setup-fact.schema.json"
+      }
+    },
+    "records": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "setup-record.schema.json"
+      }
+    },
+    "repaired": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "repair": {
+            "type": "string",
+            "enum": [
+              "start-again",
+              "start-core",
+              "restart-core",
+              "start-model",
+              "apply-routes",
+              "start-relay-agent",
+              "clean-old-versions",
+              "mend-settings"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["repair", "at"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["install", "facts", "records", "repaired"],
+  "additionalProperties": false
+}

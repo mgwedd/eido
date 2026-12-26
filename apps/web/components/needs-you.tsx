@@ -34,7 +34,7 @@ import { useNow } from "@/hooks/use-now"
 import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { useWorkChanged } from "@/hooks/use-work-changed"
-import { loadConnectors } from "@/lib/connectors"
+import { loadStandings } from "@/lib/connector-trouble"
 import { notRunSummary } from "@/lib/exec-outcome"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
@@ -117,7 +117,6 @@ export function DayChips({
   connectors,
   brief,
   loading,
-  now,
   day,
 }: {
   needs: NeedsYouState
@@ -126,7 +125,6 @@ export function DayChips({
   brief: BriefState
   /** Whether any of these is still being read. */
   loading: boolean
-  now: Date
   /** Any moment of the owner's day, which bills are counted from. */
   day: Date
 }) {
@@ -145,7 +143,7 @@ export function DayChips({
   const inBrief = brief.status === "ready" ? briefCount(brief.brief) : 0
   const stopped =
     connectors.status === "ready"
-      ? stoppedConnections(connectors.connectors, now)
+      ? stoppedConnections(connectors.connectors, connectors.problems)
       : []
   const [first] = stopped
   if (
@@ -298,7 +296,7 @@ export function TodayView({
   const events = useRead(loadTodayEvents)
   const brief = useRead(loadLatestBrief)
   const due = useRead(loadDuePage)
-  const connectors = useRead(loadConnectors)
+  const connectors = useRead(loadStandings)
   const filter = useEntityFilter(entity)
   const notPaid = useNotPaid()
   const intents = needs.state.status === "ready" ? needs.state.intents : NONE
@@ -357,7 +355,6 @@ export function TodayView({
           loading={[needs, due, connectors, brief].some(
             ({ state }) => state.status === "loading"
           )}
-          now={now}
           day={day}
         />
         <MorningBriefWarnings state={brief.state} now={day} bill={bill?.id} />

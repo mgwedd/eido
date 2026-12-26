@@ -48,7 +48,7 @@ test("the live database keeps accepting writes after the copy, and the copy does
   live.close()
 })
 
-test("a copy says that it came out of a backup, and the live database never does", () => {
+test("a copy says that it came out of a backup unless told not to, and the live database never does", () => {
   const dir = tempDir()
   const live = openWal(join(dir, "live.db"))
   live.exec("CREATE TABLE t (x)")
@@ -61,9 +61,17 @@ test("a copy says that it came out of a backup, and the live database never does
     }
   }
   copyDatabase(join(dir, "live.db"), join(dir, "copy.db"))
+  copyDatabase(join(dir, "live.db"), join(dir, "plain.db"), { mark: false })
+  // One made of a marked file nobody has opened since still says so.
+  copyDatabase(join(dir, "copy.db"), join(dir, "again.db"), { mark: false })
   // The gate and core look for this number (control-db.ts, index/schema.ts).
   expect(COPY_MARK).toBe(0x6569646f)
-  expect(["copy.db", "live.db"].map(markOf)).toEqual([COPY_MARK, 0])
+  expect(["copy.db", "plain.db", "again.db", "live.db"].map(markOf)).toEqual([
+    COPY_MARK,
+    0,
+    COPY_MARK,
+    0,
+  ])
   live.close()
 })
 

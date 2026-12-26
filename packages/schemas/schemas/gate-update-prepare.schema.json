@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateUpdatePrepare",
+  "description": "Body of POST /update/prepare: the commit shown to the owner.",
+  "type": "object",
+  "properties": {
+    "commit": {
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 40,
+      "pattern": "^[0-9a-f]{40}$"
+    }
+  },
+  "required": ["commit"],
+  "additionalProperties": false
+}

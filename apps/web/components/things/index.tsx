@@ -32,7 +32,9 @@ export const THING_CODE: Readonly<
   model: () => import("@/components/things/model"),
   devices: () => import("@/components/things/devices"),
   look: () => import("@/components/things/look"),
-  health: () => import("@/components/things/health"),
+  setup: () => import("@/components/setup/setup-card"),
+  update: () => import("@/components/update/update-card"),
+  health: () => import("@/components/health/health-card"),
   dev: () => import("@/components/things/dev"),
   recovery: () => import("@/components/things/recovery"),
 }

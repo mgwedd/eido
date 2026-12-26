@@ -1,0 +1,480 @@
+[
+  {
+    "step": "access/defaults",
+    "version": 1,
+    "title": "Choose who gets what"
+  },
+  {
+    "step": "mac/file-vault",
+    "version": 1,
+    "title": "Turn on FileVault",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "mac/start-at-login",
+    "version": 1,
+    "title": "Start eido when you log in",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "vault/create",
+    "version": 1,
+    "title": "Create eido's keychain",
+    "only": {
+      "platform": "darwin",
+      "plane": "single"
+    }
+  },
+  {
+    "step": "vault/keep-open",
+    "version": 1,
+    "title": "Let eido open its keychain by itself",
+    "only": {
+      "platform": "darwin",
+      "plane": "single"
+    }
+  },
+  {
+    "step": "phone-access/tailscale",
+    "version": 1,
+    "title": "Install Tailscale and sign in"
+  },
+  {
+    "step": "phone-access/address",
+    "version": 1,
+    "title": "Give eido its address"
+  },
+  {
+    "step": "passkeys/first",
+    "version": 1,
+    "title": "Make your passkey"
+  },
+  {
+    "step": "passkeys/password-manager",
+    "version": 1,
+    "title": "Keep your passwords in a password manager",
+    "optional": true
+  },
+  {
+    "step": "passkeys/recovery-key",
+    "version": 1,
+    "title": "Keep your recovery key somewhere safe"
+  },
+  {
+    "step": "passkeys/second",
+    "version": 1,
+    "title": "Add a second device",
+    "optional": true
+  },
+  {
+    "step": "alerts/contact",
+    "version": 1,
+    "title": "Give eido a contact address for alerts"
+  },
+  {
+    "step": "alerts/device",
+    "version": 1,
+    "title": "Turn on alerts on your phone"
+  },
+  {
+    "step": "updates/look-daily",
+    "version": 1,
+    "title": "Look for updates once a day",
+    "optional": true
+  },
+  {
+    "step": "model/download",
+    "version": 1,
+    "title": "Download a model"
+  },
+  {
+    "step": "model/keep-running",
+    "version": 1,
+    "title": "Keep the model running",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "model/smaller",
+    "version": 1,
+    "title": "Choose the smaller model or keep yours"
+  },
+  {
+    "step": "profile/who",
+    "version": 1,
+    "title": "Tell eido who you are"
+  },
+  {
+    "step": "proton-mail/bridge-app",
+    "version": 1,
+    "title": "Install Proton Mail Bridge",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "proton-mail/bridge-sign-in",
+    "version": 1,
+    "title": "Sign in to Bridge",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "proton-mail/bridge-start",
+    "version": 1,
+    "title": "Keep Bridge running",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "proton-mail/account",
+    "version": 1,
+    "title": "Tell eido which account"
+  },
+  {
+    "step": "proton-mail/trust",
+    "version": 1,
+    "title": "Trust the Bridge on this Mac",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "proton-mail/password",
+    "version": 1,
+    "title": "Give eido the Bridge password"
+  },
+  {
+    "step": "proton-calendar/connect",
+    "version": 1,
+    "title": "Connect invitations"
+  },
+  {
+    "step": "proton-calendar/address",
+    "version": 1,
+    "title": "Let eido put events in your calendar",
+    "optional": true
+  },
+  {
+    "step": "gmail/google-project",
+    "version": 1,
+    "title": "Make a Google project for eido"
+  },
+  {
+    "step": "gmail/client",
+    "version": 1,
+    "title": "Give eido the client ID from Google"
+  },
+  {
+    "step": "gmail/read",
+    "version": 1,
+    "title": "Sign in to read your Gmail"
+  },
+  {
+    "step": "gmail/write",
+    "version": 1,
+    "title": "Sign in to draft, send and archive"
+  },
+  {
+    "step": "inbox/mailbox",
+    "version": 1,
+    "title": "Let eido clear your inbox"
+  },
+  {
+    "step": "inbox/first-read",
+    "version": 1,
+    "title": "Look over your inbox in groups",
+    "optional": true
+  },
+  {
+    "step": "google-drive/google-project",
+    "version": 1,
+    "title": "Turn on Drive in your Google project"
+  },
+  {
+    "step": "google-drive/client",
+    "version": 1,
+    "title": "Give eido the client ID from Google"
+  },
+  {
+    "step": "google-drive/sign-in",
+    "version": 1,
+    "title": "Sign in to Google Drive"
+  },
+  {
+    "step": "apple/helper",
+    "version": 1,
+    "title": "Install the calendar helper",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "apple/connect",
+    "version": 1,
+    "title": "Connect Calendar and Reminders",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "apple/calendars",
+    "version": 1,
+    "title": "Choose what eido reads",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "things/connect",
+    "version": 1,
+    "title": "Connect Things",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "things/claude",
+    "version": 1,
+    "title": "Let Claude change your to-dos without asking",
+    "optional": true
+  },
+  {
+    "step": "messages/reader",
+    "version": 1,
+    "title": "Install the Messages reader",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "messages/access",
+    "version": 1,
+    "title": "Give the reader Full Disk Access",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "messages/names",
+    "version": 1,
+    "title": "Show names beside the numbers",
+    "optional": true,
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "messages/conversations",
+    "version": 1,
+    "title": "Choose whose texts eido reads",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "messages/sending",
+    "version": 1,
+    "title": "Check that eido can send a text",
+    "only": {
+      "platform": "darwin",
+      "plane": "single"
+    }
+  },
+  {
+    "step": "files/helper",
+    "version": 1,
+    "title": "Install the folder helper"
+  },
+  {
+    "step": "files/folders",
+    "version": 1,
+    "title": "Choose the folders eido may use"
+  },
+  {
+    "step": "files/reading",
+    "version": 1,
+    "title": "Let eido read them for its answers"
+  },
+  {
+    "step": "proton-drive/share",
+    "version": 1,
+    "title": "Share a folder in Proton Drive"
+  },
+  {
+    "step": "proton-drive/add",
+    "version": 1,
+    "title": "Give eido the link"
+  },
+  {
+    "step": "simplefin/token",
+    "version": 1,
+    "title": "Connect your banks at SimpleFIN"
+  },
+  {
+    "step": "simplefin/turn-on",
+    "version": 1,
+    "title": "Turn on bank accounts in eido"
+  },
+  {
+    "step": "simplefin/connect",
+    "version": 1,
+    "title": "Give eido the setup token"
+  },
+  {
+    "step": "simplefin/accounts",
+    "version": 1,
+    "title": "Say whose each account is"
+  },
+  {
+    "step": "claude/relay",
+    "version": 1,
+    "title": "Install the relay on this Mac",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "claude/access",
+    "version": 1,
+    "title": "Choose what Claude may see and do"
+  },
+  {
+    "step": "claude/point",
+    "version": 1,
+    "title": "Tell eido to use the relay",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "claude/link",
+    "version": 1,
+    "title": "Link eido to the relay",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "claude/add",
+    "version": 1,
+    "title": "Add eido in Claude"
+  },
+  {
+    "step": "ai-companies/key",
+    "version": 1,
+    "title": "Give eido a key from the company"
+  },
+  {
+    "step": "ai-companies/model",
+    "version": 1,
+    "title": "Pick which of its models to ask"
+  },
+  {
+    "step": "ai-companies/rules",
+    "version": 1,
+    "title": "Choose what the company may read"
+  },
+  {
+    "step": "password-managers/vault",
+    "version": 1,
+    "title": "Make a vault for your AI keys",
+    "optional": true
+  },
+  {
+    "step": "password-managers/command",
+    "version": 1,
+    "title": "Install your manager's command",
+    "optional": true,
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "password-managers/token",
+    "version": 1,
+    "title": "Give eido an access token",
+    "optional": true
+  },
+  {
+    "step": "password-managers/keys",
+    "version": 1,
+    "title": "Pick a key for each AI company",
+    "optional": true
+  },
+  {
+    "step": "backup/tool",
+    "version": 1,
+    "title": "Install the backup program",
+    "only": {
+      "platform": "darwin",
+      "plane": "single"
+    }
+  },
+  {
+    "step": "backup/password",
+    "version": 1,
+    "title": "Choose a password for the backup",
+    "only": {
+      "platform": "darwin",
+      "plane": "single"
+    }
+  },
+  {
+    "step": "backup/create",
+    "version": 1,
+    "title": "Connect a drive named EidoBackup",
+    "only": {
+      "platform": "darwin",
+      "plane": "single"
+    }
+  },
+  {
+    "step": "backup/nightly",
+    "version": 1,
+    "title": "Back up every night",
+    "only": {
+      "platform": "darwin",
+      "plane": "single"
+    }
+  },
+  {
+    "step": "shortcut/tool",
+    "version": 1,
+    "title": "Install the helper for the short address",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "shortcut/address",
+    "version": 1,
+    "title": "Turn on the short address",
+    "only": {
+      "platform": "darwin"
+    }
+  },
+  {
+    "step": "iphone/build",
+    "version": 1,
+    "title": "Put the app on your iPhone"
+  },
+  {
+    "step": "iphone/enrol",
+    "version": 1,
+    "title": "Add the app as a device"
+  },
+  {
+    "step": "iphone/alerts",
+    "version": 1,
+    "title": "Turn on alerts for the app",
+    "optional": true
+  }
+]

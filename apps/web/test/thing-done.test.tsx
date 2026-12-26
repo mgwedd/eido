@@ -94,7 +94,10 @@ test("first what stopped or waits, then what the owner did, then what went witho
   expect(order).not.toContain(-1)
   expect(order).toEqual([...order].sort((a, b) => a - b))
   expect(linksOf(container).slice(0, 2)).toEqual([
-    ["ThingsYour Mac is signed out.", "/?open=connections&connector=things"],
+    [
+      "ThingsYour Mac is signed out. Sign in there, and eido goes on.",
+      "/?open=connections&connector=things",
+    ],
     ["2 waiting for you", "/?open=waiting"],
   ])
   expect(words).not.toContain("Archived 12 messages")

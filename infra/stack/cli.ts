@@ -10,27 +10,38 @@
 // `--background` returns once all three answer and leaves them running; stop them with stop.
 //   keychain  stores the gate keychain passphrase in the login keychain, so prod's gate unlocks
 //           its keychain at start (keychain-unlock.ts, macOS)
-//   doctor  read-only checks, each ok, warn or fail with the command that fixes it; exit 1 on a fail
-//   setup   creates the gate keychain if missing, asks for unset settings, writes stack.env, runs doctor
+//   doctor  what is wrong and the one next step for each, in the words the app uses (doctor.ts); exit
+//           1 when something stops eido. `--details` adds what was seen, `--json` prints it for a
+//           program, `--fix` runs the repairs eido can make by itself. `--here` checks with this
+//           checkout's code, also when another version runs.
+//   setup   the part of the first setup only a terminal can do (setup.ts); safe to run again. It also
+//           makes a stack.env that others can read the owner's alone, and says how to put a damaged
+//           one right (`mendStackSettings`)
+//   reload  starts gate, core and web again on the build they have, for a setting that changed
 //   gate    runs the gate's connect, enrol-code or passkeys script with the stack's gate environment
 // `pnpm stack:install`, `pnpm stack:uninstall` (#629, macOS)
 //   install    writes and loads the login agent com.eido.stack (agent.ts), which runs the
 //              supervisor at login and keeps it running; the supervisor starts the prod stack
 //   uninstall  boots the agent out and removes its plist; the stack's processes keep running
-//   boot       what the agent runs first: `prod --background`, unless a stack process already runs
+//   boot       what the agent runs first: `prod --background`, unless a stack process already runs.
+//              It puts no serve routes back that the owner took away (`routesMark`)
 //   heal       what the agent runs every minute after that: it starts again whatever crashed (a pid
 //              file whose process is gone; stop removes them), waiting longer after each try
-// `pnpm stack:update`: after a git pull, `pnpm install --frozen-lockfile` (which regenerates the
-//   schema validators), then `restart`: check and build while the old version runs, and only then
-//   stop it and start the new one. A failed check or build leaves the old version running. With the
-//   login agent installed it loads the agent again, so the supervisor runs the new code too and its
-//   boot starts prod; without it, prod starts in the background. Split mode's daemons are left alone, so
-//   there it restarts web and, unless the plane was applied from this commit, says how to update
-//   it and exits 1.
-// `pnpm stack:bootstrap` (#648): the whole first run as one command, safe to rerun. It installs the
-//   dependencies, installs the pinned llama-server build (no model: that is the Admin page's job),
-//   runs setup, starts the prod stack, registers the login agent (macOS) and ends by printing the
-//   first enrolment code with the first-run page's address. Once a passkey exists it issues no code.
+// `pnpm stack:update` (infra/update, ADR 0025): after a git pull, puts this checkout's commit in
+//   `<stackDir>/app/versions`, tries it, and only then changes over; going back is automatic. From
+//   then on every command here runs the installed version's code (update/hand-over.ts).
+//   restart    stops the installed version and starts it again on the build it has. In split mode and
+//              on Windows it is what `stack:update` runs, in place: check and build while the old
+//              version runs, and only then stop it and start the new one. With the login agent
+//              installed it loads the agent again, so the supervisor runs the new code too and its
+//              boot starts prod; without it, prod starts in the background. Split mode's daemons
+//              are left alone, so there it restarts web and, unless the plane was applied from this
+//              commit, says how to update it and exits 1.
+// `pnpm stack:bootstrap` (#648): the whole first run as one command, safe to rerun. The script runs
+//   `pnpm install` first, since this file cannot load without it. Then this installs the pinned
+//   llama-server build (no model: that is a step in the app), runs setup, starts the prod stack,
+//   registers the login agent (macOS) and ends with one line: the address to open on the phone and
+//   the code to type there. Once a passkey exists it issues no code. The rest is in the app.
 // Split mode (#779): `EIDO_STACK_PLANE=split` in stack.env, for a host where the plane split (#70,
 // infra/plane-split.md) runs the gate and core as LaunchDaemons. The stack then starts web alone;
 // status and doctor report the plane's gate, core and parser daemons, and stop leaves them running.
@@ -51,11 +62,13 @@ import {
   buildAgentPlist,
   type AgentState,
 } from "./agent.ts"
+import type { Fact, GateEnrolmentCode } from "@eido/schemas"
+
 import { planeGateCommand } from "../host/plane-gate.ts"
 import { DEFAULT_FIRST_ID, planeLayout } from "../host/plane.ts"
-import { main as serveRoutes } from "../tailscale/cli.ts"
+import { main as serveRoutes, readServeProblems } from "../tailscale/cli.ts"
 import type { Fetch } from "../tailscale/measure.ts"
-import { parseDnsName } from "../tailscale/serve-routes.ts"
+import { parseDnsName, parseEdgeConfig } from "../tailscale/serve-routes.ts"
 import {
   buildStackConfig,
   logFilePath,
@@ -74,14 +87,16 @@ import {
   loginReaderBinary,
 } from "./config.ts"
 import {
-  checkStack,
-  failed,
-  formatCheck,
-  nextCommand,
-  runDoctor,
-  type Check,
-  type DoctorDeps,
+  blockingLines,
+  diagnose,
+  reportJson,
+  reportLines,
+  type Diagnosis,
+  type Heard,
 } from "./doctor.ts"
+import { hostFacts } from "./facts/index.ts"
+import { loginAgentFact, PORT_VARIABLES, processesFact } from "./facts/mac.ts"
+import { bounded, type HostFiles, type HostProbe } from "./facts/probe.ts"
 import {
   healBackoffMs,
   HEAL_STEADY_MS,
@@ -105,14 +120,25 @@ import {
   tailscaleBin,
   type ProcessControl,
 } from "./process-control.ts"
+import { parseTried, putBackTried } from "./setting-trying.ts"
 import {
   applyStackSettings,
+  keepStartedSettings,
+  mendStackSettings,
   readStackSettings,
+  SettingsError,
+  settingsToLook,
   stackSettingsPath,
   type FileStat,
   type StackSettings,
 } from "./settings.ts"
+import { startRelayAgent } from "./relay-agent.ts"
+import { repair, RepairRefused, startModel, type Repairs } from "./repairs.ts"
 import { runSetup, type SetupDeps } from "./setup.ts"
+import { addRepaired, type SetupFileDeps } from "./setup-file.ts"
+import { awakeClock } from "../update/awake.ts"
+import type { Turn } from "../update/journal.ts"
+import { stableRoot, versionOf } from "../update/layout.ts"
 import {
   answers,
   healthProblem,
@@ -128,6 +154,7 @@ import {
   type Probe,
   type Signal,
   type Started,
+  type StopDeps,
 } from "./supervise.ts"
 import {
   eventKitAgentStatusLine,
@@ -154,6 +181,11 @@ export type Files = {
   /** lstat: undefined when nothing is at the path. */
   stat: (path: string) => FileStat | undefined
   setMode: (path: string, mode: number) => void
+  list: HostFiles["list"]
+  modifiedAt: HostFiles["modifiedAt"]
+  rename: (from: string, to: string) => void
+  /** Replaces the file atomically at mode 0600. */
+  replace: (path: string, text: string) => void
 }
 
 export type Deps = {
@@ -169,6 +201,14 @@ export type Deps = {
   build: () => Promise<number>
   /** Copies the built web app to where prod serves it (web-build.ts). */
   webBuild: WebBuild
+  /** This code is an installed version that is built already, so a start builds nothing. */
+  prebuilt: () => boolean
+  /** Whether an update lets eido start now (update/journal.ts). */
+  updateTurn: () => Turn
+  /** An update runs or was cut off. */
+  updating: () => boolean
+  /** An update is past making the new version ready: it stops and starts eido itself. */
+  replacing: () => boolean
   launch: (spec: ProcessSpec, options: LaunchOptions) => Launched
   fetch: Fetch
   clock: Clock
@@ -185,18 +225,26 @@ export type Deps = {
   /** SHA-256 of a file, lowercase hex. */
   sha256: (path: string) => Promise<string>
   /** Asks the Messages reader's socket for its `doctor` answer (#1147). */
-  readerDoctor: DoctorDeps["readerDoctor"]
-  freeBytes: DoctorDeps["freeBytes"]
-  totalMemory: DoctorDeps["totalMemory"]
-  remoteMain: DoctorDeps["remoteMain"]
+  readerDoctor: HostProbe["readerDoctor"]
+  freeBytes: HostProbe["freeBytes"]
+  /** This machine's memory in bytes. */
+  totalMemory: number
+  update: HostProbe["update"]
+  /** Removes versions of eido that nothing needs any more; whether there were any (infra/update). */
+  cleanVersions: () => Promise<boolean>
+  greeting: HostProbe["greeting"]
+  helperSource: HostProbe["helperSource"]
+  /** Over the gate's control socket: what the gate and core know of themselves. */
+  gateFacts: (socketPath: string) => Promise<readonly Fact[] | undefined>
+  /** The same way: a single-use code for enrolling a phone. */
+  enrolmentCode: (socketPath: string) => Promise<GateEnrolmentCode | undefined>
   interactive: SetupDeps["interactive"]
-  ask: SetupDeps["ask"]
   out: (line: string) => void
   err: (line: string) => void
 }
 
 const USAGE =
-  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | keychain | bootstrap | install | uninstall | boot | heal | restart | gate assistant-link|connect|enrol-code|passkeys [args]"
+  "usage: stack dev|prod|stop|status [--no-serve] [--background] | doctor [--details] [--json] [--fix] [--here] [--no-serve] | setup | keychain | bootstrap | install | uninstall | boot | heal | restart | reload | update [--older] | gate assistant-link|connect|enrol-code|passkeys [args]"
 
 export const GATE_SCRIPTS = [
   "assistant-link",
@@ -208,13 +256,15 @@ type GateScript = (typeof GATE_SCRIPTS)[number]
 const isGateScript = (value: string | undefined): value is GateScript =>
   GATE_SCRIPTS.some((script) => script === value)
 
-const PORT_VARIABLES: Record<ProcessName, string> = {
-  gate: "EIDO_GATE_PHONE_PORT",
-  core: "EIDO_CORE_PORT",
-  web: "EIDO_WEB_PORT",
+type Flags = {
+  serve: boolean
+  background: boolean
+  /** Nobody asked for this start, so it opens no address the owner closed. */
+  alone?: true
 }
 
-type Flags = { serve: boolean; background: boolean }
+/** What `doctor` takes besides `--no-serve`. */
+type DoctorFlags = { details: boolean; json: boolean; fix: boolean }
 
 export type Parsed =
   | {
@@ -223,7 +273,6 @@ export type Parsed =
         | "prod"
         | "stop"
         | "status"
-        | "doctor"
         | "setup"
         | "keychain"
         | "bootstrap"
@@ -232,9 +281,25 @@ export type Parsed =
         | "boot"
         | "heal"
         | "restart"
+        | "reload"
       flags: Flags
     }
+  | { command: "doctor"; serve: boolean; flags: DoctorFlags }
   | { command: "gate"; script: GateScript; args: string[] }
+
+function parseDoctor(args: readonly string[]): Parsed | undefined {
+  const known = ["--no-serve", "--details", "--json", "--fix", "--here"]
+  if (args.some((arg) => !known.includes(arg))) return undefined
+  return {
+    command: "doctor",
+    serve: !args.includes("--no-serve"),
+    flags: {
+      details: args.includes("--details"),
+      json: args.includes("--json"),
+      fix: args.includes("--fix"),
+    },
+  }
+}
 
 export function parseArgs(argv: readonly string[]): Parsed | undefined {
   const [command, ...rest] = argv
@@ -250,17 +315,18 @@ export function parseArgs(argv: readonly string[]): Parsed | undefined {
     command === "uninstall" ||
     command === "boot" ||
     command === "heal" ||
-    command === "restart"
+    command === "restart" ||
+    command === "reload"
   )
     return rest.length === 0
       ? { command, flags: { serve: true, background: false } }
       : undefined
+  if (command === "doctor") return parseDoctor(rest)
   if (
     command !== "dev" &&
     command !== "prod" &&
     command !== "stop" &&
-    command !== "status" &&
-    command !== "doctor"
+    command !== "status"
   )
     return undefined
   const flags: Flags = { serve: true, background: false }
@@ -314,6 +380,36 @@ export async function resolveHost(deps: Deps, serve: boolean): Promise<string> {
   return serve ? await tailscaleHost(deps) : "localhost"
 }
 
+/**
+ * Whether the owner wants eido's serve routes: `on` once a start or a repair put them in place, `off`
+ * after a start with `--no-serve`, undefined on an install that has said neither yet, or has moved
+ * eido to another port since. Nothing that runs unasked puts routes back: `off` is a choice, and
+ * routes that were `on` and are gone were taken away. `pnpm stack:prod`, the button and
+ * `stack:doctor --fix` do.
+ */
+function routesMark(deps: Deps): "on" | "off" | undefined {
+  const config = configFor(deps, "prod", "localhost")
+  switch (deps.files.read(runFilePath(config, "serve-routes"))?.trim()) {
+    case "off":
+      return "off"
+    case `on ${config.edgePort}`:
+      return "on"
+    default:
+      return undefined
+  }
+}
+
+function markRoutes(deps: Deps, mark: "on" | "off"): void {
+  const config = configFor(deps, "prod", "localhost")
+  deps.files.ensurePrivateDir(config.runDir)
+  const text = mark === "on" ? `on ${config.edgePort}` : mark
+  remember(deps, config, "serve-routes", text)
+}
+
+/** The host for parts that are started again: the tailnet's, unless eido was started without it. */
+export const hostNow = (deps: Deps): Promise<string> =>
+  resolveHost(deps, routesMark(deps) !== "off")
+
 export function configFor(
   deps: Deps,
   mode: Mode,
@@ -344,6 +440,28 @@ const isSplit = (deps: Deps): boolean => planeOf(deps.env) === "split"
 const BOOTSTRAP_REFUSAL =
   "stack:bootstrap installs and starts a gate and core under your own account, and EIDO_STACK_PLANE=split runs them as LaunchDaemons under _eidogate and _eidodata. Follow infra/plane-split.md, then run pnpm stack:setup and pnpm stack:gate enrol-code."
 
+/** The ports a start needs free. */
+export const portsOf = (
+  config: StackConfig
+): { name: string; port: number; variable: string }[] => [
+  ...config.processes.map((spec) => ({
+    name: spec.name,
+    port: spec.port,
+    variable: PORT_VARIABLES[spec.name],
+  })),
+  // The gate binds its read egress proxy when a read connector is configured (#936). Split:
+  // the plane's gate holds it, and this stack starts web only.
+  ...(config.egressPort === undefined || config.plane === "split"
+    ? []
+    : [
+        {
+          name: "gate egress proxy",
+          port: config.egressPort,
+          variable: "EIDO_GATE_EGRESS_PORT",
+        },
+      ]),
+]
+
 function serveDeps(deps: Deps) {
   const bin = tailscaleBin(deps.platform)
   return {
@@ -363,24 +481,31 @@ export function readRecord(
   return text === undefined ? undefined : parsePidRecord(text)
 }
 
+const controlOf = (deps: Deps): ProcessControl =>
+  deps.control ??
+  processControl(deps.platform, deps.exec, {
+    signalGroup: deps.signalGroup,
+    groupAlive: deps.groupAlive,
+  })
+
+/** What `stopRecord` works with on this Mac. */
+export function stopDepsOf(deps: Deps): StopDeps {
+  const control = controlOf(deps)
+  return {
+    argsOf: (pid) => control.argsOf(pid),
+    control,
+    bootedAt: deps.bootedAt,
+    clock: deps.clock,
+  }
+}
+
 /** Stops the named processes in reverse start order and removes their pid files. */
 export async function stopAll(
   deps: Deps,
   config: StackConfig,
   names: readonly ProcessName[]
 ) {
-  const control =
-    deps.control ??
-    processControl(deps.platform, deps.exec, {
-      signalGroup: deps.signalGroup,
-      groupAlive: deps.groupAlive,
-    })
-  const stopDeps = {
-    argsOf: (pid: number) => control.argsOf(pid),
-    control,
-    bootedAt: deps.bootedAt,
-    clock: deps.clock,
-  }
+  const stopDeps = stopDepsOf(deps)
   for (const name of [...names].reverse()) {
     const path = pidFile(config, name)
     if (!deps.files.exists(path)) continue
@@ -401,69 +526,163 @@ export async function stopAll(
   }
 }
 
-export function doctorDeps(deps: Deps): DoctorDeps {
-  return {
-    platform: deps.platform,
-    env: deps.env,
-    home: deps.home,
-    repoRoot: deps.repoRoot,
-    nodeVersion: deps.nodeVersion,
-    exec: deps.exec,
-    fetch: deps.fetch,
-    files: deps.files,
-    sha256: deps.sha256,
-    now: deps.clock.now,
-    readerDoctor: deps.readerDoctor,
-    freeBytes: deps.freeBytes,
-    totalMemory: deps.totalMemory,
-    remoteMain: deps.remoteMain,
+/** The same for the parts one start started, whoever has written another pid file meanwhile. */
+export const stopStarted = (
+  deps: Deps,
+  config: StackConfig,
+  started: readonly { name: ProcessName; pid: number }[]
+): Promise<void> =>
+  stopAll(
+    deps,
+    config,
+    started
+      .filter(({ name, pid }) => readRecord(deps, config, name)?.pid === pid)
+      .map(({ name }) => name)
+  )
+
+/** What the checks may use, with every command bounded. */
+export function hostProbe(deps: Deps): HostProbe {
+  return { ...deps, exec: bounded(deps.exec), now: deps.clock.now }
+}
+
+/** What the gate and core say; undefined when the gate cannot be asked or does not answer. */
+async function askGate(deps: Deps): Promise<Heard> {
+  let socket: string | undefined
+  try {
+    const config = configFor(deps, "prod", "localhost")
+    if (config.plane === "split") return "out-of-reach"
+    socket = controlSocket(config)
+  } catch {
+    // Settings that make no config; `mac.settings` says so.
+  }
+  return (
+    (socket === undefined ? undefined : await deps.gateFacts(socket)) ??
+    "no-answer"
+  )
+}
+
+/** Everything known now: the Mac's own facts, and the gate's and core's when the gate answers. */
+async function look(
+  deps: Deps,
+  serve: boolean,
+  unreadable: Error | undefined
+): Promise<Diagnosis> {
+  const [host, gate] = await Promise.all([
+    hostFacts(hostProbe(deps), { serve, kind: "full" }, unreadable),
+    askGate(deps),
+  ])
+  return diagnose(host, gate)
+}
+
+/** The gate's control socket; none in split mode, where only the plane's gate user can open it. */
+export const controlSocket = (config: StackConfig): string | undefined =>
+  config.processes.find((spec) => spec.name === "gate")?.env[
+    "EIDO_GATE_CONTROL_SOCKET"
+  ]
+
+const settingsPathOf = (deps: Deps): string =>
+  stackSettingsPath(deps.env, deps.home, deps.platform)
+
+/**
+ * `deps` with stack.env under the environment, for a command that only looks. When the file cannot be
+ * used, `unreadable` says why, and nothing may be started with what is left of it.
+ */
+export function lookWithSettings(deps: Deps): {
+  deps: Deps
+  unreadable?: Error
+} {
+  const path = settingsPathOf(deps)
+  const under = (settings: StackSettings): Deps => ({
+    ...deps,
+    env: applyStackSettings(deps.env, settings),
+  })
+  try {
+    return { deps: under(readStackSettings(deps.files, path, deps.platform)) }
+  } catch (error) {
+    return {
+      deps: under(settingsToLook(deps.files, path, deps.platform).settings),
+      unreadable: error as Error,
+    }
   }
 }
 
-async function doctor(deps: Deps, flags: Flags): Promise<number> {
-  const checks = await runDoctor(doctorDeps(deps), {
-    serve: flags.serve,
-    quick: false,
-  })
-  for (const check of checks)
-    for (const line of formatCheck(check)) deps.out(line)
-  const failures = failed(checks).length
-  deps.out(
-    failures === 0
-      ? "doctor: no failures"
-      : `doctor: ${failures} failure${failures === 1 ? "" : "s"}`
+/** `base` is without stack.env, which is read again for every look: a repair can have mended it. */
+async function doctor(
+  base: Deps,
+  serve: boolean,
+  flags: DoctorFlags
+): Promise<number> {
+  const lookNow = () => {
+    const { deps, unreadable } = lookWithSettings(base)
+    return look(deps, serve, unreadable)
+  }
+  let found = await lookNow()
+  const say = flags.json ? base.err : base.out
+  if (flags.fix && (await repairAll(base, found, say))) found = await lookNow()
+  if (flags.json)
+    base.out(JSON.stringify(reportJson(found, flags), undefined, 2))
+  else for (const line of reportLines(found, flags)) base.out(line)
+  return found.problems.some(({ level }) => level === "stop") ? 1 : 0
+}
+
+/** `doctor --fix`: runs each repair a problem names and says how it went; true when one ran. */
+async function repairAll(
+  base: Deps,
+  found: Diagnosis,
+  say: (line: string) => void
+): Promise<boolean> {
+  const wanted = new Map(
+    found.problems.flatMap(({ fix, says }) =>
+      fix?.kind === "repair" ? [[fix.repair, says] as const] : []
+    )
   )
-  const next = nextCommand(checks)
-  if (next !== undefined) deps.out(`Next: ${next}`)
-  return failures === 0 ? 0 : 1
+  if (wanted.size === 0) {
+    say("Nothing here can be repaired without you.")
+    return false
+  }
+  // The settings first: every other repair needs them.
+  const order = [...wanted].sort(
+    ([a], [b]) => Number(b === "mend-settings") - Number(a === "mend-settings")
+  )
+  for (const [name, says] of order) {
+    say(`${says} Repairing...`)
+    // With --json the report alone goes to stdout, so a repair's own lines go where `say` does.
+    const { deps, unreadable } = lookWithSettings({ ...base, out: say })
+    try {
+      say(
+        (await repair(repairsOf(deps, unreadable), name))
+          ? "Done."
+          : "It was already in order."
+      )
+    } catch (error) {
+      say(`That did not work: ${(error as Error).message}`)
+    }
+  }
+  return true
 }
 
 /**
- * Doctor's failures that block a start, printed with their fixes; true when there is none. `ports`
- * includes the ports check: start leaves it to its own, stricter one, and a restart asks it here,
- * where a port the running stack holds is fine and anyone else's is not.
+ * What blocks a start, printed in the declared words with what was seen; true when there is
+ * nothing. `ports` includes the ports check: start leaves it to its own, stricter one, and a
+ * restart asks it here, where a port the running stack holds is fine and anyone else's is not.
  */
-async function preflight(
+export async function preflight(
   deps: Deps,
   flags: Flags,
   mode: Mode,
   ports = false
 ): Promise<boolean> {
-  const checks = await runDoctor(doctorDeps(deps), {
+  const { found } = await hostFacts(hostProbe(deps), {
     serve: flags.serve,
-    quick: true,
-    starting: true,
+    kind: "start",
     // Only prod's gate unlocks its own keychain (#1380).
     unlocking: mode === "prod",
   })
-  // The stack runs without inference: a missing model or a stopped llama-server is the Admin
-  // page's to fix (#628), so neither blocks a start. A model that fails its pin still does.
-  const blocking = failed(checks).filter(
-    (check: Check) =>
-      (ports || check.id !== "ports") && check.startsWithoutIt !== true
+  const blocking = found.filter(
+    ({ fact, stopsStart }) =>
+      stopsStart === true && (ports || fact.check !== "mac.ports")
   )
-  for (const check of blocking)
-    for (const line of formatCheck(check)) deps.err(line)
+  for (const line of blockingLines(blocking)) deps.err(line)
   return blocking.length === 0
 }
 
@@ -578,8 +797,10 @@ function remember(
   else if (deps.files.exists(path)) deps.files.remove(path)
 }
 
-/** The commit this checkout is at; undefined without git. */
+/** The commit of this version or checkout; undefined without git. */
 async function headCommit(deps: Deps): Promise<string | undefined> {
+  const version = versionOf(deps.repoRoot)
+  if (version !== undefined) return version
   const run = await deps.exec("git", ["-C", deps.repoRoot, "rev-parse", "HEAD"])
   const commit = run.stdout.trim()
   return run.code === 0 && commit !== "" ? commit : undefined
@@ -606,11 +827,18 @@ export async function launchInOrder(
   config: StackConfig,
   specs: readonly ProcessSpec[],
   mode: Mode,
-  background: boolean
-): Promise<{ started: Started[]; failure: string | undefined }> {
+  background: boolean,
+  wanted?: () => boolean
+): Promise<{
+  started: Started[]
+  failure: string | undefined
+  stopped?: true
+}> {
   const probe = probeWith(deps.fetch)
   const named = specs.map((spec) => withCommit(deps, config, spec))
-  const { started, failure } = await startInOrder(named, {
+  let unnamed: number | undefined
+  const { started, failure, stopped } = await startInOrder(named, {
+    ...(wanted === undefined ? {} : { wanted }),
     launch: (spec) => {
       const launched = deps.launch(spec, {
         logFile: logFile(config, spec.name),
@@ -624,10 +852,13 @@ export async function launchInOrder(
         mode,
         startedAt: deps.clock.now(),
       }
-      deps.files.write(
+      // Whole or not at all: nothing would ever stop a process whose pid file cannot be read.
+      unnamed = launched.pid
+      deps.files.replace(
         pidFile(config, spec.name),
         `${JSON.stringify(record)}\n`
       )
+      unnamed = undefined
       deps.out(
         `${spec.name}: started pid ${launched.pid}, log ${logFile(config, spec.name)}`
       )
@@ -636,9 +867,9 @@ export async function launchInOrder(
     ready: (spec, launched) =>
       waitReady(spec, launched, {
         probe,
-        clock: deps.clock,
-        // Core reaches the gate only through its data-plane socket.
-        ...(spec.name === "gate"
+        clock: awakeClock(deps.clock),
+        // Core reaches the gate only through its data-plane socket; a trial opens none.
+        ...(spec.name === "gate" && spec.env["EIDO_TRIAL"] === undefined
           ? { alsoReady: () => deps.files.exists(config.gateSocket) }
           : {}),
       }).then((result) => {
@@ -647,6 +878,22 @@ export async function launchInOrder(
         return result
       }),
   })
+  if (unnamed !== undefined && unnamed > 1) await controlOf(deps).kill(unnamed)
+  // An update may have started its own parts meanwhile, and written its own pid files.
+  const stopOwn = () =>
+    stopStarted(
+      deps,
+      config,
+      started.map(({ spec, launched }) => ({
+        name: spec.name,
+        pid: launched.pid,
+      }))
+    )
+  if (stopped === true) {
+    deps.out("eido was stopped meanwhile, so nothing more is started.")
+    await stopOwn()
+    return { started, failure: undefined, stopped }
+  }
   if (failure !== undefined) {
     const last = started.at(-1)?.spec ?? specs[0]
     const says =
@@ -655,14 +902,15 @@ export async function launchInOrder(
         : await healthProblem(deps.fetch, last.healthUrl)
     const reason = `${failure}${says === undefined ? "" : ` (${says})`}; see ${logFile(config, last?.name ?? "gate")}`
     deps.err(`FAIL: ${reason}`)
-    await stopAll(
-      deps,
-      config,
-      started.map((s) => s.spec.name)
-    )
+    await stopOwn()
     // For doctor: the pid files are gone now, as they are after a deliberate stop.
     remember(deps, config, "start-failed", reason)
-  } else remember(deps, config, "start-failed", undefined)
+  } else {
+    remember(deps, config, "start-failed", undefined)
+    // A trial proves nothing yet: the version it tries may never run.
+    if (specs.every(({ env }) => env["EIDO_TRIAL"] === undefined))
+      keepStartedSettings(deps.files, settingsPathOf(deps), deps.platform)
+  }
   return { started, failure }
 }
 
@@ -681,6 +929,7 @@ export async function isRunning(
 
 /** `turbo run build`, and the copy of the web app prod serves; true when both worked. */
 async function buildProd(deps: Deps, outcome: string): Promise<boolean> {
+  if (deps.prebuilt()) return true
   deps.out("$ pnpm turbo run build")
   const code = await deps.build()
   if (code !== 0) {
@@ -692,8 +941,40 @@ async function buildProd(deps: Deps, outcome: string): Promise<boolean> {
 }
 
 /** Applies the serve routes for `config`; true when they are in place. */
-const applyRoutes = async (deps: Deps, config: StackConfig): Promise<boolean> =>
-  (await serveRoutes(["apply", ...config.serveFlags], serveDeps(deps))) === 0
+async function applyRoutes(deps: Deps, config: StackConfig): Promise<boolean> {
+  if (
+    (await serveRoutes(["apply", ...config.serveFlags], serveDeps(deps))) !== 0
+  )
+    return false
+  markRoutes(deps, "on")
+  return true
+}
+
+const serveProblems = (deps: Deps, config: StackConfig) =>
+  readServeProblems(
+    (args) => deps.exec(tailscaleBin(deps.platform), args),
+    parseEdgeConfig(config.serveFlags)
+  )
+
+/**
+ * `applyRoutes` for a start nobody asked for: routes that were there and are gone were taken away, so
+ * they stay away, and eido starts without them. The doctor says so, with the button.
+ */
+async function applyRoutesAlone(
+  deps: Deps,
+  config: StackConfig
+): Promise<boolean> {
+  if (routesMark(deps) === "on") {
+    const problems = await serveProblems(deps, config)
+    if (problems.some(({ kind }) => kind === "missing")) {
+      deps.out(
+        "eido's address was taken away at Tailscale, so it stays closed. To put it back: pnpm stack:doctor --fix"
+      )
+      return true
+    }
+  }
+  return await applyRoutes(deps, config)
+}
 
 /** Starts the processes of `config` in order, on the build `buildProd` made when `mode` is prod. */
 async function launchAll(
@@ -701,9 +982,9 @@ async function launchAll(
   config: StackConfig,
   mode: Mode,
   background: boolean
-): Promise<{ started: Started[]; failure: string | undefined }> {
+): ReturnType<typeof launchInOrder> {
   for (const dir of config.privateDirs) deps.files.ensurePrivateDir(dir)
-  if (mode === "prod") deps.webBuild.swap()
+  if (mode === "prod" && !deps.prebuilt()) deps.webBuild.swap()
   remember(deps, config, "running-commit", await headCommit(deps))
   return await launchInOrder(
     deps,
@@ -714,7 +995,9 @@ async function launchAll(
       ? config.processes.map((spec) => withKeychainUnlock(spec, deps))
       : config.processes,
     mode,
-    background
+    background,
+    // One in the foreground is stopped where it runs.
+    () => (!background || stillOwed(deps, config)()) && !heldByUpdate(deps)
   )
 }
 
@@ -727,35 +1010,27 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
   }
   const config = configFor(deps, mode, await resolveHost(deps, flags.serve))
 
-  const busy = await busyPorts(
-    deps.exec,
-    [
-      ...config.processes.map((spec) => ({
-        name: spec.name,
-        port: spec.port,
-        variable: PORT_VARIABLES[spec.name],
-      })),
-      // The gate binds its read egress proxy when a read connector is configured (#936). Split:
-      // the plane's gate holds it, and this stack starts web only.
-      ...(config.egressPort === undefined || config.plane === "split"
-        ? []
-        : [
-            {
-              name: "gate egress proxy",
-              port: config.egressPort,
-              variable: "EIDO_GATE_EGRESS_PORT",
-            },
-          ]),
-    ],
-    deps.platform
-  )
+  const busy = await busyPorts(deps.exec, portsOf(config), deps.platform)
   if (busy.length > 0) {
+    const down: ProcessName[] = []
+    for (const { name } of config.processes)
+      if (!(await isRunning(deps, config, name))) down.push(name)
+    if (down.length === 0) {
+      deps.err(
+        "FAIL: eido is running already. To start it again, pnpm stack:reload; to stop it, pnpm stack:stop."
+      )
+      return 1
+    }
     for (const message of busy) deps.err(`FAIL: ${message}`)
     deps.err("Nothing was started.")
+    // The ports of its own parts are not in anybody's way.
+    if (down.length < config.processes.length)
+      deps.err("Next: pnpm stack:doctor --fix")
     return 1
   }
 
-  if (flags.serve && !(await applyRoutes(deps, config))) {
+  const apply = flags.alone === true ? applyRoutesAlone : applyRoutes
+  if (flags.serve && !(await apply(deps, config))) {
     deps.err(
       "Nothing was started: the serve routes are not in place. Use --no-serve for backends only."
     )
@@ -768,7 +1043,10 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
     return 1
   }
 
-  const { started, failure } = await launchAll(
+  if (!flags.serve) markRoutes(deps, "off")
+  // A start that is cut off between two parts leaves no pid file for the rest, as a stop does.
+  if (flags.background) oweStart(deps)
+  const { started, failure, stopped } = await launchAll(
     deps,
     config,
     mode,
@@ -776,7 +1054,7 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
   )
   // The owner started or replaced the stack, so a restart still owed is settled either way.
   forgetHeal(deps, config)
-  if (failure !== undefined) return 1
+  if (failure !== undefined || stopped === true) return 1
 
   if (flags.serve) deps.out(`Open ${config.url}`)
   else
@@ -832,7 +1110,13 @@ async function stop(deps: Deps): Promise<number> {
       : config.processes.map((spec) => spec.name)
   if (!names.some((name) => deps.files.exists(pidFile(config, name))))
     deps.out("No stack pid files; nothing to stop.")
+  // First, so a start that is under way in another process goes no further (`stillOwed`).
+  forgetHeal(deps, config)
   await stopAll(deps, config, names)
+  if (deps.updating() && !deps.replacing())
+    deps.out(
+      "An update was being made ready. It ends without changing anything, and eido stays stopped."
+    )
   forgetHeal(deps, config)
   remember(deps, config, "start-failed", undefined)
   remember(deps, config, "running-commit", undefined)
@@ -881,37 +1165,43 @@ function agentUid(deps: Deps, command: string): number | undefined {
 export function writeAgentPlist(deps: Deps): void {
   const paths = agentLayout(deps.home)
   deps.files.ensurePrivateDir(paths.logDir)
-  deps.files.write(
-    paths.plistPath,
-    buildAgentPlist({
-      home: deps.home,
-      node: deps.nodePath,
-      repoRoot: deps.repoRoot,
-      env: agentEnv(deps.env),
-    })
-  )
+  const plist = buildAgentPlist({
+    home: deps.home,
+    node: deps.nodePath,
+    // Never one version's own directory: the next update removes it.
+    repoRoot: stableRoot(deps.repoRoot),
+    env: agentEnv(deps.env),
+  })
+  // Whole or not at all: with half a plist nothing would start eido at the next login.
+  if (deps.files.read(paths.plistPath) !== plist)
+    deps.files.replace(paths.plistPath, plist)
 }
 
 /** How long install waits for launchd to finish tearing down the old job after bootout. */
 export const AGENT_UNLOAD_WAIT_MS = 10_000
 const AGENT_UNLOAD_POLL_MS = 250
+
+/**
+ * Boots the agent out if it is loaded, and waits until it is gone: bootstrap refuses a label that
+ * is loaded, and bootout returns before launchd has finished.
+ */
+export async function unloadAgent(deps: Deps, uid: number): Promise<void> {
+  const loaded = async () =>
+    (await deps.exec("launchctl", agentPrintArgs(uid))).code === 0
+  if (!(await loaded())) return
+  await deps.exec("launchctl", agentBootoutArgs(uid))
+  const deadline = deps.clock.now() + AGENT_UNLOAD_WAIT_MS
+  while ((await loaded()) && deps.clock.now() < deadline)
+    await deps.clock.sleep(AGENT_UNLOAD_POLL_MS)
+}
 /** Bootstrap tries, a second apart: launchd can refuse one (error 5) just after an unload. */
 const BOOTSTRAP_TRIES = 3
 
-async function installAgent(deps: Deps): Promise<number> {
+export async function installAgent(deps: Deps): Promise<number> {
   const uid = agentUid(deps, "install")
   if (uid === undefined) return 1
   const paths = agentLayout(deps.home)
-  const loaded = async () =>
-    (await deps.exec("launchctl", agentPrintArgs(uid))).code === 0
-  // bootstrap refuses a label that is already loaded, so a re-install boots the old job out
-  // first. bootout returns before launchd has finished, so wait until the job is gone.
-  if (await loaded()) {
-    await deps.exec("launchctl", agentBootoutArgs(uid))
-    const deadline = deps.clock.now() + AGENT_UNLOAD_WAIT_MS
-    while ((await loaded()) && deps.clock.now() < deadline)
-      await deps.clock.sleep(AGENT_UNLOAD_POLL_MS)
-  }
+  await unloadAgent(deps, uid)
   writeAgentPlist(deps)
   let run = await deps.exec(
     "launchctl",
@@ -956,17 +1246,39 @@ async function uninstall(deps: Deps): Promise<number> {
   return 0
 }
 
-/** The agent's first step: start prod in the background, unless any stack process runs. */
-async function boot(deps: Deps): Promise<number> {
+/**
+ * The agent's first step: start prod in the background, unless any stack process runs. `asked` is
+ * a person who runs the first setup again: a start that was cut off is made again now, which the
+ * agent leaves to `heal`.
+ */
+async function boot(deps: Deps, asked = false): Promise<number> {
   const config = configFor(deps, "prod", "localhost")
   const running = await runningNames(deps, config)
-  if (running.length > 0) {
+  if (
+    asked &&
+    running.length > 0 &&
+    running.length < config.processes.length &&
+    readHeal(deps, config)?.pending === true
+  ) {
+    deps.out("An earlier start did not finish. Starting eido again.")
+    await stopAll(
+      deps,
+      config,
+      config.processes.map((spec) => spec.name)
+    )
+  } else if (running.length > 0) {
     deps.out(
       `boot: ${running.join(", ")} already running; the stack is left as it is`
     )
     return 0
   }
-  return await start(deps, "prod", { serve: true, background: true })
+  return await start(
+    deps,
+    "prod",
+    asked
+      ? { serve: true, background: true }
+      : { serve: routesMark(deps) !== "off", background: true, alone: true }
+  )
 }
 
 /** How long restart waits for the agent's boot, which checks and builds before it starts anything. */
@@ -1053,20 +1365,19 @@ async function waitForAgentBoot(deps: Deps, logged: number): Promise<number> {
 
 /**
  * Everything a replacement of the running stack can fail at before anything is stopped: the
- * checks, the build and its copy, and the serve routes. The config to start, or undefined once the
- * failure is printed. Nothing that runs is touched either way.
+ * checks, the build and its copy, and the serve routes, when the owner wants them. The config to
+ * start, or undefined once the failure is printed. Nothing that runs is touched either way.
  */
 async function prepareReplacement(
   deps: Deps
 ): Promise<StackConfig | undefined> {
+  const serve = routesMark(deps) !== "off"
   try {
-    if (
-      !(await preflight(deps, { serve: true, background: true }, "prod", true))
-    )
+    if (!(await preflight(deps, { serve, background: true }, "prod", true)))
       return undefined
-    const config = configFor(deps, "prod", await resolveHost(deps, true))
+    const config = configFor(deps, "prod", await resolveHost(deps, serve))
     if (!(await buildProd(deps, "nothing was replaced"))) return undefined
-    return (await applyRoutes(deps, config)) ? config : undefined
+    return !serve || (await applyRoutesAlone(deps, config)) ? config : undefined
   } catch (error) {
     deps.err(`FAIL: ${(error as Error).message}`)
     return undefined
@@ -1126,7 +1437,9 @@ async function startReplacement(
       "Starting eido without the login agent, so it will not start at login or after a crash until pnpm stack:install works."
     )
   }
+  oweStart(deps)
   const { failure } = await launchAll(deps, config, "prod", true)
+  forgetHeal(deps, config)
   if (failure !== undefined) {
     await reportDown(deps, config, undefined)
     return 1
@@ -1151,6 +1464,19 @@ const writeHeal = (deps: Deps, config: StackConfig, state: HealState): void =>
 
 const forgetHeal = (deps: Deps, config: StackConfig): void =>
   remember(deps, config, "heal.json", undefined)
+
+/**
+ * Whether the start that is under way is still wanted. While one runs, `heal.json` is there, and
+ * `stack:stop` removes it.
+ */
+const stillOwed = (deps: Deps, config: StackConfig) => (): boolean =>
+  deps.files.exists(healPath(config))
+
+/**
+ * Whether an update has come between since a start was allowed: it may have the databases copied,
+ * migrated or put back right now, and it starts eido itself.
+ */
+const heldByUpdate = (deps: Deps): boolean => deps.updateTurn() === "wait"
 
 /** What `heal` finds: what runs, what crashed, and what it remembers of earlier tries. */
 type HealFinding = {
@@ -1184,25 +1510,162 @@ async function lookForCrash(
 }
 
 /**
- * Starts only what crashed, on the build it ran before, beside a gate that is still up. A gate
- * that crashed, or a try like this that failed, takes the whole stack instead (`replaceAll`). It
- * fails for a core that was pulled newer than the gate: that core's health check says so.
+ * Stops the named processes and starts them again on the build they have, with the settings as they
+ * are now. Resolves with why they did not come up; undefined when they did, or when `stack:stop` ran
+ * meanwhile, after which nothing is started.
+ * A core that was pulled newer than the gate does not come up: its health check says so.
  */
-async function restartCrashed(
+export async function restartParts(
   deps: Deps,
-  found: HealFinding
-): Promise<boolean> {
+  names: readonly ProcessName[]
+): Promise<string | undefined> {
   const base = configFor(deps, "prod", "localhost")
-  const mode = readRecord(deps, base, "gate")?.mode ?? "prod"
-  const config = configFor(deps, mode, await resolveHost(deps, true))
-  await stopAll(deps, config, found.crashed)
-  const specs = config.processes.filter((spec) =>
-    found.crashed.includes(spec.name)
+  const mode =
+    readRecord(deps, base, "gate")?.mode ??
+    readRecord(deps, base, "web")?.mode ??
+    "prod"
+  const config = configFor(deps, mode, await hostNow(deps))
+  const wanted = stillOwed(deps, config)
+  // Whoever owes the start already decides what becomes of it.
+  const mine = !wanted()
+  if (mine) oweStart(deps)
+  await stopAll(deps, config, names)
+  const specs = config.processes
+    .filter((spec) => names.includes(spec.name))
+    .map((spec) => (mode === "prod" ? withKeychainUnlock(spec, deps) : spec))
+  for (const dir of config.privateDirs) deps.files.ensurePrivateDir(dir)
+  const { failure } = await launchInOrder(
+    deps,
+    config,
+    specs,
+    mode,
+    true,
+    () => wanted() && !heldByUpdate(deps)
   )
+  if (mine) forgetHeal(deps, config)
+  return failure
+}
+
+/**
+ * Leaves a start owed, so `heal` tries it again: when a process could not be brought back, and while
+ * a start runs that may be cut off. A start has all three parts running before `heal` would look.
+ */
+export function oweStart(deps: Deps): void {
+  const config = configFor(deps, "prod", "localhost")
+  deps.files.ensurePrivateDir(config.runDir)
+  writeHeal(deps, config, {
+    attempts: 1,
+    at: deps.clock.now(),
+    pending: true,
+  })
+}
+
+/** Nothing is owed any more: what was started runs. */
+export const settleStart = (deps: Deps): void =>
+  forgetHeal(deps, configFor(deps, "prod", "localhost"))
+
+/** Whether a start is owed; no once `stack:stop` ran. */
+export const owesStart = (deps: Deps): boolean =>
+  stillOwed(deps, configFor(deps, "prod", "localhost"))()
+
+/** `stack reload`: every part that runs, started again on the build it has. */
+async function reload(deps: Deps): Promise<number> {
+  const running = await runningNames(deps, configFor(deps, "prod", "localhost"))
+  if (running.length === 0) {
+    deps.out("eido is stopped; it reads its settings when it starts.")
+    return 0
+  }
+  const failure = await restartParts(deps, running)
+  if (failure === undefined) return 0
+  oweStart(deps)
+  return 1
+}
+
+/** Starts core when it does not run; false when it already did. Core cannot run without the gate. */
+export async function startCore(deps: Deps): Promise<boolean> {
+  return (await isRunning(deps, configFor(deps, "dev", "localhost"), "core"))
+    ? false
+    : await launchCore(deps)
+}
+
+/** Starts core again also while it runs: it can hang, or stop taking in what it reads. */
+async function restartCore(deps: Deps): Promise<boolean> {
+  const ran = await isRunning(deps, configFor(deps, "dev", "localhost"), "core")
+  try {
+    return await launchCore(deps)
+  } catch (error) {
+    // It ran before, so the minute's round brings it back.
+    if (ran && !(error instanceof RepairRefused)) oweStart(deps)
+    throw error
+  }
+}
+
+async function launchCore(deps: Deps): Promise<boolean> {
+  if (!(await isRunning(deps, configFor(deps, "dev", "localhost"), "gate")))
+    throw new RepairRefused("stack_not_running", "the gate is not running")
+  const failure = await restartParts(deps, ["core"])
+  if (failure !== undefined) throw new Error(failure)
+  return true
+}
+
+/** Puts eido's own serve routes back when one is gone; anything else on its port is left alone. */
+async function putRoutesBack(deps: Deps): Promise<boolean> {
+  const config = configFor(deps, "prod", await resolveHost(deps, true))
+  const problems = await serveProblems(deps, config)
+  const closed = routesMark(deps) === "off"
+  if (problems.length === 0 && !closed) return false
+  if (problems.some(({ kind }) => kind === "foreign" || kind === "funnel"))
+    throw new Error(problems.map(({ message }) => message).join("; "))
+  if (!(await applyRoutes(deps, config)))
+    throw new Error("the routes are not in place; see the lines above")
+  // Started without an address, the parts turn away whoever comes in by it.
+  if (closed) {
+    const failure = await restartParts(deps, await runningNames(deps, config))
+    if (failure !== undefined) throw new Error(failure)
+  }
+  return true
+}
+
+/** Whether the owner stopped eido: no process left a pid file, and no start is owed. */
+export function isStopped(deps: Deps): boolean {
+  const config = configFor(deps, "prod", "localhost")
   return (
-    (await launchInOrder(deps, config, specs, mode, true)).failure === undefined
+    config.processes.every(
+      ({ name }) => readRecord(deps, config, name) === undefined
+    ) && readHeal(deps, config)?.pending !== true
   )
 }
+
+/** The repairs (repairs.ts) as this Mac makes them; `unreadable` as `lookWithSettings` says it. */
+export const repairsOf = (deps: Deps, unreadable?: Error): Repairs => ({
+  updating: deps.updating,
+  unreadable: () => unreadable,
+  stopped: () => isStopped(deps),
+  run: {
+    "start-again": async () => {
+      const healed = await heal(deps, true)
+      if (healed === "failed") throw new Error("it did not start; see its log")
+      return healed === "started"
+    },
+    "start-core": () => startCore(deps),
+    "restart-core": () => restartCore(deps),
+    "start-model": () => startModel(deps),
+    "apply-routes": () => putRoutesBack(deps),
+    "start-relay-agent": () =>
+      startRelayAgent(deps, deps.env["EIDO_ASSISTANT_RELAY_URL"]),
+    "clean-old-versions": deps.cleanVersions,
+    "mend-settings": () =>
+      Promise.resolve(mendStackSettings(deps, settingsPathOf(deps)).changed),
+  },
+  file: setupFileDeps(deps),
+})
+
+/** Where `setup.json` is read and written. */
+export const setupFileDeps = (deps: Deps): SetupFileDeps => ({
+  ...deps,
+  now: deps.clock.now,
+  log: deps.out,
+})
 
 /** Checks and builds beside what still runs, then stops that and starts all three. */
 async function replaceAll(deps: Deps): Promise<boolean> {
@@ -1220,27 +1683,37 @@ async function replaceAll(deps: Deps): Promise<boolean> {
 
 /**
  * What the login agent runs every minute after `boot` (supervisor-main.ts). A pid file whose
- * process is gone is a crash: every deliberate stop, `stack:stop` and Stop core on the Admin page,
- * removes the pid file. Then it starts what crashed again. A try that fails is owed (`heal.json`)
- * and made again, after a wait that grows with each try. Tries are counted until the stack has
- * stayed up for `HEAL_STEADY_MS`, so a process that keeps crashing soon after it starts waits
- * longer each time too. Split mode's daemons are launchd's to restart.
+ * process is gone is a crash: every deliberate stop, `stack:stop` and a part turned off in the
+ * health card, removes the pid file. Then it starts what crashed again. A try that fails is owed
+ * (`heal.json`) and made again, after a wait that grows with each try. Tries are counted until the
+ * stack has stayed up for `HEAL_STEADY_MS`, so a process that keeps crashing soon after it starts
+ * waits longer each time too. Split mode's daemons are launchd's to restart. `asked` is a person
+ * who pressed the button: it is tried now, whatever the wait.
  */
-async function heal(deps: Deps): Promise<number> {
-  if (isSplit(deps)) return 0
+async function heal(
+  deps: Deps,
+  asked = false
+): Promise<"nothing" | "started" | "failed"> {
+  if (isSplit(deps)) return "nothing"
+  // The update stops and starts the same processes, and says itself how it ended.
+  if (deps.updating()) return "nothing"
   const config = configFor(deps, "prod", "localhost")
   const first = await lookForCrash(deps, config)
   const since = deps.clock.now() - (first.state?.at ?? 0)
   if (!first.due) {
     if (first.state !== undefined && since >= HEAL_STEADY_MS)
       forgetHeal(deps, config)
-    return 0
+    return "nothing"
   }
-  if (first.state !== undefined && since < healBackoffMs(first.state.attempts))
-    return 0
-  await deps.clock.sleep(HEAL_CONFIRM_MS)
+  if (
+    !asked &&
+    first.state !== undefined &&
+    since < healBackoffMs(first.state.attempts)
+  )
+    return "nothing"
+  if (!asked) await deps.clock.sleep(HEAL_CONFIRM_MS)
   const found = await lookForCrash(deps, config)
-  if (!found.due) return 0
+  if (!found.due || deps.updating()) return "nothing"
   const attempts = (found.state?.attempts ?? 0) + 1
   const record = (pending: boolean) =>
     writeHeal(deps, config, { attempts, at: deps.clock.now(), pending })
@@ -1255,18 +1728,19 @@ async function heal(deps: Deps): Promise<number> {
   try {
     worked =
       running.includes("gate") && found.state?.pending !== true
-        ? await restartCrashed(deps, found)
+        ? (await restartParts(deps, crashed)) === undefined
         : await replaceAll(deps)
   } catch (error) {
     deps.err(`FAIL: ${(error as Error).message}`)
   }
   // Gone when `stack:stop` ran meanwhile: then nothing is owed.
-  if (deps.files.exists(healPath(config))) record(!worked)
-  if (worked) return 0
+  if (!stillOwed(deps, config)()) return "nothing"
+  record(!worked)
+  if (worked) return "started"
   deps.err(
     `heal: that did not work; trying again in ${healBackoffMs(attempts) / 60_000} min`
   )
-  return 1
+  return "failed"
 }
 
 async function status(deps: Deps, flags: Flags): Promise<number> {
@@ -1351,19 +1825,19 @@ async function status(deps: Deps, flags: Flags): Promise<number> {
     )
   if (healthy === expected && serveCode === 0) return 0
   // A stack that was only stopped needs starting; anything else, doctor names with its fix.
-  const { check, running } = await checkStack(doctorDeps(deps), config)
+  const { fact } = await processesFact(hostProbe(deps), config, true)
   deps.out(
-    `Next: ${check.status === "fail" || running || config.plane === "split" ? "pnpm stack:doctor" : "pnpm stack:prod --background"}`
+    `Next: ${fact.code === "stopped" && config.plane !== "split" ? "pnpm stack:prod --background" : "pnpm stack:doctor"}`
   )
   return 1
 }
 
 /**
- * The end of setup (#660): with the gate running, issue the first phone enrolment code and say
- * where to enter it (doctor then reports the stack's own ports as in use, so this does not wait
- * on doctor). With the gate stopped and doctor clean, say how to get one once the stack is up.
+ * The end of the terminal's part of the setup: one line that says where to go on. With the gate
+ * running and no passkey yet that is the phone, with a code that works once; `next` is what to run
+ * while the gate does not.
  */
-async function firstCode(deps: Deps, healthy: boolean): Promise<number> {
+async function handOver(deps: Deps, next: string): Promise<number> {
   let host: string
   try {
     host = await resolveHost(deps, true)
@@ -1371,42 +1845,50 @@ async function firstCode(deps: Deps, healthy: boolean): Promise<number> {
     host = "localhost"
   }
   const config = configFor(deps, "prod", host)
-  const enrol = new URL("enroll", config.url).href
+  if (config.plane === "split") {
+    // The code takes the owner's sudo password and a running plane gate, so it is not issued here.
+    deps.out(
+      `Next: with the plane running (pnpm stack:status), run pnpm stack:gate enrol-code, open ${new URL("enroll", config.url).href} on your phone and type the code.`
+    )
+    return 0
+  }
   if (!(await isRunning(deps, config, "gate"))) {
-    if (healthy)
-      deps.out(
-        `To enrol your phone: start the stack (pnpm stack:prod), run pnpm stack:gate enrol-code and enter the code at ${enrol}`
-      )
+    deps.out(`Next: ${next}`)
     return 0
   }
   if (await passkeyEnrolled(deps, config)) {
     deps.out(
-      "A passkey is already enrolled, so no first-run code is issued. To add a phone or recover after a lost one: pnpm stack:gate enrol-code"
+      "A passkey can open eido already. To add a phone, or after losing one: pnpm stack:gate enrol-code"
     )
+    deps.out(`Next: open ${config.url} and go on there.`)
     return 0
   }
-  const code = await gate(deps, "enrol-code", [])
-  if (code === 0) deps.out(`Enter the code on your phone at ${enrol}`)
-  return code
-}
-
-/**
- * The end of setup in split mode (#795): no code is issued here, since that takes the owner's sudo
- * password and a running plane gate. Say how to get the first one instead.
- */
-async function splitFirstCode(deps: Deps, healthy: boolean): Promise<number> {
-  if (!healthy) return 0
-  let host: string
-  try {
-    host = await resolveHost(deps, true)
-  } catch {
-    host = "localhost"
+  const socket = controlSocket(config)
+  const issued =
+    socket === undefined ? undefined : await deps.enrolmentCode(socket)
+  if (issued === undefined) {
+    deps.err(
+      "FAIL: eido runs, but gave no code for your phone. Run pnpm stack:gate enrol-code to see why."
+    )
+    return 1
   }
-  const enrol = new URL("enroll", configFor(deps, "prod", host).url).href
+  deps.out("The code works once, for ten minutes.")
   deps.out(
-    `To enrol your phone: with the plane running (pnpm stack:status), run pnpm stack:gate enrol-code and enter the code at ${enrol}`
+    `Open ${new URL("enroll", config.url).href} on your phone and type this code: ${issued.code}`
   )
   return 0
+}
+
+/** What still stops eido after setup, in the doctor's words; true when nothing does. */
+async function nothingStops(deps: Deps): Promise<boolean> {
+  const { found } = await hostFacts(hostProbe(deps), {
+    serve: true,
+    kind: "start",
+    unlocking: true,
+  })
+  const blocking = found.filter(({ stopsStart }) => stopsStart === true)
+  for (const line of blockingLines(blocking)) deps.err(line)
+  return blocking.length === 0
 }
 
 /** Whether the running gate reports a passkey (GET /passkey/status, `enrolled`); false when it cannot be read. */
@@ -1430,9 +1912,9 @@ async function passkeyEnrolled(
   }
 }
 
-/** `pnpm install` through the pnpm that ran this command when there is one, else `pnpm` on the path. */
-function pnpmCommand(
-  deps: Deps,
+/** A pnpm command through the pnpm that ran this command when there is one, else `pnpm` on the path. */
+export function pnpmCommand(
+  deps: Pick<Deps, "env" | "nodePath">,
   args: readonly string[]
 ): { command: string; args: string[] } {
   const script = deps.env["npm_execpath"]
@@ -1441,32 +1923,37 @@ function pnpmCommand(
     : { command: "pnpm", args: [...args] }
 }
 
-/** The first run as one command (#648); see the header. */
+/** Said after a step that stopped: every step before it is done and is not done again. */
+const GO_ON = "Then run pnpm stack:bootstrap again; it goes on from here."
+
+/** The first run as one command (#648); see the header. Each step is skipped or quick when it was done. */
 async function bootstrap(
   deps: Deps,
   settingsPath: string,
   fileSettings: StackSettings
 ): Promise<number> {
+  const mac = deps.platform === "darwin"
+  const total = mac ? 4 : 3
+  let at = 0
+  const step = (what: string) => deps.out(`[${++at}/${total}] ${what}`)
   const run = async (what: string, command: string, args: string[]) => {
     deps.out(`$ ${what}`)
     const code = await deps.interactive(command, args, { cwd: deps.repoRoot })
-    if (code !== 0) deps.err(`FAIL: ${what} exited with code ${code}`)
+    if (code !== 0) {
+      deps.err(`FAIL: ${what} exited with code ${code}`)
+      deps.err(GO_ON)
+    }
     return code
   }
-  const install = pnpmCommand(deps, ["install", "--frozen-lockfile"])
-  let code = await run(
-    "pnpm install --frozen-lockfile",
-    install.command,
-    install.args
-  )
-  if (code !== 0) return code
-  code = await run("llama fetch --build-only", deps.nodePath, [
+  step("Fetch the program that runs the AI model")
+  let code = await run("llama fetch --build-only", deps.nodePath, [
     "--disable-warning=ExperimentalWarning",
     pathsFor(deps.platform).join(deps.repoRoot, "infra", "llama", "bin.ts"),
     "fetch",
     "--build-only",
   ])
   if (code !== 0) return code
+  step("Make a safe place for your sign-ins")
   code = await runSetup(deps, settingsPath, fileSettings)
   if (code !== 0) return code
   const setUp: Deps = {
@@ -1476,17 +1963,101 @@ async function bootstrap(
       readStackSettings(deps.files, settingsPath, deps.platform)
     ),
   }
-  code = await boot(setUp)
-  if (code !== 0) return code
-  if (deps.platform === "darwin") {
-    code = await installAgent(setUp)
-    if (code !== 0) return code
+  step("Start eido (the first time takes a few minutes)")
+  code = await boot(setUp, true)
+  if (code !== 0) {
+    deps.err(GO_ON)
+    return code
+  }
+  if (mac) {
+    step("Start eido at every login")
+    const { fact } = await loginAgentFact(hostProbe(setUp))
+    code = fact.code === "on" ? 0 : await installAgent(setUp)
+    if (code !== 0) {
+      deps.err(GO_ON)
+      return code
+    }
   } else
     deps.out(
       "Start at login is macOS only (ADR 0013); after a restart run pnpm stack:prod --background."
     )
-  return await firstCode(setUp, true)
+  deps.out("eido runs. The rest of the setup is in the app.")
+  return await handOver(setUp, "pnpm stack:bootstrap")
 }
+
+/**
+ * Takes back a setting from the app that was still being tried when eido was cut off. Damaged settings
+ * are left to whoever reads them next, who says so.
+ */
+function undoTriedSetting(deps: Deps): void {
+  const config = configFor(deps, "prod", "localhost")
+  const trying = runFilePath(config, "setting-trying")
+  const text = deps.files.read(trying)
+  if (text === undefined) return
+  let back: string[]
+  try {
+    back = putBackTried(
+      deps.files,
+      settingsPathOf(deps),
+      deps.platform,
+      parseTried(text)
+    )
+  } catch {
+    return
+  }
+  if (back.length > 0) {
+    const why = `eido was cut off while it tried ${back.join(", ")}`
+    remember(deps, config, "setting-put-back", why)
+    deps.out(`${why}; the old value is back`)
+  }
+  deps.files.remove(trying)
+}
+
+/** The commands that start something, which an update that is not over decides about. */
+const STARTS: ReadonlySet<Parsed["command"]> = new Set([
+  "dev",
+  "prod",
+  "boot",
+  "restart",
+  "install",
+  "bootstrap",
+  "reload",
+])
+
+/** Why `command` may not run while an update is on its way, or undefined when it may. */
+function updateRefusal(
+  deps: Deps,
+  command: Parsed["command"]
+): string | undefined {
+  if (!STARTS.has(command) && command !== "stop") return undefined
+  const turn = deps.updateTurn()
+  // Once eido is being replaced, the end of the update starts it whatever a stop said, and a stop of
+  // what is tried would be taken for a version that does not work.
+  const heldBack = command !== "stop" || deps.replacing()
+  if (turn === "wait" || (turn === "go" && command === "stop" && heldBack))
+    return "eido is being updated and starts by itself when that is done. pnpm stack:status shows when it runs."
+  return turn === "recover" && heldBack
+    ? `an update was cut off. Run pnpm stack:update to finish it${command === "stop" ? ", which starts eido; then stop it" : ""}.`
+    : undefined
+}
+
+/** Says why a command failed, and for settings that cannot be read what puts them right. */
+export function sayFailure(deps: Deps, error: unknown): void {
+  deps.err(`FAIL: ${error instanceof Error ? error.message : String(error)}`)
+  if (!(error instanceof SettingsError)) return
+  deps.err(
+    `Next: ${error.kind === "open-to-others" ? "pnpm stack:doctor --fix" : "pnpm stack:setup"}`
+  )
+}
+
+/** `deps` with stack.env under the environment, as every command sees it. */
+export const withStackSettings = (deps: Deps): Deps => ({
+  ...deps,
+  env: applyStackSettings(
+    deps.env,
+    readStackSettings(deps.files, settingsPathOf(deps), deps.platform)
+  ),
+})
 
 export async function main(
   argv: readonly string[],
@@ -1498,12 +2069,26 @@ export async function main(
     return 2
   }
   try {
-    const settingsPath = stackSettingsPath(deps.env, deps.home, deps.platform)
-    const fileSettings = readStackSettings(
-      deps.files,
-      settingsPath,
-      deps.platform
-    )
+    const refusal = updateRefusal(deps, parsed.command)
+    if (refusal !== undefined) {
+      deps.err(`FAIL: ${refusal}`)
+      return 1
+    }
+    if (parsed.command === "doctor")
+      return await doctor(deps, parsed.serve, parsed.flags)
+    // Closing never waits for settings: the pid files and the agent are found without them.
+    if (parsed.command === "stop")
+      return await stop(lookWithSettings(deps).deps)
+    if (parsed.command === "uninstall")
+      return await uninstall(lookWithSettings(deps).deps)
+    const settingsPath = settingsPathOf(deps)
+    // While the supervisor tries a setting it runs no `heal`, so one that is found there is left over.
+    if (STARTS.has(parsed.command) || parsed.command === "heal")
+      undoTriedSetting(deps)
+    const fileSettings =
+      parsed.command === "setup" || parsed.command === "bootstrap"
+        ? mendStackSettings(deps, settingsPath).settings
+        : readStackSettings(deps.files, settingsPath, deps.platform)
     const withSettings: Deps = {
       ...deps,
       env: applyStackSettings(deps.env, fileSettings),
@@ -1512,12 +2097,8 @@ export async function main(
       case "dev":
       case "prod":
         return await start(withSettings, parsed.command, parsed.flags)
-      case "stop":
-        return await stop(withSettings)
       case "status":
         return await status(withSettings, parsed.flags)
-      case "doctor":
-        return await doctor(withSettings, parsed.flags)
       case "setup": {
         const code = await runSetup(withSettings, settingsPath, fileSettings)
         if (code !== 0) return code
@@ -1530,11 +2111,13 @@ export async function main(
           ...deps,
           env: applyStackSettings(deps.env, written),
         }
-        const checked = await doctor(setUp, parsed.flags)
-        const issued = isSplit(setUp)
-          ? await splitFirstCode(setUp, checked === 0)
-          : await firstCode(setUp, checked === 0)
-        return issued === 0 ? checked : issued
+        if (!isSplit(setUp) && !(await nothingStops(setUp))) return 1
+        return await handOver(
+          setUp,
+          deps.platform === "darwin"
+            ? "pnpm stack:bootstrap"
+            : "pnpm stack:prod --background"
+        )
       }
       case "keychain":
         return await storePassphrase(withSettings)
@@ -1546,19 +2129,26 @@ export async function main(
         return await bootstrap(deps, settingsPath, fileSettings)
       case "install":
         return await installAgent(withSettings)
-      case "uninstall":
-        return await uninstall(withSettings)
       case "boot":
         return await boot(withSettings)
-      case "heal":
-        return await heal(withSettings)
+      case "heal": {
+        const healed = await heal(withSettings)
+        if (healed === "started")
+          addRepaired(setupFileDeps(withSettings), "start-again")
+        return healed === "failed" ? 1 : 0
+      }
+      case "reload":
+        return await reload(withSettings)
       case "restart":
         return await restart(withSettings)
       case "gate":
         return await gate(withSettings, parsed.script, parsed.args)
     }
   } catch (error) {
-    deps.err(`FAIL: ${(error as Error).message}`)
+    // These two mend the settings themselves, so what they say is what is left to do by hand.
+    if (parsed.command === "setup" || parsed.command === "bootstrap")
+      deps.err(`FAIL: ${(error as Error).message}`)
+    else sayFailure(deps, error)
     return 1
   }
 }

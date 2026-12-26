@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StackTrial",
+  "description": "What the gate and core answer on GET /trial while a new version is being tried: whether the database opened at the version this code expects, and nothing else is on.",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean"
+    },
+    "commit": {
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 40,
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "problem": {
+      "type": "string",
+      "enum": ["database", "checkpoint", "settings", "helper"]
+    },
+    "schema": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    }
+  },
+  "required": ["ok", "schema"],
+  "additionalProperties": false
+}

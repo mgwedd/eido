@@ -5,20 +5,13 @@ import {
   displayName,
   loadConnectors,
   loadSyncStatus,
-  syncFailureMessage,
   catalogRows,
-  healthLabel,
   invitationsWait,
   sendingAccounts,
-  sessionNotice,
 } from "../lib/connectors"
 import { connector } from "./fixtures/connections"
 import {
   AS_OF,
-  appleUnavailable,
-  driveDegraded,
-  filesUnavailable,
-  thingsUnavailable,
   driveDisabled,
   driveDrifted,
   gmail,
@@ -31,11 +24,6 @@ describe("labels", () => {
     expect(displayName("gmail")).toBe("Gmail")
     expect(displayName("messages")).toBe("Messages")
     expect(displayName("local-folders")).toBe("local-folders")
-  })
-  test("a disabled connector reads Disabled whatever its health", () => {
-    expect(healthLabel(driveDisabled)).toBe("Disabled")
-    expect(healthLabel({ ...gmail, health: "degraded" })).toBe("Paused")
-    expect(healthLabel(protonMailOpen)).toBe("Paused")
   })
   test("breaker follows health", () => {
     expect(breakerLabel("healthy")).toBe("Closed")
@@ -51,49 +39,6 @@ describe("invitations through Bridge", () => {
       false
     )
     expect(invitationsWait(protonMailOpen)).toBe(false)
-  })
-})
-
-describe("signed out on the Mac", () => {
-  test("a session-bound connector reads Unavailable, even with an open breaker", () => {
-    expect(healthLabel(thingsUnavailable)).toBe("Unavailable")
-    expect(healthLabel({ ...thingsUnavailable, health: "open" })).toBe(
-      "Unavailable"
-    )
-  })
-  test("a disabled connector still reads Disabled", () => {
-    expect(healthLabel({ ...thingsUnavailable, enabled: false })).toBe(
-      "Disabled"
-    )
-  })
-  test("healthy, degraded and open keep their labels", () => {
-    expect(healthLabel(gmail)).toBe("Healthy")
-    expect(healthLabel(driveDegraded)).toBe("Paused")
-    expect(healthLabel(protonMailOpen)).toBe("Paused")
-  })
-  test("the notice names every unavailable connector in order", () => {
-    expect(
-      sessionNotice([
-        thingsUnavailable,
-        gmail,
-        appleUnavailable,
-        filesUnavailable,
-      ])
-    ).toBe(
-      "Things, Apple Calendar and Folders come back when you sign in on the Mac."
-    )
-    expect(sessionNotice([appleUnavailable, filesUnavailable])).toBe(
-      "Apple Calendar and Folders come back when you sign in on the Mac."
-    )
-  })
-  test("one connector takes the singular", () => {
-    expect(sessionNotice([filesUnavailable])).toBe(
-      "Folders comes back when you sign in on the Mac."
-    )
-  })
-  test("no notice without an unavailable enabled connector", () => {
-    expect(sessionNotice([gmail, driveDegraded, protonMailOpen])).toBeNull()
-    expect(sessionNotice([{ ...thingsUnavailable, enabled: false }])).toBeNull()
   })
 })
 
@@ -166,15 +111,6 @@ describe("loadSyncStatus", () => {
     expect(await read(() => Promise.reject(new TypeError("network")))).toEqual(
       []
     )
-  })
-})
-
-describe("syncFailureMessage", () => {
-  test("a missing entity reads as such, and any other failure as a failed sync", () => {
-    expect(syncFailureMessage("entity_required")).toBe(
-      "Choose what these accounts count as."
-    )
-    expect(syncFailureMessage("run_failed")).toBe("The last sync failed.")
   })
 })
 

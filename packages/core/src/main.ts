@@ -9,6 +9,7 @@ import {
   createInferenceClient,
   createIntentClient,
   createFileClient,
+  createHealthClient,
   createProtonDriveClient,
   createMailSortClient,
   createProtonMailClient,
@@ -41,6 +42,8 @@ import {
   PROTON_DRIVE_LIST_EVERY_MS,
   createProtonDriveSync,
 } from "./connectors/proton-drive/sync"
+import { createCoreHealth, modelCode } from "./health/facts"
+import { createHealthReporter, HEALTH_TICK_MS } from "./health/report"
 import {
   MESSAGES_CONNECTOR,
   createMessagesChoice,
@@ -80,12 +83,15 @@ import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
 import type { FileRootsReader } from "./mcp"
 import { coverageLabel } from "./ask/answer"
+import { errorFields, trialCommit, trialRequested } from "@eido/schemas"
 import type {
   AskFigure,
+  CheckCode,
   CoreApiAskReaders,
   CoreApiConnectorSyncStatus,
   Logger,
 } from "@eido/schemas"
+import { serveTrial, tryDataPlane } from "./trial"
 import type { KeyObject } from "node:crypto"
 import {
   createSessionCheck,
@@ -117,7 +123,7 @@ import {
   briefInputsReady,
   scheduleBrief,
 } from "./brief/index"
-import { openDataDb } from "./ledger/db"
+import { assertKnownLedger, openDataDb } from "./ledger/db"
 import {
   connectModelClient,
   loopbackBaseUrl,
@@ -199,6 +205,7 @@ import {
   type SyncStatusRecorder,
 } from "./connectors/sync-status"
 import { recordedSync, syncOff } from "./connectors/sync-runs"
+import { EntityRequiredError } from "./connectors/ingest-entity"
 import type { IngestEntities } from "./connectors/ingest-entity"
 import { THINGS_CONNECTOR, syncThingsTodos } from "./connectors/things/sync"
 import {
@@ -211,6 +218,7 @@ import {
   DRIVE_CONNECTOR,
   driveCheckDue,
   syncDrive,
+  waitingFiles,
 } from "./connectors/drive/sync"
 import type { KnownAccount } from "./connectors/accounts"
 import { GMAIL_CONNECTOR } from "./connectors/gmail/routes"
@@ -288,6 +296,10 @@ export const DATA_PLANE_ENV = [
   "EIDO_APPLE_CALENDARS",
   "EIDO_PARSER_SOCKET",
   "EIDO_ON_DEVICE_SOCKET",
+  // Set by the updater alone (ADR 0025). They are listed because core re-runs itself with only
+  // these names: a trial that lost its own would start live.
+  "EIDO_TRIAL",
+  "EIDO_RUNNING_COMMIT",
 ] as const
 
 /**
@@ -879,6 +891,7 @@ export function createGmailSyncRuntime(
           }
         )
         if (run.status === "synced") input.syncStatus?.synced(GMAIL_CONNECTOR)
+        else input.syncStatus?.idle(GMAIL_CONNECTOR)
       } catch (error) {
         input.syncStatus?.failed(GMAIL_CONNECTOR, error)
         input.log("gmail_sync_failed", {
@@ -931,7 +944,7 @@ export function createProtonSyncRuntime(
         if (run.status === "synced") {
           input.syncStatus?.synced(PROTON_HEALTH_NAME)
           input.onBatchCommitted?.()
-        }
+        } else input.syncStatus?.idle(PROTON_HEALTH_NAME)
       } catch (error) {
         input.syncStatus?.failed(PROTON_HEALTH_NAME, error)
         input.log("proton_sync_failed", {
@@ -957,6 +970,7 @@ type AppleCalendarSyncRuntime = Omit<AppleCalendarSyncOptions, "onCalendar"> & {
   /** Called with each enabled calendar the Helper lists, so the accounts card can assign it. */
   onCalendar?: AppleCalendarSyncOptions["onCalendar"]
   onBatchCommitted?: () => void
+  syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
 }
 
@@ -967,7 +981,7 @@ type AppleCalendarSyncRuntime = Omit<AppleCalendarSyncOptions, "onCalendar"> & {
 export function createAppleCalendarSyncRuntime(
   input: AppleCalendarSyncRuntime
 ): () => Promise<void> {
-  const { gate, log, onBatchCommitted, ...options } = input
+  const { gate, log, onBatchCommitted, syncStatus, ...options } = input
   let running: Promise<void> | undefined
   return async () => {
     if (running !== undefined) return running
@@ -985,7 +999,19 @@ export function createAppleCalendarSyncRuntime(
             ),
           () => syncOff(options.db, APPLE_CALENDAR_CONNECTOR)
         )
-        if (run.status === "skipped") return
+        if (run.status === "skipped")
+          return syncStatus?.idle(APPLE_CALENDAR_CONNECTOR)
+        const failure = run.result.calendars.find(
+          (calendar) => calendar.status === "failed"
+        )
+        if (failure === undefined) syncStatus?.synced(APPLE_CALENDAR_CONNECTOR)
+        else
+          syncStatus?.failed(
+            APPLE_CALENDAR_CONNECTOR,
+            failure.reason === "entity_required"
+              ? new EntityRequiredError(APPLE_CALENDAR_CONNECTOR)
+              : failure.reason
+          )
         for (const calendar of run.result.calendars) {
           if (calendar.status === "synced")
             log("apple_calendar_synced", {
@@ -1034,7 +1060,8 @@ export function createAppleCalendarSyncRuntime(
           disabled.some((c) => c.retired > 0)
         )
           onBatchCommitted?.()
-      } catch {
+      } catch (error) {
+        syncStatus?.failed(APPLE_CALENDAR_CONNECTOR, error)
         log("apple_calendar_sync_failed", { reason: "run_failed" })
       } finally {
         running = undefined
@@ -1114,7 +1141,7 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
             ),
           () => syncOff(options.db, THINGS_CONNECTOR)
         )
-        if (run.status === "skipped") return
+        if (run.status === "skipped") return syncStatus?.idle(THINGS_CONNECTOR)
         readAt = startedAt
         syncStatus?.synced(THINGS_CONNECTOR)
         const { itemsIngested, itemsRetired, lookupFailed } = run.result
@@ -1232,7 +1259,7 @@ export function createDriveSyncRuntime(
           }),
         () => syncOff(options.db, DRIVE_CONNECTOR)
       )
-      if (outcome.status === "skipped") return
+      if (outcome.status === "skipped") return syncStatus?.idle(DRIVE_CONNECTOR)
       const { checked, inserted, failed, waiting } = outcome.result
       if (checked || inserted > 0) syncStatus?.synced(DRIVE_CONNECTOR)
       if (inserted > 0 || failed > 0)
@@ -1284,6 +1311,9 @@ export function createDriveSyncRuntime(
 /** How long core waits to try again when the first entity could not be created. */
 export const FIRST_ENTITY_RETRY_INTERVAL_MS = 60_000
 
+/** SimpleFIN reads four times a day, or once at a time the owner set. */
+const SIMPLEFIN_LONGEST_WAIT_MS = 24 * 60 * 60_000
+
 /** How often core asks which Proton Drive folders are signed; each is listed far less often. */
 const PROTON_DRIVE_TICK_INTERVAL_MS = 5 * 60_000
 
@@ -1334,6 +1364,8 @@ function createModelQueueProvider(
   log: DataPlane["log"]
 ): {
   getQueue: () => Promise<InferenceQueue>
+  /** Whether the local model can be used; undefined before anything asked for it. */
+  health: () => CheckCode<"model.use"> | undefined
   /** The same queue, but every job runs on the main model, whose judgements the rules rest on. */
   getMainQueue: () => Promise<InferenceQueue>
   getModelId: () => Promise<string>
@@ -1343,6 +1375,7 @@ function createModelQueueProvider(
     Promise<{ queue: InferenceQueue; main: ModelClient }> | undefined
   let modelIdPromise: Promise<string> | undefined
   let modelContextTokens = 0
+  let failingSince: number | undefined
   const connect = async (): Promise<{
     queue: InferenceQueue
     main: ModelClient
@@ -1375,8 +1408,10 @@ function createModelQueueProvider(
                   log,
                 })
           const queue = createInferenceQueue(models, { log })
+          failingSince = undefined
           return { queue, main: client }
         } catch (error) {
+          failingSince ??= Date.now()
           queuePromise = undefined
           throw error
         }
@@ -1403,6 +1438,13 @@ function createModelQueueProvider(
     },
     getModelId,
     getContextTokens: () => modelContextTokens,
+    health: () =>
+      modelCode({
+        configured: modelBaseUrl !== undefined,
+        connected: modelContextTokens > 0,
+        failingForMs:
+          failingSince === undefined ? undefined : Date.now() - failingSince,
+      }),
   }
 }
 
@@ -1417,7 +1459,7 @@ export function openDataPlaneDb(
   path: string,
   log: DataPlane["log"]
 ): DatabaseSync {
-  const index = openIndex(path)
+  const index = openIndex(path, assertKnownLedger)
   let defaultEntityId: string | null
   try {
     defaultEntityId = readDefaultEntityId(index)
@@ -1763,6 +1805,14 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   const look = createLook(factsDeps, facts)
   // Every source core is set up to read, and how often it does.
   const readEvery = new Map<string, number>()
+  /**
+   * Names a sync that core has started, to whoever asks what changed and to the doctor, which
+   * allows it `longestMs` between two reads.
+   */
+  const reads = (name: string, everyMs: number, longestMs = everyMs): void => {
+    readEvery.set(name, everyMs)
+    syncStatus.started(name, longestMs)
+  }
   const changes = createChanges({
     ...factsDeps,
     facts,
@@ -1964,7 +2014,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
       log,
     })
-    readEvery.set(GMAIL_CONNECTOR, GMAIL_SYNC_INTERVAL_MS)
+    reads(GMAIL_CONNECTOR, GMAIL_SYNC_INTERVAL_MS)
     gmailTimer = startSyncTimer(sync, GMAIL_SYNC_INTERVAL_MS, () =>
       macRetryAt(syncGate, GMAIL_CONNECTOR)
     )
@@ -1990,7 +2040,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       syncStatus: syncStatus.recorder,
       log,
     })
-    readEvery.set(PROTON_HEALTH_NAME, PROTON_SYNC_INTERVAL_MS)
+    reads(PROTON_HEALTH_NAME, PROTON_SYNC_INTERVAL_MS)
     protonTimer = startSyncTimer(sync, PROTON_SYNC_INTERVAL_MS, () =>
       macRetryAt(syncGate, PROTON_HEALTH_NAME)
     )
@@ -2062,9 +2112,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         })
       },
       onBatchCommitted,
+      syncStatus: syncStatus.recorder,
       log,
     })
-    readEvery.set(APPLE_CALENDAR_CONNECTOR, APPLE_CALENDAR_SYNC_INTERVAL_MS)
+    reads(APPLE_CALENDAR_CONNECTOR, APPLE_CALENDAR_SYNC_INTERVAL_MS)
     appleCalendarTimer = startSyncTimer(sync, APPLE_CALENDAR_SYNC_INTERVAL_MS)
   }
   let drive: DriveSyncRuntime | undefined
@@ -2088,7 +2139,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       syncStatus: syncStatus.recorder,
       log,
     })
-    readEvery.set(DRIVE_CONNECTOR, config.drive.checkEveryMs)
+    reads(DRIVE_CONNECTOR, config.drive.checkEveryMs)
     driveTimer = startSyncTimer(drive.tick, DRIVE_TICK_INTERVAL_MS)
   }
   const thingsClient = createThingsClient({ socketPath: config.gateSocket })
@@ -2102,10 +2153,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     syncStatus: syncStatus.recorder,
     log,
   })
-  readEvery.set(THINGS_CONNECTOR, config.thingsSyncMs)
+  reads(THINGS_CONNECTOR, config.thingsSyncMs)
   const thingsTimer = startSyncTimer(things.tick, THINGS_TICK_INTERVAL_MS)
   if (process.platform === "darwin")
-    readEvery.set(MESSAGES_CONNECTOR, MESSAGES_SYNC_INTERVAL_MS)
+    reads(MESSAGES_CONNECTOR, MESSAGES_SYNC_INTERVAL_MS)
   const messagesTimer =
     process.platform === "darwin"
       ? startSyncTimer(
@@ -2119,6 +2170,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
               onBatchCommitted()
             },
             onChoice: messagesChoice.synced,
+            syncStatus: syncStatus.recorder,
             log,
           }),
           MESSAGES_SYNC_INTERVAL_MS
@@ -2137,15 +2189,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           ...(config.simplefin.syncTime === undefined
             ? {}
             : { syncTime: config.simplefin.syncTime }),
+          syncStatus: syncStatus.recorder,
           log,
         })
   // Once a day at a set time, or else every few hours.
   if (config.simplefin !== undefined)
-    readEvery.set(
+    reads(
       SIMPLEFIN_CONNECTOR,
       config.simplefin.syncTime === undefined
         ? SIMPLEFIN_SYNC_INTERVAL_MS
-        : DAY_MS
+        : DAY_MS,
+      SIMPLEFIN_LONGEST_WAIT_MS
     )
   const simplefinTimer =
     simplefin === undefined
@@ -2153,10 +2207,16 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       : startSyncTimer(simplefin.sync, SIMPLEFIN_TICK_INTERVAL_MS, () =>
           macRetryAt(syncGate, SIMPLEFIN_CONNECTOR)
         )
-  if (config.filesSync) readEvery.set(FILES_CONNECTOR, FILES_SYNC_EVERY_MS)
+  if (config.filesSync) reads(FILES_CONNECTOR, FILES_SYNC_EVERY_MS)
   const fileTimer = config.filesSync
     ? startSyncTimer(
-        createScheduledFiles({ db, files, onIngested, log }),
+        createScheduledFiles({
+          db,
+          files,
+          onIngested,
+          syncStatus: syncStatus.recorder,
+          log,
+        }),
         FILES_TICK_INTERVAL_MS
       )
     : undefined
@@ -2167,12 +2227,37 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     parser,
     entityId: async () => (await profile.getDefaultEntityId()) ?? undefined,
     onIngested,
+    syncStatus: syncStatus.recorder,
     log,
   })
-  readEvery.set(PROTON_DRIVE, PROTON_DRIVE_LIST_EVERY_MS)
+  reads(PROTON_DRIVE, PROTON_DRIVE_LIST_EVERY_MS)
   const protonDriveTimer = startSyncTimer(
     protonDrive.tick,
     PROTON_DRIVE_TICK_INTERVAL_MS
+  )
+  const healthTimer = startSyncTimer(
+    createHealthReporter({
+      client: createHealthClient({ socketPath: config.gateSocket }),
+      facts: createCoreHealth({
+        db,
+        syncs: syncStatus.records,
+        indexFailing: syncStatus.indexFailing,
+        waitingFiles: () => (drive === undefined ? 0 : waitingFiles(db)),
+        model: model.health,
+        defaultEntity: () => profile.getDefaultEntityId(),
+        ownerName: async () => (await profile.getProfile())?.displayName ?? "",
+        reads: {
+          calendars: config.appleCalendars !== undefined,
+          folders: config.filesSync === true,
+        },
+        pickedFolders: async () => (await files.roots()).roots.length,
+        connections: gate.getConnectorHealth,
+        ...(catchUp === undefined ? {} : { inbox: catchUp.health }),
+        ...(simplefin === undefined ? {} : { accounts: simplefin.accounts }),
+      }),
+      log,
+    }),
+    HEALTH_TICK_MS
   )
   const stopGmailSync = (): void => gmailTimer?.stop()
   const stopProtonSync = (): void => protonTimer?.stop()
@@ -2364,6 +2449,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       fileTimer?.stop()
       // Not waited for: a folder's first listing can take minutes.
       protonDriveTimer.stop()
+      healthTimer.stop()
       protonDrive.stop()
       await fileTimer?.inFlight()
       firstEntityTimer.stop()
@@ -2389,6 +2475,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await passwordScan
       await brief.whenIdle()
       await firstEntityTimer.inFlight()
+      await healthTimer.inFlight()
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()
       await appleCalendarTimer?.inFlight()
@@ -2410,6 +2497,41 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       log("stopped")
     },
   }
+}
+
+/**
+ * Core's trial start (ADR 0025, `EIDO_TRIAL=1`): checks the settings, opens and migrates
+ * eido-data.db, answers `GET /trial` on core's own port, and starts nothing else.
+ */
+export async function runTrial(
+  env: Env
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const address = {
+    host: loopbackHost(env["EIDO_CORE_HOST"] || DEFAULT_CORE_HOST),
+    port: portOf(env["EIDO_CORE_PORT"] || String(DEFAULT_CORE_PORT)),
+  }
+  // Core's own log is opened once the settings say where; until then the process's output is it.
+  let log: Logger = (event, fields) => {
+    process.stderr.write(`${event} ${JSON.stringify(fields ?? {})}\n`)
+  }
+  const outcome = tryDataPlane(
+    () => {
+      const config = dataPlaneConfig(env)
+      secureDataDir(config.dataDir)
+      secureDataFiles([config.dbPath, config.logPath])
+      log = coreLog(config.logPath)
+      dataPlaneParser(
+        config.dataDir,
+        config.api.gmailProxyUrl,
+        process.platform,
+        env["EIDO_PARSER_SOCKET"]
+      )
+      return () => openDataPlaneDb(config.dbPath, log)
+    },
+    (problem, error) => log("trial_failed", { problem, ...errorFields(error) })
+  )
+  log("trial", { ...outcome })
+  return serveTrial({ ...outcome, ...trialCommit(env) }, address, log)
 }
 
 /** Starts core's API for `plane` and logs where it listens. */
@@ -3007,6 +3129,12 @@ if (import.meta.main) {
       stdio: "inherit",
     })
     forwardTo(child, process)
+  } else if (trialRequested(process.env)) {
+    const trial = await runTrial(process.env)
+    for (const signal of SIGNALS)
+      process.once(signal, () => {
+        void trial.close().then(() => process.exit(0))
+      })
   } else {
     const config = dataPlaneConfig(process.env)
     const plane = runDataPlane(config, process.env)

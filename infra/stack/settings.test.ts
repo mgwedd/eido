@@ -7,8 +7,12 @@ import {
   applyStackSettings,
   formatStackSettings,
   getStackSetting,
+  keepStartedSettings,
+  mendStackSettings,
   parseStackSettings,
   readStackSettings,
+  SettingsError,
+  settingsToLook,
   SETTING_KEYS,
   settingProblem,
   stackSettingsPath,
@@ -19,6 +23,8 @@ import {
 } from "./settings.ts"
 
 const PATH = "/home/u/Library/Application Support/eido-dev/stack.env"
+/** The first line of every file eido writes. */
+const HEADER = formatStackSettings({}).split("\n")[0] ?? ""
 
 function disk(initial: Record<string, { text: string; mode?: number }> = {}) {
   const texts = new Map<string, string>()
@@ -31,7 +37,7 @@ function disk(initial: Record<string, { text: string; mode?: number }> = {}) {
   const files: SettingsFiles = {
     read: (path) => texts.get(path),
     stat: (path) => stats.get(path),
-    write: (path, text) => {
+    replace: (path, text) => {
       texts.set(path, text)
       stats.set(path, {
         isFile: true,
@@ -174,7 +180,40 @@ describe("settingProblem", () => {
     expect(settingProblem("EIDO_BRIDGE_USERNAME", `a'b"c`)).toBe(
       "EIDO_BRIDGE_USERNAME cannot hold both quote characters"
     )
+    expect(settingProblem("EIDO_BRIDGE_USERNAME", String.raw`it's\new`)).toBe(
+      String.raw`EIDO_BRIDGE_USERNAME cannot hold both ' and \ `.trim()
+    )
+    expect(settingProblem("EIDO_BRIDGE_USERNAME", "a\u0007b")).toBe(
+      "EIDO_BRIDGE_USERNAME holds a control character"
+    )
   })
+
+  it.each([
+    String.raw`a\nb`,
+    "it's",
+    'say "hi"',
+    " spaced ",
+    "a # b",
+    "$HOME `x`",
+    "a\tb",
+  ])("what it takes is read back as it was: %j", (value) => {
+    expect(settingProblem("EIDO_BRIDGE_USERNAME", value)).toBeUndefined()
+    expect(
+      parseStackSettings(formatStackSettings({ EIDO_BRIDGE_USERNAME: value }))
+    ).toEqual({ EIDO_BRIDGE_USERNAME: value })
+  })
+
+  it.each(["EIDO_PROTON_CALENDAR_OWNER_ADDRESS", "EIDO_OWNER_ADDRESS"])(
+    "takes one address for %s, as the gate does at its start",
+    (key) => {
+      expect(settingProblem(key, " owner@example.invalid ")).toBeUndefined()
+      expect(settingProblem(key, "")).toBeUndefined()
+      for (const bad of ["owner", "a@example.invalid, b@example.invalid"])
+        expect(settingProblem(key, bad)).toBe(
+          `${key} must be one email address`
+        )
+    }
+  )
 
   it.each([
     ["EIDO_BRIDGE_HOST", "bridge.example.invalid"],
@@ -250,6 +289,36 @@ describe("settingProblem", () => {
     })
   })
 
+  it.each([
+    ["EIDO_GATE_DATA_DIR", "/home/u/other"],
+    ["EIDO_WEBAUTHN_ORIGIN", "https://other.example.com"],
+    ["EIDO_WEBAUTHN_RP_ID", "other.example.com"],
+    ["EIDO_TAILNET_HOST", "other.example.com"],
+    ["EIDO_EDGE_PORT", "9443"],
+    ["EIDO_GATE_CONTROL_SOCKET", "/home/u/other.sock"],
+  ])(
+    "keeps %s, which an update's signature is checked against, out of the settings endpoint",
+    (key, value) => {
+      expect(apiSettingProblem(key, value)).toMatch(/cannot be changed through/)
+      expect(settingProblem(key, value)).toBeUndefined()
+    }
+  )
+
+  it.each([
+    ["EIDO_GATE_KEYCHAIN_PATH", "/home/u/other.keychain-db"],
+    ["EIDO_FILE_HELPER_PATH", "/home/u/bin/eido-file-helper"],
+    ["EIDO_FILE_HELPER_SHA256", "ab".repeat(32)],
+    ["EIDO_LLAMA_SERVER_BIN", "/home/u/bin/llama-server"],
+    ["EIDO_MODEL_LOCK", "/home/u/other.lock"],
+  ])(
+    "keeps %s, which says what runs or where the secrets are, out of the settings endpoint",
+    (key, value) => {
+      expect(apiSettingProblem(key, value)).toMatch(/cannot be changed through/)
+      expect(apiSettingProblem(key, "")).toMatch(/cannot be changed through/)
+      expect(settingProblem(key, value)).toBeUndefined()
+    }
+  )
+
   it("lets the settings endpoint write an ordinary key", () => {
     expect(apiSettingProblem("EIDO_WEB_PORT", "3001")).toBeUndefined()
   })
@@ -312,6 +381,138 @@ describe("parseStackSettings", () => {
     })
   })
 
+  it.each([
+    ["a line without a value", "EIDO_UPDATE_CHECK=1\nEIDO_WEB_PO", 2],
+    ["rubbish", "\u0001\u0002x\n", 1],
+    ["a quote that never ends", "\nEIDO_BRIDGE_USERNAME='someo", 2],
+  ])(
+    "fails on %s, which node's parser takes in silence",
+    (_name, text, line) => {
+      expect(() => parseStackSettings(text)).toThrow(
+        `line ${line} cannot be read`
+      )
+    }
+  )
+
+  it("reads what people write by hand", () => {
+    expect(
+      parseStackSettings(
+        "\uFEFF# mine\r\n\r\n  export EIDO_WEB_PORT = 3100 # moved\r\nEIDO_BRIDGE_USERNAME='a' # me\r\n"
+      )
+    ).toEqual({ EIDO_WEB_PORT: "3100", EIDO_BRIDGE_USERNAME: "a" })
+  })
+
+  it.each([
+    [
+      "names every setting it cannot read",
+      "EIDO_WEB_PORT=3100\nEIDO_ASSISTANT_SURFACES='status\nEIDO_CORE_PORT=x\n",
+      ["EIDO_ASSISTANT_SURFACES", "EIDO_CORE_PORT"],
+    ],
+    [
+      "takes nothing from inside a value that ends on a later line",
+      'EIDO_BRIDGE_USERNAME="x\nEIDO_DEV_VAULT=1\n"\nEIDO_WEB_PORT=3100\n',
+      ["EIDO_BRIDGE_USERNAME", "EIDO_DEV_VAULT"],
+    ],
+    [
+      "refuses text behind a closing quote",
+      "EIDO_ASSISTANT_SURFACES='status',email\n",
+      ["EIDO_ASSISTANT_SURFACES"],
+    ],
+    [
+      "gives the line where no name can be shown",
+      "\u0001rubbish\nnot-a-name=1\nEIDO_WEB_PORT 3100\n",
+      ["line 1", "line 2", "EIDO_WEB_PORT"],
+    ],
+    ["refuses an empty file, which eido never writes", "", ["its end"]],
+    [
+      "refuses a first line that took the next one in",
+      `${HEADER}EIDO_ASSISTANT_SURFACES=status\nEIDO_WEB_PORT=3100\n# END\n`,
+      ["line 1", "EIDO_ASSISTANT_SURFACES", "its start"],
+    ],
+    [
+      "refuses a note with what no text has in it",
+      `${HEADER}\n# mine\u0000EIDO_WEB_PORT=3100\n# \ufffd\n# END\n`,
+      ["line 2", "EIDO_WEB_PORT", "line 3"],
+    ],
+    [
+      "refuses a file without its start",
+      "EIDO_WEB_PORT=3100\n# END\n",
+      ["its start"],
+    ],
+    [
+      "refuses what is left of a first line when the rest is gone",
+      `${HEADER.slice(0, 40)}ND\n`,
+      ["line 1"],
+    ],
+    [
+      "sees a cut below a note of the owner's",
+      `# mine\n${HEADER}\nEIDO_WEB_PORT=3100\n`,
+      ["its end"],
+    ],
+    [
+      "refuses a setting whose first letter became the sign of a note",
+      "#IDO_ASSISTANT_SURFACES=status\nEIDO_WEB_PORT=3100\n",
+      ["line 1"],
+    ],
+    [
+      "refuses a value with what no text has in it, or the rest of another name",
+      "EIDO_LLAMA_MODEL=small-\ufffd\nEIDO_BRIDGE_USERNAME=me\u01aaIDO_WEB_PORT=1\n",
+      ["EIDO_LLAMA_MODEL", "EIDO_BRIDGE_USERNAME"],
+    ],
+    [
+      "refuses a value that took the next setting in",
+      "EIDO_BRIDGE_USERNAME=ownerEIDO_ASSISTANT_SURFACES=status\n",
+      ["EIDO_BRIDGE_USERNAME", "EIDO_ASSISTANT_SURFACES"],
+    ],
+  ])("%s", (_name, text, lost) => {
+    let thrown: unknown
+    try {
+      parseStackSettings(text)
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(SettingsError)
+    expect(thrown).toMatchObject({ kind: "damaged", lost })
+  })
+
+  it("reads a file from before eido marked its end, also with settings that are no more in its notes", () => {
+    expect(
+      parseStackSettings(
+        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_WEB_PORT=3100\n#EIDO_NO_MORE=1\n"
+      )
+    ).toEqual({ EIDO_WEB_PORT: "3100" })
+  })
+
+  it("lets the owner write notes, take settings out with one and add to the end", () => {
+    const text = formatStackSettings({ EIDO_WEB_PORT: "3100" })
+    expect(
+      parseStackSettings(
+        `# mine\n${text}# EIDO_CORE_PORT=3200\n#EIDO_FILES_SYNC=1\nEIDO_UPDATE_CHECK=1\n`
+      )
+    ).toEqual({ EIDO_WEB_PORT: "3100", EIDO_UPDATE_CHECK: "1" })
+  })
+
+  it("never reads a file that was cut short as one with fewer settings", () => {
+    const settings = validateSettings({
+      EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23917",
+      EIDO_ASSISTANT_SURFACES: "status,calendar",
+      EIDO_BRIDGE_USERNAME: "it's",
+      EIDO_WEB_PORT: "3100",
+    })
+    const text = formatStackSettings(settings)
+    const read = (length: number) => {
+      try {
+        return parseStackSettings(text.slice(0, length))
+      } catch {
+        return "refused"
+      }
+    }
+    // Without its last newline it still says that it is whole.
+    expect(read(text.length - 1)).toEqual(settings)
+    for (let length = 0; length < text.length - 1; length++)
+      expect([length, read(length)]).toEqual([length, "refused"])
+  })
+
   it("fails on an unknown key, naming it", () => {
     expect(() => parseStackSettings("EIDO_BRIDGE_PASSWORD=hunter2\n")).toThrow(
       "EIDO_BRIDGE_PASSWORD is not a stack setting"
@@ -329,12 +530,11 @@ describe("formatStackSettings", () => {
       EIDO_BRIDGE_USERNAME: "it's",
     })
     const text = formatStackSettings(settings)
-    expect(text.split("\n").slice(1)).toEqual([
+    expect(text.split("\n").slice(1, -2)).toEqual([
       "EIDO_GATE_KEYCHAIN_PATH=/home/u/Library/Keychains/eido/eido.keychain-db",
       "EIDO_PUSH_VAPID_SUBJECT=mailto:owner@example.invalid",
       'EIDO_BRIDGE_USERNAME="it\'s"',
       "EIDO_BRIDGE_SEARCH_FOLDERS='All Mail#1'",
-      "",
     ])
     expect(parseStackSettings(text)).toEqual(settings)
   })
@@ -391,6 +591,164 @@ describe("readStackSettings", () => {
     expect(() => readStackSettings(files, PATH, "darwin")).toThrow(
       `${PATH}: EIDO_NOPE is not a stack setting`
     )
+  })
+})
+
+describe("a damaged file", () => {
+  const STARTED = {
+    EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23917",
+    EIDO_ASSISTANT_SURFACES: "status",
+    EIDO_WEB_PORT: "3100",
+  }
+  const KEPT = `${PATH}.last-start`
+  /** What eido last started with, unless `kept` says that nothing is; and the file as it is now. */
+  function damaged(text: string | undefined, kept = true) {
+    const d = disk({ [PATH]: { text: formatStackSettings(STARTED) } })
+    if (kept) keepStartedSettings(d.files, PATH, "darwin")
+    if (text === undefined) {
+      d.texts.delete(PATH)
+      d.stats.delete(PATH)
+    } else d.files.replace(PATH, text)
+    const out: string[] = []
+    const mend = () =>
+      mendStackSettings(
+        {
+          files: {
+            ...d.files,
+            setMode: (path, mode) => {
+              const stat = d.stats.get(path)
+              if (stat !== undefined) d.stats.set(path, { ...stat, mode })
+            },
+          },
+          platform: "darwin",
+          out: (line) => out.push(line),
+        },
+        PATH
+      )
+    return { ...d, out, mend }
+  }
+  const messageOf = (run: () => unknown): string => {
+    try {
+      run()
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+    return "nothing was thrown"
+  }
+
+  it.each([
+    // The owner just closed a surface, or wrote a limit eido never started with.
+    ["a quote left open", "EIDO_ASSISTANT_SURFACES='status\n"],
+    ["a mistyped value", "EIDO_ASSISTANT_SURFACES=status,remindres\n"],
+    // The owner took the relay out, and mistyped something else.
+    ["a mistyped name", "EIDO_WEB_PROT=3000\n"],
+    ["bytes that are gone", "EIDO_ASSISTANT_SURFACES=st\u0000\u0000\n"],
+    ["a cut", formatStackSettings(STARTED).slice(0, -8)],
+    ["an empty file", ""],
+  ])("is the owner's to put right, and stays as it is: %s", (_name, text) => {
+    const t = damaged(text)
+    const before = [...t.texts]
+    const message = messageOf(t.mend)
+    expect(message).toContain("Nothing was changed")
+    expect(message).toContain(`open -e '${PATH}'`)
+    expect(message).toContain(`last started with is in '${KEPT}'`)
+    expect(message).toContain(`delete the file and '${KEPT}'`)
+    expect([...t.texts]).toEqual(before)
+    expect(t.out).toEqual([])
+  })
+
+  it("names what is damaged, and nothing that eido does not have", () => {
+    const message = messageOf(
+      damaged("EIDO_WEB_PORT=3100\nEIDO_ASSISTANT_SURFACES='status\n", false)
+        .mend
+    )
+    expect(message).toContain(
+      `${PATH}: EIDO_ASSISTANT_SURFACES: line 2 cannot be read. Nothing was changed`
+    )
+    expect(message).toMatch(/begin without any settings, delete the file\.$/)
+    expect(message).not.toContain("last-start")
+  })
+
+  it("is whole again once the owner did what is said about its start or its end", () => {
+    const text = formatStackSettings(STARTED)
+    const cut = text.replace("# END\n", "")
+    expect(messageOf(damaged(cut).mend)).toContain("# END is its last line")
+    expect(parseStackSettings(`${cut}# END\n`)).toEqual(STARTED)
+    const headless = `# Wr\0\0${text.slice(text.indexOf("\n"))}`
+    expect(messageOf(damaged(headless).mend)).toContain(
+      "what is left of its first line and # END are taken out"
+    )
+    expect(
+      parseStackSettings(
+        headless.slice(headless.indexOf("\n") + 1).replace("# END\n", "")
+      )
+    ).toEqual(STARTED)
+  })
+
+  it("is not taken for a Mac without settings when it is gone", () => {
+    const t = damaged(undefined)
+    expect(() => readStackSettings(t.files, PATH, "darwin")).toThrow(
+      `${PATH} is gone`
+    )
+    expect(settingsToLook(t.files, PATH, "darwin").settings).toEqual(STARTED)
+    expect(t.mend).toThrow(`copy it to '${PATH}'`)
+    expect(t.texts.has(PATH)).toBe(false)
+    // What the message says to do.
+    t.files.replace(PATH, t.texts.get(KEPT) ?? "")
+    expect(t.mend()).toEqual({ settings: STARTED, changed: false })
+    // Nor when what eido started with is damaged too.
+    const both = damaged(undefined)
+    both.files.replace(KEPT, "rubbish\n")
+    expect(both.mend).toThrow("cannot be read either")
+    expect(both.mend).toThrow(`delete '${KEPT}'`)
+  })
+
+  it("is not taken for a Mac without settings when only a note is left", () => {
+    expect(damaged("# WrEND\n").mend).toThrow("nothing is in it any more")
+    // An eido that never had any may have a file with only a note.
+    expect(damaged("# mine\n", false).mend().settings).toEqual({})
+    // The owner took each setting out of the file eido wrote.
+    expect(damaged(formatStackSettings({})).mend().settings).toEqual({})
+  })
+
+  it("does not take the place of what eido last started with", () => {
+    const t = damaged("rubbish\n")
+    const kept = t.texts.get(KEPT)
+    keepStartedSettings(t.files, PATH, "darwin")
+    expect(t.texts.get(KEPT)).toBe(kept)
+  })
+
+  it("is somebody's own doing when it is a link", () => {
+    const t = damaged("")
+    t.stats.set(PATH, { isFile: false, mode: 0o120600, size: 0 })
+    expect(t.mend).toThrow("is not a regular file")
+    expect(t.mend).toThrow("Move what is there away")
+  })
+
+  it("is made the owner's alone, also when it stays damaged", () => {
+    const t = damaged(formatStackSettings(STARTED))
+    const stat = t.stats.get(PATH) ?? { isFile: true, mode: 0, size: 0 }
+    t.stats.set(PATH, { ...stat, mode: 0o100644 })
+    expect(t.mend()).toEqual({ settings: STARTED, changed: true })
+    expect(t.stats.get(PATH)?.mode).toBe(0o600)
+    expect(t.out).toEqual(["Made eido's settings yours alone."])
+    expect(t.mend().changed).toBe(false)
+    const both = damaged("rubbish\n")
+    both.stats.set(PATH, { ...stat, mode: 0o100644 })
+    expect(both.mend).toThrow("line 1 cannot be read")
+    expect(both.stats.get(PATH)?.mode).toBe(0o600)
+  })
+
+  it("is looked at as the eido that runs, and says what is not known", () => {
+    const text = "EIDO_WEB_PORT=3200\nEIDO_ASSISTANT_SURFACES='x\n"
+    expect(settingsToLook(damaged(text).files, PATH, "darwin")).toEqual({
+      settings: { ...STARTED, EIDO_WEB_PORT: "3200" },
+      unknown: [],
+    })
+    expect(settingsToLook(damaged(text, false).files, PATH, "darwin")).toEqual({
+      settings: { EIDO_WEB_PORT: "3200" },
+      unknown: ["EIDO_ASSISTANT_SURFACES"],
+    })
   })
 })
 

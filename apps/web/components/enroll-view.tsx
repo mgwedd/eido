@@ -13,10 +13,12 @@ import { enrol, loadPasskeyCreatedAt } from "@/lib/enrol"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
+import { TerminalCommand } from "@/components/setup/terminal-command"
 import { ProblemLine } from "@/components/trace-lines"
 import { passkeysSupported } from "@/lib/auth/passkey"
 import { checkEnvironment, loadCredentialStatus } from "@/lib/auth/unlock"
 import type { Environment } from "@/lib/auth/unlock"
+import { recoveryKeySaved } from "@/lib/setup/recovery-step"
 
 type EnrollState =
   | { status: "checking" }
@@ -24,7 +26,7 @@ type EnrollState =
   | { status: "enrolling" }
   | { status: "enrolled"; createdAt: string | null; signedIn: boolean }
   | { status: "cancelled" }
-  | { status: "rejected"; message: string }
+  | { status: "rejected"; message: string; needsCode?: true }
   | { status: "offline" }
   | { status: "check-failed"; offline: boolean }
   | { status: "wrong-origin" }
@@ -136,6 +138,13 @@ function EnrollCard({
           </div>
 
           {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
+
+          {state.status === "rejected" && state.needsCode === true ? (
+            <TerminalCommand
+              label="Make a new code"
+              command="pnpm stack:gate enrol-code"
+            />
+          ) : null}
 
           {state.status === "enrolled" ? (
             <>
@@ -284,7 +293,11 @@ function EnrollView({ next }: { next: string }) {
       if (result.recoveryKey === undefined) router.replace(next)
       else setRecoveryKey(result.recoveryKey)
     } else if (result.reason === "rejected") {
-      setState({ status: "rejected", message: result.message })
+      setState({
+        status: "rejected",
+        message: result.message,
+        ...(result.needsCode === undefined ? {} : { needsCode: true }),
+      })
     } else {
       setState({ status: result.reason })
     }
@@ -295,8 +308,10 @@ function EnrollView({ next }: { next: string }) {
       <RecoveryKeyCard
         recoveryKey={recoveryKey}
         onContinue={() => {
-          setRecoveryKey(null)
-          router.replace(next)
+          void recoveryKeySaved().then(() => {
+            setRecoveryKey(null)
+            router.replace(next)
+          })
         }}
       />
     )

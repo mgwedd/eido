@@ -398,6 +398,23 @@ describe("reading", () => {
     })
   })
 
+  test("tells the doctor how it went, but not of a mailbox the gate cannot reach", async () => {
+    const { source, read, catchUp } = start([write(news)])
+    expect(catchUp.health()).toBe("never")
+    source.failAll = new Error("no list")
+    await read()
+    expect(catchUp.health()).toBe("failing")
+    source.failAll = undefined
+    await read()
+    expect(catchUp.health()).toBe("read")
+    const unreached = start([write(news)], {
+      health: { getConnectorHealth: () => Promise.resolve([]) },
+    })
+    await unreached.read()
+    expect(unreached.catchUp.health()).toBe("read")
+    expect(start([], { accounts: () => [] }).catchUp.health()).toBeUndefined()
+  })
+
   test("goes on without the labels when only they cannot be read", async () => {
     const { source, read } = start([write(news)])
     source.onEntries = undefined

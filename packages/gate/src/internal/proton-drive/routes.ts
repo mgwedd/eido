@@ -17,6 +17,7 @@ import type {
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { controlRefusal } from "../control-approvals"
+import type { Seen } from "../health/seen"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { OwnerTableInvalid, SettingStale } from "../owner-table"
@@ -38,6 +39,8 @@ export type DriveRouteState = {
   vault?: Vault
   webAuthn?: WebAuthnConfig
   drive?: DriveReader
+  /** Keeps how each folder's last read went. */
+  seen?: Pick<Seen, "drive">
 }
 
 const MESSAGES: Readonly<Record<DriveFailure, string>> = {
@@ -63,12 +66,31 @@ const failed = (error: unknown): Reply => {
   return apiError(code === "timeout" ? 504 : 503, "unavailable", MESSAGES[code])
 }
 
+const ABOUT_ONE_FILE: readonly DriveFailure[] = [
+  "not_listed",
+  "too_large",
+  "unreadable",
+]
+
 /** 404 when it is about this one file, so core goes on to the next; otherwise as `failed`. */
 const fileFailed = (error: unknown): Reply =>
-  error instanceof DriveError &&
-  ["not_listed", "too_large", "unreadable"].includes(error.code)
+  error instanceof DriveError && ABOUT_ONE_FILE.includes(error.code)
     ? apiError(404, "not_found", MESSAGES[error.code])
     : failed(error)
+
+function seenRead(
+  seen: DriveRouteState["seen"],
+  id: string,
+  outcome: DriveFailure | "ok"
+): void {
+  const last = seen?.drive.get(id)
+  seen?.drive.set(id, {
+    // Reading a file after the listing does not make the listing whole.
+    partly: outcome === "ok" && last?.partly === true,
+    outcome,
+    times: last?.outcome === outcome ? last.times + 1 : 1,
+  })
+}
 
 /** Runs a read of one signed folder and audits it with a word for how it went. */
 async function withFolder<T>(
@@ -85,7 +107,7 @@ async function withFolder<T>(
     .approved(state.db)
     .folders.find((known) => known.id === id)
   if (folder === undefined) return undefined
-  let failure: string | undefined
+  let failure: DriveFailure | undefined
   try {
     if (state.vault === undefined || state.drive === undefined)
       throw new DriveError("no_link")
@@ -96,6 +118,9 @@ async function withFolder<T>(
     failure = error instanceof DriveError ? error.code : "reader_failed"
     throw error
   } finally {
+    // A failure of one file says nothing about the folder.
+    if (failure === undefined || !ABOUT_ONE_FILE.includes(failure))
+      seenRead(state.seen, id, failure ?? "ok")
     append(state.db, {
       actor,
       action:
@@ -256,6 +281,9 @@ async function listRoute(
       checked.value.folder,
       (drive, link) => drive.list(link)
     )
+    const read = state.seen?.drive.get(checked.value.folder)
+    if (listing !== undefined && read !== undefined)
+      read.partly = listing.truncated || listing.unreadable > 0
     return listing === undefined
       ? apiError(403, "forbidden", "the folder is not signed")
       : { status: 200, body: listing }

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "vectors": [
+    {
+      "id": "enrolment-code",
+      "purpose": "policy.set",
+      "target": "enrolment_code",
+      "approvalId": "3f2c9a4e-5b1d-4c7a-9e8f-0a1b2c3d4e5f",
+      "payload": "{\"action\":\"enrolment_code.issue\"}",
+      "payloadHash": "a2deac412fb5ee9cf256ef676e3af925e0920d01c7cdff3b92c4d4f2bc9dedd0",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "message": "[\"eido.control.v1\",\"policy.set\",\"enrolment_code\",\"3f2c9a4e-5b1d-4c7a-9e8f-0a1b2c3d4e5f\",\"a2deac412fb5ee9cf256ef676e3af925e0920d01c7cdff3b92c4d4f2bc9dedd0\",\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"]",
+      "challenge": "wGrhxtG6e2-3VUFMMy3ZYkIevBt0iRfREaAPBuZx7_Y",
+      "challengeHex": "c06ae1c6d1ba7b6fb755414c332dd962421ebc1b748917d111a00f06e671eff6"
+    },
+    {
+      "id": "update-install",
+      "purpose": "policy.set",
+      "target": "stack_update:install",
+      "approvalId": "c0ffee00-1234-4abc-8def-9876543210ab",
+      "payload": "{\"action\":\"update.install\",\"commit\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"expiresAt\":\"2026-12-24T12:30:00.000Z\",\"from\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"offer\":\"-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_8\"}",
+      "payloadHash": "82ea5ec1618fb7317c73f1adbc04eb84e965abe4358a09fcb0d727fcae2d0fbd",
+      "nonce": "-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_8",
+      "message": "[\"eido.control.v1\",\"policy.set\",\"stack_update:install\",\"c0ffee00-1234-4abc-8def-9876543210ab\",\"82ea5ec1618fb7317c73f1adbc04eb84e965abe4358a09fcb0d727fcae2d0fbd\",\"-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_8\"]",
+      "challenge": "gsez9dLmxjGMPIaXmdiqshh5n0z1OlaHqgi1s44fBEU",
+      "challengeHex": "82c7b3f5d2e6c6318c3c869799d8aab218799f4cf53a5687aa08b5b38e1f0445"
+    },
+    {
+      "id": "manifest-pin",
+      "purpose": "manifest.pin",
+      "target": "mail",
+      "approvalId": "00000000-0000-4000-8000-000000000000",
+      "payload": "{\"name\":\"mail\",\"version\":1}",
+      "payloadHash": "7b062479a229b2172aeb314dc5faf195513076b1aff9b372dc5cf6eeca9409f4",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "message": "[\"eido.control.v1\",\"manifest.pin\",\"mail\",\"00000000-0000-4000-8000-000000000000\",\"7b062479a229b2172aeb314dc5faf195513076b1aff9b372dc5cf6eeca9409f4\",\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]",
+      "challenge": "Mll0Y09DmbgAA5T4MMH2tPgfOckiqwYN0oSOY-MQ4S8",
+      "challengeHex": "325974634f4399b8000394f830c1f6b4f81f39c922ab060dd2848e63e310e12f"
+    }
+  ]
+}

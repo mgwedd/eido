@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SetupFacts",
+  "description": "What a part of eido knows about its own state, for the setup and the doctor.",
+  "type": "object",
+  "properties": {
+    "facts": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "setup-fact.schema.json"
+      }
+    }
+  },
+  "required": ["facts"],
+  "additionalProperties": false
+}

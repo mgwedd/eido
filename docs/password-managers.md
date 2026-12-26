@@ -72,14 +72,14 @@ The copy does not update itself. To update, install the new command, repeat the 
 
 ## 3. In eido
 
-Open Settings, Password manager.
+Open your password manager from Connections.
 
 1. Choose your manager, paste its access token, give the expiry date if it has one and sign with your passkey. eido stores the token in the gate's vault.
 2. Press "Choose from" your manager to list the items the token can see, by title.
 3. For each vendor, pick the item, check the field, then sign.
 4. Press "Test". It reads each key once and says whether it worked.
 
-A vendor with no item keeps using the key typed on the AI model card in Settings, if there is one. A vendor with an item never does: if the manager cannot be read, that vendor is not asked.
+A vendor with no item keeps using the key typed on the AI model card, if there is one. A vendor with an item never does: if the manager cannot be read, that vendor is not asked.
 
 ## Turning it off
 

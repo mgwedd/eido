@@ -10,7 +10,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - Nothing outside changes without your yes or a rule of yours that lets it. What others see, or what cannot be undone, needs your passkey, except an email from Claude that your rules let go and that passes every check.
 - Opening access takes your passkey. Closing it never does.
 - An agent cannot change its own rules, and a guess about a topic never lets one skip asking.
-- Passwords and sign-in codes are hidden from everyone outside your Mac, whatever your rules say. Finding them is not perfect, so keep yours in a password manager.
+- Passwords, sign-in codes and links that sign someone in are hidden from everyone outside your Mac, whatever your rules say, also where only another part of the same item says what they are. Claude cannot replace a text when part of it is hidden from it. Finding them is not perfect, so keep yours in a password manager.
 - There are no tools for money movement or permanent deletes.
 - The audit log is append-only.
 - Inference is local by default. What you keep in eido leaves your Mac in one way only: as far as your access rules open it to someone, be it an assistant or an AI that eido asks for you ([Who gets what](#who-gets-what)).
@@ -115,7 +115,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 | Extraction backfill tick           | 5 minutes  |
 
 - Things is read every 10 minutes (`EIDO_THINGS_SYNC_MINUTES`), and sooner when it matters: before the morning brief, when you ask Ask, speak a voice turn or use the request box and the last read is over 2 minutes old, and when the Mac wakes. The read starts with the question, beside the first model call. Only an answer that needs it waits, up to 3 seconds from the start: a search, a question about one to-do, and a request for a change. Small talk, general questions, calendar items, notes and settings never wait. A change Eido made in Things itself reaches Core on the next of these reads. After a read that failed slowly, Things is left alone for five times as long as that read took (at most until the next one is due), so a Things that is busy is not asked again every minute.
-- The gate reads one Things list at a time and gives each up to 45 seconds. When Things does not answer in time, is not open, or macOS does not let Eido use it, Connections says which, and Claude is told the same by `connector_health` (`timeout`, `app_not_open`, `access_refused`).
+- The gate reads one Things list at a time and gives each up to 45 seconds. When Things does not answer in time, is not open, or macOS does not let Eido use it, Connections says which, and Claude is told the same by `connector_health`, in the words the app uses.
 - Local files, when you turn them on (`EIDO_FILES_SYNC`), are read every 30 minutes, and a newly approved folder within a minute. A folder that could not be read is tried again after a minute, then after five. An unchanged file is not sent to the model again.
 - An Apple Calendar run that finds nothing new starts no other work. Replies and due dates are still looked at every 15 minutes, on the triage tick.
 - Drive is asked what changed once a day (`EIDO_DRIVE_CHECK_HOURS`), and when you put a question to Ask and the last check is over 15 minutes old. Files whose content changed are then downloaded, newest first, at most 20 a minute and never with the last fifth of the daily request budget, so a first read of a large Drive takes days. A file waiting its turn is not in the index yet (ADR 0014 Google).
@@ -126,7 +126,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A mail that Eido cannot read, because its parts nest too deep or its headers are too long, is stored by its sender, subject and date, and says "Eido could not read this message. Open it in your mail app." in place of its text. The mail after it is read as usual. One that is out of all proportion is read up to a limit, says so at the end, and is marked as having a link that may not go where it says.
 - Reply drafts and proposals are each limited to 30 per hour, and at most 5 proposal intents are kept per request.
 - A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).
-- My day and Connections say why a connector is not working and the one step that fixes it, from the same rule (`apps/web/lib/connector-problem.ts`). My day names one that needs you in a line above the day; the rest of the connectors are at the end of the page.
+- My day and Connections say why a connector is not working and the one step that fixes it, in the words of the doctor (`apps/web/lib/connector-trouble.ts`). My day names one that needs you in a line above the day; the rest of the connectors are at the end of the page.
 - A connector the gate has not pinned is skipped, not queued.
 - The gate writes down each minute that it is awake. A gap of more than three minutes is an outage: eido was stopped, the Mac restarted, eido stopped unexpectedly, the Mac slept, or the relay to Claude was out of reach. Each is one row in What eido did, and `connector_health` tells Claude when the last one was and why. The last 100 are kept.
 - Core logs `connector_health_changed` to its log when a connector's health differs from the last projection it read from the gate: one record with `connector`, `from`, `to` (`healthy`, `degraded`, `open`, `unavailable` or `unknown`) and `reason` (the gate's last error code through the log redactor, or `recovered`; warn level, info on recovery). A poll that changes nothing logs nothing. A connector first seen healthy logs nothing; one first seen unhealthy logs `from: unknown`.
@@ -167,7 +167,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never goes to an AI outside eido.
 - A proposed settings change shows as a card. A change to tool limits is confirmed in place, and the card lists everything it changes, read from the setting itself: with a tap when it only takes something away, with your passkey otherwise. If the setting changed after eido proposed it, the card says so and cannot be confirmed; ask again. A folder card opens the review page. A connector re-pin card opens Connections. Nothing changes until you confirm.
 - Asked through the assistant role, settings mode only reads; it proposes nothing.
-- A page left open while eido is updated loads itself again when you come back to it, unless something in it is unsaved or still under way. If you are in it, it says that eido was updated and offers Reload. What you typed and the cards you had open come back.
+- A page left open while eido is updated loads itself again when you come back to it, unless something in it is unsaved or still under way. If you are in it, it says that eido was updated and offers Reload. An update card that follows the update loads the new eido itself and then says what is new. What you typed and the cards you had open come back.
 
 ## Clearing the inbox
 
@@ -186,6 +186,25 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A voice turn executes no write. A settings change you ask for comes back as a proposal, which you confirm like any other card.
 - The role comes from the role assertion, as for Ask (ADR 0010): with a role key set, a turn with no valid assertion is refused, and an assistant turn gets the read tools and no proposal. `readOnly: true` does the same for the owner. The Siri shortcut on the iPhone always sends it.
 - Core logs one `voice.turn` record per turn with the route and outcome (`answered`, `no_match`, `refused`, `invalid`, `failed`, or `stopped` when the caller went away) under the request id. The transcript, the answer and any error text are never logged or audited.
+
+## Setup and the doctor
+
+- One list of declarations (`packages/schemas/src/setup/`, ADR 0025) says what each feature needs, how eido can tell that a step is done, and what is wrong and how to fix it. The setup and health cards, `pnpm stack:doctor`, `stack:gate connect` and Claude's `connector_health` all take their words from it.
+- Three parts of eido answer its checks: the stack supervisor (the Mac, its programs and the network), the gate (sign-ins, signatures, keys, alerts) and Core (whether what was read went in). The answers are fixed codes with at most a count, a day or a company's name, never an address, a subject, a file or a folder.
+- Looking changes nothing and asks no outside service. The gate says how its last call to each one went, so after a restart it says nothing about a service until the first call.
+- One failed read is not reported. Three in a row are, and so is a sync that has not finished for more than twice its usual pace and an hour while the Mac was awake. When one cause explains several problems, only the cause is shown.
+- Core sends its answers when they change and every 5 minutes. After 15 minutes without news the gate drops them and says that Core has gone quiet. The gate takes only Core's own checks from Core, and uses them for nothing but showing them.
+
+| Route                  | Where               | Needs                                                                                                                 |
+| ---------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `GET /setup`           | Phone listener      | Session. It also answers while the supervisor is down. Steps the gate and Core prove are noted on the Mac, once.      |
+| `POST /setup/records`  | Phone listener      | Session. Marks a step done or left for later.                                                                         |
+| `POST /setup/repairs`  | Phone listener      | A passkey step-up, as for turning a part of eido on. Runs one of a fixed list of repairs that are safe to run twice.  |
+| `POST /setup/settings` | Phone listener      | A passkey step-up. Only a setting that a declared step or fix names, checked by the gate and again by the supervisor. |
+| `GET /health/facts`    | Gate control socket | The gate's user on the Mac. For the doctor in Terminal; it also answers while signed control state is denied.         |
+| `POST /health/facts`   | Data-plane socket   | Core.                                                                                                                 |
+
+- Neither Core nor Claude can reach the setup routes. Activity says which setting was changed and which repair was run, never the value.
 
 ## Settings toolkit
 
@@ -210,9 +229,22 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - It shows redacted gate, core and web logs (at most 200 rows per file, refreshed every 10 seconds), connector health with the egress hint for each code, probes of the gate and core, and the `EIDO_*` setting names the web process sees as set or unset. It never shows a value.
 - It is read-only: it cannot restart a process or change a setting.
 
+## Updates of eido
+
+- An update starts only when you approve it with a passkey, for the exact version the card shows. The approval runs out with the offer, after 30 minutes, and works once. Neither Ask nor Claude has a tool for it (`docs/adr/0025-in-app-updates.md`).
+- The gate checks your signature, and the supervisor that installs the update checks it again itself.
+- Before the new version goes live it is tried on eido's own databases, after a copy was made. During a trial it reads nothing from your accounts, sends nothing and takes no sign-in, so the app cannot reach it for about a minute. If the trial fails, the copy is put back and the old version starts. The copy is deleted as soon as the new version runs.
+- Once the new version is live, eido goes back only while nothing you approved, sent or hid since would be lost. What you did in the app alone in those minutes, such as a question to Ask or an upload, goes with the new version, and the card says so.
+- A version that eido went back from is offered again only when you press "Try it again", and the card still says that it did not work.
+- An update that is cut off, or that finds the disk full, goes on by itself as soon as it can. Eido then runs on one whole version with that version's own databases.
+- If you stop eido while an update is still being built, the update stops too and eido stays stopped.
+- Activity says when you approved an update, when one was not started, when a new version was installed, and when eido went back to the version before.
+
 ## Settings and restarts
 
 - Settings live in `stack.env`, in the process environment, or, for a few, in the app. The environment wins over the file.
+- A setting saved in the app that eido does not start with is put back by itself, also when the Mac loses power while it is tried. Only that setting goes back: whatever else was changed meanwhile stays.
+- While `stack.env` is damaged, nothing starts with what is left of it. What runs keeps running and can be stopped. The doctor names the damaged settings and what to do. Only you can put them right, on the Mac, since eido cannot know whether you changed one after it last started.
 - A change applies when the process that reads it restarts. Restart on "Is eido healthy" covers core and llama only; gate, web, edge and egress settings need `pnpm stack:stop` and `pnpm stack:prod --background`. The entry for each name says which applies.
 - Keys that grant trust (vault file, self-signed certificate allowance, plane, core role key, helper paths) are refused through the settings API and can be written only by the local setup command (`pnpm stack:setup`).
 - The stack and its planes are described in `infra/README.md`, `infra/plane-split.md` and `docs/adr/0003-plane-split.md`; the Mac-only host decision is `docs/adr/0013-host-is-mac-only.md`.

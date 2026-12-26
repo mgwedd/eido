@@ -64,6 +64,7 @@ function harness(
   const logs: { event: string; fields?: Readonly<Record<string, string>> }[] =
     []
   let committed = 0
+  const ended: string[] = []
   const run = createMessagesSyncRuntime({
     db,
     gate: extra.gate ?? { ...healthy },
@@ -73,10 +74,15 @@ function harness(
       committed++
     },
     log: (event, fields) => logs.push({ event, ...(fields ? { fields } : {}) }),
+    syncStatus: {
+      synced: (name) => ended.push(`${name} synced`),
+      failed: (name) => ended.push(`${name} failed`),
+      idle: (name) => ended.push(`${name} idle`),
+    },
     presentIntervalMs: 1000,
     ...(extra.now ? { now: extra.now } : {}),
   })
-  return { run, logs, committed: () => committed }
+  return { run, logs, ended, committed: () => committed }
 }
 
 describe("createMessagesSyncRuntime", () => {
@@ -97,6 +103,32 @@ describe("createMessagesSyncRuntime", () => {
       { event: "messages_synced", fields: { ingested: "1", removed: "1" } },
     ])
     expect(h.committed()).toBe(1)
+  })
+
+  test("tells how each run went: held back by the gate, read, or failed", async () => {
+    let answers = true
+    const client: MessagesClient = {
+      people: nobody,
+      sync: () =>
+        answers
+          ? Promise.resolve(page("g-1", "Unchanged"))
+          : Promise.reject(new Error("the reader is away")),
+      present: (req) => Promise.resolve({ present: [...req.guids] }),
+    }
+    let connectors: GateConnectorHealth["connectors"] = []
+    const h = harness(client, {
+      gate: { getConnectorHealth: () => Promise.resolve(connectors) },
+    })
+    await h.run()
+    connectors = await healthy.getConnectorHealth()
+    await h.run()
+    answers = false
+    await h.run()
+    expect(h.ended).toEqual([
+      "messages idle",
+      "messages synced",
+      "messages failed",
+    ])
   })
 
   test("invariant: says which choice the texts are of only after a whole sync under it", async () => {

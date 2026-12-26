@@ -6,7 +6,13 @@ import type { SMTPTransportOptions } from "nodemailer/lib/smtp-transport"
 import type { Vault, VaultKey } from "../vault/vault"
 import { PROTON_CONNECTOR } from "./config"
 import type { BridgeConfig } from "./config"
-import { BridgeError, field, imapError, notOpened } from "./errors"
+import {
+  BridgeError,
+  certificateChanged,
+  field,
+  imapError,
+  notOpened,
+} from "./errors"
 
 // How the gate opens a session with Proton Bridge: the TLS pin, the password from the vault and
 // one login per IMAP session. The mail adapter (bridge.ts) and the sorter (sorter.ts) share it.
@@ -151,9 +157,12 @@ export type BridgeSessions = {
 export function createBridgeSessions({
   config,
   vault,
+  onCertificate,
 }: {
   config: BridgeConfig
   vault: Vault
+  /** Told at each connection whether Bridge still shows the pinned certificate. */
+  onCertificate?: ((trusted: boolean) => void) | undefined
 }): BridgeSessions {
   // A password Bridge refused is remembered by its hash, so the next call fails at once
   // instead of logging in again with it: no retry loop. A new password in the vault clears it.
@@ -200,8 +209,10 @@ export function createBridgeSessions({
     watch?.opened(client)
     try {
       await client.connect()
+      onCertificate?.(true)
     } catch (error) {
       client.close()
+      onCertificate?.(!certificateChanged(error))
       throw await remember(notOpened(imapError(error)), secret)
     }
     try {

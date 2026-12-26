@@ -957,11 +957,33 @@ export function renewFeed(db: DatabaseSync): string {
   return id
 }
 
-/** Open (or create) the index database and bring its schema to the current version. Idempotent. */
-export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
+/** How long a statement waits for somebody else's lock. */
+const BUSY_MS = 5_000
+/**
+ * How long a migration waits for one. A backup reads the whole file and lets nothing be written for
+ * as long as that takes, and an update has stopped everything else by then (ADR 0025).
+ */
+const MIGRATION_BUSY_MS = 5 * 60_000
+
+/** Runs migrations on an open database with the patience they need, and puts the usual limit back. */
+export function migrating(db: DatabaseSync, work: () => void): void {
+  db.exec(`PRAGMA busy_timeout = ${String(MIGRATION_BUSY_MS)}`)
+  work()
+  db.exec(`PRAGMA busy_timeout = ${String(BUSY_MS)}`)
+}
+
+/**
+ * Open (or create) the index database and bring its schema to the current version. Idempotent.
+ * One from a newer eido is refused before anything is written to it, so that eido can still use it.
+ * `check` runs then too: it throws when another schema in the same file is newer.
+ */
+export function openIndex(
+  path: string = DEFAULT_DB_PATH,
+  check?: (db: DatabaseSync) => void
+): DatabaseSync {
   const db = new DatabaseSync(path)
   db.exec("PRAGMA foreign_keys = ON")
-  db.exec("PRAGMA busy_timeout = 5000")
+  db.exec(`PRAGMA busy_timeout = ${String(BUSY_MS)}`)
   // What is deleted is overwritten with zeros, so a removed text cannot be read from the file.
   db.exec("PRAGMA secure_delete = ON")
   const row = db.prepare("PRAGMA user_version").get()
@@ -972,21 +994,31 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
       `index schema version ${version} is newer than supported ${SCHEMA_VERSION}`
     )
   }
-  // Up to v31 it was not, and only a file written anew holds no trace of it. Outside a transaction,
-  // as VACUUM has to be; v32 follows, so a start that is stopped in between does it again.
-  if (version > 0 && version < 32) db.exec("VACUUM")
-  // Each migration and its version bump commit together, so a failure leaves the previous version.
-  for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
-    db.exec("BEGIN")
-    try {
-      db.exec(MIGRATIONS[next - 1] ?? "")
-      db.exec(`PRAGMA user_version = ${next}`)
-      db.exec("COMMIT")
-    } catch (error) {
-      db.exec("ROLLBACK")
-      throw error
-    }
+  try {
+    check?.(db)
+  } catch (error) {
+    db.close()
+    throw error
   }
+  migrating(db, () => {
+    // Up to v31 deleted text was not overwritten, and only a file written anew holds no trace of it.
+    // Outside a transaction, as VACUUM has to be; v32 follows, so a start that is stopped in between
+    // does it again.
+    if (version > 0 && version < 32) db.exec("VACUUM")
+    // Each migration and its version bump commit together, so a failure leaves the previous version.
+    for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
+      db.exec("BEGIN")
+      try {
+        db.exec(MIGRATIONS[next - 1] ?? "")
+        db.exec(`PRAGMA user_version = ${next}`)
+        db.exec("COMMIT")
+      } catch (error) {
+        // SQLite has rolled back by itself after some errors, such as a full disk.
+        if (db.isTransaction) db.exec("ROLLBACK")
+        throw error
+      }
+    }
+  })
   if (
     db.prepare("PRAGMA application_id").get()?.["application_id"] === COPY_MARK
   ) {

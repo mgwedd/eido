@@ -1,13 +1,20 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import {
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
 import { NEWEST_CONTROL_ROW } from "./control-checkpoint"
 import { openControlDb } from "./control-db"
 import { MAIL_OPS, auditRows, manifest } from "./test-fixtures"
+import { atomically, rehearse } from "./transaction"
 
 // These tests open an on-disk SQLite file. On the windows-latest runner under load that took up to
 // 9.4 s (issue #554) while each migration was a durable commit of its own; they now share one.
@@ -26,6 +33,37 @@ const version = (db: DatabaseSync) =>
   Number(db.prepare("PRAGMA user_version").get()?.["user_version"])
 
 describe("openControlDb", () => {
+  it("says what stopped a migration, also after SQLite rolled it back by itself", () => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with .call on the database
+    const { exec } = DatabaseSync.prototype
+    const spy = vi
+      .spyOn(DatabaseSync.prototype, "exec")
+      .mockImplementation(function (this: DatabaseSync, sql: string) {
+        if (sql !== "COMMIT") return exec.call(this, sql)
+        // What a full disk does.
+        exec.call(this, "ROLLBACK")
+        throw new Error("database or disk is full")
+      })
+    try {
+      expect(() => openControlDb(tempPath())).toThrow(
+        "database or disk is full"
+      )
+      const db = new DatabaseSync(":memory:")
+      expect(() => atomically(db, () => undefined)).toThrow(
+        "database or disk is full"
+      )
+      expect(() =>
+        rehearse(db, () => {
+          exec.call(db, "ROLLBACK")
+          throw new Error("database or disk is full")
+        })
+      ).toThrow("database or disk is full")
+      db.close()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it(
     "creates the schema, enables foreign keys and WAL",
     { timeout: DISK_TIMEOUT_MS },
@@ -54,6 +92,24 @@ describe("openControlDb", () => {
         "wal"
       )
       db.close()
+    }
+  )
+
+  it.skipIf(process.platform !== "linux")(
+    "lets go of a file it cannot use",
+    () => {
+      const path = tempPath()
+      const held = () =>
+        readdirSync("/proc/self/fd").filter((fd) => {
+          try {
+            return readlinkSync(`/proc/self/fd/${fd}`).startsWith(path)
+          } catch {
+            return false
+          }
+        })
+      writeFileSync(path, "not a database")
+      expect(() => openControlDb(path)).toThrow("not a database")
+      expect(held()).toEqual([])
     }
   )
 

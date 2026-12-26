@@ -13,6 +13,7 @@ import type {
 } from "@eido/schemas"
 import { storeWhile } from "../connect-start"
 import { controlRefusal } from "../control-approvals"
+import type { Seen } from "../health/seen"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { OwnerTableInvalid, SettingStale } from "../owner-table"
@@ -36,6 +37,8 @@ export type PassRouteState = {
   pass?: PassReaders
   /** Whether each manager's pinned command can run; one that is absent is not set up. */
   passCommands?: PassCommandStates
+  /** Keeps how the last read of each key went. */
+  seen?: Pick<Seen, "pass">
 }
 
 export type PassCommandStates = Readonly<
@@ -231,10 +234,12 @@ function keepsToken(db: DatabaseSync, manager: PassManager): boolean {
  * before it run, so a new one is stored only while it still `stands`.
  */
 export async function settleTokens(
-  { vault, pass }: Pick<PassRouteState, "vault" | "pass">,
+  { vault, pass, seen }: Pick<PassRouteState, "vault" | "pass" | "seen">,
   settings: GatePassSettings,
   token?: { value: string; stands: () => boolean }
 ): Promise<void> {
+  // What a manager answered was about the settings and the token of before.
+  seen?.pass.clear()
   let failures = 0
   const attempt = (step: () => Promise<unknown> | undefined) =>
     Promise.resolve()

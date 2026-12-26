@@ -1,6 +1,7 @@
 "use client"
 
 import { RefreshCw, Unplug, WifiOff } from "lucide-react"
+import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
@@ -10,6 +11,11 @@ import {
   useReachability,
 } from "@/components/reachability"
 import type { BackendsDown } from "@/lib/backends"
+import {
+  subscribeFollowed,
+  updateFollowed,
+  updateRuns,
+} from "@/lib/update/watch"
 
 /** What does not work while part of Eido is down. The rest of the page still does. */
 const DOWN_TEXT: Readonly<Record<Exclude<BackendsDown, "none">, string>> = {
@@ -18,14 +24,36 @@ const DOWN_TEXT: Readonly<Record<Exclude<BackendsDown, "none">, string>> = {
   both: "eido is not answering on the Mac. Still trying.",
 }
 
+const subscribeNever = () => () => undefined
+
 function ConnectionBanner() {
   const reachability = useReachability()
   const down = useBackendsDown()
-  const updated = useNewerBuild() !== null
+  // eido stops for a moment during an update, which is no reason to look for a fault.
+  const updating = React.useSyncExternalStore(
+    subscribeNever,
+    updateRuns,
+    () => false
+  )
+  const away = reachability === "unreachable" || down !== "none"
+  // The card that follows an update loads the new app itself, once the Mac says that it is in.
+  const followed = React.useSyncExternalStore(
+    subscribeFollowed,
+    updateFollowed,
+    () => false
+  )
+  const updated = useNewerBuild() !== null && !followed
 
   return (
     <div role="status">
-      {reachability === "unreachable" ? (
+      {away && updating ? (
+        <Alert role={undefined} className="rounded-none border-x-0 border-t-0">
+          <RefreshCw aria-hidden />
+          <AlertDescription>
+            eido is updating. This page comes back by itself.
+          </AlertDescription>
+        </Alert>
+      ) : reachability === "unreachable" ? (
         <Alert role={undefined} className="rounded-none border-x-0 border-t-0">
           <WifiOff aria-hidden />
           <AlertDescription>

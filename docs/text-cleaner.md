@@ -17,7 +17,7 @@ The owner pastes any text, slides one dial, and private details become stand-ins
 | Which stand-in replaced which detail        | `eido-clean.db` beside the control database, sealed with a key from the gate vault | 1, 7 or 30 days, or until deleted                     |
 | The letters and dates of a deleted text     | The same file                                                                      | 90 days, so eido can say "deleted December 12"        |
 
-The file is not in the backup (`infra/backup/config.ts` copies named files), so no backup brings a deleted text back. Deleted rows are overwritten in the file. A copy that Time Machine made of the disk, or a piece the disk has not reused yet, can still hold the old row, sealed with a key that stays in the keychain. Every signed-in device reads the same saved texts from the gate; nothing is copied between devices, and none keeps them offline.
+The file is not in the backup (`infra/backup/config.ts` copies named files), so no backup brings a deleted text back. An update of eido copies it while eido is stopped, to put it back if the new version does not start, and removes that copy when the update ends, also one that is stuck. Deleted rows are overwritten in the file. A copy that Time Machine made of the disk, or a piece the disk has not reused yet, can still hold the old row, sealed with a key that stays in the keychain. Every signed-in device reads the same saved texts from the gate; nothing is copied between devices, and none keeps them offline.
 
 ## What must stay true
 

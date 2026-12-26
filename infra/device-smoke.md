@@ -20,18 +20,14 @@ question box, or its row in Everything.
    newer and makes `pnpm` runnable; when it fails it prints the one command to
    run.
 2. Run `pnpm stack:bootstrap`. It installs dependencies and the pinned
-   llama-server build, runs setup, starts the prod stack, registers the login
-   agent and ends by printing a single-use enrolment code with the first-run
-   page, `<serve url>/enroll`. Setup asks for the Keychain password, and for
-   the push contact (`EIDO_PUSH_VAPID_SUBJECT`) and the Google client ids
-   (`EIDO_GMAIL_CLIENT_ID`, `EIDO_GMAIL_READ_CLIENT_ID`, `EIDO_DRIVE_CLIENT_ID`,
-   or one `EIDO_GOOGLE_CLIENT_ID` for all three). A Google connector whose id
-   was left empty cannot be connected in step 8. The code expires after ten
-   minutes, so do the iPhone steps next. Fix a failure with the command it
-   prints.
-   Pass: the command ends with `Enter the code on your phone at <serve
-url>/enroll`. If a passkey already exists it prints instead that no
-   first-run code is issued; use `pnpm stack:gate enrol-code` in step 5.
+   llama-server build, creates the gate keychain, starts the prod stack,
+   registers the login agent and ends by printing the first-run page and a
+   single-use enrolment code. It asks for one thing, a new password for the
+   keychain, typed twice. The code expires after ten minutes, so do the iPhone
+   steps next. When it stops, do what it says and run it again.
+   Pass: the last line is `Open <serve url>/enroll on your phone and type this
+code: <code>`. If a passkey already exists it prints instead where to go
+   on; use `pnpm stack:gate enrol-code` in step 5.
 3. Run `pnpm stack:status`. Pass: gate, core and web answer and the serve
    routes are listed.
 
@@ -70,14 +66,16 @@ url>/enroll`. If a passkey already exists it prints instead that no
    Model tab, and sign the step-up prompt with Face ID (Admin shows "Elevated
    for 5 minutes" afterwards). Choose a profile, tap "Fetch" to download it,
    then "Use". Pass: the profile shows the "Active" badge. Ask and reply
-   drafting need an active model (`infra/llama-server.md`). The Status tab
-   lists the doctor checks: pass when every check is OK, and each failing one
-   shows a "Fix:" line.
+   drafting need an active model (`infra/llama-server.md`). The
+   health card says what is wrong: pass when it says "Everything works", and
+   each problem it shows names one next step.
 
 ## Connect the test accounts (once)
 
 8. Connect one test mail account.
-   1. Connect it; the gate pins its reviewed manifest on the first connect. On the Connections card (`/?open=connections`), tap "Connect
+   1. Connect it; the gate pins its reviewed manifest on the first connect. For
+      Google, first give eido the client ID in the guided setup (or put
+      `EIDO_GOOGLE_CLIENT_ID` in `stack.env`). On the Connections card (`/?open=connections`), tap "Connect
       with Google" on the Gmail card and approve in Google. Gmail needs both
       the `gmail` and the `gmail-read` connectors; the `drive` card works the
       same way. For Proton Mail, enter the Bridge password and tap "Seal and

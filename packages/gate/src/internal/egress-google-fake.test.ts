@@ -144,7 +144,10 @@ describe("a Testing-status client (#39)", () => {
         {
           actor: "system",
           target: "mail",
-          detail_hash: payloadHash({ errorClass: "invalid_grant" }),
+          detail_hash: payloadHash({
+            errorClass: "invalid_grant",
+            client: "read",
+          }),
         },
       ])
       expect(google.tokenCalls().map((call) => call.outcome)).toEqual([

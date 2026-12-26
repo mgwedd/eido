@@ -10,8 +10,8 @@
     "format:check": "prettier --check .",
     "typecheck": "turbo typecheck",
     "test": "turbo test",
-    "install:file-helper": "node scripts/install-file-helper.ts",
-    "install:eventkit-helper": "node scripts/install-eventkit-helper.ts",
+    "install:file-helper": "node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts scripts/install-file-helper.ts",
+    "install:eventkit-helper": "node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts scripts/install-eventkit-helper.ts",
     "install:messages-reader": "node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts scripts/install-messages-reader.ts",
     "check:deps": "depcruise packages apps infra --config .dependency-cruiser.mts",
     "check:deps-fixture": "node scripts/check-boundary-fixture.ts",
@@ -24,6 +24,7 @@
     "check:no-js": "node scripts/check-no-js.ts",
     "check:no-js-fixture": "node scripts/check-no-js.ts --self-test",
     "check:docs-settings": "node scripts/check-docs-settings.ts",
+    "check:setup-steps": "node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts scripts/setup-steps.ts",
     "check:no-telemetry": "node scripts/check-no-telemetry.ts",
     "check:no-telemetry-fixture": "node scripts/check-no-telemetry.ts --self-test",
     "verify": "node scripts/verify.ts",
@@ -33,14 +34,15 @@
     "stack:prod": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts prod",
     "stack:keychain": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts keychain",
     "stack:install": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts install",
-    "stack:bootstrap": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts bootstrap",
+    "stack:bootstrap": "pnpm install --frozen-lockfile && node --disable-warning=ExperimentalWarning infra/stack/bin.ts bootstrap",
     "stack:setup": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts setup",
+    "stack:reload": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts reload",
     "stack:uninstall": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts uninstall",
     "stack:supervisor": "pnpm --filter @eido/infra supervisor",
     "stack:stop": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts stop",
     "stack:status": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts status",
     "stack:shortcut": "node --disable-warning=ExperimentalWarning infra/tailscale/shortcut-bin.ts",
-    "stack:update": "pnpm install --frozen-lockfile && node --disable-warning=ExperimentalWarning infra/stack/bin.ts restart",
+    "stack:update": "pnpm install --frozen-lockfile && node --disable-warning=ExperimentalWarning infra/stack/bin.ts update",
     "postinstall": "node packages/schemas/scripts/codegen.ts"
   },
   "devDependencies": {
@@ -52,7 +54,7 @@
     "turbo": "2.11.10",
     "typescript": "5.9.3"
   },
-  "packageManager": "pnpm@10.34.7",
+  "packageManager": "pnpm@10.34.7+sha512.ba98abc585539933375b5971f4bc6d6c73a1b4b7edc4a879e7d102fe5423d1e02309d67c60a11f04955093a96e521ad9c3b138cdd654ca5be563f378b3ae48bd",
   "engines": {
     "node": ">=24"
   }

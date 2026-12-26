@@ -25,6 +25,7 @@ import {
   type ConnectorActions,
 } from "@/components/connector-sign-in"
 import { RowName } from "@/components/messages-parts"
+import { ActionButton } from "@/components/setup/action-button"
 import { NoticeLine } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
@@ -39,6 +40,7 @@ import {
 } from "@/lib/admin/connectors"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
+  connectionsChanged,
   PASS_CONNECTION,
   PROTON_DRIVE_CONNECTION,
   shortTime,
@@ -105,15 +107,17 @@ function Standing({
   data: ConnectionsData
   children?: React.ReactNode
 }) {
-  const { mark, needsYou, why, lastWorkedAt } = connection
-  return (
+  const { mark, needsYou, why, fix, nextTry, lastWorkedAt } = connection
+  const row = (
     <ThingRow
       mark={
         <Dot mark={mark === "stopped" && !needsYou ? "past" : DOTS[mark]} />
       }
       title={titleOf(connection)}
       detail={
-        why === undefined && lastWorkedAt === undefined ? undefined : (
+        why === undefined &&
+        lastWorkedAt === undefined &&
+        nextTry === undefined ? undefined : (
           <>
             {why === undefined ? null : (
               <span data-slot="connection-why" className="block">
@@ -131,12 +135,23 @@ function Standing({
                 </time>
               </span>
             )}
+            {nextTry === undefined ? null : (
+              <span className="block">Next try {nextTry}</span>
+            )}
           </>
         )
       }
     >
       {children}
     </ThingRow>
+  )
+  return fix === undefined ? (
+    row
+  ) : (
+    <>
+      {row}
+      <ActionButton action={fix} primary={false} onDone={connectionsChanged} />
+    </>
   )
 }
 

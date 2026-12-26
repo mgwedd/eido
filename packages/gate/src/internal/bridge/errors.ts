@@ -58,6 +58,18 @@ const IMAP_HANDSHAKE = new Set([
   "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
 ])
 
+const CERTIFICATE = new Set([
+  "ERR_BRIDGE_CERT_MISMATCH",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+])
+
+/** Whether Bridge answered with a certificate other than the pinned one, as after a reinstall. */
+export function certificateChanged(error: unknown): boolean {
+  const code = field(error, "code")
+  return typeof code === "string" && CERTIFICATE.has(code)
+}
+
 // Bridge puts why into the text of a NO: its own words, or what Proton's API answered, which ends in
 // "(Code=2501, Status=422)". A NO because Proton could not be reached looks the same otherwise, and
 // must not count as an answer about the messages. None of this text is passed on or logged.

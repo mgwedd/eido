@@ -457,7 +457,7 @@ describe("status tools", () => {
     expect(connectors).toHaveLength(8)
   })
 
-  it("says stopped and access_refused for a connector the gate turned off after macOS refused it", async () => {
+  it("says stopped and refused, in the app's words, for a connector the gate turned off after macOS refused it", async () => {
     const { context: ctx } = context()
     ctx.db
       .prepare(
@@ -471,14 +471,15 @@ describe("status tools", () => {
           name: "things",
           enabled: false,
           health: "stopped",
-          reason: "access_refused",
+          reason: "refused",
+          says: "macOS does not let eido use Things.",
         },
       ])
     )
     expect(JSON.stringify(result)).not.toContain('"open"')
   })
 
-  it("gives a degraded connector a reason and never passes an unknown error through", async () => {
+  it("names no reason for a connector eido has no words for, and never passes its error through", async () => {
     const { context: ctx } = context()
     ctx.db
       .prepare(
@@ -488,7 +489,7 @@ describe("status tools", () => {
     const result = value(await run("connector_health", {}, ctx))
     expect(result["connectors"]).toEqual(
       expect.arrayContaining([
-        { name: "mail", enabled: true, health: "degraded", reason: "error" },
+        { name: "mail", enabled: true, health: "degraded" },
       ])
     )
     expect(JSON.stringify(result)).not.toContain("private")
@@ -497,22 +498,37 @@ describe("status tools", () => {
 
 describe("connector_health for Things", () => {
   it.each([
-    ["timeout", "timeout"],
-    ["not_open", "app_not_open"],
-  ])("tells %s apart from any other error", async (lastError, reason) => {
-    const { context: ctx } = context()
-    ctx.db
-      .prepare(
-        "UPDATE connectors SET health = 'degraded', last_error = ? WHERE name = 'things'"
+    ["timeout", "degraded", "not-answering", "Things is not answering."],
+    ["not_open", "open", "not-open", "Things is not open on the Mac."],
+    [
+      "error",
+      "degraded",
+      "retrying",
+      "eido got no answer from Things just now.",
+    ],
+  ])(
+    "tells %s apart from any other error",
+    async (lastError, health, reason, says) => {
+      const { context: ctx } = context()
+      ctx.db
+        .prepare(
+          "UPDATE connectors SET health = ?, last_error = ? WHERE name = 'things'"
+        )
+        .run(health, lastError)
+      const result = value(await run("connector_health", {}, ctx))
+      expect(result["connectors"]).toEqual(
+        expect.arrayContaining([
+          {
+            name: "things",
+            enabled: true,
+            health: health === "open" ? "stopped" : health,
+            reason,
+            says,
+          },
+        ])
       )
-      .run(lastError)
-    const result = value(await run("connector_health", {}, ctx))
-    expect(result["connectors"]).toEqual(
-      expect.arrayContaining([
-        { name: "things", enabled: true, health: "degraded", reason },
-      ])
-    )
-  })
+    }
+  )
 })
 
 describe("Things reads", () => {

@@ -13,8 +13,6 @@ export type SimpleFinSyncHealth = {
   nextSyncAt?: string
   requestsToday?: number
   requestLimit?: number
-  /** The connector's own failure summary, shown under a failed sync. */
-  lastError?: string
 }
 
 /** The row's read: "offline" carries no data; "error" leaves the button usable without counts. */
@@ -46,7 +44,6 @@ export async function loadSimpleFinHealth(
         ...(row.requestLimit === undefined
           ? {}
           : { requestLimit: row.requestLimit }),
-        ...(row.lastError === undefined ? {} : { lastError: row.lastError }),
       },
     }
   } catch (error) {

@@ -92,7 +92,7 @@ export const OVERRIDES = [
   // The second, smaller model (`llama use ID --small`): its profile id and its loopback port.
   "EIDO_LLAMA_SMALL_MODEL",
   "EIDO_LLAMA_SMALL_PORT",
-  // `1`: doctor and the Admin page also ask GitHub for a newer version (update-check.ts).
+  // `1`: eido asks GitHub once a day whether there is a newer version (infra/update).
   "EIDO_UPDATE_CHECK",
   // The one 1Password host `host plane` lets the gate reach (`infra/host/egress.ts`).
   "EIDO_OP_ACCOUNT_HOST",
@@ -446,10 +446,17 @@ export const pidFilePath = (config: StackConfig, name: ProcessName): string =>
 
 /**
  * What the stack remembers of its last start, in the run directory: the commit it runs, why the
- * last start failed, what `heal` still owes (heal-state.ts), and GitHub's last answer (update-check.ts).
+ * last start failed, what `heal` still owes (heal-state.ts), the setting that is being tried and
+ * why the last one was put back (setup-routes.ts), and whether the owner wants the serve routes (cli.ts,
+ * `routesMark`).
  */
 export type RunFile =
-  "running-commit" | "start-failed" | "heal.json" | "update-check.json"
+  | "running-commit"
+  | "start-failed"
+  | "heal.json"
+  | "setting-trying"
+  | "setting-put-back"
+  | "serve-routes"
 
 export const runFilePath = (config: StackConfig, name: RunFile): string =>
   pathsFor(config.platform).join(config.runDir, name)

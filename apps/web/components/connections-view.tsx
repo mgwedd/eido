@@ -32,7 +32,7 @@ import {
   startGoogle,
   type SecretResult,
 } from "@/lib/admin/connectors"
-import { MAC_OFFLINE, macOffline } from "@/lib/connector-problem"
+import { loadStandings, MAC_OFFLINE, macOffline } from "@/lib/connector-trouble"
 import {
   connectionsChanged,
   connectionsFrom,
@@ -42,13 +42,7 @@ import {
   shortList,
   type ConnectionsData,
 } from "@/lib/connections"
-import {
-  displayName,
-  formatDateTime,
-  loadConnectors,
-  loadSyncStatus,
-  sessionNotice,
-} from "@/lib/connectors"
+import { displayName, formatDateTime, loadSyncStatus } from "@/lib/connectors"
 import { loadDrive } from "@/lib/proton-drive"
 import { loadPass } from "@/lib/password-manager"
 import { loadFileRoots } from "@/lib/settings"
@@ -67,7 +61,7 @@ async function readConnections(
   signal: AbortSignal
 ): Promise<ConnectionsState | { status: "unauthenticated" }> {
   const [gate, sync, roots, pass, drive] = await Promise.all([
-    loadConnectors(signal),
+    loadStandings(signal),
     loadSyncStatus(signal),
     loadFileRoots(signal),
     loadPass(signal),
@@ -257,7 +251,6 @@ export function ConnectionsBody({
   const connection = all.find(({ id }) => id === chosen)
   const shown = size === "full" ? all : shortList(all, chosen, CARD_CONNECTIONS)
   const hidden = all.length - shown.length
-  const session = sessionNotice(connectors)
   return (
     <div className="@container flex flex-col gap-4">
       {macOffline(connectors) ? (
@@ -270,11 +263,6 @@ export function ConnectionsBody({
           {MAC_OFFLINE}
         </p>
       ) : null}
-      {session === null ? null : (
-        <p role="status" data-slot="session-notice" className="text-sm">
-          {session}
-        </p>
-      )}
       <NoticeLine notice={notice} />
       <div className="grid gap-4 @4xl:grid-cols-2 @4xl:gap-8">
         {only === undefined ? (

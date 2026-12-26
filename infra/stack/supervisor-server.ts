@@ -1,19 +1,10 @@
 // The supervisor's listener (#644): HTTP over a Unix socket in the stack's run directory, which
 // only the owner can enter. No TCP port, so nothing on the tailnet or the LAN can reach it; the
 // gate's admin routes are its only caller.
-import { randomBytes } from "node:crypto"
-import {
-  chmodSync,
-  lstatSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs"
+import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs"
 import { createConnection } from "node:net"
 import { createServer, type Server, type ServerResponse } from "node:http"
-import { dirname, join } from "node:path"
+import { dirname } from "node:path"
 
 import type { Supervisor } from "./supervisor.ts"
 
@@ -125,16 +116,4 @@ export async function serveSupervisor(
   })
   chmodSync(path, 0o600)
   return server
-}
-
-/** Replaces `path` with `text` at mode 0600: a private temp file beside it, then a rename. */
-export function writeAtomic(path: string, text: string): void {
-  const temp = join(dirname(path), `.${randomBytes(6).toString("hex")}.tmp`)
-  try {
-    writeFileSync(temp, text, { mode: 0o600, flag: "wx" })
-    renameSync(temp, path)
-  } catch (error) {
-    rmSync(temp, { force: true })
-    throw error
-  }
 }

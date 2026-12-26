@@ -15,7 +15,7 @@ import {
   type NoCredentialConnector,
   type SecretResult,
 } from "@/lib/admin/connectors"
-import { failureWhy } from "@/lib/connector-problem"
+import { whyNow } from "@/lib/connector-trouble"
 import { displayName } from "@/lib/connectors"
 
 /** What Connections can do; the view wires each to the gate through the passkey prompts. */
@@ -301,22 +301,22 @@ export function GoogleChecklist({
 }
 
 /** What a Connect attempt announces under its button. */
-function connectNotice(
+async function connectNotice(
   id: NoCredentialConnector,
   result: Exclude<ConnectResult, { kind: "cancelled" }>
-): Notice {
+): Promise<Notice> {
   const name = displayName(id)
   if (result.kind !== "connected")
     return {
       role: "alert",
       text: `Could not connect ${name}: ${resultReason(result)}.`,
     }
-  const { health, lastError } = result.health
-  if (health === "healthy")
+  if (result.health.health === "healthy")
     return { role: "status", text: `${name} connected.` }
+  const why = await whyNow(id)
   return {
     role: "alert",
-    text: `${name} did not pass its check. ${failureWhy(id, lastError)}`,
+    text: `${name} did not pass its check.${why === undefined ? "" : ` ${why}`}`,
   }
 }
 
@@ -332,7 +332,7 @@ export function useConnect(
     setBusy(true)
     setNotice(null)
     const result = await actions.connect(id)
-    if (result.kind !== "cancelled") setNotice(connectNotice(id, result))
+    if (result.kind !== "cancelled") setNotice(await connectNotice(id, result))
     setBusy(false)
   }
 

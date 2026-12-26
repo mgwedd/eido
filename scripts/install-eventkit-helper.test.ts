@@ -11,15 +11,17 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { parseEnv } from "node:util"
 import { afterEach, describe, expect, test } from "vitest"
+import { pinHelper } from "./helper-install.ts"
+import { stackHere } from "./helper-install.test-support.ts"
 import {
   agentSocket,
   authorizeReport,
   defaultInstallDir,
+  finish,
   installEventKitHelper,
-  nextSteps,
   parseArgs,
   pinLines,
-  stackEnvPath,
+  pins,
 } from "./install-eventkit-helper.ts"
 
 const dirs: string[] = []
@@ -89,6 +91,22 @@ describe("install-eventkit-helper", () => {
     )
   })
 
+  test("keeps the Helper that is pinned when the new pin cannot be saved", () => {
+    const work = temp()
+    const source = path.join(work, "built")
+    const dir = path.join(work, "helper")
+    writeFileSync(source, "abc")
+    const first = installEventKitHelper(source, dir)
+    writeFileSync(source, "abd")
+    expect(() =>
+      installEventKitHelper(source, dir, () => {
+        throw new Error("no space left")
+      })
+    ).toThrow("no space left")
+    expect(readFileSync(first.path, "utf8")).toBe("abc")
+    expect(statSync(first.path).mode & 0o777).toBe(0o500)
+  })
+
   test("prints stack.env lines that keep a path with a space whole", () => {
     const install = {
       path: "/Users/o/Library/Application Support/eido-dev/helper/eido-helper",
@@ -106,15 +124,6 @@ describe("install-eventkit-helper", () => {
     )
   })
 
-  test("puts stack.env in the dev stack's directory unless EIDO_STACK_DIR moves it", () => {
-    expect(stackEnvPath("/Users/o", {})).toBe(
-      "/Users/o/Library/Application Support/eido-dev/stack.env"
-    )
-    expect(stackEnvPath("/Users/o", { EIDO_STACK_DIR: "/var/stack" })).toBe(
-      "/var/stack/stack.env"
-    )
-  })
-
   test("puts the agent's socket under the stack's run directory", () => {
     expect(agentSocket("/Users/o", {})).toBe(
       "/Users/o/Library/Application Support/eido-dev/run/eventkit-helper/helper.sock"
@@ -122,17 +131,6 @@ describe("install-eventkit-helper", () => {
     expect(agentSocket("/Users/o", { EIDO_STACK_DIR: "/var/stack" })).toBe(
       "/var/stack/run/eventkit-helper/helper.sock"
     )
-  })
-
-  test("next steps name the stack.env path and send the grant through --authorize", () => {
-    const steps = nextSteps(
-      "/Users/o/Library/Application Support/eido-dev/stack.env"
-    )
-    expect(steps).toContain(
-      "in /Users/o/Library/Application Support/eido-dev/stack.env,"
-    )
-    expect(steps).toContain("pnpm install:eventkit-helper --authorize")
-    expect(steps).toContain("pnpm stack:gate connect apple-eventkit")
   })
 
   test("reads --authorize and an install directory", () => {
@@ -160,5 +158,107 @@ describe("install-eventkit-helper", () => {
     const refused = authorizeReport({ calendars: true, reminders: false })
     expect(refused).toContain("Reminders: refused")
     expect(refused).toContain("System Settings, Privacy & Security")
+  })
+})
+
+describe("after the build", () => {
+  const install = { path: "/opt/h/eido-helper", sha256: ABC }
+
+  /** launchd and macOS as made up here: every command works, and macOS answers `grants`. */
+  function world(
+    options: { grants?: object; settings?: string; reload?: number } = {}
+  ) {
+    const here = stackHere({
+      ...(options.settings === undefined ? {} : { settings: options.settings }),
+      ...(options.reload === undefined ? {} : { codes: [options.reload] }),
+    })
+    const files = new Map<string, string>()
+    const commands: string[] = []
+    const out: string[] = []
+    let now = 0
+    const deps: Parameters<typeof finish>[0] = {
+      uid: 501,
+      home: here.deps.home,
+      exec: (command, args) => {
+        commands.push([command, ...args].join(" "))
+        const one = args.at(-1) ?? ""
+        // The one-shot job writes what the owner answered where its plist says.
+        if (args[0] === "bootstrap" && one.includes("authorize")) {
+          const log = /<key>StandardOutPath<\/key>\s*<string>([^<]*)/.exec(
+            files.get(one) ?? ""
+          )?.[1]
+          files.set(
+            log ?? "",
+            JSON.stringify(
+              options.grants ?? { calendars: true, reminders: true }
+            )
+          )
+        }
+        return Promise.resolve({
+          code: args[0] === "print" ? 113 : 0,
+          stdout: "",
+          stderr: "",
+        })
+      },
+      files: {
+        exists: (file) => files.has(file),
+        read: (file) => files.get(file),
+        write: (file, text) => void files.set(file, text),
+        remove: (file) => void files.delete(file),
+        ensurePrivateDir: () => undefined,
+      },
+      now: () => now,
+      sleep: (ms) => {
+        now += ms
+        return Promise.resolve()
+      },
+    }
+    return {
+      here,
+      out,
+      commands,
+      run: () =>
+        finish(
+          deps,
+          here.deps,
+          install,
+          pinHelper(here.deps, pins(install)),
+          (line) => out.push(line)
+        ),
+    }
+  }
+
+  test("loads the agent, pins the helper in stack.env, has eido read it and asks macOS", async () => {
+    const w = world({ settings: "EIDO_WEB_PORT=3001\n" })
+    expect(await w.run()).toBe(0)
+    expect(w.here.saved()).toEqual({
+      EIDO_WEB_PORT: "3001",
+      EIDO_EVENTKIT_HELPER: install.path,
+      EIDO_EVENTKIT_HELPER_SHA256: ABC,
+    })
+    expect(w.here.ran).toEqual(["reload"])
+    expect(w.out).toContain("Calendars: allowed\nReminders: allowed")
+    expect(w.out.at(-1)).toBe(
+      "Next, in eido: connect Apple Calendar and Reminders."
+    )
+  })
+
+  test("prints the two lines where no stack.env takes them", async () => {
+    const w = world()
+    expect(await w.run()).toBe(0)
+    expect(w.here.ran).toEqual([])
+    expect(w.out).toContain(pinLines(install))
+  })
+
+  test("fails on a refused grant, and before asking when eido did not start again", async () => {
+    const refused = world({
+      settings: "# none\n",
+      grants: { calendars: true, reminders: false },
+    })
+    expect(await refused.run()).toBe(1)
+    expect(refused.out.at(-1)).toContain("Reminders: refused")
+    const down = world({ settings: "# none\n", reload: 1 })
+    expect(await down.run()).toBe(1)
+    expect(down.commands.join()).not.toContain("authorize")
   })
 })

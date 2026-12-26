@@ -34,6 +34,7 @@ let refuse: Error | undefined
 let ingested: string[]
 let logged: { event: string; fields: Record<string, string | number> }[]
 let sync: ProtonDriveSync
+let ended: string[]
 
 const listing = (...files: ProtonDriveFile[]): GateProtonDriveListing => ({
   files,
@@ -59,6 +60,7 @@ beforeEach(() => {
   refuse = undefined
   ingested = []
   logged = []
+  ended = []
   const drive: ProtonDriveClient = {
     folders: () => {
       calls.push("folders")
@@ -97,6 +99,11 @@ beforeEach(() => {
     onIngested: (documents) =>
       ingested.push(...documents.map(({ title }) => title ?? "")),
     log: (event, fields) => logged.push({ event, fields }),
+    syncStatus: {
+      synced: (name) => ended.push(`${name} synced`),
+      failed: (name) => ended.push(`${name} failed`),
+      idle: (name) => ended.push(`${name} idle`),
+    },
     now: () => now,
   })
 })
@@ -215,6 +222,26 @@ describe("trouble", () => {
     await sync.tick()
     expect(calls.slice(1)).toEqual(["folders", "list trips", "read f6"])
     expect(found("train")).toHaveLength(1)
+  })
+
+  it("is told, and one folder that was read does not make up for another", async () => {
+    signed = []
+    await sync.tick()
+    expect(ended.splice(0)).toEqual(["proton-drive idle"])
+    signed = [
+      { id: "gone", name: "Gone" },
+      { id: "trips", name: "Trips" },
+    ]
+    await sync.tick()
+    expect(ended.splice(0)).toEqual(["proton-drive failed"])
+    signed = [{ id: "trips", name: "Trips" }]
+    now += 7 * HOUR
+    await sync.tick()
+    expect(ended.splice(0)).toEqual(["proton-drive synced"])
+    // Nothing was due, so there is nothing to tell.
+    now += HOUR
+    await sync.tick()
+    expect(ended).toEqual([])
   })
 
   it("logs no text of the gate's", async () => {

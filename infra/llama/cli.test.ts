@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import { main } from "./cli.ts"
 
 import {
+  stackEnvOf,
   SHA,
   SIZE,
   QWEN_SHA,
@@ -315,10 +316,8 @@ describe("llama start", () => {
 })
 
 describe("the active model when none was chosen", () => {
-  const HEADER =
-    "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\n"
-  const PINNED = `${HEADER}EIDO_LLAMA_MODEL=gemma-4-e4b\n`
-  const A26B = `${HEADER}EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n`
+  const PINNED = stackEnvOf("EIDO_LLAMA_MODEL=gemma-4-e4b\n")
+  const A26B = stackEnvOf("EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n")
 
   /** A machine with these model files on disk, and only these. */
   function machine(models: string[], o: Parameters<typeof harness>[0] = {}) {
@@ -373,7 +372,7 @@ describe("the active model when none was chosen", () => {
 
   it("still launches when the settings file cannot be written", async () => {
     const h = machine([MODEL])
-    h.deps.settings.write = () => {
+    h.deps.settings.replace = () => {
       throw new Error("ENOSPC: no space left on device")
     }
     expect(await launched(h)).toBe(MODEL)
@@ -472,7 +471,9 @@ describe("the active model when none was chosen", () => {
       expect(await activeOf(h)).toBe("* gemma-4-26b-a4b")
       expect(await main(FETCH_26B, h.deps)).toBe(0)
       expect(h.files[SETTINGS]).toBe(
-        `${HEADER}EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n`
+        stackEnvOf(
+          "EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n"
+        )
       )
       expect(await launched(h)).toBe(MODEL)
     })
@@ -601,7 +602,7 @@ describe("llama fetch", () => {
     expect(h.downloaded).toEqual([])
   })
 
-  it("installs the build alone with --build-only, leaving the missing model to the Admin page", async () => {
+  it("installs the build alone with --build-only, leaving the missing model to the AI model card", async () => {
     const h = harness()
     h.deps.probe.size = () => Promise.resolve(undefined)
     expect(await main(["fetch", "--build-only"], h.deps)).toBe(0)
@@ -701,8 +702,9 @@ describe("llama use", () => {
     })
     expect(await main(["use", "qwen3.6-35b-a3b"], h.deps)).toBe(0)
     expect(h.written).toEqual({
-      [SETTINGS]:
-        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_CORE_PORT=4000\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n",
+      [SETTINGS]: stackEnvOf(
+        "EIDO_CORE_PORT=4000\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n"
+      ),
     })
     expect(h.privately).toEqual([SETTINGS])
     expect(h.out).toEqual([
@@ -716,8 +718,7 @@ describe("llama use", () => {
     expect(await main(["use", "gemma-4-26b-a4b"], h.deps)).toBe(0)
     expect(h.made).toEqual(["/stack"])
     expect(h.written).toEqual({
-      "/stack/stack.env":
-        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n",
+      "/stack/stack.env": stackEnvOf("EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n"),
     })
   })
 
@@ -813,8 +814,7 @@ describe("llama use", () => {
     h.deps.probe.size = (p) => Promise.resolve(p === model ? SIZE : undefined)
     expect(await main(["use", "gemma-4-26b-a4b"], h.deps)).toBe(0)
     expect(h.written).toEqual({
-      [`${root}\\stack.env`]:
-        "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n",
+      [`${root}\\stack.env`]: stackEnvOf("EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n"),
     })
     expect(h.ran).toEqual([])
     expect(h.out.at(-1)).toBe(

@@ -22,7 +22,7 @@ import {
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { readDraft } from "../lib/file-roots-draft"
 import { readTextDraft } from "../lib/text-draft"
-import { askedWith, withAskThreads } from "./ask-threads-stub"
+import { askedWith, NOT_ANSWERED, withAskThreads } from "./ask-threads-stub"
 import { preparedSettings } from "./owner-gate"
 
 vi.mock("../components/things", () => import("./fake-things"))
@@ -1091,7 +1091,7 @@ function dropEveryQuestion(turns: StoredTurn[]): () => number {
           digest: null,
         } satisfies CoreApiConversationGet)
       )
-    if (url === "/api/gate/passkey/status")
+    if (NOT_ANSWERED.has(url))
       return Promise.resolve(new Response(null, { status: 404 }))
     asked += 1
     return Promise.reject(new TypeError("Load failed"))

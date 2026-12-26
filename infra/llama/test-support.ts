@@ -238,7 +238,7 @@ export function harness(o: Options = {}) {
         path in files
           ? { isFile: true, mode: o.settingsMode ?? 0o100600, size: 1 }
           : undefined,
-      write: (path, text) => {
+      replace: (path, text) => {
         privately.push(path)
         written[path] = text
         files[path] = text
@@ -273,3 +273,7 @@ export function harness(o: Options = {}) {
     stop: () => stop(),
   }
 }
+
+/** stack.env as the stack writes it, with `lines` in it. */
+export const stackEnvOf = (lines: string): string =>
+  `# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\n${lines}# END\n`

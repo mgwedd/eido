@@ -1,24 +1,22 @@
 // Builds the Eido Helper (apps/helper, EventKit for Apple Calendar and Reminders), installs it,
-// loads it as its own LaunchAgent (com.eido.eventkit-helper, #1263, ADR 0020) and prints the two
-// gate settings that pin it (apps/helper/README.md, "Build and permission setup"). macOS credits a
-// Calendars or Reminders grant to the process that runs, so the Helper runs under launchd and the
-// gate reaches it over a socket in the stack's run directory; it never starts the Helper itself.
-// Usage: node scripts/install-eventkit-helper.ts [absolute install directory]
-//        node scripts/install-eventkit-helper.ts --authorize [absolute install directory]
+// loads it as its own LaunchAgent (com.eido.eventkit-helper, #1263, ADR 0020), pins it in the stack's
+// settings and has macOS ask for access (apps/helper/README.md, "Build and permission setup"). macOS
+// credits a Calendars or Reminders grant to the process that runs, so the Helper runs under launchd
+// and the gate reaches it over a socket in the stack's run directory; it never starts the Helper.
+// Usage: pnpm install:eventkit-helper [absolute install directory]
+//        pnpm install:eventkit-helper --authorize [absolute install directory]
 // The directory defaults to the dev stack's, ~/Library/Application Support/eido-dev/helper.
-// `--authorize` builds nothing: launchd runs the installed Helper's `--authorize` as a one-shot
-// job, so macOS asks for, and records, the grant for eido-helper and not for this terminal.
-// Re-run the install after every Helper change: the printed pin changes and the gate refuses the
-// old one, and macOS ties the Calendars and Reminders grant to the exact binary.
+// `--authorize` only asks macOS again: launchd runs the installed Helper's `--authorize` as a
+// one-shot job, so the grant is recorded for eido-helper and not for this terminal.
+// Re-run the install after every Helper change: the gate refuses a Helper that is not the pinned
+// one, and macOS ties the Calendars and Reminders grant to the exact binary.
 import { execFile, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -33,6 +31,16 @@ import {
   type AuthorizeResult,
   type EventKitAgentDeps,
 } from "../infra/stack/eventkit-helper-agent.ts"
+import { stackEffects } from "../infra/stack/effects.ts"
+import { recordHelperSource } from "../infra/stack/helper-source.ts"
+import {
+  pinHelper,
+  pinnedSettings,
+  placeBinary,
+  sourceRoot,
+  stackCommand,
+  type StackHere,
+} from "./helper-install.ts"
 
 export type EventKitHelperInstall = { path: string; sha256: string }
 
@@ -46,11 +54,13 @@ export function defaultInstallDir(home: string): string {
 /**
  * Copies `source` into `installDir` as `eido-helper`, mode 0500, and returns its location and
  * SHA-256. Refuses a relative directory and one that group or others can write: the gate refuses
- * such a Helper anyway (runner.ts), and the pin only covers the file at rest.
+ * such a Helper anyway (runner.ts), and the pin only covers the file at rest. When `pin` throws, the
+ * Helper from before is back.
  */
 export function installEventKitHelper(
   source: string,
-  installDir: string
+  installDir: string,
+  pin: (install: EventKitHelperInstall) => void = () => undefined
 ): EventKitHelperInstall {
   if (!path.isAbsolute(installDir))
     throw new Error("the install directory must be an absolute path")
@@ -60,21 +70,22 @@ export function installEventKitHelper(
       "the install directory is writable by group or others; fix its mode first"
     )
   const target = path.join(installDir, HELPER_BINARY)
-  // Copy beside the target and rename, so the gate never runs a half-written binary. A staged
-  // copy left by an earlier failed run is read-only, so remove it first.
-  const staged = `${target}.new`
-  rmSync(staged, { force: true })
-  copyFileSync(source, staged)
-  chmodSync(staged, 0o500)
-  renameSync(staged, target)
-  const sha256 = createHash("sha256").update(readFileSync(target)).digest("hex")
-  return { path: target, sha256 }
+  const sha256 = createHash("sha256").update(readFileSync(source)).digest("hex")
+  const install = { path: target, sha256 }
+  placeBinary(source, target, 0o500, () => pin(install))
+  return install
 }
 
-/** The stack.env lines the gate reads. Quoted, because the default path has a space. */
-export function pinLines(install: EventKitHelperInstall): string {
-  return `EIDO_EVENTKIT_HELPER="${install.path}"\nEIDO_EVENTKIT_HELPER_SHA256=${install.sha256}`
-}
+export const pins = (
+  install: EventKitHelperInstall
+): Record<string, string> => ({
+  EIDO_EVENTKIT_HELPER: install.path,
+  EIDO_EVENTKIT_HELPER_SHA256: install.sha256,
+})
+
+/** The settings to put in by hand where this script cannot. Quoted: the default path has a space. */
+export const pinLines = (install: EventKitHelperInstall): string =>
+  `EIDO_EVENTKIT_HELPER="${install.path}"\nEIDO_EVENTKIT_HELPER_SHA256=${install.sha256}`
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -86,27 +97,9 @@ export function stackDir(home: string, env: Env): string {
   )
 }
 
-/** Where the stack keeps `stack.env`. */
-export function stackEnvPath(home: string, env: Env): string {
-  return path.join(stackDir(home, env), "stack.env")
-}
-
 /** The agent's socket: the path the stack gives the gate as `EIDO_EVENTKIT_HELPER_SOCKET`. */
 export function agentSocket(home: string, env: Env): string {
   return eventKitHelperSocket(path.join(stackDir(home, env), "run"))
-}
-
-/** The steps printed after the pin lines. */
-export function nextSteps(stackEnv: string): string {
-  return [
-    "",
-    "The Helper's LaunchAgent (com.eido.eventkit-helper) is loaded and starts at every login.",
-    "",
-    "Next:",
-    `1. Put the two lines above in ${stackEnv}, replacing any older ones.`,
-    "2. Run: pnpm install:eventkit-helper --authorize, and allow eido-helper when macOS asks.",
-    "3. Restart the stack, then run: pnpm stack:gate connect apple-eventkit",
-  ].join("\n")
 }
 
 /** What `--authorize` prints: each grant, and what to do when one was refused. */
@@ -119,7 +112,7 @@ export function authorizeReport(result: AuthorizeResult): string {
   ]
   if (!result.calendars || !result.reminders)
     lines.push(
-      "Allow eido-helper in System Settings, Privacy & Security, Calendars and Reminders, then run connect again."
+      "Allow eido-helper in System Settings, Privacy & Security, Calendars and Reminders, then run this again."
     )
   return lines.join("\n")
 }
@@ -174,24 +167,63 @@ function agentDeps(home: string): EventKitAgentDeps {
   }
 }
 
-async function main(): Promise<void> {
+/** Asks macOS for both grants. 0 when both were given. */
+async function askMacOs(
+  deps: EventKitAgentDeps,
+  helper: string,
+  out: (line: string) => void
+): Promise<number> {
+  out("macOS asks twice now, for Calendars and for Reminders. Allow both.")
+  const result = await authorizeEventKitHelper(deps, helper)
+  out(authorizeReport(result))
+  return result.calendars && result.reminders ? 0 : 1
+}
+
+/** Everything after the pin: the agent, the gate and the grants. The exit code. */
+export async function finish(
+  deps: EventKitAgentDeps,
+  here: Pick<StackHere, "env" | "stack">,
+  install: EventKitHelperInstall,
+  pinned: boolean,
+  out: (line: string) => void
+): Promise<number> {
+  await loadEventKitAgent(deps, {
+    helper: install.path,
+    socket: agentSocket(deps.home, here.env),
+  })
+  if (pinned) {
+    out("ok: the calendar helper is installed. Starting eido again to use it.")
+    if (here.stack(["reload"]) !== 0) return 1
+  } else {
+    out(
+      "No stack.env on this Mac takes these two settings; put them in the gate's:"
+    )
+    out(pinLines(install))
+  }
+  const asked = await askMacOs(deps, install.path, out)
+  if (asked === 0) out("Next, in eido: connect Apple Calendar and Reminders.")
+  return asked
+}
+
+async function main(): Promise<number> {
   if (process.platform !== "darwin")
     throw new Error("the Eido Helper uses EventKit and builds on macOS only")
   const args = parseArgs(process.argv.slice(2))
   const home = homedir()
   const installDir = args.installDir ?? defaultInstallDir(home)
   const helper = path.join(installDir, HELPER_BINARY)
+  const out = (line: string) => console.log(line)
   if (args.authorize) {
     if (!existsSync(helper))
       throw new Error(
         `no Helper at ${helper}; run pnpm install:eventkit-helper first`
       )
-    console.log(
-      authorizeReport(await authorizeEventKitHelper(agentDeps(home), helper))
-    )
-    return
+    return await askMacOs(agentDeps(home), helper, out)
   }
-  const root = path.resolve(import.meta.dirname, "..")
+  const checkout = path.resolve(import.meta.dirname, "..")
+  const stack = stackEffects()
+  pinnedSettings(stack)
+  const root = sourceRoot(checkout, stack)
   const pkg = path.join(root, "apps/helper")
   const build = spawnSync(
     "swift",
@@ -199,22 +231,27 @@ async function main(): Promise<void> {
     { stdio: "inherit" }
   )
   if (build.status !== 0) throw new Error("swift build failed")
+  let pinned = false
   const install = installEventKitHelper(
     path.join(pkg, ".build/release", HELPER_BINARY),
-    installDir
+    installDir,
+    (made) => {
+      pinned = pinHelper(stack, pins(made))
+    }
   )
-  await loadEventKitAgent(agentDeps(home), {
-    helper: install.path,
-    socket: agentSocket(home, process.env),
-  })
-  console.log(pinLines(install))
-  console.error(nextSteps(stackEnvPath(home, process.env)))
+  recordHelperSource(install.path, root, "eido-helper")
+  return await finish(
+    agentDeps(home),
+    { env: stack.env, stack: stackCommand(checkout) },
+    install,
+    pinned,
+    out
+  )
 }
 
 if (import.meta.main) {
   try {
-    await main()
-    process.exit(0)
+    process.exit(await main())
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)

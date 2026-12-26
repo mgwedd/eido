@@ -129,6 +129,7 @@ test("the line is put away for these defaults, and the mark stays", async () => 
 
 test.each([
   ["they were answered", accessView({ ...due, review: false })],
+  ["no assistant is linked", accessView({ ...due, nobody: true })],
   ["the rules failed their check", accessView({ ...due, verified: false })],
   ["the gate does not answer", undefined],
 ])("nothing shows when %s", async (_, view) => {

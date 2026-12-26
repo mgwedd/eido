@@ -1,16 +1,20 @@
+import type { SetupActionView } from "@eido/schemas"
 import {
-  connectorProblem,
+  connectorTrouble,
+  connectorWorks,
   macOffline,
   unreachable,
-} from "@/lib/connector-problem"
+} from "@/lib/connector-trouble"
 import {
   catalogRows,
+  CONNECTOR_CATALOG,
   displayName,
-  healthLabel,
   isSetUp,
+  sessionUnavailable,
   type CatalogRow,
   type Connector,
 } from "@/lib/connectors"
+import { openHref, type SetupProblem } from "@/lib/setup/setup"
 import { thingHref } from "@/lib/things"
 
 const MINUTE_MS = 60_000
@@ -19,11 +23,11 @@ const DAY_MS = 24 * HOUR_MS
 
 export type ConnectorRow = {
   name: string
-  /** Solid while it works, stopped while it does not, hollow while it is off or not connected. */
-  mark: "so" | "stopped" | "past"
+  /** Solid while it works, waits or stopped until the owner acts, hollow while it is paused or off. */
+  mark: "so" | "waits" | "stopped" | "past"
   /** The status in words, so health is never conveyed by colour alone. */
   status: string
-  /** The secondary text: the last sync, or why it is not working and what fixes it. */
+  /** The secondary text: the last sync, or what is wrong and what it means. */
   detail: string
   /** What the owner can do about it here, and where; null when nothing here helps. */
   action: { label: string; href: string } | null
@@ -45,25 +49,40 @@ export function formatSynced(iso: string, now: Date): string {
   return elapsed < MINUTE_MS ? "Synced just now" : `Synced ${span(elapsed)} ago`
 }
 
+/** Where a connector is put right: the card that does it, else the one that sets it up. */
+const repairHref = (id: string, fix: SetupActionView | undefined): string =>
+  (fix?.kind === "open" ? openHref(fix) : undefined) ??
+  CONNECTOR_CATALOG.find((entry) => entry.id === id)?.setup?.href ??
+  thingHref("connections", { connector: id })
+
 /** One Connectors row from the gate's connector state; text is composed from its fields only. */
-export function connectorRow(connector: Connector, now: Date): ConnectorRow {
+export function connectorRow(
+  connector: Connector,
+  problems: readonly SetupProblem[],
+  now: Date
+): ConnectorRow {
   const name = displayName(connector.name)
-  const problem = connectorProblem(connector, now)
-  if (problem !== null)
+  const trouble = connectorTrouble(connector, problems, now)
+  if (trouble !== null) {
+    const { why, needsOwner, fix, nextTry } = trouble
+    const works = connectorWorks(connector)
     return {
       name,
-      mark: connector.enabled || problem.needsOwner ? "stopped" : "past",
-      status: healthLabel(connector),
-      detail: `${problem.why} ${problem.step}`,
+      mark: works ? "waits" : needsOwner ? "stopped" : "past",
+      status: works ? "Waits for you" : needsOwner ? "Stopped" : "Paused",
+      detail: [why, nextTry === undefined ? undefined : `Next try ${nextTry}.`]
+        .filter((part) => part !== undefined)
+        .join(" "),
       action:
-        problem.href === undefined || problem.linkLabel === undefined
+        fix === undefined
           ? null
-          : { label: problem.linkLabel, href: problem.href },
+          : { label: fix.label, href: repairHref(connector.name, fix) },
     }
+  }
   return {
     name,
     mark: "so",
-    status: "Healthy",
+    status: "Works",
     detail: connector.lastSuccessAt
       ? formatSynced(connector.lastSuccessAt, now)
       : "Not synced yet",
@@ -78,13 +97,14 @@ export function connectorRow(connector: Connector, now: Date): ConnectorRow {
  */
 export function catalogConnectorRows(
   reported: readonly Connector[],
+  problems: readonly SetupProblem[],
   now: Date
 ): CatalogConnectorRow[] {
   const offline = macOffline(reported)
   return catalogRows(reported).map((row: CatalogRow) =>
     isSetUp(row.connector)
       ? {
-          ...connectorRow(row.connector, now),
+          ...connectorRow(row.connector, problems, now),
           ...(offline && unreachable(row.connector) ? { detail: "" } : {}),
           id: row.id,
         }
@@ -103,20 +123,20 @@ export function catalogConnectorRows(
 }
 
 /** "3 of 4 working"; counts come from the rows the gate sent. */
-export function connectorSummary(
-  connectors: readonly Connector[],
-  now: Date
-): string {
+export function connectorSummary(connectors: readonly Connector[]): string {
   const connected = connectors.filter(isSetUp)
   if (connected.length === 0) return "Nothing is connected yet."
-  const working = connected.filter((c) => connectorProblem(c, now) === null)
+  const working = connected.filter(connectorWorks)
   return `${working.length} of ${connected.length} working`
 }
+
+/** Said once for everything that reads only while someone is signed in on the Mac. */
+const SIGNED_OUT = "Your Mac is signed out. Sign in there, and eido goes on."
 
 export type StoppedConnections = {
   /** "Gmail", or "Things and Messages" when one thing stopped both. */
   names: string
-  why: string
+  why: string | undefined
   /** Opens it, or the list of connections when there are several. */
   href: string
 }
@@ -127,25 +147,33 @@ export type StoppedConnections = {
  */
 export function stoppedConnections(
   connectors: readonly Connector[],
-  now: Date
+  problems: readonly SetupProblem[]
 ): StoppedConnections[] {
-  const byReason = new Map<string, { names: string[]; href: string }>()
+  const byReason = new Map<
+    string | undefined,
+    { name: string; href: string }[]
+  >()
   for (const connector of connectors) {
-    const problem = connectorProblem(connector, now)
-    if (problem?.needsOwner !== true) continue
-    const names = byReason.get(problem.why)?.names ?? []
-    byReason.set(problem.why, {
-      names: [...names, displayName(connector.name)],
-      href:
-        names.length > 0
-          ? thingHref("connections")
-          : (problem.href ??
-            thingHref("connections", { connector: connector.name })),
-    })
+    const trouble = connectorTrouble(connector, problems, new Date(0))
+    if (trouble?.needsOwner !== true || connectorWorks(connector)) continue
+    const why = sessionUnavailable(connector) ? SIGNED_OUT : trouble.why
+    const { name } = connector
+    byReason.set(why, [
+      ...(byReason.get(why) ?? []),
+      { name: displayName(name), href: repairHref(name, trouble.fix) },
+    ])
   }
-  return [...byReason].map(([why, { names, href }]) => ({
-    names: new Intl.ListFormat("en-US").format(names),
-    why,
-    href,
-  }))
+  return [...byReason].map(([why, stopped]) => {
+    const [first] = stopped
+    return {
+      names: new Intl.ListFormat("en-US").format(
+        stopped.map(({ name }) => name)
+      ),
+      why,
+      href:
+        first !== undefined && stopped.length === 1
+          ? first.href
+          : thingHref("connections"),
+    }
+  })
 }

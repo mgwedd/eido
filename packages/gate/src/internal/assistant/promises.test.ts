@@ -632,6 +632,67 @@ describe("invariant: a password or a sign-in code never appears in any tool answ
   })
 })
 
+describe("one item with everything open", () => {
+  const call = (s: Setup, name: string, args: Record<string, unknown>) => {
+    const context = contextOf(s, { dataPlane, now: () => NOW })
+    const offer = offeredTools(s.db, ASSISTANT_SURFACES, context).find(
+      ({ tool }) => tool.name === name
+    )
+    if (offer === undefined) throw new Error(`no tool ${name}`)
+    return offer.tool.run(args, context)
+  }
+
+  it("hides only the password, and keeps the rest of the item", async () => {
+    const s = made(ALL_OPEN)
+    expect(await call(s, "things_todo", { id: "t7" })).toMatchObject({
+      outcome: "ok",
+      value: {
+        title: "Tell Ada about [hidden]",
+        project: "Cabin [hidden]",
+        area: "[hidden]",
+        tags: ["[hidden]"],
+        notes: "The guest password is [hidden].",
+      },
+    })
+    expect(await call(s, "things_todo", { id: "t0" })).toMatchObject({
+      outcome: "ok",
+      value: {
+        title: "Reset the bank password",
+        project: "Change passwords",
+        area: "Home",
+        tags: ["errand"],
+        notes: TODOS[0]?.notes,
+      },
+    })
+  })
+
+  it.each([
+    ["propose_things_update", { id: "t7", title: "Cabin" }],
+    ["propose_things_update", { id: "t7", tags: [] }],
+    ["propose_things_update", { id: "t7", notes: "Nothing" }],
+    [
+      "propose_calendar_event_update",
+      { id: "e3", calendarId: "c1", title: "Lunch" },
+    ],
+    [
+      "propose_calendar_event_update",
+      { id: "e3", calendarId: "c1", location: "Cafe" },
+    ],
+  ])(
+    "invariant: %s does not replace what is hidden: %j",
+    async (name, args) => {
+      const s = made(ALL_OPEN)
+      const proposals = () =>
+        s.db.prepare("SELECT id FROM intents ORDER BY rowid").all()
+      const before = proposals()
+      const result = await call(s, name, args)
+      expect(result.outcome).toBe("refused")
+      expect(leaked(JSON.stringify(result))).toEqual([])
+      expect(proposals()).toEqual(before)
+    }
+  )
+})
+
 describe("invariant: nothing a topic guess says lets a step run unasked", () => {
   const kinds = [
     ["things.add_todo", {}],

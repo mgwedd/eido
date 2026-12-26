@@ -44,6 +44,12 @@ export const MAX_SNAPSHOT_AGE_HOURS = 36
 /** The Keychain item that holds the repository passphrase. */
 export const KEYCHAIN = { service: "eido-backup", account: "restic" } as const
 
+/** Where the guided setup puts the repository: a drive the owner names EidoBackup. */
+export const DEFAULT_REPOSITORY = "/Volumes/EidoBackup/restic"
+
+/** In the log directory: rewritten with the time of each fully successful run. */
+export const STAMP_FILE = "backup-last-success"
+
 /** Snapshots carry these so retention and `check` only ever look at Eido's own. */
 export const SNAPSHOT_HOST = "eido"
 export const SNAPSHOT_TAG = "eido-nightly"
@@ -157,6 +163,6 @@ export function buildBackupConfig(input: BackupConfigInput): BackupConfig {
     stagingDir,
     repository,
     logDir,
-    stampFile: join(logDir, "backup-last-success"),
+    stampFile: join(logDir, STAMP_FILE),
   }
 }

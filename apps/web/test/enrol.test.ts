@@ -173,22 +173,38 @@ describe("enrol", () => {
     })
   })
 
-  it("shows the gate's refusal of the code and never reaches the passkey prompt", async () => {
-    const { create } = setup({
+  it.each([
+    ["wrong, used or too old", 403, "verification_failed"],
+    ["not as long as a code", 400, "invalid_request"],
+  ])(
+    "says the same of a code that is %s, and never reaches the passkey prompt",
+    async (_, status, code) => {
+      const { create } = setup({
+        routes: {
+          "/api/gate/passkey/enroll/options": () =>
+            json(status, { code, message: "/code must be a string" }),
+        },
+      })
+      expect(await enrol("X", "h")).toEqual({
+        ok: false,
+        reason: "rejected",
+        message:
+          "That code did not work. It may be mistyped, already used or too old. Check it, or make a new one.",
+        needsCode: true,
+      })
+      expect(create).not.toHaveBeenCalled()
+    }
+  )
+
+  it("says so too when the code ran out while the passkey was made", async () => {
+    const { fetchStub } = setup({
       routes: {
-        "/api/gate/passkey/enroll/options": () =>
-          json(403, {
-            code: "verification_failed",
-            message: "the enrolment was refused",
-          }),
+        "/api/gate/passkey/enroll": () =>
+          json(403, { code: "verification_failed", message: "refused" }),
       },
     })
-    expect(await enrol("X", "h")).toEqual({
-      ok: false,
-      reason: "rejected",
-      message: "the enrolment was refused",
-    })
-    expect(create).not.toHaveBeenCalled()
+    expect(await enrol("X", "h")).toMatchObject({ needsCode: true })
+    expect(fetchStub).toHaveBeenCalledTimes(2)
   })
 
   it("reports a cancelled passkey prompt and posts nothing", async () => {
@@ -208,10 +224,11 @@ describe("enrol", () => {
     const { fetchStub } = setup({
       routes: {
         "/api/gate/passkey/enroll": () =>
-          json(403, { code: "verification_failed", message: "refused" }),
+          json(409, { code: "already_decided", message: "refused" }),
       },
     })
-    expect(await enrol("X", "h")).toMatchObject({
+    expect(await enrol("X", "h")).toEqual({
+      ok: false,
       reason: "rejected",
       message: "refused",
     })

@@ -17,6 +17,7 @@
     "llama",
     "host",
     "prereq",
+    "update",
     "node-path.ts",
     "node-path.test.ts",
     "ts-hooks.ts",

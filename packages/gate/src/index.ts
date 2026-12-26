@@ -19,6 +19,7 @@ export {
   createAuditClient,
   createIntentClient,
   createFileClient,
+  createHealthClient,
   createProtonDriveClient,
   createProtonMailClient,
   createMailSortClient,
@@ -31,6 +32,7 @@ export type {
   AuditClient,
   IntentClient,
   FileClient,
+  HealthClient,
   ProtonDriveClient,
   IntentClientOptions,
   IntentProposal,
@@ -60,6 +62,8 @@ export { containsAddress, normalizeText } from "./internal/address"
 export { payloadHash } from "./internal/canonical"
 // How long the gate waits for core's answer to a remote question; core stops its work by then.
 export { ASK_TIMEOUT_MS } from "./internal/assistant/answers"
+// The stack supervisor checks an update's signature itself, with the gate's own check (ADR 0025).
+export { verifyControlAssertion } from "./internal/control-assertion"
 // Lists what has no date the party may see last and in no order; core orders what it leaves out by it.
 export { datedFirst } from "./internal/assistant/shown"
 // The trace id the data plane carries per request; the clients above send it as `x-eido-trace`.

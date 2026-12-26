@@ -89,7 +89,6 @@ describe("createSupervisorClient", () => {
   test("calls each route by its fixed path", async () => {
     const models = { active: "m", profiles: [] }
     const s = await supervisor({
-      "GET /doctor": { status: 200, body: { checks: [] } },
       "GET /jobs": { status: 200, body: JOBS },
       "POST /jobs/start": { status: 202, body: JOBS },
       "POST /jobs/stop": { status: 202, body: JOBS },
@@ -98,7 +97,6 @@ describe("createSupervisorClient", () => {
       "POST /models/fetch": { status: 202, body: JOBS },
     })
     const client = createSupervisorClient({ socketPath: s.socketPath })
-    expect(await client.doctor()).toEqual({ checks: [] })
     expect(await client.jobs()).toEqual(JOBS)
     expect(await client.start(["llama"])).toEqual(JOBS)
     expect(await client.stop(["core"])).toEqual(JOBS)
@@ -106,7 +104,6 @@ describe("createSupervisorClient", () => {
     expect(await client.useModel("m")).toEqual(models)
     expect(await client.fetchModel("m")).toEqual(JOBS)
     expect(s.seen).toEqual([
-      "GET /doctor",
       "GET /jobs",
       'POST /jobs/start {"names":["llama"]}',
       'POST /jobs/stop {"names":["core"]}',
@@ -114,6 +111,116 @@ describe("createSupervisorClient", () => {
       'POST /models/use {"id":"m"}',
       'POST /models/fetch {"id":"m"}',
     ])
+  })
+
+  test("reads, looks for, closes and starts an update by its fixed paths", async () => {
+    const update = { daily: false, looking: false }
+    const s = await supervisor({
+      "GET /update": { status: 200, body: update },
+      "POST /update/look": { status: 202, body: { ...update, looking: true } },
+      "POST /update/again": { status: 200, body: update },
+      "POST /update/seen": { status: 200, body: update },
+      "POST /update/start": { status: 202, body: update },
+    })
+    const client = createSupervisorClient({ socketPath: s.socketPath })
+    expect(await client.update()).toEqual(update)
+    expect(await client.lookForUpdate()).toEqual({ ...update, looking: true })
+    expect(await client.offerUpdateAgain()).toEqual(update)
+    expect(await client.updateSeen()).toEqual(update)
+    const start = {
+      payload: "{}",
+      approvalId: "approval-1",
+      nonce: "n".repeat(43),
+      assertion: {
+        credentialId: "AAAA",
+        authenticatorData: "AAAA",
+        clientDataJSON: "AAAA",
+        signature: "AAAA",
+      },
+    }
+    expect(await client.startUpdate(start)).toEqual(update)
+    expect(s.seen).toEqual([
+      "GET /update",
+      "POST /update/look {}",
+      "POST /update/again {}",
+      "POST /update/seen {}",
+      `POST /update/start ${JSON.stringify(start)}`,
+    ])
+  })
+
+  test("waits longer for an update to start, since the supervisor asks GitHub again", async () => {
+    const s = await supervisor({
+      "GET /jobs": { status: 200, body: JOBS, delayMs: 300 },
+      "POST /update/start": {
+        status: 202,
+        body: { daily: false, looking: false },
+        delayMs: 300,
+      },
+    })
+    const client = createSupervisorClient({
+      socketPath: s.socketPath,
+      timeoutMs: 100,
+    })
+    await expect(client.jobs()).rejects.toBeInstanceOf(
+      SupervisorUnavailableError
+    )
+    await expect(
+      client.startUpdate({
+        payload: "{}",
+        approvalId: "approval-1",
+        nonce: "n".repeat(43),
+        assertion: {
+          credentialId: "AAAA",
+          authenticatorData: "AAAA",
+          clientDataJSON: "AAAA",
+          signature: "AAAA",
+        },
+      })
+    ).resolves.toEqual({ daily: false, looking: false })
+  })
+
+  test("asks for the setup and relays its three changes", async () => {
+    const setup = {
+      install: { platform: "darwin", plane: "single" },
+      facts: [{ check: "mac.disk", code: "enough" }],
+      records: [],
+      repaired: [],
+    }
+    const s = await supervisor({
+      "GET /setup": { status: 200, body: setup },
+      "POST /setup/records": { status: 200, body: setup },
+      "POST /setup/settings": { status: 202, body: setup },
+      "POST /setup/repairs": { status: 202, body: setup },
+    })
+    const client = createSupervisorClient({ socketPath: s.socketPath })
+    expect(await client.setup()).toEqual(setup)
+    expect(
+      await client.recordSetup({
+        step: "things/connect",
+        version: 1,
+        state: "skipped",
+      })
+    ).toEqual(setup)
+    expect(
+      await client.changeSettings({
+        set: [{ key: "EIDO_APPLE_CALENDARS", value: "*" }],
+      })
+    ).toEqual(setup)
+    expect(await client.repair({ repair: "start-core" })).toEqual(setup)
+    expect(s.seen).toEqual([
+      "GET /setup",
+      'POST /setup/records {"step":"things/connect","version":1,"state":"skipped"}',
+      'POST /setup/settings {"set":[{"key":"EIDO_APPLE_CALENDARS","value":"*"}]}',
+      'POST /setup/repairs {"repair":"start-core"}',
+    ])
+  })
+
+  test("takes no setup that does not fit its schema", async () => {
+    const s = await supervisor({
+      "GET /setup": { status: 200, body: { facts: [], records: [] } },
+    })
+    const client = createSupervisorClient({ socketPath: s.socketPath })
+    await expect(client.setup()).rejects.toMatchObject({ code: "bad_response" })
   })
 
   test("reads and sets start at login, and raises unsupported off macOS (#664)", async () => {
@@ -180,7 +287,10 @@ describe("createSupervisorClient", () => {
         },
       },
       "GET /models": { status: 200, body: "not json" },
-      "GET /doctor": { status: 500, body: { error: "teapot", message: "x" } },
+      "GET /login-item": {
+        status: 500,
+        body: { error: "teapot", message: "x" },
+      },
     })
     const client = createSupervisorClient({ socketPath: s.socketPath })
     await expect(client.jobs()).rejects.toMatchObject({
@@ -190,7 +300,7 @@ describe("createSupervisorClient", () => {
     await expect(client.models()).rejects.toMatchObject({
       code: "bad_response",
     })
-    await expect(client.doctor()).rejects.toMatchObject({
+    await expect(client.loginItem()).rejects.toMatchObject({
       status: 500,
       code: "bad_response",
       message: "the supervisor's refusal is not a StackError",
@@ -221,14 +331,30 @@ describe("createSupervisorClient", () => {
     expect(waited).toBeLessThan(2400)
   })
 
+  test("says whether the supervisor had the request when its answer is missing", async () => {
+    const s = await supervisor({
+      "GET /jobs": { status: 200, body: JOBS },
+      "GET /settings": { status: 200, body: {}, delayMs: 500 },
+    })
+    const client = createSupervisorClient({
+      socketPath: s.socketPath,
+      timeoutMs: 100,
+    })
+    await expect(client.settings()).rejects.toMatchObject({ asked: true })
+    // Also over a connection that is kept from an earlier request.
+    await client.jobs()
+    await expect(client.settings()).rejects.toMatchObject({ asked: true })
+  })
+
   test("reports an absent supervisor as unavailable", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sv-client-"))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     const client = createSupervisorClient({
       socketPath: socketAddress(dir, "supervisor.sock"),
     })
-    await expect(client.jobs()).rejects.toThrow(
-      "the stack supervisor is not reachable"
-    )
+    await expect(client.jobs()).rejects.toMatchObject({
+      message: "the stack supervisor is not reachable",
+      asked: false,
+    })
   })
 })

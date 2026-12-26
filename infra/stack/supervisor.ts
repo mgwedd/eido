@@ -1,7 +1,7 @@
 // The stack supervisor's routes (#644, ADR 0009 Decision 6). It runs as the owner, listens only on
 // a Unix socket (supervisor-server.ts) and answers a fixed set of routes, each body checked by its
 // schema in @eido/schemas:
-//   GET  /doctor                          the doctor checks, quick (no model hash)
+//   GET  /setup, POST /setup/...          the guided setup and the doctor (setup-routes.ts)
 //   GET  /jobs                            gate, core, web and llama, and the model fetch tasks
 //   POST /jobs/start|stop|restart         core and llama only; the gate, web and the supervisor stay.
 //                                         In split mode (#779) the gate and core are the plane's
@@ -10,6 +10,7 @@
 //   POST /models/fetch                    download a profile's model as a task GET /jobs reports
 //   GET  /settings, POST /settings        stack.env, with the file's SHA-256 a write must name
 //   GET  /login-item, POST /login-item    start at login: the login agent's plist, macOS only (#664)
+//   GET  /update, POST /update/look|again|start|seen   the update card (update/routes.ts, ADR 0025)
 // Every other route is 404. Starts, stops and fetches run after the reply (202); GET /jobs shows
 // their progress. It parents nothing: core runs from its pid file as `pnpm stack:*` starts it, and
 // llama-server is launchd's job.
@@ -20,12 +21,9 @@ import {
   validateStackLoginItemRequest,
   validateStackModelRequest,
   validateStackSettingsWrite,
-  type StackDoctorReport,
-  type StackError,
   type StackJobStatus,
   type StackLoginItem,
   type StackModelList,
-  type ValidationResult,
 } from "@eido/schemas"
 
 import {
@@ -36,22 +34,22 @@ import {
 } from "../llama/cli.ts"
 import {
   bootoutArgs,
-  bootstrapArgs,
   kickstartArgs,
   layout,
   parsePrint,
   printArgs,
 } from "../llama/launchd.ts"
 import { modelPathOf } from "../llama/lock.ts"
+import type { UpdateRoutes } from "../update/routes.ts"
 import { agentBootoutArgs, agentLayout } from "./agent.ts"
 import {
   configFor,
-  doctorDeps,
   isRunning,
-  launchInOrder,
+  lookWithSettings,
+  main as stackMain,
   readAgentState,
-  readRecord,
-  resolveHost,
+  repairsOf,
+  startCore,
   stopAll,
   writeAgentPlist,
   type Deps as StackDeps,
@@ -63,12 +61,17 @@ import {
   SUPERVISOR_SOCKET_NAME,
   type StackConfig,
 } from "./config.ts"
-import { runDoctor } from "./doctor.ts"
 import {
   describePlaneDaemon,
   planeDaemon,
   type PlaneProcess,
 } from "./plane-status.ts"
+import {
+  MODEL_NOT_INSTALLED,
+  MODEL_OFF_MAC,
+  repairsByItself,
+  startModel,
+} from "./repairs.ts"
 import {
   applyStackSettings,
   formatStackSettings,
@@ -78,6 +81,14 @@ import {
   stackSettingsPath,
   type StackSettings,
 } from "./settings.ts"
+import { createSetupRoutes } from "./setup-routes.ts"
+import {
+  clip,
+  messageOf,
+  parseBody,
+  refuse,
+  type Reply,
+} from "./supervisor-reply.ts"
 
 export type SupervisorDeps = {
   /** The stack CLI's effects, with the environment as the supervisor was started with. */
@@ -90,10 +101,9 @@ export type SupervisorDeps = {
   pid: number
   /** Replaces the file atomically at mode 0600. */
   writeSettings: (path: string, text: string) => void
+  updates: Pick<UpdateRoutes, "handle" | "settled">
   log: (line: string) => void
 }
-
-export type Reply = { status: number; body: unknown }
 
 type Controlled = "core" | "llama"
 type Kind = "start" | "stop" | "restart"
@@ -119,52 +129,14 @@ export const supervisorSocketPath = (
 }
 
 const MAX_TASKS = 32
-const MAX_TEXT = 2000
+/** How long a press waits for the round of a minute that has nothing to do. */
+const ROUND_WAIT_MS = 5_000
+const ROUND_POLL_MS = 50
 const CONTROLLED: readonly Controlled[] = ["core", "llama"]
-const LLAMA_NOT_INSTALLED =
-  "com.eido.llama-server is not installed; run pnpm --filter @eido/infra llama install"
-const LLAMA_OFF_MAC =
-  "llama-server runs under launchd, on macOS only so far (#629)"
 const LOGIN_OFF_MAC = "start at login needs launchd, on macOS only (ADR 0013)"
 
-const clip = (text: string): string =>
-  text.length <= MAX_TEXT ? text : `${text.slice(0, MAX_TEXT - 1)}…`
-const messageOf = (error: unknown): string =>
-  clip(error instanceof Error ? error.message : String(error))
 const sha256 = (text: string): string =>
   createHash("sha256").update(text).digest("hex")
-
-const refuse = (
-  status: number,
-  error: StackError["error"],
-  message: string
-): Reply => ({
-  status,
-  body: { error, message: clip(message) } satisfies StackError,
-})
-
-/** The body, parsed and checked by its schema, or the 400 that refuses it. */
-function parseBody<T>(
-  text: string,
-  validate: (value: unknown) => ValidationResult<T>
-): { ok: true; value: T } | { ok: false; reply: Reply } {
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    return {
-      ok: false,
-      reply: refuse(400, "invalid_body", "the body is not JSON"),
-    }
-  }
-  const checked = validate(value)
-  return checked.ok
-    ? checked
-    : {
-        ok: false,
-        reply: refuse(400, "invalid_body", checked.errors.join("; ")),
-      }
-}
 
 export function createSupervisor(deps: SupervisorDeps) {
   const transitions = new Map<Controlled, Transition>()
@@ -173,6 +145,7 @@ export function createSupervisor(deps: SupervisorDeps) {
   let taskCount = 0
   let operation: Promise<void> | undefined
   let fetching: Promise<void> | undefined
+  let tending: Promise<void> | undefined
 
   const settingsPath = () =>
     stackSettingsPath(deps.stack.env, deps.stack.home, deps.stack.platform)
@@ -185,6 +158,8 @@ export function createSupervisor(deps: SupervisorDeps) {
       readStackSettings(deps.stack.files, settingsPath(), deps.stack.platform)
     ),
   })
+  /** The same for what only looks or stops, which it can with settings that cannot be read too. */
+  const lookStack = (): StackDeps => lookWithSettings(deps.stack).deps
   // Pid files live in the run directory, which neither the mode nor the host changes.
   const pidConfig = (s: StackDeps): StackConfig =>
     configFor(s, "dev", "localhost")
@@ -205,7 +180,7 @@ export function createSupervisor(deps: SupervisorDeps) {
   async function llamaState(): Promise<Pick<ProcessRow, "state" | "message">> {
     const uid = llamaUid()
     if (uid === undefined)
-      return { state: "unavailable", message: LLAMA_OFF_MAC }
+      return { state: "unavailable", message: MODEL_OFF_MAC }
     const printed = await launchctl(printArgs(uid))
     if (printed.code === 0)
       return {
@@ -216,7 +191,7 @@ export function createSupervisor(deps: SupervisorDeps) {
       }
     return deps.llama.fs.exists(llamaPlist())
       ? { state: "stopped" }
-      : { state: "unavailable", message: LLAMA_NOT_INSTALLED }
+      : { state: "unavailable", message: MODEL_NOT_INSTALLED }
   }
 
   /** Why `name` cannot be started now, or undefined when it can. */
@@ -224,7 +199,7 @@ export function createSupervisor(deps: SupervisorDeps) {
     if (name === "llama") {
       const state = await llamaState()
       return state.state === "unavailable"
-        ? refuse(409, "unavailable", state.message ?? LLAMA_NOT_INSTALLED)
+        ? refuse(409, "unavailable", state.message ?? MODEL_NOT_INSTALLED)
         : undefined
     }
     const s = stack()
@@ -243,33 +218,10 @@ export function createSupervisor(deps: SupervisorDeps) {
   > = {
     core: {
       stop: async () => {
-        const s = stack()
+        const s = lookStack()
         await stopAll(s, pidConfig(s), ["core"])
       },
-      start: async () => {
-        const s = stack()
-        const base = pidConfig(s)
-        if (await isRunning(s, base, "core")) return
-        const gate = readRecord(s, base, "gate")
-        if (gate === undefined || !(await isRunning(s, base, "gate")))
-          throw new Error("the gate is not running")
-        let host: string
-        try {
-          host = await resolveHost(s, true)
-        } catch {
-          host = "localhost"
-        }
-        const config = configFor(s, gate.mode, host)
-        const core = config.processes.filter((spec) => spec.name === "core")
-        const { failure } = await launchInOrder(
-          s,
-          config,
-          core,
-          gate.mode,
-          true
-        )
-        if (failure !== undefined) throw new Error(failure)
-      },
+      start: async () => void (await startCore(stack())),
       restart: async () => {
         await steps.core.stop()
         await steps.core.start()
@@ -282,18 +234,13 @@ export function createSupervisor(deps: SupervisorDeps) {
         if ((await launchctl(printArgs(uid))).code === 0)
           await mustLaunchctl(bootoutArgs(uid))
       },
-      start: async () => {
-        const uid = llamaUid()
-        if (uid === undefined) throw new Error(LLAMA_OFF_MAC)
-        if ((await launchctl(printArgs(uid))).code !== 0) {
-          if (!deps.llama.fs.exists(llamaPlist()))
-            throw new Error(LLAMA_NOT_INSTALLED)
-          await mustLaunchctl(bootstrapArgs(uid, llamaPlist()))
-          return
-        }
-        if ((await llamaState()).state !== "running")
-          await mustLaunchctl(kickstartArgs(uid))
-      },
+      start: async () =>
+        void (await startModel({
+          uid: llamaUid(),
+          home: deps.llama.home,
+          exec: deps.llama.run,
+          files: deps.llama.fs,
+        })),
       restart: async () => {
         const uid = llamaUid()
         if (uid !== undefined && (await launchctl(printArgs(uid))).code === 0)
@@ -351,7 +298,7 @@ export function createSupervisor(deps: SupervisorDeps) {
   }
 
   async function processRows(): Promise<ProcessRow[]> {
-    const s = stack()
+    const s = lookStack()
     const config = pidConfig(s)
     const rows: ProcessRow[] = []
     for (const name of ["gate", "core", "web"] as const) {
@@ -402,7 +349,7 @@ export function createSupervisor(deps: SupervisorDeps) {
     const errors: string[] = []
     const code = await llamaMain(argv, {
       ...deps.llama,
-      settings: { ...deps.llama.settings, write: deps.writeSettings },
+      settings: { ...deps.llama.settings, replace: deps.writeSettings },
       out: (line) => deps.log(`llama | ${line}`),
       err: (line) => {
         errors.push(line)
@@ -433,10 +380,14 @@ export function createSupervisor(deps: SupervisorDeps) {
   async function jobs(kind: Kind, body: string): Promise<Reply> {
     const parsed = parseBody(body, validateStackJobRequest)
     if (!parsed.ok) return parsed.reply
-    if (operation !== undefined)
-      return refuse(409, "busy", "another start, stop or restart is running")
+    const busy = () =>
+      refuse(409, "busy", "another start, stop or restart is running")
+    if (!idle() && !(await free())) return busy()
+    if (deps.stack.updating())
+      return refuse(409, "busy", "an update is running")
     const names = CONTROLLED.filter((name) => parsed.value.names.includes(name))
-    if (names.includes("core") && pidConfig(stack()).plane === "split")
+    const s = kind === "stop" ? lookStack() : stack()
+    if (names.includes("core") && pidConfig(s).plane === "split")
       return refuse(
         409,
         "unavailable",
@@ -447,6 +398,8 @@ export function createSupervisor(deps: SupervisorDeps) {
         const refusal = await startRefusal(name)
         if (refusal !== undefined) return refusal
       }
+    // Another press can have come in while this one was looked at.
+    if (!idle()) return busy()
     let release = () => {}
     runOperation(
       kind,
@@ -598,22 +551,64 @@ export function createSupervisor(deps: SupervisorDeps) {
     return { status: 200, body: { enabled } satisfies StackLoginItem }
   }
 
-  async function doctor(): Promise<StackDoctorReport> {
-    const checks = await runDoctor(doctorDeps(stack()), {
-      serve: true,
-      quick: true,
-    })
-    return {
-      checks: checks.map(({ id, status, summary, fix }) => ({
-        id,
-        status,
-        summary: clip(summary),
-        ...(fix === undefined
-          ? {}
-          : { fix: { action: fix.action, text: clip(fix.text) } }),
-      })),
-    }
+  const byItself = repairsByItself(
+    () => {
+      const { deps: now, unreadable } = lookWithSettings(deps.stack)
+      return repairsOf({ ...now, out: deps.log, err: deps.log }, unreadable)
+    },
+    (line) => deps.log(`supervisor | ${line}`)
+  )
+
+  /**
+   * What the login agent's supervisor does each minute, one round at a time: it starts again what
+   * crashed (`heal`, cli.ts), then makes the repairs that need nobody (repairs.ts).
+   */
+  function tend(): Promise<void> {
+    if (operation !== undefined) return Promise.resolve()
+    tending ??= (async () => {
+      await stackMain(["heal"], {
+        ...deps.stack,
+        out: deps.log,
+        err: deps.log,
+      })
+      await byItself()
+    })()
+      .catch((error: unknown) => {
+        deps.log(`supervisor | the minute's round failed: ${messageOf(error)}`)
+      })
+      .finally(() => {
+        tending = undefined
+      })
+    return tending
   }
+
+  const idle = (): boolean => operation === undefined && tending === undefined
+
+  /** `idle`, once a round that has nothing to do is over: that takes a moment. */
+  async function free(): Promise<boolean> {
+    const deadline = deps.stack.clock.now() + ROUND_WAIT_MS
+    while (tending !== undefined && deps.stack.clock.now() < deadline)
+      await deps.stack.clock.sleep(ROUND_POLL_MS)
+    return idle()
+  }
+
+  const setup = createSetupRoutes({
+    stack: deps.stack,
+    writeSettings: deps.writeSettings,
+    free,
+    occupy: (work) => {
+      if (!idle()) return undefined
+      let release = () => {}
+      const begin = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      operation = begin.then(work).finally(() => {
+        operation = undefined
+      })
+      return release
+    },
+    log: deps.log,
+  })
 
   async function route(
     method: string,
@@ -621,8 +616,6 @@ export function createSupervisor(deps: SupervisorDeps) {
     body: string
   ): Promise<Reply> {
     switch (`${method} ${path}`) {
-      case "GET /doctor":
-        return { status: 200, body: await doctor() }
       case "GET /jobs":
         return { status: 200, body: await jobStatus() }
       case "POST /jobs/start":
@@ -646,7 +639,11 @@ export function createSupervisor(deps: SupervisorDeps) {
       case "POST /login-item":
         return loginItem(body)
       default:
-        return refuse(404, "not_found", `no route ${method} ${path}`)
+        return (
+          (await setup.route(method, path, body)) ??
+          (await deps.updates.handle(method, path, body)) ??
+          refuse(404, "not_found", `no route ${method} ${path}`)
+        )
     }
   }
 
@@ -659,10 +656,12 @@ export function createSupervisor(deps: SupervisorDeps) {
         return refuse(500, "failed", messageOf(error))
       }
     },
-    /** Resolves once the running start, stop or restart and model download are done. */
+    tend,
+    /** Resolves once the running start, stop or restart, model download and look are done. */
     async settled(): Promise<void> {
       await operation
       await fetching
+      await deps.updates.settled()
     },
   }
 }

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fact } from "@eido/schemas"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -31,6 +32,7 @@ import {
   type Call,
 } from "./fixtures/admin-connectors"
 import { driveEmpty, passUnset } from "./fixtures/connections"
+import { setup, told } from "./fixtures/setup"
 
 vi.mock("../lib/connector-repin", () => ({ repinConnector: vi.fn() }))
 const repin = vi.mocked(repinConnector)
@@ -638,9 +640,7 @@ describe("a stored credential (#1393)", () => {
   it("keeps the field away while its reads fail", async () => {
     stubGate([simplefinDegraded])
     await render("simplefin")
-    expect(panel().textContent).toContain(
-      "SimpleFIN did not answer. eido tries again by itself."
-    )
+    expect(panel().textContent).toContain("Bank is paused")
     expect(passwords()).toBe(0)
   })
 
@@ -882,16 +882,20 @@ describe("connections that take no credential", () => {
   })
 
   it("a check that fails says why, in plain words", async () => {
-    const gate = stubGate(
-      [],
-      routes("apple-eventkit", { health: "open", lastError: "unavailable" })
-    )
+    const gate = stubGate([], {
+      ...routes("apple-eventkit", { health: "open", lastError: "unavailable" }),
+      "GET /setup": () =>
+        json(
+          200,
+          setup({ problems: told(fact("apple.connection", "refused")) })
+        ),
+    })
     await render("apple-eventkit")
     await click(panel(), "Connect")
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Apple Calendar did not pass its check. Apple Calendar is not working right now."
+      "Apple Calendar did not pass its check. macOS does not let eido see Calendar and Reminders."
     )
     expect(countOf(gate, "/connector-settings")).toBe(2)
   })

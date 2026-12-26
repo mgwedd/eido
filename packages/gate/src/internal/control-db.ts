@@ -600,17 +600,24 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'egress_allowed', 'inference.remote.ended');`,
 ]
 
+/** The schema version this code migrates the control database to. */
+export const CONTROL_SCHEMA_VERSION = MIGRATIONS.length
+
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */
 export class ControlDbTooNew extends Error {
+  /** The schema version it has. */
+  readonly found: number
   constructor(found: number) {
     super(
-      `the control database is from a newer eido (version ${String(found)}, this one knows ${String(MIGRATIONS.length)}): update eido, or restore the backup from before the update`
+      `the control database is from a newer eido (version ${String(found)}, this one knows ${String(CONTROL_SCHEMA_VERSION)}): update eido, or restore the backup from before the update`
     )
     this.name = "ControlDbTooNew"
+    this.found = found
   }
 }
 
-function userVersion(db: DatabaseSync): number {
+/** The schema version the open database has. */
+export function userVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get()
   return Number(row?.["user_version"] ?? 0)
 }
@@ -653,16 +660,24 @@ function dropStaleLog(path: string): void {
 /**
  * Opens (creating if needed) the gate's control database and applies pending migrations. Refuses
  * one from a newer eido before writing to it: an older gate would not read the settings that
- * replaced the ones it knows, so it could serve access the owner has since closed.
+ * replaced the ones it knows, so it could serve access the owner has since closed. A file it cannot
+ * use is let go of again: an open handle keeps the file from being replaced or removed.
  */
 export function openControlDb(path: string): DatabaseSync {
   dropStaleLog(path)
   const db = new DatabaseSync(path)
-  const found = userVersion(db)
-  if (found > MIGRATIONS.length) {
+  try {
+    migrate(db)
+  } catch (error) {
     db.close()
-    throw new ControlDbTooNew(found)
+    throw error
   }
+  return db
+}
+
+function migrate(db: DatabaseSync): void {
+  const found = userVersion(db)
+  if (found > MIGRATIONS.length) throw new ControlDbTooNew(found)
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA journal_mode = WAL")
   if (found < MIGRATIONS.length) {
@@ -679,10 +694,9 @@ export function openControlDb(path: string): DatabaseSync {
         db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
       db.exec("COMMIT")
     } catch (error) {
-      db.exec("ROLLBACK")
-      db.close()
+      // SQLite has rolled back by itself after some errors, such as a full disk.
+      if (db.isTransaction) db.exec("ROLLBACK")
       throw error
     }
   }
-  return db
 }

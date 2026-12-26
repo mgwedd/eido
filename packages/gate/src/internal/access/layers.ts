@@ -220,6 +220,15 @@ export const accessLayers = (db: DatabaseSync): readonly GateAccessRules[] =>
 export const accessHash = (layers: readonly GateAccessRules[]): string =>
   payloadHash(layers)
 
+/**
+ * Whether new defaults would be offered for nobody: no assistant is linked to this Mac, and the
+ * owner has not chosen anything yet. Then nothing waits for them.
+ */
+export const offeredToNobody = (
+  { verified, chosen }: AccessState,
+  assistant: boolean
+): boolean => verified && !assistant && !chosen
+
 /** Every party with a line in any of the rules, and every one eido knows. */
 export function partiesIn(layers: readonly GateAccessRules[]): string[] {
   return [

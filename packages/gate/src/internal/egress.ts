@@ -26,6 +26,7 @@ import {
 } from "./vault/revocation"
 import type { Vault } from "./vault/vault"
 import { returnDailyRequest, takeDailyRequest } from "./connector-quota"
+import type { Seen } from "./health/seen"
 import { isRateLimited, parseRetryAfter } from "./google-rest"
 import {
   beginConnectorRead,
@@ -43,6 +44,8 @@ type ReadOptions = {
   clientIds?: Readonly<Record<string, string>>
   fetch?: typeof fetch
   now?: () => number
+  /** Keeps whether Google ends each sign-in by itself. */
+  seen?: Pick<Seen, "googleEnds"> | undefined
 }
 
 type Options = ReadOptions & {
@@ -455,6 +458,7 @@ async function basicUrlRead(
     void upstream.body?.cancel().catch(() => undefined)
     await markGrantRevoked(
       connector,
+      "read",
       "unauthorized",
       connectorRevocationDeps(options.db, options.vault, "system")
     )
@@ -489,7 +493,7 @@ async function authorizedRead(
   const tokens: string[] = []
   let refused = false
   const revoke = async (): Promise<never> => {
-    await markGrantRevoked(connector, "unauthorized", deps)
+    await markGrantRevoked(connector, "read", "unauthorized", deps)
     throw new GrantRevokedError(connector)
   }
   let upstream: Response
@@ -506,6 +510,7 @@ async function authorizedRead(
             client: "read",
             clientId: options.clientIds?.[connector],
             signal: init.signal,
+            seen: options.seen,
             ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
           },
           refreshToken

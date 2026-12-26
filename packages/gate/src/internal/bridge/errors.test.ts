@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   BridgeError,
   cannotOpen,
+  certificateChanged,
   imapAnswer,
   imapError,
   smtpError,
@@ -66,6 +67,23 @@ describe("smtpError", () => {
     expect(mapped.code).toBe("bridge_error")
     expect(mapped.message).not.toContain("server text")
     expect(smtpError(null)).toMatchObject({ code: "bridge_error" })
+  })
+})
+
+describe("certificateChanged", () => {
+  it.each([
+    ["ERR_BRIDGE_CERT_MISMATCH", true],
+    ["DEPTH_ZERO_SELF_SIGNED_CERT", true],
+    ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", true],
+    ["ECONNREFUSED", false],
+    ["ETIMEDOUT", false],
+  ])("reads %s as %s", (code, changed) => {
+    expect(certificateChanged(coded(code))).toBe(changed)
+  })
+
+  it("reads a failure with no code as no change", () => {
+    expect(certificateChanged(new Error("x"))).toBe(false)
+    expect(certificateChanged(undefined)).toBe(false)
   })
 })
 

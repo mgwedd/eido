@@ -1,7 +1,8 @@
 /**
  * Settings toolkit capabilities that never exist, whatever is configured or signed (ADR 0015;
  * ADR 0009 keeps permission-override writes off the phone listener, ADR 0023 lets no tool change
- * who gets what, and the invariants rule out money movement and permanent deletes). This is what
+ * who gets what, ADR 0025 lets only the owner's passkey install an update of eido, and the
+ * invariants rule out money movement and permanent deletes). This is what
  * the owner is shown; `isForbiddenSettingsTool` refuses every other name for the same things.
  */
 export const FORBIDDEN_SETTINGS_TOOLS = Object.freeze([
@@ -12,6 +13,7 @@ export const FORBIDDEN_SETTINGS_TOOLS = Object.freeze([
   "permission_override_set",
   "money_move",
   "permanent_delete",
+  "update_install",
 ] as const)
 
 /** The one tool about the stack: it reads its settings and starts or stops nothing. */
@@ -36,13 +38,15 @@ const FORBIDDEN_WORDS: ReadonlySet<string> = new Set([
   "recover",
   "recovery",
   "sessions",
+  "setup",
   "stack",
   "tap",
+  "update",
 ])
 
 /**
  * Whether a tool may never be offered, by its name: one listed above, or one named after the
- * access rules, a passkey, a sign-in, an approval, or the control of eido itself. Core's registry
+ * access rules, a passkey, a sign-in, an approval, or the control, setup or update of eido itself. Core's registry
  * refuses such a tool, and the gate a signed tool-limit table that names one.
  */
 export function isForbiddenSettingsTool(name: string): boolean {

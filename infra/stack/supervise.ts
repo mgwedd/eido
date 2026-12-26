@@ -76,7 +76,9 @@ export type Started = { spec: ProcessSpec; launched: Launched }
 
 /**
  * Launches the processes one at a time, in the order given, and starts the next only once the
- * one before it answers. On a failure it stops there: the caller stops what did start.
+ * one before it answers. On a failure it stops there: the caller stops what did start. `wanted` says
+ * no once the owner stopped eido meanwhile: then nothing more is started, and nothing has failed. A
+ * launch that throws, such as one with no room to write its pid file, is a failure like any other.
  */
 export async function startInOrder(
   specs: readonly ProcessSpec[],
@@ -86,13 +88,25 @@ export async function startInOrder(
       spec: ProcessSpec,
       launched: Launched
     ) => Promise<string | undefined>
+    wanted?: () => boolean
   }
-): Promise<{ started: Started[]; failure?: string }> {
+): Promise<{ started: Started[]; failure?: string; stopped?: true }> {
   const started: Started[] = []
+  const stopped = () => deps.wanted?.() === false
   for (const spec of specs) {
-    const launched = deps.launch(spec)
+    if (stopped()) return { started, stopped: true }
+    let launched: Launched
+    try {
+      launched = deps.launch(spec)
+    } catch (error) {
+      return {
+        started,
+        failure: `${spec.name} did not start: ${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
     started.push({ spec, launched })
     const failure = await deps.ready(spec, launched)
+    if (stopped()) return { started, stopped: true }
     if (failure !== undefined) return { started, failure }
   }
   return { started }
@@ -172,6 +186,11 @@ export type StopDeps = {
 }
 
 export const STOP_GRACE_MS = 10_000
+/**
+ * Next waits for every open connection when it is asked to stop, also for one a browser opened ahead
+ * and never used. It holds nothing that could be lost, so nobody waits long for it.
+ */
+export const WEB_STOP_GRACE_MS = 2_000
 
 export type StopOutcome = "stopped" | "killed" | "not running" | "not ours"
 
@@ -218,7 +237,8 @@ export async function stopRecord(
   } else {
     deps.signalGroup?.(record.pid, "SIGTERM")
   }
-  if (await waitGone(record.pid, deps, STOP_GRACE_MS)) return "stopped"
+  const grace = record.name === "web" ? WEB_STOP_GRACE_MS : STOP_GRACE_MS
+  if (await waitGone(record.pid, deps, grace)) return "stopped"
   if (deps.control !== undefined) {
     await deps.control.kill(record.pid)
   } else {

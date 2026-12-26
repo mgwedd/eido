@@ -68,6 +68,7 @@ describe("settingsTools.checked", () => {
     "permission_override_set",
     "money_move",
     "permanent_delete",
+    "update_install",
   ])(
     "refuses the forbidden tool %s, so no signed table can turn it on",
     (name) => {

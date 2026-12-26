@@ -9,6 +9,7 @@ import {
   GMAIL_SEND_PATH,
   GMAIL_WRITERS,
 } from "./gmail-writers"
+import type { Seen } from "./health/seen"
 import type { ConnectorProbe } from "./connector-connect"
 import type { ConversationCheck } from "./conversation"
 import { recordConnectorAccountEmail } from "./connector-health"
@@ -53,6 +54,8 @@ export type GmailCallOptions = {
   vault: Vault
   fetch?: typeof fetch
   clientId?: string
+  /** Keeps whether Google ends the sign-in by itself. */
+  seen?: Pick<Seen, "googleEnds"> | undefined
   /** Clock, random source and wait for the daily budget and rate-limit retries; tests set them. */
   now?: () => number
   random?: () => number
@@ -190,6 +193,7 @@ export async function gmailCall(
             connector,
             client: "write",
             clientId: options.clientId,
+            seen: options.seen,
             ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
             ...(init.signal === undefined ? {} : { signal: init.signal }),
           },
