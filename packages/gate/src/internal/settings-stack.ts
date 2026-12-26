@@ -96,6 +96,8 @@ const FORM: Record<SettingKey, ValueForm | "hidden"> = {
   EIDO_MODEL_DIR: "hidden",
   EIDO_LLAMA_SERVER_BIN: "hidden",
   EIDO_LLAMA_MODEL: "hidden",
+  EIDO_LLAMA_SMALL_MODEL: "hidden",
+  EIDO_LLAMA_SMALL_PORT: "port",
 }
 
 const PORT = /^[1-9]\d{0,4}$/

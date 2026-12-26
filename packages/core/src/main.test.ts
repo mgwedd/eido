@@ -496,6 +496,41 @@ describe("coreApiConfig", () => {
     ).toThrow("EIDO_LLAMA_PORT must be between 1 and 65535")
   })
 
+  test("puts the small model on the main one's host, at its own port", () => {
+    const llama = { EIDO_LLAMA_HOST: "::1", EIDO_LLAMA_PORT: "8080" }
+    expect(
+      coreApiConfig({ ...llama, EIDO_LLAMA_SMALL_PORT: "8081" })
+    ).toMatchObject({
+      modelBaseUrl: "http://[::1]:8080",
+      smallModelBaseUrl: "http://[::1]:8081",
+    })
+    expect(
+      coreApiConfig({ ...llama, EIDO_LLAMA_SMALL_PORT: "" })
+    ).not.toHaveProperty("smallModelBaseUrl")
+  })
+
+  test.each([
+    ["0", "EIDO_LLAMA_SMALL_PORT must be between 1 and 65535"],
+    ["65536", "EIDO_LLAMA_SMALL_PORT must be a port number"],
+    ["80a", "EIDO_LLAMA_SMALL_PORT must be a port number"],
+    ["8080", "EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT"],
+    ["08080", "EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT"],
+  ])("refuses the small model port %j", (port, message) => {
+    expect(() =>
+      coreApiConfig({
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: "8080",
+        EIDO_LLAMA_SMALL_PORT: port,
+      })
+    ).toThrow(message)
+  })
+
+  test("refuses a small model port with no llama host", () => {
+    expect(() => coreApiConfig({ EIDO_LLAMA_SMALL_PORT: "8081" })).toThrow(
+      "EIDO_LLAMA_SMALL_PORT needs EIDO_LLAMA_HOST"
+    )
+  })
+
   test.each(["0.0.0.0", "192.168.1.20", "localhost", "::"])(
     "refuses to bind %s",
     (host) => {

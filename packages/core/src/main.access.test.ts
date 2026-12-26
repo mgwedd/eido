@@ -36,6 +36,7 @@ type Poll = Omit<GateAssistantWorkPoll, "jobs"> & {
 let dir: string
 let plane: DataPlane | undefined
 let model: StubModelServer | undefined
+let small: StubModelServer | undefined
 let gate: Awaited<ReturnType<typeof startGate>> | undefined
 
 beforeEach(() => {
@@ -45,9 +46,11 @@ afterEach(async () => {
   await plane?.close()
   await gate?.close()
   await model?.close()
+  await small?.close()
   plane = undefined
   gate = undefined
   model = undefined
+  small = undefined
   vi.restoreAllMocks()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -154,12 +157,15 @@ const summary = (text: string): StubReply => ({
 async function start(replies: StubReply[], texts?: () => GateMessagesSyncPage) {
   gate = await startGate(texts)
   model = await startStubModelServer({ contextTokens: 8192, replies })
+  // What a reader outside the Mac may get is always written by the main model.
+  small = await startStubModelServer({ contextTokens: 8192, replies })
   const env = {
     EIDO_DATA_DIR: join(dir, "data"),
     EIDO_CORE_PORT: "0",
     EIDO_GATE_SOCKET: gate.socketPath,
     EIDO_LLAMA_HOST: "127.0.0.1",
     EIDO_LLAMA_PORT: new URL(model.url).port,
+    EIDO_LLAMA_SMALL_PORT: new URL(small.url).port,
     // On a Mac the parser would first prepare its folder with tools only a Mac has.
     ...(texts === undefined
       ? {}
@@ -290,6 +296,7 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
   })
   expect(await run.gate.answer(jobId(5))).toEqual({})
   expect(run.model.completions()).toHaveLength(2)
+  expect(small?.completions()).toEqual([])
   // A signed assignment names these kinds, and still nothing went to it.
   expect(run.gate.seen).not.toContain("POST /inference/remote")
 }, 30_000)

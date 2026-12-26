@@ -1,9 +1,9 @@
 import type { CompleteOptions, ModelClient } from "./types"
 
-// One local llama-server serves everything, so every caller of the model client goes through
-// this queue: at most one job runs at a time, and foreground work (asks, approvals) is picked
-// before a remote assistant's questions (#1338), and those before background work (sync,
-// extraction, digests).
+// One Mac serves everything, so every caller of the model client goes through this queue: at most
+// one job runs at a time, also when a second, smaller llama-server runs beside the main one, since
+// the two share its GPU and memory. Foreground work (asks, approvals) is picked before a remote
+// assistant's questions (#1338), and those before background work (sync, extraction, digests).
 //
 // A running background job usually finishes first. Only when a foreground job has waited
 // `STOP_GRACE_MS` behind it is it stopped, by the abort signal of its model call, which closes the

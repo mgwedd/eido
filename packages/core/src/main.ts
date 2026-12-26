@@ -124,6 +124,8 @@ import {
   createAppleOnDeviceClient,
   createRemoteClient,
   createRoutedClient,
+  createSmallModelClient,
+  pairModels,
 } from "./inference/index"
 import type { InferenceGate } from "./inference/index"
 import { LedgerError } from "./ledger/errors"
@@ -253,7 +255,7 @@ import type { RepliesConfig } from "./obligations/replies"
 // in its environment, it re-runs itself with only the allowlisted variables. Start it with `pnpm --filter @eido/core start`.
 
 /**
- * The only variables the data plane may see: data dir, gate socket, llama-server address, and
+ * The only variables the data plane may see: data dir, gate socket, llama-server addresses, and
  * where core's API listens (loopback host, port, base path, extra Host headers to answer).
  * `EIDO_PROTON_USERNAME` is the Bridge account address, not a secret: the gate holds the password.
  */
@@ -262,6 +264,7 @@ export const DATA_PLANE_ENV = [
   "EIDO_GATE_SOCKET",
   "EIDO_LLAMA_HOST",
   "EIDO_LLAMA_PORT",
+  "EIDO_LLAMA_SMALL_PORT",
   "EIDO_LLAMA_CHAT_TEMPLATE_KWARGS",
   "EIDO_CORE_HOST",
   "EIDO_CORE_PORT",
@@ -306,9 +309,9 @@ export const DEFAULT_CORE_PORT = 8789
 export const ASK_CONTEXT_BUDGET_TOKENS = 3000
 export const ASK_REPLY_TOKENS = 512
 /**
- * How long the router waits for the remote or the on-device provider before it runs the request on
- * the local model. The helper waits up to 60 s for Apple's model, so the limit sits just above it;
- * the router's own 30 s would cut off an answer the helper is still giving.
+ * How long the router waits for the remote provider, the on-device one or the small local model
+ * before it tries the next one. The helper waits up to 60 s for Apple's model, so the limit sits
+ * just above it; the router's own 30 s would cut off an answer the helper is still giving.
  */
 export const INFERENCE_PROVIDER_TIMEOUT_MS = 65_000
 /** Reply drafts (`POST /replies/draft`) core may propose per hour; past it the route answers busy. */
@@ -419,6 +422,11 @@ export type CoreApiConfig = {
   /** Present only when a local llama-server host and port are configured. */
   modelBaseUrl?: string
   /**
+   * The second, smaller llama-server (`EIDO_LLAMA_SMALL_PORT`, on the same loopback host). Unset
+   * means every local job runs on the main model.
+   */
+  smallModelBaseUrl?: string
+  /**
    * The pinned model's chat template kwargs (`EIDO_LLAMA_CHAT_TEMPLATE_KWARGS`, a JSON object),
    * sent as `chat_template_kwargs` on every `/apply-template` call, as the eval does for its
    * candidate. Absent when unset, which leaves request bodies unchanged.
@@ -482,6 +490,13 @@ function portOf(value: string, name = "EIDO_CORE_PORT"): number {
   return port
 }
 
+function llamaBaseUrl(host: string, value: string, name: string): string {
+  const port = portOf(value, name)
+  if (port === 0) throw new Error(`${name} must be between 1 and 65535`)
+  const literal = host.includes(":") ? `[${host}]` : host
+  return loopbackBaseUrl(`http://${literal}:${String(port)}`)
+}
+
 /** Core's API settings. A bind address other than 127.0.0.1 or ::1 throws. */
 export function coreApiConfig(env: Env): CoreApiConfig {
   const modelHost = env["EIDO_LLAMA_HOST"]
@@ -496,14 +511,17 @@ export function coreApiConfig(env: Env): CoreApiConfig {
   }
   const modelBaseUrl =
     modelHost && modelPort
-      ? (() => {
-          const port = portOf(modelPort, "EIDO_LLAMA_PORT")
-          if (port === 0)
-            throw new Error("EIDO_LLAMA_PORT must be between 1 and 65535")
-          const host = modelHost.includes(":") ? `[${modelHost}]` : modelHost
-          return loopbackBaseUrl(`http://${host}:${String(port)}`)
-        })()
+      ? llamaBaseUrl(modelHost, modelPort, "EIDO_LLAMA_PORT")
       : undefined
+  const smallPort = env["EIDO_LLAMA_SMALL_PORT"]
+  if (smallPort && !modelHost)
+    throw new Error("EIDO_LLAMA_SMALL_PORT needs EIDO_LLAMA_HOST")
+  const smallModelBaseUrl =
+    modelHost && smallPort
+      ? llamaBaseUrl(modelHost, smallPort, "EIDO_LLAMA_SMALL_PORT")
+      : undefined
+  if (smallModelBaseUrl !== undefined && smallModelBaseUrl === modelBaseUrl)
+    throw new Error("EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT")
   const chatTemplateKwargs = chatTemplateKwargsOf(
     env["EIDO_LLAMA_CHAT_TEMPLATE_KWARGS"]
   )
@@ -566,6 +584,7 @@ export function coreApiConfig(env: Env): CoreApiConfig {
       ? {}
       : { replies: parseRepliesConfig(env["EIDO_REPLIES_CONFIG"]) }),
     ...(modelBaseUrl === undefined ? {} : { modelBaseUrl }),
+    ...(smallModelBaseUrl === undefined ? {} : { smallModelBaseUrl }),
     ...(chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs }),
     ...(configuredGmailProxyUrl === undefined
       ? {}
@@ -1307,20 +1326,21 @@ export function dataPlaneParser(
 }
 
 /**
- * The inference queue over the routed client (ADR 0012). The local llama.cpp client answers every
- * request no signed bucket sends elsewhere, and every fallback. `inference` is the gate's data-plane
- * route to the signed bucket list and the remote proxy; `onDeviceSocket` fills the router's Apple
- * slot. Local model unset still means no queue: a remote provider never replaces the local one.
+ * The inference queue over the routed client (ADR 0012). The local llama.cpp models answer every
+ * request no signed bucket sends elsewhere, and every fallback: the small one, when there is one,
+ * takes its kinds of job (`SMALL_MODEL_KINDS`), and is connected by the first of them, so it can be
+ * down without the main one noticing. `inference` is the gate's data-plane route to the signed
+ * bucket list and the remote proxy; `onDeviceSocket` fills the router's Apple slot. The main model
+ * unset still means no queue: neither a remote provider nor the small model replaces it.
  */
 function createModelQueueProvider(
-  modelBaseUrl: string | undefined,
-  chatTemplateKwargs: Readonly<Record<string, unknown>> | undefined,
+  { modelBaseUrl, smallModelBaseUrl, chatTemplateKwargs }: CoreApiConfig,
   inference: Pick<InferenceGate, "routes" | "remote">,
   log: DataPlane["log"],
   onDeviceSocket?: string
 ): {
   getQueue: () => Promise<InferenceQueue>
-  /** The same queue, but every job runs on the local model whatever the routes say. */
+  /** The same queue, but every job runs on the main local model whatever the routes say. */
   getLocalQueue: () => Promise<InferenceQueue>
   getModelId: () => Promise<string>
   getContextTokens: () => number
@@ -1346,9 +1366,23 @@ function createModelQueueProvider(
             ...(chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs }),
           })
           modelContextTokens = contextTokens
+          const local =
+            smallModelBaseUrl === undefined
+              ? client
+              : pairModels({
+                  main: client,
+                  // Its own launcher gives it its template settings; the ones here are the main
+                  // model's.
+                  small: createSmallModelClient({
+                    baseUrl: smallModelBaseUrl,
+                    maxReplyTokens: ASK_REPLY_TOKENS,
+                  }),
+                  timeoutMs: INFERENCE_PROVIDER_TIMEOUT_MS,
+                  log,
+                })
           const queue = createInferenceQueue(
             createRoutedClient({
-              local: client,
+              local,
               remote: createRemoteClient(inference),
               ...(onDeviceSocket === undefined
                 ? {}
@@ -1454,8 +1488,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   })
   const fileClient = createFileClient({ socketPath: config.gateSocket })
   const model = createModelQueueProvider(
-    config.api.modelBaseUrl,
-    config.api.chatTemplateKwargs,
+    config.api,
     inferenceClient,
     log,
     config.onDeviceSocket
@@ -1657,7 +1690,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       }
     })
   }
-  // Replies are prepared by the local model whatever routes are signed, behind every other lane.
+  // Replies are prepared by the main local model whatever routes are signed, behind every other lane.
   const hasPreparations =
     db
       .prepare(
@@ -2212,8 +2245,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         case "sources":
           return changes.sources()
         case "ask": {
-          // Local model only (#1338): the question came from outside, and the answer leaves. It
-          // stops at the gate's deadline, or when core stops.
+          // The main local model only (#1338): the question came from outside, and the answer
+          // leaves. It stops at the gate's deadline, or when core stops.
           ahead.learn({ layers: job.layers })
           const local = await accessModel()
           return assistantAsk(

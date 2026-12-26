@@ -117,7 +117,7 @@ D="$HOME/Library/Application Support/eido-dev/eval"
 pnpm --filter @eido/core eval-ask -- --candidates "$D/candidates.json" --out "$D/results"
 ```
 
-`--candidates` takes the candidates file described above (one entry per profile: `gemma-4-26b-a4b`, `qwen3.6-35b-a3b`, `gpt-oss-20b`); `--cases` replaces the committed set and `--out` sets where `ask-results.json` is written (default `.eval-results`, git-ignored). Temperature is 0 and the seed is 329. The table has one row per candidate and variant, then the ids of the cases to read; the per-case answers are in `ask-results.json`. A candidate that could not run sets exit code 1.
+`--candidates` takes the candidates file described above (one entry per profile: `gemma-4-e4b`, `gemma-4-26b-a4b`, `qwen3.6-35b-a3b`, `gpt-oss-20b`); `--cases` replaces the committed set and `--out` sets where `ask-results.json` is written (default `.eval-results`, git-ignored). Temperature is 0 and the seed is 329. The table has one row per candidate and variant, then the ids of the cases to read; the per-case answers are in `ask-results.json`. A candidate that could not run sets exit code 1.
 
 ### Scoped Ask
 

@@ -70,6 +70,8 @@ export {
   matchBucket,
 } from "./router"
 export type { RouteLog, RoutedClientDeps } from "./router"
+export { createSmallModelClient, pairModels } from "./small"
+export type { SmallModelConfig } from "./small"
 export { abortable, untilAborted } from "./abortable"
 export { createInferenceQueue, splitIntoBatches } from "./queue"
 export type {
