@@ -374,6 +374,17 @@ describe("an update", () => {
     expect(world.turn()).toBe("wait")
   })
 
+  it("makes room before it starts the version before on a disk that is full", async () => {
+    const { world, outcome } = await update({
+      versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      full: { with: 2, at: "boot" },
+    })
+    expect(outcome).toBe("went_back")
+    expect(world.memory.stack).toBe(OLD)
+    expect(world.disk.built).toEqual(new Set([OLD]))
+    expectWhole(world)
+  })
+
   it("keeps a version that works when its end cannot be written down yet", async () => {
     const world = createWorld()
     world.write(world.journal())

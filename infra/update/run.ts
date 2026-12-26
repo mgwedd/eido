@@ -656,6 +656,9 @@ export function createRun(mac: Mac) {
     }
     let answered = false
     try {
+      // The start needs room as well, and what starts eido is another process, which no step here
+      // hears failing. The new version is not needed any more, so its files make that room.
+      if (mac.diskFull()) await quietly(() => dropNew(journal))
       await mac.startStack(journal.from)
       const { from: before } = journal
       answered = await waitAwake(mac, ANSWER_LIMIT_MS, POLL_MS, () =>

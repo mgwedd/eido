@@ -167,6 +167,10 @@ export function createWorld(
   let restoresToFail = options.restoreFails ?? 0
   const aborter = new AbortController()
 
+  const fullAt = (name: string): boolean =>
+    options.full?.at === name &&
+    disk.built.size + disk.partial.size >= options.full.with
+
   /** One step: `half` is what is on the disk when the power goes in the middle of it. */
   function step<T>(name: string, act: () => T, half?: () => void): T {
     const index = counts.effects++
@@ -177,11 +181,7 @@ export function createWorld(
     dead = here !== undefined
     if (here === "during") half?.()
     if (here === "before" || here === "during") throw new Killed(name)
-    if (
-      options.full?.at === name &&
-      disk.built.size + disk.partial.size >= options.full.with
-    )
-      throw Object.assign(new Error("full"), { code: "ENOSPC" })
+    if (fullAt(name)) throw Object.assign(new Error("full"), { code: "ENOSPC" })
     const result = act()
     if (here === "after") throw new Killed(name)
     return result
@@ -267,7 +267,7 @@ export function createWorld(
       disk.agent === "installed" &&
       disk.current !== undefined &&
       versions[disk.current]?.unaware === true
-    if (memory.stack !== undefined || memory.half) return
+    if (memory.stack !== undefined || memory.half || fullAt("boot")) return
     if (turn() !== "go" && !unaware) return
     const commit = disk.current ?? from
     if (commit !== undefined) run(commit, false)
@@ -315,7 +315,7 @@ export function createWorld(
           problems.push("current named a version that is not whole")
         disk.current = commit
       }),
-    diskFull: () => options.diskFull ?? false,
+    diskFull: () => options.diskFull ?? fullAt("boot"),
     withdrawn: () => options.withdrawn ?? Promise.resolve(undefined),
     fetch: () =>
       Promise.resolve(step("fetch", () => options.fetchFails !== true)),
