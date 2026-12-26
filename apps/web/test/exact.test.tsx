@@ -3,10 +3,11 @@ import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test } from "vitest"
 import { PayloadFields } from "../components/approval-parts"
-import { Exact, UnseenNote } from "../components/exact"
+import { Exact, ExactTitle, UnseenNote } from "../components/exact"
 import { ApprovalBody } from "../components/queue-bodies"
 import { QueueEditField } from "../components/queue-edit-fields"
 import { FlowLine } from "../components/things/marks"
+import { textRecipient } from "../lib/queue/card"
 import { exact, hasUnseen, plain } from "../lib/replies/plain"
 
 ;(
@@ -144,5 +145,27 @@ describe("what will be signed is drawn with marks, each text on its own", () => 
     expect(draw(edit("Hello")).querySelector('[role="status"]')).toBeNull()
     expect(draw(<UnseenNote text="" />).textContent).toBe("")
     expect(draw(<Exact>{"plain"}</Exact>).textContent).toBe("plain")
+  })
+})
+
+describe("a title with a name set apart in it", () => {
+  const drawn = (title: string) =>
+    draw(<ExactTitle>{title}</ExactTitle>).textContent
+
+  test("shows the name with no marks around it, and keeps it apart", () => {
+    const title = `Text to ${textRecipient("Sam Rivera", "+15550100")}`
+    expect(drawn(title)).toBe(title)
+    expect(title).not.toContain("\ufffd")
+  })
+
+  test("still marks what the name itself hides, and any other mark", () => {
+    expect(
+      drawn(`Text to ${textRecipient("Sam\u202eRivera", "+15550100")}`)
+    ).toBe("Text to \u2068Sam\ufffdRivera\u2069 (+15550100)")
+    expect(drawn("a \u2068b")).toBe("a \ufffdb")
+    expect(drawn("a\u2069 b\u2066c")).toBe("a\ufffd b\ufffdc")
+    expect(drawn("\u2068a \u2068b\u2069 c\u2069")).toBe(
+      "\ufffda \u2068b\u2069 c\ufffd"
+    )
   })
 })

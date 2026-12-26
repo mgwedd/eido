@@ -110,8 +110,71 @@ describe("buildCard", () => {
       { label: "To", value: "+15550100" },
       { label: "Message", value: text, block: true },
       { label: "Service", value: "iMessage" },
-      { label: "Conversation", value: "iMessage;-;+15550100" },
     ])
+  })
+
+  test.each([
+    ["SMS;-;+15550100", "another service"],
+    ["iMessage;-;+15550199", "another number"],
+    ["iMessage;+;chat7", "a group"],
+  ])(
+    "a text's conversation id is shown when it says more: %s",
+    (conversation) => {
+      expect(
+        text({ to: "+15550100", service: "iMessage", text: "Hi", conversation })
+          ?.fields
+      ).toContainEqual({ label: "Conversation", value: conversation })
+    }
+  )
+
+  const text = (args: Record<string, unknown>) =>
+    buildCard("messages.send", JSON.stringify({ kind: "messages.send", args }))
+
+  test("a text names its recipient with the handle beside the name, never the name alone", () => {
+    const card = text({
+      conversation: "any;-;+15555550101",
+      to: "+15555550101",
+      service: "iMessage",
+      text: "On my way.",
+      name: "Sam Rivera",
+    })
+    expect(card?.title).toBe("Text to \u2068Sam Rivera\u2069 (+15555550101)")
+    expect(card?.fields[0]).toEqual({
+      label: "To",
+      value: "+15555550101",
+      name: "Sam Rivera",
+    })
+    expect(card?.fields.map((f) => f.label)).toEqual([
+      "To",
+      "Service",
+      "Message",
+    ])
+  })
+
+  // Adlam is written right to left as well, and stands outside the ranges of Hebrew and Arabic.
+  test.each(["דנה", "\u{1e900}\u{1e901}"])(
+    "a right-to-left name cannot move the number after it: %s",
+    (name) => {
+      expect(text({ to: "+15555550101", name })?.title).toBe(
+        `Text to \u2068${name}\u2069 (+15555550101)`
+      )
+    }
+  )
+
+  test("a name without a handle, or on another kind, stays an argument of its own", () => {
+    expect(text({ name: "Sam Rivera" })?.title).toBe("Text")
+    expect(text({ name: "Sam Rivera" })?.fields).toEqual([
+      { label: "name", value: "Sam Rivera" },
+    ])
+    expect(
+      buildCard(
+        "email.send",
+        JSON.stringify({
+          kind: "email.send",
+          args: { to: ["a@example.invalid"], name: "Sam Rivera" },
+        })
+      )?.title
+    ).toBe("Email to a@example.invalid")
   })
 
   test("markup, injection phrases and bidi controls stay literal text", () => {
@@ -575,4 +638,64 @@ test("a domain whose addresses are folded away keeps a row of its own, what make
     ["Subject", "Hi"],
     ["Message", "Hello"],
   ])
+})
+
+describe("an email that asks to hear the replies", () => {
+  const card = (
+    whole: Record<string, unknown>,
+    beside?: Parameters<typeof buildCard>[3]
+  ) =>
+    buildCard(
+      "email.send",
+      JSON.stringify({
+        kind: "email.send",
+        args: { to: ["ada@example.com"] },
+        ...whole,
+      }),
+      new Date(),
+      beside
+    )?.fields.slice(1)
+  const replies = { see: 45, hide: ["amounts"], days: 30 }
+
+  test("says how much, for how long and what is hidden, as it is signed", () => {
+    expect(card({ replies })).toEqual([
+      {
+        label: "Replies",
+        value:
+          "Claude gets a short summary of the replies, for 30 days after it is sent, with amounts hidden.",
+        replies: true,
+      },
+    ])
+  })
+
+  test("says where the owner's rules leave less of it, and only there", () => {
+    expect(
+      card({ replies }, { party: "claude", repliesMost: { see: 5, hide: [] } })
+    ).toMatchObject([
+      {
+        remark:
+          "Your rules allow less. Claude gets only a count of the replies, for 30 days after it is sent.",
+      },
+    ])
+    expect(
+      card({ replies }, { repliesMost: { see: 60, hide: ["amounts"] } })?.[0]
+    ).not.toHaveProperty("remark")
+  })
+
+  test("shows one it cannot read as it is written", () => {
+    expect(card({ replies: { see: 45, hide: ["tone"], days: 30 } })).toEqual([
+      { label: "Replies", value: '{"see":45,"hide":["tone"],"days":30}' },
+    ])
+  })
+
+  test("says when it goes on with a conversation", () => {
+    expect(
+      card({ answers: { conversation: "x", messageId: "<a@b>" } })
+    ).toEqual([
+      {
+        label: "Conversation",
+        value: "An answer in one whose replies Claude hears",
+      },
+    ])
+  })
 })

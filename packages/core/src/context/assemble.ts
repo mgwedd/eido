@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { TitledText } from "../access/text"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import { LIVE_DOCUMENT_PREDICATE, OCCURRED_AT } from "../index/heads"
+import { shownAs } from "../texts/people"
 import { fence, plainContent, toMaterial } from "../inference/fence"
 import { COMPACTION_LEGEND, compactMessage } from "./compact"
 import { mailSignalNotes } from "./mail-signals"
@@ -246,15 +247,24 @@ function memberBody(db: DatabaseSync, doc: Doc, view?: EntryView): string {
   }).text
 }
 
-/** The sender of a Messages document, from its facts; absent when the owner sent it. */
+/**
+ * Who sent a Messages document: the name the owner's contacts give them and their handle, or the
+ * handle alone; absent when the owner sent it.
+ */
 export function messageSender(
   db: DatabaseSync,
   sha256: string
 ): string | undefined {
-  const sender = db
-    .prepare("SELECT sender FROM message_facts WHERE sha256 = ?")
-    .get(sha256)?.["sender"]
-  return typeof sender === "string" ? sender : undefined
+  const row = db
+    .prepare(
+      `SELECT f.sender, p.name FROM message_facts f LEFT JOIN message_people p
+         ON p.chat = f.chat AND lower(p.handle) = lower(f.sender) WHERE f.sha256 = ?`
+    )
+    .get(sha256)
+  const name = row?.["name"]
+  return typeof row?.["sender"] === "string"
+    ? shownAs(row["sender"], typeof name === "string" ? name : null)
+    : undefined
 }
 
 /** A Messages document: fenced as `message`, its sender and date as the block's own fields. */

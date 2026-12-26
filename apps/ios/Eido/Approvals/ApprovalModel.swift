@@ -198,7 +198,7 @@ final class ApprovalModel {
     /// A preparation that failed. What is on screen stays readable, but can't be approved.
     private func stop(at problem: ApprovalProblem, notice: Notice?) async {
         switch problem {
-        case .alreadyDecided, .notFound, .closed:
+        case .alreadyDecided, .notFound, .closed, .lapsed:
             step = .gone(problem)
             // Why, when what the owner just pressed is what ended it.
             self.notice = notice
@@ -223,6 +223,7 @@ final class ApprovalModel {
     static func problem(_ error: any Error) -> ApprovalProblem {
         switch error {
         case APIError.http(404, _): .notFound
+        case APIError.http(409, "lapsed"): .lapsed
         case APIError.http(409, _): .alreadyDecided
         default: ApprovalProblem(error)
         }
@@ -259,7 +260,7 @@ final class ApprovalModel {
 
     private func stopApproving(at problem: ApprovalProblem) async {
         switch problem {
-        case .alreadyDecided, .notFound, .closed:
+        case .alreadyDecided, .notFound, .closed, .lapsed:
             step = .gone(problem)
             changed()
         case .unconfirmed:

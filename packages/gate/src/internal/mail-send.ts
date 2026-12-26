@@ -1,3 +1,4 @@
+import type { Intent } from "@eido/schemas"
 import { SessionBridgeOutcomeUnknownError } from "./session-bridge/client"
 
 // What the Gmail and Proton Bridge sends share. A sent email cannot be recalled or taken back, so
@@ -7,6 +8,17 @@ import { SessionBridgeOutcomeUnknownError } from "./session-bridge/client"
 /** The error the executor records as an unknown outcome (`outcomeUnknown` in session-bridge). */
 export function sendOutcomeUnknown(message: string): Error {
   return new SessionBridgeOutcomeUnknownError(message)
+}
+
+/**
+ * The mail service was never reached, so nothing of the write was sent: the executor gives the
+ * claim back and keeps the approval, and Retry runs it.
+ */
+export class NothingSentError extends Error {
+  constructor(cause: unknown) {
+    super("the mail service was not reached", { cause })
+    this.name = "NothingSentError"
+  }
 }
 
 const NO_CONNECTION: ReadonlySet<string> = new Set([
@@ -38,6 +50,19 @@ export function neverConnected(error: unknown): boolean {
   }
   return false
 }
+
+/** The headers that keep an answer in the conversation it goes on with (ADR 0026). */
+export const threadHeaders = (
+  answers: Extract<Intent, { kind: "email.send" }>["answers"]
+): { inReplyTo?: string; references?: string } =>
+  answers === undefined
+    ? {}
+    : {
+        inReplyTo: answers.messageId,
+        references: [...(answers.references ?? []), answers.messageId].join(
+          " "
+        ),
+      }
 
 /** Whether the account that is about to send is the one the owner signed; true when none was named. */
 export function sentFromApproved(

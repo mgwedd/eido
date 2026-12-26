@@ -224,6 +224,19 @@ describe("an answer that never came", () => {
     )
     expect(await saveAccess(value, "passkey")).toEqual({ status: "refused" })
   })
+
+  test("a signature that came too late says to ask again, while the same rules stand", async () => {
+    stubPasskey(() => Promise.resolve(new FakeCredential()))
+    gate(
+      "/access/complete",
+      json(409, { code: "stale", message: "it is too old; ask for it again" }),
+      json(200, accessView())
+    )
+    expect(await saveAccess(value, "passkey")).toEqual({
+      status: "failed",
+      message: "Not saved: it is too old; ask for it again.",
+    })
+  })
 })
 
 test("an older eido has no such page, which is not an error", async () => {

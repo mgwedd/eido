@@ -244,6 +244,16 @@ describe("partsOf", () => {
     )
   })
 
+  it("keeps the space before a line, which says whose it is, wherever a part begins", () => {
+    const said = Array.from(
+      { length: 400 },
+      (_, i) => `Mira: ${"x".repeat(i % 7)}\n    Owner: ok ${String(i)}`
+    ).join("\n")
+    for (const tokens of [100, 101, 102, 103, 104, 105, 106, 107])
+      for (const part of partsOf(said, tokens))
+        expect(part).not.toMatch(/(?:^|\n)Owner:/u)
+  })
+
   it("takes smaller parts of a script with a token to a character", () => {
     const parts = partsOf("\u6f22".repeat(500), 100)
     expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(

@@ -51,6 +51,11 @@ struct CoreClient: Sendable {
                         else { throw APIError.invalidResponse }
                         return answer
                     case "error":
+                        // The session ended while the answer was written.
+                        if let refusal = try? JSONDecoder().decode(StreamError.self, from: Data(event.data.utf8)),
+                           refusal.error.code == "unauthenticated" {
+                            throw APIError.http(status: 401, code: refusal.error.code)
+                        }
                         throw APIError.invalidResponse
                     default:
                         continue
@@ -75,6 +80,11 @@ struct CoreClient: Sendable {
         struct Body: Encodable { let askId: String }
         guard let body = try? JSONEncoder().encode(Body(askId: askId)) else { return }
         _ = try? await api.exchange(.post, "/api/core/ask/stop", body: body)
+    }
+
+    private struct StreamError: Decodable {
+        struct Body: Decodable { let code: String }
+        let error: Body
     }
 
     /// Proposes one follow-up intent: core hands it to the gate, which stores it for the owner's

@@ -11,6 +11,7 @@ import type {
   GateInferenceRoutesPrepared,
   InferenceVendor,
 } from "@eido/schemas"
+import { controlRefusal } from "../control-approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { OwnerTableInvalid, SettingStale } from "../owner-table"
@@ -197,10 +198,13 @@ export async function completeInferenceRoutesRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
-    return apiError(
-      409,
-      "already_decided",
-      "the inference routes approval was refused"
+    return controlRefusal(
+      error,
+      apiError(
+        409,
+        "already_decided",
+        "the inference routes approval was refused"
+      )
     )
   }
 }

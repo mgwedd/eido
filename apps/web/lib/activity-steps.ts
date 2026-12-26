@@ -1,6 +1,8 @@
+import { isLapseReason } from "@eido/schemas"
 import type { Mark } from "@/components/things/marks"
 import type { HistoryEntry } from "@/lib/activity"
 import { REJECT_REASONS } from "@/lib/queue/card"
+import { lapseStepText } from "@/lib/queue/lapsed"
 
 // One change's steps in words, for its approval and for what eido did.
 
@@ -44,6 +46,7 @@ const REASONS: Readonly<Record<string, string>> = {
   spoken: "It was said aloud, so it waits for you",
   waits: "It always waits for you",
   already_again: "It was asked for again meanwhile",
+  restored: "eido was put back from a backup",
   todo_completed: "Already done in Things",
   todo_canceled: "Already cancelled in Things",
   reminder_completed: "Already done in Apple Reminders",
@@ -54,6 +57,7 @@ const REASONS: Readonly<Record<string, string>> = {
 
 /** Any other code is read out as words; what is words already stays as it is. */
 const reasonText = (reason: string): string =>
+  lapseStepText(reason) ??
   (Object.hasOwn(REASONS, reason) ? REASONS[reason] : undefined) ??
   `Reason: ${/^[a-z]+(?:_[a-z]+)+$/.test(reason) ? reason.replaceAll("_", " ") : reason}`
 
@@ -77,7 +81,10 @@ export function stepOf(
   return {
     ...(last && to === "pending"
       ? { text: "Waits for you", mark: "waits" }
-      : STEPS[to]),
+      : to === "rejected" && isLapseReason(reason)
+        ? // Nobody turned it down: its time was up.
+          { text: "Lapsed", mark: "past" }
+        : STEPS[to]),
     ...(by === undefined ? {} : { by }),
     ...(reason === undefined || reason === "" || reason === "edited"
       ? {}

@@ -110,6 +110,9 @@ struct ActivityWordsTests {
         ("rejected", "gate", "closed", "Your rules no longer let this be done, so eido let it go"),
         ("rejected", "gate", "already_again", "Asked for again meanwhile, so eido let this one go"),
         ("failed", "executor", "already_again", "Asked for again meanwhile, so eido let this one go"),
+        ("proposed", "approver", "renewed", "You asked for it again"),
+        ("rejected", "gate", "lapsed_waited", "It waited too long, so eido let it go"),
+        ("failed", "gate", "lapsed_approval_old", "It could not run within a day of your approval, so eido let it go"),
     ] as [(String, String, String?, String)])
     func steps(to: String, actor: String, reason: String?, words: String) {
         let step = ActivityStep(at: "2026-05-01T10:00:00.000Z", to: to, actor: actor, reason: reason)

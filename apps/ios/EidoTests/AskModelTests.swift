@@ -379,6 +379,23 @@ struct AskModelTests {
         #expect(answer.answer == "The invoice is due Friday [M1].")
     }
 
+    @Test("a session that ends mid-stream refuses and asks the app to recheck it")
+    func refusedMidStream() async throws {
+        let feed = StreamFeed()
+        let server = try server()
+        let rechecked = Counter()
+        let transport = FakeTransport({ _ in (404, Data()) }, stream: { _ in feed.reply })
+        let ask = AskModel(
+            core: CoreClient(api: APIClient(origin: server.origin, transport: transport)),
+            onRefused: { rechecked.increment(); return false })
+        ask.draft = "q"
+        ask.send()
+        feed.send(Self.delta("The invoice"))
+        feed.send("event: error\ndata: {\"error\":{\"code\":\"unauthenticated\",\"message\":\"x\"}}\n\n")
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.refused) })
+        #expect(rechecked.value == 1)
+    }
+
     @Test("a 401 before the stream starts refuses and asks the app to recheck the session")
     func refusedBeforeStream() async throws {
         let feed = StreamFeed(status: 401, contentType: "application/json")

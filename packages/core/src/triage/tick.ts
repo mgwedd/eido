@@ -81,7 +81,13 @@ async function propose(
             deps.gate,
             confirmCardNote(deps.db, target.extractionId, target.field, now)
           )
-    const stored = await gate.propose({ ...proposal, origin: "proactive" })
+    // An event has one card. The key finds it again after a stop between storing the card and
+    // deciding the event, also when the owner has answered it meanwhile.
+    const stored = await gate.propose({
+      ...proposal,
+      origin: "proactive",
+      requestKey: `triage:${event.id}`,
+    })
     // A policy-refused intent resolves as a stored, rejected intent; it is no card.
     if (stored.state === "rejected")
       return {

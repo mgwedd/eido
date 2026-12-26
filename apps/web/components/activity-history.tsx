@@ -3,6 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 
+import { AssistantListening } from "@/components/assistant-listening"
 import { ReadProblem } from "@/components/day-section"
 import { DeedRow } from "@/components/deed-row"
 import {
@@ -176,6 +177,7 @@ function ActivityHistory({ intentId }: { intentId: string }) {
           <DeedRow entry={deed} todos={todos} onUndoSettled={settled} />
         </ThingRows>
       )}
+      <AssistantListening only={intentId} />
       <HistoryBody
         state={history.state}
         asker={proposedBy(own)}

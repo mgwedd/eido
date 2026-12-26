@@ -91,6 +91,8 @@ enum ApprovalProblem: Error, Equatable, Sendable {
     case notFound
     /// The owner's rules no longer let this be done, so the gate let it go.
     case closed
+    /// It waited too long, or what it was about moved on, so the gate let it go.
+    case lapsed
     /// An edit that would need another kind of approval, so the gate did not keep it.
     case tierChanged
     /// The gate refused the edited values, in its own words.
@@ -125,6 +127,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
             case "already_decided": self = .alreadyDecided
             case "not_found": self = .notFound
             case "forbidden" where sent: self = .closed
+            case "lapsed": self = .lapsed
             case "tier_changed": self = .tierChanged
             case "invalid_request": self = .invalid
             case "approval_mismatch", "hash_mismatch": self = .changed
@@ -141,6 +144,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
         case .alreadyDecided: "This was already decided."
         case .notFound: "This is no longer waiting."
         case .closed: "Your rules no longer let this be done, so it was let go."
+        case .lapsed: "This waited too long, or what it was about moved on, so eido let it go. Nothing was done."
         case .tierChanged: "This change needs a different kind of approval, so it was not saved. Turn it down and ask again."
         case .invalid: "eido could not accept these changes."
         case .cancelled: "Nothing was approved."

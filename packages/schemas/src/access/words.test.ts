@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { GateAccessGroup } from "../generated/types"
+import type { AccessHide, GateAccessGroup } from "../generated/types"
 import { groupAreas } from "./decide"
 import {
   ACCESS_AREAS,
@@ -15,6 +15,7 @@ import {
   actWords,
   hideInWords,
   levelWords,
+  repliesSentence,
   ruleSentence,
   shortLevelWords,
   seeWords,
@@ -79,7 +80,7 @@ describe("ruleSentence", () => {
     [
       "area:texts",
       { see: 25 },
-      "Claude gets who, when and the gist of texts about any topic from anyone, with account numbers hidden.",
+      "Claude gets who, when and the gist of texts about any topic from anyone, with account numbers hidden, and asks before every change.",
     ],
     [
       "area:money",
@@ -265,4 +266,37 @@ describe("short words", () => {
       "account numbers and amounts"
     )
   })
+})
+
+describe("repliesSentence", () => {
+  it.each([
+    [0, ["numbers"], "Claude gets nothing from the replies."],
+    [
+      5,
+      ["numbers"],
+      "Claude gets only a count of the replies, for 30 days after it is sent.",
+    ],
+    [
+      25,
+      ["people"],
+      "Claude gets who, when and the subject of the replies, for 30 days after it is sent, with names hidden.",
+    ],
+    [
+      45,
+      ["amounts", "numbers"],
+      "Claude gets a short summary of the replies, for 30 days after it is sent, with account numbers and amounts hidden.",
+    ],
+    [
+      100,
+      [],
+      "Claude gets every word of the replies, for 30 days after it is sent.",
+    ],
+  ] satisfies [number, AccessHide[], string][])(
+    "says %i as a rule would",
+    (see, hide, words) => {
+      expect(
+        repliesSentence("claude", { see, hide }, "for 30 days after it is sent")
+      ).toBe(words)
+    }
+  )
 })

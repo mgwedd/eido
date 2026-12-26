@@ -10,6 +10,7 @@ import type { ConnectorManifest, GateRepinPrepare } from "@eido/schemas"
 import { canonicalize } from "./canonical"
 import {
   controlApprovalChallenge,
+  ControlApprovalStale,
   type ControlAuthorization,
 } from "./control-approvals"
 import {
@@ -183,13 +184,16 @@ export function applyRepin(
   authorization: ControlAuthorization
 ):
   | { ok: true; manifestHash: string }
-  | { ok: false; code: RepinRefusal | "refused" } {
+  | { ok: false; code: RepinRefusal | "refused" }
+  | { ok: false; code: "stale"; message: string } {
   const checked = checkReviewed(db, name, reviewed)
   if (!checked.ok) return checked
   try {
     pinManifest(db, checked.manifest, "owner", authorization)
-  } catch {
-    return { ok: false, code: "refused" }
+  } catch (error) {
+    return error instanceof ControlApprovalStale
+      ? { ok: false, code: "stale", message: error.reply }
+      : { ok: false, code: "refused" }
   }
   return { ok: true, manifestHash: manifestHash(checked.manifest) }
 }

@@ -55,11 +55,16 @@ function deltaText(data: string): string | undefined {
   return typeof payload.text === "string" ? payload.text : undefined
 }
 
-/** What a core error body says: busy, a change that may have been made, or any other. */
+/**
+ * What a core error body says: that it is busy, that a change may have been made, that the session
+ * ended, or anything else.
+ */
 export function failureOf(body: unknown): AskFailure {
   const checked = validateCoreApiError(body)
   const code = checked.ok ? checked.value.error.code : undefined
-  return code === "busy" || code === "unconfirmed" ? code : "other"
+  return code === "busy" || code === "unconfirmed" || code === "unauthenticated"
+    ? code
+    : "other"
 }
 
 const other: AskStreamEnd = { status: "error", reason: "other" }

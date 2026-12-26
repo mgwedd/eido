@@ -6,6 +6,7 @@ import type {
   GateAccessRules,
   GateAssistantLookFacts,
   GateAssistantLookTexts,
+  GateMessagesAllowlist,
   SensitiveWords,
 } from "@eido/schemas"
 import {
@@ -18,7 +19,12 @@ import {
 } from "@eido/schemas"
 import { decideItem, REMOTE_ASSISTANT } from "../decisions/places"
 import { accessState } from "../access/layers"
-import { signedAccess } from "../test-fixtures"
+import {
+  prepareMessagesAllowlist,
+  setMessagesAllowlist,
+} from "../messages/allowlist"
+import { CONVERSATIONS } from "../messages/fake-messages-reader.test-support"
+import { controlAuthorization, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { factsOf } from "./shown"
 import type { AssistantContext } from "./types"
@@ -77,6 +83,19 @@ export function mailRules(
   }
 }
 
+/** Signs which conversations are open, as the owner does. */
+export function openConversations(
+  db: DatabaseSync,
+  open: GateMessagesAllowlist
+): void {
+  const known = new Set(CONVERSATIONS.map(({ guid }) => guid))
+  setMessagesAllowlist(
+    db,
+    open,
+    controlAuthorization(db, prepareMessagesAllowlist(db, open, known))
+  )
+}
+
 /** What a call from the remote assistant gets on this gate, which has nothing to read. */
 export function contextOf(
   s: Pick<Setup, "db" | "policy">,
@@ -91,6 +110,20 @@ export function contextOf(
     now: () => Date.now(),
     ...extra,
   }
+}
+
+let calls = 0
+/**
+ * The arguments of a call as a client sends them: a proposing tool also gets a key of its own. A
+ * group carries one for each of its calls instead, which the test gives.
+ */
+export function keyed(
+  tool: string,
+  args: Record<string, unknown> = {}
+): Record<string, unknown> {
+  if (!tool.startsWith("propose_") || tool === "propose_group") return args
+  calls += 1
+  return { request_key: `test-call-${String(calls)}`, ...args }
 }
 
 /** A work channel whose core answers each job with `reply`. */

@@ -22,6 +22,7 @@ it("exports only the intent API, audit, mail/file/inference/settings/assistant w
     "createFileClient",
     "createInferenceClient",
     "createIntentClient",
+    "createMailSortClient",
     "createMessagesClient",
     "createProtonDriveClient",
     "createProtonMailClient",

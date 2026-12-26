@@ -1,4 +1,9 @@
 import { generateKeyPairSync } from "node:crypto"
+import {
+  OWNER_COOKIE,
+  ownerFetch,
+  serveSignedIn,
+} from "./api/session.test-support"
 import type { AppleCalendarSelection } from "./connectors/apple-calendar/config"
 import { execFile } from "node:child_process"
 import {
@@ -75,7 +80,6 @@ import {
   launchPlan,
   outsideAllowlist,
   runDataPlane,
-  serveDataPlane,
   startConversationDigestTimer,
   CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
   DEFAULT_CORE_PORT,
@@ -492,6 +496,41 @@ describe("coreApiConfig", () => {
     ).toThrow("EIDO_LLAMA_PORT must be between 1 and 65535")
   })
 
+  test("puts the small model on the main one's host, at its own port", () => {
+    const llama = { EIDO_LLAMA_HOST: "::1", EIDO_LLAMA_PORT: "8080" }
+    expect(
+      coreApiConfig({ ...llama, EIDO_LLAMA_SMALL_PORT: "8081" })
+    ).toMatchObject({
+      modelBaseUrl: "http://[::1]:8080",
+      smallModelBaseUrl: "http://[::1]:8081",
+    })
+    expect(
+      coreApiConfig({ ...llama, EIDO_LLAMA_SMALL_PORT: "" })
+    ).not.toHaveProperty("smallModelBaseUrl")
+  })
+
+  test.each([
+    ["0", "EIDO_LLAMA_SMALL_PORT must be between 1 and 65535"],
+    ["65536", "EIDO_LLAMA_SMALL_PORT must be a port number"],
+    ["80a", "EIDO_LLAMA_SMALL_PORT must be a port number"],
+    ["8080", "EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT"],
+    ["08080", "EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT"],
+  ])("refuses the small model port %j", (port, message) => {
+    expect(() =>
+      coreApiConfig({
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: "8080",
+        EIDO_LLAMA_SMALL_PORT: port,
+      })
+    ).toThrow(message)
+  })
+
+  test("refuses a small model port with no llama host", () => {
+    expect(() => coreApiConfig({ EIDO_LLAMA_SMALL_PORT: "8081" })).toThrow(
+      "EIDO_LLAMA_SMALL_PORT needs EIDO_LLAMA_HOST"
+    )
+  })
+
   test.each(["0.0.0.0", "192.168.1.20", "localhost", "::"])(
     "refuses to bind %s",
     (host) => {
@@ -704,9 +743,9 @@ describe("runDataPlane", () => {
     const env = servedEnv({ EIDO_GATE_SOCKET: socketPath })
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
-      const response = await fetch(
+      const response = await ownerFetch(
         `http://127.0.0.1:${String(api.port)}/intents`,
         {
           method: "POST",
@@ -1909,7 +1948,7 @@ async function getJson(
   port: number,
   path: string
 ): Promise<{ status: number; body: unknown }> {
-  const response = await fetch(`http://127.0.0.1:${String(port)}${path}`)
+  const response = await ownerFetch(`http://127.0.0.1:${String(port)}${path}`)
   return { status: response.status, body: await response.json() }
 }
 
@@ -1942,7 +1981,7 @@ describe("serveDataPlane", () => {
       .mockRejectedValueOnce(new Error("model temporarily unavailable"))
     const log = vi.spyOn(plane, "log")
     const timers = vi.spyOn(globalThis, "setInterval")
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       const tick = timers.mock.calls.at(-1)?.[0]
       if (typeof tick !== "function") throw new Error("missing digest timer")
@@ -2004,7 +2043,7 @@ describe("serveDataPlane", () => {
     const plane = runDataPlane(config, env)
     const queue = vi.spyOn(plane, "getInferenceQueue")
     const timers = vi.spyOn(globalThis, "setInterval")
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       const tick = timers.mock.calls.at(-1)?.[0]
       if (typeof tick !== "function") throw new Error("missing digest timer")
@@ -2024,14 +2063,17 @@ describe("serveDataPlane", () => {
     })
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       expect((await getJson(api.port, "/profile")).status).toBe(200)
-      const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "anything?" }),
-      })
+      const response = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: "anything?" }),
+        }
+      )
       expect(response.status).toBe(503)
       expect(await response.json()).toEqual({
         error: { code: "busy", message: "ask is temporarily unavailable" },
@@ -2059,9 +2101,9 @@ describe("serveDataPlane", () => {
     )
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
-      const response = await fetch(
+      const response = await ownerFetch(
         `http://127.0.0.1:${String(api.port)}/replies/draft`,
         {
           method: "POST",
@@ -2163,12 +2205,15 @@ describe("serveDataPlane", () => {
     const digest = vi.spyOn(plane, "getDigestService")
     let api: CoreApi | undefined
     try {
-      api = await serveDataPlane(plane, config.api)
-      const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "When was the invoice paid?" }),
-      })
+      api = await serveSignedIn(plane, config.api)
+      const response = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: "When was the invoice paid?" }),
+        }
+      )
       expect(response.status).toBe(200)
       // Ask reads thread digests through the plane's digest service (#475).
       expect(digest).toHaveBeenCalled()
@@ -2201,11 +2246,14 @@ describe("serveDataPlane", () => {
           label: "read 1 of 1 matching messages in full",
         },
       })
-      const followup = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "What day was it?" }),
-      })
+      const followup = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: "What day was it?" }),
+        }
+      )
       expect(await followup.json()).toMatchObject({
         status: "answered",
         answer: "It was paid on January 4 [M1].",
@@ -2219,11 +2267,14 @@ describe("serveDataPlane", () => {
       expect(followupPrompt.match(/Question: What day was it\?/g)).toHaveLength(
         1
       )
-      const compact = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "/compact" }),
-      })
+      const compact = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: "/compact" }),
+        }
+      )
       expect(await compact.json()).toMatchObject({
         status: "answered",
         answer: "Nothing to compact yet",
@@ -2306,10 +2357,10 @@ describe("serveDataPlane", () => {
     markLookedThrough(plane.db, "a".repeat(64), "b".repeat(64))
     let api: CoreApi | undefined
     try {
-      api = await serveDataPlane(plane, config.api)
+      api = await serveSignedIn(plane, config.api)
       const base = `http://127.0.0.1:${String(api.port)}`
       const send = async (method: string, path: string, body: unknown) => {
-        const response = await fetch(`${base}${path}`, {
+        const response = await ownerFetch(`${base}${path}`, {
           method,
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
@@ -2429,7 +2480,7 @@ describe("serveDataPlane", () => {
          VALUES (1, 'Test Owner', 'Europe/Zurich', '{}', '', '2030-01-01T00:00:00.000Z')`
       )
       .run()
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       expect(await getJson(api.port, "/profile")).toEqual({
         status: 200,
@@ -2469,7 +2520,7 @@ describe("serveDataPlane", () => {
       const env = servedEnv({ EIDO_CORE_BASE_PATH: base })
       const config = dataPlaneConfig(env)
       const plane = runDataPlane(config, env)
-      const api = await serveDataPlane(plane, config.api)
+      const api = await serveSignedIn(plane, config.api)
       try {
         expect(await getJson(api.port, served)).toEqual({
           status: 200,
@@ -2495,7 +2546,7 @@ describe("serveDataPlane", () => {
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
     let freshened = 0
-    const api = await serveDataPlane(
+    const api = await serveSignedIn(
       {
         ...plane,
         freshen: () => {
@@ -2506,7 +2557,7 @@ describe("serveDataPlane", () => {
       config.api
     )
     try {
-      const response = await fetch(
+      const response = await ownerFetch(
         `http://127.0.0.1:${String(api.port)}/proposals`,
         {
           method: "POST",
@@ -2526,7 +2577,7 @@ describe("serveDataPlane", () => {
     const env = servedEnv({ EIDO_CORE_ALLOWED_HOSTS: "eido.example.invalid" })
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     const status = (host: string) =>
       new Promise<{ status: number; body: string }>((resolve, reject) => {
         const req = httpRequest(
@@ -2534,7 +2585,7 @@ describe("serveDataPlane", () => {
             host: "127.0.0.1",
             port: api.port,
             path: "/profile",
-            headers: { host },
+            headers: { host, cookie: OWNER_COOKIE },
           },
           (res) => {
             const chunks: Buffer[] = []
@@ -2557,6 +2608,38 @@ describe("serveDataPlane", () => {
         "misdirected_request"
       )
       expect((await status("eido.example.invalid")).status).toBe(200)
+    } finally {
+      await api.close()
+      await plane.close()
+    }
+  })
+})
+
+describe("the catch-up over the API", () => {
+  it("serves the inbox of the configured account, and says when it cannot be read", async () => {
+    const env = servedEnv({ EIDO_PROTON_USERNAME: "owner@example.com" })
+    mkdirSync(env.EIDO_DATA_DIR, { recursive: true })
+    openDataDb(join(env.EIDO_DATA_DIR, DATA_DB_FILE)).close()
+    const config = dataPlaneConfig(env)
+    const plane = runDataPlane(config, env)
+    const api = await serveSignedIn(plane, config.api)
+    const catchUp = (): Promise<unknown> =>
+      ownerFetch(`http://127.0.0.1:${String(api.port)}/catch-up`).then(
+        (response) => response.json()
+      )
+    try {
+      expect(await catchUp()).toMatchObject({ state: "reading", groups: [] })
+      await plane.catchUp?.idle()
+      // The gate's socket is missing.
+      expect(await catchUp()).toMatchObject({
+        accounts: [
+          {
+            source: "proton",
+            problem: "unreachable",
+          },
+        ],
+        groups: [],
+      })
     } finally {
       await api.close()
       await plane.close()
@@ -2743,7 +2826,7 @@ describe("holdUntilStopped", () => {
     const env = servedEnv()
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     const signals = new EventEmitter()
     const stopped = holdUntilStopped(plane, api, signals)
     expect((await getJson(api.port, "/profile")).status).toBe(200)
@@ -2752,7 +2835,7 @@ describe("holdUntilStopped", () => {
     await stopped
     expect(plane.db.isOpen).toBe(false)
     await expect(
-      fetch(`http://127.0.0.1:${String(api.port)}/profile`)
+      ownerFetch(`http://127.0.0.1:${String(api.port)}/profile`)
     ).rejects.toThrow()
     expect(() => signals.emit("SIGINT")).not.toThrow()
     const events = readFileSync(config.logPath, "utf8")
@@ -2801,14 +2884,17 @@ describe("holdUntilStopped", () => {
         VALUES ('ent-m', 'personal', 'M', 'm', '2030-01-01T00:00:00Z')`)
       seed.close()
       const plane = runDataPlane(config, env)
-      const api = await serveDataPlane(plane, config.api)
+      const api = await serveSignedIn(plane, config.api)
       const signals = new EventEmitter()
       const stopped = holdUntilStopped(plane, api, signals)
-      const write = fetch(`http://127.0.0.1:${String(api.port)}/entities`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ kind: "personal", name: "N", tag: "n" }),
-      }).catch(() => undefined)
+      const write = ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/entities`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "personal", name: "N", tag: "n" }),
+        }
+      ).catch(() => undefined)
       const audit = await held
       signals.emit("SIGTERM")
       await new Promise((resolve) => setTimeout(resolve, 20))

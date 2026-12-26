@@ -20,6 +20,7 @@ enum ApprovalWords {
         "email.reply": Kind(source: "Email", action: "Reply", question: "Send this reply?", button: "Send"),
         "email.forward": Kind(source: "Email", action: "Forward", question: "Forward this email?", button: "Forward"),
         "email.trash": Kind(source: "Email", action: "Move to trash", question: "Move this to the trash?", button: "Move to trash"),
+        "email.sort": Kind(source: "Email", action: "Clear mail", question: "Clear this mail?", button: "Clear"),
         "email.untrash": Kind(source: "Email", action: "Restore from trash", question: "Restore this email?", button: "Restore"),
         "calendar.create": Kind(source: "Calendar", action: "Send invitation", question: "Send this invitation?", button: "Send"),
         "calendar.edit": Kind(source: "Calendar", action: "Change event", question: "Change this event?", button: "Send change"),
@@ -88,7 +89,7 @@ enum ApprovalWords {
         "remove": "Remove labels", "read": "Mark as read", "replyAll": "Reply to all", "eventUid": "Event",
         "conversation": "Conversation", "service": "Service", "text": "Message", "when": "When",
         "deadline": "Deadline", "tags": "Tags", "checklist": "Checklist", "project": "Project", "area": "Area",
-        "sourceIntentId": "Undoes action", "priorLabels": "Labels to restore",
+        "name": "Name in Contacts", "sourceIntentId": "Undoes action", "priorLabels": "Labels to restore",
     ]
 
     /// How a kind of hidden instruction is called. One this app does not know keeps its own name.

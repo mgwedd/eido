@@ -25,8 +25,8 @@ export type ConnectorRow = {
   status: string
   /** The secondary text: the last sync, or why it is not working and what fixes it. */
   detail: string
-  /** What the owner can do about it in Connections; null when nothing there helps. */
-  action: string | null
+  /** What the owner can do about it here, and where; null when nothing here helps. */
+  action: { label: string; href: string } | null
 }
 
 export type CatalogConnectorRow = ConnectorRow & { id: string }
@@ -55,7 +55,10 @@ export function connectorRow(connector: Connector, now: Date): ConnectorRow {
       mark: connector.enabled || problem.needsOwner ? "stopped" : "past",
       status: healthLabel(connector),
       detail: `${problem.why} ${problem.step}`,
-      action: problem.linkLabel ?? null,
+      action:
+        problem.href === undefined || problem.linkLabel === undefined
+          ? null
+          : { label: problem.linkLabel, href: problem.href },
     }
   return {
     name,
@@ -91,7 +94,10 @@ export function catalogConnectorRows(
           mark: "past",
           status: "Not connected",
           detail: "",
-          action: row.setup === null ? null : "Connect",
+          action:
+            row.setup === null
+              ? null
+              : { label: "Connect", href: row.setup.href },
         }
   )
 }
@@ -123,25 +129,23 @@ export function stoppedConnections(
   connectors: readonly Connector[],
   now: Date
 ): StoppedConnections[] {
-  const byReason = new Map<string, Connector[]>()
+  const byReason = new Map<string, { names: string[]; href: string }>()
   for (const connector of connectors) {
     const problem = connectorProblem(connector, now)
     if (problem?.needsOwner !== true) continue
-    byReason.set(problem.why, [...(byReason.get(problem.why) ?? []), connector])
+    const names = byReason.get(problem.why)?.names ?? []
+    byReason.set(problem.why, {
+      names: [...names, displayName(connector.name)],
+      href:
+        names.length > 0
+          ? thingHref("connections")
+          : (problem.href ??
+            thingHref("connections", { connector: connector.name })),
+    })
   }
-  return [...byReason].map(([why, stopped]) => {
-    const [first] = stopped
-    return {
-      names: new Intl.ListFormat("en-US").format(
-        stopped.map(({ name }) => displayName(name))
-      ),
-      why,
-      href: thingHref(
-        "connections",
-        first !== undefined && stopped.length === 1
-          ? { connector: first.name }
-          : {}
-      ),
-    }
-  })
+  return [...byReason].map(([why, { names, href }]) => ({
+    names: new Intl.ListFormat("en-US").format(names),
+    why,
+    href,
+  }))
 }

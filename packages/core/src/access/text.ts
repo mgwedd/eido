@@ -25,7 +25,7 @@ export function readOf(text: string): string {
  */
 export const withoutSecrets = (
   text: string,
-  part: Pick<MaskOptions, "under" | "item" | "given"> = {}
+  part: Pick<MaskOptions, "under" | "item" | "names" | "given"> = {}
 ): string =>
   maskedText(maskText(readOf(text), { hide: [], terms: {}, ...part }))
 

@@ -69,6 +69,7 @@ import {
   deviceChallenge,
   loggedText,
   manifest,
+  passkeyApprover,
   sample,
   signedPin,
   socketAddress,
@@ -83,6 +84,17 @@ import { createAssistantWorkClient } from "./internal/work-client"
 import { FileVault } from "./internal/vault/file-vault"
 import { InMemoryVault } from "./internal/vault/vault"
 import { vapidPublicKey } from "./internal/push-crypto"
+import { propose } from "./internal/intents"
+import {
+  fakeMailbox,
+  lost,
+} from "./internal/mail-sort/fake-mailbox.test-support"
+import { saveList } from "./internal/mail-sort/lists"
+import {
+  listOf,
+  messages as sortMessages,
+  twoGroups,
+} from "./internal/mail-sort/sort-world.test-support"
 import {
   preparePushRegistration,
   registerPushSubscription,
@@ -100,8 +112,11 @@ let dir: string
 const openGates = new Set<RunningGate>()
 const startingGates = new Set<Promise<RunningGate>>()
 
-async function runGate(config: GateConfig): Promise<RunningGate> {
-  const started = startGate(config).then((gate) => {
+async function runGate(
+  config: GateConfig,
+  now?: () => Date
+): Promise<RunningGate> {
+  const started = startGate(config, now).then((gate) => {
     let closing: Promise<void> | undefined
     const tracked: RunningGate = {
       ...gate,
@@ -180,6 +195,63 @@ function send(
     req.end(text)
   })
 }
+
+it("finishes a cleared inbox that the last gate was stopped in", async () => {
+  const box = fakeMailbox("mail", 10, sortMessages(45))
+  const c: GateConfig = { ...config(), sorters: [box.sorter] }
+  const first = await runGate(c)
+  const { db } = runningGate()
+  signedPin(db, manifest("mail", MAIL_OPS))
+  reloadPolicy()
+  const { policy } = runningGate()
+  const groups = twoGroups(45, 5)
+  const list = saveList(db, listOf(box, groups), new Date())
+  const result = propose(db, policy, {
+    intent: {
+      kind: "email.sort",
+      connector: "mail",
+      args: {
+        ...list,
+        groups: groups.map(({ name, ids, change }) => ({
+          name,
+          count: ids.length,
+          change,
+        })),
+      },
+    },
+    origin: "reactive",
+  })
+  if (!result.ok) throw new Error(result.errors.join("; "))
+  passkeyApprover(db)(result.intentId)
+  // Approved, and the gate stops before anything ran: nobody asks for it again.
+  await first.close()
+  expect(box.calls.apply).toEqual([])
+  const left = () =>
+    [...box.messages.values()].filter((m) => m.place === "inbox").length
+
+  let steps = 0
+  box.at = () => {
+    if (++steps === 15) lost()
+  }
+  const second = await runGate(c)
+  await vi.waitFor(() => expect(steps).toBe(15))
+  // The connection is lost and the gate stops while it waits to try again.
+  await second.close()
+  expect(left()).toBeGreaterThan(5)
+
+  box.at = () => undefined
+  const third = await runGate(c)
+  await vi.waitFor(() => expect(left()).toBe(5))
+  await vi.waitFor(() =>
+    expect(
+      runningGate()
+        .db.prepare("SELECT state FROM intents WHERE id = ?")
+        .get(result.intentId)
+    ).toEqual({ state: "executed" })
+  )
+  expect(Math.max(...box.changes.values())).toBe(1)
+  await third.close()
+}, 30_000)
 
 describe("gateConfig", () => {
   it("requires a pinned absolute file helper path and accepts both values together", () => {
@@ -727,6 +799,91 @@ describe("Web Push configuration", () => {
   })
 })
 
+describe.skipIf(process.platform === "win32")("when eido was away", () => {
+  const inDb = <T>(c: GateConfig, work: (db: DatabaseSync) => T): T => {
+    const db = new DatabaseSync(join(c.dataDir, "eido-control.db"))
+    try {
+      return work(db)
+    } finally {
+      db.close()
+    }
+  }
+  const outages = (c: GateConfig) =>
+    inDb(c, (db) =>
+      db.prepare("SELECT started_at, ended_at, reason FROM outages").all()
+    )
+  const awake = (c: GateConfig) =>
+    inDb(c, (db) => db.prepare("SELECT at, stopped FROM gate_awake").get())
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("writes down its stop, keeps a start that failed out of it, and names the time at the next start", async () => {
+    let at = Date.parse("2026-12-21T10:00:00.000Z")
+    const c = config()
+    const now = () => new Date(at)
+    const first = await runGate(c, now)
+    expect(awake(c)).toEqual({ at: "2026-12-21T10:00:00.000Z", stopped: 0 })
+    at += 60_000
+    await first.close()
+    const stopped = { at: "2026-12-21T10:01:00.000Z", stopped: 1 }
+    expect(awake(c)).toEqual(stopped)
+    at += 600_000
+    await expect(
+      runGate({ ...c, controlSocketPath: join(dir, "missing", "c.sock") }, now)
+    ).rejects.toThrow()
+    expect(awake(c)).toEqual(stopped)
+    at += 600_000
+    const second = await runGate(c, now)
+    await second.close()
+    expect(outages(c)).toEqual([
+      {
+        started_at: "2026-12-21T10:01:00.000Z",
+        ended_at: "2026-12-21T10:21:00.000Z",
+        reason: "stopped",
+      },
+    ])
+  }, 60_000)
+
+  it("hears from the assistant's link that the relay is out of reach", async () => {
+    let at = Date.parse("2026-12-21T10:00:00.000Z")
+    const now = () => new Date(at)
+    const vaultPath = join(dir, "relay-vault.json")
+    await new FileVault({ path: vaultPath, devFlag: true }).set(
+      { connector: "assistant-relay", kind: "api_key", client: "read" },
+      "synthetic-token"
+    )
+    const c: GateConfig = {
+      ...config(),
+      vault: { kind: "file", path: vaultPath, devFlag: true },
+      // Nothing listens on this port.
+      assistant: { host: "127.0.0.1", port: 9, surfaces: ["status"] },
+    }
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const gate = await runGate(c, now)
+    const log = join(c.dataDir, GATE_LOG_FILE)
+    await vi.waitFor(
+      () => {
+        expect(readFileSync(log, "utf8")).toContain("relay_unreachable")
+      },
+      { timeout: 10_000 }
+    )
+    // Four minutes, with the minute's timer once in between, so the Mac was not asleep.
+    at += 120_000
+    vi.advanceTimersByTime(60_000)
+    at += 120_000
+    await gate.close()
+    expect(outages(c)).toEqual([
+      {
+        started_at: "2026-12-21T10:00:00.000Z",
+        ended_at: "2026-12-21T10:04:00.000Z",
+        reason: "relay_unreachable",
+      },
+    ])
+  }, 60_000)
+})
+
 describe.skipIf(process.platform === "win32")("the work channel", () => {
   it("tells a core that just started the rules in force and the owner's private words", async () => {
     const vaultPath = join(dir, "assistant-vault.json")
@@ -792,6 +949,7 @@ describe("assistant relay configuration (#1186)", () => {
         "replies",
         "answers",
         "email",
+        "texts",
         "look",
       ],
     })
@@ -2083,6 +2241,46 @@ describe("runGate with Bridge", () => {
       await gate.close()
     }
   })
+
+  it("lets a waiting reply go at start when someone answered in its thread meanwhile", async () => {
+    const c = await bridged(BRIDGE_SECRET)
+    const first = await runGate(c)
+    pinProton()
+    const proposed = await createIntentClient({
+      socketPath: c.socketPath,
+    }).propose({
+      intent: sample("email.reply", {
+        messageId: "<one@example.invalid>",
+        messageSha256: createHash("sha256").update(message).digest("hex"),
+      }),
+      origin: "reactive",
+    })
+    await first.close()
+    expect(proposed).toMatchObject({ state: "pending" })
+    fake?.mailboxes.get("INBOX")?.messages.push({
+      uid: 5,
+      raw: rawMessage({
+        messageId: "<answer@example.invalid>",
+        inReplyTo: "<one@example.invalid>",
+        subject: "Re",
+        body: "lorem ipsum",
+      }),
+      flags: [],
+      received: new Date(Date.now() + 5000).toISOString(),
+    })
+    const again = await runGate(c)
+    try {
+      await vi.waitFor(
+        () =>
+          expect(
+            runningGate().db.prepare("SELECT state, reason FROM intents").all()
+          ).toEqual([{ state: "rejected", reason: "lapsed_moved_on" }]),
+        { timeout: 10_000 }
+      )
+    } finally {
+      await again.close()
+    }
+  }, 30_000)
 
   it("closes a due Proton breaker only after the gate observes a successful Bridge read", async () => {
     const c = await bridged(BRIDGE_SECRET)

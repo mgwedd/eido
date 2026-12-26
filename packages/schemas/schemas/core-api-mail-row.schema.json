@@ -8,6 +8,13 @@
       "type": "string",
       "enum": ["mail", "text"]
     },
+    "chat": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[\\x21-\\x7e]+$",
+      "description": "The id of a text conversation, as GET /texts/waiting names it. Mail has none."
+    },
     "documentId": {
       "type": "string",
       "minLength": 1,

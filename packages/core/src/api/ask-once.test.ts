@@ -128,7 +128,10 @@ describe("a question asked again with the same askId", () => {
   test("does not hand one question's answer to another", async () => {
     const ask = vi.fn<Ask>(() => Promise.resolve(resultOf("Done.")))
     let role: "owner" | "assistant" = "owner"
-    const handler = handlerWith(ask, { callerRole: () => role })
+    const handler = handlerWith(ask, {
+      admit: () =>
+        Promise.resolve({ role, ended: () => Promise.resolve(null) }),
+    })
     await send(handler)
     const other = await send(handler, { question: "Add bread" })
     expect(other.status).toBe(422)

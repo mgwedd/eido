@@ -1,3 +1,4 @@
+import { LAPSE_REASONS, isLapseReason } from "@eido/schemas"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { displayName } from "@/lib/connectors"
 import {
@@ -7,6 +8,7 @@ import {
   type NotRun,
   type NotRunItem,
 } from "@/lib/exec-outcome"
+import { lapsedText } from "@/lib/queue/lapsed"
 import { thingHref } from "@/lib/things"
 
 /** What the "Did not run" list says about one write: what happened and the next step. */
@@ -49,6 +51,9 @@ const REASONS: Readonly<
   }),
   already_again: () => ({
     text: "It was asked for again meanwhile, so this one was not sent.",
+  }),
+  restored: () => ({
+    text: "eido was restored from a backup, so this was stopped. Look at how things are now, then ask for it again.",
   }),
   session_unavailable: () => ({
     text: "Your Mac was signed out, so nothing was sent. Sign in, then retry.",
@@ -197,6 +202,12 @@ export function notRunCopy(
       canSettle: !closed,
     }
   }
+  if (isLapseReason(item.code))
+    return {
+      label: "Lapsed before it ran",
+      text: lapsedText(LAPSE_REASONS[item.code]),
+      canSettle: false,
+    }
   const reason =
     item.code !== undefined && Object.hasOwn(REASONS, item.code)
       ? REASONS[item.code]?.(place, ruleOf(item))

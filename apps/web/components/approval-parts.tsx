@@ -23,7 +23,7 @@ import { stepOf, type Asker } from "@/lib/activity-steps"
 import { aboutOf } from "@/lib/approval/about"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
-import { askerOf, waitsBecause } from "@/lib/queue/acts"
+import { askerOf, loadsMore, waitsBecause } from "@/lib/queue/acts"
 import { loadHistory } from "@/lib/queue/api"
 import type { CardField, CardFile } from "@/lib/queue/card"
 import type { ChoiceSource } from "@/lib/queue/edit"
@@ -44,6 +44,14 @@ export function goToUnlock() {
 /** Whether there is room for long texts whole, as at full size. */
 const WholeContext = React.createContext(false)
 export const WholeProvider = WholeContext.Provider
+
+/**
+ * Whether other approvals stand under the same button, so what is said beside it names which one it
+ * is about.
+ */
+const SharedContext = React.createContext(false)
+export const SharedProvider = SharedContext.Provider
+export const useShared = (): boolean => React.useContext(SharedContext)
 
 type FoldMap = ReadonlyMap<string, string>
 type SetFold = (id: string, text: string | null) => void
@@ -86,6 +94,40 @@ export function useFolded(text: string | null): void {
 /** Whether anything one passkey signs is folded away now. */
 export const useAnyFolded = (): boolean =>
   React.useContext(FoldsContext).size > 0
+
+type ReportLoaded = (intentId: string, loaded: boolean) => void
+const BodyLoadedContext = React.createContext<ReportLoaded>(() => undefined)
+/** Around approval bodies: who hears that one has everything on screen. */
+export const BodyLoadedProvider = BodyLoadedContext.Provider
+
+/** Which bodies have all of it on screen. One that has said nothing yet does not. */
+export function useBodiesLoaded() {
+  const [loaded, setLoaded] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+  const report = React.useCallback<ReportLoaded>((intentId, now) => {
+    setLoaded((current) => {
+      const next = new Set(current)
+      if (now) next.add(intentId)
+      else next.delete(intentId)
+      return next
+    })
+  }, [])
+  return {
+    report,
+    isLoaded: ({ intentId, kind }: { intentId: string; kind: string }) =>
+      !loadsMore(kind) || loaded.has(intentId),
+  }
+}
+
+/** For a body that `loadsMore`: whether all that has to be seen before approving is on screen. */
+export function useBodyLoaded(intentId: string, loaded: boolean): void {
+  const report = React.useContext(BodyLoadedContext)
+  React.useEffect(() => {
+    report(intentId, loaded)
+    return () => report(intentId, false)
+  }, [report, intentId, loaded])
+}
 
 /**
  * "Not shown above: Message, 12 more lines". Nothing when everything is on screen. It is the one
@@ -402,6 +444,11 @@ export function PayloadFields({
         <Facts>
           {short.map((field, index) => (
             <Fact key={`${field.label}-${String(index)}`} label={field.label}>
+              {field.name === undefined ? null : (
+                <>
+                  <bdi className="font-medium">{field.name}</bdi>{" "}
+                </>
+              )}
               {field.items ? (
                 <ItemList
                   label={field.label}
@@ -524,7 +571,8 @@ function HistoryList({
 export type DetailsOf = {
   intentId: string
   kind: string
-  payloadHash: string
+  /** Undefined while it is not yet known what would be signed. */
+  payloadHash: string | undefined
   documentIds: readonly string[]
   rationale?: string
   editedFrom?: string
@@ -629,9 +677,11 @@ export function AskedBy({
               editedFrom={of.editedFrom}
             />
           </Fact>
-          <Fact label="Hash">
-            <code title={of.payloadHash}>{shortHash(of.payloadHash)}</code>
-          </Fact>
+          {of.payloadHash === undefined ? null : (
+            <Fact label="Hash">
+              <code title={of.payloadHash}>{shortHash(of.payloadHash)}</code>
+            </Fact>
+          )}
         </Facts>
       </CollapsibleContent>
     </Collapsible>

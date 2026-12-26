@@ -58,7 +58,10 @@ function counterparty(
   return null
 }
 
-/** `counterparty` over the index, with its two statements prepared once for a run of rows. */
+/**
+ * `counterparty` over the index, with its statements prepared once for a run of rows. The party of a
+ * text is a handle; its name is the one the owner's contacts give that handle, and only a label.
+ */
 export function counterpartyReader(
   db: DatabaseSync
 ): (
@@ -72,6 +75,12 @@ export function counterpartyReader(
   const addresses = db.prepare(
     "SELECT role, address FROM mail_addresses WHERE sha256 = ? ORDER BY role, position"
   )
+  const contact = db.prepare(
+    `SELECT p.name FROM message_facts f
+     JOIN message_people p ON p.chat = f.chat AND lower(p.handle) = lower(?)
+     WHERE f.sha256 = ?`
+  )
   return (docId, party, direction) =>
+    text(contact.get(party, docId) ?? {}, "name") ??
     counterparty(party, addresses.all(docId), names.all(docId), direction)
 }

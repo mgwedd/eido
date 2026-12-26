@@ -1,12 +1,13 @@
-import { validateIntent } from "@eido/schemas"
+import { LAPSE_REASONS, isLapseReason, validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
-import { AGAIN_REASON, CLOSED_REASON } from "./intents"
+import { AGAIN_REASON, CLOSED_REASON, RENEWED } from "./intents"
 import {
   RESOLVED_HAPPENED,
   RESOLVED_NOT_HAPPENED,
   SETTLED_REASONS,
   isSettledReason,
 } from "./settled-reasons"
+import { RESTORED_REASON } from "./control-db"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
   gmail: "Gmail",
@@ -17,6 +18,27 @@ const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
 function messages(count: number): string {
   return count === 1 ? "1 message" : `${count} messages`
 }
+
+/** A count of messages in the recorded result of a finished `email.sort`. */
+function countIn(
+  resultJson: string | undefined,
+  name: "done" | "partly"
+): number | undefined {
+  let result: unknown
+  try {
+    result = JSON.parse(resultJson ?? "null")
+  } catch {
+    return undefined
+  }
+  const count: unknown =
+    typeof result === "object" && result !== null
+      ? Object.entries(result).find(([key]) => key === name)?.[1]
+      : undefined
+  return typeof count === "number" ? count : undefined
+}
+
+const emails = (count: number): string =>
+  `${count.toLocaleString("en-US")} ${count === 1 ? "email" : "emails"}`
 
 function inConnector(connector: string | undefined): string {
   const name = connector === undefined ? undefined : CONNECTOR_NAMES[connector]
@@ -31,10 +53,14 @@ function fromConnector(connector: string | undefined): string {
 /**
  * A short sentence for an executed change on My day and in What eido did (#696), built from the stored
  * intent's kind, counts and pinned connector. It never carries message bodies, subjects, names,
- * file names or any model text. Returns undefined for a payload that is not a valid intent, so
+ * file names or any model text. `resultJson`, the recorded result, says how much of a large change
+ * was done. Returns undefined for a payload that is not a valid intent, so
  * the reader falls back to the action's label.
  */
-export function describeIntent(payloadJson: string): string | undefined {
+export function describeIntent(
+  payloadJson: string,
+  resultJson?: string
+): string | undefined {
   let value: unknown
   try {
     value = JSON.parse(payloadJson)
@@ -53,6 +79,13 @@ export function describeIntent(payloadJson: string): string | undefined {
       return `Archived ${messages(intent.args.messageIds.length)}${inConnector(intent.connector)}`
     case "email.label":
       return `Changed labels on ${messages(intent.args.messageIds.length)}${inConnector(intent.connector)}`
+    case "email.sort": {
+      const cleared = countIn(resultJson, "done") ?? intent.args.count
+      const partly = countIn(resultJson, "partly") ?? 0
+      return cleared === 0 && partly > 0
+        ? `Changed ${emails(partly)}${inConnector(intent.connector)}, and moved none`
+        : `Cleared ${emails(cleared)}${inConnector(intent.connector)}`
+    }
     case "email.trash":
       return `Moved ${messages(intent.args.messageIds.length)} to trash${inConnector(intent.connector)}`
     case "email.untrash":
@@ -118,7 +151,14 @@ export function describeTransition(
   reason: unknown
 ): string | undefined {
   const yours = actor === "approver"
+  // Its time was up while it waited, or after it was approved and before it could run.
+  if (isLapseReason(reason))
+    return `${LAPSE_REASONS[reason]}, so eido let it go`
+  if (reason === RESTORED_REASON)
+    return "eido was restored from a backup and cannot tell whether this was done, so it let it go"
   switch (to) {
+    case "proposed":
+      return reason === RENEWED ? "You asked for it again" : undefined
     case "pending":
       return "Asked for your approval"
     case "approved":

@@ -5,6 +5,7 @@ export const SCHEMA_VERSION = 0
 export * from "./generated/types"
 export {
   INTENT_KINDS,
+  MODEL_INTENT_KINDS,
   INTENT_PROMPT_TEXT,
   INTENT_RESULT_JSON_SCHEMA,
   extractionCandidatesJsonSchema,
@@ -108,14 +109,22 @@ export {
   validateGateAccessSwitchedOn,
   validateGateAccessValue,
   validateGateAccessView,
+  validateGateAssistantChanges,
+  validateGateAssistantListening,
+  validateGateAssistantListeningStop,
   validateGateOutsideReaders,
   validateGateAssistantLookFacts,
+  validateGateAssistantLookReplies,
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
+  validatePasswordTidyRequest,
+  validatePasswordTidyResponse,
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
+  validateGateAssistantSources,
+  validateGateAssistantTextTarget,
   validateGateAssistantWorkFailure,
   validateGateAssistantWorkPoll,
   validateGateEnrolmentCode,
@@ -128,6 +137,14 @@ export {
   validateGateLoginOptions,
   validateGateLoginRequest,
   validateGateMailFlagList,
+  validateGateMailEntries,
+  validateGateMailSortList,
+  validateMailSortChange,
+  validateGateMailSortListSaved,
+  validateGateMailSortIds,
+  validateGateMailSortSenders,
+  validateGateMailSortStatus,
+  validateGateMailSortUndoRequest,
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
@@ -189,7 +206,9 @@ export {
   validateGateSettingsToolsPrepared,
   validateGateSettingsToolsRequest,
   validateGateSettingsToolsSaved,
+  validateGateWebSessionCheck,
   validateGateWebSessionKey,
+  validateGateWebSessionLive,
   validateGatePassCheck,
   validateGatePassCompletion,
   validateGatePassItems,
@@ -214,12 +233,16 @@ export {
   validateGateSettingsView,
   validateGateToolCallAuditRequest,
   validateGateMessagesConversations,
+  validateGateMessagesPeople,
   validateGateMessagesPresent,
   validateGateMessagesPresentRequest,
+  validateGateMessagesSetup,
   validateGateMessagesSyncPage,
   validateGateMessagesSyncRequest,
+  validateMessagesReaderContacts,
   validateMessagesReaderConversations,
   validateMessagesReaderDoctor,
+  validateMessagesReaderNames,
   validateMessagesReaderPresent,
   validateMessagesReaderTail,
   validateMessagesReaderRequest,
@@ -265,8 +288,16 @@ export {
   validateCoreApiMailThread,
   validateCoreApiMailSenderRequest,
   validateCoreApiMailSenderResponse,
+  validateCoreApiCatchUp,
+  validateCoreApiCatchUpClearRequest,
+  validateCoreApiCatchUpClearResponse,
+  validateCoreApiCatchUpMessages,
+  validateCoreApiCatchUpUpdate,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailArchiveResponse,
+  validateCoreApiTextsWaiting,
+  validateCoreApiTextsClearRequest,
+  validateCoreApiTextsClearResponse,
   validateCoreApiAskLeanings,
   validateCoreApiConversationSearch,
   validateCoreApiConversationGet,
@@ -323,6 +354,13 @@ export {
   isForbiddenSettingsTool,
   isSettingsProposalRoute,
 } from "./settings-tools"
+export {
+  MAX_OPEN_CONVERSATIONS,
+  messagesScope,
+  opensNoMore,
+  personHandle,
+} from "./messages-scope"
+export type { MessagesOpen } from "./messages-scope"
 export {
   HEADROOM_DEFAULT_PORT,
   HEADROOM_SOCKET_ENV,
@@ -424,6 +462,7 @@ export {
   standIn,
 } from "./access/stand-ins"
 export type { CleanTable, RestoredText } from "./access/stand-ins"
+export { hasHidden, plainName, withoutHidden } from "./hidden-text"
 export {
   ACCESS_AREAS,
   ACCESS_DIAL,
@@ -452,6 +491,7 @@ export {
   accessChanges,
   accessRulesProblem,
   areaThing,
+  conversationThing,
   decide,
   groupAreas,
   groupChanges,
@@ -480,6 +520,7 @@ export {
   foldText,
   askedFor,
   filedAs,
+  maskParts,
   holdsPassword,
   mentionsSecret,
   maskText,
@@ -494,6 +535,7 @@ export type {
   MaskedItem,
   SensitiveWords,
 } from "./access/mask"
+export { secretAsked } from "./access/answers"
 export { readsAsAddress } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
 export {
@@ -527,6 +569,7 @@ export {
   levelWords,
   shortLevelWords,
   possibleAreas,
+  repliesSentence,
   ruleSentence,
   seeInWords,
   seeWords,
@@ -534,5 +577,13 @@ export {
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
 export { unreadApps } from "./unread-apps"
+export {
+  APPROVAL_LASTS_MS,
+  KIND_LIFETIME,
+  LAPSE_REASONS,
+  isLapseReason,
+  lapseOf,
+} from "./lifetimes"
+export type { Lifetime } from "./lifetimes"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"

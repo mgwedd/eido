@@ -49,7 +49,7 @@ const DEFAULT_MODEL_DIR = join(
   "eido-dev",
   "models"
 )
-const DEFAULT_MODEL_FILE = "gemma-4-26B_q4_0-it.gguf"
+const DEFAULT_MODEL_FILE = "gemma-4-E4B_q4_0-it.gguf"
 const DEFAULT_SERVER_BIN = join(
   homedir(),
   "Library",

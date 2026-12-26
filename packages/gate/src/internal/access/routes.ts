@@ -15,11 +15,17 @@ import type {
 } from "@eido/schemas"
 import { stepRules } from "../decisions/step-rules"
 import { fileRoots } from "../files/file-roots"
+import { controlRefusal } from "../control-approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
 import { OpensAccess, OwnerTableInvalid, SettingStale } from "../owner-table"
+import {
+  anyListening,
+  endsListening,
+  stopAllListening,
+} from "../assistant/listening"
 import { allowedTools, offeredTools } from "../assistant/tools"
 import { REMOTE_ASSISTANT } from "../decisions/places"
 import { expireAllClosed, waitingSteps } from "../intents"
@@ -160,6 +166,11 @@ export async function prepareAccessRoute(
   }
 }
 
+const ends = (
+  before: AccessState["layers"],
+  after: AccessState["layers"]
+): boolean => endsListening(before, after, partiesIn([...before, ...after]))
+
 /**
  * `POST /access/prepare/tools`: the tools the owner had switched off before there were rules, and
  * that signing exactly these would give the assistant again. Changes nothing. The rules answer as
@@ -205,6 +216,7 @@ export async function completeAccessRoute(
   if (!checked.ok) return invalid("signed access rules", checked.errors)
   if (state.webAuthn === undefined)
     return apiError(503, "unavailable", "WebAuthn is unavailable")
+  const before = accessState(state.db)
   try {
     accessTable.set(state.db, checked.value.value, {
       config: state.webAuthn,
@@ -213,8 +225,17 @@ export async function completeAccessRoute(
   } catch (error) {
     return error instanceof OwnerTableInvalid || error instanceof SettingStale
       ? refusal(error)
-      : apiError(409, "already_decided", "the access rules were refused")
+      : controlRefusal(
+          error,
+          apiError(409, "already_decided", "the access rules were refused")
+        )
   }
+  // After rules that did not verify, nobody can say whether these give less, so what was heard ends.
+  if (
+    (!before.verified || ends(before.layers, accessState(state.db).layers)) &&
+    anyListening(state.db, now().getTime())
+  )
+    stopAllListening(state.db)
   // What waits and may no longer be done is let go now, not when someone next opens it.
   expireAllClosed(state.db)
   return viewed(state.db, now)
@@ -229,6 +250,15 @@ export async function closeAccessRoute(
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
   try {
+    // First, so that nothing is heard any more by the time the rules say so. Under rules that do not
+    // verify nothing is heard, and closing is refused below.
+    const { verified, layers } = accessState(state.db)
+    if (
+      verified &&
+      ends(layers, afterClosing(state.db, parsed.value).layers) &&
+      anyListening(state.db, now().getTime())
+    )
+      stopAllListening(state.db)
     closeAccess(state.db, parsed.value)
   } catch (error) {
     return refusal(error)

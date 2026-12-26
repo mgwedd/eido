@@ -169,6 +169,9 @@ function inWords(
   return aloud(exact(said.join(" ")))
 }
 
+/** The rule to open on. `by` "party" draws everything that party gets, not only this one. */
+export type AccessStart = AccessPair & Partial<Pick<AccessSelection, "by">>
+
 export type AccessEditorProps = {
   /**
    * The rules in force. After it opens, the editor keeps what the gate answers to a save; a newer
@@ -183,7 +186,7 @@ export type AccessEditorProps = {
   /** From a card: the same editor, full size. */
   onOpenFull?: () => void
   /** The rule to open on, for a card or a chat message about one. */
-  start?: AccessPair
+  start?: AccessStart
   /** What was just done elsewhere, such as in the list of new defaults. */
   notice?: BarNotice
   /** What was left unsaved when this was last open, to go on from. */
@@ -235,11 +238,15 @@ export function AccessEditor({
     (from) => startDraft(from, unsaved)
   )
   const [selection, setSelection] = React.useState<AccessSelection>(() => {
-    const pair = start ?? { thing: areaThing("email"), party: "claude" }
+    const opened = start ?? {
+      thing: areaThing("email"),
+      party: "claude",
+      by: "party",
+    }
     return {
-      ...pair,
-      by: start === undefined ? "party" : "thing",
-      area: placeOf(read.rules, pair.thing, "email").area,
+      by: "thing",
+      ...opened,
+      area: placeOf(read.rules, opened.thing, "email").area,
     }
   })
   const [side, setSide] = React.useState<Side>({ kind: "pair" })

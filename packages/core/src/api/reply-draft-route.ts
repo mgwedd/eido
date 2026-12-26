@@ -4,6 +4,7 @@ import type { IntentClient, ProposeResult } from "@eido/gate"
 import type {
   CoreApiError,
   CoreApiMailLiveIntent,
+  CoreApiReplyDraftRequest,
   CoreApiReplyDraftResponse,
   Intent,
 } from "@eido/schemas"
@@ -17,7 +18,12 @@ import { threadKeyOf, threadSubjectId } from "../digest/thread"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
 import { hasGapMarker } from "../prepared/check"
-import { isConversation, textTarget } from "../prepared/conversation"
+import {
+  chatOf,
+  isConversation,
+  openConversation,
+  textTarget,
+} from "../prepared/conversation"
 import { readPreparation } from "../prepared/store"
 import { owedThreads, replyTarget, threadMails } from "../prepared/thread"
 import type { OwedThread, ReplyTarget } from "../prepared/thread"
@@ -27,7 +33,7 @@ import type { Note } from "../propose/noted"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
 import type { ProposalResult, ProposedIntent } from "../propose/propose"
-import { draftStateIsLive, liveIntent } from "./reply-draft-live"
+import { draftStateIsLive, liveIntent, liveRow } from "./reply-draft-live"
 
 // POST /replies/draft (#540): draft one reply for the thread of an open owed-reply obligation.
 // The model is offered email.draft and nothing else, at most one intent is kept, and the intent
@@ -47,7 +53,8 @@ import { draftStateIsLive, liveIntent } from "./reply-draft-live"
 //
 // A text conversation (#1420) takes a picked text only. It becomes one `messages.send`, whose
 // conversation, recipient and service come from the synced messages, and which always waits for the
-// owner's passkey (ADR 0017, decision 8). A group is refused: its drafts are for copying.
+// owner's passkey (ADR 0017, decision 8). A group is refused: its drafts are for copying. One that
+// owes no reply is named by its `chat` in place of an obligation, and answered the same way.
 
 export const REPLY_DRAFT_PATH = "/replies/draft"
 
@@ -65,14 +72,6 @@ const DRAFT_CONNECTORS: Readonly<Record<string, string>> = {
   proton: PROTON_MANIFEST_NAME,
   [MESSAGES_CONNECTOR]: MESSAGES_CONNECTOR,
 }
-
-const CREATE_TABLE = `
-CREATE TABLE IF NOT EXISTS reply_drafts (
-  thread_key TEXT PRIMARY KEY,
-  obligation_id INTEGER NOT NULL,
-  intent_id TEXT NOT NULL,
-  created_at TEXT NOT NULL
-)`
 
 export interface ReplyDraftDeps {
   /** eido-data.db: obligations, the index the context pack is built from, and `reply_drafts`. */
@@ -101,14 +100,30 @@ export type ReplyDraftResult =
     }
 
 /**
- * Drafts a reply for the obligation with this id (from a validated `CoreApiReplyDraftRequest`):
- * the model's, or `body` when the owner picked a text, sent rather than saved with `send`.
+ * Drafts the reply a validated request asks for: the model's, or `body` when the owner picked a
+ * text, sent rather than saved with `send`.
  */
 export type ReplyDrafter = (
-  obligationId: number,
-  body?: string,
-  send?: boolean
+  request: CoreApiReplyDraftRequest
 ) => Promise<ReplyDraftResult>
+
+/** The thread a reply goes to, as the synced messages have it. */
+type ReplyThread = Pick<OwedThread, "ref" | "key" | "anchorSha256">
+
+/** What a reply is for: an owed one, or a text conversation that owes none. */
+interface Subject {
+  /** What the thread's draft is stored by. */
+  threadKey: string
+  /** The conversation, for a text. Its draft is kept only while it is open. */
+  chat: string | null
+  /** Null when no reply is owed. */
+  obligationId: number | null
+  /** The message the reply is about. */
+  seed: string
+  connector: string
+  /** Reads the thread when it is written to, for it can close while an earlier call runs. */
+  thread: () => ReplyThread | undefined
+}
 
 interface Obligation {
   direction: string | null
@@ -181,15 +196,13 @@ type Stored = Pick<ProposedIntent, "intentId" | "kind" | "tier" | "status">
 /** The model's draft, through the proposer. */
 async function modelDraft(
   deps: ReplyDraftDeps,
-  obligationId: number,
-  obligation: Obligation,
-  connector: string
+  { obligationId, seed, connector }: Subject
 ): Promise<Stored | NoDraft> {
   const result = await proposeIntents(
     {
       id: `reply-draft-${String(obligationId)}`,
       text: REPLY_DRAFT_REQUEST_TEXT,
-      seed: obligation.seed,
+      seed,
       kinds: ["email.draft"],
       connector,
       replyDraft: true,
@@ -270,7 +283,7 @@ function sentReply(
 /** The chosen text as one intent. Who it goes to comes from the stored thread, never from a model. */
 function chosenIntent(
   deps: ReplyDraftDeps,
-  thread: OwedThread | undefined,
+  thread: ReplyThread | undefined,
   connector: string,
   body: string,
   send: boolean
@@ -327,12 +340,11 @@ const SEND_REFUSALS: Readonly<Record<string, string>> = {
 /** The owner's chosen text, as one proposal. */
 async function chosenDraft(
   deps: ReplyDraftDeps,
-  obligation: Obligation,
-  connector: string,
+  { seed, connector, thread: readThread }: Subject,
   body: string,
   send: boolean
 ): Promise<Stored | NoDraft> {
-  const thread = openThread(deps, obligation.seed)
+  const thread = readThread()
   const intent = chosenIntent(deps, thread, connector, body, send)
   if ("ok" in intent) return intent
   if (!deps.limiter.tryAcquire())
@@ -340,7 +352,7 @@ async function chosenDraft(
   const assembled = await assembleContext(
     deps.db,
     {
-      seed: thread?.anchorSha256 ?? obligation.seed,
+      seed: thread?.anchorSha256 ?? seed,
       task: "propose",
       budgetTokens: deps.budgetTokens(),
     },
@@ -399,26 +411,28 @@ async function chosenDraft(
       )
 }
 
-/** `reply_drafts` holds the one intent a thread's draft is. */
+/**
+ * `reply_drafts` holds the one intent a thread's draft is. A conversation that closed while the gate
+ * was asked keeps nothing, as every other row about it.
+ */
 const noteFor = (
   deps: ReplyDraftDeps,
-  threadKey: string,
-  obligationId: number
+  { threadKey, chat, obligationId }: Subject
 ): Note => ({
-  store: (intentId) =>
-    writeQueueFor(deps.db).run(() => {
-      deps.db.exec(CREATE_TABLE)
+  store: (intentId) => {
+    const createdAt = (deps.now?.() ?? new Date()).toISOString()
+    return writeQueueFor(deps.db).run(() => {
       deps.db
         .prepare(
-          "INSERT INTO reply_drafts (thread_key, obligation_id, intent_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (thread_key) DO UPDATE SET obligation_id = excluded.obligation_id, intent_id = excluded.intent_id, created_at = excluded.created_at"
+          `INSERT INTO reply_drafts (thread_key, chat, obligation_id, intent_id, created_at)
+           SELECT ?, ?, ?, ?, ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM message_chats WHERE chat = ?)
+           ON CONFLICT (thread_key) DO UPDATE SET chat = excluded.chat,
+             obligation_id = excluded.obligation_id, intent_id = excluded.intent_id,
+             created_at = excluded.created_at`
         )
-        .run(
-          threadKey,
-          obligationId,
-          intentId,
-          (deps.now?.() ?? new Date()).toISOString()
-        )
-    }),
+        .run(threadKey, chat, obligationId, intentId, createdAt, chat, chat)
+    })
+  },
   forget: (intentId) =>
     writeQueueFor(deps.db).run(() => {
       deps.db
@@ -429,25 +443,20 @@ const noteFor = (
 
 async function draft(
   deps: ReplyDraftDeps,
-  obligationId: number,
-  obligation: Obligation & { threadKey: string },
-  connector: string,
+  subject: Subject,
   body: string | undefined,
   send: boolean
 ): Promise<ReplyDraftResult> {
-  const live = await liveIntent(deps.db, deps.gate, obligation.threadKey)
-  if (live !== null) {
-    const { id: intentId, kind, tier, state } = live
+  const status = await liveIntent(deps.db, deps.gate, subject.threadKey)
+  if (status !== null) {
+    const live = liveRow(status)
     return body === undefined
       ? {
           ok: true,
           status: 200,
           body: {
-            intentId,
-            kind,
-            tier,
-            state,
-            activityHref: activityHref(intentId),
+            ...live,
+            activityHref: activityHref(live.intentId),
             created: false,
           },
         }
@@ -455,11 +464,11 @@ async function draft(
           ok: false,
           code: "draft_exists",
           message: "the thread already has a draft",
-          live: { intentId, kind, tier, state },
+          live,
         }
   }
 
-  if (body === undefined && connector === MESSAGES_CONNECTOR)
+  if (body === undefined && subject.connector === MESSAGES_CONNECTOR)
     return {
       ok: false,
       code: "invalid",
@@ -470,17 +479,14 @@ async function draft(
   const noting: ReplyDraftDeps = {
     ...deps,
     gate: {
-      ...notedGate(
-        deps.gate,
-        noteFor(deps, obligation.threadKey, obligationId)
-      ),
+      ...notedGate(deps.gate, noteFor(deps, subject)),
       status: deps.gate.status,
     },
   }
   const stored =
     body === undefined
-      ? await modelDraft(noting, obligationId, obligation, connector)
-      : await chosenDraft(noting, obligation, connector, body, send)
+      ? await modelDraft(noting, subject)
+      : await chosenDraft(noting, subject, body, send)
   if ("ok" in stored) return stored
 
   return {
@@ -497,48 +503,83 @@ async function draft(
   }
 }
 
+/** The reply an obligation asks for, or why there is none to give. */
+function owedSubject(deps: ReplyDraftDeps, id: number): Subject | NoDraft {
+  const obligation = readObligation(deps.db, id)
+  if (obligation === undefined)
+    return { ok: false, code: "not_found", message: "no such obligation" }
+  const { threadKey, seed } = obligation
+  if (obligation.direction !== "owed" || threadKey === null)
+    return {
+      ok: false,
+      code: "invalid",
+      message: "the obligation is not a reply owed",
+      fields: [{ field: "obligationId", message: "not a reply owed" }],
+    }
+  if (obligation.status !== "open")
+    return {
+      ok: false,
+      code: "invalid_transition",
+      message: "the obligation is not open",
+    }
+  const connector =
+    obligation.source === null ? undefined : DRAFT_CONNECTORS[obligation.source]
+  if (connector === undefined)
+    return {
+      ok: false,
+      code: "invalid",
+      message: "the thread's mail has no draft connector",
+      fields: [{ field: "obligationId", message: "no draft connector" }],
+    }
+  const key = threadKeyOf(deps.db, seed)
+  return {
+    threadKey,
+    chat: key !== undefined && isConversation(key) ? chatOf(key) : null,
+    obligationId: id,
+    seed,
+    connector,
+    thread: () => openThread(deps, seed),
+  }
+}
+
+/** The reply to a text conversation that owes none. Its key is the one an owed reply on it has. */
+function textSubject({ db }: ReplyDraftDeps, chat: string): Subject | NoDraft {
+  const thread = openConversation(db, chat)
+  return thread === undefined
+    ? { ok: false, code: "not_found", message: "no such conversation" }
+    : {
+        threadKey: thread.ref,
+        chat,
+        obligationId: null,
+        seed: thread.anchorSha256,
+        connector: MESSAGES_CONNECTOR,
+        thread: () => openConversation(db, chat),
+      }
+}
+
 /**
- * The POST /replies/draft work. The body names an open owed-reply obligation; the reply is
- * drafted from its anchor message's thread. Errors: not_found (no such obligation), invalid (not
- * an owed reply, a text conversation with no text picked, mail no draft writer handles, or a text that is blank or still has a gap to
- * fill), invalid_transition (the obligation is not
- * open), draft_exists (a text was sent while the thread has a live draft), connector_paused,
- * no_draft, and busy when the hourly draft limit is reached. A gate that cannot be reached, or whose
- * answer is lost, is thrown for the handler to answer.
+ * The POST /replies/draft work. The request names an open owed-reply obligation, whose anchor
+ * message's thread the reply is drafted from, or the chat of an open text conversation. Errors:
+ * not_found (no such obligation, or no such conversation open), invalid (not an owed reply, a text
+ * conversation with no text picked, mail no draft writer handles, or a text that is blank or still
+ * has a gap to fill), invalid_transition (the obligation is not open), draft_exists (a text was sent
+ * while the thread has a live draft), connector_paused, no_draft, and busy when the hourly draft
+ * limit is reached. A gate that cannot be reached, or whose answer is lost, is thrown for the handler
+ * to answer.
  */
 export function createReplyDrafter(deps: ReplyDraftDeps): ReplyDrafter {
   // Per thread, the tail of the calls running for it: a call starts once the one before settled.
   const running = new Map<string, Promise<unknown>>()
 
-  return async (id, body, send = false) => {
-    const obligation = readObligation(deps.db, id)
-    if (obligation === undefined)
-      return { ok: false, code: "not_found", message: "no such obligation" }
-    const { threadKey } = obligation
-    if (obligation.direction !== "owed" || threadKey === null)
-      return {
-        ok: false,
-        code: "invalid",
-        message: "the obligation is not a reply owed",
-        fields: [{ field: "obligationId", message: "not a reply owed" }],
-      }
-    if (obligation.status !== "open")
-      return {
-        ok: false,
-        code: "invalid_transition",
-        message: "the obligation is not open",
-      }
-    const connector =
-      obligation.source === null
-        ? undefined
-        : DRAFT_CONNECTORS[obligation.source]
-    if (connector === undefined)
-      return {
-        ok: false,
-        code: "invalid",
-        message: "the thread's mail has no draft connector",
-        fields: [{ field: "obligationId", message: "no draft connector" }],
-      }
+  return async (request) => {
+    const subject =
+      "chat" in request
+        ? textSubject(deps, request.chat)
+        : owedSubject(deps, request.obligationId)
+    if ("ok" in subject) return subject
+    const { body } = request
+    // A text conversation is always sent to, so only an owed reply says which.
+    const send = "send" in request && request.send === true
 
     if (send && body === undefined)
       return {
@@ -563,9 +604,10 @@ export function createReplyDrafter(deps: ReplyDraftDeps): ReplyDrafter {
         ],
       }
 
+    const { threadKey } = subject
     const before = running.get(threadKey) ?? Promise.resolve()
     const start = (): Promise<ReplyDraftResult> =>
-      draft(deps, id, { ...obligation, threadKey }, connector, body, send)
+      draft(deps, subject, body, send)
     const run = before.then(start, start)
     running.set(threadKey, run)
     try {

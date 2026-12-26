@@ -11,11 +11,14 @@ import type { ProbeSend } from "../push-notify"
 import type { AboutSources } from "./about"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
+import type { SendingCheck } from "../messages/sending-check"
 import type { AssistantSurface } from "@eido/schemas"
 import type { CleanStore } from "../clean/store"
 import type { PassReaders } from "../pass/reader"
 import type { PassCommandStates } from "../pass/routes"
 import type { DriveReader } from "../proton-drive/reader"
+import type { ConversationCheck } from "../conversation"
+import type { MailSorts } from "../mail-sort/run"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -61,6 +64,10 @@ export type PhoneState = {
   google?: GoogleConnect
   /** The Messages reader client (#1147); undefined off macOS or without the reader's env. */
   messages?: MessagesReader
+  /** Checks that the gate may control Messages; undefined where it does not run the scripts. */
+  messagesSendingCheck?: SendingCheck
+  /** Whether the conversation a waiting reply answers moved on since it was proposed (#1476). */
+  conversation?: ConversationCheck
   /** The assistant connector's Mac-local ceiling (ADR 0019); empty when the link is not set up. */
   assistantSurfaces?: readonly AssistantSurface[]
   /** The password managers' readers (ADR 0021); undefined without a vault. */
@@ -71,4 +78,6 @@ export type PhoneState = {
   drive?: DriveReader
   /** The text cleaner's saved way back; undefined without a gate vault to seal it. */
   clean?: CleanStore
+  /** Runs, stops and undoes the batches that clear an inbox; absent, their routes answer 503. */
+  mailSorts?: MailSorts
 }

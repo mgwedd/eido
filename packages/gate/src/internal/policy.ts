@@ -25,8 +25,8 @@ import { accessLayers } from "./access/layers"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { approvedFileRoot } from "./files/file-roots"
-import { approvedMessagesAllowlist } from "./messages/allowlist"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
+import { mayBeOpen } from "./messages/scope"
 import {
   hasDisabledIntentBinding,
   getConnectorState,
@@ -146,6 +146,26 @@ export function createStoredAttendeesReader(
   }
 }
 
+/** When a stored event begins, or undefined when the calendar connector's record cannot say. */
+export type StoredStart = (eventUid: string) => string | undefined
+
+/**
+ * The start of each event the calendar connector keeps a record of, as it stands now. A record
+ * that cannot be read gives none, and the change then lapses by its age.
+ */
+export function createStoredStartReader(
+  source: StoredAttendeeSource
+): StoredStart {
+  return (eventUid) => {
+    try {
+      const start = source.get(eventUid)?.event?.["start"]
+      return typeof start === "string" ? start : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
 export type HasWriter = (kind: string, connector: string) => boolean
 
 export type PolicyOptions = {
@@ -159,6 +179,8 @@ export type PolicyOptions = {
   ownerConfigPath?: string
   /** The calendar's stored attendees; without it every calendar edit and delete needs approval. */
   storedAttendees?: StoredAttendees
+  /** When an event a change names begins, for a change that does not say it. */
+  storedStart?: StoredStart
   /**
    * Whether the gate registered a writer for a connector's kind. A kind without one is forbidden,
    * so the owner is never asked to sign what cannot run (#1409). Absent: every kind has one.
@@ -173,6 +195,7 @@ export type Policy = {
   allowedRoots: readonly string[]
   ownerConfigHash?: string
   storedAttendees: StoredAttendees | undefined
+  storedStart?: StoredStart | undefined
   hasWriter?: HasWriter
   sensitivity: SensitivityConfig
 }
@@ -359,15 +382,6 @@ function changesEventWithGuests(
     : decision
 }
 
-/** Whether `guid` is on the verified, owner-signed Messages allowlist; false when it is not or cannot be verified. */
-function onMessagesAllowlist(db: DatabaseSync, guid: string): boolean {
-  try {
-    return approvedMessagesAllowlist(db).conversations.includes(guid)
-  } catch {
-    return false
-  }
-}
-
 /**
  * The tier of one validated intent a party proposed: what the owner's rules let it do with
  * everyone and everything the step touches, then the payload rules in code.
@@ -402,9 +416,10 @@ export function intentTier(
       }
       break
     case "messages.send":
-      // The conversation must be on the owner-signed allowlist. An unverified list is as good as
-      // none: the send is refused, never allowed on a list the gate cannot trust.
-      if (!onMessagesAllowlist(db, intent.args.conversation))
+      // Policy cannot ask the reader, so this refuses what the owner's signed choice already
+      // closes, and everything when it does not verify. `propose` and the transport check the
+      // conversation itself.
+      if (!mayBeOpen(db, intent.args.conversation))
         return forbidden("conversation_not_allowed")
       break
     case "calendar.create":
@@ -632,6 +647,7 @@ export function loadPolicy(
     allowedRoots: [...allowedRoots],
     ...(ownerConfigHash === undefined ? {} : { ownerConfigHash }),
     storedAttendees: options.storedAttendees,
+    storedStart: options.storedStart,
     ...(options.hasWriter === undefined
       ? {}
       : { hasWriter: options.hasWriter }),

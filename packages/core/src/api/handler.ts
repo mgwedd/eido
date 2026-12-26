@@ -34,17 +34,21 @@ import {
   validateCoreApiDefaultEntityRequest,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
+  validateCoreApiTextsClearRequest,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
   validateGateIntentProposal,
   validateIntent,
   validatePasswordNoticeAnswer,
+  validatePasswordTidyRequest,
 } from "@eido/schemas"
 import type { IntentClient, IntentProposal } from "@eido/gate"
 import {
   PASSWORD_NOTICE_PATH,
+  PASSWORD_TIDY_PATH,
   answerPasswordNotice,
+  passwordItem,
   passwordNotice,
 } from "../access/passwords"
 import { ACCESS_TRY_PATH, AccessTryInvalid } from "../access/try"
@@ -86,7 +90,10 @@ import {
 import { BRIEF_PATH, briefRoute } from "./brief-route"
 import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
-import type { CallerRole, RoleGuard } from "./caller-role"
+import { HALF_UPDATED } from "./caller-role"
+import type { Admission, Caller } from "./caller-role"
+import { catchUpRoute } from "./catch-up-route"
+import type { CatchUpDeps } from "./catch-up-route"
 import {
   MAIL_ARCHIVE_PATH,
   MAIL_COUNT_PATH,
@@ -100,7 +107,15 @@ import {
   mailThreadRoute,
 } from "./mail-route"
 import type { MailDeps } from "./mail-route"
+import {
+  TEXTS_CLEAR_PATH,
+  TEXTS_WAITING_PATH,
+  textsClearRoute,
+  textsWaitingRoute,
+} from "./texts-route"
+import type { TextsDeps } from "./texts-route"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
+import { passwordTidyRoute } from "./password-tidy-route"
 import { THINGS_TODOS_PATH, thingsTodosRoute } from "./things-todos-route"
 import { dueSoonRoute } from "./due-soon"
 import {
@@ -190,8 +205,8 @@ export interface ApiDeps {
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
   /**
    * Host header values core answers to, such as `127.0.0.1:8789`. A request with any other
-   * Host gets 421. Core has no auth, so this stops a page that rebinds its own domain to the
-   * listen address (DNS rebinding) from driving core through the owner's browser.
+   * Host gets 421. This stops a page that rebinds its own domain to the listen address (DNS
+   * rebinding) from driving core through the owner's browser.
    */
   allowedHosts: readonly string[]
   /**
@@ -232,8 +247,9 @@ export interface ApiDeps {
     }
   ) => Promise<AskResult>
   /**
-   * Drafts one reply for an owed-reply obligation (`createReplyDrafter`). When absent (no model
-   * configured), `/replies/draft` and `/replies/prepared` are not served.
+   * Drafts one reply for an owed-reply obligation or an open text conversation
+   * (`createReplyDrafter`). When absent (no model configured), `/replies/draft` and
+   * `/replies/prepared` are not served.
    */
   draftReply?: ReplyDrafter
   /**
@@ -266,6 +282,10 @@ export interface ApiDeps {
   ) => Promise<AccessTryAnswer>
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
+  /** The text conversations that wait for the owner. When absent, `/texts/waiting` and `/texts/clear` are not served. */
+  texts?: TextsDeps
+  /** The catch-up: the whole inbox in groups, and clearing them. When absent, `/catch-up` is not served. */
+  catchUp?: CatchUpDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
   /** Told that the app reads its conversations, which it does when it opens. */
@@ -273,15 +293,13 @@ export interface ApiDeps {
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
   now?: () => Date
   /**
-   * The caller's role check for state-changing requests and owner-only reads (ADR 0010). Absent
-   * (single-owner mode, no Auth0): core has no caller check, as before.
+   * Who is calling, or why they are refused (ADR 0010). The listener always sets it
+   * (`listenCoreApi`); without it the handler answers everyone as the owner, which is for a test of
+   * one route.
    */
-  roleGuard?: RoleGuard
-  /**
-   * The caller's role, for `/ask`: the assistant role is offered read settings tools only (ADR
-   * 0015). Absent (single-owner mode): the caller is the owner.
-   */
-  callerRole?: CallerRole
+  admit?: Admission
+  /** Whether the gate is older than core and cannot be asked about sessions, for the health check. */
+  gateOutdated?: () => Promise<boolean>
   /**
    * One voice turn (ADR 0016): a transcribed question answered by the Ask pipeline on a local-only
    * task kind. When absent (no model configured), `/voice/turn` is not served.
@@ -317,6 +335,7 @@ const STATUS: Record<ErrorCode, number> = {
   unconfirmed: 503,
   gate_refused: 422,
   connector_paused: 409,
+  changed: 409,
   draft_exists: 409,
   value_changed: 409,
   no_draft: 422,
@@ -324,6 +343,12 @@ const STATUS: Record<ErrorCode, number> = {
   forbidden: 403,
   internal: 500,
 }
+
+/**
+ * Answers without a session, and says only that core runs and reaches a gate it can work with. The
+ * stack waits for it after a start.
+ */
+export const HEALTH_PATH = "/healthz"
 
 /** Largest request body core reads. Profile and entity writes are a few KB at most. */
 export const MAX_BODY_BYTES = 64 * 1024
@@ -435,6 +460,38 @@ function askError(error: unknown): CoreApiError["error"] {
 }
 
 /**
+ * The response, unless the session it is for ended while it was made. A stream is held to that
+ * before each event, and ends with the refusal as its `error` event. While the gate does not answer
+ * the output is held, not dropped: `ended` waits for it.
+ */
+async function whileSignedIn(
+  response: Response,
+  ended: Caller["ended"]
+): Promise<Response> {
+  const refused = await ended()
+  if (refused !== null) {
+    await response.body?.cancel()
+    return refused
+  }
+  if (
+    response.body === null ||
+    response.headers.get("content-type") !== "text/event-stream"
+  )
+    return response
+  const watched = new TransformStream<Uint8Array, Uint8Array>({
+    async transform(event, controller) {
+      const late = await ended()
+      if (late === null) return controller.enqueue(event)
+      controller.enqueue(
+        new TextEncoder().encode(`event: error\ndata: ${await late.text()}\n\n`)
+      )
+      controller.terminate()
+    },
+  })
+  return new Response(response.body.pipeThrough(watched), response)
+}
+
+/**
  * The answer to a request whose caller stopped it or went away: nobody reads it, so it is only
  * what the request log shows, and it is not a failure.
  */
@@ -539,7 +596,8 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
   )
   const stops = createAskStops()
 
-  async function route(request: Request): Promise<Response> {
+  /** Refuses what is not for core or not from someone who may ask, then answers. */
+  async function enter(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const host = (request.headers.get("host") ?? url.host).toLowerCase()
     if (!allowedHosts.has(host)) {
@@ -567,8 +625,31 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     const local = routePath(url.pathname, basePath)
     if (local === null) return failure("not_found", "no such route")
     const path = local.replace(/(.)\/$/, "$1")
-    const refused = (await deps.roleGuard?.(request, path)) ?? null
-    if (refused !== null) return refused
+    if (path === HEALTH_PATH && method === "GET") {
+      // For the Mac's own checks, which have no session: that core runs and reaches the gate.
+      await deps.connectorHealth?.()
+      return (await deps.gateOutdated?.()) === true
+        ? failure("gate_unavailable", HALF_UPDATED)
+        : json({ ok: true })
+    }
+    const caller = await deps.admit?.(request, path)
+    if (caller instanceof Response) return caller
+    const role = caller?.role ?? "owner"
+    const response = await route(request, { url, method, path, role })
+    return caller === undefined
+      ? response
+      : whileSignedIn(response, caller.ended)
+  }
+
+  async function route(
+    request: Request,
+    {
+      url,
+      method,
+      path,
+      role,
+    }: { url: URL; method: string; path: string; role: Caller["role"] }
+  ): Promise<Response> {
     const notAllowed = (...methods: string[]): Response => {
       const response = failure("method_not_allowed", "method not allowed")
       response.headers.set("allow", methods.join(", "))
@@ -742,7 +823,6 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         )
           return failure("invalid_transition", "the collection is archived")
       }
-      const role = (await deps.callerRole?.(request)) ?? "owner"
       const { askId, spoken = false, outside } = validation.value
       const asked = { role, conversationId, question }
       const earlier =
@@ -819,7 +899,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await voiceTurnRoute(
         deps.voiceTurn,
         await readJson(request),
-        (await deps.callerRole?.(request)) ?? "owner",
+        role,
         deps.log ?? (() => undefined),
         request.signal
       )
@@ -870,7 +950,16 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     }
 
     if (path === PASSWORD_NOTICE_PATH && deps.documents !== undefined) {
-      if (method === "GET") return json(passwordNotice(deps.documents.db))
+      if (method === "GET") {
+        const id = url.searchParams.get("id")
+        const notice =
+          id === null
+            ? passwordNotice(deps.documents.db)
+            : passwordItem(deps.documents.db, id)
+        return notice === undefined
+          ? failure("not_found", "no password was found in this item")
+          : json(notice)
+      }
       if (method !== "POST") return notAllowed("GET", "POST")
       const validation = validatePasswordNoticeAnswer(await readJson(request))
       if (!validation.ok) {
@@ -878,6 +967,13 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: toFieldErrors(validation.errors),
         })
       }
+      if (
+        validation.value.documentId !== undefined &&
+        validation.value.answer !== "seen"
+      )
+        return failure("invalid", "invalid input", {
+          fields: [{ field: "documentId", message: "only goes with seen" }],
+        })
       return json(
         await answerPasswordNotice(
           deps.documents.db,
@@ -885,6 +981,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           deps.now?.() ?? new Date()
         )
       )
+    }
+
+    if (path === PASSWORD_TIDY_PATH && deps.mail !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validatePasswordTidyRequest(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const result = await passwordTidyRoute(deps.mail, validation.value)
+      if (result.ok) return json(result.body, 201)
+      return failure(result.code, result.message)
     }
 
     if (path === REPLY_DRAFT_PATH && deps.draftReply !== undefined) {
@@ -899,11 +1008,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let result: ReplyDraftResult
       try {
-        result = await deps.draftReply(
-          validation.value.obligationId,
-          validation.value.body,
-          validation.value.send
-        )
+        result = await deps.draftReply(validation.value)
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "drafting is temporarily unavailable")
@@ -997,11 +1102,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: toFieldErrors(intent.errors),
         })
       }
+      // Its groups and their names must be the ones core made, so only the catch-up proposes one.
+      if (intent.value.kind === "email.sort") {
+        return failure("invalid", "invalid input", {
+          fields: [
+            { field: "intent.kind", message: "is proposed by /catch-up/clear" },
+          ],
+        })
+      }
       const proposal: IntentProposal = {
         ...validation.value,
         intent: intent.value,
         origin: "reactive",
-        // Core's API has no caller check, so nothing arriving here may run by itself.
+        // Nothing a page sends here may run by itself, whatever the owner's rules let go.
         waits: true,
         sensitivity: "sensitive",
       }
@@ -1353,6 +1466,58 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       return failure(result.code, result.message)
     }
 
+    if (path === TEXTS_WAITING_PATH && deps.texts !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(
+        await textsWaitingRoute(deps.texts, deps.now?.() ?? new Date())
+      )
+    }
+
+    if (path === TEXTS_CLEAR_PATH && deps.texts !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiTextsClearRequest(
+        await readJson(request)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      return json(
+        await textsClearRoute(
+          deps.texts,
+          validation.value,
+          deps.now?.() ?? new Date()
+        )
+      )
+    }
+
+    if (deps.catchUp !== undefined) {
+      const answer = await catchUpRoute(
+        deps.catchUp,
+        {
+          method,
+          path,
+          params: url.searchParams,
+          json: () => readJson(request),
+        },
+        deps.now?.() ?? new Date()
+      )
+      if (answer !== undefined) {
+        if (answer.ok) return json(answer.body, answer.status)
+        if (answer.allow !== undefined) return notAllowed(...answer.allow)
+        if (answer.issues !== undefined)
+          return failure("invalid", "invalid input", {
+            fields: toFieldErrors(answer.issues),
+          })
+        return failure(
+          answer.code,
+          answer.message,
+          answer.fields === undefined ? {} : { fields: answer.fields }
+        )
+      }
+    }
+
     const mailSignalsMatch = MAIL_SIGNALS_PATH.exec(path)
     if (mailSignalsMatch !== null && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
@@ -1491,7 +1656,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
   return async (request) => {
     try {
-      return await route(request)
+      return await enter(request)
     } catch (error) {
       if (error instanceof ProfileError) return profileFailure(error)
       if (error instanceof HttpError) return failure(error.code, error.message)

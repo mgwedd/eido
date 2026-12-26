@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantChanges",
+  "description": "Core's answer to a changes job (#1477): for each area asked for, the items that changed after the place named, each once, in the order they changed. `upTo` is the last change looked at, whether or not an item came of it.",
+  "type": "object",
+  "properties": {
+    "feed": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "areas": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "title": "GateAssistantChangesArea",
+        "type": "object",
+        "properties": {
+          "area": {
+            "type": "string",
+            "enum": ["email", "texts", "money", "docs", "todos"]
+          },
+          "upTo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "window": {
+            "$ref": "gate-assistant-changes-window.schema.json"
+          },
+          "again": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "For an area asked for by its places: how many of those were looked at."
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 150,
+            "items": {
+              "title": "GateAssistantChange",
+              "description": "One item that changed, as it is now: facts for the gate to decide on, a to-do whole, or `gone` when it is no longer there.",
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "fact": {
+                  "$ref": "gate-assistant-look-fact.schema.json"
+                },
+                "todo": {
+                  "$ref": "gate-things-todo-item.schema.json"
+                },
+                "gone": {
+                  "const": true
+                },
+                "backlog": {
+                  "const": true,
+                  "description": "It was there before the caller asked, or came with the first read of its source, so it is here only because its date is recent."
+                }
+              },
+              "required": ["seq", "id"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["area", "upTo", "more", "items"],
+        "additionalProperties": false
+      }
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "gate-assistant-source.schema.json"
+      }
+    }
+  },
+  "required": ["feed", "areas", "sources"],
+  "additionalProperties": false
+}

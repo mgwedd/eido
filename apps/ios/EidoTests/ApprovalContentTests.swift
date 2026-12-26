@@ -61,6 +61,13 @@ struct ApprovalContentTests {
              seen: ["a@example.com", "b@example.com", "c@example.org", "d@example.com", "Hello there", "Slides",
                     "draft-7", "Sending uses up this draft, so it leaves your drafts", "Gmail", "sam@example.com", "To, Business", "Cc, Personal", "Bcc, hidden from the others, Business",
                     "Sensitive"]),
+        Case(kind: "email.send", args: #"{"body":"Hello","subject":"Slides","to":["a@example.com"]}"#,
+             beside: #","replies":{"days":30,"hide":["amounts","people"],"see":45}"#,
+             seen: ["Replies", "eido gets a short summary of the replies, for 30 days after it is sent, with amounts and names hidden."]),
+        Case(kind: "email.sort",
+             args: #"{"count":1201,"groups":[{"change":{"read":true,"to":"archive"},"count":1200,"name":"Newsletters"},{"change":{"folder":"Boat","label":"Later","read":false,"to":"folder"},"count":1,"name":"Dock"}],"listSha256":"\#(sha)"}"#,
+             beside: #","connector":"gmail""#,
+             seen: ["Newsletters", "1,200 emails \u{00B7} Archive, mark read", "Dock", "1 email \u{00B7} Move to \u{201C}Boat\u{201D}, label \u{201C}Later\u{201D}", "Gmail"]),
         Case(kind: "email.draft",
              args: #"{"body":"Words","inReplyToMessageId":"m-9","subject":"","to":["a@example.com"]}"#,
              seen: ["Words", "m-9", "No subject", "a@example.com", "It does not say from which account"]),
@@ -112,8 +119,8 @@ struct ApprovalContentTests {
         Case(kind: "file.rename", args: #"{"newName":"lease.pdf","path":"scan.pdf","root":"papers"}"#, seen: ["lease.pdf", "scan.pdf", "papers"]),
         Case(kind: "file.move", args: #"{"path":"scan.pdf","root":"papers","toPath":"boat/scan.pdf"}"#, seen: ["scan.pdf", "boat/scan.pdf", "papers"]),
         Case(kind: "file.delete", args: #"{"path":"scan.pdf","root":"papers"}"#, seen: ["scan.pdf", "papers"]),
-        Case(kind: "messages.send", args: #"{"conversation":"chat-1","service":"iMessage","text":"On my way","to":"+15550100"}"#,
-             seen: ["On my way", "+15550100", "iMessage", "chat-1"]),
+        Case(kind: "messages.send", args: #"{"conversation":"chat-1","name":"Kai","service":"iMessage","text":"On my way","to":"+15550100"}"#,
+             seen: ["On my way", "Name in Contacts", "Kai", "+15550100", "iMessage", "chat-1"]),
         Case(kind: "kite.fly", args: #"{"height":40,"wind":{"from":"west","gusts":true}}"#,
              beside: #","colour":"red""#, seen: ["height", "40", "from: west; gusts: Yes", "colour", "red"]),
     ]
@@ -170,6 +177,8 @@ struct ApprovalContentTests {
         ("messages.send", #"{"conversation":"c","service":"SMS","to":"+15550100"}"#),
         ("file.delete", #"{"root":"papers"}"#),
         ("things.complete_todo", "{}"),
+        ("email.sort", #"{"count":3,"groups":[{"change":{"read":true,"to":"archive"},"count":2,"name":"News"}],"listSha256":"x"}"#),
+        ("email.sort", #"{"count":2,"groups":[{"change":{"read":true,"to":"trash"},"count":2,"name":"News"}],"listSha256":"x"}"#),
         ("calendar.create", #"{"allDay":"no","end":"2027-01-07T16:00:00Z","entity":"p","start":"2027-01-07T15:00:00Z","title":"t"}"#),
     ])
     func missingPart(kind: String, args: String) throws {

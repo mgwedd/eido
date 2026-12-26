@@ -8,6 +8,8 @@ import { writeQueueFor } from "../db/write-queue"
 import { sha256Hex } from "../digest/fingerprint"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InjectionReason } from "../inference/fence"
+import { parseBrief } from "./brief"
+import type { ConversationBrief } from "./brief"
 import { REPLY_PREPARATION_VERSION } from "./prompt"
 
 export type FailureReason = NonNullable<
@@ -35,6 +37,13 @@ export interface StoredPreparation {
   key: string
 }
 
+/** What a conversation without an owed reply is about, in the place of a preparation. */
+export interface StoredBrief {
+  brief: ConversationBrief
+  fingerprint: string
+  key: string
+}
+
 export interface StoredFailure {
   key: string
   fingerprint: string
@@ -46,22 +55,25 @@ export interface StoredFailure {
 
 export interface PreparationRow {
   stored?: StoredPreparation
+  brief?: StoredBrief
   failure?: StoredFailure
 }
 
 export const preparationKey = (fingerprint: string, modelId: string): string =>
   sha256Hex(JSON.stringify([fingerprint, REPLY_PREPARATION_VERSION, modelId]))
 
-function parseResult(
-  value: unknown
-): Pick<StoredPreparation, "preparation" | "injectionReasons"> | undefined {
+function parseJson(value: unknown): unknown {
   if (typeof value !== "string") return undefined
-  let parsed: unknown
   try {
-    parsed = JSON.parse(value)
+    return JSON.parse(value)
   } catch {
     return undefined
   }
+}
+
+function parseResult(
+  parsed: unknown
+): Pick<StoredPreparation, "preparation" | "injectionReasons"> | undefined {
   if (
     typeof parsed !== "object" ||
     parsed === null ||
@@ -90,20 +102,22 @@ export function readPreparation(
     .prepare("SELECT * FROM reply_preparations WHERE thread_ref = ?")
     .get(threadRef)
   if (row === undefined) return {}
-  const result = parseResult(row["result_json"])
+  const parsed = parseJson(row["result_json"])
+  const result = parseResult(parsed)
+  const brief =
+    typeof parsed === "object" && parsed !== null && "brief" in parsed
+      ? parseBrief(parsed.brief)
+      : undefined
+  const made = {
+    fingerprint: String(row["fingerprint"]),
+    key: String(row["prepared_key"]),
+  }
   const reason = FAILURE_REASONS.find(
     (known) => known === row["failure_reason"]
   )
   return {
-    ...(result === undefined
-      ? {}
-      : {
-          stored: {
-            ...result,
-            fingerprint: String(row["fingerprint"]),
-            key: String(row["prepared_key"]),
-          },
-        }),
+    ...(result === undefined ? {} : { stored: { ...result, ...made } }),
+    ...(brief === undefined ? {} : { brief: { brief, ...made } }),
     ...(reason === undefined
       ? {}
       : {
@@ -127,7 +141,7 @@ export function readPreparation(
 export function writePreparation(
   db: DatabaseSync,
   threadRef: string,
-  stored: StoredPreparation,
+  stored: StoredPreparation | StoredBrief,
   sources: readonly string[]
 ): Promise<boolean> {
   return writeQueueFor(db).run(() => {
@@ -148,10 +162,14 @@ export function writePreparation(
       threadRef,
       stored.fingerprint,
       stored.key,
-      JSON.stringify({
-        preparation: stored.preparation,
-        injectionReasons: stored.injectionReasons,
-      }),
+      JSON.stringify(
+        "brief" in stored
+          ? { brief: stored.brief }
+          : {
+              preparation: stored.preparation,
+              injectionReasons: stored.injectionReasons,
+            }
+      ),
       JSON.stringify(sources)
     )
     return true
@@ -191,14 +209,14 @@ export function writeFailure(
   })
 }
 
-/** Drops the rows of threads with no open owed reply: answered, dismissed or gone. */
+/** Drops the rows of threads that wait for nothing: answered, dismissed, cleared or gone. */
 export function prunePreparations(
   db: DatabaseSync,
-  owedRefs: readonly string[]
+  waitingRefs: readonly string[]
 ): Promise<void> {
   return writeQueueFor(db).run(() => {
     db.prepare(
       "DELETE FROM reply_preparations WHERE thread_ref NOT IN (SELECT value FROM json_each(?))"
-    ).run(JSON.stringify(owedRefs))
+    ).run(JSON.stringify(waitingRefs))
   })
 }

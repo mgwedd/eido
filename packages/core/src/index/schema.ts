@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import {
   DEFAULT_ENTITY_MIGRATION_SQL,
@@ -5,7 +6,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 28
+export const SCHEMA_VERSION = 34
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -596,13 +597,373 @@ BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
 UPDATE cursors SET cursor = '0'
   WHERE connector = 'proton' AND stream NOT LIKE 'sent-%';
 `,
+  // v29: which items changed, in the order they did (#1477), so a caller that was away can ask for
+  // what came since. An item has one row, and a change moves it to the end with a new number.
+  // Triggers write it, because an item can change on many paths: a sync, an upload, a purge. Each
+  // names what changed in `key`: the document id of a mail's or file's first version, the day and
+  // chat of a text conversation, the id of a transaction or a to-do. An update that leaves the
+  // values as they were records nothing.
+  // A plain INSERT records a change, and `item_changes_once` drops the item's older row. A conflict
+  // clause would not do: a trigger takes that of the statement that fired it, and some of those are
+  // INSERT OR IGNORE.
+  // `change_feed` names this list. A new database has another name, so a place in one list is never
+  // used in another. `changes_awaited` holds the items a caller was given before the model on the
+  // Mac was done with them: they are listed once more when it is, and `changed_at` then keeps the
+  // number of their last real change.
+  // `things_todo_now` is each to-do as Things last gave it, and `gone` once it left Things.
+  // `sync_runs` says how far each source has been read. `synced_at` is when it was last read to the
+  // end, `caught_up` is 0 while a first read or a backfill has more to fetch, `first_seq` is the last
+  // change when the first read ended, and `off` is 1 while the gate has no such connector.
+  // SimpleFIN is read a few times a day, so what it stored counts; the others are read within
+  // minutes of this version starting.
+  // The list starts with everything stored, oldest first.
+  `
+CREATE TABLE item_changes (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  area TEXT NOT NULL CHECK (area IN ('email', 'texts', 'money', 'docs', 'todos')),
+  key TEXT NOT NULL CHECK (length(key) > 0),
+  changed_at INTEGER,
+  UNIQUE (area, key)
+);
+INSERT INTO item_changes (area, key)
+SELECT area, key FROM (
+  SELECT 'email' AS area, d.sha256 AS key, COALESCE(t.occurred_at, d.ingested_at) AS at,
+    min(d.rowid) AS first
+  FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+  WHERE d.source IN ('gmail', 'proton') AND t.attachment_of IS NULL
+    AND d.mime IN ('message/rfc822', 'application/x-eido-mail-not-read')
+  GROUP BY d.source, d.source_ref
+  UNION ALL
+  SELECT 'docs', (SELECT v.sha256 FROM documents v
+      WHERE v.source_ref = h.source_ref AND v.source = h.source ORDER BY v.rowid LIMIT 1),
+    COALESCE(t.occurred_at, d.ingested_at), 0
+  FROM document_heads h JOIN documents d ON d.sha256 = h.sha256
+  JOIN document_text t ON t.sha256 = h.sha256
+  WHERE h.source IN ('drive', 'files', 'proton-drive', 'upload')
+  UNION ALL
+  SELECT 'texts', substr(t.occurred_at, 1, 10) || ' ' || f.chat, max(t.occurred_at), 0
+  FROM message_facts f JOIN document_text t ON t.sha256 = f.sha256
+  WHERE t.occurred_at IS NOT NULL
+  GROUP BY f.chat, substr(t.occurred_at, 1, 10)
+  UNION ALL
+  SELECT 'money', id, posted_at, 0 FROM transactions
+) ORDER BY at, area, key;
+CREATE TRIGGER item_changes_once BEFORE INSERT ON item_changes
+BEGIN DELETE FROM item_changes WHERE area = NEW.area AND key = NEW.key; END;
+
+CREATE TRIGGER mail_changed AFTER INSERT ON document_text
+WHEN NEW.attachment_of IS NULL AND EXISTS (
+  SELECT 1 FROM documents d
+  WHERE d.sha256 = NEW.sha256 AND d.source IN ('gmail', 'proton')
+    AND d.mime IN ('message/rfc822', 'application/x-eido-mail-not-read')
+)
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'email', v.sha256 FROM documents d
+  JOIN documents v ON v.source_ref = d.source_ref AND v.source = d.source
+  WHERE d.sha256 = NEW.sha256 ORDER BY v.rowid LIMIT 1;
+END;
+CREATE TRIGGER file_added AFTER INSERT ON document_heads
+WHEN NEW.sha256 IS NOT NULL AND NEW.source IN ('drive', 'files', 'proton-drive', 'upload')
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'docs', sha256 FROM documents
+  WHERE source_ref = NEW.source_ref AND source = NEW.source ORDER BY rowid LIMIT 1;
+END;
+CREATE TRIGGER file_changed AFTER UPDATE ON document_heads
+WHEN NEW.sha256 IS NOT OLD.sha256 AND NEW.source IN ('drive', 'files', 'proton-drive', 'upload')
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'docs', sha256 FROM documents
+  WHERE source_ref = NEW.source_ref AND source = NEW.source ORDER BY rowid LIMIT 1;
+END;
+CREATE TRIGGER file_removed AFTER DELETE ON document_heads
+WHEN OLD.sha256 IS NOT NULL AND OLD.source IN ('drive', 'files', 'proton-drive', 'upload')
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'docs', sha256 FROM documents
+  WHERE source_ref = OLD.source_ref AND source = OLD.source ORDER BY rowid LIMIT 1;
+END;
+-- The one-way fill of an empty body gives a stored version its text.
+CREATE TRIGGER file_text_filled AFTER UPDATE ON document_text
+WHEN OLD.body = '' AND NEW.body <> ''
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'docs', v.sha256 FROM document_heads h
+  JOIN documents v ON v.source_ref = h.source_ref AND v.source = h.source
+  WHERE h.sha256 = NEW.sha256 AND h.source IN ('drive', 'files', 'proton-drive', 'upload')
+  ORDER BY v.rowid LIMIT 1;
+END;
+CREATE TRIGGER text_added AFTER INSERT ON message_facts
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'texts', substr(occurred_at, 1, 10) || ' ' || NEW.chat FROM document_text
+  WHERE sha256 = NEW.sha256 AND occurred_at IS NOT NULL;
+END;
+-- A purge clears the text, and with it the day, before it drops the facts. Whichever goes first
+-- still finds the other.
+CREATE TRIGGER text_cleared AFTER UPDATE ON document_text
+WHEN OLD.occurred_at IS NOT NULL AND NEW.occurred_at IS NULL
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'texts', substr(OLD.occurred_at, 1, 10) || ' ' || chat FROM message_facts
+  WHERE sha256 = NEW.sha256;
+END;
+CREATE TRIGGER text_removed AFTER DELETE ON message_facts
+BEGIN
+  INSERT INTO item_changes (area, key)
+  SELECT 'texts', substr(occurred_at, 1, 10) || ' ' || OLD.chat FROM document_text
+  WHERE sha256 = OLD.sha256 AND occurred_at IS NOT NULL;
+END;
+CREATE TRIGGER transaction_added AFTER INSERT ON transactions
+BEGIN INSERT INTO item_changes (area, key) VALUES ('money', NEW.id); END;
+CREATE TRIGGER transaction_changed AFTER UPDATE ON transactions
+WHEN NEW.posted_at IS NOT OLD.posted_at OR NEW.amount_cents IS NOT OLD.amount_cents
+  OR NEW.currency IS NOT OLD.currency OR NEW.description IS NOT OLD.description
+  OR NEW.category IS NOT OLD.category OR NEW.account_id IS NOT OLD.account_id
+BEGIN INSERT INTO item_changes (area, key) VALUES ('money', NEW.id); END;
+CREATE TRIGGER transaction_removed AFTER DELETE ON transactions
+BEGIN INSERT INTO item_changes (area, key) VALUES ('money', OLD.id); END;
+
+CREATE TABLE things_todo_now (
+  todo_id TEXT PRIMARY KEY CHECK (length(todo_id) > 0),
+  item_json TEXT NOT NULL CHECK (json_valid(item_json)),
+  gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0, 1))
+);
+CREATE TRIGGER todo_added AFTER INSERT ON things_todo_now
+BEGIN INSERT INTO item_changes (area, key) VALUES ('todos', NEW.todo_id); END;
+CREATE TRIGGER todo_changed AFTER UPDATE ON things_todo_now
+WHEN NEW.item_json IS NOT OLD.item_json OR NEW.gone IS NOT OLD.gone
+BEGIN INSERT INTO item_changes (area, key) VALUES ('todos', NEW.todo_id); END;
+
+CREATE TABLE changes_awaited (
+  area TEXT NOT NULL,
+  key TEXT NOT NULL,
+  PRIMARY KEY (area, key)
+);
+CREATE TABLE change_feed (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  feed_id TEXT NOT NULL CHECK (length(feed_id) = 36)
+);
+INSERT INTO change_feed (id, feed_id)
+SELECT 1, substr(hex, 1, 8) || '-' || substr(hex, 9, 4) || '-4' || substr(hex, 14, 3) || '-8'
+  || substr(hex, 18, 3) || '-' || substr(hex, 21, 12)
+FROM (SELECT lower(hex(randomblob(16))) AS hex);
+
+CREATE TABLE sync_runs (
+  connector TEXT PRIMARY KEY CHECK (length(connector) > 0),
+  started_at TEXT NOT NULL,
+  synced_at TEXT,
+  caught_up INTEGER NOT NULL DEFAULT 0 CHECK (caught_up IN (0, 1)),
+  first_seq INTEGER,
+  off INTEGER NOT NULL DEFAULT 0 CHECK (off IN (0, 1))
+);
+INSERT INTO sync_runs (connector, started_at, synced_at, caught_up, first_seq)
+SELECT connector, updated_at, updated_at,
+  NOT EXISTS (SELECT 1 FROM accounts WHERE backfill_pending = 1),
+  (SELECT COALESCE(max(seq), 0) FROM item_changes)
+FROM cursors WHERE connector = 'simplefin' AND stream = 'transactions';
+`,
+  // v30: whether a mail held characters that hide text (ADR 0026). They are taken out of the stored
+  // text, so only the sync that parsed the mail can tell. NULL is a mail stored before this.
+  `
+ALTER TABLE mail_message_facts ADD COLUMN hidden_text INTEGER CHECK (hidden_text IN (0, 1));
+`,
+  // v31: what core knows of each open conversation. A row, with the names and the mark under it, is
+  // there only while the owner's signed choice opens the conversation. `history` says whether it was
+  // read from its start: conversations indexed before this version are read once more, which stores
+  // nothing twice. `message_people.name` is a label from the owner's contacts and decides nothing.
+  // `message_removed` lists the messages the owner deleted or unsent, so that a conversation that is
+  // closed and opened again gets every other text back. `message_facts.mac_rowid` is the message's row
+  // in chat.db, which says in which order the messages reached the Mac; it is null for what was
+  // stored before. `message_clears` holds what the owner sorted in eido, how far they had seen the
+  // conversation then (its newest text, and the last row read from the Mac), and the owed replies
+  // that closed with it.
+  // `item_changes` names a day of texts by its chat, whose id holds a phone number, so a conversation
+  // that closes leaves the list, and nobody is told that its days are gone. Its days are listed again
+  // once the gate says who is in it: until then nobody is given them. A new name in the owner's
+  // contacts is a label, and no change of a text. A day listed then, or by a text that came before the
+  // conversation was read from its start, has a `changed_at` of 0: it was there before, so no
+  // caller is given an old one as news.
+  `
+ALTER TABLE message_facts ADD COLUMN mac_rowid INTEGER;
+CREATE TABLE message_chats (
+  chat TEXT PRIMARY KEY CHECK (length(chat) > 0),
+  history TEXT NOT NULL CHECK (history IN ('waiting', 'reading', 'done')),
+  is_group INTEGER CHECK (is_group IN (0, 1)),   -- NULL until the gate has said who is in it
+  title TEXT,
+  service TEXT
+);
+INSERT INTO message_chats (chat, history)
+  SELECT chat, 'waiting' FROM message_facts UNION SELECT chat, 'waiting' FROM message_answers;
+CREATE TABLE message_people (
+  chat TEXT NOT NULL REFERENCES message_chats(chat) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  handle TEXT NOT NULL,
+  name TEXT,
+  PRIMARY KEY (chat, position)
+);
+CREATE TABLE message_removed (guid TEXT PRIMARY KEY);
+CREATE TABLE message_clears (
+  chat TEXT PRIMARY KEY REFERENCES message_chats(chat) ON DELETE CASCADE,
+  through_at TEXT NOT NULL,
+  through_rowid INTEGER NOT NULL,
+  dismissed_json TEXT NOT NULL CHECK (json_valid(dismissed_json))
+);
+DELETE FROM item_changes
+  WHERE area = 'texts' AND substr(key, 12) NOT IN (SELECT chat FROM message_chats);
+DROP TRIGGER text_added;
+CREATE TRIGGER text_added AFTER INSERT ON message_facts
+BEGIN
+  INSERT INTO item_changes (area, key, changed_at)
+  SELECT 'texts', substr(occurred_at, 1, 10) || ' ' || NEW.chat,
+    CASE WHEN EXISTS (
+      SELECT 1 FROM message_chats WHERE chat = NEW.chat AND history = 'done'
+    ) THEN NULL ELSE 0 END
+  FROM document_text WHERE sha256 = NEW.sha256 AND occurred_at IS NOT NULL;
+END;
+CREATE TRIGGER chat_named AFTER UPDATE ON message_chats
+WHEN OLD.is_group IS NULL AND NEW.is_group IS NOT NULL
+BEGIN
+  INSERT INTO item_changes (area, key, changed_at)
+  SELECT DISTINCT 'texts', substr(t.occurred_at, 1, 10) || ' ' || f.chat, 0
+  FROM message_facts f JOIN document_text t ON t.sha256 = f.sha256
+  WHERE f.chat = NEW.chat AND t.occurred_at IS NOT NULL ORDER BY 2;
+END;
+CREATE TRIGGER chat_closed AFTER DELETE ON message_chats
+BEGIN
+  DELETE FROM item_changes WHERE area = 'texts' AND substr(key, 12) = OLD.chat;
+  DELETE FROM changes_awaited WHERE area = 'texts' AND substr(key, 12) = OLD.chat;
+END;
+`,
+  // v32: a removed text leaves the search index at once, where it otherwise stays readable in the
+  // file until its segment is merged. The option is stored in the index. The rebuild drops what was
+  // removed before it, and matches the index to the rows after the VACUUM in `openIndex`.
+  `
+INSERT INTO document_fts(document_fts, rank) VALUES ('secure-delete', 1);
+INSERT INTO document_fts(document_fts) VALUES ('rebuild');
+`,
+  // v33: the reply that each thread has in the gate. `obligation_id` is null for a text that answers
+  // a conversation without an owed reply. `chat` is set for a text conversation, whose row goes when
+  // it closes, for its thread key holds the other person's number. The table was made by the first
+  // draft before, so an older file may have none.
+  `
+CREATE TABLE IF NOT EXISTS reply_drafts (
+  thread_key TEXT PRIMARY KEY,
+  obligation_id INTEGER NOT NULL,
+  intent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+ALTER TABLE reply_drafts RENAME TO reply_drafts_v32;
+CREATE TABLE reply_drafts (
+  thread_key TEXT PRIMARY KEY,
+  chat TEXT REFERENCES message_chats(chat) ON DELETE CASCADE,
+  obligation_id INTEGER,
+  intent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX reply_drafts_chat ON reply_drafts(chat) WHERE chat IS NOT NULL;
+WITH drafts AS (
+  SELECT *, CASE WHEN json_valid(thread_key) AND json_extract(thread_key, '$[0]') = 'messages'
+    THEN substr(json_extract(thread_key, '$[2]'), length('messages:') + 1) END AS chat
+  FROM reply_drafts_v32
+)
+INSERT INTO reply_drafts (thread_key, chat, obligation_id, intent_id, created_at)
+  SELECT thread_key, chat, obligation_id, intent_id, created_at FROM drafts
+  WHERE chat IS NULL OR chat IN (SELECT chat FROM message_chats);
+DROP TABLE reply_drafts_v32;
+`,
+  // v34: clearing the inbox. The first four tables are a copy of what the mailboxes said at the last
+  // read, and each read replaces its account's rows: every inbox message, the names of the owner's
+  // own labels and folders, and who the mail filed there is from. The next two hold what the owner
+  // changed, by group id and by sender address in lower case; a sender with no group stays in the
+  // inbox. `catch_up_guesses` is the local model's answer per sender, and `catch_up_batches` the
+  // batches proposed to the gate, to read the inbox again once one has changed it.
+  `
+CREATE TABLE catch_up_reads (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  uid_validity TEXT,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (source, mailbox_id)
+);
+CREATE TABLE catch_up_entries (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,              -- the UID, or the place in Gmail's list
+  entry_id TEXT,                     -- what the gate knows the message by; NULL: it has no such id
+  source_ref TEXT NOT NULL,          -- documents.source_ref
+  thread_id TEXT,                    -- as the mailbox gave it, for mail that is not indexed
+  sender TEXT NOT NULL,              -- lower case; '' when it is not known
+  date TEXT,
+  unread INTEGER NOT NULL CHECK (unread IN (0, 1)),
+  starred INTEGER NOT NULL CHECK (starred IN (0, 1)),
+  PRIMARY KEY (source, mailbox_id, seq)
+) WITHOUT ROWID;
+CREATE TABLE catch_up_labels (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('label', 'folder')),
+  name TEXT NOT NULL,
+  PRIMARY KEY (source, mailbox_id, kind, name)
+) WITHOUT ROWID;
+CREATE TABLE catch_up_filed (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  PRIMARY KEY (source, mailbox_id, kind, name, entry_id)
+) WITHOUT ROWID;
+CREATE TABLE catch_up_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  is_on INTEGER CHECK (is_on IN (0, 1)),
+  change_json TEXT CHECK (change_json IS NULL OR json_valid(change_json))
+);
+CREATE TABLE catch_up_senders (
+  address TEXT PRIMARY KEY CHECK (length(address) > 0),
+  group_id TEXT,
+  set_at TEXT NOT NULL
+);
+CREATE TABLE catch_up_guesses (
+  address TEXT PRIMARY KEY CHECK (length(address) > 0),
+  version TEXT NOT NULL,             -- the prompt and the model that answered
+  category TEXT                      -- NULL: it was not sure
+);
+CREATE TABLE catch_up_batches (
+  intent_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,               -- the gate's state when last asked
+  seen TEXT,                         -- what the gate said then, to notice a stop or an undo
+  ended_at TEXT
+);
+`,
 ]
+
+/**
+ * The `application_id` the backup gives its copy of this file (infra/backup/copy-database.ts); the
+ * live file has none. "eido" in ASCII.
+ */
+export const COPY_MARK = 0x6569646f
+
+/**
+ * Gives the list of changes another name. For an older copy of the database: its numbers will be
+ * used again for other changes, so a place in the list as it was says nothing about this one.
+ */
+export function renewFeed(db: DatabaseSync): string {
+  const id = randomUUID()
+  db.prepare("UPDATE change_feed SET feed_id = ?").run(id)
+  return id
+}
 
 /** Open (or create) the index database and bring its schema to the current version. Idempotent. */
 export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
   const db = new DatabaseSync(path)
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA busy_timeout = 5000")
+  // What is deleted is overwritten with zeros, so a removed text cannot be read from the file.
+  db.exec("PRAGMA secure_delete = ON")
   const row = db.prepare("PRAGMA user_version").get()
   const version = Number(row?.["user_version"] ?? 0)
   if (version > SCHEMA_VERSION) {
@@ -611,6 +972,9 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
       `index schema version ${version} is newer than supported ${SCHEMA_VERSION}`
     )
   }
+  // Up to v31 it was not, and only a file written anew holds no trace of it. Outside a transaction,
+  // as VACUUM has to be; v32 follows, so a start that is stopped in between does it again.
+  if (version > 0 && version < 32) db.exec("VACUUM")
   // Each migration and its version bump commit together, so a failure leaves the previous version.
   for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
     db.exec("BEGIN")
@@ -622,6 +986,12 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
       db.exec("ROLLBACK")
       throw error
     }
+  }
+  if (
+    db.prepare("PRAGMA application_id").get()?.["application_id"] === COPY_MARK
+  ) {
+    renewFeed(db)
+    db.exec("PRAGMA application_id = 0")
   }
   return db
 }

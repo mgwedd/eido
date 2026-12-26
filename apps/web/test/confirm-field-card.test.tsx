@@ -219,6 +219,13 @@ describe("confirmFieldIntent API", () => {
   }
   const down = () => Promise.reject(new Error("network error"))
   const confirm = () => confirmFieldIntent(prepared(), CONFIRM_ARGS)
+  const lapsed = () =>
+    Promise.resolve(
+      Response.json(
+        { code: "lapsed", message: "It waited too long." },
+        { status: 409 }
+      )
+    )
 
   test("keeps the answer, then closes the question that was on screen", async () => {
     const asked = answers({})
@@ -272,6 +279,20 @@ describe("confirmFieldIntent API", () => {
       ok: false,
       error: { code: "network", message: "No connection to your Mac." },
     })
+  })
+
+  test("a question that lapsed after core took the value is answered all the same", async () => {
+    answers({ decision: lapsed })
+    expect((await confirm()).ok).toBe(true)
+  })
+
+  test("one that lapsed before that keeps nothing and says so", async () => {
+    const asked = answers({ nonce: lapsed })
+    expect(await confirm()).toMatchObject({
+      ok: false,
+      error: { code: "lapsed", message: "It waited too long." },
+    })
+    expect(asked).toHaveLength(1)
   })
 
   test("handles gate decision failing with 500", async () => {

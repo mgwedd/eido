@@ -35,7 +35,13 @@ afterEach(() => {
 /** Signs `before`, then closes it to `after` without a signature. */
 function closes<T>(table: OwnerTable<T>, before: T, after: T): void {
   gate.set(table, before)
+  // Another screen waits for the passkey meanwhile, to sign what is being closed.
+  const waiting = gate.sign(table.prepare(gate.db, before))
   table.narrow(gate.db, after)
+  expect(table.approved(gate.db)).toEqual(after)
+  expect(() =>
+    table.set(gate.db, before, { config: WEBAUTHN, request: waiting })
+  ).toThrow("control approval refused")
   expect(table.approved(gate.db)).toEqual(after)
   gate.stop()
   gate.start()
@@ -335,6 +341,15 @@ describe("invariant: what the owner closed on a setting stays closed", () => {
       conversations: ["chat-b"],
     })
     expect(driveSettings.approved(gate.db)).toEqual({ folders: [] })
+  })
+
+  it("leaves an approval that waits for another setting as it is", () => {
+    const folders = { folders: [{ id: "one", name: "One", token: "TOKENone" }] }
+    gate.set(messagesAllowlist, { conversations: ["chat-a"] })
+    const waiting = gate.sign(driveSettings.prepare(gate.db, folders))
+    messagesAllowlist.narrow(gate.db, { conversations: [] })
+    driveSettings.set(gate.db, folders, { config: WEBAUTHN, request: waiting })
+    expect(driveSettings.approved(gate.db)).toEqual(folders)
   })
 
   it("is not used when it holds more than was signed, even if the gate wrote it", () => {

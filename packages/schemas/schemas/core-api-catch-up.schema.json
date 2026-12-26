@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCatchUp",
+  "description": "Response of GET /catch-up: the whole inbox of the owner's mail accounts, sorted so it can be cleared in one approval. Names, addresses and subjects are untrusted text.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": ["none", "reading", "sorting", "ready"],
+      "description": "none: no inbox was read yet, or no mail account is connected. sorting: the groups can already be used; what the local model still has to place is in unsure."
+    },
+    "progress": {
+      "description": "While reading or sorting.",
+      "oneOf": [
+        {
+          "title": "CoreApiCatchUpProgress",
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["done", "total"],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "readAt": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "accounts": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "title": "CoreApiCatchUpAccount",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          },
+          "source": {
+            "type": "string",
+            "enum": ["gmail", "proton"]
+          },
+          "inbox": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unread": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "description": "needs_setup: the owner has to approve the connector's new setup first.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": ["unreachable", "needs_setup"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id", "source", "inbox", "unread", "problem"],
+        "additionalProperties": false
+      }
+    },
+    "replies": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Threads and texts that wait for an answer: GET /mail needsReply lists them."
+    },
+    "groups": {
+      "type": "array",
+      "maxItems": 60,
+      "items": {
+        "$ref": "core-api-catch-up-group.schema.json"
+      }
+    },
+    "labels": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "description": "The labels and folders the accounts already have, for the picker."
+    }
+  },
+  "required": [
+    "state",
+    "progress",
+    "readAt",
+    "accounts",
+    "replies",
+    "groups",
+    "labels"
+  ],
+  "additionalProperties": false
+}

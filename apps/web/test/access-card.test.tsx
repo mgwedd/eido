@@ -321,6 +321,22 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
 })
 
+test("a link with only a party shows what it may do with each sender", async () => {
+  openGate(
+    accessView({
+      rules: accessRules({
+        lines: [{ party: "eido", thing: "group:rowan-hale", act: 0 }],
+      }),
+    })
+  )
+  await show({ party: "eido" })
+  const labels = [
+    ...container.querySelectorAll('[data-column="thing"][data-node]'),
+  ].map((node) => node.getAttribute("aria-label"))
+  expect(labels).toContain("Rowan Hale, Changes nothing")
+  expect(labels).toContain("Email, Some without asking")
+})
+
 test.each(["card", "full"] as const)(
   "a link to a rule opens that rule at %s size, and the new defaults stay a press away",
   async (size) => {

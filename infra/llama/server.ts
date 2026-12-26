@@ -59,7 +59,7 @@ export const baseUrl = (port: number): string => `http://${LOOPBACK}:${port}`
 export type HttpResponse = { status: number; json: () => Promise<unknown> }
 export type Fetch = (
   url: string,
-  init?: { method: "POST"; body: string }
+  init?: { method?: "POST"; body?: string; signal?: AbortSignal }
 ) => Promise<HttpResponse>
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

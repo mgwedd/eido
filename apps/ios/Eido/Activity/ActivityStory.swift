@@ -137,7 +137,7 @@ enum ActivityHistoryWords {
     static func words(_ step: ActivityStep) -> String {
         let isYours = step.actor == "approver" || step.actor == "owner"
         switch step.to {
-        case "proposed": return step.reason == "edited" ? "Your edit" : "Suggested"
+        case "proposed": return step.reason == "edited" ? "Your edit" : step.reason == "renewed" ? "You asked for it again" : "Suggested"
         case "pending": return "Asked for your approval"
         case "approved": return isYours ? "You approved it" : "Allowed by your rules"
         case "rejected": return rejected(step.reason, isYours: isYours, actor: step.actor)
@@ -151,6 +151,7 @@ enum ActivityHistoryWords {
             case "hash_mismatch": return "Blocked, it had been altered"
             case "closed": return closed
             case "already_again": return askedAgain
+            case let reason? where lapses[reason] != nil: return lapses[reason] ?? ""
             default: return "Did not go through"
             }
         default: return step.to.prefix(1).uppercased() + step.to.dropFirst()
@@ -169,12 +170,21 @@ enum ActivityHistoryWords {
     private static let closed = "Your rules no longer let this be done, so eido let it go"
     private static let askedAgain = "Asked for again meanwhile, so eido let this one go"
 
+    /// Why its time was up.
+    private static let lapses = [
+        "lapsed_waited": "It waited too long, so eido let it go",
+        "lapsed_event_began": "The event has begun, so eido let it go",
+        "lapsed_moved_on": "The conversation moved on, so eido let it go",
+        "lapsed_approval_old": "It could not run within a day of your approval, so eido let it go",
+    ]
+
     private static func rejected(_ reason: String?, isYours: Bool, actor: String) -> String {
         switch reason {
         case "edited": return "Replaced by your edit"
         // One that the rules never allowed did not wait first.
         case "closed": return actor == "policy" ? "Not allowed by your rules" : closed
         case "already_again": return askedAgain
+        case let reason? where lapses[reason] != nil: return lapses[reason] ?? ""
         case "todo_completed": return "Already done in Things, so eido let it go"
         case "todo_canceled": return "Already cancelled in Things, so eido let it go"
         case "reminder_completed": return "Already done in Apple Reminders, so eido let it go"

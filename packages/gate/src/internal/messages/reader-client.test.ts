@@ -17,6 +17,8 @@ import {
 } from "./fake-messages-reader.test-support"
 import {
   MessagesReaderError,
+  NAMES_MAX_HANDLES,
+  READER_MAX_REQUEST_BYTES,
   READER_MAX_RESPONSE_BYTES,
   createMessagesReader,
 } from "./reader-client"
@@ -217,6 +219,122 @@ unix("the Messages reader client", () => {
       "invalid_request"
     )
     expect(reader.connections()).toBe(0)
+  })
+
+  const opOf = (request: unknown): unknown =>
+    typeof request === "object" && request !== null && "op" in request
+      ? request.op
+      : undefined
+  const handlesOf = (request: unknown): string[] =>
+    typeof request === "object" &&
+    request !== null &&
+    "handles" in request &&
+    Array.isArray(request.handles)
+      ? request.handles.map(String)
+      : []
+
+  test("gives the names of the asked handles, each asked once", async () => {
+    const reader = await fake(() =>
+      ok({
+        contacts: "granted",
+        names: [
+          { handle: "+15555550123", name: "Ada Example" },
+          { handle: "+15555550199", name: "Never Asked" },
+        ],
+      })
+    )
+    const client = createMessagesReader(reader.socketPath, TEST_OWNER_UID)
+    expect(
+      await client.names(["+15555550123", "+15555550123", "x@example.org"])
+    ).toEqual({
+      contacts: "granted",
+      names: new Map([["+15555550123", "Ada Example"]]),
+    })
+    expect(reader.requests).toEqual([
+      { op: "names", handles: ["+15555550123", "x@example.org"] },
+    ])
+  })
+
+  test("splits a long list of handles by count and by bytes, and stops at the most it asks", async () => {
+    const reader = await fake((request) =>
+      ok({
+        contacts: "granted",
+        names: handlesOf(request)
+          .slice(0, 1)
+          .map((handle) => ({ handle, name: "First Example" })),
+      })
+    )
+    const client = createMessagesReader(reader.socketPath, TEST_OWNER_UID)
+    const short = Array.from({ length: 4001 }, (_, i) => `h${String(i)}`)
+    const found = await client.names(short)
+    expect(reader.requests.map((r) => handlesOf(r).length)).toEqual([
+      2000, 2000, 1,
+    ])
+    expect(found === "outdated" ? [] : [...found.names.keys()]).toEqual([
+      "h0",
+      "h2000",
+      "h4000",
+    ])
+
+    reader.requests.length = 0
+    // 320 characters of three bytes each: 2000 of them are over the frame limit.
+    const wide = Array.from({ length: NAMES_MAX_HANDLES + 5 }, (_, i) =>
+      String(i).padEnd(320, "\u4e00")
+    )
+    await client.names(wide)
+    const sizes = reader.requests.map((r) =>
+      Buffer.byteLength(JSON.stringify(r), "utf8")
+    )
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(READER_MAX_REQUEST_BYTES)
+    expect(reader.requests.flatMap(handlesOf)).toEqual(
+      wide.slice(0, NAMES_MAX_HANDLES)
+    )
+  }, 30_000)
+
+  test("without the Contacts permission there are no names, and one request says so", async () => {
+    const reader = await fake(() => ok({ contacts: "denied", names: [] }))
+    const client = createMessagesReader(reader.socketPath, TEST_OWNER_UID)
+    const handles = Array.from({ length: 2001 }, (_, i) => `h${String(i)}`)
+    expect(await client.names(handles)).toEqual({
+      contacts: "denied",
+      names: new Map(),
+    })
+    expect(reader.requests).toHaveLength(1)
+  })
+
+  test("a reader older than the requests is outdated, not failed", async () => {
+    const reader = await fake((request) =>
+      opOf(request) === "status"
+        ? ok({ buildSha256: "d".repeat(64), fullDiskAccess: true })
+        : { json: { ok: false, code: "invalid_request" } }
+    )
+    const client = createMessagesReader(reader.socketPath, TEST_OWNER_UID)
+    expect(await client.names(["+15555550123"])).toBe("outdated")
+    // With nobody to name, the status says it.
+    expect(await client.names([])).toBe("outdated")
+    expect(await client.askContacts()).toBe("outdated")
+    // An operation every reader knows is still refused as before.
+    expect(await failureOf(client.conversations())).toBe("invalid_request")
+  })
+
+  test("any other refusal of a names request is a failure", async () => {
+    const reader = await fake(() => ({
+      json: { ok: false, code: "unavailable" },
+    }))
+    const client = createMessagesReader(reader.socketPath, TEST_OWNER_UID)
+    expect(await failureOf(client.names(["+15555550123"]))).toBe("unavailable")
+    expect(await failureOf(client.askContacts())).toBe("unavailable")
+  })
+
+  test("two asks for Contacts at once make one request, and a later one makes its own", async () => {
+    const reader = await fake(() => ok({ contacts: "granted" }))
+    const client = createMessagesReader(reader.socketPath, TEST_OWNER_UID)
+    expect(
+      await Promise.all([client.askContacts(), client.askContacts()])
+    ).toEqual(["granted", "granted"])
+    expect(reader.requests).toEqual([{ op: "ask_contacts" }])
+    await client.askContacts()
+    expect(reader.requests).toHaveLength(2)
   })
 
   test("never sends a request over 1 MiB", async () => {

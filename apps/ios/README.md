@@ -79,7 +79,7 @@ A card whose routes an older eido does not have says that it could not be loaded
 
 After an unlock the chat reads the most recent thread back from core and goes on with it. Restored answers show their text only: core keeps no citations, counts or follow-ups with a stored turn. Signing in to a Google account opens Google's page in the browser, because Google allows no sign-in inside an app's own view, and ends in the web app.
 
-Core takes the gate's `eido_web_session` cookie, which the app gets at sign-in, as the owner's assertion (ADR 0010, #1330), so nothing more has to be configured.
+Core takes the gate's `eido_web_session` cookie, which the app gets at sign-in, as the owner's assertion (ADR 0010, #1330), so nothing more has to be configured. Core asks the gate every few seconds whether the session still runs: signing out or removing this iPhone ends what the app can ask of core, a streamed answer included. If the gate can't be reached, core refuses.
 
 ## Recovery
 

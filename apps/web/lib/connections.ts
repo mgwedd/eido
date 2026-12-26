@@ -119,11 +119,10 @@ const works = (status: string): Standing => ({
 const MESSAGES_REASONS: Readonly<
   Record<NonNullable<ConnectionsData["gate"]["messagesReader"]>, string>
 > = {
-  not_configured:
-    "Messages is not set up on the Mac. Set EIDO_MESSAGES_READER_SOCKET there.",
+  not_configured: "The Messages reader is not installed on the Mac.",
   unreachable: "The Messages reader on the Mac is not answering.",
   no_full_disk_access:
-    "The Messages reader has no Full Disk Access. Grant it on the Mac in System Settings › Privacy & Security.",
+    "The Messages reader has no Full Disk Access on the Mac.",
   ready: "",
 }
 

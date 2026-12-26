@@ -6,11 +6,12 @@ import type {
   GateAssistantAskAnswer,
 } from "@eido/schemas"
 import { accessLayers } from "../access/layers"
+import { CHAT_A } from "../messages/fake-messages-reader.test-support"
 import { setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ANSWER_MAX_BYTES, ASK_TIMEOUT_MS, askLocal } from "./answers"
 import { ArgumentError } from "./args"
-import { contextOf, openRules } from "./rules.test-support"
+import { contextOf, openConversations, openRules } from "./rules.test-support"
 import { WorkUnavailable } from "./work"
 import type { AssistantWork, WorkJob } from "./work"
 
@@ -590,6 +591,29 @@ describe("what an answer drew on, against the owner's rules", () => {
     expect(
       await ask(answered("$4,200"), { lines: [open(100, ["amounts"])] })
     ).toEqual({ outcome: "withheld", reason: "sensitive" })
+  })
+
+  it("invariant: withholds one from texts when the owner changed which conversations are open meanwhile", async () => {
+    const used = mail({ area: "texts", id: "t1", addresses: ["+15555550123"] })
+    const rules = { lines: [open(100, [], "texts"), open(100)] }
+    const answer = (source: Used, change: boolean) => {
+      const context = asking(
+        {
+          ...answering(answered(text)).work,
+          ask: () => {
+            if (change)
+              openConversations(context.db, { conversations: [CHAT_A] })
+            return Promise.resolve(answered(text, source)())
+          },
+        },
+        rules
+      )
+      return askLocal({ question: "q" }, context)
+    }
+    expect(await answer(used, false)).toMatchObject({ outcome: "ok" })
+    expect(await answer(used, true)).toEqual(notOpen)
+    // It says nothing of a mail.
+    expect(await answer(mail(), true)).toMatchObject({ outcome: "ok" })
   })
 
   it("takes the rules in force when the answer comes, not when it was asked", async () => {

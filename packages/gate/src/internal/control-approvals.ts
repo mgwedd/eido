@@ -12,6 +12,9 @@ import {
   captureControlAssertion,
   controlTransaction,
 } from "./control-checkpoint"
+import { apiError } from "./http"
+import type { Reply } from "./http"
+import { CHALLENGE_TTL_MS } from "./nonces"
 import {
   assertionType,
   checkCeremony,
@@ -42,6 +45,47 @@ export type ControlApprovalRequest = {
 }
 export type ControlAuthorization = { config: WebAuthnConfig; request: unknown }
 
+/** Why a prepared change can no longer be applied, though nothing is wrong with its signature. */
+type StaleReason = "too old" | "something changed since"
+
+const STALE_MESSAGES = {
+  "too old":
+    "this was asked for more than 5 minutes ago, so nothing was changed; ask for it again",
+  "something changed since":
+    "something changed after this was asked for, so it was not done; look at it and ask again",
+} as const satisfies Record<StaleReason, string>
+
+/** A prepared change that waited too long, or whose setting moved on. The owner can ask again. */
+export class ControlApprovalStale extends Error {
+  readonly reply: string
+  constructor(reason: StaleReason) {
+    super(`control approval refused: ${reason}`)
+    this.name = "ControlApprovalStale"
+    this.reply = STALE_MESSAGES[reason]
+  }
+}
+
+/** The answer to a refused signed change: that it has to be asked for again, or `otherwise`. */
+export function controlRefusal(error: unknown, otherwise: Reply): Reply {
+  return error instanceof ControlApprovalStale
+    ? apiError(409, "stale", error.reply)
+    : otherwise
+}
+
+/**
+ * Ends every prepared change of a target that was not applied yet, signed or not. Whatever closes
+ * or removes something calls this, so that no signature made before it can open it again.
+ */
+export function endPreparedChanges(
+  db: DatabaseSync,
+  purpose: ControlPurpose,
+  target: string
+): void {
+  db.prepare(
+    "UPDATE control_approvals SET superseded_at = ? WHERE purpose = ? AND target = ? AND used_at IS NULL AND superseded_at IS NULL"
+  ).run(new Date().toISOString(), purpose, target)
+}
+
 /** Browser challenge for an already prepared signed control change. */
 export function controlApprovalChallenge(
   prepared: PreparedControlApproval
@@ -55,19 +99,10 @@ export function controlApprovalChallenge(
   )
 }
 
-/** Makes every unused ceremony for this target worthless. */
-export function supersedePrepared(
-  db: DatabaseSync,
-  purpose: ControlPurpose,
-  target: string,
-  now = new Date().toISOString()
-): void {
-  db.prepare(
-    "UPDATE control_approvals SET superseded_at = ? WHERE purpose = ? AND target = ? AND used_at IS NULL AND superseded_at IS NULL"
-  ).run(now, purpose, target)
-}
-
-/** Prepares a fresh control ceremony; replacing it invalidates any earlier card for this target. */
+/**
+ * Prepares a fresh control ceremony; replacing it invalidates any earlier card for this target. It
+ * can be applied for CHALLENGE_TTL_MS, once, and until something closes the same target.
+ */
 export function prepareControlApproval(
   db: DatabaseSync,
   purpose: ControlPurpose,
@@ -79,7 +114,7 @@ export function prepareControlApproval(
     const nonce = randomBytes(32).toString("base64url")
     const hash = payloadHash(payload)
     const now = new Date().toISOString()
-    supersedePrepared(db, purpose, target, now)
+    endPreparedChanges(db, purpose, target)
     db.prepare(
       "INSERT INTO control_approvals (id, purpose, target, payload_hash, nonce, issued_at) VALUES (?, ?, ?, ?, ?, ?)"
     ).run(id, purpose, target, hash, nonce, now)
@@ -121,6 +156,11 @@ function request(value: unknown): ControlApprovalRequest | undefined {
   }
 }
 
+/** The credential id a signed change names. It counts only once `withControlApproval` accepted it. */
+export const signerOf = (
+  authorization: ControlAuthorization
+): string | undefined => request(authorization.request)?.assertion.credentialId
+
 const refused = (): never => {
   throw new Error("control approval refused")
 }
@@ -149,10 +189,15 @@ export function withControlApproval<T>(
       row["target"] !== target ||
       row["payload_hash"] !== hash ||
       row["nonce"] !== signed.nonce ||
-      row["used_at"] !== null ||
-      row["superseded_at"] !== null
+      row["used_at"] !== null
     )
       return refused()
+    if (row["superseded_at"] !== null)
+      throw new ControlApprovalStale("something changed since")
+    // As long as a sign-in challenge. A clock that was set back does not make it younger.
+    const age = Date.now() - Date.parse(String(row["issued_at"]))
+    if (Math.abs(age) > CHALLENGE_TTL_MS)
+      throw new ControlApprovalStale("too old")
     const assertion = signed.assertion
     const authBytes = fromBase64url(assertion.authenticatorData)
     const clientBytes = fromBase64url(assertion.clientDataJSON)

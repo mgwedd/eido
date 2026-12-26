@@ -20,10 +20,13 @@ afterEach(() => {
   container.remove()
 })
 
+// The hook looks a turn after the page changed, which it is told a turn late itself. On a busy
+// machine all of that can come due at once, so each turn is waited for and not only some time.
 const settle = (action: () => void = () => undefined) =>
   act(async () => {
     action()
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    for (const wait of [10, 0, 0, 0])
+      await new Promise((resolve) => setTimeout(resolve, wait))
   })
 const find = (label: string): HTMLElement => {
   const found = [

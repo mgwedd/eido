@@ -12,7 +12,7 @@ import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
 import { ApprovalAbout, ApprovalNotes } from "@/components/approval-about"
 import { AskedBy, WhyItWaits } from "@/components/approval-parts"
-import { Exact } from "@/components/exact"
+import { Exact, ExactTitle } from "@/components/exact"
 import { ApprovalBody } from "@/components/queue-bodies"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
@@ -38,7 +38,7 @@ import {
 } from "@/lib/queue/batch"
 import { buildCard, type CardView } from "@/lib/queue/card"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
-import { exact } from "@/lib/replies/plain"
+import { exactTitle } from "@/lib/replies/plain"
 import { pendingLabel, type PendingIntent } from "@/lib/today"
 
 /** One change as reviewed: the gate's prepared approval and the fields read from its payload. */
@@ -55,8 +55,8 @@ export function readReviewed(
   now: Date,
   todos: ThingsTodos
 ): Reviewed | undefined {
-  const view = buildCard(prepared.kind, prepared.payload, now)
-  return view && { prepared, view, name: exact(itemName(view, todos)) }
+  const view = buildCard(prepared.kind, prepared.payload, now, prepared)
+  return view && { prepared, view, name: exactTitle(itemName(view, todos)) }
 }
 
 /** On what takes the focus at each step, so that a press is never followed by nothing. */
@@ -101,7 +101,7 @@ export function Selection({
                     onCheckedChange={(next) => onToggle(intent.id, next)}
                   />
                 }
-                title={<Exact>{title}</Exact>}
+                title={<ExactTitle>{title}</ExactTitle>}
                 detail={
                   <>
                     <span className="block">
@@ -111,7 +111,9 @@ export function Selection({
                     !here ||
                     (!joins && chosen.length < mostWith(chosen)) ? (
                       <span className="block">
-                        {alone ? aloneText(intent) : apartText(intent, passkey)}
+                        {alone
+                          ? aloneText(intent)
+                          : apartText(intent, chosen, passkey)}
                       </span>
                     ) : null}
                   </>
@@ -161,7 +163,7 @@ export function ReviewedItem({
             {...(changed ? BATCH_FOCUS : {})}
             className="text-base font-semibold break-words outline-none"
           >
-            <Exact>{view.title}</Exact>
+            <ExactTitle>{view.title}</ExactTitle>
           </h3>
         </div>
         {changed ? (
@@ -258,7 +260,7 @@ export function BatchResults({
                 />
               }
               title={<bdi>{item(intentId)?.name}</bdi>}
-              detail={itemText(execution)}
+              detail={itemText(execution, item(intentId)?.prepared.kind)}
             />
           </li>
         ))}

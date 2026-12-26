@@ -59,8 +59,9 @@ export interface RoutedClientDeps {
 }
 
 /** A step answered, but not with a usable reply. `code` is the fixed reason word the log gets. */
-class ReplyRejectedError extends Error {
-  readonly code: "empty_reply" | "invalid_json" | "schema_mismatch"
+export class ReplyRejectedError extends Error {
+  readonly code:
+    "empty_reply" | "invalid_json" | "schema_mismatch" | "truncated"
 
   constructor(code: ReplyRejectedError["code"]) {
     super(`the provider's reply was rejected: ${code}`)
@@ -119,7 +120,10 @@ const mayAsk = (vendor: string, opts: CompleteOptions | undefined): boolean =>
  * not JSON or does not match the schema. A request with no schema takes free text, so only
  * emptiness is checked.
  */
-function checkReply(reply: InferenceResult, req: InferenceRequest): void {
+export function checkReply(
+  reply: InferenceResult,
+  req: InferenceRequest
+): void {
   if (reply.text.trim() === "") throw new ReplyRejectedError("empty_reply")
   if (req.jsonSchema === undefined) return
   let value: unknown
@@ -387,7 +391,7 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
 }
 
 /** A short label for why a provider failed: a refusal reason, a gate error code, or the error's name. Never its message. */
-function reasonOf(error: unknown): string {
+export function reasonOf(error: unknown): string {
   if (error instanceof RemoteRequestRefusedError) return error.reason
   if (!(error instanceof Error)) return "unknown"
   return "code" in error && typeof error.code === "string"

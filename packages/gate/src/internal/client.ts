@@ -27,10 +27,13 @@ import {
   validateGateEnrolmentCode,
   validateGateIntentHistory,
   validateGateIntentStatus,
+  validateGateMailEntries,
   validateGateMailFlagList,
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
+  validateGateMailSortListSaved,
+  validateGateMessagesPeople,
   validateGateMessagesPresent,
   validateGateMessagesSyncPage,
   validateGatePasskeyList,
@@ -49,6 +52,7 @@ import {
   validateGateThingsTodoItem,
   validateGateThingsTodoList,
   validateGateWebSessionKey,
+  validateGateWebSessionLive,
 } from "@eido/schemas"
 import type {
   GateAppleCalendarList,
@@ -65,8 +69,12 @@ import type {
   GateIntentHistory,
   GateIntentProposal,
   GateIntentStatus,
+  GateMailEntries,
   GateMailFlagList,
   GateMailFolderState,
+  GateMailSortList,
+  GateMailSortListSaved,
+  GateMessagesPeople,
   GateMessagesPresent,
   GateMessagesPresentRequest,
   GateMessagesSyncPage,
@@ -81,6 +89,7 @@ import type {
   GateSettingsView,
   GateToolCallAuditRequest,
   GateWebSessionKey,
+  GateWebSessionLive,
   GateThingsAreaItem,
   GateThingsProjectItem,
   GateThingsTodoItem,
@@ -145,7 +154,8 @@ export type IntentProposal = Omit<GateIntentProposal, "intent"> & {
 export type IntentClient = {
   /**
    * Resolves for a stored intent, including one policy refused (state rejected). A change the
-   * owner's rules let run by itself has run by then. GateUnconfirmedError when it is not known
+   * owner's rules let run by itself has run by then. With a `requestKey`, proposing the same thing
+   * again after a lost answer resolves with that intent. GateUnconfirmedError when it is not known
    * whether the gate has the proposal; a plain GateUnavailableError when it certainly does not.
    */
   propose: (proposal: IntentProposal) => Promise<GateProposeResult>
@@ -170,11 +180,16 @@ export type AuditClient = {
 export type Answer = { status: number; body: unknown }
 
 const DEFAULT_TIMEOUT_MS = 2000
+/**
+ * For what names up to 20,000 messages: the gate checks and hashes the list, and holds each sender
+ * on it to the owner's rules, before it answers.
+ */
+const SORT_TIMEOUT_MS = 30_000
 
 /**
  * The gate runs what the owner's rules let go before it answers a proposal. Above the longest such
  * run: a Things change is three scripts (the item before, the change, the item after), each with
- * its own wait on the session bridge.
+ * its own wait on the session bridge. A text (45 s) and an inbox clearing (30 s) take less.
  */
 export const PROPOSE_TIMEOUT_MS = 120_000
 
@@ -275,8 +290,9 @@ export function expect<T>(
 const intentPath = (id: string) => `/intents/${encodeURIComponent(id)}`
 
 /**
- * Sends one proposal. 201 and 403 say what the gate stored, and any other status that it stored
- * nothing. A 201 that cannot be read and no answer at all say neither.
+ * Sends one proposal. 200 (stored before under its request key), 201 and 403 say what the gate
+ * stored, and any other status that it stored nothing. A 200 or 201 that cannot be read and no
+ * answer at all say neither.
  */
 async function sendProposal(
   options: Required<IntentClientOptions>,
@@ -290,7 +306,10 @@ async function sendProposal(
   } catch (error) {
     throw error instanceof NoAnswerError ? unconfirmed() : error
   }
-  if (answer.status === 201 && !validateGateProposeResult(answer.body).ok)
+  if (
+    (answer.status === 200 || answer.status === 201) &&
+    !validateGateProposeResult(answer.body).ok
+  )
     throw unconfirmed()
   return answer
 }
@@ -322,7 +341,7 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
       }
       return expect(
         answer,
-        [201, 403],
+        [200, 201, 403],
         validateGateProposeResult,
         "GateProposeResult"
       )
@@ -408,6 +427,12 @@ export type ProtonMailClient = {
   }>
   /** Message-IDs and read state since a `YYYY-MM-DD` day, newest first; the gate caps the list. */
   listFlags: (folder: string, since: string) => Promise<GateMailFlagList>
+  /** Who and where, for the messages of a folder from a UID on; the gate caps `limit` at 500. */
+  listEntries: (
+    folder: string,
+    fromUid: number,
+    limit: number
+  ) => Promise<GateMailEntries>
 }
 
 // Above the gate's own waits on Bridge, so the client never gives up on a read the gate is still
@@ -473,6 +498,46 @@ export function createProtonMailClient(
         [200],
         validateGateMailFlagList,
         "GateMailFlagList"
+      ),
+    listEntries: async (folder, fromUid, limit) => {
+      const query = new URLSearchParams({
+        fromUid: String(fromUid),
+        limit: String(limit),
+      })
+      return expect(
+        await call(
+          resolved,
+          "GET",
+          `${folderPath(folder)}/entries?${query.toString()}`
+        ),
+        [200],
+        validateGateMailEntries,
+        "GateMailEntries"
+      )
+    },
+  }
+}
+
+/** Hands the gate the messages an `email.sort` names; the intent then names the list by its hash. */
+export type MailSortClient = {
+  saveList: (list: GateMailSortList) => Promise<GateMailSortListSaved>
+}
+
+/** A client for POST /mail/sort/lists on the gate's data-plane listener at `socketPath`. */
+export function createMailSortClient(
+  options: IntentClientOptions
+): MailSortClient {
+  const resolved = {
+    socketPath: options.socketPath,
+    timeoutMs: options.timeoutMs ?? SORT_TIMEOUT_MS,
+  }
+  return {
+    saveList: async (list) =>
+      expect(
+        await call(resolved, "POST", "/mail/sort/lists", list),
+        [200, 201],
+        validateGateMailSortListSaved,
+        "GateMailSortListSaved"
       ),
   }
 }
@@ -565,25 +630,27 @@ export function createThingsClient(options: IntentClientOptions): ThingsClient {
 }
 
 export interface MessagesClient {
-  /** One page of the allowlisted conversations' messages since the request's cursor. */
+  /** One page of the open conversations' messages since the request's cursor. */
   sync: (
     request: GateMessagesSyncRequest,
     opts?: { timeoutMs?: number }
   ) => Promise<GateMessagesSyncPage>
-  /** The requested message guids that are still in an allowlisted conversation. */
+  /** The requested message guids that are still in an open conversation. */
   present: (request: GateMessagesPresentRequest) => Promise<GateMessagesPresent>
+  /** Who is in each open conversation, with their Contacts names. */
+  people: () => Promise<GateMessagesPeople>
 }
 
 /**
  * A client for the Messages read routes on the gate's data-plane listener at `socketPath`
- * (ADR 0017). The gate reads only conversations the owner signed into its allowlist.
+ * (ADR 0017). The gate reads only conversations that the owner's signed choice opens.
  */
 export function createMessagesClient(
   options: IntentClientOptions
 ): MessagesClient {
-  // Longer than the gate's 30 s wait on the reader, so the client never gives up on a read the
-  // gate is still waiting on (#914).
-  const timeoutMs = options.timeoutMs ?? 60_000
+  // Longer than the gate's waits on the reader, 30 s for the conversations and 30 s for the
+  // messages, so the client never gives up on a read the gate is still waiting on (#914).
+  const timeoutMs = options.timeoutMs ?? 75_000
   return {
     sync: async (request, opts) =>
       expect(
@@ -612,6 +679,18 @@ export function createMessagesClient(
         validateGateMessagesPresent,
         "GateMessagesPresent"
       ),
+    people: async () =>
+      expect(
+        await call(
+          { socketPath: options.socketPath, timeoutMs },
+          "POST",
+          "/messages/people",
+          {}
+        ),
+        [200],
+        validateGateMessagesPeople,
+        "GateMessagesPeople"
+      ),
   }
 }
 
@@ -623,7 +702,8 @@ export function createMessagesClient(
  * local model profiles by id, size and disk check, on the same terms. `inferenceCapabilities` is what
  * the owner may route off the Mac: the remote-eligible kinds, the vendors, whether each vendor has a
  * key (never the key) and the list limits. `webSessionKey` is the public key that verifies the owner's
- * `eido_web_session` cookie (#1330). `recordToolCall` appends one hash-only audit row per tool
+ * `eido_web_session` cookie (#1330), and `webSessionLive` says whether the session behind one still
+ * runs. `recordToolCall` appends one hash-only audit row per tool
  * call and rejects when the gate does not write it, so the caller can fail the call closed. Every call
  * rejects with GateRequestError on a refusal (503 when the stored limits do not verify) and with
  * GateUnavailableError when the gate cannot be reached.
@@ -635,6 +715,7 @@ export type SettingsClient = {
   inferenceCapabilities: () => Promise<GateInferenceCapabilities>
   models: () => Promise<GateSettingsModels>
   webSessionKey: () => Promise<GateWebSessionKey>
+  webSessionLive: (token: string) => Promise<GateWebSessionLive>
   recordToolCall: (
     entry: GateToolCallAuditRequest
   ) => Promise<GateAuditRecordResult>
@@ -689,6 +770,13 @@ export function createSettingsClient(
         [200],
         validateGateWebSessionKey,
         "GateWebSessionKey"
+      ),
+    webSessionLive: async (token) =>
+      expect(
+        await call(resolved, "POST", "/web-session/live", { token }),
+        [200],
+        validateGateWebSessionLive,
+        "GateWebSessionLive"
       ),
     recordToolCall: async (entry) =>
       expect(

@@ -24,7 +24,7 @@ import { GMAIL_CONNECTOR } from "./internal/gmail-writers"
 import { APNS_KEY, isApnsKey } from "./internal/push-apns"
 import { APPLE_CONNECTOR } from "./internal/apple/apple-routes"
 import { THINGS_CONNECTOR } from "./internal/things/things-routes"
-import { MESSAGES_CONNECTOR } from "./internal/messages/routes"
+import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
 import type { Vault } from "./internal/vault/vault"
 import {
   createVault,
@@ -167,6 +167,7 @@ const failureMessage = (reason: FlowFailure, label: string): string =>
     token_endpoint_unreachable: "Google's token endpoint could not be reached",
     token_endpoint_refused: "Google refused the authorization code",
     no_refresh_token: "Google returned no refresh token",
+    removed: `${label} was removed while the sign-in was open`,
     scope_not_granted: `The ${label} permission was not granted; tick it on the consent screen`,
   })[reason]
 

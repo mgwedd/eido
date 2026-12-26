@@ -7,6 +7,7 @@ import { writeQueueFor } from "../../db/write-queue"
 import { getCursor, ingestBatch } from "../../index/index"
 import type { DocumentHeadChange, IndexedDocument } from "../../index/index"
 import type { Parser } from "../../parsers/index"
+import { syncBegan, syncBehind, syncEnded, syncOff } from "../sync-runs"
 import { pdfText } from "../files/pdf"
 import { classifyFileMime, normalizeTextBody, TEXT } from "../files/reads"
 
@@ -16,7 +17,7 @@ import { classifyFileMime, normalizeTextBody, TEXT } from "../files/reads"
 // other clients not to poll. A folder that is no longer signed leaves the index on the next tick.
 
 export const PROTON_DRIVE = "proton-drive"
-const LIST_EVERY_MS = 6 * 60 * 60_000
+export const PROTON_DRIVE_LIST_EVERY_MS = 6 * 60 * 60_000
 const RETRY_AFTER_MS = 30 * 60_000
 /** Committed at a time, so a long first sync keeps what it has when it is cut short. */
 const BATCH_FILES = 20
@@ -235,11 +236,16 @@ export function createProtonDriveSync(deps: {
           [],
           indexed(folder).map((file) => removed(folder, file))
         )
+    if (signed.length === 0) return syncOff(db, PROTON_DRIVE)
     for (const folder of signed) {
       const { listedAt } = cursorOf(getCursor(db, PROTON_DRIVE, folder)?.cursor)
       const due =
-        listedAt === undefined || now() - Date.parse(listedAt) >= LIST_EVERY_MS
+        listedAt === undefined ||
+        now() - Date.parse(listedAt) >= PROTON_DRIVE_LIST_EVERY_MS
       if (!due || now() < (retryAt.get(folder) ?? 0)) continue
+      if (stopped) return
+      await syncBegan(db, PROTON_DRIVE)
+      if (listedAt === undefined) await syncBehind(db, PROTON_DRIVE)
       try {
         await syncFolder(folder)
         retryAt.delete(folder)
@@ -249,6 +255,15 @@ export function createProtonDriveSync(deps: {
         deps.log("proton_drive_sync_failed", { reason: word(error) })
       }
     }
+    if (stopped) return
+    // As far as the folder that was listed longest ago. One never listed keeps it catching up.
+    const listed = signed.map(
+      (folder) =>
+        cursorOf(getCursor(db, PROTON_DRIVE, folder)?.cursor).listedAt ?? ""
+    )
+    const oldest = listed.sort()[0]
+    if (oldest !== undefined && oldest !== "")
+      await syncEnded(db, PROTON_DRIVE, { syncedAt: oldest })
   }
 
   return {

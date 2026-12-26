@@ -1,15 +1,17 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:http"
-import type { Server } from "node:http"
+import type { Server, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { InferenceBucket } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   MIRA,
+  MIRA_CHAT,
   syncTexts,
   text,
 } from "./connectors/messages/messages.test-support"
+import { ownerFetch, serveSignedIn } from "./api/session.test-support"
 import { markSentComplete } from "./connectors/mail/sent"
 import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
@@ -22,11 +24,11 @@ import { PLAN_SYSTEM } from "./ask/plan"
 import { ROUTE_SYSTEM } from "./ask/route"
 import {
   DATA_PLANE_ENV,
+  DATA_PLANE_LOG_FILE,
   dataPlaneConfig,
   dataPlaneEnv,
   onDeviceSocketPath,
   runDataPlane,
-  serveDataPlane,
 } from "./main"
 import type { DataPlane } from "./main"
 
@@ -36,6 +38,7 @@ import type { DataPlane } from "./main"
 let dir: string
 let gate: FakeGate | undefined
 let model: StubModelServer | undefined
+let small: StubModelServer | undefined
 let helper: FakeHelper | undefined
 let plane: DataPlane | undefined
 
@@ -50,6 +53,8 @@ afterEach(async () => {
   gate = undefined
   await model?.close()
   model = undefined
+  await small?.close()
+  small = undefined
   await helper?.close()
   helper = undefined
   rmSync(dir, { recursive: true, force: true })
@@ -63,9 +68,12 @@ type FakeGate = {
   remoteBodies: unknown[]
   /** JSON bodies of the `POST /intents` requests, each of which it stores as waiting. */
   proposals: unknown[]
+  /** Hands core a remote assistant's question and resolves with core's answer. */
+  askAssistant: (question: string) => Promise<unknown>
   close: () => Promise<void>
 }
 
+const ASSISTANT_JOB = "00000000-0000-4000-8000-000000000001"
 const REMOTE_PLAN = JSON.stringify({ terms: ["invoice"], wants: "find" })
 /** The local router's reply: a search route carrying its own plan (#1286). */
 const ROUTE_SEARCH = JSON.stringify({
@@ -77,11 +85,20 @@ const ROUTE_SEARCH = JSON.stringify({
 /** A route reply that does not parse, so the turn runs a search with its own plan step. */
 const UNUSABLE_ROUTE = "not a route"
 
-/** A gate on a Unix socket that serves the bucket list and a remote reply, and 404s the rest. */
+/**
+ * A gate on a Unix socket that serves the bucket list and a remote reply, holds core's poll for a
+ * remote assistant's work until a test asks something, and 404s the rest.
+ */
 async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
   const seen: string[] = []
   const remoteBodies: unknown[] = []
   const proposals: unknown[] = []
+  let holdPoll: (response: ServerResponse) => void = () => undefined
+  const poll = new Promise<ServerResponse>((resolve) => (holdPoll = resolve))
+  let answered: (answer: unknown) => void = () => undefined
+  const assistantAnswer = new Promise<unknown>(
+    (resolve) => (answered = resolve)
+  )
   const server: Server = createServer((request, response) => {
     let body = ""
     request.setEncoding("utf8")
@@ -110,6 +127,11 @@ async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
         response.end(
           JSON.stringify({ id: "int-1", tier: "approval", state: "pending" })
         )
+      } else if (line.startsWith("GET /assistant/work")) {
+        holdPoll(response)
+      } else if (line === `POST /assistant/work/${ASSISTANT_JOB}`) {
+        answered(JSON.parse(body))
+        response.end("{}")
       } else {
         response.writeHead(404)
         response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
@@ -123,6 +145,15 @@ async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
     seen,
     remoteBodies,
     proposals,
+    askAssistant: async (question) => {
+      const held = await poll
+      held.end(
+        JSON.stringify({
+          jobs: [{ id: ASSISTANT_JOB, job: { kind: "ask", question } }],
+        })
+      )
+      return assistantAnswer
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections()
@@ -158,11 +189,19 @@ async function startLocalModel(
   return { model: started, port: new URL(started.url).port }
 }
 
-/** A plane with one indexed message the question finds, served on an ephemeral port. */
+/** A plane with one indexed message the question finds, asked once. */
 async function askPlane(
   env: Record<string, string>,
   ask: object = { question: "When was the invoice paid?" }
 ) {
+  const served = await servePlane(env)
+  const answered = await served.ask(ask)
+  await served.close()
+  return answered
+}
+
+/** That plane served on an ephemeral port, for a test that asks more than once. */
+async function servePlane(env: Record<string, string>) {
   const config = dataPlaneConfig({
     EIDO_DATA_DIR: join(dir, "data"),
     EIDO_CORE_PORT: "0",
@@ -195,15 +234,22 @@ async function askPlane(
     nextCursor: "{}",
   })
   markLookedThrough(plane.db, "a".repeat(64))
-  const api = await serveDataPlane(plane, config.api)
-  const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(ask),
-  })
-  const answer: unknown = await response.json()
-  await api.close()
-  return { status: response.status, answer }
+  const api = await serveSignedIn(plane, config.api)
+  return {
+    close: () => api.close(),
+    ask: async (ask: object = { question: "When was the invoice paid?" }) => {
+      const response = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(ask),
+        }
+      )
+      const answer: unknown = await response.json()
+      return { status: response.status, answer }
+    },
+  }
 }
 
 const PLAN_BUCKET: InferenceBucket = {
@@ -407,17 +453,17 @@ describe("a change asked for in Ask", () => {
         ...env,
       })
       const running = (plane = runDataPlane(config, env))
-      let api = await serveDataPlane(running, config.api)
+      let api = await serveSignedIn(running, config.api)
       return {
         turns: () => running.conversation?.getTurns("ask") ?? [],
         restart: async () => {
           await api.close()
-          api = await serveDataPlane(running, config.api)
+          api = await serveSignedIn(running, config.api)
         },
         close: () => api.close(),
         post: async (path: string, body: object) => {
           const url = `http://127.0.0.1:${String(api.port)}${path}`
-          const response = await fetch(url, {
+          const response = await ownerFetch(url, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(body),
@@ -543,12 +589,12 @@ describe("prepared replies", () => {
       nextCursor: "{}",
     })
     markSentComplete(db, "gmail")
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       plane.scheduleReplyObligations()
       await vi.waitFor(
         async () => {
-          const response = await fetch(
+          const response = await ownerFetch(
             `http://127.0.0.1:${String(api.port)}/replies/prepared`
           )
           expect(await response.json()).toMatchObject({
@@ -572,28 +618,16 @@ describe("prepared replies", () => {
     expect(gate.seen.filter((line) => line.includes("intents"))).toEqual([])
   }, 30_000)
 
-  it("of a text conversation are made by the local model only, with no mail account", async () => {
-    gate = await startFakeGate([
-      {
-        name: "replies",
-        kinds: ["reply.prepare"],
-        provider: { vendor: "anthropic", model: "model-a" },
-      },
-    ])
-    const local = await startLocalModel([
-      JSON.stringify({
-        summary: ["Mira asks for the ladder."],
-        ask: { text: "Bring the ladder", cite: "m1" },
-        deadline: null,
-        options: [{ outcome: "Say yes", body: "Sure, will do" }],
-      }),
-    ])
-    model = local.model
-    const env = {
-      EIDO_GATE_SOCKET: gate.socketPath,
-      EIDO_LLAMA_HOST: "127.0.0.1",
-      EIDO_LLAMA_PORT: local.port,
-    }
+  const LADDER_REPLY = JSON.stringify({
+    topic: "The ladder",
+    summary: ["Mira asks for the ladder."],
+    ask: { text: "Bring the ladder", cite: "m1" },
+    deadline: null,
+    options: [{ outcome: "Say yes", body: "Sure, will do" }],
+  })
+
+  /** Runs a plane with one text to answer until its reply is prepared. */
+  async function prepareTextReply(env: Record<string, string>): Promise<void> {
     const config = dataPlaneConfig({
       EIDO_DATA_DIR: join(dir, "data"),
       EIDO_CORE_PORT: "0",
@@ -611,12 +645,12 @@ describe("prepared replies", () => {
         "Can you bring the ladder?"
       ),
     ])
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       plane.scheduleReplyObligations()
       await vi.waitFor(
         async () => {
-          const response = await fetch(
+          const response = await ownerFetch(
             `http://127.0.0.1:${String(api.port)}/replies/prepared`
           )
           expect(await response.json()).toMatchObject({
@@ -634,12 +668,148 @@ describe("prepared replies", () => {
         },
         { timeout: 20_000, interval: 50 }
       )
+      const waiting = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/texts/waiting`
+      )
+      expect(await waiting.json()).toMatchObject({
+        conversations: [
+          {
+            chat: MIRA_CHAT,
+            brief: { topic: "The ladder" },
+            preparation: "ready",
+            drafts: 1,
+          },
+        ],
+        total: 1,
+      })
     } finally {
       await api.close()
     }
+  }
+
+  it("of a text conversation are made by the local model only, with no mail account", async () => {
+    gate = await startFakeGate([
+      {
+        name: "replies",
+        kinds: ["reply.prepare"],
+        provider: { vendor: "anthropic", model: "model-a" },
+      },
+    ])
+    const local = await startLocalModel([LADDER_REPLY])
+    model = local.model
+    await prepareTextReply({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+    })
     expect(gate.seen).not.toContain("POST /inference/remote")
     expect(gate.seen.filter((line) => line.includes("intents"))).toEqual([])
   }, 30_000)
+})
+
+describe("the small local model (EIDO_LLAMA_SMALL_PORT)", () => {
+  const ANSWER = "The invoice was paid [M1]."
+
+  /** Why core gave a job of the small model to the main one, each time it did. */
+  const skipped = (): string[] =>
+    readFileSync(join(dir, "data", DATA_PLANE_LOG_FILE), "utf8")
+      .split("\n")
+      .filter((line) => line.includes("inference.small_model_skipped"))
+      .map((line) => /"reason":"([^"]*)"/.exec(line)?.[1] ?? line)
+
+  it("takes the short sorting step of a question, and the main model writes the answer", async () => {
+    gate = await startFakeGate([])
+    const main = await startLocalModel([ANSWER])
+    model = main.model
+    const second = await startLocalModel([ROUTE_SEARCH])
+    small = second.model
+
+    const { status, answer } = await askPlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: main.port,
+      EIDO_LLAMA_SMALL_PORT: second.port,
+    })
+
+    expect(status).toBe(200)
+    expect(answer).toMatchObject(ANSWERED)
+    expect(localSteps(second.model)).toEqual(["ask.route"])
+    expect(localSteps(main.model)).toEqual(["ask.answer"])
+  })
+
+  it("can be down when core starts: the main model answers, nothing leaves the Mac, and it is used once it is up", async () => {
+    gate = await startFakeGate([])
+    const main = await startLocalModel([
+      ROUTE_SEARCH,
+      ANSWER,
+      ANSWER,
+      ROUTE_SEARCH,
+      ANSWER,
+    ])
+    model = main.model
+    const placeholder = await startLocalModel(["unused"])
+    await placeholder.model.close()
+
+    const served = await servePlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: main.port,
+      EIDO_LLAMA_SMALL_PORT: placeholder.port,
+    })
+    try {
+      expect((await served.ask()).answer).toMatchObject(ANSWERED)
+      expect(localSteps(main.model)).toEqual(["ask.route", "ask.answer"])
+
+      small = await startStubModelServer({
+        port: Number(placeholder.port),
+        contextTokens: 8192,
+        replies: [{ deltas: [ROUTE_SEARCH] }],
+      })
+      expect((await served.ask()).answer).toMatchObject(ANSWERED)
+      expect(localSteps(small)).toEqual(["ask.route"])
+      expect(localSteps(main.model).at(-1)).toBe("ask.answer")
+
+      await small.close()
+      small = undefined
+      expect((await served.ask()).answer).toMatchObject(ANSWERED)
+      expect(localSteps(main.model).slice(-2)).toEqual([
+        "ask.route",
+        "ask.answer",
+      ])
+      expect(skipped()).toEqual(["unreachable", "unreachable"])
+    } finally {
+      await served.close()
+    }
+    expect(gate.seen).not.toContain("POST /inference/remote")
+  }, 30_000)
+
+  it("gets no prompt larger than its context: the main model answers instead", async () => {
+    gate = await startFakeGate([])
+    const main = await startLocalModel([ROUTE_SEARCH, ANSWER])
+    model = main.model
+    small = await startStubModelServer({
+      contextTokens: 512,
+      replies: [{ deltas: ["cut"] }],
+    })
+
+    const { answer } = await askPlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: main.port,
+      EIDO_LLAMA_SMALL_PORT: new URL(small.url).port,
+    })
+
+    expect(answer).toMatchObject(ANSWERED)
+    expect(small.completions()).toEqual([])
+    expect(localSteps(main.model)).toEqual(["ask.route", "ask.answer"])
+    expect(skipped()).toEqual(["PromptTooLargeError"])
+  })
+
+  it("keeps its port when core re-runs itself with only the allowlisted variables", () => {
+    expect(dataPlaneEnv({ EIDO_LLAMA_SMALL_PORT: "8081" })).toEqual({
+      EIDO_LLAMA_SMALL_PORT: "8081",
+    })
+  })
 })
 
 describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {

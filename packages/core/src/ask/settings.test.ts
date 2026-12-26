@@ -183,6 +183,7 @@ function fakeGate(options: { auditFails?: boolean } = {}): Gate {
         })
       },
       webSessionKey: () => Promise.reject(new Error("not read")),
+      webSessionLive: () => Promise.reject(new Error("not read")),
       recordToolCall: (entry) => {
         if (options.auditFails === true)
           return Promise.reject(new Error("audit down"))

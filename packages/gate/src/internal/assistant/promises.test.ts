@@ -10,12 +10,28 @@ import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import type { GateRequest, Reply } from "../http"
 import { propose } from "../intents"
 import { REMOTE_ASSISTANT } from "../decisions/places"
-import { passkeyApprover, sample, setup, signedAccess } from "../test-fixtures"
+import {
+  prepareMessagesAllowlist,
+  setMessagesAllowlist,
+} from "../messages/allowlist"
+import {
+  CHAT_A,
+  fakeMessagesReader,
+} from "../messages/fake-messages-reader.test-support"
+import {
+  controlAuthorization,
+  passkeyApprover,
+  sample,
+  setup,
+  signedAccess,
+} from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createAssistantServer } from "./mcp"
+import { ADA, choice, sentAndHeard } from "./replies.test-support"
 import {
   ALL_OPEN,
   contextOf,
+  keyed,
   oddRules,
   RULES,
   workOf,
@@ -262,6 +278,10 @@ const REPEATED = {
   text: GIVEN_AWAY,
   summary: `Ada gives the guest password, ${PLAIN}.`,
 }
+/** Only the email the owner sent says what this is, and that email is never in an answer. */
+const BARE = { who: "Ada", about: "Re: Friday", text: PLAIN, summary: PLAIN }
+/** The first five are given. */
+const REPLIES = [BARE, REPEATED, ...MAIL]
 const used = (area: AccessArea) => ({
   area,
   id: "m0",
@@ -282,48 +302,132 @@ const ANSWERS = [
 const work = (answer: string) =>
   workOf((job) =>
     Promise.resolve(
-      job.kind === "look"
+      job.kind === "look_replies"
         ? {
-            items: [...MAIL, REPEATED].map((_, i) => ({
-              id: `m${String(i)}`,
-              version: `v${String(i)}`,
-              addresses: ["ada@example.com"],
-              matches: { topics: [], unjudged: [] },
-              sensitive: false,
-              length: (MAIL[i]?.text ?? "").length,
-              ...(job.about === undefined ? {} : { words: 8 }),
-            })),
-            more: false,
-          }
-        : job.kind === "look_texts"
-          ? {
-              items: [...MAIL, REPEATED].map((text, i) => ({
-                id: `m${String(i)}`,
-                ...text,
-              })),
-            }
-          : job.kind === "ask"
-            ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
-            : {
-                owed: { count: 1, oldestDays: 2 },
-                waiting: { count: 0, oldestDays: null },
-                threads: MAIL.map(({ who, about }) => ({
-                  direction: "owed",
-                  counterparty: who,
-                  subject: about,
-                  days: 1,
+            conversations: job.conversations.map(({ id }) => ({
+              id,
+              checkedAt: null,
+              maybe: true,
+              facts: {
+                items: REPLIES.map((_, i) => ({
+                  id: `reply:${String(i)}`,
+                  version: `v${String(i)}`,
+                  partOf: `m${String(i)}`,
+                  addresses: [ADA],
+                  matches: { topics: [], unjudged: [] },
                   sensitive: false,
-                  see: 100,
-                  hide: [],
-                  mail: {
-                    id: "m0",
-                    addresses: ["ada@example.com"],
-                    matches: { topics: [], unjudged: [] },
-                  },
+                  length: 40,
+                })),
+                more: false,
+              },
+              marks: [],
+            })),
+          }
+        : job.kind === "look"
+          ? {
+              items: [...MAIL, REPEATED].map((_, i) => ({
+                id: `m${String(i)}`,
+                version: `v${String(i)}`,
+                addresses: ["ada@example.com"],
+                matches: { topics: [], unjudged: [] },
+                sensitive: false,
+                length: (MAIL[i]?.text ?? "").length,
+                ...(job.about === undefined ? {} : { words: 8 }),
+              })),
+              more: false,
+            }
+          : job.kind === "changes"
+            ? {
+                feed: "11111111-1111-4111-8111-111111111111",
+                sources: [],
+                areas: job.areas.map(({ area }) => ({
+                  area,
+                  upTo: 99,
+                  more: false,
+                  items:
+                    area === "todos"
+                      ? TODOS.map((item, i) => ({
+                          seq: i + 1,
+                          id: item.id,
+                          todo: item,
+                        }))
+                      : [...MAIL, REPEATED].map((_, i) => ({
+                          seq: i + 1,
+                          id: `m${String(i)}`,
+                          fact: {
+                            id: `m${String(i)}`,
+                            version: `v${String(i)}`,
+                            addresses: ["ada@example.com"],
+                            matches: { topics: [], unjudged: [] },
+                            sensitive: false,
+                            length: 9000,
+                          },
+                        })),
                 })),
               }
+            : job.kind === "look_texts"
+              ? {
+                  items: job.items.some(({ id }) => id.startsWith("reply:"))
+                    ? REPLIES.map((text, i) => ({
+                        id: `reply:${String(i)}`,
+                        ...text,
+                      }))
+                    : [...MAIL, REPEATED].map((text, i) => ({
+                        id: `m${String(i)}`,
+                        ...text,
+                      })),
+                }
+              : job.kind === "ask"
+                ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
+                : job.kind === "sources"
+                  ? {
+                      sources: ["gmail", `door code ${DOOR}`].map(
+                        (connector) => ({
+                          connector,
+                          areas: ["email"],
+                          syncing: false,
+                        })
+                      ),
+                    }
+                  : job.kind === "text_target"
+                    ? {
+                        target: {
+                          item: {
+                            id: "m0",
+                            version: "v0",
+                            addresses: ["ada@example.invalid"],
+                            matches: { topics: [], unjudged: [] },
+                            sensitive: false,
+                            length: 40,
+                          },
+                          conversation: CHAT_A,
+                          to: "ada@example.invalid",
+                          service: "iMessage",
+                        },
+                      }
+                    : {
+                        owed: { count: 1, oldestDays: 2 },
+                        waiting: { count: 0, oldestDays: null },
+                        threads: MAIL.map(({ who, about }) => ({
+                          direction: "owed",
+                          counterparty: who,
+                          subject: about,
+                          days: 1,
+                          sensitive: false,
+                          see: 100,
+                          hide: [],
+                          mail: {
+                            id: "m0",
+                            addresses: ["ada@example.com"],
+                            matches: { topics: [], unjudged: [] },
+                          },
+                        })),
+                      }
     )
   )
+
+/** Stands for the email whose replies are heard, as each gate gives it an id of its own. */
+const HEARD = "heard"
 
 /** Every call worth making of a tool. One that is missing here fails the test below. */
 const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
@@ -335,6 +439,7 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     { area, about: "password" },
     { area, about: CODE },
   ]),
+  changes_since: [{}, { bookmark: "unknown" }],
   things_list: [{ list: "Inbox" }],
   things_due: [{}],
   things_todo: TODOS.map(({ id }) => ({ id })),
@@ -376,6 +481,24 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     { id: eventIdFor("e3"), calendarId: "c1", location: "Cafe" },
   ],
   propose_email: [{ to: ["ada@example.com"], subject: "Hi", body: "Hello" }],
+  propose_text: [
+    { item: "m0", text: "Hello" },
+    { item: "m0", text: `The code is ${CODE}` },
+    { item: CODE, text: `The wifi password is ${WIFI}` },
+  ],
+  email_replies: [{ proposalIds: [HEARD] }],
+  propose_group: [
+    {
+      proposals: [
+        ["propose_things_complete", { id: "t1" }],
+        ["propose_things_update", { id: "t5", notes: "Nothing" }],
+      ].map(([tool, args], i) => ({
+        tool,
+        arguments: args,
+        request_key: `grouped-${String(i)}`,
+      })),
+    },
+  ],
 }
 
 function made(rules: GateAccessRules) {
@@ -383,23 +506,43 @@ function made(rules: GateAccessRules) {
     reviewed("things"),
     reviewed(APPLE_CONNECTOR),
     reviewed("gmail"),
+    reviewed("messages"),
   ])
   current = s
+  // The owner approved an email whose replies are heard, word for word, before they drew these rules.
+  signedAccess(s.db, ALL_OPEN)
+  const heard = sentAndHeard(
+    s,
+    choice({ see: 100, hide: [] }),
+    "What is the wifi password there?"
+  )
   signedAccess(s.db, rules)
-  return s
+  const open = { conversations: [CHAT_A] }
+  setMessagesAllowlist(
+    s.db,
+    open,
+    controlAuthorization(
+      s.db,
+      prepareMessagesAllowlist(s.db, open, new Set([CHAT_A]))
+    )
+  )
+  return { ...s, heard }
 }
 
 /**
  * What every call answers. Only `ask_local` says what the model wrote, so only it is asked again for
  * each answer. The rules stand still, so what they offer is worked out once.
  */
-async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
+async function everyAnswer(
+  s: Setup & { heard: string }
+): Promise<Map<string, string[]>> {
   const answers = new Map<string, string[]>()
   let at = NOW
   let written: string = ANSWERS[0]
   const context = contextOf(s, {
     dataPlane,
     work: workOf((job) => work(written).ask(job)),
+    messages: fakeMessagesReader(),
     now: () => NOW,
     mailSenders: () =>
       Promise.resolve([{ connector: "gmail", address: "o@example.com" }]),
@@ -417,7 +560,15 @@ async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
   for (const { tool } of offered)
     for (written of tool.name === "ask_local" ? ANSWERS : ANSWERS.slice(0, 1))
       for (const args of CALLS[tool.name] ?? [])
-        await ask(tool.name, "tools/call", { name: tool.name, arguments: args })
+        await ask(tool.name, "tools/call", {
+          name: tool.name,
+          arguments: keyed(
+            tool.name,
+            "proposalIds" in args && tool.name === "email_replies"
+              ? { proposalIds: [s.heard] }
+              : args
+          ),
+        })
   return answers
 }
 
@@ -430,9 +581,17 @@ describe("invariant: a password or a sign-in code never appears in any tool answ
     )
     expect(names.sort()).toEqual(Object.keys(CALLS).sort())
     // The items themselves do go out, so what is missing from them was taken out.
-    for (const name of ["look", "things_list", "things_todo", "reminders_list"])
+    for (const name of [
+      "look",
+      "changes_since",
+      "things_list",
+      "things_todo",
+      "reminders_list",
+      "email_replies",
+    ])
       expect(answers.get(name)?.join(), name).toContain("[hidden]")
     expect(answers.get("ask_local")?.join()).toContain("[hidden]")
+    expect(answers.get("propose_text")?.join()).toContain("proposalId")
   })
 
   it.each(RULES)("invariant: under %s", async (_, rules) => {

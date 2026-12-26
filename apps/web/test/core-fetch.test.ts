@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { TRACE_HEADER } from "@eido/schemas"
 
-import { withCoreRoleRefresh } from "@/lib/auth/core-fetch"
+import { withCoreRoleRefresh, withCoreSignIn } from "@/lib/auth/core-fetch"
 
 const unauthenticated = () =>
   Response.json(
@@ -13,7 +13,8 @@ const unauthenticated = () =>
 function setup(responses: Response[]) {
   const base = vi.fn<typeof fetch>()
   for (const r of responses) base.mockResolvedValueOnce(r)
-  return { base, fetch: withCoreRoleRefresh(base) }
+  const leave = vi.fn()
+  return { base, leave, fetch: withCoreRoleRefresh(base, leave) }
 }
 
 describe("withCoreRoleRefresh", () => {
@@ -36,28 +37,34 @@ describe("withCoreRoleRefresh", () => {
   })
 
   it("does not retry twice", async () => {
-    const { base, fetch } = setup([
+    const { base, leave, fetch } = setup([
       unauthenticated(),
       new Response(null, { status: 204 }),
       unauthenticated(),
     ])
     expect((await fetch("/api/core/ask", { method: "POST" })).status).toBe(401)
     expect(base).toHaveBeenCalledTimes(3)
+    expect(leave).not.toHaveBeenCalled()
   })
 
-  it("returns the first 401 when the refresh is refused or fails", async () => {
+  it("returns the first 401 when the refresh is refused or fails, and leaves for a sign-in only when refused", async () => {
     const refused = setup([
       unauthenticated(),
       new Response(null, { status: 401 }),
     ])
     expect((await refused.fetch("/api/core/ask")).status).toBe(401)
     expect(refused.base).toHaveBeenCalledTimes(2)
+    expect(refused.leave).toHaveBeenCalledOnce()
 
     const base = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(unauthenticated())
       .mockRejectedValueOnce(new TypeError("offline"))
-    expect((await withCoreRoleRefresh(base)("/api/core/ask")).status).toBe(401)
+    const leave = vi.fn()
+    expect(
+      (await withCoreRoleRefresh(base, leave)("/api/core/ask")).status
+    ).toBe(401)
+    expect(leave).not.toHaveBeenCalled()
   })
 
   it("leaves other responses and other paths alone", async () => {
@@ -115,5 +122,37 @@ describe("withCoreRoleRefresh", () => {
     await fetch("/api/core/ask")
     const sent = new Headers(base.mock.calls[1]?.[1]?.headers).get(TRACE_HEADER)
     expect(sent).toMatch(/^[0-9a-f]{16}$/)
+  })
+})
+
+describe("withCoreSignIn", () => {
+  const signIn = (response: Response) => {
+    const leave = vi.fn()
+    const base = vi.fn<typeof fetch>().mockResolvedValue(response)
+    return { leave, base, fetch: withCoreSignIn(base, leave) }
+  }
+
+  it("leaves for the unlock page when core says that the session has ended", async () => {
+    const { leave, base, fetch } = signIn(unauthenticated())
+    expect((await fetch("/api/core/profile")).status).toBe(401)
+    expect(leave).toHaveBeenCalledOnce()
+    expect(base).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["an answer", "/api/core/profile", Response.json({})],
+    [
+      "a gate that does not answer",
+      "/api/core/profile",
+      Response.json(
+        { error: { code: "gate_unavailable", message: "x" } },
+        { status: 503 }
+      ),
+    ],
+    ["another service's 401", "/api/gate/approvals", unauthenticated()],
+  ])("stays for %s", async (_what, path, response) => {
+    const { leave, fetch } = signIn(response)
+    expect(await fetch(path)).toBe(response)
+    expect(leave).not.toHaveBeenCalled()
   })
 })

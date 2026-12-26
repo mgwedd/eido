@@ -417,7 +417,7 @@ final class ApprovalBatchModel {
             switch problem {
             case .unconfirmed: throw BatchProblem.unconfirmed
             case .changed: throw BatchProblem.refused(reason: "changed", intentId: read.id)
-            case .alreadyDecided, .notFound, .closed:
+            case .alreadyDecided, .notFound, .closed, .lapsed:
                 throw BatchProblem.refused(reason: "not_pending", intentId: read.id)
             default: throw BatchProblem.refused(reason: nil, intentId: read.id)
             }
@@ -438,7 +438,7 @@ final class ApprovalBatchModel {
             } catch {
                 switch ApprovalModel.problem(error) {
                 case .changed, .unreadable: throw BatchStop(id: read.id, why: .changed)
-                case .alreadyDecided, .notFound: throw BatchStop(id: read.id, why: .gone)
+                case .alreadyDecided, .notFound, .lapsed: throw BatchStop(id: read.id, why: .gone)
                 case let problem: throw problem
                 }
             }
