@@ -18,7 +18,13 @@ import type {
 } from "../inference/types"
 import { withoutQuoted } from "../mail/quoted"
 import type { Listed } from "./listed"
-import { MAX_ABOUT, cutToWords, namesOn, withoutSecrets } from "./text"
+import {
+  MAX_ABOUT,
+  SEES_ALL,
+  cutToWords,
+  namesOn,
+  withoutSecrets,
+} from "./text"
 import { partTokens, partsOf } from "./topics"
 import type { JudgedText } from "./topics"
 import type { AccessUnit } from "./units"
@@ -63,8 +69,9 @@ export interface HiddenFrom extends SensitiveWords {
    */
   own?: true | undefined
   /**
-   * No password was left in the item for being a name (`AccessUnit.bare`). What was made of the item
-   * for a reader who has people hidden is another summary, which may repeat what was left.
+   * For an AI model eido asks: no password is left in the item for being a name. A reader who has
+   * people hidden gets another summary, which may repeat what was left. The two are kept apart for
+   * every item, so that neither says whether anything was.
    */
   bare?: true | undefined
 }
@@ -78,12 +85,15 @@ export interface SummaryReader {
 /** One summary to make: its length and what is hidden from whoever it is for. */
 export type SummaryWanted = { length: number } & Pick<
   HiddenFrom,
-  "hide" | "own"
+  "hide" | "own" | "bare"
 >
 
-/** The hidden kinds as one text, whatever order a line names them in. */
-export const hideKey = (hide: readonly AccessHide[]): string =>
-  ACCESS_HIDES.filter((kind) => hide.includes(kind)).join(" ")
+/** What a summary is kept by, besides its item and its length: whatever order a line names them in. */
+export const keptAs = ({
+  hide,
+  bare,
+}: Pick<HiddenFrom, "hide" | "bare">): string =>
+  `${ACCESS_HIDES.filter((kind) => hide.includes(kind)).join(" ")}${bare === undefined ? "" : " bare"}`
 
 /** Who an item is from as this reader may know it, or undefined when nobody on it shows. */
 function whoFor(
@@ -103,7 +113,7 @@ function whoFor(
  */
 export const summaryMaker = (
   modelId: string,
-  { hide, terms, flags, listed, own, bare }: HiddenFrom
+  { hide, terms, flags, listed, own }: HiddenFrom
 ): string => {
   const who = whoFor("", listed)
   return sha256Hex(
@@ -116,7 +126,6 @@ export const summaryMaker = (
         ? [listed.shown, who]
         : []),
       ...(own === undefined ? [] : ["own"]),
-      ...(bare === undefined ? [] : ["bare"]),
     ])
   )
 }
@@ -128,11 +137,16 @@ type Titled = Pick<JudgedText, "who" | "about"> &
 /** The title and the text of an item as one reader may have them: see `AccessUnit.readBy`. */
 export function forReader<T extends Titled & { text?: string }>(
   { readBy, ...item }: T,
-  { hide, listed }: Pick<HiddenFrom, "hide" | "listed">
+  { hide, listed, bare }: Pick<HiddenFrom, "hide" | "listed" | "bare">
 ): Omit<T, "readBy"> {
   return readBy === undefined
     ? item
-    : { ...item, ...readBy({ hide, shown: listed.shown }) }
+    : {
+        ...item,
+        ...readBy(
+          bare === undefined ? { hide, shown: listed.shown } : SEES_ALL
+        ),
+      }
 }
 
 /**

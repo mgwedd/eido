@@ -28,9 +28,10 @@ import {
   topicGroup,
 } from "../access/access.test-support"
 import type { Answers, FakeModel } from "../access/access.test-support"
-import { writeSummary } from "../access/cache"
+import { readSummary, writeSummary } from "../access/cache"
 import { NOBODY_LISTED } from "../access/listed"
 import { summaryLength } from "../access/summary"
+import type { HiddenFrom } from "../access/summary"
 import { createUnitReader } from "../access/units"
 import { ask } from "../ask/ask"
 import type { AskDeps, AskResult } from "../ask/types"
@@ -617,16 +618,17 @@ describe("what the gate is handed", () => {
       () => new Set(),
       nothingUnasked
     ).ofDocument(sha("b"))
+    if (unit === undefined) throw new Error("no mail")
     // Made for an assistant that has people hidden, whose summary leaves the name to the gate.
-    if (unit !== undefined)
-      await writeSummary(
-        db,
-        unit,
-        summaryLength(summaryCap(60, unit.length)),
-        "Asks whether correct battery staple is right.",
-        { hide: ["people"], terms: {}, flags: [], listed: NOBODY_LISTED },
-        model.modelId
-      )
+    const theirs = "Asks whether correct battery staple is right."
+    const length = summaryLength(summaryCap(60, unit.length))
+    const hidden: HiddenFrom = {
+      hide: ["people"],
+      terms: {},
+      flags: [],
+      listed: NOBODY_LISTED,
+    }
+    await writeSummary(db, unit, length, theirs, hidden, model.modelId)
     const { sent } = await turn({
       layers: [layer([line("area:email", 60, ["people"], "anthropic")])],
       answers: { summary: () => "Asks what is right." },
@@ -636,6 +638,11 @@ describe("what the gate is handed", () => {
       "Asks what is right.",
       "Asks what is right.",
     ])
+    // Nor is theirs gone, from which they could tell that there was one.
+    expect(readSummary(db, unit, length, hidden, model.modelId)).toEqual({
+      cap: length,
+      text: theirs,
+    })
   })
 
   it("invariant: nor one that an item this reader gets nothing of gives away", async () => {

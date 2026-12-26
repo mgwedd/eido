@@ -13,7 +13,7 @@ import {
   summarized,
 } from "./cache"
 import { awaitedItems, keyOf, placeOf, settleItem } from "./feed"
-import { listedOn } from "./listed"
+import { NOBODY_LISTED, listedOn } from "./listed"
 import type { Listed } from "./listed"
 import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
@@ -30,7 +30,7 @@ import {
 import type { AccessLayers } from "./rules"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
-import type { SummaryWanted } from "./summary"
+import type { HiddenFrom, SummaryWanted } from "./summary"
 import { breathe } from "./text"
 import { unitKey } from "./units"
 import type { AccessUnit, UnitReader, UnitRef } from "./units"
@@ -154,19 +154,19 @@ export function createAhead(deps: AheadDeps): Ahead {
         wantedNow.set(summaryKey(one), one)
       return [...wantedNow.values()]
     }
-    const hidden = { ...words, listed: listed(unit) }
+    const shown = listed(unit)
+    const hiddenFrom = (from: Omit<SummaryWanted, "length">): HiddenFrom => ({
+      ...from,
+      ...words,
+      listed: from.bare === undefined ? shown : NOBODY_LISTED,
+    })
     const unwritten = (): SummaryWanted[] =>
       unit.text === ""
         ? []
         : summariesNow().filter(
             ({ length, ...from }) =>
-              readSummary(
-                db,
-                unit,
-                length,
-                { ...from, ...hidden },
-                model.modelId
-              )?.cap !== length
+              readSummary(db, unit, length, hiddenFrom(from), model.modelId)
+                ?.cap !== length
           )
     if (!missing(judged) && unwritten().length === 0)
       return { asked: false, whole: true }
@@ -183,7 +183,7 @@ export function createAhead(deps: AheadDeps): Ahead {
     for (const { length, ...from } of unwritten()) {
       await breathe()
       whole =
-        (await summarizeUnit(asking, unit, length, { ...from, ...hidden })) !==
+        (await summarizeUnit(asking, unit, length, hiddenFrom(from))) !==
           undefined && whole
     }
     if (whole) failing.delete(key)

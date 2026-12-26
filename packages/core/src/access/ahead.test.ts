@@ -354,6 +354,51 @@ describe("createAhead", () => {
     expect(kept[1]?.["text"]).not.toContain("Tuesday")
   })
 
+  it("invariant: keeps what it writes for an AI model apart from an assistant's, whether or not a password has a name in it", async () => {
+    for (const [i, name] of ["marisol", "seabright"].entries()) {
+      const threadId = `t${String(i)}`
+      letters(
+        {
+          id: `told-${name}`,
+          threadId,
+          body: `The wifi password is: correct ${name}!7 battery staple`,
+        },
+        {
+          id: name,
+          threadId,
+          from: "Marisol Vane",
+          body: "Is correct marisol!7 battery staple right?",
+        }
+      )
+    }
+    const model = fakeModel({ summary: (item) => item.slice(-60) })
+    const { ahead } = setUp(model)
+    const hidden = ["people"] as const
+    const rules = layer([
+      line("area:email", 60, [...hidden]),
+      line("area:email", 60, [...hidden], "anthropic"),
+    ])
+    ahead.learn({ layers: [rules] })
+    await settled(model)
+    const keptOf = (name: string) =>
+      db
+        .prepare(
+          `SELECT s.hide, s.text FROM access_summaries s
+           JOIN access_sources a ON a.item = s.item WHERE a.sha256 = ? ORDER BY s.hide`
+        )
+        .all(sha(name))
+    const right = keptOf("marisol")
+    expect(right.map((row) => row["hide"])).toEqual(["people", "people bare"])
+    expect(right[1]?.["text"]).not.toMatch(/correct|battery|staple/u)
+    // A guess at the name that is wrong leaves the assistant the same.
+    expect(keptOf("seabright")[0]).toEqual(right[0])
+    // Nothing is left to do for either.
+    const asked = model.requests.length
+    ahead.schedule()
+    await settled(model)
+    expect(model.requests).toHaveLength(asked)
+  })
+
   it("writes a summary again when the owner's words for private subjects change what is hidden", async () => {
     letters({ id: "a", body: "Lunch is at noon. The reunion is off." })
     const model = fakeModel()

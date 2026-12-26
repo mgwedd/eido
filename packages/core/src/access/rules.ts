@@ -1,4 +1,5 @@
 import {
+  isModelParty,
   ACCESS_PARTIES,
   decide,
   groupsOf,
@@ -18,7 +19,7 @@ import type {
   GateAccessRules,
   SensitiveWords,
 } from "@eido/schemas"
-import { TOPIC_LINE, hideKey, summaryLength } from "./summary"
+import { TOPIC_LINE, keptAs, summaryLength } from "./summary"
 import type { SummaryReader, SummaryWanted } from "./summary"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
@@ -293,8 +294,8 @@ export function summariesOpen(
 }
 
 /** Names one summary of an item among the others. */
-export const summaryKey = ({ length, hide, own }: SummaryWanted): string =>
-  `${String(length)} ${hideKey(hide)}${own === undefined ? "" : " own"}`
+export const summaryKey = ({ length, own, ...from }: SummaryWanted): string =>
+  `${String(length)} ${keptAs(from)}${own === undefined ? "" : " own"}`
 
 /** What the model should have ready for one item: judgements, then a summary per reader. */
 export interface Preparation {
@@ -336,8 +337,13 @@ export function preparationFor(
             : zone === "about" && unit.about === undefined
               ? TOPIC_LINE
               : 0
-        if (length > 0)
-          wanted.set(summaryKey({ length, hide }), { length, hide })
+        if (length === 0) continue
+        const one: SummaryWanted = {
+          length,
+          hide,
+          ...(isModelParty(party) ? { bare: true } : {}),
+        }
+        wanted.set(summaryKey(one), one)
       }
       return [...wanted.values()]
     },
