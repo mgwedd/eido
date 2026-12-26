@@ -27,6 +27,18 @@ describe("whether the texts are those of what is open", () => {
     expect(choice.current()).toBe(false)
   })
 
+  it("tells which choice they are of, whatever was heard since", () => {
+    const choice = createMessagesChoice(() => undefined)
+    choice.heard(A)
+    expect(choice.isOf(A)).toBe(false)
+    choice.synced(A)
+    choice.heard(B)
+    expect(choice.isOf(A)).toBe(true)
+    expect(choice.isOf(B)).toBe(false)
+    choice.synced(undefined)
+    expect(choice.isOf(A)).toBe(false)
+  })
+
   it("does not take two that are unknown for one", () => {
     const choice = createMessagesChoice(() => undefined)
     choice.heard(undefined)

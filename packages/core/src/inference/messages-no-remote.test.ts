@@ -72,7 +72,7 @@ const NOT_TEXTS = ACCESS_AREAS.filter((area) => area !== "texts")
 async function askUnder(
   lines: GateAccessLine[],
   reply: string,
-  current = true
+  read: () => string = () => CHOICE
 ) {
   const sent: GateOutsideRequest[] = []
   const local: InferenceRequest[] = []
@@ -101,7 +101,7 @@ async function askUnder(
     outside: createAskOutside({
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
-      textsCurrent: () => current,
+      textsOf: (choice) => choice === read(),
       gate: {
         rules: () => {
           rulesRead += 1
@@ -228,10 +228,21 @@ describe("message material and an AI outside eido", () => {
       const { sent, result } = await askUnder(
         opening(["texts"], when),
         "no match found",
-        false
+        () => "b".repeat(64)
       )
       expect(sent).toEqual([])
       expect(result.readBy).toBeUndefined()
     }
   )
+
+  test("stays on the Mac when core reads them again while the Mac writes its answer", async () => {
+    // The words were taken from what was stored before, so they can be of a closed conversation.
+    let asked = 0
+    const { sent } = await askUnder(
+      opening(["texts"], undefined),
+      "no match found",
+      () => ((asked += 1) === 1 ? "b".repeat(64) : CHOICE)
+    )
+    expect(sent).toEqual([])
+  })
 })

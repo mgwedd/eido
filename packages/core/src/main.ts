@@ -1711,7 +1711,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       : createAskOutside({
           db,
           reader: accessItems,
-          textsCurrent: messagesChoice.current,
+          textsOf: messagesChoice.isOf,
           gate: {
             ...inferenceClient,
             rules: async () => {

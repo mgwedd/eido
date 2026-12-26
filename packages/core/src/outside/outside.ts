@@ -95,8 +95,8 @@ const stayedHere = (error: unknown): boolean =>
 export function createAskOutside(deps: {
   db: DatabaseSync
   reader: UnitReader
-  /** Whether the texts that are stored are those of the conversations the owner has open now. */
-  textsCurrent: () => boolean
+  /** Whether the texts that are stored are those of this choice of conversations. */
+  textsOf: (choice: string) => boolean
   gate: Pick<InferenceClient, "rules" | "capabilities" | "outside">
   /** The main model on the Mac; rejects when there is none or it is away. */
   model: () => Promise<AccessModel>
@@ -198,6 +198,9 @@ export function createAskOutside(deps: {
     )
     if (readers.length === 0) return undefined
 
+    // Asked in one go with reading the items, for a sync can end while the Mac writes its answer: what
+    // is read here would then be of the choice before, and the stored texts of the one in force.
+    const textsOpen = messages !== undefined && deps.textsOf(messages)
     const units = new Map<string, FoundUnit>()
     // Every item the Mac found, even one nobody can be told about: a reader that goes first has to
     // have them all.
@@ -225,15 +228,11 @@ export function createAskOutside(deps: {
       return (await untilAborted(ready, signal)).has(party)
     }
 
-    /** Until core has read again what the owner just changed, no text goes to anyone. */
-    const textsOpen = (): boolean =>
-      messages !== undefined && deps.textsCurrent()
-
     /** What the rules give this reader of each item it may have some of. */
     async function levels(party: string, mac: Preparer): Promise<OpenedUnit[]> {
       const found: OpenedUnit[] = []
       for (const { unit, sources } of units.values()) {
-        if (unit.area === "texts" && !textsOpen()) continue
+        if (unit.area === "texts" && !textsOpen) continue
         const needed = judgementsFor(layers, unit, party, LEAST_TO_ASK)
         if (needed === undefined) continue
         const known = judgedUnit(db, unit, needed, mac.modelId)
