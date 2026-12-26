@@ -8,9 +8,31 @@ shift 3
 only=()
 for tests in "$@"; do only+=("-only-testing:$tests"); done
 
+# A simulator that is stuck answers nothing, and would keep whatever asks it waiting for good.
+within() {
+  local seconds=$1 asked
+  shift
+  "$@" &
+  asked=$!
+  for ((; seconds > 0; seconds--)); do
+    kill -0 "$asked" 2>/dev/null || { wait "$asked"; return; }
+    sleep 1
+  done
+  kill -KILL "$asked" 2>/dev/null || true
+  return 1
+}
+# Starts over with a fresh one, which the next tests need as much as these.
+restart() {
+  within 60 xcrun simctl shutdown all || killall -KILL com.apple.CoreSimulator.CoreSimulatorService || true
+}
+
 # One simulator at a time: the Macs of GitHub have no room for two.
-[[ "$(xcrun simctl list devices booted)" == *" $device ("* ]] || xcrun simctl shutdown all || true
-xcrun simctl bootstatus "$device" -b >/dev/null
+booted=$(within 60 xcrun simctl list devices booted) || true
+[[ "$booted" == *" $device ("* ]] || restart
+within 300 xcrun simctl bootstatus "$device" -b >/dev/null || {
+  restart
+  within 300 xcrun simctl bootstatus "$device" -b >/dev/null
+}
 # The clock and full bars Apple uses in its own pictures.
 xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 \
   --cellularMode active --cellularBars 4 --wifiBars 3
@@ -49,11 +71,17 @@ while kill -0 "$run" 2>/dev/null; do
   if ((SECONDS > minutes * 60)); then
     echo "error: $name did not end within $minutes minutes"
     stop
+    restart
     exit 1
   fi
   sleep 2
 done
 if ! wait "$run"; then
   tail -80 "build/$name.log"
+  # What crashed, since a report is the only place that says where.
+  find ~/Library/Logs/DiagnosticReports -name 'Eido*.ips' -newer build.log -print 2>/dev/null | head -1 | while IFS= read -r report; do
+    tail -n +2 "$report" | jq -r '.termination, .asi?, (.threads[] | select(.triggered) | .frames[:25][] | .symbol // empty)' || true
+  done
+  restart
   exit 1
 fi

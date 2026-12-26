@@ -6,7 +6,7 @@ import Testing
 struct AddressTextTests {
     /// Each place to break, drawn as a bar.
     private func breaks(_ text: String, anywhere: Bool = false) -> String {
-        AddressText.breaking(text, anywhere: anywhere).replacingOccurrences(of: "\u{200B}", with: "|")
+        AddressBreaks.adding(to: text, anywhere: anywhere).replacingOccurrences(of: "\u{200B}", with: "|")
     }
 
     @Test("an address breaks after its parts, and other words as ever", arguments: [
@@ -27,6 +27,6 @@ struct AddressTextTests {
     @Test("nothing but the places to break is added", arguments: [true, false])
     func nothingElse(anywhere: Bool) {
         let text = "Reply to kai+boat@example.invalid, about 412.80 now"
-        #expect(AddressText.breaking(text, anywhere: anywhere).replacingOccurrences(of: "\u{200B}", with: "") == text)
+        #expect(AddressBreaks.adding(to: text, anywhere: anywhere).replacingOccurrences(of: "\u{200B}", with: "") == text)
     }
 }
