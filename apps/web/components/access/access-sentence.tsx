@@ -5,12 +5,14 @@ import * as React from "react"
 import {
   ACCESS_AREAS,
   ACCESS_HIDES,
+  ACCESS_WHENS,
   areasInWords,
   AREA_WORDS,
   groupAreas,
   HIDE_WORDS,
   possibleAreas,
   SENDER_KINDS,
+  WHEN_WORDS,
   type AccessParty,
   type GateAccessGroup,
   type GateAccessRules,
@@ -43,6 +45,7 @@ import {
   levelAt,
   placeOf,
   readLimit,
+  whenLimit,
   type AccessParts,
 } from "@/lib/access/draft"
 import { MAX_GROUPS } from "@/lib/access/group-draft"
@@ -67,6 +70,7 @@ const LABELS: Readonly<Record<RuleBlank, string>> = {
   who: "From whom",
   hide: "What is hidden",
   act: "What it may do",
+  when: "When eido asks it",
 }
 
 const ITEM = "min-h-11"
@@ -98,13 +102,17 @@ type Choice = { value: string; text: string; disabled?: boolean }
 function ChoiceBlank({
   value,
   choices,
+  why,
   onPick,
   ...blank
 }: BlankProps & {
   value: string
   choices: readonly Choice[]
+  /** Why some of them are off. */
+  why?: string
   onPick: (value: string) => void
 }) {
+  const id = React.useId()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger {...triggerProps(blank)}>
@@ -113,6 +121,7 @@ function ChoiceBlank({
       <DropdownMenuContent className="w-auto max-w-(--available-width) min-w-52">
         <DropdownMenuRadioGroup
           aria-label={LABELS[blank.blank]}
+          aria-describedby={why === undefined ? undefined : id}
           value={value}
           onValueChange={(next: unknown) => {
             if (typeof next === "string" && next !== value) onPick(next)
@@ -130,6 +139,14 @@ function ChoiceBlank({
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        {why === undefined ? null : (
+          <p
+            id={id}
+            className="max-w-64 px-3 py-2 text-sm text-muted-foreground"
+          >
+            {why}
+          </p>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -464,6 +481,25 @@ export function AccessSentence({
             onPick={(value) => {
               const stop = stops.find(({ act }) => String(act) === value)
               if (stop !== undefined) onFill({ blank: "act", act: stop.act })
+            }}
+          />
+        )
+      }
+      case "when": {
+        const { choices, why } = whenLimit(rules, at, at.area)
+        return (
+          <ChoiceBlank
+            {...props}
+            value={level.when ?? "fails"}
+            choices={ACCESS_WHENS.map((when) => ({
+              value: when,
+              text: WHEN_WORDS[when],
+              disabled: !choices.includes(when),
+            }))}
+            {...(why === undefined ? {} : { why })}
+            onPick={(value) => {
+              const when = ACCESS_WHENS.find((one) => one === value)
+              if (when !== undefined) onFill({ blank: "when", when })
             }}
           />
         )

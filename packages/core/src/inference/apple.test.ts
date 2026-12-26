@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { createAppleOnDeviceClient } from "./apple"
+import { AppleDeclinedError, createAppleOnDeviceClient } from "./apple"
 import type { AppleFallbackReason } from "./apple"
-import { InferenceError } from "./errors"
 import { fence, toMaterial } from "./fence"
 import { framed, startFakeHelper } from "./fake-on-device-helper.test-support"
 import type {
@@ -9,33 +8,7 @@ import type {
   FakeHelperAnswer,
   FakeHelperRequest,
 } from "./fake-on-device-helper.test-support"
-import { createRemoteClient } from "./remote"
-import { createRoutedClient } from "./router"
-import type { InferenceRequest, InferenceResult, ModelClient } from "./types"
-
-const LOCAL_TEXT = '{"answer":"from llama.cpp"}'
-
-function localResult(text: string): InferenceResult {
-  return {
-    text,
-    estimatedPromptTokens: 10,
-    reportedPromptTokens: 12,
-    truncationSuspected: false,
-    finishReason: "stop",
-  }
-}
-
-/** The llama.cpp client: records what it is asked and answers with fixed text. */
-function fakeLocal(): ModelClient & { calls: InferenceRequest[] } {
-  const calls: InferenceRequest[] = []
-  return {
-    calls,
-    complete: (req) => {
-      calls.push(req)
-      return Promise.resolve(localResult(LOCAL_TEXT))
-    },
-  }
-}
+import type { InferenceRequest, ModelClient } from "./types"
 
 /** What a caller does with a reply: parse it with its own schema. */
 function parseAnswer(text: string): string {
@@ -78,33 +51,23 @@ const request = (
 
 type AppleOptions = Parameters<typeof createAppleOnDeviceClient>[0]
 
-/** The Apple client in the routed client's slot, every kind assigned to it, over `local`. */
-function appleOver(local: ModelClient, options: AppleOptions): ModelClient {
-  return createRoutedClient({
-    local,
-    remote: createRemoteClient({
-      remote: () => Promise.reject(new Error("remote must not run")),
-    }),
-    apple: createAppleOnDeviceClient(options),
-    routes: () =>
-      Promise.resolve({
-        buckets: [
-          {
-            name: "device",
-            kinds: [
-              "ask.answer",
-              "ask.plan",
-              "digest.summarize",
-              "propose.sensitivity",
-              "propose.intents",
-              "extraction.document_type",
-            ],
-            provider: "apple-on-device",
-          },
-        ],
-      }),
-  })
+/** How the model did not take a request; an answer or any other error fails the test. */
+async function refusal(
+  client: ModelClient,
+  overrides: Partial<InferenceRequest> = {}
+): Promise<AppleDeclinedError> {
+  const outcome: unknown = await client
+    .complete(request(overrides))
+    .catch((error: unknown) => error)
+  if (!(outcome instanceof AppleDeclinedError))
+    throw new Error("the request was not declined", { cause: outcome })
+  return outcome
 }
+
+const declined = async (
+  client: ModelClient,
+  overrides: Partial<InferenceRequest> = {}
+): Promise<AppleFallbackReason> => (await refusal(client, overrides)).code
 
 describe("createAppleOnDeviceClient", () => {
   let helper: FakeHelper | null = null
@@ -118,18 +81,26 @@ describe("createAppleOnDeviceClient", () => {
     options: Partial<AppleOptions> = {}
   ) {
     helper = await startFakeHelper(answer)
-    const local = fakeLocal()
     const fallbacks: AppleFallbackReason[] = []
-    const client = appleOver(local, {
+    const client = createAppleOnDeviceClient({
       socketPath: helper.socketPath,
       onFallback: (reason) => fallbacks.push(reason),
       ...options,
     })
-    return { client, local, fallbacks, helper }
+    return { client, fallbacks, helper }
   }
 
-  it("sends the bucket's kind and prompt to the helper and returns the reply the caller's schema parses", async () => {
-    const { client, local, fallbacks, helper } = await setup(
+  it("says whether the helper was handed the prompt before it failed", async () => {
+    const failing = { json: { ok: false, code: "timeout" } }
+    const late = await setup(helperThat(() => failing))
+    expect((await refusal(late.client)).handed).toBe(true)
+    await helper?.close()
+    const away = await setup(helperThat(() => failing, failing))
+    expect((await refusal(away.client)).handed).toBe(false)
+  })
+
+  it("sends the kind and prompt to the helper and returns the reply the caller's schema parses", async () => {
+    const { client, fallbacks, helper } = await setup(
       helperThat(() => reply('{"answer":"the invoice"}'))
     )
     const result = await client.complete(
@@ -148,12 +119,11 @@ describe("createAppleOnDeviceClient", () => {
         temperature: 0.25,
       },
     ])
-    expect(local.calls).toEqual([])
     expect(fallbacks).toEqual([])
   })
 
-  it("sends a negative temperature as zero: the helper refuses below zero, and llama.cpp reads it as greedy", async () => {
-    const { client, local, fallbacks, helper } = await setup(
+  it("sends a negative temperature as zero: the helper refuses below zero, and zero is greedy", async () => {
+    const { client, fallbacks, helper } = await setup(
       helperThat(() => reply('{"sensitive":false}'))
     )
     const result = await client.complete(
@@ -161,7 +131,6 @@ describe("createAppleOnDeviceClient", () => {
     )
     expect(result.text).toBe('{"sensitive":false}')
     expect(helper.responds()[0]?.["temperature"]).toBe(0)
-    expect(local.calls).toEqual([])
     expect(fallbacks).toEqual([])
   })
 
@@ -206,9 +175,9 @@ describe("createAppleOnDeviceClient", () => {
     expect(result.estimatedPromptTokens).toBe(15)
   })
 
-  describe("falls back to llama.cpp and sends the helper no prompt", () => {
+  describe("declines a request and sends the helper no prompt", () => {
     it("for fenced input", async () => {
-      const { client, local, fallbacks, helper } = await setup(
+      const { client, fallbacks, helper } = await setup(
         helperThat(() => reply("never"))
       )
       const block = fence(
@@ -216,31 +185,27 @@ describe("createAppleOnDeviceClient", () => {
           source: "mail",
         })
       )
-      const result = await client.complete(
-        request({
+      expect(
+        await declined(client, {
           messages: [{ role: "user", content: ["Summarize: ", block] }],
         })
-      )
-      expect(result.text).toBe(LOCAL_TEXT)
-      expect(local.calls).toHaveLength(1)
+      ).toBe("fenced_input")
       expect(helper.connections()).toBe(0)
       expect(fallbacks).toEqual(["fenced_input"])
     })
 
     it("for a request over the context", async () => {
-      const { client, local, fallbacks, helper } = await setup(
+      const { client, fallbacks, helper } = await setup(
         helperThat(() => reply("never"))
       )
       // 30,000 characters at 3 per token is 10,000 prompt tokens: with the reply and the margin
       // it needs far more than the 8,192-token default context.
-      const result = await client.complete(
-        request({
+      expect(
+        await declined(client, {
           messages: [{ role: "user", content: "a".repeat(30_000) }],
           maxTokens: 500,
         })
-      )
-      expect(result.text).toBe(LOCAL_TEXT)
-      expect(local.calls).toHaveLength(1)
+      ).toBe("over_context")
       expect(helper.connections()).toBe(0)
       expect(fallbacks).toEqual(["over_context"])
     })
@@ -267,15 +232,17 @@ describe("createAppleOnDeviceClient", () => {
           contextTokens: 2_226,
         }
       )
-      await over.client.complete(
-        request({ messages: [{ role: "user", content: prompt }] })
-      )
+      expect(
+        await declined(over.client, {
+          messages: [{ role: "user", content: prompt }],
+        })
+      ).toBe("over_context")
       expect(over.helper.connections()).toBe(0)
       expect(over.fallbacks).toEqual(["over_context"])
     })
 
     it("when the model is unavailable, after asking the helper about availability only", async () => {
-      const { client, local, fallbacks, helper } = await setup(
+      const { client, fallbacks, helper } = await setup(
         helperThat(() => reply("never"), {
           json: {
             ok: true,
@@ -286,9 +253,7 @@ describe("createAppleOnDeviceClient", () => {
           },
         })
       )
-      const result = await client.complete(request())
-      expect(result.text).toBe(LOCAL_TEXT)
-      expect(local.calls).toHaveLength(1)
+      expect(await declined(client)).toBe("unavailable")
       expect(helper.requests).toEqual([{ op: "availability" }])
       expect(fallbacks).toEqual(["unavailable"])
     })
@@ -308,24 +273,22 @@ describe("createAppleOnDeviceClient", () => {
       ["token probabilities", { includeTokenProbabilities: true }],
       ["a seed", { seed: 7 }],
     ])("for %s", async (_name, overrides) => {
-      const { client, local, fallbacks, helper } = await setup(
+      const { client, fallbacks, helper } = await setup(
         helperThat(() => reply("never"))
       )
-      await client.complete(request(overrides))
-      expect(local.calls).toHaveLength(1)
+      expect(await declined(client, overrides)).toBe("unsupported_request")
       expect(helper.connections()).toBe(0)
       expect(fallbacks).toEqual(["unsupported_request"])
     })
 
     it("serves a request with an empty tool list from the helper", async () => {
-      const { client, local } = await setup(helperThat(() => reply("ok")))
+      const { client } = await setup(helperThat(() => reply("ok")))
       const result = await client.complete(request({ tools: [] }))
       expect(result.text).toBe("ok")
-      expect(local.calls).toEqual([])
     })
   })
 
-  describe("falls back to llama.cpp when the helper or the model fails", () => {
+  describe("declines when the helper or the model fails", () => {
     it.each<[string, FakeHelperAnswer, AppleFallbackReason]>([
       [
         "context_exceeded",
@@ -387,33 +350,27 @@ describe("createAppleOnDeviceClient", () => {
         "helper_failed",
       ],
     ])("on %s", async (_name, answer, expected) => {
-      const { client, local, fallbacks } = await setup(helperThat(() => answer))
-      const result = await client.complete(request())
-      expect(result.text).toBe(LOCAL_TEXT)
-      expect(local.calls).toHaveLength(1)
+      const { client, fallbacks } = await setup(helperThat(() => answer))
+      expect(await declined(client)).toBe(expected)
       expect(fallbacks).toEqual([expected])
     })
 
     it("when no helper is listening", async () => {
-      const local = fakeLocal()
       const fallbacks: AppleFallbackReason[] = []
-      const client = appleOver(local, {
+      const client = createAppleOnDeviceClient({
         socketPath: "/tmp/eido-no-such-helper.sock",
         onFallback: (reason) => fallbacks.push(reason),
       })
-      const result = await client.complete(request())
-      expect(result.text).toBe(LOCAL_TEXT)
+      expect(await declined(client)).toBe("helper_failed")
       expect(fallbacks).toEqual(["helper_failed"])
     })
 
     it("when the model does not answer in time", async () => {
-      const { client, local, fallbacks } = await setup(
+      const { client, fallbacks } = await setup(
         helperThat(() => "hang"),
         { respondTimeoutMs: 50 }
       )
-      const result = await client.complete(request())
-      expect(result.text).toBe(LOCAL_TEXT)
-      expect(local.calls).toHaveLength(1)
+      expect(await declined(client)).toBe("helper_failed")
       expect(fallbacks).toEqual(["helper_failed"])
     })
 
@@ -422,51 +379,25 @@ describe("createAppleOnDeviceClient", () => {
         helperThat(() => reply("never"), "hang"),
         { probeTimeoutMs: 50 }
       )
-      await client.complete(request())
+      expect(await declined(client)).toBe("helper_failed")
       expect(helper.responds()).toEqual([])
       expect(fallbacks).toEqual(["helper_failed"])
-    })
-
-    it("calls the local client once, and lets its failure reach the caller", async () => {
-      helper = await startFakeHelper(
-        helperThat(() => ({ json: { ok: false, code: "failed" } }))
-      )
-      let calls = 0
-      const client = appleOver(
-        {
-          complete: () => {
-            calls += 1
-            return Promise.reject(
-              new InferenceError("unreachable", null, "llama-server is down")
-            )
-          },
-        },
-        { socketPath: helper.socketPath }
-      )
-      await expect(client.complete(request())).rejects.toMatchObject({
-        name: "InferenceError",
-        kind: "unreachable",
-      })
-      expect(calls).toBe(1)
     })
   })
 
   describe("abort", () => {
     it("throws an aborted error and contacts no one when the signal is already aborted", async () => {
-      const { client, local, helper } = await setup(
-        helperThat(() => reply("never"))
-      )
+      const { client, helper } = await setup(helperThat(() => reply("never")))
       const controller = new AbortController()
       controller.abort()
       await expect(
         client.complete(request(), { signal: controller.signal })
       ).rejects.toMatchObject({ name: "InferenceError", kind: "aborted" })
-      expect(local.calls).toEqual([])
       expect(helper.responds()).toEqual([])
     })
 
-    it("throws an aborted error, not a fallback, when the caller aborts while the model works", async () => {
-      const { client, local, fallbacks, helper } = await setup(
+    it("throws an aborted error, and declines nothing, when the caller aborts while the model works", async () => {
+      const { client, fallbacks, helper } = await setup(
         helperThat(() => "hang")
       )
       const controller = new AbortController()
@@ -484,25 +415,7 @@ describe("createAppleOnDeviceClient", () => {
         name: "InferenceError",
         kind: "aborted",
       })
-      expect(local.calls).toEqual([])
       expect(fallbacks).toEqual([])
-    })
-
-    it("hands the signal to the local client when it falls back", async () => {
-      helper = await startFakeHelper(helperThat(() => reply("never")))
-      const signals: (AbortSignal | undefined)[] = []
-      const client = appleOver(
-        {
-          complete: (_req, opts) => {
-            signals.push(opts?.signal)
-            return Promise.resolve(localResult(LOCAL_TEXT))
-          },
-        },
-        { socketPath: helper.socketPath }
-      )
-      const controller = new AbortController()
-      await client.complete(request({ seed: 1 }), { signal: controller.signal })
-      expect(signals).toEqual([controller.signal])
     })
   })
 
@@ -511,17 +424,18 @@ describe("createAppleOnDeviceClient", () => {
     const { client, fallbacks } = await setup(
       helperThat(() => ({ json: { ok: false, code: "failed" } }))
     )
-    await client.complete(
-      request({ messages: [{ role: "user", content: secret }] })
-    )
+    const error: unknown = await client
+      .complete(request({ messages: [{ role: "user", content: secret }] }))
+      .catch((thrown: unknown) => thrown)
     expect(fallbacks).toEqual(["model_failed"])
-    expect(JSON.stringify(fallbacks)).not.toContain(secret)
+    expect(error).toBeInstanceOf(AppleDeclinedError)
+    expect(String(error)).not.toContain(secret)
   })
 
   it("budgets the 8,192-token context of macOS 27.2: a prompt past the old 4,096 reaches the helper", async () => {
     // 15,000 characters at 3 per token is 5,000 prompt tokens; with the default reply of 1,024
     // and the margin that is 6,627, over 4,096 and under 8,192.
-    const { client, local, fallbacks, helper } = await setup(
+    const { client, fallbacks, helper } = await setup(
       helperThat(() => reply("ok"))
     )
     const result = await client.complete(
@@ -529,66 +443,6 @@ describe("createAppleOnDeviceClient", () => {
     )
     expect(result.text).toBe("ok")
     expect(helper.responds()).toHaveLength(1)
-    expect(local.calls).toEqual([])
     expect(fallbacks).toEqual([])
-  })
-})
-
-describe("the apple slot of the routed client", () => {
-  let helper: FakeHelper | null = null
-  afterEach(async () => {
-    await helper?.close()
-    helper = null
-  })
-
-  const routedFor = async (
-    answer: (request: FakeHelperRequest) => FakeHelperAnswer
-  ) => {
-    helper = await startFakeHelper(answer)
-    const local = fakeLocal()
-    const routed = createRoutedClient({
-      local,
-      remote: createRemoteClient({
-        remote: () => Promise.reject(new Error("remote must not run")),
-      }),
-      apple: createAppleOnDeviceClient({
-        socketPath: helper.socketPath,
-      }),
-      routes: () =>
-        Promise.resolve({
-          buckets: [
-            {
-              name: "private",
-              kinds: ["propose.sensitivity"],
-              provider: "apple-on-device",
-            },
-          ],
-        }),
-    })
-    return { routed, local, helper }
-  }
-
-  it("sends a bucket's kind to the helper and returns the reply", async () => {
-    const { routed, local, helper } = await routedFor(
-      helperThat(() => reply('{"answer":"private"}'))
-    )
-    const result = await routed.complete(
-      request({ kind: "propose.sensitivity" })
-    )
-    expect(parseAnswer(result.text)).toBe("private")
-    expect(helper.requests[1]).toMatchObject({
-      op: "respond",
-      kind: "propose.sensitivity",
-    })
-    expect(local.calls).toEqual([])
-  })
-
-  it("runs a kind no bucket names on llama.cpp without touching the helper", async () => {
-    const { routed, local, helper } = await routedFor(
-      helperThat(() => reply("never"))
-    )
-    await routed.complete(request({ kind: "ask.answer" }))
-    expect(local.calls).toHaveLength(1)
-    expect(helper.requests).toEqual([])
   })
 })

@@ -31,6 +31,10 @@ import type {
   ControlAuthorization,
 } from "./control-approvals"
 import { openControlDb } from "./control-db"
+import {
+  MESSAGES_CONVERSATIONS_TARGET,
+  messagesAllowlist,
+} from "./messages/allowlist"
 import type { FileHelper } from "./files/file-helper"
 import { prepareFileRoots, setFileRoots } from "./files/file-roots"
 import {
@@ -659,6 +663,27 @@ export function signedAccess(
   })
   try {
     accessTable.set(db, value, authorization)
+  } finally {
+    db.prepare("DELETE FROM credentials WHERE credential_id = ?").run(
+      authorization.credentialId
+    )
+  }
+}
+
+/** The owner's choice of Messages conversations, signed. */
+export function signedChoice(
+  db: DatabaseSync,
+  conversations: readonly string[]
+): void {
+  const value = { conversations: [...conversations] }
+  const authorization = controlAuthorization(db, {
+    ...messagesAllowlist.prepare(db, value),
+    purpose: "policy.set",
+    target: MESSAGES_CONVERSATIONS_TARGET,
+    payload: canonicalize(value),
+  })
+  try {
+    messagesAllowlist.set(db, value, authorization)
   } finally {
     db.prepare("DELETE FROM credentials WHERE credential_id = ?").run(
       authorization.credentialId

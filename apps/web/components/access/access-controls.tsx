@@ -4,10 +4,14 @@ import * as React from "react"
 
 import {
   ACCESS_HIDES,
+  ACCESS_WHENS,
   actShort,
   actWords,
   HIDE_WORDS,
+  isModelParty,
+  LEAST_TO_ASK,
   seeWords,
+  WHEN_WORDS,
   type AccessAct,
   type AccessParty,
   type GateAccessRules,
@@ -29,7 +33,9 @@ import {
   sameLevel,
   setAct,
   setReading,
+  setWhen,
   sourceWords,
+  whenLimit,
   type AccessPair,
 } from "@/lib/access/draft"
 import { isNamed } from "@/lib/access/sentence"
@@ -84,7 +90,10 @@ function Source({
   )
 }
 
-/** How much one party gets of one thing, what is hidden from it, and what it may do. */
+/**
+ * How much one party gets of one thing, what is hidden from it, and what it may do. A model eido can
+ * ask does nothing by itself, so for one it is when it is asked.
+ */
 export function AccessControls({
   saved,
   draft,
@@ -109,6 +118,8 @@ export function AccessControls({
   const most = actLimit(draft, selection, selection.area)
   // A kind of sender anyone can be only takes away, so its scale ends at what there is without it.
   const limit = readLimit(draft, selection, selection.area)
+  const { choices: whens, why } = whenLimit(draft, selection, selection.area)
+  const askable = level.see >= LEAST_TO_ASK
   const act = actWords(
     party.id,
     place.area,
@@ -202,7 +213,50 @@ export function AccessControls({
           )}
         </>
       ) : null}
-      {most === 0 && line?.act === undefined ? (
+      {isModelParty(party.id) ? (
+        <div
+          role="group"
+          aria-labelledby={`${id}-when`}
+          aria-describedby={
+            askable && why === undefined ? undefined : `${id}-why`
+          }
+          className="flex flex-col gap-2"
+        >
+          <div className="flex items-center gap-1 text-sm">
+            <span id={`${id}-when`}>Asked</span>
+            <InfoTip label={`When eido asks ${party.name}`}>
+              Only to answer a question of yours, never in the background. It
+              reads for that one question and can’t change anything.
+            </InfoTip>
+          </div>
+          {askable && why === undefined ? null : (
+            <p id={`${id}-why`} className="text-sm text-muted-foreground">
+              {askable
+                ? why
+                : "Not asked. To answer, it has to get at least who and when."}
+            </p>
+          )}
+          <div className="flex flex-col items-start gap-1.5">
+            {ACCESS_WHENS.map((when) => (
+              <Toggle
+                key={when}
+                variant="outline"
+                pressed={askable && (level.when ?? "fails") === when}
+                disabled={!askable || !whens.includes(when)}
+                onPressedChange={() =>
+                  onEdit(setWhen(draft, selection, when, selection.area))
+                }
+                className={cn(
+                  CHIP,
+                  "h-auto max-w-full py-2 text-left whitespace-normal"
+                )}
+              >
+                {WHEN_WORDS[when]}
+              </Toggle>
+            ))}
+          </div>
+        </div>
+      ) : most === 0 && line?.act === undefined ? (
         <p className="text-sm text-muted-foreground">
           {party.name} can’t change anything here.
         </p>

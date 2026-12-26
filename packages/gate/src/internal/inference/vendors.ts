@@ -1,10 +1,18 @@
 import { INFERENCE_VENDOR_HOSTS } from "@eido/schemas"
-import type { GateInferenceRemoteRequest, InferenceVendor } from "@eido/schemas"
+import type { InferenceVendor } from "@eido/schemas"
 
 // The wire formats of the vendors the gate may call (ADR 0012, decision 6). One adapter
 // per vendor builds the request (URL, key header, body) and reads the reply. The host comes from
 // `INFERENCE_VENDOR_HOSTS`, the one list `infra/host/egress.ts` also reads, so a request can
 // only name a host the pf allowlist opens.
+
+/** What one call carries, whoever answers it. */
+export type VendorPrompt = {
+  system: string
+  prompt: string
+  /** The most tokens the reply may have. */
+  maxTokens: number
+}
 
 /** A vendor request, ready to send: nothing in it is logged or audited except by hash. */
 export type VendorRequest = {
@@ -25,10 +33,9 @@ export type VendorReply = {
   text: string
   inputTokens: number | undefined
   outputTokens: number | undefined
+  /** It stopped at the most tokens a reply may have. */
+  cutShort: boolean
 }
-
-/** The reply token cap when the request names none; the schema allows up to 8192. */
-export const DEFAULT_MAX_TOKENS = 1024
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -40,38 +47,11 @@ function count(value: unknown): number | undefined {
     : undefined
 }
 
-/**
- * The system text, with the JSON Schema the reply must follow appended as an instruction. The
- * vendors' own structured-output features differ in the schemas they accept; an instruction is
- * the same on all of them, and core parses the reply with its own schema either way.
- */
-function systemText(request: GateInferenceRemoteRequest): string {
-  if (request.jsonSchema === undefined) return request.system
-  const instruction = `Reply with one JSON value that follows this JSON Schema and nothing else:\n${JSON.stringify(request.jsonSchema)}`
-  return request.system === ""
-    ? instruction
-    : `${request.system}\n\n${instruction}`
-}
-
-/**
- * Every string that goes into a vendor body as prose: the system text (with the schema
- * instruction) and each message. The gate checks these before compression and accepts a text
- * Headroom hands back only when it is a piece of one of them.
- */
-export function outgoingTexts(request: GateInferenceRemoteRequest): string[] {
-  const system = systemText(request)
-  return [
-    ...(system === "" ? [] : [system]),
-    ...request.messages.map((message) => message.content),
-  ]
-}
-
 function anthropicRequest(
   model: string,
-  request: GateInferenceRemoteRequest,
+  { system, prompt, maxTokens }: VendorPrompt,
   key: string
 ): VendorRequest {
-  const system = systemText(request)
   return {
     vendor: "anthropic",
     host: INFERENCE_VENDOR_HOSTS.anthropic,
@@ -83,19 +63,18 @@ function anthropicRequest(
     },
     body: JSON.stringify({
       model,
-      max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
-      ...(system === "" ? {} : { system }),
-      messages: request.messages,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: "user", content: prompt }],
     }),
   }
 }
 
 function openaiRequest(
   model: string,
-  request: GateInferenceRemoteRequest,
+  { system, prompt, maxTokens }: VendorPrompt,
   key: string
 ): VendorRequest {
-  const system = systemText(request)
   return {
     vendor: "openai",
     host: INFERENCE_VENDOR_HOSTS.openai,
@@ -106,10 +85,10 @@ function openaiRequest(
     },
     body: JSON.stringify({
       model,
-      max_completion_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+      max_completion_tokens: maxTokens,
       messages: [
-        ...(system === "" ? [] : [{ role: "system", content: system }]),
-        ...request.messages,
+        { role: "system", content: system },
+        { role: "user", content: prompt },
       ],
     }),
   }
@@ -117,10 +96,9 @@ function openaiRequest(
 
 function geminiRequest(
   model: string,
-  request: GateInferenceRemoteRequest,
+  { system, prompt, maxTokens }: VendorPrompt,
   key: string
 ): VendorRequest {
-  const system = systemText(request)
   return {
     vendor: "gemini",
     host: INFERENCE_VENDOR_HOSTS.gemini,
@@ -130,32 +108,23 @@ function geminiRequest(
       "x-goog-api-key": key,
     },
     body: JSON.stringify({
-      ...(system === ""
-        ? {}
-        : { systemInstruction: { parts: [{ text: system }] } }),
-      contents: request.messages.map((message) => ({
-        role: message.role === "assistant" ? "model" : "user",
-        parts: [{ text: message.content }],
-      })),
-      generationConfig: {
-        maxOutputTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
-      },
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { maxOutputTokens: maxTokens },
     }),
   }
 }
 
 /**
  * Lumo's API is a Chat Completions dialect: it takes `max_tokens`, not `max_completion_tokens`.
- * `json_object` holds the reply to JSON; the schema itself goes in the system text, as for every
- * vendor. TLS protects the request on its way. Proton's servers read it, as they do any plain API
+ * TLS protects the request on its way. Proton's servers read it, as they do any plain API
  * call: the client-side encryption of Proton's own Lumo apps is not part of this API.
  */
 function lumoRequest(
   model: string,
-  request: GateInferenceRemoteRequest,
+  { system, prompt, maxTokens }: VendorPrompt,
   key: string
 ): VendorRequest {
-  const system = systemText(request)
   return {
     vendor: "lumo",
     host: INFERENCE_VENDOR_HOSTS.lumo,
@@ -166,13 +135,10 @@ function lumoRequest(
     },
     body: JSON.stringify({
       model,
-      max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
-      ...(request.jsonSchema === undefined
-        ? {}
-        : { response_format: { type: "json_object" } }),
+      max_tokens: maxTokens,
       messages: [
-        ...(system === "" ? [] : [{ role: "system", content: system }]),
-        ...request.messages,
+        { role: "system", content: system },
+        { role: "user", content: prompt },
       ],
     }),
   }
@@ -182,7 +148,7 @@ function lumoRequest(
 export function vendorRequest(
   vendor: InferenceVendor,
   model: string,
-  request: GateInferenceRemoteRequest,
+  request: VendorPrompt,
   key: string
 ): VendorRequest {
   switch (vendor) {
@@ -212,7 +178,12 @@ function anthropicReply(
   const inputTokens = count(usage["input_tokens"])
   const outputTokens = count(usage["output_tokens"])
   if (inputTokens === undefined || outputTokens === undefined) return undefined
-  return { text: parts.join(""), inputTokens, outputTokens }
+  return {
+    text: parts.join(""),
+    inputTokens,
+    outputTokens,
+    cutShort: body["stop_reason"] === "max_tokens",
+  }
 }
 
 function openaiReply(body: Record<string, unknown>): VendorReply | undefined {
@@ -230,7 +201,12 @@ function openaiReply(body: Record<string, unknown>): VendorReply | undefined {
     outputTokens === undefined
   )
     return undefined
-  return { text, inputTokens, outputTokens }
+  return {
+    text,
+    inputTokens,
+    outputTokens,
+    cutShort: first["finish_reason"] === "length",
+  }
 }
 
 function geminiReply(body: Record<string, unknown>): VendorReply | undefined {
@@ -250,7 +226,12 @@ function geminiReply(body: Record<string, unknown>): VendorReply | undefined {
   // Gemini omits the candidate count when the reply is empty.
   const outputTokens = count(usage["candidatesTokenCount"] ?? 0)
   if (inputTokens === undefined || outputTokens === undefined) return undefined
-  return { text: texts.join(""), inputTokens, outputTokens }
+  return {
+    text: texts.join(""),
+    inputTokens,
+    outputTokens,
+    cutShort: first["finishReason"] === "MAX_TOKENS",
+  }
 }
 
 /** Proton's API guide does not document usage counts, so a reply without them is still a reply. */
@@ -266,6 +247,7 @@ function lumoReply(body: Record<string, unknown>): VendorReply | undefined {
     text,
     inputTokens: count(usage["prompt_tokens"]),
     outputTokens: count(usage["completion_tokens"]),
+    cutShort: first["finish_reason"] === "length",
   }
 }
 
@@ -285,4 +267,50 @@ export function parseVendorReply(
     case "lumo":
       return lumoReply(body)
   }
+}
+
+/** Where each vendor lists the models a key may use. The request carries the key and nothing else. */
+export function modelsRequest(
+  vendor: InferenceVendor,
+  key: string
+): Pick<VendorRequest, "host" | "path" | "headers"> {
+  const host = INFERENCE_VENDOR_HOSTS[vendor]
+  switch (vendor) {
+    case "anthropic":
+      return {
+        host,
+        path: "/v1/models?limit=1000",
+        headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+      }
+    case "gemini":
+      return {
+        host,
+        path: "/v1beta/models?pageSize=1000",
+        headers: { "x-goog-api-key": key },
+      }
+    case "openai":
+    case "lumo":
+      return {
+        host,
+        path: "/v1/models",
+        headers: { authorization: `Bearer ${key}` },
+      }
+  }
+}
+
+/** The model names in a vendor's list, as a request names them; undefined for another shape. */
+export function parseModels(
+  vendor: InferenceVendor,
+  body: unknown
+): string[] | undefined {
+  if (!isRecord(body)) return undefined
+  const list = body[vendor === "gemini" ? "models" : "data"]
+  if (!Array.isArray(list)) return undefined
+  const names = list.flatMap((entry: unknown) => {
+    const name = isRecord(entry)
+      ? entry[vendor === "gemini" ? "name" : "id"]
+      : undefined
+    return typeof name === "string" ? [name.replace(/^models\//, "")] : []
+  })
+  return [...new Set(names)].sort()
 }

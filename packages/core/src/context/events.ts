@@ -25,6 +25,8 @@ const MAX_CALENDAR_ID_CHARS = 1024
 
 export interface EventLine {
   uid: string
+  /** The document it was read from. */
+  documentId: string
   title: string
   start: string
   end: string
@@ -88,7 +90,7 @@ function aboutThePast(request: string): boolean {
 // Live event heads whose uid an intent can carry. Matching titles against the request stays in
 // JavaScript: SQLite's lower() and LIKE fold ASCII only, so a word filter in SQL would miss
 // titles in other scripts.
-const LIVE_EVENTS = `SELECT f.event_id, f.source, f.calendar_id, f.start_at, f.end_at, f.all_day, f.has_attendees,
+const LIVE_EVENTS = `SELECT h.sha256, f.event_id, f.source, f.calendar_id, f.start_at, f.end_at, f.all_day, f.has_attendees,
     f.recurring, f.details_known, f.modified_at, t.title
   FROM document_heads h
   JOIN calendar_event_facts f ON f.sha256 = h.sha256 AND f.source = h.source
@@ -154,6 +156,7 @@ export function listMatchingEvents(
             : Date.parse(end) >= now.getTime(),
           line: {
             uid,
+            documentId: String(row["sha256"]),
             title: shown,
             start,
             end,

@@ -79,7 +79,7 @@ Open your password manager from Connections.
 3. For each vendor, pick the item, check the field, then sign.
 4. Press "Test". It reads each key once and says whether it worked.
 
-A vendor with no item keeps using the key typed on the AI model card, if there is one. A vendor with an item never does: if the manager cannot be read, the request runs on the local model.
+A vendor with no item keeps using the key typed on the AI model card, if there is one. A vendor with an item never does: if the manager cannot be read, that vendor is not asked.
 
 ## Turning it off
 

@@ -187,6 +187,8 @@ export interface EventSpec {
   /** Stored as a sync stores them; with neither, they are unknown, as before v16. */
   location?: string
   notes?: string
+  /** False: they stand in its text alone, as before v16. */
+  detailsKnown?: false
   /** Set to index the event as a past version with no current head. */
   retired?: boolean
 }
@@ -200,6 +202,9 @@ export function indexEvents(
 ): void {
   for (const spec of specs) {
     const source = spec.source ?? "apple-eventkit"
+    const known =
+      spec.detailsKnown !== false &&
+      (spec.location !== undefined || spec.notes !== undefined)
     const calendar = spec.calendar ?? "cal-1"
     const digest = sha(
       `event:${source}:${spec.uid}:${spec.title}${calendar === "cal-1" ? "" : `:${calendar}`}`
@@ -240,9 +245,9 @@ export function indexEvents(
       spec.allDay ? 1 : 0,
       spec.hasAttendees === undefined ? null : spec.hasAttendees ? 1 : 0,
       spec.recurring === undefined ? null : spec.recurring ? 1 : 0,
-      spec.location === undefined && spec.notes === undefined ? 0 : 1,
-      spec.location ?? null,
-      spec.notes ?? null
+      known ? 1 : 0,
+      known ? (spec.location ?? null) : null,
+      known ? (spec.notes ?? null) : null
     )
   }
 }

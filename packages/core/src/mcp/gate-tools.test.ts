@@ -12,11 +12,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createMcpClient, McpError } from "./client"
-import {
-  createGateSettingsToolkit,
-  type FileRootsReader,
-  type InferenceRoutesReader,
-} from "./index"
+import { createGateSettingsToolkit, type FileRootsReader } from "./index"
 
 let root: string
 
@@ -83,20 +79,15 @@ const MODELS: GateSettingsModels = {
 }
 
 const CAPABILITIES: GateInferenceCapabilities = {
-  remoteEligibleKinds: ["digest.summarize"],
-  vendors: ["anthropic", "openai"],
-  protonMailVendors: ["lumo"],
-  keys: [
-    { vendor: "anthropic", set: true },
-    { vendor: "openai", set: false },
+  providers: [
+    { vendor: "anthropic", key: true, model: "test-model" },
+    { vendor: "openai", key: false },
   ],
-  maxBuckets: 8,
-  maxEscalationSteps: 3,
+  ended: [{ name: "PLANTED-ended-route", to: ["anthropic"], mail: false }],
 }
 
 interface FakeGate {
   client: SettingsClient
-  inference: InferenceRoutesReader
   files: FileRootsReader
   calls: string[]
   audit: unknown[]
@@ -116,12 +107,6 @@ function fakeGate(
   return {
     calls,
     audit,
-    inference: {
-      routes: () => {
-        calls.push("routes")
-        return Promise.resolve({ buckets: [] })
-      },
-    },
     files: {
       roots: () => {
         calls.push("roots")
@@ -179,7 +164,6 @@ function connect(gate: FakeGate, fenced = false) {
   const { server } = createGateSettingsToolkit({
     docsRoot: root,
     gate: gate.client,
-    inference: gate.inference,
     files: gate.files,
     posture: () => ({ fenced }),
   })
@@ -342,7 +326,6 @@ describe("gate settings toolkit", () => {
       "stack_settings_read",
       "inference_capabilities_read",
       "model_profiles_read",
-      "inference_routes_read",
       "file_roots_read",
     ])
   })
@@ -359,7 +342,6 @@ describe("gate settings toolkit", () => {
     const { server } = createGateSettingsToolkit({
       docsRoot: root,
       gate: gate.client,
-      inference: gate.inference,
       files: gate.files,
       posture: () => ({ fenced: false }),
     })
@@ -381,13 +363,6 @@ describe("gate settings toolkit", () => {
         offered: false,
       },
       {
-        name: "inference_route_prepare",
-        kind: "signed-prepare",
-        enabled: true,
-        approval: "signed",
-        offered: true,
-      },
-      {
         name: "file_root_prepare",
         kind: "signed-prepare",
         enabled: true,
@@ -406,7 +381,6 @@ describe("gate settings toolkit", () => {
       "stack_settings_read",
       "inference_capabilities_read",
       "model_profiles_read",
-      "inference_routes_read",
       "file_roots_read",
     ])
   })
@@ -453,7 +427,6 @@ describe("stack_settings_read", () => {
     const status = await createGateSettingsToolkit({
       docsRoot: root,
       gate: fakeGate().client,
-      inference: fakeGate().inference,
       files: fakeGate().files,
       posture: () => ({ fenced: true }),
     }).server.status()
@@ -510,7 +483,6 @@ describe("model_profiles_read", () => {
     const status = await createGateSettingsToolkit({
       docsRoot: root,
       gate: fakeGate().client,
-      inference: fakeGate().inference,
       files: fakeGate().files,
       posture: () => ({ fenced: true }),
     }).server.status()
@@ -550,15 +522,17 @@ describe("model_profiles_read", () => {
 })
 
 describe("inference_capabilities_read", () => {
-  it("returns the kinds, vendors, key flags and limits, and nothing the gate added", async () => {
+  it("returns each provider, whether it has a key and its model, and neither the routes that ended nor what the gate added", async () => {
     const gate = fakeGate()
     const result = await connect(gate).callTool(
       "inference_capabilities_read",
       {}
     )
-    expect(result.structuredContent).toEqual(CAPABILITIES)
+    expect(result.structuredContent).toEqual({
+      providers: CAPABILITIES.providers,
+    })
     expect(result.content[0]?.text).toBe(
-      '{"remoteEligibleKinds":["digest.summarize"],"vendors":["anthropic","openai"],"protonMailVendors":["lumo"],"keys":[{"vendor":"anthropic","set":true},{"vendor":"openai","set":false}],"maxBuckets":8,"maxEscalationSteps":3}'
+      '{"providers":[{"vendor":"anthropic","key":true,"model":"test-model"},{"vendor":"openai","key":false}]}'
     )
     expect(result.content[0]?.text).not.toContain("PLANTED")
     expect(gate.calls).toEqual(["tools", "capabilities", "recordToolCall"])
@@ -568,7 +542,6 @@ describe("inference_capabilities_read", () => {
     const status = await createGateSettingsToolkit({
       docsRoot: root,
       gate: fakeGate().client,
-      inference: fakeGate().inference,
       files: fakeGate().files,
       posture: () => ({ fenced: true }),
     }).server.status()

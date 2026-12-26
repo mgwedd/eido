@@ -85,6 +85,13 @@ const inferenceUseRow = entry(114, {
   target: "hmac:v1:1:fingerprint:taggedai",
 })
 
+const remoteModelRow = entry(111, {
+  actor: "data-plane",
+  displayActor: "auto",
+  action: "inference.remote",
+  target: "lumo",
+})
+
 const contentCopyRow = entry(113, {
   actor: "data-plane",
   displayActor: "auto",
@@ -172,6 +179,7 @@ export {
   entry,
   history,
   inferenceUseRow,
+  remoteModelRow,
   instructionChangeRow,
   intentRow,
   olderDayRow,

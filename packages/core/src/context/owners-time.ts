@@ -51,8 +51,7 @@ export function ownersNow(now: Date, timezone: string): OwnersNow {
 
 /**
  * The owner's date, for a prompt whose answer holds dates. It leaves out the time, which would
- * change every minute, and the zone, which says where the owner is: a search plan may be written by
- * a model outside the Mac.
+ * change every minute, and the zone, which says where the owner is and is no use to a plan.
  */
 export function todayLine(now: Date, timezone: string): string {
   const { weekday, date } = ownersNow(now, timezone)

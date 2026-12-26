@@ -66,7 +66,6 @@ describe("egressTargets", () => {
       local: [
         { host: "127.0.0.1", port: 1025 },
         { host: "127.0.0.1", port: 1143 },
-        { host: "127.0.0.1", port: 8787 },
       ],
     })
   })
@@ -94,10 +93,8 @@ describe("egressTargets", () => {
     ])
   })
 
-  it("allows the gate to reach Headroom on its default loopback port", () => {
-    expect(egressTargets({}, {}).local).toEqual([
-      { host: "127.0.0.1", port: 8787 },
-    ])
+  it("opens no loopback port for Headroom until the owner sets it up", () => {
+    expect(egressTargets({}, {}).local).toEqual([])
   })
 
   it("stops on a Headroom setting the gate would refuse to start with", () => {
@@ -186,7 +183,7 @@ const HEADROOM_CASES: ReadonlyArray<{
   settings: Record<string, string>
   local: LocalEndpoint[]
 }> = [
-  { name: "unset", settings: {}, local: [{ host: "127.0.0.1", port: 8787 }] },
+  { name: "unset", settings: {}, local: [] },
   {
     name: "a URL with another port",
     settings: { EIDO_HEADROOM_URL: "http://127.0.0.1:9100" },
@@ -279,7 +276,7 @@ describe("assistant relay setting and the pf plan (#1186)", () => {
     expect(assistantLocal({})).toEqual([])
   })
 
-  it("opens the relay's loopback agent port next to Headroom's", () => {
+  it("opens the relay's loopback agent port beside the Bridge ones", () => {
     const settings = {
       EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23927",
       EIDO_ASSISTANT_SURFACES: "status,things",
@@ -289,7 +286,7 @@ describe("assistant relay setting and the pf plan (#1186)", () => {
     ])
     const { local } = egressTargets(REVIEWED_MANIFESTS, settings)
     expect(egressRules({ uid: 451, local })).toContain(
-      "to 127.0.0.1 port { 1025, 1143, 8787, 23927 } user 451 flags S/SA keep state"
+      "to 127.0.0.1 port { 1025, 1143, 23927 } user 451 flags S/SA keep state"
     )
   })
 

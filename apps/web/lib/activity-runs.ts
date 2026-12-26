@@ -1,5 +1,10 @@
 import { ACCESS_PARTIES, KIND_ACCESS } from "@eido/schemas"
-import { ACTOR_LABEL, type AuditEntry, type AuditRun } from "@/lib/activity"
+import {
+  actorWords,
+  entryActor,
+  type AuditEntry,
+  type AuditRun,
+} from "@/lib/activity"
 import { kindAction } from "@/lib/today"
 
 /** One line of the list: a row on its own, or a run shown at `entry`'s place with its loaded rows. */
@@ -56,12 +61,12 @@ export const partyName = (party: string): string =>
 
 /** Who did what a row says. In a run, what went without asking is its party's: `party`. */
 export const actorText = (
-  { displayActor }: Pick<AuditEntry, "displayActor">,
+  entry: Pick<AuditEntry, "action" | "displayActor">,
   party?: string
 ): string =>
-  displayActor === "auto" && party !== undefined && party !== "eido"
+  entryActor(entry) === "auto" && party !== undefined && party !== "eido"
     ? `${partyName(party)} on its own`
-    : ACTOR_LABEL[displayActor]
+    : actorWords(entry)
 
 export const changesText = (count: number): string =>
   count === 1 ? "1 change" : `${String(count)} changes`

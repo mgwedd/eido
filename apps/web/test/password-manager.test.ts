@@ -319,7 +319,7 @@ describe("reads behind a step-up", () => {
 
   it("puts each result in words", () => {
     expect(checkLine("bitwarden", { vendor: "lumo", status: "ok" })).toBe(
-      "Lumo: key read"
+      "Proton Lumo: key read"
     )
     expect(
       checkLine("onepassword", { vendor: "openai", status: "sign_in_failed" })

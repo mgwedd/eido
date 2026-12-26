@@ -2,7 +2,6 @@
 import { act, type ComponentType } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import type { GateInferenceRoutes } from "@eido/schemas"
 import HealthCard from "../components/health/health-card"
 import SetupCard from "../components/setup/setup-card"
 import AccessCard from "../components/things/access"
@@ -19,15 +18,9 @@ import RecoveryCard from "../components/things/recovery"
 import { ServerFactsProvider } from "../components/things/server-facts"
 import YouCard from "../components/things/you"
 import UpdateCard from "../components/update/update-card"
-import { fromRoutes } from "../lib/admin/inference"
-import { holdRoutesDraft } from "../lib/admin/routes-draft"
+import { accessView } from "./fixtures/access"
 import { modelList, stackWith } from "./fixtures/admin-model"
-import {
-  capabilities,
-  emptyRoutes,
-  routes,
-  withKey,
-} from "./fixtures/inference"
+import { capabilities } from "./fixtures/inference"
 
 const router = vi.hoisted(() => ({ push: vi.fn() }))
 vi.mock("next/navigation", () => ({
@@ -51,8 +44,9 @@ beforeEach(() => {
     "/auth/step-up": () => Response.json({ expiresAt: null }),
     "/admin/models": () => Response.json(modelList),
     "/admin/stack": () => Response.json(stackWith([])),
-    "/inference/routes": () => Response.json(routes),
+    "/access": () => Response.json(accessView()),
     "/inference/capabilities": () => Response.json(capabilities),
+    "/api/core/ask/readers": () => Response.json({ apple: false }),
   }
   vi.stubGlobal(
     "fetch",
@@ -73,7 +67,6 @@ afterEach(() => {
   container.remove()
   document.body.innerHTML = ""
   vi.unstubAllGlobals()
-  holdRoutesDraft(emptyRoutes, null)
   open.mockReset()
   title.mockReset()
   router.push.mockReset()
@@ -142,85 +135,29 @@ test("the developer card is empty in a build without the panel", async () => {
   expect(fetch).not.toHaveBeenCalled()
 })
 
-const outsideMark = () =>
-  [...container.querySelectorAll("[data-mark]")]
-    .at(-1)
-    ?.getAttribute("data-mark")
-
-describe("outside providers in the model card", () => {
-  const extraction: GateInferenceRoutes = {
-    buckets: [
-      {
-        name: "Extraction",
-        kinds: ["extraction.fields"],
-        provider: { vendor: "openai", model: "model-1" },
-      },
-    ],
-  }
-
-  test("a vendor with a key says who, and for how much", async () => {
-    await show(ModelCard)
-    expect(container.textContent).toContain("Anthropic, for 2 kinds of work")
-    expect(outsideMark()).toBe("so")
-  })
-
-  test("one kind is one kind", async () => {
-    answers["/inference/routes"] = () => Response.json(extraction)
-    answers["/inference/capabilities"] = () =>
-      Response.json(withKey("openai", true))
-    await show(ModelCard)
-    expect(container.textContent).toContain("OpenAI, for 1 kind of work")
-  })
-
-  test("a vendor without a key is a stop, not a use", async () => {
-    answers["/inference/routes"] = () => Response.json(extraction)
-    await show(ModelCard)
-    expect(container.textContent).toContain("OpenAI has no key")
-    expect(outsideMark()).toBe("stopped")
-  })
-
-  test("no vendor means everything stays here", async () => {
-    answers["/inference/routes"] = () => Response.json(emptyRoutes)
-    await show(ModelCard)
-    expect(container.textContent).toContain("Off. Everything runs on your Mac")
-    expect(outsideMark()).toBe("past")
-  })
-
-  test("routes edited but not signed wait for the owner", async () => {
-    const draft = fromRoutes(routes)
-    holdRoutesDraft(routes, draft.slice(1))
-    await show(ModelCard)
-    expect(container.textContent).toContain("Your changes are not saved yet")
-    expect(outsideMark()).toBe("waits")
-  })
-
-  test("Change opens the routes full size; the other button opens who gets what", async () => {
-    await show(ModelCard)
-    await press("Change outside providers")
-    expect(open).toHaveBeenLastCalledWith("model", {}, { full: true })
-    await press("See what each one gets")
-    // A rule, so that new defaults waiting for an answer do not come up in its place.
-    expect(open).toHaveBeenLastCalledWith("access", {
-      thing: "area:email",
-      party: "claude",
-    })
-  })
-
-  test("a failed read says so and Retry reads again", async () => {
-    answers["/inference/routes"] = () => new Response("{}", { status: 500 })
-    await show(ModelCard)
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The outside providers could not be read."
+describe("the model card", () => {
+  const others = () =>
+    [...container.querySelectorAll('[aria-label="Other models"] li')].map(
+      (row) => row.textContent
     )
-    answers["/inference/routes"] = () => Response.json(routes)
-    await press("Retry")
-    expect(container.textContent).toContain("Anthropic, for")
+
+  test("lists the same other models as a card and at full size", async () => {
+    await show(ModelCard)
+    const card = others()
+    expect(card).toHaveLength(5)
+    expect(card[0]).toBe("AnthropicNo rule lets it read anythingChange")
+    act(() => root.render(null))
+    await show(ModelCard, "full")
+    expect(others()).toEqual(card)
   })
 
-  test("a session that ended sends the owner to sign in", async () => {
-    answers["/inference/routes"] = () => new Response("{}", { status: 401 })
+  test("leads to the rest of the models on the Mac, only from the card", async () => {
     await show(ModelCard)
-    expect(router.push).toHaveBeenCalledWith(expect.stringContaining("/unlock"))
+    await press("All models on your Mac")
+    expect(open).toHaveBeenLastCalledWith("model", {}, { full: true })
+    act(() => root.render(null))
+    await show(ModelCard, "full")
+    expect(container.textContent).not.toContain("All models on your Mac")
   })
 })
 

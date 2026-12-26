@@ -1,10 +1,11 @@
-import type { InferenceSource, InferenceTaskKind } from "@eido/schemas"
+import type { InferenceTaskKind } from "@eido/schemas"
 import type { PromptPart } from "./fence"
 
 // Types for the model clients. Inference is local by default (ADR 0012): the llama-server client
 // talks to a loopback server only (the main model's, or the second, smaller one's), holds no
-// credentials, and never reaches a hosted model API. A request goes elsewhere only through the routed client (router.ts), for a task kind an
-// owner-signed bucket assigns, and a remote request goes through the gate, never from core.
+// credentials, and never reaches a hosted model API. Only a question of the
+// owner's may be asked elsewhere, by outside/outside.ts, through the gate and as their access rules
+// say.
 
 /** Where llama-server listens and how big a request may be. Every number comes from config. */
 export interface ModelServerConfig {
@@ -52,26 +53,14 @@ export interface ToolDef {
   }
 }
 
-/**
- * Where a request's material came from, set only on a section of a Proton mail thread to
- * summarize (ADR 0012, Lumo amendment). Without it no material leaves the Mac.
- */
-export interface MaterialOrigin {
-  source: InferenceSource
-  /** The names of the people on the thread, for the gate to replace. */
-  names: readonly string[]
-}
-
 export interface InferenceRequest {
-  /** What the call is for. The router picks the provider by it; every call site names one. */
+  /** What the call is for. It picks between the two models on the Mac; every call site names one. */
   kind: InferenceTaskKind
   /** The stable prefix, identical across requests. */
   system: string
   /** Stable and ordered; part of the prefix. */
   tools?: ToolDef[]
   messages: ChatMessage[]
-  /** Names the material's source when it may leave the Mac. The local client ignores it. */
-  origin?: MaterialOrigin
   /** JSON-schema mode: the server turns the schema into a grammar. */
   jsonSchema?: Record<string, unknown>
   /** Defaults to `maxReplyTokens`. */
@@ -102,10 +91,10 @@ export interface InferenceResult {
 export interface CompleteOptions {
   signal?: AbortSignal
   /**
-   * Hears each piece of reply text as the local server generates it. Only the local client calls
-   * it: the remote and Apple providers return whole replies. A request that falls back to the local
-   * model streams from there, and no text is heard twice. The
-   * text is provisional; the `InferenceResult` is the reply to trust.
+   * Hears each piece of reply text as llama-server generates it. Apple's model returns whole
+   * replies and never calls it. A request that the small model could not answer streams from the
+   * main one, and no text is heard twice. The text is provisional; the `InferenceResult` is the
+   * reply to trust.
    */
   onText?: (delta: string) => void
 }

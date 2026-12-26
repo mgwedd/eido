@@ -64,7 +64,7 @@ export interface ContentCase {
   kind: ItemKind
   /** What makes the case hard. */
   hard: string
-  /** The names Eido knows from the sender and the recipients, which the masking code is given. */
+  /** The names Eido knows from the sender and the recipients, which the finder is given. */
   names: string[]
   /** The item's own fields, in order: from, subject, payee and so on. */
   fields: Record<string, string>

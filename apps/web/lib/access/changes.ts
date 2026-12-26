@@ -1,9 +1,12 @@
 import {
+  ACCESS_PARTIES,
   actInWords,
   areasInWords,
   areaThing,
   AREA_WORDS,
   hideInWords,
+  isModelParty,
+  LEAST_TO_ASK,
   mostAct,
   noWider,
   seeInWords,
@@ -12,6 +15,7 @@ import {
   type AccessDecision,
   type AccessHide,
   type AccessOffer,
+  type AccessWhen,
   type GateAccessRules,
 } from "@eido/schemas"
 import {
@@ -26,6 +30,8 @@ import {
   type AccessPair,
 } from "@/lib/access/draft"
 import { isNamed } from "@/lib/access/sentence"
+import { partyName } from "@/lib/activity-runs"
+import { listed } from "@/lib/listed"
 
 // What a change of the rules does, one line for each rule, in the words of its sentence. The bar
 // shows a few of them and the review list shows all, so a signature never covers one unseen.
@@ -54,7 +60,18 @@ export const aloud = (text: string): string =>
 const minus = (a: readonly AccessHide[], b: readonly AccessHide[]) =>
   a.filter((kind) => !b.includes(kind))
 
-type Side = Pick<AccessDecision, "see" | "hide" | "act">
+type Side = Pick<AccessDecision, "see" | "hide" | "act" | "when">
+
+/** What a model's place in the order comes to, from the one that asks it least to the most. */
+const WHEN_NOW: Readonly<Record<AccessWhen, string>> = {
+  fails: "asked only when your Mac’s answer isn’t good enough",
+  first: "asked before your Mac",
+  only: "asked in place of your Mac",
+}
+
+/** When a model is asked, or the usual when it gets too little to be asked at all. */
+const askedWhen = ({ see, when = "fails" }: Side): AccessWhen =>
+  see < LEAST_TO_ASK ? "fails" : when
 
 /** "nothing → a short summary". `ArrowText` draws it. */
 const fromTo = (from: string, to: string): string => `${from}${ARROW}${to}`
@@ -81,6 +98,14 @@ function differenceWords(
       if (shown.length > 0) words.push(`${hideInWords(shown)} no longer hidden`)
       if (hidden.length > 0) words.push(`${hideInWords(hidden)} hidden too`)
     }
+    if (after.see >= LEAST_TO_ASK) {
+      const when = askedWhen(after)
+      if (when !== askedWhen(before)) words.push(WHEN_NOW[when])
+    } else if (
+      after.see > 0 &&
+      (after.when ?? "fails") !== (before.when ?? "fails")
+    )
+      words.push("not asked while it gets only a count")
   }
   if (after.act !== before.act)
     words.push(
@@ -109,15 +134,9 @@ const withAllGroups = (
   ],
 })
 
-/** "Email", or "Email for eido" when it is not about the one party outside the Mac. */
-const forWhom = (
-  rules: GateAccessRules,
-  party: string,
-  always: boolean
-): string =>
-  always || party !== "claude"
-    ? ` for ${partiesOf(rules).find((one) => one.id === party)?.name ?? party}`
-    : ""
+/** "Email", or "Email for eido" when it is not about Claude, whom most rules are about. */
+const forWhom = (party: string, always: boolean): string =>
+  always || party !== "claude" ? ` for ${partyName(party)}` : ""
 
 /** "Garden in email and documents for Claude". */
 export function ruleName(
@@ -131,7 +150,7 @@ export function ruleName(
     areas === undefined || areas.length === 0 || parts?.area !== undefined
       ? ""
       : ` in ${areasInWords(areas)}`
-  return `${nameOf(rules, thing)}${where}${forWhom(rules, party, always)}`
+  return `${nameOf(rules, thing)}${where}${forWhom(party, always)}`
 }
 
 /** "about Garden from Example Nursery", "from email": what a rule is about, in a sentence. */
@@ -291,7 +310,7 @@ export function offerRow({ party, area, before, after }: AccessOffer): {
   )
   // A summary of the mail is also what eido answers from, and who wrote is who is owed a reply.
   const more =
-    !reads || area !== "email"
+    !reads || area !== "email" || isModelParty(party)
       ? ""
       : [
           before.see < 30 && after.see >= 30 ? "ask eido questions" : "",
@@ -300,8 +319,7 @@ export function offerRow({ party, area, before, after }: AccessOffer): {
           .filter((part) => part !== "")
           .join(" and ")
   return {
-    name:
-      party === "claude" ? AREA_WORDS[area] : `${AREA_WORDS[area]} for eido`,
+    name: `${AREA_WORDS[area]}${forWhom(party, false)}`,
     text: [
       closed
         ? words.join("; ").replace(fromTo("nothing", ""), "")
@@ -314,6 +332,17 @@ export function offerRow({ party, area, before, after }: AccessOffer): {
   }
 }
 
+/** Who these offers are for, by name: "Claude and Apple’s model". */
+export const offeredTo = (
+  rules: GateAccessRules,
+  offers: readonly AccessOffer[]
+): string =>
+  listed(
+    partiesOf(rules)
+      .filter(({ id }) => offers.some(({ party }) => party === id))
+      .map(({ name }) => name)
+  )
+
 /** What is hidden in every area of these offers, for one line below them. */
 export const hiddenInAll = (offers: readonly AccessOffer[]): AccessHide[] =>
   offers.reduce<AccessHide[]>(
@@ -324,9 +353,12 @@ export const hiddenInAll = (offers: readonly AccessOffer[]): AccessHide[] =>
     []
   )
 
-/** Said wherever a passkey lets a party outside the Mac have something. */
+/**
+ * Said wherever a passkey lets a party outside the Mac have something. Of a model just outside it,
+ * only its maker says that it stays, so that one may.
+ */
 export const leavesMac = (who: string): string =>
-  `What ${who} reads leaves your Mac and can’t be taken back. Hiding can miss something.`
+  `What ${who} reads ${ACCESS_PARTIES.some(({ name, zone }) => name === who && zone === "near") ? "may leave" : "leaves"} your Mac and can’t be taken back. Hiding can miss something.`
 
 /** The parties off the Mac that these rows let have more, by name: "Claude". */
 export function outsideNames(
@@ -365,9 +397,8 @@ export function guessWords(
     },
     pair.party
   )
-  const name = partiesOf(rules).find((one) => one.id === pair.party)?.name
   if (!noWider(level, missed))
-    return `A wrong guess would show ${name ?? pair.party} ${seeInWords(level.see, here.area)} of something else.`
+    return `A wrong guess would show ${partyName(pair.party)} ${seeInWords(level.see, here.area)} of something else.`
   if (!noWider(missed, level) || level.act < missed.act)
     return "eido can miss some. Those follow the rule for the area."
   return undefined

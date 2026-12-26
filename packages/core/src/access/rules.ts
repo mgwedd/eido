@@ -14,6 +14,7 @@ import type {
   AccessDecision,
   AccessMatch,
   AccessTopicMatches,
+  GateAccessInForce,
   GateAccessRules,
   SensitiveWords,
 } from "@eido/schemas"
@@ -34,6 +35,17 @@ export type AccessLayers = readonly GateAccessRules[]
 export interface AccessRules extends SensitiveWords {
   layers: AccessLayers
 }
+
+/** What makes a text sensitive to the owner, as the gate sends it. */
+export const wordsOf = ({
+  terms,
+  patterns = [],
+}: GateAccessInForce): SensitiveWords => ({
+  terms: Object.fromEntries(
+    terms.map(({ subject, words }) => [subject, words])
+  ),
+  flags: patterns,
+})
 
 /** Below this a reader gets at most a count, and nothing the model could judge matters. */
 export const SHOWN_FROM = 11

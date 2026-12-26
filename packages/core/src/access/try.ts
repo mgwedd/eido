@@ -1,6 +1,10 @@
+import { randomInt } from "node:crypto"
 import {
   accessRulesProblem,
+  createStandIns,
   holdsPassword,
+  isModelParty,
+  outsideItem,
   seeZone,
   sensitiveText,
   summaryCap,
@@ -8,6 +12,7 @@ import {
 } from "@eido/schemas"
 import type {
   AccessArea,
+  AccessItem,
   AccessItemView,
   AccessSegment,
   AccessTryAnswer,
@@ -28,6 +33,7 @@ import {
 import { itemWithoutSecrets, withoutSecrets } from "./text"
 import { SENSITIVE_TOPIC, isSensitive, judgeTopics, matchesOf } from "./topics"
 import type { SenderReader } from "./senders"
+import { addressNames } from "./units"
 import type { AccessUnit } from "./units"
 
 // The owner's test bench (ADR 0023): what a party would get of a text under the rules being
@@ -82,16 +88,55 @@ function factsIn(
 /** The areas whose tools name someone: who a mail or a text is from, or who a payment went to. */
 const NAMES_WHO: readonly AccessArea[] = ["email", "texts", "money"]
 
+/** The item as an AI outside eido would be sent it, made by what the gate makes it with. */
+function sent(
+  item: AccessItem,
+  level: Parameters<typeof viewItem>[1],
+  { terms, flags }: SensitiveWords
+): Pick<AccessTryAnswer, "sends"> {
+  const { standIn } = createStandIns([JSON.stringify(item)], (below) =>
+    randomInt(below)
+  )
+  const view = viewItem(item, level, { terms, flags, standIn })
+  if (typeof view !== "object" || view.withheld === true) return {}
+  // The mark is a new one for each question.
+  return { sends: outsideItem({ tag: "M1", view }, "0".repeat(16)) }
+}
+
+/** What is hidden besides what the rules name. */
+export interface HidingWords extends SensitiveWords {
+  /** The gate said them just now, so what would be sent can be said too. */
+  current: boolean
+}
+
+/**
+ * The names a real item with this sender would carry, so a name the text repeats is hidden here
+ * too. Only what the example says is known: a real mail may name more people.
+ */
+const namesIn = (who: string, addresses: readonly string[]): string[] => {
+  const name = who
+    .replace(ADDRESS, " ")
+    .replace(/[<>()"\s]+/gu, " ")
+    .trim()
+  return [
+    ...(name === "" ? [] : [name]),
+    ...addresses.filter((address) => !address.includes("@")),
+    ...addresses.flatMap(addressNames),
+  ]
+}
+
 export async function tryAccess(
   request: AccessTryRequest,
   model: AccessModel,
-  words: SensitiveWords,
+  { terms, flags, current }: HidingWords,
   senders: Pick<SenderReader, "ofTyped">,
   signal: AbortSignal
 ): Promise<AccessTryAnswer> {
   const problem = accessRulesProblem(request.rules)
   if (problem !== undefined) throw new AccessTryInvalid(problem)
+  const words: SensitiveWords = { terms, flags }
   const { area, party } = request
+  const asked = isModelParty(party)
   const layers = [request.rules]
   const typedWho = request.who?.trim() ?? ""
   const who = NAMES_WHO.includes(area) ? typedWho : ""
@@ -118,17 +163,19 @@ export async function tryAccess(
   const judged = await judgeTopics(
     client,
     item,
-    listed ? topics : [SENSITIVE_TOPIC, ...topics],
+    listed && !asked ? topics : [SENSITIVE_TOPIC, ...topics],
     options
   )
   const { matches } = matchesOf(topics, judged)
-  const sensitive = listed ? sensitiveText(about, words) : isSensitive(judged)
-  const { see, hide, act, readFrom, actFrom } = accessTo(
+  const sensitive =
+    listed && !asked ? sensitiveText(about, words) : isSensitive(judged)
+  const from = factsIn(typedWho, area, senders)
+  const { see, hide, act, readFrom, actFrom, when } = accessTo(
     layers,
     {
       area,
       id: "",
-      ...factsIn(typedWho, area, senders),
+      ...from,
       // A made-up sender is in no mail, so an example says which kind it stands for.
       ...(request.senderKinds === undefined
         ? {}
@@ -139,12 +186,16 @@ export async function tryAccess(
   )
   const withheld = sensitive && hide.includes("sensitive")
   const zone = seeZone(see)
-  const readable = withoutHidden(item, { hide, ...words })
+  const names = namesIn(who, [...from.addresses, ...from.others])
+  const readable = withoutHidden({ ...item, names }, { hide, ...words })
   // An event's notes go nowhere but into an answer to a party that gets every word.
   const noNotes = area === "calendar" && zone !== "every"
   // Notes with one of the owner's words in them are held back whole by the to-do tool.
   const notesHeld =
-    area === "todos" && hide.includes("sensitive") && sensitiveText(text, words)
+    !asked &&
+    area === "todos" &&
+    hide.includes("sensitive") &&
+    sensitiveText(text, words)
   const length = summaryLength(summaryCap(see, item.text.length))
   // As for a real item: a payment is one line written by code, and a text without a subject gets
   // a line that says what it is about.
@@ -152,25 +203,23 @@ export async function tryAccess(
     withheld || noNotes || notesHeld || zone !== "summary"
       ? undefined
       : area === "money"
-        ? cutFor("text", item, { hide, ...words }, length)
+        ? cutFor("text", { ...item, names }, { hide, ...words }, length)
         : await summarize(client, readable, length, options)
   const line =
     withheld || zone !== "about" || about !== ""
       ? undefined
       : await summarize(client, readable, TOPIC_LINE, options)
-  const view = viewItem(
-    {
-      id: "try",
-      ...(who === "" ? {} : { who }),
-      ...(about === "" ? {} : { about }),
-      ...(line === undefined ? {} : { about: line }),
-      text,
-      ...(summary === undefined ? {} : { summary }),
-      sensitive,
-    },
-    { see, hide },
-    words
-  )
+  const tried = {
+    id: "try",
+    names,
+    ...(who === "" ? {} : { who }),
+    ...(about === "" ? {} : { about }),
+    ...(line === undefined ? {} : { about: line }),
+    text,
+    ...(summary === undefined ? {} : { summary }),
+    sensitive,
+  }
+  const view = viewItem(tried, { see, hide }, words)
   const shown: Partial<AccessItemView> = typeof view === "object" ? view : {}
   const held: AccessSegment[] = [{ hidden: "sensitive" }]
   const said = notesHeld && !withheld && zone === "every" ? held : shown.text
@@ -199,5 +248,8 @@ export async function tryAccess(
       : { about: shown.about.slice(0, MAX_SEGMENTS) }),
     ...(said === undefined ? {} : { text: said.slice(0, MAX_SEGMENTS) }),
     summarized: shown.summarized === true,
+    ...(asked ? { when: when ?? "fails" } : {}),
+    // Without the owner's patterns of now nobody can say what would be sent.
+    ...(asked && current ? sent(tried, { see, hide }, words) : {}),
   }
 }

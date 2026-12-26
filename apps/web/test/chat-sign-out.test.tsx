@@ -4,8 +4,8 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AskView } from "../components/ask-view"
 import { QueueCountProvider } from "../components/queue-count"
-import { holdRoutesDraft } from "../lib/admin/routes-draft"
 import { clearUserCaches } from "../lib/clear-user-caches"
+import { holdUnsaved } from "../lib/unsaved-work"
 import { withAskThreads } from "./ask-threads-stub"
 import { listOf, rentalListed } from "./fixtures/ask-threads"
 
@@ -100,10 +100,10 @@ test("signing out asks about what is not saved while the session can still save 
   expect(signedOut()).toBe(false)
   expect(leaves()).toBe(false)
 
-  // Edits to the AI models wait in the page though their card is closed.
+  // What another part of the page holds counts though no card shows it.
   await press("bills save")
   expect(leaves()).toBe(true)
-  holdRoutesDraft({ buckets: [] }, [])
+  holdUnsaved(["AI model"])
   expect(leaves()).toBe(false)
   await press("bills edit")
   await signOut()

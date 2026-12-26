@@ -8,7 +8,11 @@ import {
   validateGateAssistantLookFacts,
   CLOSED_RULES,
 } from "@eido/schemas"
-import type { GateAssistantWorkPoll, GateMessagesSyncPage } from "@eido/schemas"
+import type {
+  GateAccessInForce,
+  GateAssistantWorkPoll,
+  GateMessagesSyncPage,
+} from "@eido/schemas"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ownerFetch, serveSignedIn } from "./api/session.test-support"
 import { layer, line, topicGroup } from "./access/access.test-support"
@@ -31,6 +35,12 @@ import type { DataPlane } from "./main"
 
 type Poll = Omit<GateAssistantWorkPoll, "jobs"> & {
   jobs?: GateAssistantWorkPoll["jobs"]
+}
+
+/** Rules that open every mail to a reader that has a key and a model. */
+const EVERYTHING_OPEN: GateAccessInForce = {
+  layers: [layer([line("area:email", 100, [], "anthropic")])],
+  terms: [],
 }
 
 let dir: string
@@ -56,9 +66,13 @@ afterEach(async () => {
 })
 
 /** A gate that answers a work poll when the test gives it one, and keeps core's answers. */
-async function startGate(texts?: () => GateMessagesSyncPage) {
+async function startGate(
+  texts?: () => GateMessagesSyncPage,
+  rules: () => GateAccessInForce = () => EVERYTHING_OPEN
+) {
   const answers = new Map<string, unknown>()
   const seen: string[] = []
+  const sent: unknown[] = []
   let waiting: ServerResponse | undefined
   const server: Server = createServer((request, response) => {
     let body = ""
@@ -91,17 +105,27 @@ async function startGate(texts?: () => GateMessagesSyncPage) {
         )
         return
       }
-      if (path === "/inference/routes") {
-        // A signed assignment for every kind the access work names, which it must not use.
+      if (path === "/access/rules") {
+        response.end(JSON.stringify(rules()))
+        return
+      }
+      if (path === "/inference/outside") {
+        sent.push(JSON.parse(body))
         response.end(
           JSON.stringify({
-            buckets: [
-              {
-                name: "all",
-                kinds: ["digest.summarize", "extraction.document_type"],
-                provider: { vendor: "anthropic", model: "model-a" },
-              },
-            ],
+            status: "answered",
+            text: "At noon [M1].",
+            model: "model-a",
+            standIns: [],
+          })
+        )
+        return
+      }
+      if (path === "/inference/capabilities") {
+        response.end(
+          JSON.stringify({
+            providers: [{ vendor: "anthropic", key: true, model: "model-a" }],
+            ended: [],
           })
         )
         return
@@ -115,6 +139,7 @@ async function startGate(texts?: () => GateMessagesSyncPage) {
   return {
     socketPath,
     seen,
+    sent,
     async poll({ jobs = [], ...rest }: Poll): Promise<void> {
       await vi.waitFor(() => expect(waiting).toBeDefined(), 10_000)
       const response = waiting
@@ -154,8 +179,12 @@ const summary = (text: string): StubReply => ({
   deltas: [JSON.stringify({ summary: text })],
 })
 
-async function start(replies: StubReply[], texts?: () => GateMessagesSyncPage) {
-  gate = await startGate(texts)
+async function start(
+  replies: StubReply[],
+  ...answers: Parameters<typeof startGate>
+) {
+  const [texts] = answers
+  gate = await startGate(...answers)
   model = await startStubModelServer({ contextTokens: 8192, replies })
   // What a reader outside the Mac may get is always written by the main model.
   small = await startStubModelServer({ contextTokens: 8192, replies })
@@ -297,8 +326,8 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
   expect(await run.gate.answer(jobId(5))).toEqual({})
   expect(run.model.completions()).toHaveLength(2)
   expect(small?.completions()).toEqual([])
-  // A signed assignment names these kinds, and still nothing went to it.
-  expect(run.gate.seen).not.toContain("POST /inference/remote")
+  // The rules let another AI read all of it, and still none was asked to judge or sum it up.
+  expect(run.gate.seen).not.toContain("POST /inference/outside")
 }, 30_000)
 
 it("answers changes from its own list, their texts, and how far the sources are", async () => {
@@ -542,4 +571,58 @@ it("invariant: gives no text until a sync ran under the choice the gate says is 
   expect(await found(after)).toBe(0)
   await vi.waitFor(() => expect(syncs()).toBeGreaterThan(ran), 10_000)
   await vi.waitFor(async () => expect(await found(after)).toBe(1), 10_000)
+}, 30_000)
+
+it("invariant: sends an outside AI no text until a sync ran under the choice in force", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+  const [before, after] = ["a", "b"].map((letter) => letter.repeat(64))
+  let choice = before ?? ""
+  const run = await start(
+    [
+      JSON.stringify({ route: "search", terms: ["lunch"], wants: "find" }),
+      "No match found.",
+    ].map((reply) => ({ deltas: [reply] })),
+    () => ({
+      choice: before ?? "",
+      conversations: [MIRA_CHAT],
+      messages: [text("m1", new Date().toISOString(), "Lunch at noon?")],
+      nextCursor: { rowid: 1, changedAt: "0" },
+      more: false,
+    }),
+    // The assistant is off here, so only the rules say which choice counts.
+    () => ({
+      layers: [layer([line("area:texts", 100, [], "anthropic")])],
+      terms: [],
+      messages: choice,
+    })
+  )
+  const api = await serveSignedIn(run.plane, run.config.api)
+  const ask = async () => {
+    const response = await ownerFetch(
+      `http://127.0.0.1:${String(api.port)}/ask`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question: "When is lunch?" }),
+      }
+    )
+    expect(response.status).toBe(200)
+  }
+  try {
+    await vi.waitFor(async () => {
+      await ask()
+      expect(run.gate.sent.length).toBeGreaterThan(0)
+    }, 20_000)
+    expect(run.gate.sent.at(-1)).toMatchObject({
+      messages: before,
+      items: [{ area: "texts" }],
+    })
+    // The owner changed what is open, and core has not read it again.
+    const sent = run.gate.sent.length
+    choice = after ?? ""
+    await ask()
+    expect(run.gate.sent).toHaveLength(sent)
+  } finally {
+    await api.close()
+  }
 }, 30_000)

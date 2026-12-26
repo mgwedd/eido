@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest"
 import {
   ACCESS_AREAS,
   accessOffers,
+  LEAST_TO_ASK,
+  type AccessWhen,
   type GateAccessLine,
   type GateAccessRules,
 } from "@eido/schemas"
@@ -12,6 +14,8 @@ import {
   goneRules,
   guessWords,
   hiddenInAll,
+  leavesMac,
+  offeredTo,
   offerRow,
   outsideNames,
   ruleName,
@@ -33,6 +37,7 @@ import {
   accessView,
   GARDEN,
   NEW,
+  NURSERY,
   ROWAN,
   WRITTEN,
 } from "./fixtures/access"
@@ -199,6 +204,91 @@ describe("what a change does, one line for each rule", () => {
   })
 })
 
+describe("a model eido can ask", () => {
+  const asked = (when?: AccessWhen, see = 45): GateAccessRules => ({
+    ...bare(),
+    lines: [
+      line("area:email", {
+        party: "anthropic",
+        see,
+        hide: ["numbers"],
+        ...(when === undefined ? {} : { when }),
+      }),
+    ],
+  })
+
+  test("what moving when it is asked comes to is said on its line", () => {
+    expect(said(asked(), asked("first"))).toEqual([
+      "+ Email for Anthropic: asked before your Mac",
+    ])
+    expect(said(asked("only"), asked())).toEqual([
+      "- Email for Anthropic: asked only when your Mac’s answer isn’t good enough",
+    ])
+  })
+
+  test("in place of the Mac opens more than before it, so it is told as leaving the Mac", () => {
+    expect(said(asked("first"), asked("only"))).toEqual([
+      "+ Email for Anthropic: asked in place of your Mac",
+    ])
+    expect(
+      outsideNames(asked("only"), rows(asked("first"), asked("only")))
+    ).toBe("Anthropic")
+    expect(said(asked("only"), asked("first"))).toEqual([
+      "- Email for Anthropic: asked before your Mac",
+    ])
+    expect(
+      outsideNames(asked("first"), rows(asked("only"), asked("first")))
+    ).toBeUndefined()
+  })
+
+  test("invariant: once it gets enough to be asked, any time but the usual is said", () => {
+    const COUNT = LEAST_TO_ASK - 1
+    const now = {
+      first: "asked before your Mac",
+      only: "asked in place of your Mac",
+    }
+    for (const when of ["first", "only"] as const) {
+      // The line said so already, while it was never asked.
+      for (const see of [0, COUNT])
+        expect(said(asked(when, see), asked(when))[0]).toMatch(
+          new RegExp(`^\\+ Email for Anthropic: .*; ${now[when]}$`)
+        )
+      expect(said(asked(when, 30), asked(when, 45)).join()).not.toContain(
+        "asked"
+      )
+    }
+    expect(said(asked("first", COUNT), asked("fails")).join()).not.toContain(
+      "asked"
+    )
+  })
+
+  test("invariant: when it is asked is said beside whatever else is different", () => {
+    expect(said(asked("fails", 45), asked("first", 100))).toEqual([
+      "+ Email for Anthropic: a short summary → every word; asked before your Mac",
+    ])
+    const at = { thing: "group:example-nursery", party: "anthropic" }
+    const from = {
+      ...bare(),
+      lines: [{ ...at, see: 45, hide: [], when: "first" as const }],
+    }
+    const to = saveGroup(
+      { ...from, lines: [{ ...at, see: 45, hide: [], when: "only" as const }] },
+      { ...NURSERY, match: ["example.invalid"] }
+    )
+    // The company now means someone else, which is an opening whatever moved.
+    expect(rows(from, to).every((row) => row.wider)).toBe(true)
+  })
+
+  test("on a count it is not told as being asked, and closed it is told as that alone", () => {
+    expect(said(asked("fails", 5), asked("only", 5))).toEqual([
+      "+ Email for Anthropic: not asked while it gets only a count",
+    ])
+    expect(said(asked("first"), asked("fails", 0))).toEqual([
+      "- Email for Anthropic: a short summary → nothing",
+    ])
+  })
+})
+
 const ALL = [
   "numbers",
   "sensitive",
@@ -240,6 +330,14 @@ test("who gets more off the Mac is named, and eido itself is not", () => {
     lines: [{ ...line("area:email", { act: 1 }), party: "eido" }],
   }
   expect(outsideNames(bare(), rows(held, bare()))).toBeUndefined()
+})
+
+test("what is read leaves the Mac, and of Apple's model only that it may", () => {
+  expect(leavesMac("Claude")).toMatch(/^What Claude reads leaves your Mac and/)
+  expect(leavesMac("Claude and Apple’s model")).toContain(" leaves your Mac ")
+  expect(leavesMac("Apple’s model")).toMatch(
+    /^What Apple’s model reads may leave your Mac and/
+  )
 })
 
 test("a rule's name leaves out Claude where only Claude is off the Mac", () => {
@@ -305,6 +403,23 @@ describe("the offers of the newest defaults", () => {
     expect(hiddenInAll([])).toEqual([])
   })
 
+  test("who they are for is said by name, once each", () => {
+    const level = { before: LEVEL(0), after: LEVEL(45) }
+    const to = (...parties: string[]) =>
+      offeredTo(
+        first,
+        parties.map((party) => ({
+          id: `${party} email`,
+          party,
+          area: "email" as const,
+          ...level,
+        }))
+      )
+    expect(to("claude", "claude")).toBe("Claude")
+    expect(to("apple")).toBe("Apple’s model")
+    expect(to("apple", "eido", "claude")).toBe("eido, Claude and Apple’s model")
+  })
+
   test("eido's own is told apart, and answers come only with a summary", () => {
     const offer = (party: string, see: number) =>
       offerRow({
@@ -323,6 +438,12 @@ describe("the offers of the newest defaults", () => {
       "who, when and the subject; can see who is owed a reply"
     )
     expect(offer("claude", 5).text).toBe("only a count")
+    // eido goes by what Claude may be told, not a model it asks itself.
+    expect(offer("apple", 45)).toEqual({
+      name: "Email for Apple’s model",
+      text: "a short summary",
+      closed: true,
+    })
   })
 })
 

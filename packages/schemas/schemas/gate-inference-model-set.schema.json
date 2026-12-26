@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceModelSet",
+  "description": "Body and response of POST /inference/model on the phone listener: which of a provider's models the gate asks. It opens nothing, since the same provider reads the same items, so it needs a session and no passkey. The gate takes only a name that the provider lists for the owner's key at that moment, and none that searches the web.",
+  "type": "object",
+  "properties": {
+    "vendor": {
+      "$ref": "inference-vendor.schema.json"
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    }
+  },
+  "required": ["vendor", "model"],
+  "additionalProperties": false
+}

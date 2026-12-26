@@ -74,6 +74,12 @@ export type MaskOptions = Pick<SensitiveWords, "terms"> & {
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
   /**
+   * What to write for a detail found whole, so that it can be put back into an answer. Without it,
+   * and for a password, a code or a guess at where something starts and ends, the reader gets only
+   * the kind of thing that was there.
+   */
+  standIn?: (label: PrivateLabel, value: string) => string
+  /**
    * A hidden amount or date gets its label only where this asks for it: those are mostly left out,
    * and a reader who needs them back asks.
    */
@@ -558,7 +564,7 @@ function stretchesIn(raw: string, options: MaskOptions) {
 /** Splits a text into what a reader gets and what is hidden from it. */
 export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
   const { text, stretches } = findPrivate(raw, options)
-  return segmentsOf(text, stretches, { start: 0, end: text.length })
+  return segmentsOf(text, stretches, { start: 0, end: text.length }, options)
 }
 
 /**
@@ -573,7 +579,7 @@ export function maskParts(
   const { folded, stretches } = stretchesIn(raw, options)
   return parts.map((part) =>
     part.end > part.start
-      ? segmentsOf(folded.text, stretches, folded.fold(part))
+      ? segmentsOf(folded.text, stretches, folded.fold(part), options)
       : []
   )
 }
@@ -581,7 +587,8 @@ export function maskParts(
 function segmentsOf(
   text: string,
   stretches: readonly PrivateStretch[],
-  { start, end }: Span
+  { start, end }: Span,
+  { standIn }: MaskOptions
 ): AccessSegment[] {
   const out: AccessSegment[] = []
   let at = start
@@ -592,6 +599,15 @@ function segmentsOf(
     if (stretch.at > at) out.push({ text: text.slice(at, stretch.at) })
     const last = out.at(-1)
     if (
+      standIn !== undefined &&
+      stretch.label !== undefined &&
+      stretch.kind !== "secret" &&
+      stretch.kind !== "sensitive"
+    )
+      out.push({
+        text: standIn(stretch.label, stretch.given?.value ?? stretch.value),
+      })
+    else if (
       last === undefined ||
       !("hidden" in last) ||
       last.hidden !== stretch.kind

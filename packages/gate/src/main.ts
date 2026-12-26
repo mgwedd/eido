@@ -70,7 +70,6 @@ import {
 } from "./internal/messages/send"
 import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
 import { messagesProbe } from "./internal/messages/routes"
-import { choiceInForce } from "./internal/messages/scope"
 import type { SessionBridgeConfig } from "./internal/session-bridge/config"
 import {
   THINGS_WRITERS,
@@ -98,7 +97,7 @@ import {
 import type { Handler, Log, LoopbackHost } from "./internal/http"
 import { headroomAddress } from "./internal/inference/headroom"
 import type { HeadroomAddress } from "./internal/inference/headroom"
-import { createRemoteInference } from "./internal/inference/proxy"
+import { createOutsideInference } from "./internal/inference/outside"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
 import { executeUnasked } from "./internal/phone/approvals"
@@ -134,19 +133,19 @@ import {
 import type {
   ApnsEnvironment,
   AssistantSetting,
+  InferenceVendor,
   PassManager,
 } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY, lastToolCall } from "./internal/assistant/link"
+import { accessInForce } from "./internal/access/in-force"
 import { accessState } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
-import { createAssistantWork, workAccess } from "./internal/assistant/work"
-import { mailsSentUnasked } from "./internal/mail-unasked"
-import { sensitiveWords } from "./internal/sensitivity"
+import { createAssistantWork } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
 import { createCoreFacts } from "./internal/health/core-facts"
 import { healthFacts } from "./internal/health/facts"
@@ -382,10 +381,10 @@ export type GateConfig = {
   /** The stack supervisor's socket (#659); absent outside the stack, so the admin routes answer 503. */
   supervisorSocketPath?: string
   /**
-   * Where Headroom answers for the buckets that set `headroomProxy` (#1056): loopback TCP or a
-   * Unix socket, never another host, or `gateConfig` throws. Unused by buckets without it.
+   * Where the owner's own Headroom answers (ADR 0012): loopback TCP or a Unix socket, never
+   * another host, or `gateConfig` throws. Absent, calls go straight to the provider.
    */
-  headroom?: HeadroomAddress
+  headroom?: HeadroomAddress | undefined
   /** The owner's pinned password manager commands (ADR 0021); a manager without one is off. */
   passCommands?: PassCommands
   /** The Bitwarden server `bws` signs in to; absent for Bitwarden's own. */
@@ -1394,6 +1393,16 @@ export async function runGate(
             onUnreachable: (host) => log("proton_drive_unreachable", { host }),
           })
     const driveReader = drive
+    const findKey = (vendor: InferenceVendor) =>
+      vendorKey(
+        {
+          db: gate.db,
+          ...(secretVault === undefined ? {} : { vault: secretVault }),
+          ...(pass === undefined ? {} : { pass }),
+          seen,
+        },
+        vendor
+      )
     // The cleaner is a convenience: a file it can't open leaves it off, and the gate still starts.
     if (secretVault !== undefined)
       try {
@@ -1415,22 +1424,12 @@ export async function runGate(
           log("clean_sweep_failed")
         }
       }, CLEAN_SWEEP_MS).unref()
-    const inference = createRemoteInference({
+    const outside = createOutsideInference({
       db: gate.db,
-      vendorKey: (vendor) =>
-        vendorKey(
-          {
-            db: gate.db,
-            ...(secretVault === undefined ? {} : { vault: secretVault }),
-            ...(pass === undefined ? {} : { pass }),
-            seen,
-          },
-          vendor
-        ),
+      vendorKey: findKey,
       onVendor: (vendor, answer) => seen.vendors.set(vendor, answer),
-      ...(secretVault === undefined ? {} : { vault: secretVault }),
       sensitivity: () => gate.policy.sensitivity,
-      headroom: config.headroom ?? headroomAddress({}),
+      headroom: config.headroom,
       log,
     })
     const messagesScripts = runsMessagesScripts(config)
@@ -1465,7 +1464,8 @@ export async function runGate(
         now,
       })
     const state = () => ({
-      inference,
+      vendorKey: findKey,
+      outside,
       seen,
       coreFacts,
       facts,
@@ -1585,16 +1585,7 @@ export async function runGate(
       assistantWork = createAssistantWork({
         access: (asOf) => {
           const { db: current, policy } = state()
-          const mails = mailsSentUnasked(current)
-          const messages = choiceInForce(current)
-          return workAccess(
-            accessState(current).layers,
-            sensitiveWords(policy.sensitivity),
-            {
-              ...(mails === undefined ? {} : { unasked: { asOf, mails } }),
-              ...(messages === undefined ? {} : { messages }),
-            }
-          )
+          return accessInForce(current, policy.sensitivity, asOf)
         },
       })
     const dataPlaneRoutes = dataPlaneHandler(

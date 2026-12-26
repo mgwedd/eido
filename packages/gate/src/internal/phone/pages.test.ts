@@ -11,7 +11,15 @@ import {
   signIn,
   undoHandler,
 } from "../phone-undo-harness"
-import { MAIL_OPS, THINGS_OPS, manifest, sample, setup } from "../test-fixtures"
+import { createOutsideInference } from "../inference/outside"
+import {
+  MAIL_OPS,
+  THINGS_OPS,
+  manifest,
+  sample,
+  setup,
+  signedAccess,
+} from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { auditPageSql } from "./pages"
 
@@ -342,4 +350,135 @@ describe("what a row says", () => {
       expect(ran(altered)).not.toHaveProperty("description")
     }
   )
+})
+
+describe("a question to an AI outside eido", () => {
+  const item = {
+    tag: "M1",
+    area: "email" as const,
+    id: "message-1",
+    addresses: ["ada@bank.example"],
+    matches: { topics: [], unjudged: [] },
+    sensitive: false,
+    names: ["Ada"],
+    about: "The quarterly letter",
+    text: "Ring me on (555) 010-4477.",
+    length: 26,
+  }
+
+  async function asked() {
+    const f = await phone()
+    signedAccess(f.db, {
+      edition: 2,
+      groups: [
+        {
+          id: "bank",
+          kind: "company",
+          name: "The bank",
+          match: ["bank.example"],
+          about: "",
+          areas: [],
+        },
+      ],
+      lines: [
+        {
+          party: "openai",
+          thing: "group:email/bank",
+          see: 100,
+          hide: ["contact"],
+        },
+      ],
+    })
+    f.db.exec("INSERT INTO outside_models VALUES ('openai', 'example-model')")
+    let answer = () =>
+      Response.json({
+        choices: [{ message: { content: "Yes [M1]." } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      })
+    const ask = createOutsideInference({
+      db: f.db,
+      vendorKey: () => Promise.resolve("fake-vendor-key-0004"),
+      sensitivity: () => f.policy.sensitivity,
+      log: () => undefined,
+      fetch: () => Promise.resolve(answer()),
+    })
+    const question = (party: string) =>
+      ask({
+        party,
+        question: "What does Ada ask?",
+        today: "2030-01-09",
+        items: [item],
+      })
+    return {
+      ...f,
+      question,
+      refuseKey: () => {
+        answer = () => new Response("{}", { status: 401 })
+      },
+    }
+  }
+
+  it("is one entry in What eido did, with whom, how much, what let it through and how it ended", async () => {
+    const f = await asked()
+    await f.question("openai")
+    f.refuseKey()
+    await f.question("openai")
+    await f.question("gemini")
+    const { entries } = await f.page("view=actions&limit=3")
+    expect(entries).toMatchObject([
+      {
+        action: "inference.remote.refused",
+        target: "gemini",
+        displayActor: "gate",
+        description:
+          "Did not ask Gemini: your rules do not open every item to it",
+      },
+      {
+        action: "inference.remote",
+        target: "openai",
+        displayActor: "you",
+        description:
+          "Asked OpenAI a question with 1 item, 1 detail hidden, under your rule for The bank in email. It refused your key",
+      },
+      {
+        action: "inference.remote",
+        displayActor: "you",
+        description:
+          "Asked OpenAI a question with 1 item, 1 detail hidden, under your rule for The bank in email",
+      },
+    ])
+    expect(JSON.stringify(entries)).not.toMatch(/Ada|quarterly|4477|message-1/)
+  })
+
+  it("has its end as a row of its own only in the whole log", async () => {
+    const f = await asked()
+    await f.question("openai")
+    const [end, call] = (await f.page("limit=2")).entries
+    expect(end).toMatchObject({
+      action: "inference.remote.ended",
+      displayActor: "gate",
+      description: "OpenAI answered",
+    })
+    expect(call?.action).toBe("inference.remote")
+    expect((await f.page("view=actions&limit=1")).entries[0]?.seq).toBe(
+      call?.seq
+    )
+  })
+
+  it("from before the access rules keeps the action's own words", async () => {
+    const f = await phone()
+    const [seq] = f.write("inference.remote")
+    f.db
+      .prepare(
+        `INSERT INTO inference_remote_calls (audit_seq, kind, bucket, request_sha256, started_at,
+           duration_ms, outcome, headroom, headroom_retrievals)
+         VALUES (?, 'ask.plan', 'plans', 'a', 't', 1, 'ok', 'off', 0)`
+      )
+      .run(seq ?? 0)
+    const [entry] = (await f.page("view=actions&limit=1")).entries
+    expect(entry?.description).toBeUndefined()
+    expect(gateAuditActionLabel(entry?.action ?? "")).toBe(
+      "Asked an outside AI"
+    )
+  })
 })

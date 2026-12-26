@@ -1,8 +1,6 @@
 import { describe, expect, test } from "vitest"
-import type { InferenceBucket } from "@eido/schemas"
 import { abortable, untilAborted } from "./abortable"
 import { createInferenceQueue } from "./queue"
-import { createRoutedClient } from "./router"
 import type { CompleteOptions, InferenceResult, ModelClient } from "./types"
 
 const REQUEST = {
@@ -108,50 +106,6 @@ describe("abortable", () => {
     stop.abort()
     await expect(batches).rejects.toMatchObject({ name: "AbortError" })
     expect(view.pending.background).toBe(0)
-  })
-
-  test("a stop at the vendor step tries no other provider and logs no fallback", async () => {
-    const bucket: InferenceBucket = {
-      name: "plans",
-      kinds: ["ask.plan"],
-      provider: { vendor: "anthropic", model: "model-a" },
-    }
-    const local: string[] = []
-    const log: string[] = []
-    let asked: () => void = () => undefined
-    const vendorAsked = new Promise<void>((resolve) => (asked = resolve))
-    const remote: ModelClient = {
-      complete: (_req, options) =>
-        new Promise((_resolve, reject) => {
-          asked()
-          options?.signal?.addEventListener("abort", () => {
-            reject(new Error("request destroyed"))
-          })
-        }),
-    }
-    const queue = createInferenceQueue(
-      createRoutedClient({
-        local: {
-          complete: (req) => {
-            local.push(req.kind)
-            return Promise.resolve(reply("local"))
-          },
-        },
-        remote: { ...remote, atStep: () => remote },
-        routes: () => Promise.resolve({ buckets: [bucket] }),
-        log: (event) => log.push(event),
-      })
-    )
-    const stop = new AbortController()
-    const running = abortable(queue, stop.signal).run("foreground", (client) =>
-      client.complete({ ...REQUEST, kind: "ask.plan" })
-    )
-    await vendorAsked
-    stop.abort()
-    await expect(running).rejects.toMatchObject({ name: "AbortError" })
-    await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(local).toEqual([])
-    expect(log).toEqual([])
   })
 })
 

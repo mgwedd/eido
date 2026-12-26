@@ -3,6 +3,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { describe, expect, test } from "vitest"
+import {
+  CONVERSATION_REMOVED_TEXTS_SQL,
+  CONVERSATION_TURN_READERS_SQL,
+  CONVERSATION_TURN_ROUTE_SQL,
+} from "../conversation/schema"
 import { ingestBatch } from "../index/ingest"
 import { MIGRATIONS, openIndex, SCHEMA_VERSION } from "../index/schema"
 import { openDataPlaneDb } from "../main"
@@ -313,10 +318,12 @@ describe("migrations", () => {
     db.close()
   })
 
-  /** A database whose ledger has every migration but the last. */
-  function databaseBeforeLastMigration(path: string): DatabaseSync {
+  /** A database as it was before `migration`. */
+  function databaseBefore(path: string, migration: string): DatabaseSync {
     const old = openIndex(path)
-    for (const [i, sql] of LEDGER_MIGRATIONS.slice(0, -1).entries()) {
+    const at = LEDGER_MIGRATIONS.indexOf(migration)
+    expect(at).toBeGreaterThan(0)
+    for (const [i, sql] of LEDGER_MIGRATIONS.slice(0, at).entries()) {
       old.exec(sql)
       old
         .prepare(
@@ -330,7 +337,7 @@ describe("migrations", () => {
 
   test("an answer that cites a text removed before the upgrade goes with the upgrade", () => {
     const path = tempPath()
-    const old = databaseBeforeLastMigration(path)
+    const old = databaseBefore(path, CONVERSATION_REMOVED_TEXTS_SQL)
     old.exec(
       `INSERT INTO document_heads VALUES ('messages', 'gone', NULL, ''), ('drive', 'file', NULL, '');
        INSERT INTO conversations (id, created_at, last_activity_at) VALUES ('c1', '', '');
@@ -349,7 +356,7 @@ describe("migrations", () => {
 
   test("an answer from before a text was edited goes with the upgrade, a later one stays", () => {
     const path = tempPath()
-    const old = databaseBeforeLastMigration(path)
+    const old = databaseBefore(path, CONVERSATION_REMOVED_TEXTS_SQL)
     old.exec(
       "INSERT INTO entities (id, kind, name, tag, created_at) VALUES ('e', 'personal', 'Me', 'ME', '')"
     )
@@ -388,28 +395,47 @@ describe("migrations", () => {
     db.close()
   })
 
-  test("a turn stored before the route column loads after the upgrade, with no route", () => {
-    const path = tempPath()
-    const old = databaseBeforeLastMigration(path)
-    old
-      .prepare(
-        "INSERT INTO conversations (id, created_at, last_activity_at) VALUES ('c1', '2030-01-01T00:00:00Z', '2030-01-01T00:00:00Z')"
+  test.each<[string, string, string[]]>([
+    ["route", CONVERSATION_TURN_ROUTE_SQL, ["route"]],
+    [
+      "outside readers'",
+      CONVERSATION_TURN_READERS_SQL,
+      ["read_by_json", "also_asked_json"],
+    ],
+  ])(
+    "a turn stored before the %s column loads after the upgrade, with nothing in it",
+    (_name, migration, columns) => {
+      const path = tempPath()
+      const old = databaseBefore(path, migration)
+      old.exec(
+        `INSERT INTO conversations (id, created_at, last_activity_at)
+           VALUES ('c1', '2030-01-01T00:00:00Z', '2030-01-01T00:00:00Z');
+         INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json)
+           VALUES ('t1', 'c1', 0, 'assistant', 'An old reply.', '2030-01-01T00:00:00Z', '[]')`
       )
-      .run()
-    old
-      .prepare(
-        "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json) VALUES ('t1', 'c1', 0, 'assistant', 'An old reply.', '2030-01-01T00:00:00Z', '[]')"
-      )
-      .run()
-    old.close()
+      expect(() =>
+        old.prepare(`SELECT ${columns.join(", ")} FROM conversation_turns`)
+      ).toThrow(/no such column/)
+      old.close()
 
-    const db = openDataDb(path)
-    expect(ledgerVersion(db)).toBe(LEDGER_SCHEMA_VERSION)
-    expect(
-      db.prepare("SELECT id, text, route FROM conversation_turns").all()
-    ).toEqual([{ id: "t1", text: "An old reply.", route: null }])
-    db.close()
-  })
+      const db = openDataDb(path)
+      expect(ledgerVersion(db)).toBe(LEDGER_SCHEMA_VERSION)
+      expect(
+        db
+          .prepare(
+            `SELECT id, text, ${columns.join(", ")} FROM conversation_turns`
+          )
+          .all()
+      ).toEqual([
+        {
+          id: "t1",
+          text: "An old reply.",
+          ...Object.fromEntries(columns.map((column) => [column, null])),
+        },
+      ])
+      db.close()
+    }
+  )
 
   test("the backfill trigger allows only entity_id NULL -> known entity", async () => {
     const path = tempPath()

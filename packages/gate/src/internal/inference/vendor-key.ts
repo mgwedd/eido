@@ -30,7 +30,7 @@ import type { WebAuthnConfig } from "../webauthn"
 // naming the action and the vendor, the same ceremony as the connector secrets (#661,
 // connector-secrets.ts). Removing one only closes something, so it takes no passkey (ADR 0023).
 // The key is only in the request body: it goes to the gate vault and is never sent back, logged,
-// or hashed into an audit row. Core never sees it; only `proxy.ts` reads it, per call.
+// or hashed into an audit row. Core never sees it; `outside.ts` and `models.ts` read it, per call.
 
 export type InferenceKeyState = {
   db: DatabaseSync
