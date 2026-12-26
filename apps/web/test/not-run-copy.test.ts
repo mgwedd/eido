@@ -202,6 +202,7 @@ describe("the gate's codes", () => {
     "closed",
     "asks_now",
     "already_again",
+    "restored",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",

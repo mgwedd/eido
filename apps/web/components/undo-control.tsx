@@ -73,6 +73,12 @@ function UndoControl({
         {left === undefined ? null : <NotPutBack parts={left} />}
       </span>
     )
+  if (state === "going")
+    return (
+      <span role="status" className="text-sm text-muted-foreground">
+        Undoing…
+      </span>
+    )
   if (state === "failed")
     return (
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">

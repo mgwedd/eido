@@ -3,6 +3,8 @@ import type { Intent } from "@eido/schemas"
 import { dayTimeWithin } from "@/lib/activity"
 import type { Asker } from "@/lib/activity-steps"
 import { displayName, mailAccountLabel } from "@/lib/connectors"
+import { readSort } from "@/lib/inbox/approval"
+import { clearVerb } from "@/lib/inbox/words"
 import { firstOf, parsePayload } from "@/lib/queue/card"
 
 export type Act = {
@@ -17,7 +19,11 @@ export type Act = {
 }
 
 type Args = Readonly<Record<string, unknown>>
-type ActOf = (args: Args, account: string) => Omit<Act, "sends">
+type ActOf = (
+  args: Args,
+  account: string,
+  payload: string
+) => Omit<Act, "sends">
 
 const mailbox =
   (verb: string, done: string): ActOf =>
@@ -64,10 +70,15 @@ const ACTS = {
   "email.draft": place("Save draft", "Drafts", "Saved in Drafts"),
   "email.label": mailbox("Label", "Labelled"),
   "email.archive": mailbox("Archive", "Archived"),
-  "email.markRead": (args, account) =>
-    args["read"] === false
-      ? mailbox("Mark unread", "Marked unread")(args, account)
-      : mailbox("Mark read", "Marked read")(args, account),
+  "email.markRead": (args, account, payload) =>
+    (args["read"] === false
+      ? mailbox("Mark unread", "Marked unread")
+      : mailbox("Mark read", "Marked read"))(args, account, payload),
+  "email.sort": (args, account, payload) => {
+    const verb = clearVerb(readSort(payload)?.args.groups ?? [])
+    const done = verb === "Clear" ? "Cleared" : "Updated"
+    return mailbox(verb, done)(args, account, payload)
+  },
   "email.trash": mailbox("Move to trash", "Moved to trash"),
   "email.untrash": mailbox("Restore", "Restored"),
   "messages.send": (args) => {
@@ -122,6 +133,11 @@ const SENDS: ReadonlySet<string> = new Set<Intent["kind"]>([
   "calendar.delete",
 ])
 
+const LOADS_MORE: ReadonlySet<string> = new Set<Intent["kind"]>(["email.sort"])
+
+/** Whether an approval has more to read from the gate than its payload before it can be given. */
+export const loadsMore = (kind: string): boolean => LOADS_MORE.has(kind)
+
 /** Read only from the signed payload. A kind this version does not know keeps the name it came with. */
 export function actOf(kind: string, payload: string): Act {
   const { args, beside } = parsePayload(payload) ?? { args: {}, beside: {} }
@@ -135,7 +151,11 @@ export function actOf(kind: string, payload: string): Act {
       sends: false,
     }
   return {
-    ...known(args, mailAccountLabel(connector || undefined, undefined)),
+    ...known(
+      args,
+      mailAccountLabel(connector || undefined, undefined),
+      payload
+    ),
     sends: SENDS.has(kind),
   }
 }
@@ -156,6 +176,7 @@ const REASONS: ReadonlyMap<string, string> = new Map<Intent["kind"], string>([
   ["email.label", "It changes your mailbox."],
   ["email.archive", "It changes your mailbox."],
   ["email.markRead", "It changes your mailbox."],
+  ["email.sort", "It changes many emails at once."],
   ["email.trash", "It changes your mailbox."],
   ["email.untrash", "It changes your mailbox."],
   ["file.create", "It changes your files."],

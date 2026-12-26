@@ -27,6 +27,7 @@ import {
   preparedFor as preparedFolders,
   signedRoots,
 } from "./fixtures/file-roots"
+import { inbox } from "./fixtures/inbox"
 import { capabilities, routes } from "./fixtures/inference"
 import { bill, businesses, NOW, PROPERTY, reply } from "./fixtures/ledger"
 import {
@@ -197,6 +198,8 @@ const ANSWERS: Answers = {
     entries: [intentRow, ...many(12, (index) => entry(100 - index))],
   },
   "/api/gate/audit/chain": chainOk,
+  "/api/core/catch-up": inbox(),
+  "/api/gate/mail/sort": { intentIds: [] },
   "/api/gate/access": accessView(),
   "/api/gate/assistant/listening": listeningView(),
   "/api/gate/clean/saved": { shares: [] },
@@ -284,6 +287,7 @@ const SHOWS: Readonly<
   money: { shows: "Corner Market" },
   done: { shows: "waiting for you", full: "The record is complete" },
   chats: { shows: "Main chat" },
+  inbox: { shows: "4,812 to clear", full: "People" },
   access: { shows: "Main dial" },
   clean: { shows: "Find the details" },
   connections: { shows: "of 10 connected" },

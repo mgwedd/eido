@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCatchUpUpdate",
+  "description": "Body of PUT /catch-up: one change the owner made. Exactly one of group and sender.",
+  "type": "object",
+  "properties": {
+    "group": {
+      "title": "CoreApiCatchUpGroupUpdate",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "change": {
+          "$ref": "mail-sort-change.schema.json"
+        }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "sender": {
+      "title": "CoreApiCatchUpSenderUpdate",
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "to": {
+          "description": "The group to put it in, or null to keep its mail in the inbox.",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["address", "to"],
+      "additionalProperties": false
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

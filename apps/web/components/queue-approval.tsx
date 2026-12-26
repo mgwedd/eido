@@ -24,11 +24,13 @@ import {
 import { Skeleton } from "@eido/ui/components/skeleton"
 import {
   AskedBy,
+  BodyLoadedProvider,
   Folds,
   goToUnlock,
   NotShown,
   WholeProvider,
   useAnyFolded,
+  useBodiesLoaded,
   WhyItWaits,
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
@@ -384,6 +386,7 @@ function OpenApproval({
   /** What the owner set for the replies to this email, before they approve it. */
   const [picked, setPicked] = React.useState<EmailRepliesChoice>()
   const article = React.useRef<HTMLElement>(null)
+  const bodies = useBodiesLoaded()
 
   const prepared = card.status === "ready" ? card.prepared : undefined
   const proposed = React.useMemo(
@@ -439,14 +442,21 @@ function OpenApproval({
     card.status === "loading" ? null : card,
     cameUp
   )
+  // What it goes to may come later than the rest, and is what the press is for.
+  const read = useSecondPressOver(
+    prepared !== undefined && bodies.isLoaded(prepared) ? card : null,
+    cameUp
+  )
   const mayApprove =
     !isConfirm &&
     readable &&
+    prepared !== undefined &&
+    bodies.isLoaded(prepared) &&
     !busy &&
     !offline &&
     action.status !== "refused" &&
     (strength === "tap" || passkeyEnrolled)
-  const canApprove = mayApprove && pressable
+  const canApprove = mayApprove && pressable && read
   const canTurnDown = !isConfirm && !busy && !offline && pressable
   const canConfirm = isConfirm && readable && !busy && !offline && pressable
   const canEdit =
@@ -772,24 +782,26 @@ function OpenApproval({
           {isConfirm ? null : <FlowLine from="You" to={act.to} mark="waits" />}
           <QueueFactsProvider value={facts}>
             <WholeProvider value={size === "full"}>
-              <ApprovalBody
-                intent={prepared}
-                said={act.to}
-                {...(proposed === undefined
-                  ? {}
-                  : {
-                      replies: (
-                        <RepliesChoice
-                          party={prepared.party}
-                          value={picked ?? proposed}
-                          changed={replies !== undefined}
-                          most={prepared.repliesMost}
-                          disabled={!mayApprove}
-                          onChange={setPicked}
-                        />
-                      ),
-                    })}
-              />
+              <BodyLoadedProvider value={bodies.report}>
+                <ApprovalBody
+                  intent={prepared}
+                  said={act.to}
+                  {...(proposed === undefined
+                    ? {}
+                    : {
+                        replies: (
+                          <RepliesChoice
+                            party={prepared.party}
+                            value={picked ?? proposed}
+                            changed={replies !== undefined}
+                            most={prepared.repliesMost}
+                            disabled={!mayApprove}
+                            onChange={setPicked}
+                          />
+                        ),
+                      })}
+                />
+              </BodyLoadedProvider>
             </WholeProvider>
           </QueueFactsProvider>
           <WhyItWaits of={prepared} />

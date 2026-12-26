@@ -14,6 +14,12 @@ import {
   TOBIN,
   TOBIN_CHAT,
 } from "../connectors/messages/messages.test-support"
+import { createGmailClient } from "../connectors/gmail/client"
+import {
+  createFakeGmail,
+  rfc822,
+} from "../connectors/gmail/fake-gmail.test-support"
+import { indexGmailMessages } from "../connectors/gmail/sync"
 import {
   syncBegan,
   syncBehind,
@@ -25,6 +31,7 @@ import type { MailSpec } from "../context/context.test-support"
 import { UNREAD_MIME } from "../connectors/mail/parse"
 import { ingestBatch } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import { createProfileStore } from "../profile/store"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import {
   asGate,
@@ -1054,6 +1061,49 @@ describe("a source that is read for the first time", () => {
       [sha("came"), undefined],
       [sha("holds"), true],
     ])
+  })
+
+  it("brings only the last days of what reading the whole inbox adds to Gmail later", async () => {
+    const gmail = createFakeGmail()
+    const client = createGmailClient(gmail.transport)
+    const entities = createProfileStore(db, { audit: () => Promise.resolve() })
+    await entities.setDefaultEntityId(entityId)
+    const account = { accountRef: "owner@example.net", entities }
+    const add = (id: string, date: string) =>
+      gmail.add({
+        id,
+        threadId: id,
+        labelIds: ["INBOX"],
+        raw: rfc822({
+          messageId: `${id}@example.org`,
+          subject: `Note ${id}`,
+          body: `The survey of boat ${id} is booked.`,
+          date,
+        }),
+      })
+    const refs = (answer: GateAssistantChanges) =>
+      page(answer).items.map(({ id, backlog }) => [
+        db
+          .prepare("SELECT source_ref FROM documents WHERE sha256 = ?")
+          .get(id)?.["source_ref"],
+        backlog,
+      ])
+    add("first", "Mon, 07 Jan 2030 09:00:00 +0000")
+    await syncBegan(db, "gmail")
+    await indexGmailMessages(db, client, ["first"], account)
+    await syncEnded(db, "gmail")
+    const { run } = setUp()
+    const before = await run({})
+
+    add("years-old", "Mon, 07 Jan 2019 09:00:00 +0000")
+    add("days-old", "Tue, 08 Jan 2030 09:00:00 +0000")
+    await indexGmailMessages(db, client, ["years-old", "days-old"], account)
+    const after = await run({ areas: next(before) })
+    expect(refs(after)).toEqual([["days-old", true]])
+    // What the sync brings after that is news again.
+    letters({ id: "new" })
+    const last = await run({ areas: next(after) })
+    expect(page(last).items.map(({ backlog }) => backlog)).toEqual([undefined])
   })
 
   it("reaches past the start of a read that is still paging", async () => {

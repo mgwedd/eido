@@ -104,6 +104,7 @@ export function buildBriefPrompt(
     },
     refs: new Map(kept.map(({ ref, item }) => [ref, item])),
     shown: plainContent(blocks, ESTIMATE_BOUNDARY),
+    examples: [],
     injectionReasons: [...reasons],
   }
 }

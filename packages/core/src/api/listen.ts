@@ -16,6 +16,7 @@ import type { GateSessions } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { ACCESS_TRY_PATH } from "../access/try"
+import type { CatchUpDeps } from "./catch-up-route"
 import {
   createApiHandler,
   MAX_BODY_BYTES,
@@ -131,6 +132,8 @@ export type CoreApiOptions = {
   mail?: MailDeps
   /** The conversations that wait for the owner, behind `/texts`. */
   texts?: TextsDeps
+  /** The catch-up, behind `/catch-up`. */
+  catchUp?: CatchUpDeps
   /** The access test bench behind `POST /access/try`; unset without a local model. */
   tryAccess?: ApiDeps["tryAccess"]
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
@@ -211,6 +214,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
       ...(options.mail === undefined ? {} : { mail: options.mail }),
       ...(options.texts === undefined ? {} : { texts: options.texts }),
+      ...(options.catchUp === undefined ? {} : { catchUp: options.catchUp }),
       ...(options.tryAccess === undefined
         ? {}
         : { tryAccess: options.tryAccess }),

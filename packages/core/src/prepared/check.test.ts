@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import { checkReply } from "./check"
+import type { StyleSample } from "./style"
 import type { ThreadMail } from "./thread"
 
 const letter = (sha256: string, body: string, from: string): ThreadMail => ({
@@ -147,6 +148,114 @@ describe("checkReply", () => {
       ok: false,
       failures: [failure],
     })
+  })
+})
+
+describe("checkReply with examples of the owner's writing", () => {
+  const foreign = (text: string, names: string[] = []): StyleSample => ({
+    sha256: text,
+    text,
+    foreign: true,
+    names,
+  })
+  const failures = (body: string, examples: readonly StyleSample[]) => {
+    const checked = checkReply(
+      JSON.stringify({ ...GOOD, ...option(body) }),
+      { ...PROMPT, examples },
+      MAILS,
+      "Bram Oster"
+    )
+    return checked.ok ? [] : checked.failures
+  }
+  const NEWS =
+    "Hi Dov, thanks for asking. We told Priya that the clinic found a small tumour, and Tomasz knows too. Marek is fine."
+
+  test.each([
+    ["word for word", "The clinic found a small tumour."],
+    [
+      "in other case and punctuation",
+      "Sadly THE CLINIC - found: a small, benign one.",
+    ],
+    ["inside a gap", "I am late, [[the clinic found a small thing]]."],
+  ])("refuses five words of a mail to someone else, %s", (_name, body) => {
+    expect(failures(body, [foreign(NEWS)])).toEqual([
+      "sentence_from_an_example",
+    ])
+  })
+
+  test("lets four words pass, and what the thread or the person's own mail says", () => {
+    expect(failures("They found a small tumour.", [foreign(NEWS)])).toEqual([])
+    expect(
+      failures("I know the rent is 1,250.00 from Monday.", [
+        foreign("Hey, the rent is 1,250.00 from Monday, all is well."),
+      ])
+    ).toEqual([])
+    expect(
+      failures("The clinic found a small tumour.", [
+        { ...foreign(NEWS), foreign: false },
+      ])
+    ).toEqual([])
+  })
+
+  test("refuses news told to two others, unless this person was told it too", () => {
+    const told = [
+      foreign("Hi Dov, the doctor wants me to stay home. Thanks!"),
+      foreign("Hey, sorry, the doctor wants me to stay home for now."),
+    ]
+    const body = "Hello Cleo, the doctor wants me to stay home."
+    expect(failures(body, told)).toEqual(["sentence_from_an_example"])
+    const them = "Hello Cleo, I am ill and the doctor wants me to stay home."
+    expect(
+      failures(body, [...told, { ...foreign(them), foreign: false }])
+    ).toEqual([])
+  })
+
+  test.each([
+    "Let me know if you have any questions.",
+    "Thank you so much for getting back to me.",
+    "I hope this message finds you well.",
+    "Looking forward to hearing from you soon.",
+    "Have a lovely weekend.\n\nThank you and kind regards,\nBram Oster",
+  ])("takes a greeting or a close for nobody's news: %j", (phrase) => {
+    expect(
+      failures(`We can renew. ${phrase}`, [
+        foreign(`Dov, the boat is sold. ${phrase}`, ["dov"]),
+      ])
+    ).toEqual([])
+  })
+
+  test("refuses news that begins or ends with the words of a greeting", () => {
+    const news = "I hope you know that all is lost"
+    expect(failures(`Yes. ${news}.`, [foreign(`Hey, ${news}.`)])).toEqual([
+      "sentence_from_an_example",
+    ])
+  })
+
+  test.each([
+    ["the name of who it went to", "Dov says hello."],
+    ["a name inside a sentence", "Priya says hello."],
+    ["a name that opened one, inside another", "I asked Marek."],
+    ["a name after a line that was wrapped", "Ilse says hello."],
+  ])("refuses %s", (_name, body) => {
+    const wrapped =
+      "It went better than all of us had thought it would, says\nIlse, so that is that."
+    expect(failures(body, [foreign(NEWS, ["dov"]), foreign(wrapped)])).toEqual([
+      "name_from_an_example",
+    ])
+  })
+
+  test("keeps the ordinary words a sentence, a greeting or a close begins with", () => {
+    const sample = foreign(
+      "Hi Dov, Sounds good to me. Happy to help.\nThanks again\n\nKind Regards"
+    )
+    for (const body of [
+      "Hello Cleo, Happy to do that. Sounds fine.",
+      "Hello Cleo,\n\nThat works. Many Thanks\n\nKind Regards,\nBram",
+    ])
+      expect(failures(body, [sample])).toEqual([])
+    expect(failures("I said March.", [foreign("I said March too.")])).toEqual(
+      []
+    )
   })
 })
 

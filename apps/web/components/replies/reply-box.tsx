@@ -33,7 +33,12 @@ import {
   oneLine,
   plain,
 } from "@/lib/replies/plain"
-import { dayText, type Answerable, type Waiter } from "@/lib/replies/waiter"
+import {
+  dayOf,
+  dayText,
+  type Answerable,
+  type Waiter,
+} from "@/lib/replies/waiter"
 import { thingHref } from "@/lib/things"
 import { documentParams } from "@/lib/viewer-url"
 
@@ -499,7 +504,9 @@ function Related({
                 <bdi>
                   {[
                     relatedReason(item),
-                    ...(item.date === null ? [] : [dayText(item.date, now)]),
+                    ...(item.date === null
+                      ? []
+                      : [dayText(dayOf(item.date), now)]),
                   ].join(", ")}
                 </bdi>
               }

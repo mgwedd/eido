@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
 import type { AppleClient, IntentClient, IntentState, Tier } from "@eido/gate"
-import { INTENT_KINDS } from "@eido/schemas"
+import { MODEL_INTENT_KINDS } from "@eido/schemas"
 import type { GateIntentInjection, Intent } from "@eido/schemas"
 import {
   APPLE_CALENDAR_CONNECTOR,
@@ -222,8 +222,8 @@ const unreadReason = (
     ? {}
     : { reason: `${[...apps].sort().join("_and_")}_unread` }
 
-/** Every intent kind as a write verb, so `selectTools` picks the kinds a request may propose. */
-const INTENT_TOOLS: ToolDef[] = INTENT_KINDS.map((name) => ({
+/** Every intent kind a model may write as a write verb, so `selectTools` picks the kinds a request may propose. */
+const INTENT_TOOLS: ToolDef[] = MODEL_INTENT_KINDS.map((name) => ({
   type: "function",
   function: { name },
 }))

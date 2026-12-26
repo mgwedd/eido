@@ -89,6 +89,27 @@ export const FULL_INTENTS = {
     connector: "gmail",
     args: { messageIds: ["message-18"], read: false },
   },
+  "email.sort": {
+    kind: "email.sort",
+    sensitivity: "sensitive",
+    connector: "gmail",
+    args: {
+      listSha256: MESSAGE_SHA,
+      count: 4_812,
+      groups: [
+        {
+          name: "Harbour news",
+          count: 2_900,
+          change: { to: "archive", label: "Reading", read: true },
+        },
+        {
+          name: "Chandler receipts",
+          count: 1_912,
+          change: { to: "folder", folder: "Paperwork", read: false },
+        },
+      ],
+    },
+  },
   "email.trash": {
     kind: "email.trash",
     sensitivity: "sensitive",

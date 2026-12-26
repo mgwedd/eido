@@ -110,7 +110,9 @@ export function Selection({
                     !here ||
                     (!joins && chosen.length < mostWith(chosen)) ? (
                       <span className="block">
-                        {alone ? aloneText(intent) : apartText(intent, passkey)}
+                        {alone
+                          ? aloneText(intent)
+                          : apartText(intent, chosen, passkey)}
                       </span>
                     ) : null}
                   </>
@@ -255,7 +257,7 @@ export function BatchResults({
                 />
               }
               title={<bdi>{item(intentId)?.name}</bdi>}
-              detail={itemText(execution)}
+              detail={itemText(execution, item(intentId)?.prepared.kind)}
             />
           </li>
         ))}

@@ -17,6 +17,7 @@ import type { PassReaders } from "../pass/reader"
 import type { PassCommandStates } from "../pass/routes"
 import type { DriveReader } from "../proton-drive/reader"
 import type { ConversationCheck } from "../conversation"
+import type { MailSorts } from "../mail-sort/run"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -74,4 +75,6 @@ export type PhoneState = {
   drive?: DriveReader
   /** The text cleaner's saved way back; undefined without a gate vault to seal it. */
   clean?: CleanStore
+  /** Runs, stops and undoes the batches that clear an inbox; absent, their routes answer 503. */
+  mailSorts?: MailSorts
 }

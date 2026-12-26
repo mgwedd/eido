@@ -7,6 +7,7 @@ import Link from "next/link"
 import type { GatePrepareApproval } from "@eido/schemas"
 import { Fact, Facts, PayloadFields } from "@/components/approval-parts"
 import { Exact } from "@/components/exact"
+import { SortApprovalBody } from "@/components/inbox/sort-approval-body"
 import { actOf } from "@/lib/queue/acts"
 import {
   buildCard,
@@ -162,12 +163,16 @@ function ConfirmFieldBody({ intent }: ApprovalBodyProps) {
 
 /**
  * The kinds with a body of their own. To give a kind one, add a line: a component that draws the
- * payload of `intent`, and calls `useFolded` for whatever it does not show at once.
+ * payload of `intent`, and calls `useFolded` for whatever it does not show at once. One that reads
+ * more than the payload before it can be approved is one that `loadsMore`, and calls `useBodyLoaded`.
  */
 const BODIES: ReadonlyMap<
   string,
   React.ComponentType<ApprovalBodyProps>
-> = new Map([["confirm.field", ConfirmFieldBody]])
+> = new Map([
+  ["confirm.field", ConfirmFieldBody],
+  ["email.sort", SortApprovalBody],
+])
 
 /** Exactly what will happen, from the signed payload. An unknown kind shows its raw fields. */
 export function ApprovalBody(props: ApprovalBodyProps) {

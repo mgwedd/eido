@@ -1,4 +1,5 @@
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
+import { displayName } from "@/lib/connectors"
 import { formatWaiting } from "@/lib/relative-time"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 
@@ -15,6 +16,7 @@ const KIND_LABELS = {
   "email.label": { source: "Email", action: "Label" },
   "email.archive": { source: "Email", action: "Archive" },
   "email.markRead": { source: "Email", action: "Mark read" },
+  "email.sort": { source: "Email", action: "Clear mail" },
   "email.send": { source: "Email", action: "Send" },
   "email.reply": { source: "Email", action: "Reply" },
   "email.forward": { source: "Email", action: "Forward" },
@@ -70,6 +72,10 @@ export function selectNeedsYou(
     .slice(0, NEEDS_YOU_LIMIT)
 }
 
+/** "Gmail": the mail service an inbox clearing is for, since one can wait for each. */
+const mailOf = ({ connector }: PendingIntent): string | undefined =>
+  connector === undefined ? undefined : displayName(connector)
+
 /** Kinds whose title says what is done, not only to what: "Rename a.pdf". */
 const SAYS_ACTION = /^(?:email|file|messages|confirm)\./
 
@@ -124,6 +130,7 @@ export function pendingWords(
         (title === action || SAYS_ACTION.test(intent.kind)
           ? undefined
           : says(intent.kind)),
+      mailOf(intent),
       settledNote(todo),
     ].filter((part) => part !== undefined),
   }

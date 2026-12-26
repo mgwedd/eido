@@ -6,7 +6,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 33
+export const SCHEMA_VERSION = 34
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -872,6 +872,72 @@ INSERT INTO reply_drafts (thread_key, chat, obligation_id, intent_id, created_at
   SELECT thread_key, chat, obligation_id, intent_id, created_at FROM drafts
   WHERE chat IS NULL OR chat IN (SELECT chat FROM message_chats);
 DROP TABLE reply_drafts_v32;
+`,
+  // v34: clearing the inbox. The first four tables are a copy of what the mailboxes said at the last
+  // read, and each read replaces its account's rows: every inbox message, the names of the owner's
+  // own labels and folders, and who the mail filed there is from. The next two hold what the owner
+  // changed, by group id and by sender address in lower case; a sender with no group stays in the
+  // inbox. `catch_up_guesses` is the local model's answer per sender, and `catch_up_batches` the
+  // batches proposed to the gate, to read the inbox again once one has changed it.
+  `
+CREATE TABLE catch_up_reads (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  uid_validity TEXT,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (source, mailbox_id)
+);
+CREATE TABLE catch_up_entries (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,              -- the UID, or the place in Gmail's list
+  entry_id TEXT,                     -- what the gate knows the message by; NULL: it has no such id
+  source_ref TEXT NOT NULL,          -- documents.source_ref
+  thread_id TEXT,                    -- as the mailbox gave it, for mail that is not indexed
+  sender TEXT NOT NULL,              -- lower case; '' when it is not known
+  date TEXT,
+  unread INTEGER NOT NULL CHECK (unread IN (0, 1)),
+  starred INTEGER NOT NULL CHECK (starred IN (0, 1)),
+  PRIMARY KEY (source, mailbox_id, seq)
+) WITHOUT ROWID;
+CREATE TABLE catch_up_labels (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('label', 'folder')),
+  name TEXT NOT NULL,
+  PRIMARY KEY (source, mailbox_id, kind, name)
+) WITHOUT ROWID;
+CREATE TABLE catch_up_filed (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  PRIMARY KEY (source, mailbox_id, kind, name, entry_id)
+) WITHOUT ROWID;
+CREATE TABLE catch_up_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  is_on INTEGER CHECK (is_on IN (0, 1)),
+  change_json TEXT CHECK (change_json IS NULL OR json_valid(change_json))
+);
+CREATE TABLE catch_up_senders (
+  address TEXT PRIMARY KEY CHECK (length(address) > 0),
+  group_id TEXT,
+  set_at TEXT NOT NULL
+);
+CREATE TABLE catch_up_guesses (
+  address TEXT PRIMARY KEY CHECK (length(address) > 0),
+  version TEXT NOT NULL,             -- the prompt and the model that answered
+  category TEXT                      -- NULL: it was not sure
+);
+CREATE TABLE catch_up_batches (
+  intent_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,               -- the gate's state when last asked
+  seen TEXT,                         -- what the gate said then, to notice a stop or an undo
+  ended_at TEXT
+);
 `,
 ]
 

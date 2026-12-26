@@ -10,6 +10,7 @@ import {
   createIntentClient,
   createFileClient,
   createProtonDriveClient,
+  createMailSortClient,
   createProtonMailClient,
   createAppleClient,
   createThingsClient,
@@ -98,6 +99,10 @@ import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
 import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
+import { createEmailCatchUp } from "./catch-up/email"
+import type { EmailCatchUp } from "./catch-up/email"
+import { gmailCatchUpAccount, protonCatchUpAccount } from "./catch-up/read"
+import type { CatchUpAccount } from "./catch-up/types"
 import { createReplyPreparer } from "./prepared/prepare"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
@@ -361,6 +366,8 @@ const DRIVE_BUDGET_RESERVE = 0.2
 /** Drive is one Google account behind the gate's read client; its assignments name it by this ref. */
 export const DRIVE_ACCOUNT_REF = "drive"
 export const CONVERSATION_DIGEST_SWEEP_INTERVAL_MS = 60_000
+/** How often core asks the gate about the inbox batches that wait or run. With none it asks nothing. */
+export const CATCH_UP_TICK_INTERVAL_MS = 30_000
 /** How often triage looks at the ledger, so a date that passes raises its due event. */
 export const TRIAGE_TICK_INTERVAL_MS = 15 * 60_000
 
@@ -779,6 +786,8 @@ export type DataPlane = {
   connectorAccounts: () => readonly KnownAccount[]
   /** Who the owner is in mail, and which senders never count as people (#1425). */
   mailOwner: () => MailOwner
+  /** The whole inbox in groups, to clear in approved batches; absent while the ledger waits. */
+  catchUp?: EmailCatchUp
   /** Each connector's last sync outcome since core started (#1249). */
   connectorSyncStatus: () => CoreApiConnectorSyncStatus["connectors"]
   /**
@@ -1671,6 +1680,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             modelId,
             contextTokens: model.getContextTokens(),
             ownerName: owner?.displayName ?? "",
+            ownerSignature: owner?.signature ?? "",
             timezone,
             excludeSenders: mailOwner().excludeSenders,
           }
@@ -1886,14 +1896,18 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     }
   }, FIRST_ENTITY_RETRY_INTERVAL_MS)
   let gmailTimer: ReturnType<typeof startSyncTimer> | undefined
-  if (config.api.gmailProxyUrl !== undefined) {
+  const gmailClient =
+    config.api.gmailProxyUrl === undefined
+      ? undefined
+      : createGmailClient(
+          createGmailEgressTransport({ proxyUrl: config.api.gmailProxyUrl })
+        )
+  if (gmailClient !== undefined) {
     const sync = createGmailSyncRuntime({
       db,
       gate: syncGate,
       profile,
-      client: createGmailClient(
-        createGmailEgressTransport({ proxyUrl: config.api.gmailProxyUrl })
-      ),
+      client: gmailClient,
       parser,
       onIngested,
       onBatchCommitted,
@@ -1913,6 +1927,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     )
   }
   let protonTimer: ReturnType<typeof startSyncTimer> | undefined
+  const protonSource = createProtonMailClient({ socketPath: config.gateSocket })
   if (config.api.protonUsername !== undefined) {
     addAccount({
       connector: PROTON_CONNECTOR,
@@ -1924,7 +1939,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       db,
       gate: syncGate,
       profile,
-      source: createProtonMailClient({ socketPath: config.gateSocket }),
+      source: protonSource,
       username: config.api.protonUsername,
       parser,
       onIngested,
@@ -1937,6 +1952,52 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       macRetryAt(syncGate, PROTON_HEALTH_NAME)
     )
   }
+  /** The mail accounts whose inbox can be read. Gmail's address is known after its first sync. */
+  const catchUpAccounts = (): CatchUpAccount[] => [
+    ...(config.api.protonUsername === undefined
+      ? []
+      : [protonCatchUpAccount(protonSource, config.api.protonUsername)]),
+    ...(gmailClient === undefined
+      ? []
+      : accounts
+          .list()
+          .filter(({ connector }) => connector === GMAIL_CONNECTOR)
+          .map(({ accountRef }) =>
+            gmailCatchUpAccount(
+              db,
+              gmailClient,
+              { accountRef, entities: profile },
+              { onIndexed: onBatchCommitted }
+            )
+          )),
+  ]
+  const catchUp = !hasEvents
+    ? undefined
+    : createEmailCatchUp({
+        db,
+        owner: mailOwner,
+        accounts: catchUpAccounts,
+        gate,
+        lists: createMailSortClient({ socketPath: config.gateSocket }),
+        health: syncGate,
+        ...(config.api.modelBaseUrl === undefined
+          ? {}
+          : {
+              // Senders and subjects stay on this Mac whatever routes are signed.
+              model: async () => {
+                const [queue, modelId] = await Promise.all([
+                  model.getLocalQueue(),
+                  model.getModelId(),
+                ])
+                return { queue, modelId }
+              },
+            }),
+        log,
+      })
+  const catchUpTimer =
+    catchUp === undefined
+      ? undefined
+      : startSyncTimer(catchUp.tick, CATCH_UP_TICK_INTERVAL_MS)
   let appleCalendarTimer: ReturnType<typeof startSyncTimer> | undefined
   let apple: DataPlane["apple"]
   if (config.appleCalendars !== undefined) {
@@ -2225,6 +2286,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
     connectorAccounts: accounts.list,
     mailOwner,
+    ...(catchUp === undefined ? {} : { catchUp }),
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
     getLocalQueue: model.getLocalQueue,
@@ -2266,6 +2328,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       clearInterval(accessTimer)
       passwordAbort.abort()
       extractionAbort.abort()
+      catchUpTimer?.stop()
+      await catchUp?.stop()
       await replyPreparer?.stop()
       brief.stop()
       await assistantWork.stop()
@@ -2648,6 +2712,9 @@ export async function serveDataPlane(
       gate: plane.gate,
       changed: plane.scheduleReplyObligations,
     },
+    ...(plane.catchUp === undefined
+      ? {}
+      : { catchUp: { db: plane.db, area: plane.catchUp } }),
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),
     ...(proposeFromText === undefined
       ? {}

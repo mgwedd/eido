@@ -7,7 +7,13 @@ import { CircleSlash } from "lucide-react"
 
 import type { GateBatchDecisionResult } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { Folds, NotShown } from "@/components/approval-parts"
+import {
+  BodyLoadedProvider,
+  Folds,
+  NotShown,
+  SharedProvider,
+  useBodiesLoaded,
+} from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { QueueFactsProvider } from "@/components/queue-bodies"
 import {
@@ -114,6 +120,7 @@ function QueueBatch({
     () => new Set()
   )
   const root = React.useRef<HTMLElement>(null)
+  const bodies = useBodiesLoaded()
   const controller = React.useRef<AbortController>(null)
   const facts = React.useMemo(() => ({ now, todos }), [now, todos])
   React.useEffect(() => () => controller.current?.abort(), [])
@@ -123,9 +130,16 @@ function QueueBatch({
     phase.step === "reviewing"
       ? [phase.stop?.id, phase.problem, phase.changed, phase.cancelled].join()
       : ""
-  // Another set to approve stands there after Review, and once one of them stopped the rest.
+  // Another set to approve stands there after Review, and once one of them stopped the rest. Senders
+  // or a long text may come later than that, and are what the press is for.
   const pressable = useSecondPressOver(
-    phase.step === "reviewing" ? (phase.stop ?? phase.items) : null,
+    phase.step === "reviewing" &&
+      phase.items.every(
+        ({ prepared }) =>
+          prepared.intentId === phase.stop?.id || bodies.isLoaded(prepared)
+      )
+      ? (phase.stop ?? phase.items)
+      : null,
     true
   )
   const before = React.useRef(`${phase.step} ${focusOn}`)
@@ -360,6 +374,9 @@ function QueueBatch({
           }
     const going = goes.items.length
     const strength = batchStrength(goes.items.map(({ prepared }) => prepared))
+    const allLoaded = goes.items.every(({ prepared }) =>
+      bodies.isLoaded(prepared)
+    )
     const said = stop !== undefined || problem !== undefined || cancelled
     return (
       <section
@@ -369,26 +386,30 @@ function QueueBatch({
       >
         <Folds>
           <QueueFactsProvider value={facts}>
-            <ol
-              {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
-              aria-label={`${String(count)} to look at`}
-              className="flex flex-col divide-y outline-none"
-            >
-              {items.map((item, index) => (
-                <ReviewedItem
-                  key={item.prepared.intentId}
-                  item={item}
-                  intent={intents.find(
-                    ({ id }) => id === item.prepared.intentId
-                  )}
-                  now={now}
-                  todos={todos}
-                  position={index + 1}
-                  count={count}
-                  changed={item.prepared.intentId === changed}
-                />
-              ))}
-            </ol>
+            <SharedProvider value={count > 1}>
+              <BodyLoadedProvider value={bodies.report}>
+                <ol
+                  {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
+                  aria-label={`${String(count)} to look at`}
+                  className="flex flex-col divide-y outline-none"
+                >
+                  {items.map((item, index) => (
+                    <ReviewedItem
+                      key={item.prepared.intentId}
+                      item={item}
+                      intent={intents.find(
+                        ({ id }) => id === item.prepared.intentId
+                      )}
+                      now={now}
+                      todos={todos}
+                      position={index + 1}
+                      count={count}
+                      changed={item.prepared.intentId === changed}
+                    />
+                  ))}
+                </ol>
+              </BodyLoadedProvider>
+            </SharedProvider>
           </QueueFactsProvider>
           {busy ? (
             // The button says that it waits for the passkey; this is for a screen reader then.
@@ -442,7 +463,7 @@ function QueueBatch({
                 }
                 className="min-h-11 flex-1 basis-full px-4 @md:flex-none"
                 busy={busy}
-                disabled={offline || !pressable}
+                disabled={offline || !pressable || !allLoaded}
                 onConfirm={() => approve(goes)}
               />
             )}
@@ -495,7 +516,7 @@ function QueueBatch({
             variant="ghost"
             className="min-h-11"
             disabled={preparing}
-            onClick={() => choose(selectable(intents, todos, passkey))}
+            onClick={() => choose(selectable(intents, todos, passkey, chosen))}
           >
             Select all
           </Button>

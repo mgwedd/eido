@@ -27,10 +27,12 @@ import {
   validateGateEnrolmentCode,
   validateGateIntentHistory,
   validateGateIntentStatus,
+  validateGateMailEntries,
   validateGateMailFlagList,
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
+  validateGateMailSortListSaved,
   validateGateMessagesPeople,
   validateGateMessagesPresent,
   validateGateMessagesSyncPage,
@@ -67,8 +69,11 @@ import type {
   GateIntentHistory,
   GateIntentProposal,
   GateIntentStatus,
+  GateMailEntries,
   GateMailFlagList,
   GateMailFolderState,
+  GateMailSortList,
+  GateMailSortListSaved,
   GateMessagesPeople,
   GateMessagesPresent,
   GateMessagesPresentRequest,
@@ -123,7 +128,7 @@ export class GateRequestError extends Error {
 
 export type IntentClientOptions = {
   socketPath: string
-  /** Per-call limit; default 2 s. */
+  /** Per-call limit; default 2 s, and 30 s to propose an `email.sort`. */
   timeoutMs?: number
 }
 
@@ -168,6 +173,15 @@ const DEFAULT_TIMEOUT_MS = 2000
  * then waits in the queue, and the owner would ask for it twice.
  */
 const PROPOSE_TEXT_TIMEOUT_MS = 45_000
+
+/**
+ * For what names up to 20,000 messages: the gate checks and hashes the list, and holds each sender
+ * on it to the owner's rules, before it answers.
+ */
+const SORT_TIMEOUT_MS = 30_000
+
+const isSort = (intent: object): boolean =>
+  "kind" in intent && intent.kind === "email.sort"
 
 export function call(
   options: Required<IntentClientOptions> & { signal?: AbortSignal },
@@ -265,10 +279,12 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
           ...resolved,
           timeoutMs:
             options.timeoutMs ??
-            ("kind" in proposal.intent &&
-            proposal.intent.kind === "messages.send"
-              ? PROPOSE_TEXT_TIMEOUT_MS
-              : DEFAULT_TIMEOUT_MS),
+            (isSort(proposal.intent)
+              ? SORT_TIMEOUT_MS
+              : "kind" in proposal.intent &&
+                  proposal.intent.kind === "messages.send"
+                ? PROPOSE_TEXT_TIMEOUT_MS
+                : DEFAULT_TIMEOUT_MS),
         },
         "POST",
         "/intents",
@@ -372,6 +388,12 @@ export type ProtonMailClient = {
   }>
   /** Message-IDs and read state since a `YYYY-MM-DD` day, newest first; the gate caps the list. */
   listFlags: (folder: string, since: string) => Promise<GateMailFlagList>
+  /** Who and where, for the messages of a folder from a UID on; the gate caps `limit` at 500. */
+  listEntries: (
+    folder: string,
+    fromUid: number,
+    limit: number
+  ) => Promise<GateMailEntries>
 }
 
 // Above the gate's own waits on Bridge, so the client never gives up on a read the gate is still
@@ -437,6 +459,46 @@ export function createProtonMailClient(
         [200],
         validateGateMailFlagList,
         "GateMailFlagList"
+      ),
+    listEntries: async (folder, fromUid, limit) => {
+      const query = new URLSearchParams({
+        fromUid: String(fromUid),
+        limit: String(limit),
+      })
+      return expect(
+        await call(
+          resolved,
+          "GET",
+          `${folderPath(folder)}/entries?${query.toString()}`
+        ),
+        [200],
+        validateGateMailEntries,
+        "GateMailEntries"
+      )
+    },
+  }
+}
+
+/** Hands the gate the messages an `email.sort` names; the intent then names the list by its hash. */
+export type MailSortClient = {
+  saveList: (list: GateMailSortList) => Promise<GateMailSortListSaved>
+}
+
+/** A client for POST /mail/sort/lists on the gate's data-plane listener at `socketPath`. */
+export function createMailSortClient(
+  options: IntentClientOptions
+): MailSortClient {
+  const resolved = {
+    socketPath: options.socketPath,
+    timeoutMs: options.timeoutMs ?? SORT_TIMEOUT_MS,
+  }
+  return {
+    saveList: async (list) =>
+      expect(
+        await call(resolved, "POST", "/mail/sort/lists", list),
+        [200, 201],
+        validateGateMailSortListSaved,
+        "GateMailSortListSaved"
       ),
   }
 }

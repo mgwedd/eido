@@ -205,6 +205,7 @@ Gmail and Drive stay on Google's REST API. [ADR 0014](../docs/adr/0014-google-st
 
 - Each Google connector has a daily request budget of 5,000, Google's Standard-tier figure. Set `EIDO_GOOGLE_DAILY_REQUESTS` in the gate's environment to change it; a `requestsPerDay` in a connector's signed manifest wins over it. The count is kept in the gate's control database, so a restart does not reset it, and it covers reads through the proxy and Gmail writes. Failed calls and retries count. The day is the gate host's local day, not Google's Pacific one.
 - Drive asks what changed once a day (`EIDO_DRIVE_CHECK_HOURS`) and downloads only files whose content changed. Downloads stop at 80% of the budget; core logs `drive_sync_deferred` with `daily_share` and the number of files waiting, and goes on the next day.
+- Clearing a Gmail inbox reads each message once before it changes it, and once more for Undo, one request each. Clearing stops at 80% of the budget and goes on the next day; Undo may use the rest.
 - When the budget is spent the proxy answers `daily_limit`, the gate sends nothing more to Google, and the Connections card shows the connector degraded with "Daily limit". Today's count and the limit show on the same row.
 - A 429, a 5xx, or a 403 that names a rate limit backs the connector off exponentially, using the manifest's settings. A `Retry-After` header is the minimum wait, capped at one hour. A Gmail send that is rate limited is retried up to three times, only when the wait is 30 seconds or less; a 5xx on a send is not retried.
 

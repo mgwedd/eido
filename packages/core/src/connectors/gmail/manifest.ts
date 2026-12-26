@@ -59,6 +59,11 @@ const batchModify: Route = {
   method: "POST",
   pathPattern: WRITE_PATHS.batchModify,
 }
+const labelCreate: Route = {
+  host: GMAIL_HOST,
+  method: "POST",
+  pathPattern: WRITE_PATHS.labels,
+}
 const messageSend: Route = {
   host: GMAIL_HOST,
   method: "POST",
@@ -76,6 +81,7 @@ const OPERATIONS: readonly Op[] = [
     get(READ_PATHS.messages),
     get(READ_PATHS.history),
     get(READ_PATHS.profile),
+    get(READ_PATHS.labels),
   ]),
   read("mail_thread", [get(READ_PATHS.thread)]),
   read("mail_get", [get(READ_PATHS.message)]),
@@ -92,12 +98,18 @@ const OPERATIONS: readonly Op[] = [
   write("restore_trash", "email.untrash", "reversible", "approval", [
     batchModify,
   ]),
+  // Clears groups of mail with one approval: archive, label, mark read. The gate's undo puts each
+  // message back.
+  write("sort", "email.sort", "reversible", "approval", [
+    batchModify,
+    labelCreate,
+  ]),
 ]
 
 export function gmailManifest(config: GmailConfig): ConnectorManifest {
   return {
     name: GMAIL_CONNECTOR,
-    version: 3,
+    version: 4,
     description:
       "Gmail through the Gmail REST API: core reads through the gate's egress proxy and proposes intents; the gate's executor writes.",
     auth: { type: "oauth2", scopes: [SCOPE_READONLY, SCOPE_MODIFY] },

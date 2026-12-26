@@ -5,6 +5,8 @@ import {
 } from "@eido/schemas"
 import { partyName } from "@/lib/activity-runs"
 import { mailAccountLabel } from "@/lib/connectors"
+import { readSort } from "@/lib/inbox/approval"
+import { changeWords, clearWords, emails } from "@/lib/inbox/words"
 import type { ChoiceSource } from "@/lib/queue/edit"
 import {
   repliesChoice,
@@ -304,6 +306,8 @@ function labelFor(kind: string, key: string): string {
 export const NOT_SHOWN: Readonly<Record<string, string>> = {
   messageSha256:
     "A fingerprint of the message the card names; the gate checks it against that message.",
+  listSha256:
+    "A fingerprint of the list of messages the card counts; the gate checks it against that list.",
 }
 
 /** What the row for an answer leaves out, each with why. */
@@ -633,6 +637,32 @@ export function otherFields(kind: string, beside: Args): CardField[] {
 }
 
 /**
+ * Clearing mail reads as one row per group: how many, and everything that happens to them. The
+ * list's hash is left out, like a message's: the gate checks it, and it says nothing to the reader.
+ */
+function sortCard(
+  kind: string,
+  payload: string,
+  beside: Args
+): CardView | undefined {
+  const intent = readSort(payload)
+  if (intent === undefined) return undefined
+  const { groups } = intent.args
+  return {
+    heading: describeKind(kind),
+    title: clearWords(groups),
+    fields: [
+      ...accountField(kind, beside),
+      ...groups.map((group) => ({
+        label: group.name,
+        value: `${emails(group.count)} · ${changeWords(group.change)}`,
+      })),
+      ...otherFields(kind, beside),
+    ],
+  }
+}
+
+/**
  * One field per part of a payload, but for the arguments in `drawn`, which stand elsewhere. `said`
  * is what the gate adds about the replies to an email.
  */
@@ -739,6 +769,7 @@ export function buildCard(
 ): CardView | undefined {
   const parsed = parsePayload(payload)
   if (parsed === undefined) return undefined
+  if (kind === "email.sort") return sortCard(kind, payload, parsed.beside)
   const { args } = parsed
   const id = args["id"]
   const todoId = isThings(kind) && typeof id === "string" ? id : undefined

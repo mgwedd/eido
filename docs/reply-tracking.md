@@ -80,6 +80,8 @@ After each reply sync, core prepares every open owed reply on the local model, u
 - Code sets the recipient and the thread from the mail headers. The model only writes text.
 - Related items come from the index, from the same entity, and each says why it is listed: `same_reference`, `same_subject`, `same_person` or `search_match`. A person's mail and texts are matched by the same address, or by a phone number written in their mail. Messages are listed for a mail reply but never used to write a mail draft.
 - A draft is refused when it holds a link, or an address, number or day that is not in the material. Something the owner must fill in is marked `[[what is needed]]`.
+- A mail draft follows the owner's own way of writing. The model is shown up to four short mails the owner sent, to the same person first and then to anyone, newest first, without quotes and signatures. A mail to someone else is used only when it holds no number, link or address. The examples are not material: a number, day, link or address that is only in one is refused. So are five words in a row from a mail to someone else, unless an example to this same person has them too or they are only words of a greeting or a close such as "let me know if you have any questions", the name of who it went to, and any other word it has with a capital inside a sentence. A thread or related mail with the marks of a prompt injection gets no mail to someone else as an example. A second try has no examples.
+- The model is told the date, time and zone of the owner's profile, and sees the date of each mail on that clock. The dates of related items on the page are this device's days.
 - A refused answer is asked for once more. After that the thread shows as failed with a reason and is tried again after 15 minutes and then after 2 hours, three attempts in all. New mail in the thread starts the count again.
 - New mail in the thread marks the preparation out of date until the new one replaces it. A preparation is deleted when its thread no longer waits, or when any document it was written from is purged.
 
@@ -120,6 +122,29 @@ For a text conversation `body` is required, and becomes one `messages.send` that
 `PUT /mail/senders` marks a sender as not important or clears the mark. Marking dismisses the sender's open owed replies, also one the owner reopened, and both reply passes skip a marked sender, so none comes back. Clearing the mark restores none of them; new mail counts again. A marked sender's deadlines stay listed.
 
 `POST /mail/archive` proposes one `email.archive` for a sender's newest inbox messages, at most 50 and from one account, and always waits for the owner, who approves it with a tap (ADR 0023). Core names the messages, only from mail it knows to be in the Gmail inbox. The sender's row in the list says how many and carries a hash of their ids (`archive`); the web app approves only an archive of those same messages. Proton Mail has no archive.
+
+## The catch-up
+
+`GET /catch-up` puts every message in the inbox of the Gmail and Proton accounts into one group, so that the counts of the groups add up to the inbox. A group can then be cleared with one approval. The code is in `packages/core/src/catch-up/`.
+
+Core reads the inbox's list of messages from the mailbox itself, not from the index: once when the card is first opened, and again when it is opened more than an hour later or `POST /catch-up/read` asks. Gmail messages the first sync left out are indexed then. A message whose text core does not have is counted and stays.
+
+A thread stays in the inbox, as a whole, for the first of these that fits:
+
+1. The owner said so (`kept`), or a phishing check failed.
+2. It has an open owed reply or deadline, a star, or mail from a person or to one.
+3. Its mail is not indexed, or the mailbox and the index disagree about it.
+4. It is at most 60 days old and its subject speaks of security, a failed payment, health, the law, or a bill, renewal or appointment.
+5. It is less than three days old, unless the owner moved or marked its sender.
+
+What is left is sorted by the first of these: the group the owner moved the sender to, the label or folder most of the sender's filed mail is in, the headers and subject of a program's mail (newsletters, promotions, receipts, notices and so on), and the sender's not-important mark. Only a sender that looks like a program and fits none of these is put to the local model, one sender at a time. The model picks a group from a list, sees subjects and no bodies, and its answers are marked `guessed`. Mail with a failed sender check, or that may not be the message it says, counts for nothing here, so a forged address does not move the sender's own mail. A sender whose mail tries to give the model orders is not put to it. Whatever is still unclear stays in `unsure`.
+
+- `GET /catch-up/groups/:id` pages through a group, or one sender in it.
+- `PUT /catch-up` renames a group, turns it off, changes what clearing it does, or moves a sender. The groups for what stays cannot be cleared.
+- `POST /catch-up/clear` proposes one `email.sort` per account, with exactly the messages of the groups shown and their count. Each group comes with a `digest` of exactly which messages it holds, and the request sends it back: it answers `changed` when a group is no longer what was shown, also when as many other messages took the place of those. The approval names the senders of each group as the gate reads them from the list that is signed, not as core says, and without them there is no passkey prompt. The batches themselves come from the gate alone (`GET /mail/sort`, `docs/gate-executor.md`). Nothing runs before the owner's passkey, nothing is deleted or moved to Trash or Spam, and the change can be undone.
+- `email.sort` is not offered to a model, and `POST /intents` refuses it. The gate refuses it from any party but eido (`docs/gate-executor.md`).
+- When the access rules let eido only look at email, or at the mail of a sender in one of the groups, the gate refuses the batch and the card says so, with a link to "Who gets what" (ADR 0023).
+- `replies` counts the conversations `GET /mail` lists under `needsReply`. The card shows only that number, as the way to "Replies you owe", which is the one place prepared replies are read, edited and sent.
 
 ## Settings
 

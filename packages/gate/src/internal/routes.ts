@@ -62,6 +62,7 @@ import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
 import { inferenceRoute } from "./inference/routes"
 import type { RemoteInference } from "./inference/proxy"
+import { sortListRoute } from "./mail-sort/routes"
 import { messagesRoute } from "./messages/routes"
 import type { MessagesReader } from "./messages/reader-client"
 import { checkProposedSend } from "./messages/proposal"
@@ -227,7 +228,11 @@ async function proposeRoute(
   }
   if (result.ok) {
     // Nobody asked for a proactive one, so it waits in the queue without sending an alert.
-    if (result.state === "pending" && proposal.origin !== "proactive")
+    if (
+      result.state === "pending" &&
+      result.duplicate !== true &&
+      proposal.origin !== "proactive"
+    )
       gate.notifyPending?.()
     if (result.tier === "auto" && execute !== undefined) {
       await execute(result.intentId)
@@ -536,6 +541,8 @@ export function dataPlaneHandler(
     if (fileReply !== undefined) return fileReply
     const driveReply = await driveDataRoute(request, state)
     if (driveReply !== undefined) return driveReply
+    const listReply = await sortListRoute(request, state.db)
+    if (listReply !== undefined) return listReply
     const restore = restoreTrashRoute(request, state)
     if (restore !== undefined) return restore
     const routesReply = await inferenceRoute(request, state, "data")

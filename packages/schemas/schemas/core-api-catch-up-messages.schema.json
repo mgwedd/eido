@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCatchUpMessages",
+  "description": "Response of GET /catch-up/groups/:id?sender=&offset=: a group's senders, or with sender the messages from it, 100 at a time.",
+  "type": "object",
+  "properties": {
+    "senders": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "core-api-catch-up-sender.schema.json"
+      }
+    },
+    "messages": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "core-api-catch-up-example.schema.json"
+      }
+    },
+    "next": {
+      "description": "The offset of the next page.",
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": ["senders", "messages", "next"],
+  "additionalProperties": false
+}
