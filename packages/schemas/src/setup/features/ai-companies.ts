@@ -43,9 +43,7 @@ export const aiCompanies = defineFeature({
     },
     {
       id: "rules",
-      version: 2,
-      changed:
-        "Your list of questions for AI companies has ended. Your rules now say what each may read, and nothing goes there until one opens something.",
+      version: 1,
       title: "Choose what the company may read",
       opens: [
         "The company reads what you open to it, and only to answer a question you ask.",
