@@ -18,6 +18,7 @@ import type { PassCommandStates } from "../pass/routes"
 import type { DriveReader } from "../proton-drive/reader"
 import type { ConversationCheck } from "../conversation"
 import type { MailSorts } from "../mail-sort/run"
+import type { StandIns } from "../stand-ins/store"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -73,6 +74,8 @@ export type PhoneState = {
   passCommands?: PassCommandStates
   /** Reads the owner's signed Proton Drive folders (ADR 0022). */
   drive?: DriveReader
+  /** Who the stand-ins of hidden people stand for (ADR 0025); undefined without a gate vault. */
+  standIns?: StandIns
   /** The text cleaner's saved way back; undefined without a gate vault to seal it. */
   clean?: CleanStore
   /** Runs, stops and undoes the batches that clear an inbox; absent, their routes answer 503. */

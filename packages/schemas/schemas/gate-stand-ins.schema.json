@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateStandIns",
+  "description": "The people hidden from each reader outside the Mac, with what stands for them there (ADR 0025), for the owner's own signed-in apps. Newest first.",
+  "type": "object",
+  "properties": {
+    "readable": {
+      "type": "boolean",
+      "description": "False while the key of the table cannot be read, as when the Mac's keychain has been locked since eido started: nobody can be listed then, and every stand-in is refused."
+    },
+    "people": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "title": "GateStandIn",
+        "type": "object",
+        "properties": {
+          "party": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "standIn": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30,
+            "description": "What the reader sees in place of the name, such as [Person KQR26]."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 254
+          }
+        },
+        "required": ["party", "standIn"],
+        "additionalProperties": false
+      }
+    },
+    "more": {
+      "type": "boolean",
+      "description": "There are more than these."
+    }
+  },
+  "required": ["readable", "people", "more"],
+  "additionalProperties": false
+}

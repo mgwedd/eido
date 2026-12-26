@@ -19,6 +19,7 @@ import { createExecutor } from "../executor"
 import { gmailWriteTransport } from "../gmail-transport"
 import { GMAIL_WRITERS } from "../gmail-writers"
 import { editIntent, propose } from "../intents"
+import type { ReaderPeople } from "../stand-ins/types"
 import {
   auditRows,
   passkeyApprover,
@@ -76,7 +77,10 @@ export const emailRules = (
   ],
 })
 
-export async function hearing(rules: GateAccessRules = emailRules({ act: 1 })) {
+export async function hearing(
+  rules: GateAccessRules = emailRules({ act: 1 }),
+  people?: ReaderPeople
+) {
   const s = setup([reviewed("gmail"), reviewed("proton-mail")])
   const gmail = {
     sent: [] as { raw: string; threadId?: string }[],
@@ -141,6 +145,7 @@ export async function hearing(rules: GateAccessRules = emailRules({ act: 1 })) {
               version: `${reply.id}:1`,
               partOf: reply.id,
               addresses: [reply.from ?? ADA],
+              titled: reply.text?.about ?? "Re: The plot",
               matches: { topics: [], unjudged: [] },
               sensitive: false,
               length: 40,
@@ -192,12 +197,13 @@ export async function hearing(rules: GateAccessRules = emailRules({ act: 1 })) {
       },
     })
   const surfaces: AssistantSurface[] = ["email", "proposals"]
-  const serverFor = (party: string) => {
+  const serverFor = (party: string, locked = false) => {
     const context = contextFor(party)
     return createAssistantServer(
       {
         offers: () => offeredTools(s.db, surfaces, context),
         context: () => context,
+        people: () => Promise.resolve(locked ? undefined : people),
       },
       () => Date.now()
     )

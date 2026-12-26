@@ -26,6 +26,7 @@ import type {
   GateOutsideRequest,
 } from "@eido/schemas"
 import { readSummary } from "../access/cache"
+import { NOBODY_LISTED } from "../access/listed"
 import { judgeUnit, judgedUnit, summarizeUnit } from "../access/model"
 import type { AccessModel, Asking } from "../access/model"
 import {
@@ -37,7 +38,7 @@ import {
 } from "../access/rules"
 import type { AccessLayers } from "../access/rules"
 import { matchesOf } from "../access/topics"
-import { breathe } from "../access/text"
+import { SEES_ALL, breathe } from "../access/text"
 import { unitKey } from "../access/units"
 import type { AccessUnit, UnitReader } from "../access/units"
 import { ownersNow } from "../context/owners-time"
@@ -91,6 +92,18 @@ const stayedHere = (error: unknown): boolean =>
         (error instanceof GateRequestError &&
           // A gate that cannot write a call down, or was told to stop, says 503 and sends nothing.
           ((error.status >= 400 && error.status < 500) || error.status === 503))
+
+/**
+ * The item without the passwords that hold a name or an address on it. They are left in it for the
+ * gate's own stand-ins (`withNamesLeft`), and nobody outside may read one here.
+ */
+function withoutLeft(unit: AccessUnit): AccessUnit {
+  if (unit.readBy === undefined) return unit
+  const clean = { ...unit, ...unit.readBy(SEES_ALL) }
+  delete clean.readBy
+  delete clean.passwords
+  return clean
+}
 
 export function createAskOutside(deps: {
   db: DatabaseSync
@@ -206,7 +219,8 @@ export function createAskOutside(deps: {
     // have them all.
     const unknown: string[] = []
     for (const source of sources) {
-      const unit = reader.ofDocument(source.documentId)
+      const stored = reader.ofDocument(source.documentId)
+      const unit = stored === undefined ? undefined : withoutLeft(stored)
       if (unit === undefined) unknown.push(source.documentId)
       else {
         // The rules may open an event in one calendar and not in another it is in too.
@@ -320,7 +334,13 @@ export function createAskOutside(deps: {
         timezone,
         async (unit, length, hide) => {
           if (repeats.has(unit)) return undefined
-          const hidden = { hide, terms, flags }
+          const hidden = {
+            hide,
+            terms,
+            flags,
+            listed: NOBODY_LISTED,
+            bare: true as const,
+          }
           const stored = readSummary(db, unit, length, hidden, mac.modelId)
           if (stored?.cap === length) return stored.text
           const made = await mac.run(party, (asking) =>

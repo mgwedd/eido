@@ -153,6 +153,7 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import { findStandInsRoute, resetStandInsRoute } from "./stand-ins/routes"
 import {
   cleanDeleteRoute,
   cleanFindRoute,
@@ -306,6 +307,8 @@ export const PHONE_ROUTES = [
   // Ending what an assistant hears only takes access away.
   { method: "POST", path: "/assistant/listening/stop", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
+  { method: "POST", path: "/stand-ins/find", tier: "session" },
+  { method: "POST", path: "/stand-ins/reset", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
   { method: "POST", path: "/pass/prepare", tier: "session" },
   { method: "POST", path: "/pass/complete", tier: "signed" },
@@ -630,6 +633,11 @@ function route(
       return stopListeningRoute(request, state, now)
     case "/control/narrow":
       return narrowRoute(request, state)
+    // Who is hidden behind each stand-in (ADR 0025), and starting over.
+    case "/stand-ins/find":
+      return findStandInsRoute(request, state)
+    case "/stand-ins/reset":
+      return resetStandInsRoute(state)
     // The owner's password manager (ADR 0021): the signed list of vendor keys read from it and its access token.
     // Listing titles and testing a read reach Proton, so both ask for a fresh passkey step-up.
     case "/pass":

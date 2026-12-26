@@ -142,6 +142,7 @@ async function byLooking(rules: GateAccessRules, using: FakeModel) {
     textsCurrent: () => true,
     wanted: ahead.want,
     words: ahead.words,
+    listed: ahead.listed,
     now: () => NOW,
   })
   const facts = await look(
@@ -241,6 +242,7 @@ describe("invariant: texts nobody opened", () => {
       textsCurrent: () => true,
       wanted: () => undefined,
       words: () => ({ terms: SENSITIVE_TERMS, flags: [] }),
+      listed: () => ({ shown: [] }),
       now: () => NOW,
     })
     const { items } = await look(
@@ -292,6 +294,7 @@ describe("invariant: texts of another choice than the owner has now", () => {
         textsCurrent,
         wanted: () => undefined,
         words: () => ({ terms: {}, flags: [] }),
+        listed: () => ({ shown: [] }),
         stepMs: 1,
         now: () => NOW,
       }),
@@ -449,6 +452,7 @@ describe("invariant: who a conversation is with, at every setting of the dial", 
       textsCurrent: () => true,
       wanted: () => undefined,
       words: () => ({ terms: {}, flags: [] }),
+      listed: () => ({ shown: [] }),
       stepMs: 1,
       now: () => NOW,
     })

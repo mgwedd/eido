@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { validateGateAssistantAskAnswer } from "@eido/schemas"
-import type { AccessHide } from "@eido/schemas"
+import type { AccessHide, GateAssistantApart } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import { assistantAsk } from "../assistant/ask"
 import {
@@ -91,11 +91,18 @@ const ask = (
   model: FakeModel,
   rules: AccessRules,
   party = "claude",
-  wanted: Wanted[] = [],
-  timezone = "Etc/UTC"
+  {
+    wanted = [],
+    apart,
+    timezone = "Etc/UTC",
+  }: {
+    wanted?: Wanted[]
+    apart?: GateAssistantApart
+    timezone?: string
+  } = {}
 ) =>
   assistantAsk(
-    { question: "What about the inspection?", party, rules },
+    { question: "What about the inspection?", party, rules, apart },
     {
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
@@ -112,7 +119,7 @@ const ask = (
 /** Asks again once whatever the first question found unjudged was judged in the background. */
 async function askAgain(model: FakeModel, rules: AccessRules) {
   const wanted: Wanted[] = []
-  await ask(model, rules, "claude", wanted)
+  await ask(model, rules, "claude", { wanted })
   const reader = createUnitReader(db, () => new Set(), nothingUnasked)
   for (const { unit, topics } of wanted) {
     const read = reader.read(unit.ref)
@@ -144,26 +151,51 @@ describe("a remote question", () => {
         id: sha("a"),
         addresses: ["cleo.varn@example.invalid"],
         others: ["bram.oster@example.invalid"],
-        // The gate hides these in the answer, whatever the model made of the text.
-        names: ["cleo", "varn", "bram", "oster"],
         matches: { topics: [], unjudged: [] },
         sensitive: true,
         length: 25,
+        titled: "Note a",
+        changed: "2030-01-05T08:00:00.000Z",
       },
     ])
+    // Whose mail it is goes in the addresses, and no name goes to the gate, which hides none for it.
+    expect(JSON.stringify(reply.used)).not.toMatch(/"names"|"people"/u)
   })
 
-  it("says each name once, with the first item it is on", async () => {
-    letters({ id: "a", from: "Cleo Varn" }, { id: "b", from: "Cleo Varn" })
-    const { used } = await ask(
-      modelFor(["inspection"]),
-      rulesOf(layer([every()]))
+  it("invariant: draws on nothing the reader wrote by stand-in, whatever is hidden", async () => {
+    letters(
+      { id: "a", subject: "Re: Fence panel, Dana Whitlock" },
+      { id: "b", subject: "The fence" }
     )
-    expect(used).toHaveLength(2)
-    expect(used.map(({ names }) => names)).toEqual([
-      ["cleo", "varn", "bram", "oster"],
-      undefined,
-    ])
+    const writtenAt = (since: string) => ({
+      items: [],
+      titled: [
+        { area: "email" as const, between: ["Fence panel, ", ""], since },
+      ],
+    })
+    const apart = writtenAt("2030-01-04T08:00:00.000Z")
+    const drawn = async (hide: AccessHide[], use?: typeof apart) => {
+      const model = modelFor(["inspection"])
+      const { used } = await ask(
+        model,
+        rulesOf(layer([every(hide)])),
+        "claude",
+        use === undefined ? {} : { apart: use }
+      )
+      return {
+        used: used.map(({ id }) => id).sort(),
+        read: model.prompts.some((prompt) => prompt.includes("panel")),
+      }
+    }
+    const [a, b] = [sha("a"), sha("b")]
+    expect(await drawn([])).toEqual({ used: [a, b].sort(), read: true })
+    expect(await drawn([], apart)).toEqual({ used: [b], read: false })
+    expect(await drawn(["people"], apart)).toEqual({ used: [b], read: false })
+    // Long before the reader wrote its own, so it is another one.
+    expect(await drawn([], writtenAt("2030-02-01T08:00:00.000Z"))).toEqual({
+      used: [a, b].sort(),
+      read: true,
+    })
   })
 
   it("invariant: never reads a source the rules close, in its answer, its count or its facts", async () => {
@@ -536,6 +568,45 @@ describe("invariant: an event's notes", () => {
     }
   )
 
+  it("are not drawn on when the reader wrote the event by stand-in, known by the calendar's id", async () => {
+    event()
+    const status = async (id: string) =>
+      (
+        await ask(
+          modelFor(["inspection"]),
+          rulesOf(layer([line("area:calendar", 100, [])])),
+          "claude",
+          { apart: { items: [{ area: "calendar", id }], titled: [] } }
+        )
+      ).status
+    expect(await status("e2")).toBe("answered")
+    expect(await status("e1")).toBe("no_match")
+  })
+
+  it("are left out by the title until the event is one that was changed long before", async () => {
+    // It is on a day in January, and what counts is when it was changed.
+    event()
+    db.prepare("UPDATE calendar_event_facts SET modified_at = ?").run(
+      "2029-12-01T09:00:00.000Z"
+    )
+    const status = async (since: string) =>
+      (
+        await ask(
+          modelFor(["inspection"]),
+          rulesOf(layer([line("area:calendar", 100, [])])),
+          "claude",
+          {
+            apart: {
+              items: [],
+              titled: [{ area: "calendar", between: ["Plot ", ""], since }],
+            },
+          }
+        )
+      ).status
+    expect(await status("2030-01-02T09:00:00.000Z")).toBe("answered")
+    expect(await status("2029-12-02T09:00:00.000Z")).toBe("no_match")
+  })
+
   it("reach it at every word", async () => {
     event()
     expect((await asked(100)).prompt).toContain("greenhouse key")
@@ -845,8 +916,7 @@ describe("the time a question asks about", () => {
         )
       ),
       "claude",
-      [],
-      timezone
+      { timezone }
     )
     return {
       ids: reply.used.map(({ id }) => id).sort(),
@@ -929,6 +999,21 @@ describe("what a question finds", () => {
     expect(await found).toEqual([])
     expect(model.requests).toEqual([])
     expect(new Set(wanted)).toEqual(new Set([sha("a"), sha("b")]))
+  })
+
+  it("invariant: has nothing judged on account of a word that is hidden", async () => {
+    letters({ id: "a", body: "Dana Whitlock has the lease of the panel." })
+    const wantedFor = async (...terms: string[]) => {
+      const { found, wanted } = search(
+        rulesOf(layer([every(["sensitive", "people"])])),
+        terms
+      )
+      expect(await found).toEqual([])
+      return wanted
+    }
+    expect(await wantedFor("lease", "whitlock")).toEqual([])
+    expect(await wantedFor("lease", "quinnell")).toEqual([])
+    expect(await wantedFor("lease", "panel")).toEqual([sha("a")])
   })
 
   it("invariant: is not crowded out by any number of mails that are closed", async () => {

@@ -17,6 +17,7 @@ import { payloadHash } from "../canonical"
 import { choiceInForce } from "../messages/scope"
 import { THINGS_CONNECTOR } from "../things/things-routes"
 import { atomically } from "../transaction"
+import { apartNow, rulesHeld } from "./answers"
 import { onlyKeys, optionalText } from "./args"
 import type { Args } from "./args"
 import {
@@ -41,6 +42,7 @@ import {
   decideFact,
   FACTS_TIMEOUT_MS,
   givenView,
+  isPrivate,
   LOOK_AREAS,
   passwordsIn,
   TEXTS_PER_JOB,
@@ -49,6 +51,7 @@ import {
   UNAVAILABLE,
 } from "./look"
 import type { AskCore, Decided, LookArea, Text } from "./look"
+import { givenLater } from "./people"
 import { datedFirst } from "./shown"
 import type { AssistantContext, ToolResult } from "./types"
 
@@ -191,7 +194,7 @@ type Sight =
   | "count"
   | { given: Record<string, unknown>; dated: boolean }
   /** `hidden` once its texts showed that it is private. */
-  | (Decided & { hidden?: true })
+  | (Decided & { dated: boolean; hidden?: true })
 type Sights = (area: FeedArea, entry: Entry) => Sight
 
 type Due = { area: FeedArea; entry: Entry; ref: string; seen: Sight }
@@ -225,7 +228,8 @@ const placeOf = (
 
 const isDated = (seen: Sight): boolean =>
   typeof seen === "object" &&
-  ("given" in seen ? seen.dated : seen.hidden !== true && datesGiven(seen))
+  seen.dated &&
+  ("given" in seen || seen.hidden !== true)
 
 /** The names of those whose turn it is, in an order that tells nothing of them. */
 const waitedIn = ({ held }: AreaRead): string[] =>
@@ -317,11 +321,15 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
 
 export async function changesSince(
   args: Args,
-  context: AssistantContext,
+  given: AssistantContext,
   live: LiveTools
 ): Promise<ToolResult> {
   onlyKeys(args, ["bookmark"])
   const token = optionalText(args, "bookmark", { min: 1, max: TOKEN_MAX })
+  // An item can turn out to have no room, or to be private: nobody on it may take a number then.
+  const later = givenLater(given.people)
+  const context: AssistantContext = { ...given, people: later.people }
+  const unchanged = rulesHeld(context)
   const { db, party } = context
   const began = context.now()
   const left = (): number => began + CALL_MS - context.now()
@@ -417,7 +425,7 @@ export async function changesSince(
     const read = await readTexts(core, due, CHANGES_MOST + 1 - listed)
     if (read === undefined) return { outcome: "failed", message: UNAVAILABLE }
     texts = read
-    passwords = passwordsIn(texts.found.values())
+    passwords = passwordsIn(texts.asked.values(), texts.found)
     // What the model wrote can hold one of the owner's words for private subjects. Then the item is
     // one without a date, and where it stood must not tell: the answer is made again without it.
     for (const { area, seen } of due) {
@@ -429,13 +437,22 @@ export async function changesSince(
         text !== undefined &&
         isLookArea(area) &&
         isDated(seen) &&
-        givenView(before, area, asked, text, passwords)?.["withheld"] === true
+        givenView(before, area, asked, text, passwords, { same: unchanged })?.[
+          "withheld"
+        ] === true
       )
         hidden.add(id)
     }
     if (left() < TEXTS_TIMEOUT_MS) break
   }
 
+  // A name was left in one of them for people to be hidden, and is a password too. To go on under
+  // other rules would pass over that item for good.
+  if (
+    !unchanged() &&
+    [...texts.found.values()].some(({ left: isLeft }) => isLeft === true)
+  )
+    return { outcome: "failed", message: UNAVAILABLE }
   // Decided again: core and the lists took a while. From here on nothing waits.
   const now = asNow(context)
   const sameChoice = !areas.includes("texts") || choiceInForce(db) === chosen
@@ -542,7 +559,7 @@ export async function changesSince(
       const text = texts.found.get(seen.fact.id)
       view =
         text && isLookArea(area)
-          ? givenView(now, area, asked, text, passwords)
+          ? givenView(now, area, asked, text, passwords, { same: unchanged })
           : undefined
       if (view === undefined) return "done"
     }
@@ -660,7 +677,9 @@ export async function changesSince(
         items,
         ({ dated }) => dated,
         ({ item }) => String(item["ref"])
-      ).map(({ item }) => item),
+      ).map(({ item }): unknown =>
+        JSON.parse(later.settle(JSON.stringify(item)))
+      ),
       ...(onlyCounted > 0 ? { onlyCounted } : {}),
       bookmark,
       ...(more ? { more: true } : {}),
@@ -728,16 +747,21 @@ function sightOf(
         }
   }
   if (entry.fact === undefined) return "nothing"
-  const level = decideFact(context, area, entry.fact)
-  const zone = seeZone(level.see)
+  const decision = decideFact(context, area, entry.fact)
+  const zone = seeZone(decision.level.see)
   return zone === "nothing" || zone === "count"
     ? zone
-    : { fact: entry.fact, level }
+    : {
+        fact: entry.fact,
+        ...decision,
+        dated: datesGiven(context, { fact: entry.fact, ...decision }),
+      }
 }
 
 /** Whether the party gets the date of an item core has: one that is withheld comes without. */
-const datesGiven = ({ fact, level }: Decided): boolean =>
-  datesShown(level) && !(fact.sensitive && level.hide.includes("sensitive"))
+const datesGiven = (context: AssistantContext, item: Decided): boolean =>
+  datesShown(item.level) &&
+  !(item.level.hide.includes("sensitive") && isPrivate(context, item))
 
 /** The places of the next of those that waited, if there are any. */
 function againOf(read: AreaRead): { again?: number[] } {
@@ -766,6 +790,9 @@ async function readPage(
   first = false
 ): Promise<boolean> {
   const since = new Date(context.now() - FIRST_DAYS * DAY_MS).toISOString()
+  const apart = asked.some(({ area }) => area === "email")
+    ? apartNow(context)
+    : undefined
   const answer = validateGateAssistantChanges(
     await core.ask(
       {
@@ -780,6 +807,7 @@ async function readPage(
         limit: CHANGES_MOST,
         party: context.party,
         layers: [...context.access().layers],
+        ...(apart === undefined ? {} : { apart }),
       },
       timeoutMs
     )

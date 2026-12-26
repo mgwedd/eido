@@ -182,6 +182,8 @@ import type { CleanStore } from "./internal/clean/store"
 import { createDriveReader } from "./internal/proton-drive/reader"
 import type { DriveReader } from "./internal/proton-drive/reader"
 import type { FileHelperCopy } from "./internal/files/file-helper-copy"
+import { openStandIns, STAND_INS_DB_FILE } from "./internal/stand-ins/store"
+import type { StandIns } from "./internal/stand-ins/store"
 import { devFlagFromEnv, FileVault } from "./internal/vault/file-vault"
 import { reportingLocks } from "./internal/vault/vault"
 import type { Vault } from "./internal/vault/vault"
@@ -207,10 +209,10 @@ import type { ProfileAudit } from "./internal/profile-audit"
 import { GOOGLE_CALLBACK_PATH, GoogleFlows } from "./internal/google-connect"
 import type { GoogleTarget } from "./internal/google-connect"
 
-// The gate process (ADR 0003). It owns eido-control.db, and beside it only the text cleaner's
-// eido-clean.db, which no backup copies. It
-// listens on two local sockets: the data-plane socket, the only path the data plane is given,
-// and the control socket, which stays outside the data plane's configuration. When
+// The gate process (ADR 0003). It owns eido-control.db, and beside it only eido-stand-ins.db (ADR
+// 0025) and the text cleaner's eido-clean.db, which no backup copies. It listens on two local
+// sockets: the data-plane socket, the only path the data plane is given, and the control socket,
+// which stays outside the data plane's configuration. When
 // EIDO_GATE_PHONE_PORT is set it also listens on one loopback TCP port, the phone listener
 // (#85) that `tailscale serve` forwards /api/gate to. When a read connector's OAuth client is
 // configured it also runs the read egress proxy (#14, #515) on its own loopback TCP port,
@@ -912,6 +914,7 @@ export async function runGate(
   let helperCopy: FileHelperCopy | undefined
   const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
+  let standIns: StandIns | undefined
   let lapses: LapseSweep | undefined
   let outages: OutageWatch | undefined
   let clean: CleanStore | undefined
@@ -1260,6 +1263,17 @@ export async function runGate(
             onUnreachable: (host) => log("proton_drive_unreachable", { host }),
           })
     const driveReader = drive
+    // Without this table hidden people are only hidden, so a file it can't open stops nothing.
+    if (secretVault !== undefined)
+      try {
+        standIns = openStandIns({
+          path: join(config.dataDir, STAND_INS_DB_FILE),
+          vault: secretVault,
+        })
+      } catch {
+        log("stand_ins_unavailable")
+      }
+    const hiddenPeople = standIns
     const findKey = (vendor: InferenceVendor) =>
       vendorKey(
         {
@@ -1314,6 +1328,7 @@ export async function runGate(
       ...(pass === undefined ? {} : { pass }),
       passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
+      ...(hiddenPeople === undefined ? {} : { standIns: hiddenPeople }),
       ...(cleanStore === undefined ? {} : { clean: cleanStore }),
       ...(mailSorts === undefined ? {} : { mailSorts }),
       fileHelper: nativeFiles,
@@ -1533,6 +1548,9 @@ export async function runGate(
             now: () => now().getTime(),
           }
         },
+        // While the keychain is locked nobody can be told apart, and a call goes on without it.
+        people: async () =>
+          hiddenPeople?.reader(REMOTE_ASSISTANT).catch(() => undefined),
       })
       assistantAgent = startAssistantAgent({
         setting: config.assistant,
@@ -1577,6 +1595,7 @@ export async function runGate(
     await helperCopy?.remove()
     for (const copy of passCopies.values()) await copy.remove()
     drive?.close()
+    standIns?.close()
     clearInterval(cleanSweep)
     clean?.close()
     throw error
@@ -1603,6 +1622,7 @@ export async function runGate(
       await helperCopy?.remove()
       for (const copy of passCopies.values()) await copy.remove()
       drive?.close()
+      standIns?.close()
       clearInterval(cleanSweep)
       clean?.close()
       log("stopped")

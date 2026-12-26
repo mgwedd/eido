@@ -1,3 +1,4 @@
+import { HIDDEN } from "@eido/schemas"
 import type {
   AccessArea,
   AccessHide,
@@ -12,7 +13,6 @@ import {
   datedFirst,
   datesIn,
   flagged,
-  HIDDEN,
   listed,
   readings,
   showItem,

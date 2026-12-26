@@ -29,6 +29,7 @@ import { findPasswords } from "./access/passwords"
 import { createReplies } from "./access/replies"
 import { tryAccess } from "./access/try"
 import type { UnaskedMail } from "./access/senders"
+import type { WrittenTexts } from "./access/units"
 import { createUnitReader } from "./access/units"
 import { createAskOutside } from "./outside/outside"
 import type { AskOutside } from "./ask/types"
@@ -1698,11 +1699,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     return { queue, modelId, contextTokens: model.getContextTokens() }
   }
   let unaskedMail: UnaskedMail | undefined
+  let writtenTexts: WrittenTexts = []
   const messagesChoice = createMessagesChoice(() => messagesTimer?.runNow())
   const accessItems = createUnitReader(
     db,
     () => ownerAddresses(db, ownAccounts()),
-    () => unaskedMail
+    () => unaskedMail,
+    () => writtenTexts
   )
   const { onDeviceSocket } = config
   const outside =
@@ -1760,7 +1763,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     wanted: ahead.want,
   }
   const facts = createFacts(factsDeps)
-  const look = createLook(factsDeps, facts)
+  const look = createLook({ ...factsDeps, listed: ahead.listed }, facts)
   // Every source core is set up to read, and how often it does.
   const readEvery = new Map<string, number>()
   const changes = createChanges({
@@ -1774,6 +1777,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     reader: accessItems,
     model: accessModel,
     words: ahead.words,
+    listed: ahead.listed,
     own: () => ownerAddresses(db, ownAccounts()),
     checkedAt: syncStatus.syncedAt,
     log,
@@ -2219,6 +2223,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       socketPath: config.gateSocket,
       onAccess: (access) => {
         unaskedMail = access.unasked
+        writtenTexts = access.written ?? []
         messagesChoice.heard(access.messages)
         ahead.learn(access)
       },
@@ -2233,6 +2238,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               threadOf: await look.thread(
                 topicsIn(job.layers, "email"),
+                job.apart,
                 signal
               ),
               read: accessItems.ofDocument,
@@ -2263,6 +2269,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               question: job.question,
               party: job.party,
+              apart: job.apart,
               rules: { layers: job.layers, ...ahead.words() },
             },
             {

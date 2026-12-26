@@ -8,14 +8,16 @@ import type {
 import {
   ACCESS_AREAS,
   ACCESS_HIDES,
+  ACCESS_PARTIES,
   dialLevel,
   isModelParty,
   NO_ACCESS,
   SENDER_KINDS,
 } from "./model"
 import type { AccessAct, AccessLevel } from "./model"
-import { lacksCountryCode } from "./groups"
+import { isProviderEntry, lacksCountryCode } from "./groups"
 import type { AccessMatch } from "./groups"
+import { newlyListed } from "./people"
 
 // The one function that decides (ADR 0023). A place is one item, or a whole area; a party is who
 // would receive or change it. A line is a sentence with blanks: who gets how much, of which area,
@@ -69,13 +71,17 @@ export function groupThing(
 }
 
 /**
- * What the ids of all occurrences of one repeating event start with. The rest of such an id is when
- * the occurrence starts.
+ * The id of an item whichever part of it another id names: each occurrence of a repeating event has
+ * that of the event, which it had before it was made to repeat, with when the occurrence starts.
  */
-export const seriesOf = (area: AccessArea, id: string): string | undefined =>
-  area === "calendar"
-    ? /^recurrence:.+:(?=\d{4}-\d{2}-\d{2}T)/.exec(id)?.[0]
-    : undefined
+export const wholeId = (area: AccessArea, id: string): string =>
+  (area === "calendar"
+    ? /^recurrence:(.+):\d{4}-\d{2}-\d{2}T/.exec(id)?.[1]
+    : undefined) ?? id
+
+/** Whether two ids are of one item, or of occurrences of one repeating event. */
+export const sameItem = (area: AccessArea, a: string, b: string): boolean =>
+  a === b || wholeId(area, a) === wholeId(area, b)
 
 export type AccessThing =
   | { kind: "area"; area: AccessArea }
@@ -184,6 +190,8 @@ const senderOpens = (group: Pick<GateAccessGroup, "kind" | "match">): boolean =>
 
 /** The areas whose items say who they are from. */
 const FROM_SOMEONE: readonly AccessArea[] = ["email", "texts"]
+/** Where a change of the list of real names is told: the first area where people are found. */
+const LISTED_IN: AccessArea = "email"
 
 /**
  * The areas a group does something in. An event, a to-do, a payment or a file names nobody, so a
@@ -319,7 +327,7 @@ function nearby(
   layers: readonly Prepared[],
   area: AccessArea
 ): (place: AccessPlace) => Prepared[] {
-  const single = (id: string) => itemThing(area, seriesOf(area, id) ?? id)
+  const single = (id: string) => itemThing(area, wholeId(area, id))
   const sorted = layers.map(({ start, lines }) => {
     const by = new Map<string, Drawn[]>()
     for (const line of lines) {
@@ -347,20 +355,19 @@ function nearby(
 }
 
 /**
- * The lines about other occurrences of the repeating event a place is one of. What takes one away
- * takes away all of them, since each says what the others are.
+ * The lines about other occurrences of the repeating event a place is one of, and about the event
+ * from before it repeated. What takes one away takes away all of them, since each says what the
+ * others are.
  */
-function ofSeries(lines: readonly Drawn[], { area, item }: AccessPlace) {
-  const series = item === undefined ? undefined : seriesOf(area, item)
-  return series === undefined
+const ofSeries = (lines: readonly Drawn[], { area, item }: AccessPlace) =>
+  item === undefined
     ? []
     : lines.filter(
         (line) =>
           line.item !== undefined &&
           line.item !== item &&
-          seriesOf(area, line.item) === series
+          sameItem(area, line.item, item)
       )
-}
 
 function decideOne({ start, lines }: Prepared, place: AccessPlace) {
   const found = matched(lines, place)
@@ -611,6 +618,11 @@ export type AccessChange = {
    * with it. Empty where the thing only follows a wider line, which has a change of its own.
    */
   opens: readonly Half[]
+  /**
+   * Set when the change is not in a level: the group's real name starts or stops showing whatever
+   * is hidden (ADR 0025). That holds in every area, and is told once.
+   */
+  name?: "shown" | "hidden"
 }
 
 const sameLevel = (a: AccessLevel, b: AccessLevel): boolean =>
@@ -778,7 +790,7 @@ export function accessChanges(
       parsed.ids.every((id) => does.get(id)?.has(area) === true)
     )
   }
-  return parties.flatMap((party) => {
+  const changes = parties.flatMap((party) => {
     const found: AccessChange[] = []
     const elsewhere: AccessChange[] = []
     for (const area of ACCESS_AREAS) {
@@ -840,6 +852,40 @@ export function accessChanges(
     )
     return [...found, ...elsewhere.filter((change) => !told.has(change.thing))]
   })
+  return [...changes, ...listChanges(before, after, parties)]
+}
+
+/**
+ * Whose real name starts or stops showing, for each party something is hidden from. It counts while
+ * nothing is open to that party too: a name on the list must never wait there unsigned. An AI model
+ * eido asks gets no real name either way, so nothing changes for one.
+ */
+function listChanges(
+  before: readonly GateAccessRules[],
+  after: readonly GateAccessRules[],
+  parties: readonly string[]
+): AccessChange[] {
+  const shown = newlyListed(before, after)
+  const hidden = newlyListed(after, before).filter((id) => !shown.includes(id))
+  const reads = (party: string) =>
+    !isModelParty(party) &&
+    ACCESS_PARTIES.every((one) => one.id !== party || one.reads)
+  return parties.filter(reads).flatMap((party) =>
+    [...shown, ...hidden].map((id): AccessChange => {
+      const place = { area: LISTED_IN, groups: [{ id, sure: 100 }] }
+      const wider = shown.includes(id)
+      return {
+        party,
+        thing: groupThing(id),
+        area: LISTED_IN,
+        before: decide(before, place, party),
+        after: decide(after, place, party),
+        wider,
+        opens: wider ? ["see"] : [],
+        name: wider ? "shown" : "hidden",
+      }
+    })
+  )
 }
 
 /** Whether new rules let any party get or do more anywhere. They then need the owner's passkey. */
@@ -937,6 +983,16 @@ export function accessRulesProblem(
       )
     )
       return `${group.name} is a kind of sender eido does not know`
+    if (
+      group.showName === true &&
+      group.kind !== "person" &&
+      group.kind !== "company"
+    )
+      return `${group.name} is no person or company, so it has no name to show`
+    const open =
+      group.showName === true ? group.match.find(isProviderEntry) : undefined
+    if (open !== undefined)
+      return `anyone can have an address at ${open}, so it cannot say that someone is ${group.name}: list their own address`
   }
   const seen = new Set<string>()
   for (const line of rules.lines) {

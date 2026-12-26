@@ -29,6 +29,8 @@ import {
   MODEL_PARTIES,
   mostAct,
 } from "./model"
+import { isListed, namesShown } from "./people"
+import type { KnownPerson } from "./people"
 
 const garden = {
   id: "garden",
@@ -231,7 +233,29 @@ describe("decide: the closest line wins", () => {
       expect(seen(drawn, id(8))).toEqual(held)
       const open = { see: 100, hide: [], act: 1, readFrom: "area:calendar" }
       expect(seen(drawn, id(8, "AB1"))).toEqual(open)
-      expect(seen(drawn, "AB12")).toEqual(open)
+      expect(seen(drawn, "AB1")).toEqual(open)
+    })
+
+    it("holds the event to the same line before and after it repeats", () => {
+      const act = (name: string, item: string) =>
+        seen(
+          rules([
+            line("area:calendar", { see: 100, hide: [], act: 1 }),
+            line(`item:calendar:${name}`, { see: 0, hide: [], act: 0 }),
+          ]),
+          item
+        )
+      const closed = { see: 0, hide: [], act: 0 }
+      expect(act("AB12", id(1))).toMatchObject(closed)
+      expect(act("AB12", id(8))).toMatchObject(closed)
+      expect(act(id(1), "AB12")).toMatchObject(closed)
+      expect(act("AB12", id(8, "AB1"))).toMatchObject({ see: 100, act: 1 })
+      // Another area may have such an id for something else.
+      const todo = rules([
+        line("area:todos", { see: 100, hide: [] }),
+        line("item:todos:AB12", { see: 0, hide: [] }),
+      ])
+      expect(decide([todo], at([], "todos", id(1)), "claude").see).toBe(100)
     })
 
     it("opens only the occurrence a line names, and closes one its own line opens", () => {
@@ -990,6 +1014,113 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
   }, 20_000)
 })
 
+describe("the list of real names", () => {
+  const parties = ["claude", "eido"]
+  const listing = (...groups: Partial<GateAccessGroup>[]): GateAccessRules => ({
+    ...rules([]),
+    groups: groups.map((group) => ({
+      ...kai,
+      match: ["kai@yard.example"],
+      ...group,
+    })),
+  })
+
+  it("says whose name starts to show, once for each party that reads", () => {
+    const [before, after] = [listing({}), listing({ showName: true })]
+    expect(accessChanges([before], [after], parties)).toMatchObject([
+      {
+        party: "claude",
+        thing: "group:kai",
+        area: "email",
+        before: { see: 45 },
+        after: { see: 45 },
+        wider: true,
+        name: "shown",
+      },
+    ])
+    expect(accessChanges([after], [before], parties)).toMatchObject([
+      { party: "claude", thing: "group:kai", wider: false, name: "hidden" },
+    ])
+    expect(opensAccess([before], [after], ["eido"])).toBe(false)
+  })
+
+  it("invariant: a name never joins the list without opening, whatever is open", () => {
+    const off = (one: GateAccessRules) => ({ ...one, dial: 0 })
+    const [before, after] = [listing({}), listing({ showName: true })]
+    expect(opensAccess([off(before)], [off(after)], parties)).toBe(true)
+    expect(opensAccess([before], [off(after)], parties)).toBe(true)
+    expect(opensAccess([after], [before], parties)).toBe(false)
+    // Put back on after the owner took it off is new again.
+    expect(opensAccess([after, before], [after], parties)).toBe(true)
+  })
+
+  it("invariant: whatever the list was and becomes, opening is a name that shows and did not", () => {
+    const next = random(23)
+    const pick = <T>(list: readonly T[]): T => {
+      const one = list[next(list.length)]
+      if (one === undefined) throw new Error("empty")
+      return one
+    }
+    const NAMES = ["Dana Whitlock", "dana whitlock", "Kai Moss", "Blue Heron"]
+    const ENTRIES = [
+      "dana@yard.example",
+      "kai@crew.yard.example",
+      "yard.example",
+      "crew.yard.example",
+      "+15550100199",
+    ]
+    const draw = () =>
+      listing(
+        ...["a", "b", "c"]
+          .filter(() => next(3) > 0)
+          .map((id): Partial<GateAccessGroup> => ({
+            id,
+            kind: pick(["person", "company"] as const),
+            name: pick(NAMES),
+            match: ENTRIES.filter(() => next(3) === 0),
+            ...(next(4) > 0 ? { showName: true as const } : {}),
+          }))
+      )
+    const people: KnownPerson[] = [
+      "dana@yard.example",
+      "kai@crew.yard.example",
+      "else@yard.example",
+      "else@crew.yard.example",
+      "+15550100199",
+    ].flatMap((address) =>
+      [...NAMES, "Robin Vale", undefined].map((name) => ({ address, name }))
+    )
+    const items = [[], ...people.map((one) => [one])]
+    // Two on one item: the listed one's name may be hidden by the other's.
+    for (let i = 0; i < 40; i++) items.push([pick(people), pick(people)])
+    const shows = (layers: GateAccessRules[]) =>
+      new Set([
+        ...people.flatMap((person, i) =>
+          isListed(layers, person) ? [`listed ${String(i)}`] : []
+        ),
+        ...items.flatMap((item, i) =>
+          namesShown(layers, item).map(
+            (name) => `${String(i)} ${name.toLowerCase()}`
+          )
+        ),
+      ])
+    let opened = 0
+    let closed = 0
+    for (let run = 0; run < 1_500; run++) {
+      const before = next(3) === 0 ? [draw(), draw()] : [draw()]
+      const after = [next(3) === 0 ? pick(before) : draw()]
+      const had = shows(before)
+      const more = [...shows(after)].filter((one) => !had.has(one))
+      const opens = opensAccess(before, after, parties)
+      if (opens !== more.length > 0)
+        throw new Error(JSON.stringify({ before, after, opens, more }))
+      if (opens) opened++
+      else closed++
+    }
+    expect(Math.min(opened, closed)).toBeGreaterThan(200)
+  }, 30_000)
+})
+
 describe("accessRulesProblem", () => {
   const problem = (change: Partial<GateAccessRules>) =>
     accessRulesProblem({ ...rules([]), ...change })
@@ -1017,8 +1148,36 @@ describe("accessRulesProblem", () => {
     ["does not have", { lines: [line("item:photos:1", { act: 1 })] }],
     ["not a topic", { lines: [line("group:greenhouse+kai", { act: 1 })] }],
     ["does not know", { groups: [{ ...known, match: ["vip"] }] }],
+    ["no name to show", { groups: [{ ...known, showName: true as const }] }],
+    ["no name to show", { groups: [{ ...garden, showName: true as const }] }],
+    // One of the entries is enough, in whatever form.
+    ...["gmail.com", "@Yahoo.co.uk", "mail.icloud.com"].map(
+      (entry): [string, Partial<GateAccessRules>] => [
+        "anyone can have an address",
+        {
+          groups: [
+            { ...kai, match: ["kai@yard.example", entry], showName: true },
+          ],
+        },
+      ]
+    ),
   ])("refuses one with %s", (words, change) => {
     expect(problem(change)).toContain(words)
+  })
+
+  it("lets a real name show by an address at a mail provider, and by a domain of their own", () => {
+    for (const match of [
+      ["kai@gmail.com"],
+      ["yard.example"],
+      ["b\u00FCro.example"],
+    ])
+      expect(
+        problem({ groups: [{ ...kai, match, showName: true }] })
+      ).toBeUndefined()
+    // A rule about a whole provider is fine: it names nobody.
+    expect(problem({ groups: [{ ...kai, match: ["gmail.com"] }] })).toBe(
+      undefined
+    )
   })
 
   describe("for rules about to be saved", () => {

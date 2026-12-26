@@ -64,6 +64,43 @@ describe("the group a form makes", () => {
     ).toMatchObject({ group: { id: "new-2", match: ["new"] } })
   })
 
+  test("a mail provider's whole domain stays with a name only while the name can be hidden", () => {
+    const wide = (editing: GateAccessGroup) =>
+      groupFrom(
+        { ...draftOf(editing), match: "rowan@example.com, gmail.com" },
+        rules,
+        editing
+      )
+    expect(wide(ROWAN)).toMatchObject({
+      group: { match: ["rowan@example.com", "gmail.com"] },
+    })
+    const problem = {
+      field: "match",
+      message:
+        "Anyone can have an address at gmail.com. Add their own address instead.",
+    }
+    expect(wide({ ...ROWAN, showName: true })).toEqual({ problem })
+  })
+
+  test("a real name that always shows still does after an edit, and a topic has none", () => {
+    const listed = { ...ROWAN, showName: true as const }
+    const edited = (editing: GateAccessGroup) =>
+      groupFrom(
+        { ...draftOf(editing), name: "Rowan H", areas: ACCESS_AREAS },
+        rules,
+        editing
+      )
+    expect(edited(listed)).toEqual({ group: { ...listed, name: "Rowan H" } })
+    expect(edited(ROWAN)).toEqual({ group: { ...ROWAN, name: "Rowan H" } })
+    const topic = groupFrom(
+      { ...draftOf(listed), kind: "topic", areas: ACCESS_AREAS },
+      rules,
+      listed
+    )
+    expect(topic).toMatchObject({ group: { kind: "topic" } })
+    expect(topic).not.toHaveProperty("group.showName")
+  })
+
   test("a person, matched by each entry once, with an id nobody has", () => {
     const made = groupFrom(
       {

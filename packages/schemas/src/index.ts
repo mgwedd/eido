@@ -45,6 +45,8 @@ export {
   validateCoreApiCleanNamesRequest,
   validateCoreApiCleanNames,
   validateGateCleanItem,
+  validateGateStandIns,
+  validateGateStandInsRequest,
   validateGateConnectorSettings,
   validateGateControlDenyReason,
   validateGateControlNarrow,
@@ -456,12 +458,39 @@ export {
   cleanItems,
   cleanText,
   lettersApart,
+  COMMON_LETTERS,
   newLetters,
   restoreText,
   standIn,
 } from "./access/stand-ins"
 export type { CleanTable, RestoredText } from "./access/stand-ins"
 export { hasHidden, plainName, withoutHidden } from "./hidden-text"
+export {
+  isListed,
+  listedName,
+  namesShown,
+  personIn,
+  personNumber,
+  personStandIn,
+  readPersonStandIn,
+} from "./access/people"
+export type { KnownPerson } from "./access/people"
+export {
+  REPLY_PREFIX,
+  UNSPACED,
+  hasWords,
+  isAfter,
+  isApart,
+  textKey,
+  isBefore,
+  isSubject,
+  isWritten,
+  readTitle,
+  wordsWritten,
+} from "./access/written"
+export { beforeQuote } from "./access/quoted"
+export { once } from "./access/once"
+export type { Between } from "./access/written"
 export {
   ACCESS_AREAS,
   ACCESS_DIAL,
@@ -506,24 +535,35 @@ export {
   joinReading,
   noWider,
   parseThing,
-  seriesOf,
+  sameItem,
+  wholeId,
   opensAccess,
   widest,
 } from "./access/decide"
 export type { AccessChange, AccessDecision, AccessPlace } from "./access/decide"
 export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
-export { groupsOf, lacksCountryCode, matchEntry } from "./access/groups"
+export {
+  foldPlace,
+  groupsOf,
+  isProviderEntry,
+  lacksCountryCode,
+  matchEntry,
+} from "./access/groups"
 export type { AccessFacts, AccessMatch } from "./access/groups"
 export {
+  HIDDEN,
+  PERSON_STAND_IN,
   findPrivate,
   foldText,
   askedFor,
   filedAs,
   maskParts,
   holdsPassword,
+  likeStandIn,
   mentionsSecret,
   maskText,
   maskedText,
+  onlyNames,
   secretsOf,
   sensitiveText,
   sentences,
@@ -532,6 +572,7 @@ export type {
   AccessSegment,
   MaskOptions,
   MaskedItem,
+  PeopleOptions,
   SensitiveWords,
 } from "./access/mask"
 export { secretAsked } from "./access/answers"
@@ -563,6 +604,7 @@ export {
   viewItem,
   withoutPlace,
   MOST_PLACE,
+  whoShown,
 } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {

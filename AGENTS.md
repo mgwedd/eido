@@ -58,6 +58,7 @@ Work is worktree-driven, and claimed on an issue. Read the rule file before you 
 - Opening access, for anyone and anywhere, takes the owner's passkey. Closing never does, and what was closed is kept beside the signed rules so that it can only take away.
 - An update opens nothing. A set of defaults (`ACCESS_EDITIONS`) never changes once it has shipped; a new default is a new edition.
 - Every text that goes to a party outside the Mac passes `maskText`, which hides passwords and sign-in codes whatever the rules say.
+- Who a stand-in stands for (`[Person KQR26]`, ADR 0025) is known only to the gate's sealed table and the owner's own session. Nothing given to a reader or to core says it, or confirms a guess at it, and a proposal that holds one always waits.
 - No tool, proposal or data-plane route changes the access rules, and a topic, which is a guess, never lets a step skip asking.
 - No tools for money movement or permanent deletes.
 - Tokens are read only by the gate.

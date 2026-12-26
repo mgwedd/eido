@@ -384,13 +384,15 @@ function changesEventWithGuests(
 
 /**
  * The tier of one validated intent a party proposed: what the owner's rules let it do with
- * everyone and everything the step touches, then the payload rules in code.
+ * everyone and everything the step touches, then the payload rules in code. `unseen` as in
+ * `decideStep`.
  */
 export function intentTier(
   db: DatabaseSync,
   policy: Policy,
   intent: Intent,
-  party: string = EIDO
+  party: string = EIDO,
+  unseen?: ReadonlySet<string>
 ): TierDecision {
   const guard = kindGuard(
     db,
@@ -400,7 +402,7 @@ export function intentTier(
   )
   if (!guard.ok) return forbidden(guard.reason)
   const rules = stepRules(db)
-  const { act } = decideStep(rules, party, intent)
+  const { act } = decideStep(rules, party, intent, unseen)
   const decision = tierFor(guard, intent.kind, party, act)
   if (decision.tier === "forbidden") return decision
   const allowed = (attendee: string) =>

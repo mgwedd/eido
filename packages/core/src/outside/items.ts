@@ -1,4 +1,5 @@
 import {
+  HIDDEN,
   MOST_PLACE,
   seeZone,
   summaryCap,
@@ -14,7 +15,7 @@ import type {
 import { factsOf } from "../access/facts"
 import { localDateTime } from "../brief/local-time"
 import { TOPIC_LINE, summaryLength } from "../access/summary"
-import { HIDDEN, MAX_ABOUT, breathe } from "../access/text"
+import { MAX_ABOUT, breathe } from "../access/text"
 import { ALL_DAY, wordsWithoutPlace } from "../access/units"
 import type { AccessUnit } from "../access/units"
 import { matchingPassages } from "../ask/passages"
@@ -337,6 +338,9 @@ export async function makeItems(
     const { unit, sources, matches, sensitive, level } = one
     const { text, all } = texts.get(part) ?? { text: "", all: true }
     const every = body?.kind === "text"
+    // Its whole title is for the gate's stand-ins, which a provider is given none of (ADR 0025).
+    const facts = { ...factsOf(unit) }
+    delete facts.titled
     return {
       sources: sources.length,
       whole:
@@ -353,7 +357,7 @@ export async function makeItems(
       item: {
         tag: sources[0].tag,
         area: unit.area,
-        ...factsOf(unit),
+        ...facts,
         matches,
         sensitive,
         names: [...unit.names],

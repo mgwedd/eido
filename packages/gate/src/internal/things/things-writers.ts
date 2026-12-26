@@ -18,6 +18,7 @@ import {
 } from "./things-undo"
 import type { ItemState } from "./things-undo"
 import { payloadHash } from "../canonical"
+import { NOT_KEPT_REASON } from "../settled-reasons"
 import { WriteRefusedError } from "../executor"
 import { SessionBridgeOutcomeUnknownError } from "../session-bridge/client"
 import type { ThingsScriptRunner } from "./runner"
@@ -195,8 +196,7 @@ export function createThingsTransport(
         ? await readItemState(runner, intent.args.id, true)
         : undefined
     // It runs unasked, so what the owner wrote there must not be lost with it.
-    if (!keepsText(intent, before))
-      throw new WriteRefusedError("old_text_not_kept")
+    if (!keepsText(intent, before)) throw new WriteRefusedError(NOT_KEPT_REASON)
 
     let createdOrUpdatedId: string
     switch (intent.kind) {

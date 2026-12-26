@@ -261,6 +261,7 @@ function clear(
     const whole: AccessItem = item
     const view = viewItem(whole, level, {
       ...words,
+      secretsFirst: true,
       standIn: (label, value) => {
         // A name can stand in another word; every other kind is only itself.
         if (label !== "name") taken.push(value)
@@ -289,6 +290,7 @@ function clear(
     hide,
     names: [...names],
     ...words,
+    secretsFirst: true,
     standIn,
   })
   const asked = maskedText(masked)

@@ -60,6 +60,7 @@ function answer(
     party?: string
     origin?: "task" | "proactive"
     flagged?: boolean
+    byStandIn?: boolean
   } = {}
 ): void {
   made++
@@ -75,6 +76,7 @@ function answer(
     ...(options.flagged === true
       ? { injection: { reasons: ["fence-tag"] } }
       : {}),
+    ...(options.byStandIn === true ? { wording: String(made) } : {}),
   })
   if (!result.ok) throw new Error(result.code)
   expect(result.state).toBe("pending")
@@ -196,6 +198,7 @@ describe("asking less", () => {
     )
     expect(offered(eido)).toEqual([])
     times(9, () => answer("read", "things.schedule_todo", { flagged: true }))
+    times(9, () => answer("read", "things.schedule_todo", { byStandIn: true }))
     expect(offered()).toEqual([])
   })
 

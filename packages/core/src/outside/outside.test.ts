@@ -4,8 +4,13 @@ import {
   GateUnavailableError,
   RemoteInferenceError,
 } from "@eido/gate"
-import { OUTSIDE_PROMPT_BYTES, validateGateOutsideRequest } from "@eido/schemas"
+import {
+  OUTSIDE_PROMPT_BYTES,
+  summaryCap,
+  validateGateOutsideRequest,
+} from "@eido/schemas"
 import type {
+  AccessHide,
   AccessWhen,
   GateAccessLine,
   GateAccessRules,
@@ -23,6 +28,10 @@ import {
   topicGroup,
 } from "../access/access.test-support"
 import type { Answers, FakeModel } from "../access/access.test-support"
+import { readSummary, writeSummary } from "../access/cache"
+import { NOBODY_LISTED } from "../access/listed"
+import { summaryLength } from "../access/summary"
+import type { HiddenFrom } from "../access/summary"
 import { createUnitReader } from "../access/units"
 import { ask } from "../ask/ask"
 import type { AskDeps, AskResult } from "../ask/types"
@@ -533,6 +542,108 @@ describe("what the gate is handed", () => {
       expect(JSON.stringify(sent)).not.toMatch(/maple7|lantern|773 ?190/iu)
     }
   )
+
+  it.each([
+    ["is a name", "marisol", "is marisol right?"],
+    [
+      "has a name in it",
+      "correct marisol!7 battery staple",
+      "is correct marisol!7 battery staple right?",
+    ],
+    ["is a name and a year", "Marisol!2024", "is Marisol!2024 right?"],
+    // A part of it is found by the words around it, or is a password told by itself.
+    [
+      "has a name in it and reads as a code",
+      "correct marisol!7 battery staple",
+      '"correct marisol!7 battery staple" is the code.',
+    ],
+    [
+      "has a name in it and stands after a login",
+      "correct marisol!7 battery staple",
+      "login: mv / correct marisol!7 battery staple",
+    ],
+    [
+      "has another password and a name in it",
+      "correct marisol!7 battery staple\nThe door password is: battery",
+      "is correct marisol!7 battery staple right?",
+    ],
+  ])(
+    "invariant: nor one that %s, all of it, wherever the thread repeats it",
+    async (_, password, repeated) => {
+      letters(
+        {
+          id: "a",
+          threadId: "t",
+          body: `The survey. The wifi password is: ${password}`,
+        },
+        {
+          id: "b",
+          threadId: "t",
+          from: "Marisol Vane",
+          subject: repeated,
+          body: `The survey: ${repeated}`,
+        }
+      )
+      for (const hide of [[], ["people"]] satisfies AccessHide[][]) {
+        const { sent } = await turn({
+          layers: [layer([allMail("anthropic", undefined, { hide })])],
+        })
+        expect(sent).toHaveLength(1)
+        expect(sent[0]?.items).toHaveLength(2)
+        expect(
+          JSON.stringify(sent[0]?.items.map(({ about, text }) => [about, text]))
+        ).not.toMatch(/marisol|!7|2024|correct|battery|staple/iu)
+      }
+    }
+  )
+
+  it("invariant: nor what is left of one in a summary made for somebody else", async () => {
+    const password = "correct marisol!7 battery staple"
+    letters(
+      {
+        id: "a",
+        threadId: "t",
+        body: `The survey. The wifi password is: ${password}`,
+      },
+      {
+        id: "b",
+        threadId: "t",
+        from: "Marisol Vane",
+        body: `The survey: is ${password} right?`,
+      }
+    )
+    const model = fakeModel({ summary: () => "Asks what is right." })
+    const unit = createUnitReader(
+      db,
+      () => new Set(),
+      nothingUnasked
+    ).ofDocument(sha("b"))
+    if (unit === undefined) throw new Error("no mail")
+    // Made for an assistant that has people hidden, whose summary leaves the name to the gate.
+    const theirs = "Asks whether correct battery staple is right."
+    const length = summaryLength(summaryCap(60, unit.length))
+    const hidden: HiddenFrom = {
+      hide: ["people"],
+      terms: {},
+      flags: [],
+      listed: NOBODY_LISTED,
+    }
+    await writeSummary(db, unit, length, theirs, hidden, model.modelId)
+    const { sent } = await turn({
+      layers: [layer([line("area:email", 60, ["people"], "anthropic")])],
+      answers: { summary: () => "Asks what is right." },
+    })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.items.map(({ summary }) => summary)).toEqual([
+      "Asks what is right.",
+      "Asks what is right.",
+    ])
+    // Nor is theirs gone, from which they could tell that there was one.
+    expect(readSummary(db, unit, length, hidden, model.modelId)).toEqual({
+      cap: length,
+      text: theirs,
+    })
+  })
 
   it("invariant: nor one that an item this reader gets nothing of gives away", async () => {
     letters(

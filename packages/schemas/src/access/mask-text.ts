@@ -21,14 +21,21 @@ const JOINED_LETTER = new RegExp(`[${JOINED_SCRIPTS}]`, "u")
 
 /**
  * The pattern of a word that stands on its own: not inside a longer one, where its script or the
- * one beside it has spaces to tell. `word` is the text that `pattern` finds.
+ * one beside it has spaces to tell. `word` is the text that `pattern` finds. With `digits` those can
+ * stand against it, "dana7731", unless it is a number there itself.
  */
-export function onItsOwn(word: string, pattern: string): string {
-  const other = `(?![${JOINED_SCRIPTS}])[\\p{L}\\p{N}]`
+export function onItsOwn(
+  word: string,
+  pattern: string,
+  { digits = false }: { digits?: boolean } = {}
+): string {
   const letters = [...word]
   const joins = (letter = "") => JOINED_LETTER.test(letter)
-  const before = joins(letters[0]) ? "" : `(?<!${other})`
-  return `${before}${pattern}${joins(letters.at(-1)) ? "" : `(?!${other})`}`
+  const other = (letter = "") =>
+    `(?![${JOINED_SCRIPTS}])[\\p{L}${digits && !/\p{N}/u.test(letter) ? "" : "\\p{N}"}]`
+  const [first, last] = [letters[0], letters.at(-1)]
+  const before = joins(first) ? "" : `(?<!${other(first)})`
+  return `${before}${pattern}${joins(last) ? "" : `(?!${other(last)})`}`
 }
 
 /** Every place a pattern finds. */

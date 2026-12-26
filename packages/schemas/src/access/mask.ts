@@ -3,20 +3,22 @@ import {
   escapeRegex as escape,
   exactFinder,
   foldCase,
+  fullName,
   joined,
   LABEL_KIND,
   mayHold,
   nameWords,
 } from "./exact"
 import type { Found, PrivateLabel } from "./exact"
-import { HIDDEN, findSecrets, secretsOf } from "./mask-secrets"
-import type { MaskedItem } from "./mask-secrets"
+import { HIDDEN, asOne, findSecrets, secretsOf } from "./mask-secrets"
+import type { MaskedItem, Secret } from "./mask-secrets"
 import {
   BARE_LINK,
   MONEY,
   MONTH,
   foldKeepingPlace,
   foldText,
+  latinLetters,
   onItsOwn,
   placesOf,
   plainLetters,
@@ -43,7 +45,9 @@ export { foldText, sentences } from "./mask-text"
 // whatever the owner set.
 
 export type HiddenKind = AccessHide | "secret"
-export type AccessSegment = { text: string } | { hidden: HiddenKind }
+/** `as` is what stands for a hidden person with the reader this is for (ADR 0025). */
+export type AccessSegment =
+  { text: string } | { hidden: HiddenKind; as?: string }
 
 /** What makes a text sensitive without asking a model. */
 export type SensitiveWords = {
@@ -53,7 +57,19 @@ export type SensitiveWords = {
   flags: readonly string[]
 }
 
-export type MaskOptions = Pick<SensitiveWords, "terms"> & {
+/** What a text for one reader needs besides `hide` to treat people right (ADR 0025). */
+export type PeopleOptions = {
+  /** What stands for whoever a hidden name, address or number is; undefined leaves it hidden. */
+  standFor?: (value: string) => string | undefined
+  /** Names that show whatever is hidden: the owner's list (`namesShown`). */
+  shown?: readonly string[]
+  /** The letters in the reader's stand-ins: what looks like one in a text did not come from eido. */
+  letters?: string
+}
+
+type Finds = Pick<SensitiveWords, "terms"> & PeopleOptions
+
+export type MaskOptions = Finds & {
   hide: readonly AccessHide[]
   /** The owner's own patterns for sensitive subjects, beside their words. */
   flags?: SensitiveWords["flags"]
@@ -71,6 +87,12 @@ export type MaskOptions = Pick<SensitiveWords, "terms"> & {
   item?: MaskedItem
   /** Passwords that something else in the same answer or thread gives away, from `secretsOf`. */
   given?: readonly string[]
+  /**
+   * For whoever replaces only what has a label: a password is one wherever it stands. Without this,
+   * one that is told elsewhere and is a part of a hidden name or address here is hidden as that. A
+   * stranger can call anybody's name a password, and an item must not read differently for it.
+   */
+  secretsFirst?: true
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
   /**
@@ -311,12 +333,48 @@ function namePlaces(names: readonly string[], given: string): Span[] {
     .map(({ words, between }) =>
       onItsOwn(
         words.join(" "),
-        `${words.map(escape).join(between)}(?:['\\u2019]?s)?`
+        `${words.map(escape).join(between)}(?:['\\u2019]?s)?`,
+        { digits: true }
       )
     )
   return [...new Set(patterns)].flatMap((pattern) =>
     placesOf(text, new RegExp(pattern, "giu"))
   )
+}
+
+/** Where a text holds one of these names, whole and with an "'s" that follows it. */
+const placesOfNames = (text: string, names: readonly string[]): Span[] =>
+  names.flatMap((name) => {
+    const pattern = fullName(name)
+    return pattern === undefined
+      ? []
+      : placesOf(
+          plainLetters(text),
+          new RegExp(
+            `${pattern.source}(?:['\\u2019]s(?![\\p{L}\\p{N}]))?`,
+            pattern.flags
+          )
+        )
+  })
+
+/** Only these names of a text, and everything else in it hidden. */
+export function onlyNames(
+  raw: string,
+  names: readonly string[]
+): AccessSegment[] {
+  const text = foldText(raw)
+  const out: AccessSegment[] = []
+  let at = 0
+  for (const { start, end } of placesOfNames(text, names).sort(
+    (a, b) => a.start - b.start || b.end - a.end
+  )) {
+    if (start < at) continue
+    if (start > at) out.push({ hidden: "people" })
+    out.push({ text: text.slice(start, end) })
+    at = end
+  }
+  if (at < text.length || out.length === 0) out.push({ hidden: "people" })
+  return out
 }
 
 /** First names in a short title, which stand there without a sentence: "Dana dentist". */
@@ -374,11 +432,54 @@ function guessesIn(text: string, options: MaskOptions): Mark[] {
     all("when", WHEN),
     all("people", PEOPLE),
     hidden.has("people")
-      ? [...namePlaces(options.names ?? [], text), ...titleNames(text)].map(
-          (place) => ({ ...place, kind: "people" as const })
-        )
+      ? titleNames(text).map((place) => ({ ...place, kind: "people" as const }))
       : [],
+    plantedIn(text, options.letters).map((place) => ({
+      ...place,
+      kind: "people" as const,
+    })),
   ].flat()
+}
+
+/** How a person's stand-in is written, whoever has it: [Person KQR26]. */
+export const PERSON_STAND_IN = "\\[Person [A-Z]{3}\\d{2,9}\\]"
+
+/** What could pass for a stand-in with these letters, in any case and with a part of it left out. */
+export const likeStandIn = (letters: string): string =>
+  `(?:\\[?person[\\s-]{0,4})?${escape(letters)}[\\s-]{0,4}\\d{1,9}\\]?`
+
+/** Something in brackets, with a number that was left outside. */
+const BRACKETED = /\[[^\][]{1,200}\](?:\s{0,4}\p{N}{1,9})?/gu
+/** What stands in brackets, without its marks, its signs and what cannot be seen; each digit is a 0. */
+const bareLetters = (text: string): string =>
+  text
+    .normalize("NFKD")
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .replace(/[^\p{L}\p{N}\u{1F110}-\u{1F1FF}]/gu, "")
+    .replace(/\p{N}/gu, "0")
+    .toUpperCase()
+/** "[Person KQR0]" once it is bare, with a letter of another script in the place of any but one. */
+function disguised(letters: string): (text: string) => boolean {
+  const [person, own] = ["PERSON", letters].map((word) =>
+    [...word].map((letter) => `[${letter}\\P{ASCII}]`).join("")
+  )
+  const pattern = new RegExp(`^(?:${person ?? ""})?${own ?? ""}0{1,9}$`, "u")
+  return (text) => {
+    const bare = bareLetters(text)
+    return /[A-Z]/u.test(bare) && pattern.test(bare)
+  }
+}
+
+/** What looks like one of the reader's stand-ins in a text that somebody else wrote. */
+function plantedIn(text: string, letters: string | undefined): Span[] {
+  if (letters === undefined) return []
+  const isDisguised = disguised(letters)
+  return [
+    ...placesOf(text, new RegExp(likeStandIn(letters), "giu")),
+    ...placesOf(text, BRACKETED).filter(({ start, end }) =>
+      isDisguised(text.slice(start, end))
+    ),
+  ]
 }
 
 /** Whether a stretch of a text stands whole in one of these. */
@@ -427,10 +528,16 @@ function findAll(raw: string, options: MaskOptions) {
     (label === "amount" || label === "date") &&
     options.label?.includes(label) !== true
   const exact = found.filter((each) => !unasked(each))
+  const named = hidden.has("people")
+    ? both((form) => namePlaces(options.names ?? [], form))
+    : []
   return {
     folded,
+    /** Where the names on the item stand, or a part of one. */
+    named,
     guesses: [
       ...both((form) => guessesIn(form, options)),
+      ...named.map((place) => ({ ...place, kind: "people" as const })),
       ...found.filter(unasked).map(({ label, start, end }) => ({
         kind: LABEL_KIND[label],
         start,
@@ -459,7 +566,8 @@ export function privatePlaces(
   raw: string,
   options: MaskOptions
 ): PrivatePlace[] {
-  const { folded, guesses, secrets, exact } = findAll(raw, options)
+  const { folded, guesses, exact, ...all } = findAll(raw, options)
+  const secrets = asOne(all.secrets)
   const inSecret = within(folded.text.length, secrets)
   const places = new Map<string, PrivatePlace>()
   for (const { kind, ...span } of [
@@ -489,6 +597,69 @@ export type PrivateStretch = {
   given?: { at: number; value: string }
 }
 
+/** The labels of what can say who somebody is. */
+const WHO_LABELS: readonly PrivateLabel[] = ["name", "email", "phone"]
+
+const PIECES = /\p{L}+|\p{N}+/gu
+const piecesOf = (text: string): string[] => text.match(PIECES) ?? []
+const hasDigit = (text: string): boolean => /\p{Nd}/u.test(text)
+/** As it is compared. In lower case this one letter is two, and every place after it would move. */
+const compared = (text: string): string =>
+  foldCase(latinLetters(text).replaceAll("\u0130", "I"))
+
+/**
+ * What is left of a password where a name in it stands for itself: the "!2024" of "Seabreeze!2024".
+ * It goes by these pieces alone and never by the name between them. Whoever calls a word with a
+ * guessed name a password then gets the same as with the right one.
+ */
+function besideNames(
+  given: string,
+  who: Uint8Array,
+  { item = [], given: told = [], under }: MaskOptions
+): Span[] {
+  const text = compared(given)
+  const words = [...given.matchAll(/\S+/gu)].flatMap(({ 0: word, index }) => {
+    const ofWho = who.subarray(index, index + word.length)
+    if (!ofWho.includes(1) || !ofWho.includes(0)) return []
+    const pieces = placesOf(text.slice(index, index + word.length), PIECES)
+      .map(({ start, end }) => ({ start: start + index, end: end + index }))
+      .filter(({ start, end }) => !who.subarray(start, end).includes(1))
+    return pieces.some(({ start, end }) => hasDigit(text.slice(start, end)))
+      ? [{ start: index, end: index + word.length, pieces }]
+      : []
+  })
+  if (words.length === 0) return []
+  const own = under === undefined ? { text: given } : { text: given, under }
+  const known = new Set(
+    [...told, ...secretsOf(item), ...secretsOf([own])]
+      .map((value) => compared(foldText(value)))
+      .filter(hasDigit)
+      .flatMap(piecesOf)
+  )
+  return words.flatMap(({ start, end, pieces }) => {
+    const held = pieces.filter((each) =>
+      known.has(text.slice(each.start, each.end))
+    )
+    if (!held.some((each) => hasDigit(text.slice(each.start, each.end))))
+      return []
+    // With the signs that join it to the name or to the next piece.
+    const isSign = (i: number): boolean =>
+      i >= start &&
+      i < end &&
+      who[i] === 0 &&
+      !/[\p{L}\p{N}]/u.test(text.charAt(i))
+    return held.map((each) => {
+      let [from, to] = [each.start, each.end]
+      while (isSign(from - 1)) from--
+      while (isSign(to)) to++
+      // What ends a sentence is no part of it.
+      if (to === end)
+        while (to > each.end && /[.,;:?)"'\]]/u.test(text.charAt(to - 1))) to--
+      return { start: from, end: to }
+    })
+  })
+}
+
 /**
  * Finds what is hidden in a text: the one finder in eido (ADR 0023). Whether a stretch is dropped,
  * or swapped for a stand-in that can be turned back, is up to who asked. `text` is what the
@@ -503,8 +674,20 @@ export function findPrivate(
 }
 
 function stretchesIn(raw: string, options: MaskOptions) {
-  const { folded, guesses, secrets, exact } = findAll(raw, options)
+  const all = findAll(raw, options)
+  const { folded, guesses, exact } = all
   const { text } = folded
+  // Where something says who somebody is.
+  const who = new Uint8Array(text.length)
+  if (options.secretsFirst !== true && options.hide.includes("people"))
+    for (const { start, end } of [
+      ...all.named,
+      ...exact().filter(({ label }) => WHO_LABELS.includes(label)),
+    ])
+      who.fill(1, start, end)
+  const isWho = ({ again, start, end }: Secret): boolean =>
+    again === true && who.subarray(start, end).includes(1)
+  const secrets = all.secrets.filter((each) => !isWho(each))
   // For each character, the rank of the first kind that covers it.
   const cover = new Uint8Array(text.length).fill(FIRST.length)
   const mark = ({ start, end }: Span, rank: number) => {
@@ -527,6 +710,39 @@ function stretchesIn(raw: string, options: MaskOptions) {
     )
     labels.fill(index + 1, each.start, each.end)
   })
+  // A password that was left to the name it is, for where that name shows.
+  const asWho = new Uint8Array(text.length)
+  for (const each of all.secrets.filter(isWho))
+    asWho.fill(1, each.start, each.end)
+  const people = FIRST.indexOf("people")
+  for (const each of besideNames(text, who, options))
+    mark(each, FIRST.indexOf("secret"))
+  const guessed = (i: number) =>
+    cover[i] === people && labels[i] === 0 && /\s/u.test(text.charAt(i))
+  const planted = plantedIn(text, options.letters)
+  const shows = new Uint8Array(text.length)
+  for (const { start, end } of placesOfNames(text, options.shown ?? []))
+    // Whoever may be named could still call themselves what a stand-in is.
+    if (!planted.some((one) => one.start < end && start < one.end)) {
+      shows.fill(1, start, end)
+      for (let i = start; i < end; i++)
+        if (cover[i] === people) {
+          cover[i] = asWho[i] === 1 ? FIRST.indexOf("secret") : FIRST.length
+          labels[i] = 0
+        }
+      // The spaces around it stay with it: "Thanks Dana".
+      for (let i = start - 1; guessed(i); i--) cover[i] = FIRST.length
+      for (let i = end; guessed(i); i++) cover[i] = FIRST.length
+    }
+  // A name that shows explains nothing: a password with no other name in it is hidden whole.
+  for (const each of all.secrets.filter(isWho)) {
+    const { start, end } = each
+    if (who.subarray(start, end).every((is, i) => is === 0 || shows[start + i]))
+      for (let i = start; i < end; i++) {
+        cover[i] = FIRST.indexOf("secret")
+        labels[i] = 0
+      }
+  }
 
   const stretches: PrivateStretch[] = []
   for (let i = 0; i < text.length;) {
@@ -561,6 +777,24 @@ function stretchesIn(raw: string, options: MaskOptions) {
   return { folded, stretches }
 }
 
+/** What stands for the person a hidden stretch names, by their name, address or number. */
+function standsFor(
+  { kind, label, value }: PrivateStretch,
+  { standFor }: MaskOptions
+): string | undefined {
+  if (kind === "secret" || kind === "sensitive") return undefined
+  if (label === "name" || label === "phone") return standFor?.(value)
+  // An address is found with the full stop after it, and at times with the next word.
+  const [address, other] =
+    label === "email" ? (value.match(/[^\s<>]+@[^\s<>]+/gu) ?? []) : []
+  return address === undefined || other !== undefined
+    ? undefined
+    : standFor?.(address.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+}
+
+/** What may stand between two parts of one name: "Dana M. Whitlock". */
+const IN_A_NAME = /^[ ,._-]{1,3}(?:\p{Lu}[ ,._-]{1,3})?$/u
+
 /** Splits a text into what a reader gets and what is hidden from it. */
 export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
   const { text, stretches } = findPrivate(raw, options)
@@ -588,41 +822,75 @@ function segmentsOf(
   text: string,
   stretches: readonly PrivateStretch[],
   { start, end }: Span,
-  { standIn }: MaskOptions
+  options: MaskOptions
 ): AccessSegment[] {
   const out: AccessSegment[] = []
   let at = start
+  // The last one that something stands for: how many pieces there were with it, and its end.
+  let named: { as: string; pieces: number; end: number } | undefined
+  /** The spaces at the end of the hidden stretch before, which stay beside a stand-in. */
+  let spaces = ""
   for (const stretch of stretches) {
     const stop = stretch.at + stretch.value.length
     if (stop <= start) continue
     if (stretch.at >= end) break
-    if (stretch.at > at) out.push({ text: text.slice(at, stretch.at) })
-    const last = out.at(-1)
+    const as = standsFor(stretch, options)
     if (
-      standIn !== undefined &&
-      stretch.label !== undefined &&
-      stretch.kind !== "secret" &&
-      stretch.kind !== "sensitive"
-    )
-      out.push({
-        text: standIn(stretch.label, stretch.given?.value ?? stretch.value),
-      })
-    else if (
-      last === undefined ||
-      !("hidden" in last) ||
-      last.hidden !== stretch.kind
-    )
-      out.push({ hidden: stretch.kind })
+      as !== undefined &&
+      named?.as === as &&
+      (stretch.at === named.end ||
+        IN_A_NAME.test(text.slice(named.end, stretch.at)))
+    ) {
+      // Another part of the same person's name: they stand there once.
+      out.length = named.pieces
+      at = named.end = stop
+      spaces = ""
+      continue
+    }
+    if (stretch.at > at) out.push({ text: text.slice(at, stretch.at) })
+    else if (as !== undefined && spaces !== "") out.push({ text: spaces })
+    spaces = ""
     at = stop
+    const last = out.at(-1)
+    const held = last !== undefined && "hidden" in last ? last : undefined
+    if (as !== undefined) {
+      out.push({ hidden: stretch.kind, as })
+      named = { as, pieces: out.length, end: stop }
+      continue
+    }
+    const { value, kind, label } = stretch
+    if (
+      options.standIn !== undefined &&
+      label !== undefined &&
+      kind !== "secret" &&
+      kind !== "sensitive"
+    ) {
+      out.push({ text: options.standIn(label, stretch.given?.value ?? value) })
+      continue
+    }
+    if (held?.as !== undefined) {
+      // "Dana's": the ending of a name that something stands for tells nothing.
+      const [beside = ""] = /^(?:['\u2019]s(?=\s|$))?\s*/iu.exec(value) ?? []
+      if (beside !== "") out.push({ text: beside })
+      if (beside === value) continue
+    }
+    if (held?.hidden !== kind || held.as !== undefined)
+      out.push({ hidden: kind })
+    spaces = /\s*$/u.exec(value)?.[0] ?? ""
   }
   if (at < end) out.push({ text: text.slice(at, end) })
   return out
 }
 
-/** The masked text as an outside reader gets it: every hidden stretch reads the same. */
+/**
+ * The masked text as an outside reader gets it: every hidden stretch reads the same, but for a
+ * person whom something stands for.
+ */
 export function maskedText(segments: readonly AccessSegment[]): string {
   return segments
-    .map((segment) => ("text" in segment ? segment.text : HIDDEN))
+    .map((segment) =>
+      "text" in segment ? segment.text : (segment.as ?? HIDDEN)
+    )
     .join("")
     .replace(/\[hidden\](?:[ ,]{0,2}\[hidden\])+/g, HIDDEN)
 }

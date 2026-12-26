@@ -186,7 +186,16 @@ function openingWords(
     : `${actInWords(party, area, after.act)}, for more than before`
 }
 
-/** Every rule a change shows on, once for each different thing it does there. */
+/** What always showing a real name, or no longer, does. It holds wherever a name can stand. */
+const NAME_WORDS = {
+  shown: "their real name always shows, everywhere",
+  hidden: "their real name no longer always shows",
+} as const
+
+/**
+ * Every rule a change shows on, once for each different thing it does there, and every real name
+ * that starts or stops to show, which no rule about an area says.
+ */
 export function changeRows(
   saved: GateAccessRules,
   draft: GateAccessRules,
@@ -215,6 +224,7 @@ export function changeRows(
       .map((change) => [`${change.party} ${change.area}`, change])
   )
   for (const change of changes) {
+    if (change.name !== undefined) continue
     const { party, thing, area, after, wider, opens } = change
     const canRead = reads.get(party) ?? true
     const parts = partsOf(known, thing) ?? {}
@@ -255,7 +265,7 @@ export function changeRows(
   for (const change of onPaper)
     if (!told.has(`${change.party} ${change.thing}`))
       add(change, openingWords(change, reads.get(change.party) ?? true))
-  return [...found.values()].map(({ change, words, areas }) => {
+  const rows = [...found.values()].map(({ change, words, areas }) => {
     const { party, thing, wider } = change
     const pair = { party, thing }
     return {
@@ -266,6 +276,21 @@ export function changeRows(
       wider,
     }
   })
+  const names = changes.flatMap(({ party, thing, wider, name }) => {
+    const pair = { party, thing }
+    return name === undefined
+      ? []
+      : [
+          {
+            pair,
+            name: ruleName(known, pair),
+            short: ruleName(known, pair, undefined, false),
+            text: NAME_WORDS[name],
+            wider,
+          },
+        ]
+  })
+  return [...names, ...rows]
 }
 
 /** The rules in force that the draft no longer has, by name. */

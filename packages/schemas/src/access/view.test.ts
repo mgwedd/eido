@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { confirmFor, KIND_ACCESS, mostAct } from "./model"
 import { validateGateOutsideRequest } from "../generated/validators"
-import { plainView, summaryCap, viewItem, withoutPlace } from "./view"
+import { plainView, summaryCap, viewItem, whoShown, withoutPlace } from "./view"
 import type { AccessItem } from "./view"
 
 const item: AccessItem = {
@@ -206,6 +206,96 @@ describe("viewItem along the scale", () => {
       withheld: true,
     })
     expect(shown(100, change)).toHaveProperty("text")
+  })
+})
+
+describe("who an item is from where people are hidden", () => {
+  const viewed = (
+    change: Partial<AccessItem>,
+    shownNames: string[] = [],
+    hide: Parameters<typeof viewItem>[1]["hide"] = ["people", "contact"]
+  ) => {
+    const view = viewItem(
+      { ...item, ...change },
+      { see: 20, hide },
+      {
+        ...words,
+        shown: shownNames,
+        letters: "KQR",
+      }
+    )
+    return view === undefined || view === "count" ? view : plainView(view)
+  }
+
+  it("is what stands for them, when somebody said what that is", () => {
+    const whoAs = [
+      { hidden: "people" as const, as: "[Person KQR26]" },
+      { text: ", Avery Quinn" },
+    ]
+    expect(viewed({ whoAs })).toMatchObject({
+      who: "[Person KQR26], Avery Quinn",
+    })
+    expect(viewed({ whoAs }, [], [])).toMatchObject({
+      who: "Greenhouse Supply",
+    })
+  })
+
+  it("invariant: a name that shows does not bring a number or a stand-in of its own along", () => {
+    const whoAs = [{ text: "Avery Quinn 202-555-0142 [Person KQR31]" }]
+    expect(viewed({ whoAs })).toMatchObject({
+      who: "Avery Quinn [hidden]",
+    })
+  })
+
+  it("is a listed name that the text of it holds, and nothing else of that", () => {
+    const who = "SQ *BLUE HERON MARINA 4471"
+    expect(viewed({ who }, ["Blue Heron Marina"])).toMatchObject({
+      who: "[hidden]BLUE HERON MARINA[hidden]",
+    })
+    expect(viewed({ who })).toMatchObject({ who: "[hidden]" })
+  })
+})
+
+describe("whoShown", () => {
+  const rules = {
+    edition: 1,
+    dial: 0,
+    lines: [],
+    groups: [
+      {
+        id: "dana",
+        kind: "person" as const,
+        name: "Dana W",
+        match: ["dana@yard.example"],
+        about: "",
+        areas: [],
+        showName: true as const,
+      },
+    ],
+  }
+  const people = [
+    { address: "dana@yard.example", who: true as const },
+    { address: "avery@yard.example", name: "Avery Quinn", who: true as const },
+    { address: "rowan@yard.example", name: "Rowan Hale" },
+  ]
+
+  it("is hidden where eido is sure of nobody", () => {
+    expect(whoShown([rules], [])).toEqual([{ hidden: "people" }])
+    expect(whoShown([rules], people.slice(2))).toEqual([{ hidden: "people" }])
+  })
+
+  it("names the listed ones, by the owner's name for them where they have none", () => {
+    const standIn = ({ name = "" }) => `<${name}>`
+    expect(whoShown([rules], people, standIn)).toEqual([
+      { text: "Dana W" },
+      { text: ", " },
+      { hidden: "people", as: "<Avery Quinn>" },
+    ])
+    expect(whoShown([], people)).toEqual([
+      { hidden: "people" },
+      { text: ", " },
+      { hidden: "people" },
+    ])
   })
 })
 

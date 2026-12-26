@@ -41,6 +41,10 @@
         "$ref": "access-area.schema.json"
       },
       "description": "Where a topic is looked for, or the only areas a person or company counts in. Empty for a person or company that counts wherever eido knows who an item is from, as one the owner draws does."
+    },
+    "showName": {
+      "const": true,
+      "description": "For a person or a company: the real name always shows to a remote assistant, also where a rule hides people (ADR 0025). A line does not need to name the group."
     }
   },
   "required": ["id", "kind", "name", "match", "about", "areas"],

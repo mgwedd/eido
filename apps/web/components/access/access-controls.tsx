@@ -181,7 +181,7 @@ export function AccessControls({
               <div className="flex flex-wrap gap-1.5">
                 {ACCESS_HIDES.map((kind) => {
                   const hidden = level.hide.includes(kind)
-                  return (
+                  const chip = (
                     <Toggle
                       key={kind}
                       variant="outline"
@@ -206,6 +206,17 @@ export function AccessControls({
                     >
                       {HIDE_WORDS[kind]}
                     </Toggle>
+                  )
+                  return kind === "people" ? (
+                    <span key={kind} className="flex items-center gap-1">
+                      {chip}
+                      <InfoTip label="About names">
+                        eido finds names by how they are written, so some in
+                        titles can still show.
+                      </InfoTip>
+                    </span>
+                  ) : (
+                    chip
                   )
                 })}
               </div>

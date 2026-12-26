@@ -158,12 +158,14 @@ function recipientsOf(args: EmailSend["args"]): string[] {
  * The addresses the owner wrote to: the To of each new email that they approved with their passkey
  * and that eido sent. A copy, a reply or a forward adds none, since someone else may have picked
  * who gets those, and neither does an email that went under a rule, so none vouches for the next.
+ * Nor does one whose writer named people by their stand-ins (ADR 0025): a later email of theirs to
+ * the right address would go without asking, and say whom a stand-in stands for.
  */
 export function approvedRecipients(db: DatabaseSync): ReadonlySet<string> {
   const rows = db
     .prepare(
       `SELECT payload_json, payload_hash FROM intents i
-       WHERE i.kind = 'email.send' AND i.state = 'executed' AND i.tier = 'approval'
+       WHERE i.kind = 'email.send' AND i.state = 'executed' AND i.tier = 'approval' AND i.wording IS NULL
          AND EXISTS (SELECT 1 FROM approvals a WHERE a.intent_id = i.id AND a.decision = 'approved' AND a.bundle_hash = i.payload_hash)`
     )
     .all()
@@ -208,13 +210,16 @@ export function madeOf(
  * that says business, changed or not, does not: they may not have looked at that line again. The
  * audit log gives the order, so a clock set back changes nothing.
  *
+ * On a card for an email written with stand-ins only a domain made personal counts. One made a
+ * business would let later emails there go, for the reason `approvedRecipients` gives.
+ *
  * An approved email that was altered may have been the one that said personal. So it ends every
  * answer that said business before it, and an older card cannot bring one back.
  */
 export function confirmedDomains(db: DatabaseSync): Confirmed {
   const rows = db
     .prepare(
-      `SELECT i.payload_json, i.payload_hash, a.bundle_hash, i.edited_from,
+      `SELECT i.payload_json, i.payload_hash, a.bundle_hash, i.edited_from, i.wording,
          (SELECT MIN(e.audit_seq) FROM intent_events e WHERE e.intent_id = i.id) AS made_at,
          (SELECT MIN(e.audit_seq) FROM intent_events e WHERE e.intent_id = i.id AND e.to_state = 'approved') AS approved_at
        FROM intents i JOIN approvals a ON a.intent_id = i.id
@@ -249,6 +254,7 @@ export function confirmedDomains(db: DatabaseSync): Confirmed {
     }
     for (const { domain, kind } of domainsIn(row)) {
       if (kind === "provider" || isPersonalDomain(domain)) continue
+      if (kind === "business" && row["wording"] !== null) continue
       if (kind === "personal") {
         for (const known of confirmed.keys())
           if (known.endsWith(`.${domain}`)) confirmed.delete(known)
@@ -327,12 +333,16 @@ export function domainsProblem(
  * With neither text left as it was, nobody can tell who such an email went to or what it was about.
  * It may have been like this one, so for a while it counts against every email.
  *
+ * One written with stand-ins counts, altered or not, only for another that was (`byStandIn`). That
+ * one waits all the same, so what is found is for the owner's card alone. An email with an address
+ * in it that waits because of one with a stand-in would say whom that stands for.
+ *
  * `edited` is the card the owner is changing: it and those it was edited from say nothing.
  */
 export function decidedBefore(
   db: DatabaseSync,
   intent: EmailSend,
-  edited = ""
+  { edited = "", byStandIn = false }: { edited?: string; byStandIn?: boolean }
 ): EmailHold[] {
   const plain = (text: string) =>
     text.normalize("NFKC").toLowerCase().replaceAll(/\s+/g, " ").trim()
@@ -354,6 +364,7 @@ export function decidedBefore(
        FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id
          LEFT JOIN approvals a ON a.intent_id = i.id
        WHERE i.kind = 'email.send' AND i.id NOT IN (SELECT id FROM own)
+         ${byStandIn ? "" : "AND i.wording IS NULL"}
          AND (i.state IN ('approved', 'executed', 'rejected')
          OR (i.state = 'failed' AND (${said(ALTERED_DISCARDED)} OR ${said(RESTORED_REASON)}
            OR (NOT ${said(RESOLVED_NOT_HAPPENED)}
@@ -656,13 +667,15 @@ const WARNS: readonly EmailHold[] = [
 
 /**
  * All that warns about an email, whatever holds it and whichever reason came first. `decided` is
- * what `decidedBefore` said of it.
+ * what `decidedBefore` said of it. `byStandIn` is set for one written with stand-ins: approving it
+ * lets no later one go (`approvedRecipients`), so nothing warns of that.
  */
 export function emailWarnings(
   db: DatabaseSync,
   access: EmailAccess,
   intent: EmailSend,
-  decided: readonly EmailHold[]
+  decided: readonly EmailHold[],
+  byStandIn: boolean
 ): EmailHold[] {
   const known = knownNow(db, access)
   const found = new Set<EmailHold>(decided)
@@ -672,6 +685,7 @@ export function emailWarnings(
     const judged = judge(address, known)
     if ("hold" in judged) found.add(judged.hold)
   }
+  if (byStandIn) found.delete("first_email")
   return WARNS.filter((hold) => found.has(hold))
 }
 
@@ -746,18 +760,20 @@ export function textNote(
 
 /**
  * What the gate writes on the card of an email that waits, after the words it came with: what holds
- * it, then all that warns.
+ * it, then all that warns. `byStandIn` is set for one written with stand-ins, where the owner's
+ * answer on a new domain is not kept (`confirmedDomains`).
  */
 export function emailNote(
   db: DatabaseSync,
   said: string | undefined,
   email: EmailSend,
   hold: EmailHold | undefined,
-  warnings: readonly EmailHold[]
+  warnings: readonly EmailHold[],
+  byStandIn: boolean
 ): string | null {
   const parts = [
     said,
-    hasNewDomain(db, email) ? NEW_DOMAIN_NOTE : undefined,
+    !byStandIn && hasNewDomain(db, email) ? NEW_DOMAIN_NOTE : undefined,
     hold === undefined || warnings.includes(hold)
       ? undefined
       : HOLD_WORDS[hold],

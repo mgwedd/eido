@@ -50,6 +50,7 @@ import {
   deviceKey,
   revokedPasskey,
 } from "./fixtures/settings"
+import { AVERY, DANA, standIns } from "./fixtures/names"
 import { briefWith } from "./fixtures/today"
 import {
   kai,
@@ -203,6 +204,12 @@ const ANSWERS: Answers = {
   "/api/gate/access": accessView(),
   "/api/gate/assistant/listening": listeningView(),
   "/api/gate/clean/saved": { shares: [] },
+  "/api/gate/stand-ins/find": standIns(
+    many(7, (index) => ({
+      ...(index % 2 ? AVERY : DANA),
+      standIn: `[Person KQR${String(index)}]`,
+    }))
+  ),
   "/api/core/access/try": tryAnswer(),
   "/api/core/profile": { profile: owner },
   "/api/core/entity-assignments": {
@@ -290,6 +297,7 @@ const SHOWS: Readonly<
   inbox: { shows: "4,812 to clear", full: "People" },
   access: { shows: "Main dial" },
   clean: { shows: "Find the details" },
+  names: { shows: "[Person KQR0]" },
   connections: { shows: "of 10 connected" },
   folders: { shows: "/Users/owner.example/Notes", full: "Add folder" },
   "folders-review": { shows: "/Users/owner.example/Notes" },
@@ -410,6 +418,7 @@ const MORE: readonly [ThingKind, string][] = [
   ["documents", "3 more"],
   ["collections", "3 more"],
   ["money", "3 more"],
+  ["names", "2 more"],
   ["connections", "2 more"],
   ["you", "Addresses and businesses"],
   ["model", "All models on your Mac"],

@@ -17,13 +17,15 @@ import {
 } from "./args"
 import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
+import { answering, SUBJECT_MAX } from "./answering"
 import { repliesFrom } from "./email-replies"
 import { repliesState } from "./listening"
 import type { Listening } from "./listening"
 import { REPLIES_ASKS, REPLIES_DAYS, repliesAsked } from "./replies-choice"
 import type { RepliesAsk } from "./replies-choice"
 import { askCore } from "./look"
-import { NOT_FOR_YOU } from "./types"
+import { readings } from "./shown"
+import { NOT_FOR_YOU, proposer } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
 import { holdsUnseen, withoutEmoji } from "../unseen"
 
@@ -53,7 +55,8 @@ export const EMAIL_INPUT_SCHEMA = {
     to: {
       ...ADDRESS_LIST,
       minItems: 1,
-      description: "Bare addresses, such as name@example.com, with no names",
+      description:
+        "Bare addresses, such as name@example.com, with no names, or stand-ins exactly as eido gave them",
     },
     cc: ADDRESS_LIST,
     bcc: ADDRESS_LIST,
@@ -124,14 +127,8 @@ function addresses(args: Args, key: string): string[] {
   })
 }
 
-const RE = /^re:/i
-const SUBJECT_MAX = 200
-
-/** "Re: Garden plan": what an answer in the conversation is called, so that it stays in the thread. */
-const answerSubject = (subject: string): string =>
-  (RE.test(subject) ? subject : `Re: ${subject}`).slice(0, SUBJECT_MAX)
-
-function draftOf(args: Args, answered: Listening | undefined) {
+/** Everyone an email goes to, each a bare address and named once; an answer may leave out `to`. */
+export function recipients(args: Args, answered?: Pick<Listening, "to">) {
   const given = addresses(args, "to")
   const to =
     answered !== undefined && given.length === 0 ? [...answered.to] : given
@@ -145,20 +142,27 @@ function draftOf(args: Args, answered: Listening | undefined) {
     )
   if (new Set(all).size !== all.length)
     throw new ArgumentError("an address is listed twice")
+  return { to, cc, bcc, all }
+}
+
+function draftOf(
+  args: Args,
+  answered: { listening: Listening; subject: string } | undefined
+) {
+  const { to, cc, bcc, all } = recipients(args, answered?.listening)
   const strangers =
     answered !== undefined &&
-    all.some((address) => !answered.people.includes(address))
+    all.some((address) => !answered.listening.people.includes(address))
   if (strangers)
     throw new ArgumentError(
       "an answer goes only to people that email went to; to write to anyone else, propose a new email"
     )
   const subject =
-    answered === undefined
-      ? visible(
-          "subject",
-          requiredText(args, "subject", { min: 1, max: SUBJECT_MAX }).trim()
-        )
-      : answerSubject(answered.subject)
+    answered?.subject ??
+    visible(
+      "subject",
+      requiredText(args, "subject", { min: 1, max: SUBJECT_MAX }).trim()
+    )
   if (subject === "" || subject.includes("\n"))
     throw new ArgumentError("subject must be one line of text")
   if (encodedField({ subject }) !== undefined)
@@ -181,7 +185,7 @@ function draftOf(args: Args, answered: Listening | undefined) {
       body,
     },
     account:
-      answered?.connector ??
+      answered?.listening.connector ??
       optionalText(args, "account", { min: 1, max: 100 }),
   }
 }
@@ -249,6 +253,12 @@ const ASKS = Object.keys(REPLIES_ASKS) as RepliesAsk[]
 
 const ASKS_REPLIES =
   "On the same card they choose how much of the replies you hear, if any. Once it was sent, email_replies says what came back."
+/**
+ * For the owner, on an email with stand-ins that would not read back as written. The assistant is
+ * not told: which names make a text one of those would say something about the name.
+ */
+const NOT_AS_WRITTEN =
+  "eido can't send this text exactly as written: choose Edit, and use simpler characters or shorter lines."
 
 /** Says how much of the party's own waits, and nothing else. */
 export const tooManyWaiting = (what: "emails" | "texts"): ToolResult => ({
@@ -300,7 +310,7 @@ async function readsBack(
 /** Stores one email for the owner to approve, or sends it when their rules let it go. */
 export async function proposeEmail(
   rawArgs: Args,
-  context: AssistantContext,
+  called: AssistantContext,
   tool: {
     rationale: string
     finishes: (running: Promise<unknown>) => Promise<boolean>
@@ -326,29 +336,41 @@ export async function proposeEmail(
       if (rawArgs[key] !== undefined)
         throw new ArgumentError(`leave out ${key} with answers`)
   const answered =
-    answersId === undefined ? undefined : await answeredBy(answersId, context)
+    answersId === undefined ? undefined : await answeredBy(answersId, called)
   if (answered !== undefined && "outcome" in answered) return answered
-  const { args, account } = draftOf(rawArgs, answered?.listening)
+  const answer = answered && answering(rawArgs, called, answered.listening)
+  const context = answer?.context ?? called
+  const { args, account } = draftOf(
+    rawArgs,
+    answered && answer && { ...answered, subject: answer.subject }
+  )
   const sender = chosenSender((await context.mailSenders?.()) ?? [], account)
   if ("outcome" in sender) return sender
+  const hidesPeople = readings(context, "email").some(
+    ({ see, hide }) => see > 0 && hide.includes("people")
+  )
   const counted = () => ({
     kind: "email.send" as const,
     connector: sender.connector,
     from: sender.address,
     recipientDomains: recipientDomains(context.db, args),
-    ...(ask === undefined ? {} : { replies: repliesAsked(ask) }),
+    ...(ask === undefined ? {} : { replies: repliesAsked(ask, hidesPeople) }),
     ...(answered === undefined ? {} : { answers: answered.thread }),
     args,
   })
   const asks = ask === undefined ? "" : ` ${ASKS_REPLIES}`
+  let { rationale } = tool
   // The executor sends only a message that reads back as exactly what was signed, so one that
   // would not is refused now and not after the owner approved it.
-  if (!(await readsBack(sender.connector, counted())))
-    return {
-      outcome: "refused",
-      message:
-        "this text cannot be sent exactly as written; use simpler characters or shorter lines",
-    }
+  if (!(await readsBack(sender.connector, counted()))) {
+    if (context.wording === undefined)
+      return {
+        outcome: "refused",
+        message:
+          "this text cannot be sent exactly as written; use simpler characters or shorter lines",
+      }
+    rationale = `${rationale} ${NOT_AS_WRITTEN}`
+  }
   // Counted again now: nothing waits between here and storing it, so the owner's answer holds.
   const intent = counted()
   const { requestKey } = context
@@ -356,7 +378,8 @@ export async function proposeEmail(
     context.db,
     intent,
     context.party,
-    new Date(context.now() - TWIN_MS).toISOString()
+    new Date(context.now() - TWIN_MS).toISOString(),
+    { wording: context.wording }
   )
   if (twin !== undefined) {
     if (requestKey !== undefined) keepRequestKey(context, requestKey, twin.id)
@@ -375,9 +398,8 @@ export async function proposeEmail(
   const result = propose(context.db, context.policy, {
     intent,
     origin: "reactive",
-    party: context.party,
-    ...(context.execute === undefined ? { waits: true as const } : {}),
-    rationale: tool.rationale,
+    ...proposer(context),
+    rationale,
     mostWaiting: MOST_WAITING,
     ...(requestKey === undefined ? {} : { requestKey }),
   })

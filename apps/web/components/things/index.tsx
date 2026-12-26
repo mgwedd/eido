@@ -20,6 +20,7 @@ export const THING_CODE: Readonly<
   inbox: () => import("@/components/things/inbox"),
   access: () => import("@/components/things/access"),
   clean: () => import("@/components/clean/clean-card"),
+  names: () => import("@/components/names/names-card"),
   connections: () => import("@/components/things/connections"),
   folders: () => import("@/components/things/folders"),
   "folders-review": () => import("@/components/things/folders-review"),

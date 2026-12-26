@@ -1,7 +1,14 @@
-import type { AccessHide } from "../generated/types"
+import type { AccessHide, GateAccessRules } from "../generated/types"
 import { escapeRegex } from "./exact"
-import { maskText, maskedText, sensitiveText } from "./mask"
-import type { AccessSegment, MaskOptions, SensitiveWords } from "./mask"
+import { maskText, maskedText, onlyNames, sensitiveText } from "./mask"
+import type {
+  AccessSegment,
+  MaskOptions,
+  PeopleOptions,
+  SensitiveWords,
+} from "./mask"
+import { listedName } from "./people"
+import type { KnownPerson } from "./people"
 
 // What a reader gets of one item at a point on the scale (ADR 0023). `see` runs from 0 to 100 and
 // passes through zones that hold different things; inside "a summary" it is truly continuous,
@@ -30,6 +37,32 @@ export const datesShown = ({
   return zone !== "nothing" && zone !== "count" && !hide.includes("when")
 }
 
+/**
+ * Whom an item is from or with where people are hidden: a listed one by name, and anyone else by
+ * what stands for them. An address alone never shows, and neither does who it says it is from when
+ * eido is sure of nobody.
+ */
+export const whoShown = (
+  layers: readonly GateAccessRules[],
+  people: readonly (KnownPerson & { who?: true })[],
+  standFor?: (person: KnownPerson) => string
+): AccessSegment[] => {
+  const segments = people
+    .filter(({ who }) => who === true)
+    .flatMap(({ address, name }, i): AccessSegment[] => {
+      const person = { address, name }
+      const shown = listedName(layers, person)
+      const as = shown === undefined ? standFor?.(person) : undefined
+      return [
+        ...(i === 0 ? [] : [{ text: ", " }]),
+        shown === undefined
+          ? { hidden: "people", ...(as === undefined ? {} : { as }) }
+          : { text: shown },
+      ]
+    })
+  return segments.length === 0 ? [{ hidden: "people" }] : segments
+}
+
 const SHORTEST = 80
 const LONGEST = 4_000
 
@@ -46,6 +79,8 @@ export type AccessItem = {
   id: string
   /** Who it is from or with, as eido shows it. */
   who?: string
+  /** What stands in the place of `who` where people are hidden (ADR 0025). */
+  whoAs?: readonly AccessSegment[]
   /** Every name eido knows on it, for hiding them in the text. */
   names?: readonly string[]
   when?: string
@@ -120,17 +155,23 @@ export function withoutPlace(text: string, place: string): string {
   }, text)
 }
 
-const hiddenWhole = (
-  hide: readonly AccessHide[],
-  kind: AccessHide,
-  value: string,
+/** Who an item is from or with where people are hidden: a name that shows can still hold a number. */
+function whoHidden(
+  { who = "", whoAs }: AccessItem,
   options: MaskOptions
-): AccessSegment[] =>
-  !hide.includes(kind)
-    ? maskText(value, options)
-    : options.standIn === undefined
-      ? [{ hidden: kind }]
-      : [{ text: options.standIn("name", value) }]
+): AccessSegment[] {
+  // An AI model gets one of its own for this question, whoever it is.
+  if (options.standIn !== undefined)
+    return [{ text: options.standIn("name", who) }]
+  const rest: MaskOptions = {
+    ...options,
+    hide: options.hide.filter((kind) => kind !== "people"),
+    standFor: () => undefined,
+  }
+  return (whoAs ?? onlyNames(who, options.shown ?? [])).flatMap((segment) =>
+    "text" in segment ? maskText(segment.text, rest) : segment
+  )
+}
 
 /** The first `most` characters. Cut after masking: what tells that a number is a code may be last. */
 function cut(segments: readonly AccessSegment[], most: number) {
@@ -152,7 +193,9 @@ function cut(segments: readonly AccessSegment[], most: number) {
 export function viewItem(
   item: AccessItem,
   level: { see: number; hide: readonly AccessHide[] },
-  words: SensitiveWords & Pick<MaskOptions, "given" | "standIn">
+  words: SensitiveWords &
+    PeopleOptions &
+    Pick<MaskOptions, "given" | "standIn" | "secretsFirst">
 ): AccessItemView | "count" | undefined {
   const zone = seeZone(level.see)
   if (zone === "nothing") return undefined
@@ -201,7 +244,9 @@ export function viewItem(
     return { id: item.id, withheld: true }
   const view: AccessItemView = { id: item.id }
   if (item.who !== undefined)
-    view.who = hiddenWhole(level.hide, "people", item.who, options)
+    view.who = level.hide.includes("people")
+      ? whoHidden(item, options)
+      : maskText(item.who, options)
   // It is shown as it is, so it may be nothing but a date.
   if (item.when !== undefined && DATE.test(item.when))
     view.when = level.hide.includes("when")

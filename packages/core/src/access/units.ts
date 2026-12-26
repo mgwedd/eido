@@ -1,16 +1,19 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  HIDDEN,
   MOST_PLACE,
   SPELLED_FROM,
   foldText,
   searchWords,
   secretsOf,
   soundex,
+  textKey,
   tokenize,
   withoutPlace,
   wordsHeld,
 } from "@eido/schemas"
-import type { AccessArea } from "@eido/schemas"
+import type { AssistantWorkAccess } from "@eido/gate"
+import type { AccessArea, GateAssistantPerson } from "@eido/schemas"
 import { UNREAD_MIME } from "../connectors/mail/parse"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { sha256Hex } from "../digest/fingerprint"
@@ -19,6 +22,7 @@ import { LIVE_DOCUMENT_PREDICATE, OCCURRED_AT } from "../index/heads"
 import { expansions } from "../index/search"
 import type { MaterialSource } from "../inference/fence"
 import { looksLikeRoleSender } from "../obligations/senders"
+import { isReaction } from "../obligations/texts"
 import { parseAddress } from "../propose/draft-recipients"
 import { peopleReader } from "../texts/people"
 import type { Person } from "../texts/people"
@@ -29,10 +33,11 @@ import {
   MAX_TEXT,
   breathe,
   cutToWords,
-  itemWithoutSecrets,
   partsOf,
+  withNamesLeft,
   withoutSecrets,
 } from "./text"
+import type { SeenPeople } from "./text"
 
 // The items the owner's access rules are about (ADR 0023), read from the index: one mail, one
 // file, one transaction, or one day of a text conversation (a single text says too little to judge
@@ -48,6 +53,7 @@ const MAX_NAME_WORDS = 400
 const MAX_ADDRESS = 254
 const MAX_NAME = 200
 const MAX_WHO = 300
+const MAX_TITLED = 1_000
 /** The longest id a line about a single item can name, with some room. */
 const MAX_ID = 300
 const DAY = 10
@@ -93,14 +99,41 @@ export interface AccessUnit {
   who?: string
   /** Every name known on it, for hiding them. */
   names: readonly string[]
+  /**
+   * Whom it is from or with, as far as eido is sure of it, each with the name that goes with their
+   * address. A stranger can put anyone on an item, so whoever else is there is only in `names`.
+   */
+  people: readonly GateAssistantPerson[]
+  /** A mail from one of the owner's own addresses, or a file that came with one. */
+  sent?: true
   /** What a group is called. No view gives it, and it can say what the item is about. */
   groupName?: string
   /** Its date. A to-do has none: the day it is due stands in its text. */
   when?: string
+  /** When a to-do or an event was last changed, and when a mail was sent. Left out when not known. */
+  changed?: string
   /** Its whole title. No more than `MAX_ABOUT` of it is given to anyone. */
   about?: string
-  /** Its text, with passwords and sign-in codes already hidden. */
+  /**
+   * Its whole title without a password in it, and for an attachment its mail's: for the gate alone,
+   * which finds by it what a reader wrote by stand-in (ADR 0025). A file has none, since no reader
+   * writes one.
+   */
+  titled?: string
+  /** Its text, with passwords and sign-in codes already hidden, but for `passwords`. */
   text: string
+  /**
+   * The passwords that it, its thread or the days beside it give away, where one of them is also a
+   * name or an address on it. That one is left in its title and its text, since who somebody is must
+   * be hidden in the same way whatever a stranger calls a password. Whoever sees people gets the item
+   * without it, as `readBy` gives it.
+   */
+  passwords?: readonly string[]
+  /**
+   * The title and the text for one reader, with every password hidden that they must not see. There
+   * whenever `passwords` is, and then nothing may leave core that was not read by it.
+   */
+  readBy?: (reader: SeenPeople) => { about?: string; text: string }
   /** How long the whole text is. */
   length: number
   /** `text` is only the start of a very long one. */
@@ -164,6 +197,9 @@ export interface PlacedUnit extends StoredUnit {
   senderKinds: SenderKinds
   keptIn?: readonly string[]
   within?: PlacedUnit
+  /** As in `AccessUnit`, but with a password that may be in it: for finding the item alone. */
+  titled?: string
+  changed?: string
   /**
    * Who it is from and its title, as they are stored. They are only for telling whether one of them
    * names a sensitive subject: a password in them is not hidden. An attachment has those of its mail
@@ -179,6 +215,8 @@ export interface UnitReader {
   ofDocument: (sha256: string) => AccessUnit | undefined
   /** The day of a conversation with this id. Undefined when nothing open has it. */
   ofTexts: (id: string) => TextsUnit | undefined
+  /** What a text of `message_facts` says to a reader, before anything is looked for in it. */
+  says: (text: Record<string, unknown>) => string
   read: (ref: UnitRef) => AccessUnit | undefined
   /** As `read`, without the text. */
   placed: (ref: UnitRef) => PlacedUnit | undefined
@@ -216,7 +254,7 @@ export interface UnitReader {
 
 type People = Pick<
   AccessUnit,
-  "addresses" | "others" | "senderKinds" | "names" | "who"
+  "addresses" | "others" | "senderKinds" | "names" | "people" | "sent" | "who"
 >
 
 /** Nobody sent it: a file, a payment, or what the owner made themselves. */
@@ -225,6 +263,7 @@ const NOBODY: People = {
   others: [],
   senderKinds: [],
   names: [],
+  people: [],
 }
 
 type Row = Record<string, unknown>
@@ -240,6 +279,7 @@ const factsOnly = ({
   others,
   senderKinds,
   keptIn,
+  changed,
 }: Omit<PlacedUnit, "named" | "within">) => ({
   area,
   id,
@@ -250,6 +290,7 @@ const factsOnly = ({
   others,
   senderKinds,
   ...(keptIn === undefined ? {} : { keptIn }),
+  ...(changed === undefined ? {} : { changed }),
 })
 
 const string = (value: unknown): string | undefined =>
@@ -390,12 +431,53 @@ const saidBy = (name: string, body: string): string =>
     .map((line) => line.trim())
     .join(`\n${INSIDE}`)}`
 
+export type WrittenTexts = NonNullable<AssistantWorkAccess["written"]>
+
+/** How long before eido began to send a text, and after, it may be stored as sent. */
+const SENT_FROM = 60_000
+const SENT_UNTIL = 86_400_000
+
+/** What a reaction that comes as a text of its own quotes. */
+const QUOTED = /["\u201c\u201e\u00ab](.+?)["\u201c\u201d\u00bb]?\s*$/su
+
+/** What a text says, without one that an agent wrote with a guess in it (ADR 0025). */
+function bodyReader(written: () => WrittenTexts): (row: Row) => string {
+  let read: WrittenTexts | undefined
+  let times = new Map<string, number[]>()
+  return (row) => {
+    const text = String(row["body"])
+    const list = written()
+    if (list.length === 0) return text
+    if (read !== list) {
+      read = list
+      times = new Map()
+      for (const { key, at } of list)
+        times.set(key, [...(times.get(key) ?? []), Date.parse(at)])
+    }
+    const sent = Date.parse(String(row["occurred_at"]))
+    const isOne = (words: string, until: number): boolean =>
+      times
+        .get(sha256Hex(textKey(String(row["chat"]), words) ?? ""))
+        ?.some((at) => sent >= at - SENT_FROM && sent <= at + until) === true
+    if (isReaction(text)) {
+      const [, quoted = ""] = QUOTED.exec(text) ?? []
+      // Of a quote that was cut short nobody can tell.
+      return /(?:\u2026|\.{3})$/u.test(quoted) || isOne(quoted, Infinity)
+        ? HIDDEN
+        : text
+    }
+    return row["from_me"] === 1 && isOne(text, SENT_UNTIL) ? HIDDEN : text
+  }
+}
+
 export function createUnitReader(
   db: DatabaseSync,
   /** The owner's own addresses. They are on everything, so they say nothing about an item. */
   own: () => ReadonlySet<string>,
   /** The mails eido sent unasked, as the gate last said. */
-  unasked: () => UnaskedMail | undefined
+  unasked: () => UnaskedMail | undefined,
+  /** The texts an agent wrote that it may not read back, as the gate last said. */
+  agentsTexts: () => WrittenTexts = () => []
 ): UnitReader {
   const nameOf = counterpartyReader(db)
   const senders = createSenderReader(db, own, unasked)
@@ -451,13 +533,13 @@ export function createUnitReader(
     const from = rows.find(({ role }) => role === "from")
     const sent = from !== undefined && mine.has(from.address)
     const party = sent
-      ? others.find(({ role }) => role === "to" || role === "cc")
+      ? (others.find(({ role }) => role === "to") ??
+        others.find(({ role }) => role === "cc"))
       : from
+    const nameOn = (raw: string) =>
+      nameOf(sha256, raw, sent ? "waiting" : "owed")
     const who =
-      party === undefined
-        ? undefined
-        : (nameOf(sha256, party.raw, sent ? "waiting" : "owed") ??
-          party.address)
+      party === undefined ? undefined : (nameOn(party.raw) ?? party.address)
     const author = senders.authorOf(sha256)
     const opening = new Set(
       author === undefined
@@ -466,11 +548,25 @@ export function createUnitReader(
           ? others.filter(({ role }) => role === "to").map((one) => one.address)
           : [author.address]
     )
+    const parties = addresses.filter((address) => opening.has(address))
     return {
-      addresses: addresses.filter((address) => opening.has(address)),
+      addresses: parties,
       others: addresses.filter((address) => !opening.has(address)),
       senderKinds: senders.ofMail(sha256),
       names: [...names],
+      people: parties.map((address, i) => {
+        const { raw = address } =
+          others.find((one) => one.address === address) ?? {}
+        const name = nameOn(raw)
+        return {
+          address,
+          ...(name === null ? {} : { name }),
+          ...(i === 0 ? { who: true } : {}),
+          // On a mail the owner sent, the name is what the owner's mail program calls them.
+          ...(name === null || sent ? {} : { own: true }),
+        }
+      }),
+      ...(sent ? { sent: true } : {}),
       ...(who === undefined ? {} : { who }),
     }
   }
@@ -480,7 +576,7 @@ export function createUnitReader(
   )
   const eventFacts = db.prepare(
     `SELECT event_id AS id, calendar_id, start_at, end_at, all_day, has_attendees, details_known,
-       location
+       location, modified_at
      FROM calendar_event_facts WHERE sha256 = ?`
   )
   const factsIn = (area: AccessArea, sha256: string): Row | undefined =>
@@ -590,6 +686,12 @@ export function createUnitReader(
     if (people === undefined) return undefined
     const facts = factsIn(area, sha256)
     const line = factLine(facts)
+    // An event is stored with the day it is on.
+    const changed = string(
+      area === "calendar" ? facts?.["modified_at"] : row["occurred_at"]
+    )
+    const titled =
+      area === "docs" ? undefined : (within?.titled ?? string(row["title"]))
     // The text of a file is put in later when it could not be read at first.
     const stored = row["body"] === "" ? `${sha256} unread` : sha256
     const calendar = string(facts?.["calendar_id"])
@@ -611,6 +713,8 @@ export function createUnitReader(
           ? undefined
           : people.senderKinds,
       ...(within === undefined ? {} : { within }),
+      ...(titled === undefined ? {} : { titled }),
+      ...(changed === undefined ? {} : { changed: changed.slice(0, 40) }),
       named: [
         people.who ?? "",
         string(row["title"]) ?? "",
@@ -623,7 +727,7 @@ export function createUnitReader(
   function documentUnit(row: Row): AccessUnit | undefined {
     const placed = documentPlace(row)
     if (placed === undefined) return undefined
-    const { names, who } = placed.people
+    const { names, people, sent, who } = placed.people
     const sha256 = String(row["sha256"])
     const mail = mailOf(row)
     const within = mail === undefined ? undefined : ofDocument(mail)
@@ -631,15 +735,25 @@ export function createUnitReader(
     const body = String(row["body"])
     const place = placeOf(sha256)
     const item = partsOf({ title, text: body }, place)
-    const given = passwordsWith(row)
-    const safe = itemWithoutSecrets({ title, text: body }, item, given)
+    const { passwords, readBy, ...safe } = withNamesLeft(
+      { title, text: body },
+      item,
+      passwordsWith(row),
+      { names, who }
+    )
     const about = safe.title.trim()
     const facts = factsIn(placed.area, sha256)
     const line = factLine(facts)
     const { text, length, cut } = safeText(body, safe.text)
+    const titled =
+      placed.area === "docs"
+        ? ""
+        : (within?.titled ?? about.slice(0, MAX_TITLED))
     return {
       ...factsOnly(placed),
       names,
+      people,
+      ...(sent === undefined ? {} : { sent }),
       ...(who === undefined ? {} : { who }),
       ...(within === undefined ? {} : { within }),
       ...(placed.area === "calendar"
@@ -656,9 +770,23 @@ export function createUnitReader(
         ? {}
         : { when: String(row["occurred_at"] ?? row["ingested_at"]) }),
       ...(about === "" ? {} : { about }),
+      ...(titled === "" ? {} : { titled }),
       ...(line === "" ? {} : { facts: line.trimEnd() }),
       text: `${line}${text}`,
       length: line.length + length,
+      ...(passwords === undefined ? {} : { passwords }),
+      ...(readBy === undefined
+        ? {}
+        : {
+            readBy: (from: SeenPeople) => {
+              const read = readBy(from)
+              const title = read.title.trim()
+              return {
+                ...(title === "" ? {} : { about: title }),
+                text: `${line}${read.text}`,
+              }
+            },
+          }),
       // What it is about cannot be told without its text.
       cut: cut || row["mime"] === UNREAD_MIME,
       material:
@@ -671,12 +799,17 @@ export function createUnitReader(
   }
 
   // The + keeps SQLite on the date index: a chat can hold all of someone's texts.
-  const onDay = db.prepare(
-    `SELECT f.sha256, f.guid, f.sender, f.from_me, t.body, t.occurred_at
+  const textsOn = db.prepare(
+    `SELECT f.sha256, f.guid, f.chat, f.sender, f.from_me, t.body, t.occurred_at
      FROM document_text t JOIN message_facts f ON f.sha256 = t.sha256
      WHERE +f.chat = ?1 AND t.occurred_at >= ?2 AND t.occurred_at < ?2 || '~'
      ORDER BY t.occurred_at, f.sha256`
   )
+
+  const says = bodyReader(agentsTexts)
+  /** The texts of a day of a conversation, as `says` gives each. */
+  const onDay = (chat: string, day: string): Row[] =>
+    textsOn.all(chat, day).map((row) => ({ ...row, body: says(row) }))
 
   /** What was said in these texts, one after the other, each with who said it in front. */
   const saidIn = (
@@ -692,8 +825,13 @@ export function createUnitReader(
       )
       .join("\n")
 
+  /** The texts of a day, with which of them are hidden whole. */
+  const sourcesOfDay = (rows: readonly Row[]): string[] =>
+    rows.map(({ sha256, body }) =>
+      body === HIDDEN ? `${String(sha256)} hidden` : String(sha256)
+    )
   const versionOfDay = (rows: readonly Row[]): string =>
-    sha256Hex(JSON.stringify(rows.map((row) => String(row["sha256"]))))
+    sha256Hex(JSON.stringify(sourcesOfDay(rows)))
 
   const daysAround = db.prepare(
     "SELECT date(?1, '-1 day') AS before, date(?1, '+1 day') AS after"
@@ -707,7 +845,7 @@ export function createUnitReader(
   function passwordsAround(chat: string, day: string): readonly string[] {
     const around = daysAround.get(day)
     const days = [around?.["before"], day, around?.["after"]].map((one) =>
-      typeof one === "string" ? onDay.all(chat, one) : []
+      typeof one === "string" ? onDay(chat, one) : []
     )
     const key = `texts ${days.map(versionOfDay).join(" ")}`
     const known = remembered.get(key)
@@ -787,6 +925,11 @@ export function createUnitReader(
     const labels = new Map(
       everyone.map((person) => [person.handle.toLowerCase(), labelOf(person)])
     )
+    const calledSo = (label: string): number =>
+      [...labels.values()].filter(
+        (other) =>
+          foldText(other).toLowerCase() === foldText(label).toLowerCase()
+      ).length
     // A group's own name often says who is in it.
     const title = known?.title ?? null
     const names = [
@@ -818,6 +961,13 @@ export function createUnitReader(
       senderKinds: senders.ofChat(chat, handles),
       ...(who === "" ? {} : { who }),
       names,
+      people: [...labels].flatMap(([key, label]) => {
+        const address = people.get(key)?.handle ?? ""
+        if (address === "") return []
+        // Whose line it is cannot be told by a name that two of them have.
+        const named = label !== address && calledSo(label) === 1
+        return [{ address, ...(named ? { name: label } : {}), who: true }]
+      }),
       everyone,
       title,
       labelled: (sender) => labels.get(sender?.toLowerCase() ?? "") ?? SOMEONE,
@@ -829,28 +979,30 @@ export function createUnitReader(
    * facts, so it is not in it.
    */
   function textsDay(chat: string, day: string) {
-    const rows = onDay.all(chat, day)
+    const rows = onDay(chat, day)
     const first = rows[0]
     const last = rows.at(-1)
     if (first === undefined || last === undefined) return undefined
     const conversation = conversationOf(chat)
     if (conversation === undefined) return undefined
-    const { everyone, title, labelled, who, names, ...people } = conversation
+    const { everyone, title, labelled, who, names, people, ...from } =
+      conversation
     const sources = rows.map((row) => String(row["sha256"]))
     const placed = {
       area: "texts" as const,
       id: firstVersion(MESSAGES_CONNECTOR, String(first["guid"])),
       // Who is in it and what they are called are part of what a model reads and of what is hidden.
-      version: sha256Hex(JSON.stringify([sources, everyone, title])),
+      version: sha256Hex(JSON.stringify([sourcesOfDay(rows), everyone, title])),
       ref: { kind: "texts" as const, chat, day },
       sources,
-      ...people,
+      ...from,
       named: [who ?? "", title ?? ""],
     }
     return {
       placed,
       who,
       names,
+      people,
       title,
       when: String(last["occurred_at"]),
       text: saidIn(rows, labelled),
@@ -861,17 +1013,25 @@ export function createUnitReader(
     const found = textsDay(chat, day)
     if (found === undefined) return undefined
     const { placed, who, names, title, when, text } = found
+    const { passwords, readBy, ...safe } = withNamesLeft(
+      { title: "", text },
+      [],
+      passwordsAround(chat, day),
+      { names, who }
+    )
     return {
       ...factsOnly(placed),
       ref: placed.ref,
       ...(who === undefined ? {} : { who }),
       names,
+      people: found.people,
       ...(title === null ? {} : { groupName: title }),
       when,
-      ...safeText(
-        text,
-        withoutSecrets(text, { names, given: passwordsAround(chat, day) })
-      ),
+      ...safeText(text, safe.text),
+      ...(passwords === undefined ? {} : { passwords }),
+      ...(readBy === undefined
+        ? {}
+        : { readBy: (from: SeenPeople) => ({ text: readBy(from).text }) }),
       material: "message",
     }
   }
@@ -1161,6 +1321,7 @@ export function createUnitReader(
         .sort((a, b) => b.score - a.score)
       return { found, spelled: new Set(spelled) }
     },
+    says,
     passwordsOf(unit) {
       if (unit.ref.kind === "transaction") return []
       if (unit.ref.kind === "texts")

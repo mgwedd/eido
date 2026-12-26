@@ -38,6 +38,9 @@
                     "items": {
                       "$ref": "gate-access-rules.schema.json"
                     }
+                  },
+                  "apart": {
+                    "$ref": "gate-assistant-apart.schema.json"
                   }
                 },
                 "required": ["kind", "party", "layers"],
@@ -45,7 +48,7 @@
               },
               {
                 "title": "GateAssistantAskJob",
-                "description": "A question for core's Ask on the local model only (#1338). The question is the remote assistant's text: core fences it as untrusted material in every prompt. `layers` is the owner's access rules: core leaves out any source they do not open to this party, and the gate checks the ones it used (ADR 0023).",
+                "description": "A question for core's Ask on the local model only (#1338). The question is the remote assistant's text: core fences it as untrusted material in every prompt. `layers` is the owner's access rules: core leaves out any source they do not open to this party, and the gate checks the ones it used (ADR 0023). `apart` is left out as well.",
                 "type": "object",
                 "properties": {
                   "kind": {
@@ -68,6 +71,9 @@
                     "items": {
                       "$ref": "gate-access-rules.schema.json"
                     }
+                  },
+                  "apart": {
+                    "$ref": "gate-assistant-apart.schema.json"
                   }
                 },
                 "required": ["kind", "question", "party", "layers"],
@@ -121,6 +127,9 @@
                     "minimum": 0,
                     "maximum": 1000,
                     "description": "Items to pass over at the start: the gate asks for the next page when it had to leave some out. A search has one page."
+                  },
+                  "apart": {
+                    "$ref": "gate-assistant-apart.schema.json"
                   }
                 },
                 "required": [
@@ -176,6 +185,10 @@
                             "$ref": "access-hide.schema.json"
                           },
                           "description": "What the owner hides from this party in the item. Core takes it out before the model reads the item for a summary; the gate hides it again in every part."
+                        },
+                        "own": {
+                          "const": true,
+                          "description": "A mail of a thread the reader began itself (ADR 0025). What it repeats of an earlier mail can hold what the reader wrote, with the real people in it, so that is taken off before the model sums it up."
                         }
                       },
                       "required": ["id", "version", "part", "cap", "hide"],
@@ -311,6 +324,9 @@
                     "items": {
                       "$ref": "gate-access-rules.schema.json"
                     }
+                  },
+                  "apart": {
+                    "$ref": "gate-assistant-apart.schema.json"
                   }
                 },
                 "required": [
@@ -416,6 +432,9 @@
                     "items": {
                       "$ref": "gate-access-rules.schema.json"
                     }
+                  },
+                  "apart": {
+                    "$ref": "gate-assistant-apart.schema.json"
                   }
                 },
                 "required": ["kind", "conversations", "layers"],

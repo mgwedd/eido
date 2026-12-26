@@ -3,6 +3,7 @@ import type {
   GateAccessGroup,
   GateAccessRules,
 } from "../generated/types"
+import { isMailProvider } from "./domains"
 import { foldText } from "./mask"
 
 // Which of the owner's people, companies, kinds of sender and topics an item belongs to
@@ -92,6 +93,16 @@ function phoneOf(text: string): string | undefined {
   return digits.length >= 3 ? digits : undefined
 }
 
+/**
+ * An address, a number or a domain in the one form that two of them are compared in. A number whose
+ * country is known or taken for granted starts with "+", so it still reads as the same one.
+ */
+export function foldPlace(text: string): string {
+  const phone = phoneOf(text)
+  if (phone === undefined) return addressOf(text) ?? fold(text)
+  return phone.length > SHORT_CODE ? `+${phone}` : phone
+}
+
 type Entry = { address: string } | { domain: string } | { phone: string }
 
 /** What one entry of a group stands for; undefined when it can match nothing. */
@@ -128,6 +139,30 @@ function entriesOf({ match }: GateAccessGroup): Entries {
   const entries = { addresses, domains, phones }
   read.set(match, entries)
   return entries
+}
+
+/**
+ * Whether an entry is a mail provider's whole domain. Whoever opens a mailbox there picks what they
+ * are called, so it cannot say who someone is.
+ */
+export function isProviderEntry(text: string): boolean {
+  const entry = matchEntry(text)
+  return (
+    entry !== undefined && "domain" in entry && isMailProvider(entry.domain)
+  )
+}
+
+/** Whether everyone the entry `a` matches is matched by `b` too. */
+export function entryWithin(a: string, b: string): boolean {
+  const [one, other] = [matchEntry(a), matchEntry(b)]
+  if (one === undefined || other === undefined) return false
+  if ("phone" in other) return "phone" in one && one.phone === other.phone
+  if ("address" in other)
+    return "address" in one && one.address === other.address
+  const wider = new Set([other.domain])
+  return "address" in one
+    ? isAt(wider, one.address)
+    : "domain" in one && isAt(wider, one.domain)
 }
 
 /** The most digits of a short code, which has no country code to leave out. */

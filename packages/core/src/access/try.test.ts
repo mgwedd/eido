@@ -613,6 +613,19 @@ describe("an AI that eido can ask", () => {
     expect(said(assistant.text)).not.toContain("Q7")
   })
 
+  it("invariant: shows none of a password that has a hidden name in it, as the gate sends none", async () => {
+    const { sends } = await answerFor(
+      layer([line("area:email", 100, ["people"], "openai")]),
+      "openai",
+      {
+        who: "Marisol Vane <marisol@yard.example>",
+        text: "The wifi password is: marisol harbour lantern\nThe card says marisol harbour lantern too.",
+      }
+    )
+    expect(sends).toContain("card says [hidden] too.")
+    expect(sends).not.toMatch(/marisol|harbour|lantern/iu)
+  })
+
   it("does not say what would be sent when the gate cannot tell the patterns", async () => {
     flags = undefined
     const answer = await answerFor(

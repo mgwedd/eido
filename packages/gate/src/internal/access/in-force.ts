@@ -5,12 +5,13 @@ import { mailsSentUnasked } from "../mail-unasked"
 import { choiceInForce } from "../messages/scope"
 import { sensitiveWords } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
+import { textsWritten } from "../texts-written"
 import { accessState } from "./layers"
 
 /**
  * What core goes by when it leaves out early what the rules close (ADR 0023): the rules, the
- * owner's words and patterns for what is private, which choice of Messages conversations counts, and
- * the mails that went without the owner. `asOf` is a time before this read began.
+ * owner's words and patterns for what is private, which choice of Messages conversations counts,,
+ * the mails that went without the owner, and the texts an agent wrote that it may not read back. `asOf` is a time before this read began.
  */
 export function accessInForce(
   db: DatabaseSync,
@@ -19,7 +20,9 @@ export function accessInForce(
 ): GateAccessInForce {
   const mails = mailsSentUnasked(db)
   const messages = choiceInForce(db)
-  return workAccess(accessState(db).layers, sensitiveWords(sensitivity), {
+  const { layers } = accessState(db)
+  return workAccess(layers, sensitiveWords(sensitivity), {
+    written: textsWritten(db, layers),
     ...(mails === undefined ? {} : { unasked: { asOf, mails } }),
     ...(messages === undefined ? {} : { messages }),
   })

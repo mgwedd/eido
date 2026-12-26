@@ -598,6 +598,16 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
      'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
      'egress_allowed', 'inference.remote.ended');`,
+  // For a proposal of a remote assistant (ADR 0025). `wording` tells what it wrote from anything
+  // else when it named people by their stand-ins, NULL otherwise: two proposals are the same only
+  // when this is too. It is a hash made with the key of the sealed file. `written` holds the texts
+  // it wrote by field, each cut where eido put a name in. It names nobody that payload_json does
+  // not, and holds no stand-in. NULL for eido's own, and before this. `filled_in` is whom eido put
+  // in, each with their address, which the owner reads on the card and nobody else is given.
+  `ALTER TABLE intents ADD COLUMN wording TEXT;
+   ALTER TABLE intents ADD COLUMN written TEXT;
+   ALTER TABLE intents ADD COLUMN filled_in TEXT;
+   CREATE INDEX intents_wording ON intents (party) WHERE wording IS NOT NULL;`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */

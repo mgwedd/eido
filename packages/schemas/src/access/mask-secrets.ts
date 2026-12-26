@@ -540,12 +540,17 @@ function readings(text: string, whole: Span): Span[] {
   ]
 }
 
+/** A word with a digit in it, as a password has. One with fewer letters is a figure or a time. */
+const CODED = /^(?=(?:[^\p{L}]{0,80}\p{L}){3})(?=[^\p{N}]{0,80}\p{N})\S{6,80}$/u
+
 /** What was found, as values to look for elsewhere: too short or too plain a word is not one. */
 const valuesOf = (text: string, found: readonly Span[]): string[] =>
   found
     .flatMap(({ start, end }) => {
       const value = text.slice(start, end)
-      return [value, bare(value)]
+      // The rest of it can be what somebody is called, which is no reason to look for less.
+      const coded = value.split(/\s+/u).filter((word) => CODED.test(word))
+      return [value, ...coded].flatMap((each) => [each, bare(each)])
     })
     .filter(
       (value) =>
@@ -670,32 +675,41 @@ const secretsIn = (
     secretsBeside(text, under),
   ].flat()
 
+/** The spans in order, those that overlap or touch as one. */
+export function asOne(spans: readonly Span[]): Span[] {
+  const out: Span[] = []
+  for (const { start, end } of [...spans].sort((a, b) => a.start - b.start)) {
+    const last = out.at(-1)
+    if (last !== undefined && start <= last.end)
+      last.end = Math.max(last.end, end)
+    else out.push({ start, end })
+  }
+  return out
+}
+
+/** A secret in a text. `again` for one that is told elsewhere and stands here once more. */
+export type Secret = Span & { again?: true }
+
 /**
- * Every secret in a folded text, in order. Those that overlap or touch are one. `names` are the
- * people on it, who may stand in front of what they said, and `known` the passwords the rest of its
- * item gives away.
+ * Every secret in a folded text: what it tells itself, then where those words stand once more, and
+ * those of `known`, the passwords the rest of its item gives away. They can overlap. `names` are the
+ * people on it, who may stand in front of what they said.
  */
 export function findSecrets(
   given: string,
   title: string,
   names: readonly string[],
   known: readonly string[] = []
-): Span[] {
+): Secret[] {
   const read = readConversation(latinLetters(given), names, LABEL_MEANS)
   const { text, back, doubtful } = read
   const found = secretsIn(read, latinLetters(title))
-  const joined: Span[] = []
-  for (const { start, end } of found
-    .concat(repeats(text, found, known.map(latinLetters)))
-    .flatMap(back)
-    .concat(doubtful)
-    .sort((a, b) => a.start - b.start)) {
-    const last = joined.at(-1)
-    if (last !== undefined && start <= last.end)
-      last.end = Math.max(last.end, end)
-    else joined.push({ start, end })
-  }
-  return joined
+  return [
+    ...asOne([...found.flatMap(back), ...doubtful]),
+    ...repeats(text, found, known.map(latinLetters))
+      .flatMap(back)
+      .map((span) => ({ ...span, again: true as const })),
+  ]
 }
 
 const NAMED = new RegExp(
