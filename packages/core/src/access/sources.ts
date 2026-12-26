@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
   ACCESS_AREAS,
+  maskParts,
   maskText,
   maskedText,
   seeZone,
@@ -9,7 +10,11 @@ import {
   withoutPlace,
   wordsHeld,
 } from "@eido/schemas"
-import type { AccessDecision, GateAssistantAskAnswer } from "@eido/schemas"
+import type {
+  AccessDecision,
+  GateAssistantAskAnswer,
+  MaskOptions,
+} from "@eido/schemas"
 import type { AskAccess, SourceView } from "../ask/types"
 import { inPeriod } from "../index/search"
 import { sourcesOf } from "./areas"
@@ -19,7 +24,7 @@ import type { AccessModel } from "./model"
 import { onStep } from "./pace"
 import { accessTo, judgementsFor, namesSensitive, topicsIn } from "./rules"
 import type { AccessRules } from "./rules"
-import { HIDDEN, breathe, readOf } from "./text"
+import { HIDDEN, MAX_TEXT, breathe, readOf } from "./text"
 import { matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
 import { wordsWithoutPlace } from "./units"
@@ -41,7 +46,7 @@ export type UsedSource = GateAssistantAskAnswer["used"][number]
 
 export interface AskSources {
   access: AskAccess
-  /** The items behind these documents, as facts for the gate. */
+  /** The items behind these documents, as facts for the gate, with each name once. */
   used: (documents: readonly string[]) => UsedSource[]
 }
 
@@ -77,9 +82,47 @@ export function createAskSources(deps: {
     return matchesOf(topicsIn(layers, unit.area), known)
   }
 
+  const message = db.prepare(
+    `SELECT t.body, f.sender, f.from_me FROM message_facts f
+     JOIN document_text t ON t.sha256 = f.sha256 WHERE f.sha256 = ?`
+  )
+
   /**
-   * How the model may read an item that is open at this level. A text is one of a day's, and `own`
-   * holds what the others of that day give away.
+   * Each message of a day of texts, by its own words, as the reader may have it. What is hidden is
+   * looked for in the whole day, as it is where the day is given as one: one message asks for the
+   * password and the next one holds nothing but it.
+   */
+  function messagesOf(
+    unit: AccessUnit,
+    options: MaskOptions
+  ): ReadonlyMap<string, string> {
+    let day = ""
+    const parts = unit.sources.flatMap((sha256) => {
+      const row = message.get(sha256)
+      // No more of a day is read than in any other tool.
+      if (row === undefined || day.length > MAX_TEXT) return []
+      const body = String(row["body"])
+      const by =
+        row["from_me"] === 1 ? "Owner" : String(row["sender"] ?? "Someone")
+      day += `${by}: `
+      const start = day.length
+      day += `${body}\n`
+      return [{ body, start, end: start + body.length }]
+    })
+    const shown = new Map<string, string>()
+    maskParts(day, parts, options).forEach((segments, i) => {
+      const { body = "" } = parts[i] ?? {}
+      const text = maskedText(segments)
+      // The same words said twice are shown the way that shows less.
+      const other = shown.get(body)
+      if (other === undefined || !other.includes(HIDDEN)) shown.set(body, text)
+    })
+    return shown
+  }
+
+  /**
+   * How the model may read an item that is open at this level. `own` holds what the rest of its thread
+   * gives away, or for a text the days around it.
    */
   function viewOf(
     unit: AccessUnit,
@@ -100,23 +143,39 @@ export function createAskSources(deps: {
           ? unit.place
           : ""
     const people = !hide.includes("people") && !hide.includes("contact")
+    const options = (): MaskOptions => ({
+      hide,
+      names,
+      terms,
+      flags,
+      given: [...own, ...given],
+    })
     const shown = (text: string, under?: string): string => {
-      const options = {
-        names,
-        terms,
-        flags,
-        given: [...own, ...given],
-        ...(under === undefined ? {} : { under }),
-      }
       const hidden = (value: string, kinds: typeof hide): string =>
-        maskedText(maskText(value, { ...options, hide: kinds }))
+        maskedText(
+          maskText(value, {
+            ...options(),
+            hide: kinds,
+            ...(under === undefined ? {} : { under }),
+          })
+        )
       if (when || unit.place === undefined) return hidden(text, hide)
       // A password goes first: with a place taken out of it, nobody could tell the rest for one.
       const placeless = withoutPlace(hidden(text, []), unit.place)
       return withoutPlace(hidden(placeless, hide), unit.place)
     }
+    let texts:
+      { given: typeof given; shown: ReadonlyMap<string, string> } | undefined
+    const shownText = (body: string): string => {
+      // What the other items give away is known only once all of them were found.
+      if (texts?.given !== given)
+        texts = { given, shown: messagesOf(unit, options()) }
+      return texts.shown.get(body) ?? HIDDEN
+    }
     return {
       item(whole) {
+        if (unit.ref.kind === "texts")
+          return { title: "", text: shownText(whole.text) }
         // No password is looked for past what is read of a text, so nothing past it is given.
         const title = readOf(whole.title)
         return {
@@ -151,7 +210,13 @@ export function createAskSources(deps: {
     const held = wordsHeld(words, {
       // The search also finds a mail by who is on it.
       names: view
-        .person([unit.who ?? "", ...unit.names].join("\n"))
+        .person(
+          [
+            unit.who ?? "",
+            // It is told of a group by nothing the party is given.
+            ...unit.names.filter((name) => name !== unit.groupName),
+          ].join("\n")
+        )
         .replaceAll(HIDDEN, " "),
       text: `${title}\n${text}`,
     })
@@ -259,7 +324,15 @@ export function createAskSources(deps: {
       const items = new Set(
         documents.flatMap((sha256) => itemOf.get(sha256) ?? [])
       )
-      return [...items].flatMap((item) => facts.get(item) ?? [])
+      const named = new Set<string>()
+      return [...items].flatMap((item) => {
+        const source = facts.get(item)
+        if (source === undefined) return []
+        const { names = [], ...rest } = source
+        const fresh = names.filter((name) => !named.has(name))
+        for (const name of fresh) named.add(name)
+        return [{ ...rest, ...(fresh.length === 0 ? {} : { names: fresh }) }]
+      })
     },
   }
 }

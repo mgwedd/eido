@@ -762,8 +762,12 @@ describe("invariant: an approval counts for a day", () => {
 })
 
 describe("POST /approvals/:id/again", () => {
-  const lapsed = async (intent = email(), ms = 7 * DAY) => {
-    const id = waiting(intent)
+  const lapsed = async (
+    intent = email(),
+    ms = 7 * DAY,
+    extra: Partial<ProposeInput> = {}
+  ) => {
+    const id = waiting(intent, extra)
     wait(ms)
     await back()
     expireAllLapsed(s.db, Date.now())
@@ -904,7 +908,7 @@ describe("POST /approvals/:id/again", () => {
       conversation: CHAT_A,
       to: "ada@example.invalid",
     })
-    const id = await lapsed(text, 2 * DAY)
+    const id = await lapsed(text, 2 * DAY, { messages: {} })
     expect((await again(id)).status).toBe(503)
     let conversations = CONVERSATIONS.slice(1)
     state = {

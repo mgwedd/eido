@@ -33,6 +33,8 @@ export type AccessPlace = {
    * a part of that item would.
    */
   partOf?: string
+  /** The conversation a mail answers, by the email that opened it, once eido is sure that it does. */
+  conversation?: string
 }
 
 export type AccessDecision = AccessLevel & {
@@ -48,6 +50,14 @@ export const TOPIC_CLOSES = 40
 export const areaThing = (area: AccessArea): string => `area:${area}`
 export const itemThing = (area: AccessArea, id: string): string =>
   `item:${area}:${id}`
+
+/**
+ * The replies to one email the owner approved (ADR 0026), by that email's id. Closer than its area,
+ * and neither closer nor wider than a person, a kind of sender or a topic, so there the more private
+ * one wins. The gate draws it from the signed email. It is never stored with the owner's rules, whose
+ * schema does not take it.
+ */
+export const conversationThing = (id: string): string => `conversation:${id}`
 
 /** A group on its own, in one area, or a topic together with who it is from. */
 export function groupThing(
@@ -70,6 +80,7 @@ export const seriesOf = (area: AccessArea, id: string): string | undefined =>
 export type AccessThing =
   | { kind: "area"; area: AccessArea }
   | { kind: "item"; area: AccessArea; id: string }
+  | { kind: "conversation"; area: "email"; id: string }
   | { kind: "group"; area?: AccessArea; ids: string[] }
 
 const areaNamed = (name: string | undefined) =>
@@ -91,6 +102,7 @@ export function parseThing(thing: string): AccessThing | undefined {
       ? undefined
       : { kind, area, id: rest.slice(cut + 1) }
   }
+  if (kind === "conversation") return { kind, area: "email", id: rest }
   if (kind !== "group") return undefined
   const slash = rest.indexOf("/")
   const ids = rest.slice(slash + 1).split("+")
@@ -152,6 +164,7 @@ const lower = (a: AccessAct, b: AccessAct): AccessAct => (a < b ? a : b)
 type Drawn = {
   line: GateAccessLine
   item?: string
+  conversation?: string
   /** The line names this area itself, rather than counting in every one. */
   own: boolean
   topic?: string
@@ -213,6 +226,8 @@ function drawnIn(
     if (thing.kind === "area") return thing.area === area ? [base] : []
     if (thing.kind === "item")
       return thing.area === area ? [{ ...base, item: thing.id }] : []
+    if (thing.kind === "conversation")
+      return thing.area === area ? [{ ...base, conversation: thing.id }] : []
     if (thing.area !== undefined && thing.area !== area) return []
     const groups = thing.ids.map((id) => known.get(id))
     const drawn: Drawn = { ...base, own: thing.area !== undefined }
@@ -233,10 +248,17 @@ function drawnIn(
 function closer(a: Drawn, b: Drawn): boolean {
   if (a.item !== undefined || b.item !== undefined)
     return a.item !== undefined && b.item === undefined
+  if (b.conversation !== undefined && a.conversation !== b.conversation)
+    return false
   if (b.topic !== undefined && a.topic !== b.topic) return false
   const named = b.kind && a.who !== undefined && !a.kind
   if (b.who !== undefined && a.who !== b.who && !named) return false
-  if (a.topic === b.topic && a.who === b.who) return a.own && !b.own
+  if (
+    a.topic === b.topic &&
+    a.who === b.who &&
+    a.conversation === b.conversation
+  )
+    return a.own && !b.own
   return true
 }
 
@@ -258,6 +280,11 @@ function matched(lines: readonly Drawn[], place: AccessPlace): Matched[] {
   const found: Matched[] = []
   for (const drawn of lines) {
     if (drawn.item !== undefined && drawn.item !== place.item) continue
+    if (
+      drawn.conversation !== undefined &&
+      drawn.conversation !== place.conversation
+    )
+      continue
     const how = Math.min(sure(drawn.topic), sure(drawn.who))
     if (how >= TOPIC_CLOSES)
       found.push({ drawn, strong: how >= TOPIC_OPENS && !drawn.closes })
@@ -525,6 +552,8 @@ function placesFor(
   if (parsed.kind === "area") return [{ area: parsed.area, groups: [] }]
   if (parsed.kind === "item")
     return [{ area: parsed.area, groups: [], item: parsed.id }]
+  if (parsed.kind === "conversation")
+    return [{ area: parsed.area, groups: [], conversation: parsed.id }]
   return ACCESS_AREAS.filter(
     (area) =>
       (parsed.area === undefined || parsed.area === area) &&
@@ -621,6 +650,7 @@ function gives(half: Half, a: GateAccessLine, b: GateAccessLine): boolean {
 const covers = (a: Drawn, b: Drawn): boolean =>
   (a.topic === undefined || a.topic === b.topic) &&
   (a.who === undefined || a.who === b.who) &&
+  (a.conversation === undefined || a.conversation === b.conversation) &&
   (a.item === undefined || a.item === b.item)
 
 /**

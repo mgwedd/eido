@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AccessEditor } from "../components/access/access-editor"
+import { NameForm } from "../components/inbox/change-sentence"
 import { KeyForm } from "../components/inference-key-form"
 import { ProtonDriveView } from "../components/proton-drive-view"
 import { QueueEditForm } from "../components/queue-edit-sheet"
@@ -81,6 +82,23 @@ test("an edited proposal, until it is as it was", async () => {
   type(`[id="${title ?? ""}"]`, "Pay the rent")
   expect(unsaved.size).toBe(1)
   type(`[id="${title ?? ""}"]`, "Pay rent")
+  expect(unsaved.size).toBe(0)
+})
+
+test("a name being typed for a group of mail, until it is as it was", async () => {
+  await show(
+    <NameForm
+      label="Group name"
+      initial="Receipts"
+      problem={() => undefined}
+      onSave={() => undefined}
+      onCancel={() => undefined}
+    />
+  )
+  expect(unsaved.size).toBe(0)
+  type("input", "Bills")
+  expect(unsaved.size).toBe(1)
+  type("input", "Receipts")
   expect(unsaved.size).toBe(0)
 })
 

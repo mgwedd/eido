@@ -14,6 +14,13 @@ export const FULL_INTENTS = {
       { domain: "yard.example.invalid", kind: "business" },
       { domain: "mail.example.invalid", kind: "provider" },
     ],
+    replies: { see: 45, hide: ["numbers", "amounts"], days: 21 },
+    answers: {
+      conversation: "11111111-1111-4111-8111-111111111111",
+      messageId: "<second@yard.example.invalid>",
+      references: ["<first@yard.example.invalid>"],
+      threadId: "18f0a1",
+    },
     args: {
       to: ["dana@yard.example.invalid", "kai@yard.example.invalid"],
       cc: ["copy@mail.example.invalid"],
@@ -81,6 +88,27 @@ export const FULL_INTENTS = {
     sensitivity: "sensitive",
     connector: "gmail",
     args: { messageIds: ["message-18"], read: false },
+  },
+  "email.sort": {
+    kind: "email.sort",
+    sensitivity: "sensitive",
+    connector: "gmail",
+    args: {
+      listSha256: MESSAGE_SHA,
+      count: 4_812,
+      groups: [
+        {
+          name: "Harbour news",
+          count: 2_900,
+          change: { to: "archive", label: "Reading", read: true },
+        },
+        {
+          name: "Chandler receipts",
+          count: 1_912,
+          change: { to: "folder", folder: "Paperwork", read: false },
+        },
+      ],
+    },
   },
   "email.trash": {
     kind: "email.trash",
@@ -276,10 +304,11 @@ export const FULL_INTENTS = {
     kind: "messages.send",
     sensitivity: "sensitive",
     args: {
-      conversation: "iMessage;-;+15550100",
+      conversation: "SMS;-;+15550100",
       to: "+15550100",
       service: "SMS",
       text: "Running ten minutes late.",
+      name: "Sam Rivera",
     },
   },
   "confirm.field": {

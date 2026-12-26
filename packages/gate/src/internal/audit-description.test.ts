@@ -88,6 +88,30 @@ describe("describeIntent", () => {
     expect(describeIntent(json(sample(kind)))).toBe(sentence)
   })
 
+  it.each([
+    [undefined, "Cleared 4,812 emails in Proton Mail"],
+    [
+      '{"done":4800,"skipped":{"gone":12}}',
+      "Cleared 4,800 emails in Proton Mail",
+    ],
+    ['{"done":1}', "Cleared 1 email in Proton Mail"],
+    ["not json", "Cleared 4,812 emails in Proton Mail"],
+    [
+      '{"done":10,"partly":6,"skipped":{"refused":6}}',
+      "Cleared 10 emails in Proton Mail",
+    ],
+    [
+      '{"done":0,"partly":6,"skipped":{"refused":6}}',
+      "Changed 6 emails in Proton Mail, and moved none",
+    ],
+  ])("counts what a cleared inbox came to, from %s", (result, sentence) => {
+    const intent = {
+      ...sample("email.sort", { count: 4812 }),
+      connector: "proton-mail",
+    }
+    expect(describeIntent(json(intent), result)).toBe(sentence)
+  })
+
   it("returns undefined for text that is not an intent", () => {
     expect(describeIntent("not json")).toBeUndefined()
     expect(describeIntent(json({ kind: "email.archive" }))).toBeUndefined()
@@ -132,6 +156,12 @@ describe("describeTransition", () => {
       "system",
       "reminder_completed",
       "Already done in Apple Reminders, so eido let it go",
+    ],
+    [
+      "rejected",
+      "system",
+      "sort_replaced",
+      "Replaced by a newer choice of what to clear",
     ],
     [
       "rejected",

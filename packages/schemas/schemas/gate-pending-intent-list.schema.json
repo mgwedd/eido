@@ -118,6 +118,12 @@
             "required": ["start", "end", "allDay"],
             "additionalProperties": false
           },
+          "connector": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The mail connection an inbox clearing (`email.sort`) is for, projected from the stored payload, since one can wait for each. Absent for every other kind. Sent by the phone listener only."
+          },
           "thingsTodoId": {
             "type": "string",
             "minLength": 1,

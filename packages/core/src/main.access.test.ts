@@ -3,8 +3,16 @@ import { createServer } from "node:http"
 import type { Server, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { validateGateAssistantLookFacts } from "@eido/schemas"
-import type { GateAccessInForce, GateAssistantWorkPoll } from "@eido/schemas"
+import {
+  validateGateAssistantChanges,
+  validateGateAssistantLookFacts,
+  CLOSED_RULES,
+} from "@eido/schemas"
+import type {
+  GateAccessInForce,
+  GateAssistantWorkPoll,
+  GateMessagesSyncPage,
+} from "@eido/schemas"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ownerFetch, serveSignedIn } from "./api/session.test-support"
 import { layer, line, topicGroup } from "./access/access.test-support"
@@ -14,6 +22,7 @@ import {
   recordSentMail,
   recordSentSenders,
 } from "./connectors/mail/sent"
+import { MIRA_CHAT, text } from "./connectors/messages/messages.test-support"
 import { mail, sha } from "./context/context.test-support"
 import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
@@ -52,13 +61,18 @@ afterEach(async () => {
   gate = undefined
   model = undefined
   small = undefined
+  vi.restoreAllMocks()
   rmSync(dir, { recursive: true, force: true })
 })
 
 /** A gate that answers a work poll when the test gives it one, and keeps core's answers. */
-async function startGate() {
+async function startGate(
+  texts?: () => GateMessagesSyncPage,
+  rules: () => GateAccessInForce = () => EVERYTHING_OPEN
+) {
   const answers = new Map<string, unknown>()
   const seen: string[] = []
+  const sent: unknown[] = []
   let waiting: ServerResponse | undefined
   const server: Server = createServer((request, response) => {
     let body = ""
@@ -77,8 +91,34 @@ async function startGate() {
         response.end("{}")
         return
       }
+      if (path === "/messages/sync" && texts !== undefined) {
+        response.end(JSON.stringify(texts()))
+        return
+      }
+      if (path === "/connector-health" && texts !== undefined) {
+        response.end(
+          JSON.stringify({
+            connectors: [
+              { name: "messages", health: "healthy", consecutiveFailures: 0 },
+            ],
+          })
+        )
+        return
+      }
       if (path === "/access/rules") {
-        response.end(JSON.stringify(EVERYTHING_OPEN))
+        response.end(JSON.stringify(rules()))
+        return
+      }
+      if (path === "/inference/outside") {
+        sent.push(JSON.parse(body))
+        response.end(
+          JSON.stringify({
+            status: "answered",
+            text: "At noon [M1].",
+            model: "model-a",
+            standIns: [],
+          })
+        )
         return
       }
       if (path === "/inference/capabilities") {
@@ -99,6 +139,7 @@ async function startGate() {
   return {
     socketPath,
     seen,
+    sent,
     async poll({ jobs = [], ...rest }: Poll): Promise<void> {
       await vi.waitFor(() => expect(waiting).toBeDefined(), 10_000)
       const response = waiting
@@ -119,7 +160,7 @@ async function startGate() {
 }
 
 const jobId = (n: number): string =>
-  `00000000-0000-4000-8000-00000000000${String(n)}`
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 
 /** What llama-server sends for a judgement: each token with its probability. */
 function judged(words: Record<string, ["yes" | "no", number]>): StubReply {
@@ -138,8 +179,12 @@ const summary = (text: string): StubReply => ({
   deltas: [JSON.stringify({ summary: text })],
 })
 
-async function start(replies: StubReply[]) {
-  gate = await startGate()
+async function start(
+  replies: StubReply[],
+  ...answers: Parameters<typeof startGate>
+) {
+  const [texts] = answers
+  gate = await startGate(...answers)
   model = await startStubModelServer({ contextTokens: 8192, replies })
   // What a reader outside the Mac may get is always written by the main model.
   small = await startStubModelServer({ contextTokens: 8192, replies })
@@ -150,6 +195,10 @@ async function start(replies: StubReply[]) {
     EIDO_LLAMA_HOST: "127.0.0.1",
     EIDO_LLAMA_PORT: new URL(model.url).port,
     EIDO_LLAMA_SMALL_PORT: new URL(small.url).port,
+    // On a Mac the parser would first prepare its folder with tools only a Mac has.
+    ...(texts === undefined
+      ? {}
+      : { EIDO_PARSER_SOCKET: join(dir, "parser.sock") }),
   }
   const config = dataPlaneConfig(env)
   plane = runDataPlane(config, env)
@@ -225,7 +274,11 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
       },
     ],
   })
-  expect(await run.gate.answer(jobId(1))).toMatchObject({
+  const looked = (await run.gate.answer(jobId(1))) as {
+    items: { version: string }[]
+  }
+  const version = looked.items[0]?.version ?? ""
+  expect(looked).toMatchObject({
     items: [
       {
         id: sha("a"),
@@ -243,7 +296,7 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
           items: [
             {
               id: sha("a"),
-              version: sha("a"),
+              version,
               part: "summary",
               cap: 80,
               hide: ["sensitive"],
@@ -256,10 +309,83 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
   expect(await run.gate.answer(jobId(2))).toMatchObject({
     items: [{ about: "Plot", summary: "A plot inspection is booked." }],
   })
+  // Texts are closed, and a mail names nobody to text.
+  await run.gate.poll({
+    jobs: [
+      {
+        id: jobId(5),
+        job: {
+          kind: "text_target",
+          item: sha("a"),
+          party: "claude",
+          layers: access.layers,
+        },
+      },
+    ],
+  })
+  expect(await run.gate.answer(jobId(5))).toEqual({})
   expect(run.model.completions()).toHaveLength(2)
   expect(small?.completions()).toEqual([])
   // The rules let another AI read all of it, and still none was asked to judge or sum it up.
   expect(run.gate.seen).not.toContain("POST /inference/outside")
+}, 30_000)
+
+it("answers changes from its own list, their texts, and how far the sources are", async () => {
+  const run = await start([])
+  const rules = { layers: [layer([line("area:email", 100)])], terms: [] }
+  let id = 0
+  const ask = async (job: GateAssistantWorkPoll["jobs"][number]["job"]) => {
+    id += 1
+    await run.gate.poll({ jobs: [{ id: jobId(id), job }], access: rules })
+    return run.gate.answer(jobId(id))
+  }
+  const changes = async (from: { feed?: string; after?: number } = {}) => {
+    const { after, ...feed } = from
+    const answer = validateGateAssistantChanges(
+      await ask({
+        kind: "changes",
+        ...feed,
+        areas: [{ area: "email", ...(after === undefined ? {} : { after }) }],
+        days: 30,
+        limit: 10,
+        party: "claude",
+        layers: [CLOSED_RULES],
+      })
+    )
+    if (!answer.ok) throw new Error(answer.errors.join("; "))
+    const [email] = answer.value.areas
+    if (email === undefined) throw new Error("no answer for email")
+    return { feed: answer.value.feed, ...email }
+  }
+  const start0 = await changes()
+  expect(start0.items).toEqual([])
+  store(run.plane.db, letter("a", BODY))
+  const first = await changes({ feed: start0.feed, after: start0.upTo })
+  expect(first.items.map((item) => item.id)).toEqual([sha("a")])
+  expect(
+    await ask({
+      kind: "look_texts",
+      items: [
+        {
+          id: sha("a"),
+          version: first.items[0]?.fact?.version ?? "",
+          part: "every",
+          cap: 0,
+          hide: [],
+        },
+      ],
+    })
+  ).toMatchObject({ items: [{ id: sha("a"), text: BODY }] })
+  const second = await changes({ feed: first.feed, after: first.upTo })
+  expect(second.items).toEqual([])
+  // This gate has no connector, so no source of core's was ever read.
+  expect(await ask({ kind: "sources" })).toEqual({ sources: [] })
+  run.plane.db.exec(
+    "INSERT INTO sync_runs (connector, started_at) VALUES ('things', '2030-01-01T00:00:00.000Z')"
+  )
+  expect(await ask({ kind: "sources" })).toEqual({
+    sources: [{ connector: "things", areas: ["todos"], syncing: true }],
+  })
 }, 30_000)
 
 it("counts a mail in the sent folder as the owner's only once the gate says it is", async () => {
@@ -384,4 +510,119 @@ it("serves the test bench and the password notice, and logs neither text", async
   const log = readFileSync(run.config.logPath, "utf8")
   expect(log).toContain("/access/try")
   expect(log).not.toMatch(/Maple7Lantern|inspection/)
+}, 30_000)
+
+it("invariant: gives no text until a sync ran under the choice the gate says is in force", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+  const [before, after] = ["a", "b"].map((letter) => letter.repeat(64))
+  let choice = before ?? ""
+  const run = await start([], () => ({
+    choice,
+    conversations: [MIRA_CHAT],
+    messages: [text("m1", new Date().toISOString(), "Lunch at noon?")],
+    nextCursor: { rowid: 1, changedAt: "0" },
+    more: false,
+  }))
+  const syncs = () =>
+    run.gate.seen.filter((path) => path === "POST /messages/sync").length
+  await vi.waitFor(() => expect(syncs()).toBeGreaterThan(0), 10_000)
+  let id = 10
+  const found = async (messages?: string) => {
+    id += 1
+    await run.gate.poll({
+      jobs: [
+        {
+          id: jobId(id),
+          job: {
+            kind: "look",
+            area: "texts",
+            days: 7,
+            limit: 5,
+            party: "claude",
+            layers: [layer([line("area:texts", 15)])],
+          },
+        },
+      ],
+      access: {
+        layers: [layer([line("area:texts", 15)])],
+        terms: [],
+        ...(messages === undefined ? {} : { messages }),
+      },
+    })
+    const checked = validateGateAssistantLookFacts(
+      await run.gate.answer(jobId(id))
+    )
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    return checked.value.items.length
+  }
+  await vi.waitFor(
+    () =>
+      expect(
+        run.plane.db.prepare("SELECT 1 FROM message_facts").all()
+      ).toHaveLength(1),
+    10_000
+  )
+  expect(await found()).toBe(0)
+  await vi.waitFor(async () => expect(await found(before)).toBe(1), 10_000)
+  // The owner changed what is open. What is stored may be closed now, so none of it is given, and
+  // core syncs at once and not at its next tick.
+  const ran = syncs()
+  choice = after ?? ""
+  expect(await found(after)).toBe(0)
+  await vi.waitFor(() => expect(syncs()).toBeGreaterThan(ran), 10_000)
+  await vi.waitFor(async () => expect(await found(after)).toBe(1), 10_000)
+}, 30_000)
+
+it("invariant: sends an outside AI no text until a sync ran under the choice in force", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+  const [before, after] = ["a", "b"].map((letter) => letter.repeat(64))
+  let choice = before ?? ""
+  const run = await start(
+    [
+      JSON.stringify({ route: "search", terms: ["lunch"], wants: "find" }),
+      "No match found.",
+    ].map((reply) => ({ deltas: [reply] })),
+    () => ({
+      choice: before ?? "",
+      conversations: [MIRA_CHAT],
+      messages: [text("m1", new Date().toISOString(), "Lunch at noon?")],
+      nextCursor: { rowid: 1, changedAt: "0" },
+      more: false,
+    }),
+    // The assistant is off here, so only the rules say which choice counts.
+    () => ({
+      layers: [layer([line("area:texts", 100, [], "anthropic")])],
+      terms: [],
+      messages: choice,
+    })
+  )
+  const api = await serveSignedIn(run.plane, run.config.api)
+  const ask = async () => {
+    const response = await ownerFetch(
+      `http://127.0.0.1:${String(api.port)}/ask`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question: "When is lunch?" }),
+      }
+    )
+    expect(response.status).toBe(200)
+  }
+  try {
+    await vi.waitFor(async () => {
+      await ask()
+      expect(run.gate.sent.length).toBeGreaterThan(0)
+    }, 20_000)
+    expect(run.gate.sent.at(-1)).toMatchObject({
+      messages: before,
+      items: [{ area: "texts" }],
+    })
+    // The owner changed what is open, and core has not read it again.
+    const sent = run.gate.sent.length
+    choice = after ?? ""
+    await ask()
+    expect(run.gate.sent).toHaveLength(sent)
+  } finally {
+    await api.close()
+  }
 }, 30_000)

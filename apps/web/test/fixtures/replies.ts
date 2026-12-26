@@ -3,6 +3,7 @@ import type {
   CoreApiMailList,
   CoreApiMailThread,
   CoreApiPreparedReplies,
+  CoreApiTextsWaiting,
   Intent,
 } from "@eido/schemas"
 import { reply, type Obligation } from "./ledger"
@@ -91,11 +92,104 @@ export const text = owes(
   [31],
   row(DOCS.text, "Avery Quinn", "Are you home tonight?", 22, {
     kind: "text",
+    chat: `iMessage;-;${TEXT}`,
     sender: { name: "Avery Quinn", address: TEXT },
     account: null,
     unread: null,
   })
 )
+
+export type Waiting = CoreApiTextsWaiting["conversations"][number]
+export type Brief = NonNullable<Waiting["brief"]>
+
+export const brief = (
+  topic: string | null,
+  summary: string,
+  over: Partial<Brief> = {}
+): Brief => ({
+  topic,
+  summary: [summary],
+  outOfDate: false,
+  injectionSuspected: false,
+  ...over,
+})
+
+/** A conversation with one person that asks nothing, unless told otherwise. */
+export const waitsFor = (
+  handle: string,
+  name: string | null,
+  day: number,
+  over: Partial<Waiting> = {}
+): Waiting => ({
+  chat: `iMessage;-;${handle}`,
+  documentId: id(handle.slice(-1)),
+  group: false,
+  title: null,
+  people: [{ handle, name }],
+  since: on(day),
+  newestAt: on(day),
+  seen: { at: on(day), rowid: day },
+  unanswered: 1,
+  asks: false,
+  brief: null,
+  preparation: "ready",
+  obligationId: null,
+  drafts: 0,
+  copyOnly: null,
+  live: null,
+  ...over,
+})
+
+/** The conversation of `text`, which has an owed reply. */
+export const averyText = waitsFor(TEXT, "Avery Quinn", 22, {
+  documentId: DOCS.text,
+  asks: true,
+  obligationId: 31,
+  drafts: 2,
+  brief: brief("Tonight", "Avery asks if you are home."),
+})
+/** Asked something too long ago for an owed reply, and is in nobody's contacts. */
+export const STRANGER = "+15550107"
+export const stranger = waitsFor(STRANGER, null, 5, {
+  asks: true,
+  unanswered: 3,
+  preparation: "preparing",
+})
+export const MIRA = "+15550108"
+export const mira = waitsFor(MIRA, "Mira Holt", 21, {
+  since: on(19),
+  unanswered: 2,
+  brief: brief("Hall booking", "The hall is booked for Saturday."),
+})
+export const club = waitsFor("+15550109", "Tobin Reyes", 20, {
+  chat: "iMessage;+;chat900",
+  group: true,
+  title: "Boat club",
+  people: [
+    { handle: "+15550109", name: "Tobin Reyes" },
+    { handle: MIRA, name: "Mira Holt" },
+  ],
+  copyOnly: "group",
+  brief: brief("Keys", "Tobin left the keys for you."),
+})
+
+export const waitingTexts = (
+  conversations: Waiting[] = [averyText, stranger, mira, club],
+  total = conversations.length
+): CoreApiTextsWaiting => ({ conversations, total })
+
+/** The row the mail list has for `conversation`, whose newest line is `line`. */
+export const personRow = (conversation: Waiting, line: string): Row => {
+  const [person] = conversation.people
+  return row(id("9"), person?.name ?? "Nobody", line, 1, {
+    kind: "text",
+    chat: conversation.chat,
+    sender: { name: person?.name ?? null, address: person?.handle ?? null },
+    date: conversation.newestAt,
+    account: null,
+    unread: null,
+  })
+}
 
 /** The ledger's side of `kai`, `marina` and `text`: when each message came. */
 export const ledger: Obligation[] = [
@@ -311,11 +405,11 @@ export const draftIntent = (body: string, to: string = KAI): Intent => ({
   args: { to: [to], subject: "Re: Dinner on Sunday", body },
 })
 
-export const textIntent = (body: string): Intent => ({
+export const textIntent = (body: string, to: string = TEXT): Intent => ({
   kind: "messages.send",
   args: {
-    conversation: `iMessage;-;${TEXT}`,
-    to: TEXT,
+    conversation: `iMessage;-;${to}`,
+    to,
     service: "iMessage",
     text: body,
   },

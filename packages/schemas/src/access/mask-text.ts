@@ -4,6 +4,33 @@
 /** A stretch of a text. */
 export type Span = { start: number; end: number }
 
+/** Letters of the scripts that put no space between two words, or join endings to a name. */
+const JOINED_SCRIPTS = [
+  "Han",
+  "Hira",
+  "Kana",
+  "Hang",
+  "Thai",
+  "Laoo",
+  "Khmr",
+  "Mymr",
+]
+  .map((script) => `\\p{scx=${script}}`)
+  .join("")
+const JOINED_LETTER = new RegExp(`[${JOINED_SCRIPTS}]`, "u")
+
+/**
+ * The pattern of a word that stands on its own: not inside a longer one, where its script or the
+ * one beside it has spaces to tell. `word` is the text that `pattern` finds.
+ */
+export function onItsOwn(word: string, pattern: string): string {
+  const other = `(?![${JOINED_SCRIPTS}])[\\p{L}\\p{N}]`
+  const letters = [...word]
+  const joins = (letter = "") => JOINED_LETTER.test(letter)
+  const before = joins(letters[0]) ? "" : `(?<!${other})`
+  return `${before}${pattern}${joins(letters.at(-1)) ? "" : `(?!${other})`}`
+}
+
 /** Every place a pattern finds. */
 export const placesOf = (text: string, pattern: RegExp): Span[] =>
   [...text.matchAll(pattern)].map(({ 0: match, index }) => ({
@@ -40,6 +67,7 @@ export function foldText(text: string): string {
   return text
     .normalize("NFKC")
     .replace(/[\u2028\u2029]/gu, "\n")
+    .replace(/(?![0-9])\p{Nd}/gu, plainDigit)
     .replace(INVISIBLE, "")
     .replace(/(?![0-9])\p{Nd}/gu, plainDigit)
 }

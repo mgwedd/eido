@@ -2,6 +2,7 @@ import type {
   AccessArea,
   AccessHide,
   AccessWhen,
+  EmailRepliesChoice,
   GateAccessGroup,
 } from "../generated/types"
 import { groupAreas, parseThing } from "./decide"
@@ -292,7 +293,8 @@ export function thingWords(
 ): string {
   if (thing === "dial") return "the main dial"
   const parsed = parseThing(thing.replace(/^(item:[a-z]+)$/, "$1:"))
-  if (parsed === undefined) return "an earlier rule"
+  if (parsed === undefined || parsed.kind === "conversation")
+    return "an earlier rule"
   const where = parsed.area === undefined ? "" : AREA_IN_WORDS[parsed.area]
   if (parsed.kind === "area") return `your rule for ${where}`
   if (parsed.kind === "item") return `your rule for one item in ${where}`
@@ -413,6 +415,25 @@ export function ruleSentence(
       }
     )
   return [...parts, { text: "." }]
+}
+
+/**
+ * What a party gets of the replies to one email, in the words of a rule's sentence: "Claude gets a
+ * short summary of the replies, for 30 days after it is sent, with amounts hidden."
+ */
+export function repliesSentence(
+  party: string,
+  { see, hide }: Pick<EmailRepliesChoice, "see" | "hide">,
+  time: string
+): string {
+  const name = ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? party
+  const gets = `${name} gets ${seeInWords(see, "email")}`
+  if (seeZone(see) === "nothing") return `${gets} from the replies.`
+  const hidden =
+    seeZone(see) === "count" || hide.length === 0
+      ? ""
+      : `, with ${hideInWords(hide)} hidden`
+  return `${gets} of the replies, ${time}${hidden}.`
 }
 
 export const sentenceText = (parts: readonly RulePart[]): string =>

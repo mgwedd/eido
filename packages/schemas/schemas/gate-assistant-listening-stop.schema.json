@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantListeningStop",
+  "description": "Body of POST /assistant/listening/stop on the phone listener: the conversation a remote assistant must stop hearing, or none for all of them (ADR 0026). It answers with what is left. Stopping only takes access away, so it needs no passkey.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  },
+  "additionalProperties": false
+}

@@ -31,6 +31,7 @@ import {
   validateCoreApiDefaultEntityRequest,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
+  validateCoreApiTextsClearRequest,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
@@ -87,6 +88,8 @@ import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
 import { HALF_UPDATED } from "./caller-role"
 import type { Admission, Caller } from "./caller-role"
+import { catchUpRoute } from "./catch-up-route"
+import type { CatchUpDeps } from "./catch-up-route"
 import {
   MAIL_ARCHIVE_PATH,
   MAIL_COUNT_PATH,
@@ -100,6 +103,13 @@ import {
   mailThreadRoute,
 } from "./mail-route"
 import type { MailDeps } from "./mail-route"
+import {
+  TEXTS_CLEAR_PATH,
+  TEXTS_WAITING_PATH,
+  textsClearRoute,
+  textsWaitingRoute,
+} from "./texts-route"
+import type { TextsDeps } from "./texts-route"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
 import { passwordTidyRoute } from "./password-tidy-route"
 import { THINGS_TODOS_PATH, thingsTodosRoute } from "./things-todos-route"
@@ -228,8 +238,9 @@ export interface ApiDeps {
   /** What core alone knows of the AIs outside eido it can ask. Absent, `/ask/readers` is not served. */
   askReaders?: CoreApiAskReaders
   /**
-   * Drafts one reply for an owed-reply obligation (`createReplyDrafter`). When absent (no model
-   * configured), `/replies/draft` and `/replies/prepared` are not served.
+   * Drafts one reply for an owed-reply obligation or an open text conversation
+   * (`createReplyDrafter`). When absent (no model configured), `/replies/draft` and
+   * `/replies/prepared` are not served.
    */
   draftReply?: ReplyDrafter
   /**
@@ -262,6 +273,10 @@ export interface ApiDeps {
   ) => Promise<AccessTryAnswer>
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
+  /** The text conversations that wait for the owner. When absent, `/texts/waiting` and `/texts/clear` are not served. */
+  texts?: TextsDeps
+  /** The catch-up: the whole inbox in groups, and clearing them. When absent, `/catch-up` is not served. */
+  catchUp?: CatchUpDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
   /** Told that the app reads its conversations, which it does when it opens. */
@@ -310,6 +325,7 @@ const STATUS: Record<ErrorCode, number> = {
   gate_unavailable: 503,
   gate_refused: 422,
   connector_paused: 409,
+  changed: 409,
   draft_exists: 409,
   no_draft: 422,
   unauthenticated: 401,
@@ -957,11 +973,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let result: ReplyDraftResult
       try {
-        result = await deps.draftReply(
-          validation.value.obligationId,
-          validation.value.body,
-          validation.value.send
-        )
+        result = await deps.draftReply(validation.value)
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "drafting is temporarily unavailable")
@@ -1052,6 +1064,14 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       if (!intent.ok) {
         return failure("invalid", "invalid input", {
           fields: toFieldErrors(intent.errors),
+        })
+      }
+      // Its groups and their names must be the ones core made, so only the catch-up proposes one.
+      if (intent.value.kind === "email.sort") {
+        return failure("invalid", "invalid input", {
+          fields: [
+            { field: "intent.kind", message: "is proposed by /catch-up/clear" },
+          ],
         })
       }
       const proposal: IntentProposal = {
@@ -1399,6 +1419,58 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await mailArchiveRoute(deps.mail, validation.value.address)
       if (result.ok) return json(result.body, 201)
       return failure(result.code, result.message)
+    }
+
+    if (path === TEXTS_WAITING_PATH && deps.texts !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(
+        await textsWaitingRoute(deps.texts, deps.now?.() ?? new Date())
+      )
+    }
+
+    if (path === TEXTS_CLEAR_PATH && deps.texts !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiTextsClearRequest(
+        await readJson(request)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      return json(
+        await textsClearRoute(
+          deps.texts,
+          validation.value,
+          deps.now?.() ?? new Date()
+        )
+      )
+    }
+
+    if (deps.catchUp !== undefined) {
+      const answer = await catchUpRoute(
+        deps.catchUp,
+        {
+          method,
+          path,
+          params: url.searchParams,
+          json: () => readJson(request),
+        },
+        deps.now?.() ?? new Date()
+      )
+      if (answer !== undefined) {
+        if (answer.ok) return json(answer.body, answer.status)
+        if (answer.allow !== undefined) return notAllowed(...answer.allow)
+        if (answer.issues !== undefined)
+          return failure("invalid", "invalid input", {
+            fields: toFieldErrors(answer.issues),
+          })
+        return failure(
+          answer.code,
+          answer.message,
+          answer.fields === undefined ? {} : { fields: answer.fields }
+        )
+      }
     }
 
     const mailSignalsMatch = MAIL_SIGNALS_PATH.exec(path)

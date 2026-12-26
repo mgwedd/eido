@@ -145,6 +145,7 @@ async function turn(options: Options): Promise<{
     outside: createAskOutside({
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      textsCurrent: () => true,
       gate: {
         rules: () =>
           Promise.resolve({

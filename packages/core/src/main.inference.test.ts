@@ -21,6 +21,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   MIRA,
+  MIRA_CHAT,
   syncTexts,
   text,
 } from "./connectors/messages/messages.test-support"
@@ -708,6 +709,7 @@ describe("prepared replies", () => {
   }, 30_000)
 
   const LADDER_REPLY = JSON.stringify({
+    topic: "The ladder",
     summary: ["Mira asks for the ladder."],
     ask: { text: "Bring the ladder", cite: "m1" },
     deadline: null,
@@ -756,6 +758,20 @@ describe("prepared replies", () => {
         },
         { timeout: 20_000, interval: 50 }
       )
+      const waiting = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/texts/waiting`
+      )
+      expect(await waiting.json()).toMatchObject({
+        conversations: [
+          {
+            chat: MIRA_CHAT,
+            brief: { topic: "The ladder" },
+            preparation: "ready",
+            drafts: 1,
+          },
+        ],
+        total: 1,
+      })
     } finally {
       await api.close()
     }

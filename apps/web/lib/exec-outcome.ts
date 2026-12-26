@@ -13,8 +13,8 @@ import { read, type Failure } from "@/lib/activity"
 /** How an approved write ended, with the meanings the gate gives it (GateDecisionResult.execution). */
 export type ExecutionOutcome = GateRetryResult["execution"]
 
-/** The outcomes that mean the write did not complete. `executed` is the only one that did. */
-export type NotRun = Exclude<ExecutionOutcome, "executed">
+/** The outcomes that mean the write did not complete. `running` may still. */
+export type NotRun = Exclude<ExecutionOutcome, "executed" | "running">
 
 /** The gate's route that runs an approved write again, with no new approval. */
 export const retryUrl = (intentId: string) =>
@@ -107,12 +107,17 @@ const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
 export const sendsEmail = (kind: string): boolean =>
   kind === "email.send" || kind === "email.reply" || kind === "email.forward"
 
-/** The banner for a decision reply, or null when the write ran or the reply says nothing about it. */
+/** The banner for a decision reply, or null when the write ran, still runs, or the reply says nothing about it. */
 export function queueBanner(
   execution: GateDecisionResult["execution"],
   kind: string
 ): { outcome: NotRun; text: string } | null {
-  if (execution === undefined || execution === "executed") return null
+  if (
+    execution === undefined ||
+    execution === "executed" ||
+    execution === "running"
+  )
+    return null
   return {
     outcome: execution,
     text:
@@ -134,6 +139,8 @@ export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   error: "eido could not try again. Open it again to see where it stands.",
 }
 
+/** A long write, such as clearing an inbox, goes on after the reply. */
+export const RUNNING_TEXT = "Approved. It is running now."
 export type RetryOutcome =
   | { status: "answered"; execution: ExecutionOutcome }
   | { status: "unauthenticated" }

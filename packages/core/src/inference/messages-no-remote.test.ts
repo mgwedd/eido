@@ -29,6 +29,8 @@ import type { InferenceRequest } from "./types"
 const SECRET = "the spare key sits under the third flowerpot"
 const SENDER = "+15555550123"
 const QUESTION = "Where is the spare key?"
+/** The choice of conversations in force, as the gate names it. */
+const CHOICE = "a".repeat(64)
 
 let db: DatabaseSync
 let entityId: string
@@ -67,7 +69,11 @@ const opening = (
 const NOT_TEXTS = ACCESS_AREAS.filter((area) => area !== "texts")
 
 /** Asks where the key is, with `reply` as the Mac's answer; `sent` is all the gate was handed. */
-async function askUnder(lines: GateAccessLine[], reply: string) {
+async function askUnder(
+  lines: GateAccessLine[],
+  reply: string,
+  current = true
+) {
   const sent: GateOutsideRequest[] = []
   const local: InferenceRequest[] = []
   const client = {
@@ -95,10 +101,15 @@ async function askUnder(lines: GateAccessLine[], reply: string) {
     outside: createAskOutside({
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      textsCurrent: () => current,
       gate: {
         rules: () => {
           rulesRead += 1
-          return Promise.resolve({ layers: [layer(lines)], terms: [] })
+          return Promise.resolve({
+            layers: [layer(lines)],
+            terms: [],
+            messages: CHOICE,
+          })
         },
         capabilities: () =>
           Promise.resolve({
@@ -207,5 +218,20 @@ describe("message material and an AI outside eido", () => {
     )
     expect(sent.map(({ party }) => party)).toEqual(["anthropic"])
     expect(JSON.stringify(sent)).toContain(SECRET)
+    // The gate checks that this is still the choice in force.
+    expect(sent[0]?.messages).toBe(CHOICE)
   })
+
+  test.each([undefined, "first", "only"] as const)(
+    "stays on the Mac until core has read the conversations the owner has open now (%s)",
+    async (when) => {
+      const { sent, result } = await askUnder(
+        opening(["texts"], when),
+        "no match found",
+        false
+      )
+      expect(sent).toEqual([])
+      expect(result.readBy).toBeUndefined()
+    }
+  )
 })

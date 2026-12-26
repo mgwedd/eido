@@ -53,6 +53,11 @@ export type AccessItem = {
   place?: string
   /** Its subject or title. */
   about?: string
+  /**
+   * The text it answers, which is never shown: "What is the gate code?" over a bare number is what
+   * says that the number is one.
+   */
+  answers?: string
   /** Its whole text, and a summary of it within `summaryCap`. */
   text?: string
   summary?: string
@@ -157,7 +162,7 @@ export function viewItem(
     ...(item.who === undefined ? [] : [item.who]),
   ]
   // A password that only one part gives away is hidden in all of them.
-  const { who = "", about = "" } = item
+  const { who = "", about = "", answers = "" } = item
   const options: MaskOptions = {
     hide: level.hide,
     names,
@@ -165,7 +170,10 @@ export function viewItem(
     item: [
       { text: who },
       { text: about, under: who },
-      { text: item.text ?? item.summary ?? "", under: `${who}\n${about}` },
+      {
+        text: item.text ?? item.summary ?? "",
+        under: `${who}\n${about}\n${answers}`,
+      },
     ],
   }
   // `when` stands for dates and places.
@@ -207,7 +215,7 @@ export function viewItem(
   })
   if (item.about !== undefined) view.about = shown(item.about, under(item.who))
   if (zone === "about") return view
-  const body = under(item.who, item.about)
+  const body = under(item.who, item.about, item.answers)
   if (zone === "every") {
     if (item.text !== undefined) view.text = shown(item.text, body)
     return view

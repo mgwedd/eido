@@ -20,6 +20,11 @@
       "pattern": "^\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])$",
       "description": "The owner's own date, which core alone knows: a question asked in the evening can be the next day's in UTC."
     },
+    "messages": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The hash of the choice of Messages conversations that core's texts are of (ADR 0017), sent with any text. The gate refuses a text without it, or once another choice is in force."
+    },
     "items": {
       "type": "array",
       "minItems": 1,
@@ -95,7 +100,7 @@
           },
           "names": {
             "type": "array",
-            "maxItems": 60,
+            "maxItems": 120,
             "items": {
               "type": "string",
               "minLength": 1,

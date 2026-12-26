@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCatchUpGroup",
+  "description": "One group of the catch-up: mail that is cleared the same way.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "What it is, in a word or two: Newsletters. The owner can change it."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "newsletters",
+        "notices",
+        "receipts",
+        "accounts",
+        "travel",
+        "events",
+        "social",
+        "shopping",
+        "label",
+        "people",
+        "replies",
+        "dates",
+        "starred",
+        "unsure",
+        "suspicious",
+        "recent"
+      ],
+      "description": "What eido sorted by. label: the owner's own label or folder."
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unread": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "on": {
+      "type": "boolean",
+      "description": "Whether Clear includes it. Groups eido is sure about start on; people, replies, dates, starred, recent, suspicious and unsure start off."
+    },
+    "change": {
+      "$ref": "mail-sort-change.schema.json"
+    },
+    "guessed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many of them the local model placed; facts placed the rest."
+    },
+    "senders": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "$ref": "core-api-catch-up-sender.schema.json"
+      }
+    },
+    "senderCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "examples": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "$ref": "core-api-catch-up-example.schema.json"
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of which messages are in the group. Clear sends it back, so what is proposed is what was shown."
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "kind",
+    "count",
+    "unread",
+    "on",
+    "change",
+    "guessed",
+    "senders",
+    "senderCount",
+    "examples",
+    "digest"
+  ],
+  "additionalProperties": false
+}

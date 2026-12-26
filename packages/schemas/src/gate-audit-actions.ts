@@ -16,10 +16,12 @@ const READS = {
   "messages.read.sync": "Messages",
   "messages.read.present": "which texts are still in Messages",
   "messages.read.conversations": "the conversation list in Messages",
+  "messages.read.people": "who your open conversations are with",
   "mail.read.folders": "Proton Mail folders",
   "mail.read.state": "Proton Mail for new mail",
   "mail.read.messages": "Proton Mail messages",
   "mail.read.flags": "the unread marks in Proton Mail",
+  "mail.read.entries": "who the messages in a Proton Mail folder are from",
   "apple.read.list_calendars": "Apple calendars",
   "apple.read.list_events": "Apple Calendar events",
   "apple.read.list_reminder_lists": "Apple reminder lists",
@@ -65,6 +67,8 @@ const LABELS = {
   "intent.edit_refused": "Your edit was refused",
   "intent.invalid": "Refused a suggestion that was not valid",
   "intent.undo": "Undid a change",
+  "mail.sort.list_saved": "Noted which emails you may clear",
+  "mail.sort.stopped": "You stopped clearing your inbox",
   "files.create.requested": "Started creating a file",
   "files.create.done": "Created a file",
   "files.create.refused": "File not created",
@@ -127,6 +131,17 @@ const LABELS = {
   "changes.many": "Many changes in a few minutes, so you were alerted",
   "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
+  "messages.sending_check.imessage":
+    "Checked sending texts: iMessage is signed in",
+  "messages.sending_check.sms": "Checked sending texts: SMS is set up",
+  "messages.sending_check.imessage_sms":
+    "Checked sending texts: iMessage and SMS are set up",
+  "messages.sending_check.not_allowed":
+    "Checked sending texts: the Mac does not allow it",
+  "messages.sending_check.no_account":
+    "Checked sending texts: Messages has no account signed in",
+  "messages.sending_check.failed":
+    "Checked sending texts: the check did not finish",
   "inference.routes.changed": "You changed which AI models are used",
   "inference.key.set": "You saved an AI model key",
   "inference.key.remove": "You removed an AI model key",
@@ -139,6 +154,9 @@ const LABELS = {
   "settings.tool_call.error": "A settings tool did not work for the chat",
   // Claude's access to eido.
   "assistant.access.changed": "You changed what Claude can do",
+  "assistant.replies.read": "Claude read replies to an email you approved",
+  "assistant.replies.steers":
+    "A reply Claude read looks written to steer it, so its emails wait for you",
   "assistant.link_token.issued": "Made a new link for Claude",
   "assistant.tool_call.ok": "Claude used eido",
   "assistant.tool_call.refused": "Refused a request from Claude",
@@ -146,6 +164,7 @@ const LABELS = {
   "assistant.tool_call.busy": "Claude was told to try again later",
   "assistant.tool_call.rate_limited": "Claude made too many requests",
   "assistant.tool_call.invalid_arguments": "Claude made a request wrongly",
+  "assistant.looked.changes": "Claude asked what changed since it last looked",
   // Signing in, passkeys and recovery.
   "session.created": "You signed in",
   "session.logged_out": "You signed out",
@@ -170,6 +189,12 @@ const LABELS = {
   "control.epoch_established": "Signed settings were started afresh",
   "control.keychain_locked": "The Mac's keychain was locked",
   "control.keychain_lock_cleared": "The Mac's keychain was unlocked",
+  // When eido was away.
+  "outage.stopped": "eido was stopped for a while",
+  "outage.mac_restarted": "eido was away while the Mac was off or restarting",
+  "outage.crashed": "eido stopped unexpectedly for a while",
+  "outage.mac_asleep": "eido was away while the Mac was asleep",
+  "outage.relay_unreachable": "Claude could not reach eido for a while",
   // Notifications.
   "push.registered": "Notifications were turned on for a device",
   "push.removed": "Notifications were turned off for a device",
@@ -261,8 +286,10 @@ const REASONS: Readonly<Record<string, string>> = {
   connector_open: "waiting before trying again after errors",
   connector_unavailable: "the connector is turned off or not set up",
   item_changed: "the item changed in Things since eido changed it",
+  mailbox_refused: "the mailbox refused it",
   missing_approval: "it was not approved",
   needs_passkey: "it takes your passkey",
+  nothing_to_undo: "there was nothing left to undo",
   no_full_disk_access: "the Mac does not allow it",
   outcome_unresolved: "an earlier try may have gone through",
   permission_denied: "the Mac does not allow it",

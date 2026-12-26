@@ -26,16 +26,18 @@ export type SyncStatusRecorder = {
 export function createSyncStatusBoard(now: () => Date = () => new Date()): {
   recorder: SyncStatusRecorder
   list: () => CoreApiConnectorSyncStatus["connectors"]
+  /** When a connector was last read to the end, also when a later run failed; null when never. */
+  syncedAt: (name: string) => string | null
 } {
   const rows = new Map<string, Row>()
+  const synced = new Map<string, string>()
   return {
     recorder: {
-      synced: (name) =>
-        rows.set(name, {
-          name,
-          outcome: "synced",
-          at: now().toISOString(),
-        }),
+      synced: (name) => {
+        const at = now().toISOString()
+        rows.set(name, { name, outcome: "synced", at })
+        synced.set(name, at)
+      },
       failed: (name, error) =>
         rows.set(name, {
           name,
@@ -45,5 +47,6 @@ export function createSyncStatusBoard(now: () => Date = () => new Date()): {
         }),
     },
     list: () => [...rows.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    syncedAt: (name) => synced.get(name) ?? null,
   }
 }

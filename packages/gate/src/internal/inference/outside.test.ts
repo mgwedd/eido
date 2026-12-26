@@ -16,12 +16,13 @@ import { verifyChain } from "../audit"
 import { canonicalize } from "../canonical"
 import { openControlDb } from "../control-db"
 import type { Reply } from "../http"
+import { choiceInForce } from "../messages/scope"
 import type { SensitivityConfig } from "../sensitivity"
 import {
   readShippedSensitivity,
   SENSITIVITY_DEFAULT_PATH,
 } from "../sensitivity"
-import { signedAccess } from "../test-fixtures"
+import { signedAccess, signedChoice } from "../test-fixtures"
 import type { HeadroomAddress } from "./headroom"
 import { closedPort, fakeHeadroom } from "./headroom.test-support"
 import type { FakeHeadroom } from "./headroom.test-support"
@@ -219,7 +220,14 @@ describe("invariant: without a rule nothing reaches an outside AI", () => {
       })
       for (const area of ["email", "texts", "calendar", "todos"] as const)
         expect(
-          refused(await call(ask(party, { items: [mail({ area })] })))
+          refused(
+            await call(
+              ask(party, {
+                items: [mail({ area })],
+                messages: choiceInForce(db),
+              })
+            )
+          )
         ).toEqual([403, "remote_refused", "not_open"])
       expect(sent).toEqual([])
       expect(rows(db)).toHaveLength(4)
@@ -253,6 +261,38 @@ describe("invariant: without a rule nothing reaches an outside AI", () => {
     )
     expect(refused(reply)[2]).toBe("not_open")
     expect(sent).toEqual([])
+  })
+
+  it("invariant: takes a text only under the choice of conversations in force", async () => {
+    const { call, sent, db } = rig({
+      rules: {
+        edition: 2,
+        lines: [
+          { party: "openai", thing: "area:email", see: 100, hide: [] },
+          { party: "openai", thing: "area:texts", see: 100, hide: [] },
+        ],
+      },
+      readingKey: (db) => {
+        if (closing) signedChoice(db, [])
+      },
+    })
+    let closing = false
+    signedChoice(db, ["chat-a"])
+    const earlier = choiceInForce(db)
+    const text = (messages?: string) =>
+      ask("openai", {
+        items: [mail(), mail({ tag: "M2", id: "text-1", area: "texts" })],
+        ...(messages === undefined ? {} : { messages }),
+      })
+    expect((await call(text(earlier))).status).toBe(200)
+    signedChoice(db, ["chat-b"])
+    for (const messages of [undefined, earlier])
+      expect(refused(await call(text(messages)))[2]).toBe("not_open")
+    // Also when it is closed while the key is read, and a mail needs no choice.
+    closing = true
+    expect(refused(await call(text(choiceInForce(db))))[2]).toBe("not_open")
+    expect((await call(ask("openai"))).status).toBe(200)
+    expect(sent).toHaveLength(2)
   })
 
   it("holds a line that closes one item or one sender under an open one", async () => {

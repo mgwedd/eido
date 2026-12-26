@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ChatShell } from "../components/chat-shell"
 import { clearUserCaches } from "../lib/clear-user-caches"
-import { saveMessagesDraft } from "../lib/messages-draft"
+import { readMessagesDraft, saveMessagesDraft } from "../lib/messages-draft"
 import {
   openedThing,
   THINGS,
@@ -14,6 +14,7 @@ import {
 } from "../lib/things"
 import { hashOf } from "./batch-gate-stub"
 import { accessView, passwordNotice, tryAnswer } from "./fixtures/access"
+import { listeningView } from "./fixtures/assistant-listening"
 import { chainOk, entry, intentRow } from "./fixtures/activity"
 import { modelList } from "./fixtures/admin-model"
 import { doctorMixed, running, stackAvailable } from "./fixtures/admin-status"
@@ -26,12 +27,14 @@ import {
   preparedFor as preparedFolders,
   signedRoots,
 } from "./fixtures/file-roots"
+import { inbox } from "./fixtures/inbox"
 import { capabilities } from "./fixtures/inference"
 import { bill, businesses, NOW, PROPERTY, reply } from "./fixtures/ledger"
 import {
-  entries as conversations,
+  data as conversations,
   pendingDraft,
   preparedFor as preparedList,
+  setup as messagesSetup,
 } from "./fixtures/messages"
 import {
   calendarToRental,
@@ -48,7 +51,15 @@ import {
   revokedPasskey,
 } from "./fixtures/settings"
 import { briefWith } from "./fixtures/today"
-import { kai, mailList, owes, preparedFor, thread } from "./fixtures/replies"
+import {
+  kai,
+  mailList,
+  owes,
+  preparedFor,
+  thread,
+  waitingTexts,
+  waitsFor,
+} from "./fixtures/replies"
 import { eventsReply } from "./fixtures/today-events"
 import { groceries, page, rent } from "./fixtures/transactions"
 import { serveAnswers, settled, type Answers } from "./thing-gate"
@@ -130,7 +141,9 @@ const ANSWERS: Answers = {
   "/api/gate/pass": passSet,
   "/api/gate/proton-drive": driveSet,
   "/api/gate/messages/conversations": conversations,
-  "/api/gate/messages/conversations/prepare": preparedList(pendingDraft),
+  "/api/gate/messages/conversations/prepare": () =>
+    preparedList(readMessagesDraft() ?? pendingDraft),
+  "/api/gate/messages/setup": messagesSetup(),
   "/api/core/obligations": ({ searchParams }: URL) => ({
     obligations: searchParams.has("direction")
       ? many(9, (id) => reply(id + 20))
@@ -143,6 +156,11 @@ const ANSWERS: Answers = {
     ...mailList,
     needsReply: many(9, (id) => owes([id + 20], kai.row)),
   },
+  "/api/core/texts/waiting": waitingTexts(
+    many(5, (index) =>
+      waitsFor(`+1555010${String(index)}`, `Person ${String(index)}`, 20)
+    )
+  ),
   "/api/core/mail/thread": thread,
   "/api/core/replies/prepared": ({ searchParams }: URL) => ({
     replies: [preparedFor(Number(searchParams.get("ids")))],
@@ -180,7 +198,10 @@ const ANSWERS: Answers = {
     entries: [intentRow, ...many(12, (index) => entry(100 - index))],
   },
   "/api/gate/audit/chain": chainOk,
+  "/api/core/catch-up": inbox(),
+  "/api/gate/mail/sort": { intentIds: [] },
   "/api/gate/access": accessView(),
+  "/api/gate/assistant/listening": listeningView(),
   "/api/gate/clean/saved": { shares: [] },
   "/api/core/access/try": tryAnswer(),
   "/api/core/profile": { profile: owner },
@@ -266,13 +287,17 @@ const SHOWS: Readonly<
   money: { shows: "Corner Market" },
   done: { shows: "waiting for you", full: "The record is complete" },
   chats: { shows: "Main chat" },
+  inbox: { shows: "4,812 to clear", full: "People" },
   access: { shows: "Main dial" },
   clean: { shows: "Find the details" },
   connections: { shows: "of 10 connected" },
   folders: { shows: "/Users/owner.example/Notes", full: "Add folder" },
   "folders-review": { shows: "/Users/owner.example/Notes" },
-  messages: { shows: "friend@example.invalid" },
-  "messages-review": { shows: "+1 555 0101" },
+  messages: {
+    shows: "3 chats open · sends over iMessage and SMS",
+    full: "Sam Rivera",
+  },
+  "messages-review": { shows: "Trip planning" },
   pass: { shows: "Work key" },
   passwords: { shows: "Garden papers" },
   drive: { shows: "Boat papers" },
@@ -331,11 +356,57 @@ describe("every thing, in the chat as it ships", slow, () => {
   )
 })
 
+const press = (kind: ThingKind, name: string) =>
+  settled(() => {
+    const found = [
+      ...(cardOf(kind)?.querySelectorAll<HTMLElement>("button") ?? []),
+    ].find(
+      (control) =>
+        control.getAttribute("aria-label") === name ||
+        control.textContent === name
+    )
+    if (found === undefined) throw new Error(`no "${name}" in ${text(kind)}`)
+    found.click()
+  })
+
+describe("Messages, in the chat as it ships", slow, () => {
+  test("a link that asks to check sending shows that step and checks nothing", async () => {
+    asked = serveAnswers({
+      ...ANSWERS,
+      "/api/gate/messages/setup": messagesSetup({
+        open: 0,
+        sending: "not_checked",
+      }),
+    })
+    await visit("/?open=messages&check=sending", "messages", "Check sending")
+    expect(text("messages")).toContain(
+      "The Mac will ask to let eido control Messages. Nothing is sent."
+    )
+    expect(asked.filter(({ url }) => url.includes("/messages/"))).toEqual([
+      { url: "/api/gate/messages/setup", method: "GET" },
+    ])
+  })
+
+  test("a second change is reviewed afresh, though the first review is still open", async () => {
+    await visit("/?open=messages&full=1", "messages", "Kim Osei")
+    await press("messages", "Review")
+    await loaded("messages-review", "Trip planning")
+    await press("messages-review", "Cancel")
+    await loaded("messages", "No changes")
+    await press("messages", "Kim Osei +15555550109")
+    await press("messages", "Review")
+    await loaded("messages-review", "Opens 1")
+    expect(layer()?.contains(cardOf("messages-review"))).toBe(true)
+    expect(text("messages-review")).toContain("Kim Osei+15555550109")
+    expect(text("messages-review")).not.toContain("Trip planning")
+  })
+})
+
 /** What a card says stands where its rows end, and the thing that holds the rest. */
 const MORE: readonly [ThingKind, string][] = [
   ["waiting", "2 more"],
   ["bills", "6 more"],
-  ["replies", "4 more"],
+  ["replies", "6 more"],
   ["documents", "3 more"],
   ["collections", "3 more"],
   ["money", "3 more"],

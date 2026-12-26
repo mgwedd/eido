@@ -1,24 +1,49 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiReplyDraftRequest",
-  "description": "Request body for POST /replies/draft (#540): draft one reply for the thread of an open owed-reply obligation (a Replies owed row from GET /obligations). With body, the owner's chosen text is proposed as it is and no model is called; without it, the model writes the draft. A text conversation takes only a body, and becomes one messages.send that waits for the owner's approval (#1420).",
-  "type": "object",
-  "properties": {
-    "obligationId": {
-      "type": "integer",
-      "minimum": 1
+  "description": "Request body for POST /replies/draft (#540): one reply, either for the thread of an open owed-reply obligation (obligationId) or for an open text conversation that owes none (chat). Exactly one of the two is given. With body, the owner's chosen text is proposed as it is and no model is called; without it, which only mail takes, the model writes the draft. A text conversation becomes one messages.send that waits for the owner's approval (#1420).",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "obligationId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "A Replies owed row from GET /obligations."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000,
+          "description": "The text of a prepared option from GET /replies/prepared, edited or not. Refused while it still holds a [[gap]], and with draft_exists while the thread has a live draft."
+        },
+        "send": {
+          "type": "boolean",
+          "description": "With body: send the text, not save it as a draft. Mail becomes one email.reply to the sender only, which waits for the owner's approval. A text conversation is always sent, so it makes no difference there. Refused without body."
+        }
+      },
+      "required": ["obligationId"],
+      "additionalProperties": false
     },
-    "body": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 20000,
-      "description": "The text of a prepared option from GET /replies/prepared, edited or not. Refused while it still holds a [[gap]], and with draft_exists while the thread has a live draft."
-    },
-    "send": {
-      "type": "boolean",
-      "description": "With body: send the text, not save it as a draft. Mail becomes one email.reply to the sender only, which waits for the owner's approval. A text conversation is always sent, so it makes no difference there. Refused without body."
+    {
+      "type": "object",
+      "properties": {
+        "chat": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[\\x21-\\x7e]+$",
+          "description": "The conversation's id, as GET /texts/waiting names it. One that is not open is not found, and a group is refused."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000,
+          "description": "The owner's own text, which is always sent and never saved. Refused with draft_exists while the conversation has a live draft."
+        }
+      },
+      "required": ["chat", "body"],
+      "additionalProperties": false
     }
-  },
-  "required": ["obligationId"],
-  "additionalProperties": false
+  ]
 }

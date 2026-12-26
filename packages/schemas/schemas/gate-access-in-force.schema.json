@@ -38,6 +38,11 @@
         "additionalProperties": false
       }
     },
+    "messages": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The hash of the owner's signed choice of Messages conversations in force (ADR 0017). Core gives nobody outside the Mac a text unless its last whole sync ran under this very choice. Left out when the choice does not verify, and then core gives none."
+    },
     "unasked": {
       "title": "GateUnaskedMail",
       "description": "The mails eido sent without the owner's passkey, so core never takes one of them in the sent folder as proof that the owner wrote to someone. Without this, or for a mail that core stored after `asOf`, core cannot tell and counts nobody as written to.",

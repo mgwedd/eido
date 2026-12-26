@@ -17,6 +17,7 @@ const STILL_RED: Readonly<Record<string, string>> = {
   "components/exact.tsx": "characters nobody can see, in a text to be signed",
   "components/injection-flag.tsx": "a text that tried to give instructions",
   "components/recovery-banner.tsx": "someone else may be taking the account",
+  "components/replies/row.tsx": "a text that tried to give instructions",
   "components/things/marks.tsx": "the mark for stopped",
   "components/trace-lines.tsx": "the mark of a ProblemLine",
 }

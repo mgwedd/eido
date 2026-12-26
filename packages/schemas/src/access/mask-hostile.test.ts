@@ -54,6 +54,8 @@ describe("a long text of near-matches", () => {
     // Sentences, letters, digits and signs.
     ".",
     "? ",
+    " ",
+    " \n",
     "Dr. ",
     "a",
     "a ",
@@ -91,6 +93,35 @@ describe("a long text of near-matches", () => {
     "https://abcdefgh-",
     "://a:b",
     "-----BEGIN AAA-----",
+    // The same in other languages, and in a conversation.
+    "passwort ",
+    "das passwort für ",
+    "passwort ist ",
+    `passwort ist falsch${".".repeat(60)}`,
+    `passwort${" ".repeat(60)}`,
+    `passwort a${GAP}`,
+    `passwort${"a".repeat(200)} `,
+    "contraseña del wifi es muy ",
+    "la clave ",
+    "a senha e ",
+    "x ist das neue passwort ",
+    "şifre",
+    "пароль это ",
+    "密码",
+    "密码是",
+    "密码是a ",
+    "パスワードはひま",
+    "비밀번호는 해 ",
+    "passwort \u201E",
+    "password (",
+    "wifi pass is ",
+    "Mira: ",
+    "Mira: a\n",
+    `${"a".repeat(199)}:`,
+    "Mira: what's the wifi password?\nTobin: sunflower\n",
+    "Mira: wifi password?\nTobin: a!b\n",
+    `Mira: wifi password?\nTobin: ${"ok ".repeat(50)}\n`,
+    "\u{1E950}",
     // The other kinds.
     "surgery. ",
     "a@",
@@ -196,7 +227,6 @@ describe("a long text of near-matches", () => {
     "abc-abc-",
     "login a / pw ",
     "login:/",
-    "passwort ",
     `passwort f\u00FCr das ${"a".repeat(38)} `,
     `passwort${GAP}`,
     "mot de passe : ",
@@ -240,16 +270,22 @@ describe("a long text of near-matches", () => {
     )
   })
 
-  it.each(["-- -- --", "'' '' ''", "a-- b-- c--"])(
-    "is read in time with a sender called %j",
-    { timeout: 60_000 },
-    (name) => {
-      for (const piece of ["-", "- ", "' ", "a-"])
-        readsInTime(repeated(piece), (text) =>
-          findPrivate(text, { ...options, names: [name] })
-        )
-    }
-  )
+  // Whoever sends a text also chooses the name they go by.
+  it.each([
+    "-- -- --",
+    "'' '' ''",
+    "a-- b-- c--",
+    ". . . zz",
+    "_ _ _ zz",
+    "a- -a a- -a zz",
+    "\u{1F43B} \u{1F43B} \u{1F43B} zz",
+    `${". ".repeat(500)}zz`,
+  ])("is read in time with a sender called %j", { timeout: 60_000 }, (name) => {
+    for (const piece of ["-", "- ", "' ", "a-", ". ", "_", "\u{1F43B} "])
+      readsInTime(repeated(piece), (text) =>
+        findPrivate(text, { ...options, names: [name] })
+      )
+  })
 
   it("is read in time: one key with a long tail", () => {
     readsInTime((size) => `sk-${"-".repeat(size)}at`, find)

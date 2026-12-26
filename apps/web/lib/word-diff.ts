@@ -4,8 +4,12 @@
 export type Piece = { text: string; changed: boolean }
 export type WordDiff = { before: Piece[]; after: Piece[] }
 
-/** Words and the runs of white space between them, so joining the pieces gives the text back. */
-const words = (text: string): string[] => text.match(/\s+|\S+/g) ?? []
+/**
+ * Words and the runs of white space between them, so joining the pieces gives the text back. The
+ * marks that isolate a name are no part of the word beside them.
+ */
+const words = (text: string): string[] =>
+  text.match(/\s+|[\u2068\u2069]|[^\s\u2068\u2069]+/g) ?? []
 
 /** Above this many word pairs the changed middle is marked whole, so odd input stays cheap. */
 const MAX_PAIRS = 250_000

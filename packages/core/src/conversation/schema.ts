@@ -70,6 +70,52 @@ export const CONVERSATION_TURN_ROUTE_SQL = `
 ALTER TABLE conversation_turns ADD COLUMN route TEXT CHECK (route IS NULL OR route IN ('search', 'read', 'propose', 'chat'));
 `
 
+// An answer that cites a text goes when that text is removed or edited, for it may quote it, a
+// one-time code included. The digest of its conversation goes too and is written again. No other turn
+// can be deleted. The statements at the end do this for what was removed or edited earlier: an answer
+// written after the last edit read the text as it is, and stays.
+export const CONVERSATION_REMOVED_TEXTS_SQL = `
+DROP TRIGGER conversation_turns_no_delete;
+CREATE TRIGGER conversation_turns_no_delete BEFORE DELETE ON conversation_turns
+WHEN NOT EXISTS (
+  SELECT 1 FROM json_each(OLD.sources_json) s
+  JOIN conversation_source_tags t ON t.conversation_id = OLD.conversation_id AND t.tag = s.value
+  JOIN document_heads h ON h.source = 'messages' AND h.source_ref = t.source_ref
+  WHERE h.sha256 IS NULL OR EXISTS (
+    SELECT 1 FROM documents d
+    WHERE d.source = 'messages' AND d.source_ref = h.source_ref AND d.sha256 <> h.sha256)
+)
+BEGIN SELECT RAISE(ABORT, 'conversation turns are immutable'); END;
+CREATE TRIGGER document_heads_removed_text AFTER UPDATE OF sha256 ON document_heads
+WHEN NEW.source = 'messages' AND (NEW.sha256 IS NULL OR NEW.sha256 IS NOT OLD.sha256)
+BEGIN
+  DELETE FROM conversation_digests WHERE conversation_id IN (
+    SELECT conversation_id FROM conversation_source_tags WHERE source_ref = NEW.source_ref);
+  DELETE FROM conversation_turns WHERE id IN (
+    SELECT c.id FROM conversation_source_tags t
+    JOIN conversation_turns c ON c.conversation_id = t.conversation_id
+    JOIN json_each(c.sources_json) s ON s.value = t.tag
+    WHERE t.source_ref = NEW.source_ref);
+END;
+UPDATE document_heads SET sha256 = NULL WHERE source = 'messages' AND sha256 IS NULL;
+CREATE TEMP TABLE edited_citations AS
+  SELECT t.conversation_id, t.tag, h.updated_at FROM conversation_source_tags t
+  JOIN document_heads h ON h.source = 'messages' AND h.source_ref = t.source_ref
+  WHERE h.sha256 IS NOT NULL AND EXISTS (
+    SELECT 1 FROM documents d
+    WHERE d.source = 'messages' AND d.source_ref = h.source_ref AND d.sha256 <> h.sha256);
+DELETE FROM conversation_digests WHERE EXISTS (
+  SELECT 1 FROM edited_citations e
+  WHERE e.conversation_id = conversation_digests.conversation_id
+    AND e.updated_at > conversation_digests.created_at);
+DELETE FROM conversation_turns WHERE EXISTS (
+  SELECT 1 FROM edited_citations e
+  JOIN json_each(conversation_turns.sources_json) s ON s.value = e.tag
+  WHERE e.conversation_id = conversation_turns.conversation_id
+    AND e.updated_at > conversation_turns.at);
+DROP TABLE edited_citations;
+`
+
 // The AIs outside eido that were sent items for an assistant turn, as the schema's `AskReader` in
 // JSON (ADR 0012): the one that wrote it, or null when a model on this Mac did, and a list of the
 // others, or null when there were none.

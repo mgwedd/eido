@@ -554,6 +554,47 @@ describe("maskText hides what the owner chose, and only that", () => {
     ).toBe("ask [hidden] about [hidden] keys")
   })
 
+  it.each([
+    ["J. Marsh", "J. Marsh: at six"],
+    ["Kit \u{1F43B}", "Kit \u{1F43B}: at six"],
+    ["\u{1F43B}", "\u{1F43B}: at six"],
+  ])("leaves no initial or emoji of %s readable", (name, text) => {
+    expect(mask(text, ["people"], [name])).toBe("[hidden]: at six")
+  })
+
+  it.each([
+    ["今天跟王小明吃饭", "王小明", "今天跟[hidden]吃饭"],
+    ["お母さんに会う", "お母さん", "[hidden]に会う"],
+    ["タナカさんと話す", "タナカ", "[hidden]さんと話す"],
+    ["어제 김미라가 왔어", "김미라", "어제 [hidden]가 왔어"],
+    ["Mira가 왔어", "Mira Holt", "[hidden]가 왔어"],
+    ["พบสมชายที่บ้าน", "สมชาย", "พบ[hidden]ที่บ้าน"],
+    ["Mirandola and mirage", "Mira", "Mirandola and mirage"],
+    ["анна и аннапурна", "Анна", "[hidden] и аннапурна"],
+  ])("finds a name in %s", (text, name, shown) => {
+    expect(mask(text, ["people"], [name])).toBe(shown)
+  })
+
+  it("finds a sensitive subject in a text without spaces", () => {
+    expect(
+      maskedText(
+        maskText("明天做手术。见", {
+          hide: ["sensitive"],
+          terms: { health: ["手术"] },
+        })
+      )
+    ).toBe("[hidden]")
+  })
+
+  it.each([
+    ["numbers", "بطاقة ٥٥٥٥ ٥٥٥٥ ٥٥٥٥ ٤٤٤٤", "بطاقة [hidden]"],
+    ["contact", "फ़ोन +४४ २० ७९४६ ०९५८", "फ़ोन [hidden]"],
+    ["contact", "tel. ۵۵۵-۰۱۴۲", "tel. [hidden]"],
+    ["amounts", "$٦٠ please", "[hidden] please"],
+  ] as const)("reads the digits of every script: %s", (kind, text, shown) => {
+    expect(mask(text, [kind]).normalize("NFC")).toBe(shown.normalize("NFC"))
+  })
+
   it("drops the whole sentence of a sensitive subject, not only the word", () => {
     expect(
       mask("Mom had knee surgery on Monday. Bring the cooler.", ["sensitive"])
@@ -597,6 +638,17 @@ describe("maskText hides what the owner chose, and only that", () => {
         .filter(({ from }) => from < raw.indexOf(" 555"))
         .map(({ kind, from, to }) => [kind, raw.slice(from, to)])
     ).toEqual([["secret", "Maple7Lantern 555-0142"]])
+  })
+
+  it("finds digits of two characters in place", () => {
+    // Digits outside the first plane, which fold to one character each.
+    const raw = "pin: \u{1E950}\u{1E954}\u{1E958}\u{1E952} ok"
+    expect(
+      privatePlaces(raw, { hide: [], terms }).map(({ from, to }) =>
+        raw.slice(from, to)
+      )
+    ).toEqual(["\u{1E950}\u{1E954}\u{1E958}\u{1E952}"])
+    expect(mask("\u{1E950}\u{1E954}\u{1E959}")).toBe("049")
   })
 
   it("says where each detail stands in the text as it was written", () => {

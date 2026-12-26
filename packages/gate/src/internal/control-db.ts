@@ -482,6 +482,91 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TRIGGER request_keys_no_delete BEFORE DELETE ON request_keys BEGIN SELECT RAISE(ABORT, 'request_keys is append-only'); END;
    ALTER TABLE intents ADD COLUMN event_start TEXT;
    CREATE INDEX intents_edited_from ON intents (edited_from) WHERE edited_from IS NOT NULL;`,
+  // What the catch-up call keeps between two calls (#1477). A bookmark is where one party's last read
+  // stopped: places in core's list of changes and keyed hashes of what it saw, under the hash of the
+  // token that party holds. `assistant_shown` says, by keyed hash, which items it was given and under
+  // the hash of which rules, so it is told that one is gone only when it knew of it. `outages` holds each time the gate was away, and
+  // `gate_awake` when it was last awake and whether it stopped on purpose. None holds any content.
+  `CREATE TABLE assistant_bookmarks (
+     token_hash TEXT PRIMARY KEY,
+     party      TEXT NOT NULL,
+     state_json TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   ) STRICT;
+   CREATE INDEX assistant_bookmarks_party ON assistant_bookmarks (party, created_at);
+   CREATE TABLE assistant_shown (
+     party      TEXT NOT NULL,
+     ref        TEXT NOT NULL,
+     rules_hash TEXT NOT NULL,
+     shown_at   TEXT NOT NULL,
+     PRIMARY KEY (party, ref)
+   ) STRICT;
+   CREATE TABLE assistant_change_key (
+     id  INTEGER PRIMARY KEY CHECK (id = 1),
+     key BLOB NOT NULL
+   ) STRICT;
+   CREATE TABLE outages (
+     id         INTEGER PRIMARY KEY,
+     started_at TEXT NOT NULL,
+     ended_at   TEXT NOT NULL,
+     reason     TEXT NOT NULL
+   ) STRICT;
+   CREATE TABLE gate_awake (
+     id      INTEGER PRIMARY KEY CHECK (id = 1),
+     at      TEXT NOT NULL,
+     stopped INTEGER NOT NULL CHECK (stopped IN (0, 1))
+   ) STRICT;`,
+  // The same index without the reads of who the open conversations are with, which follow every
+  // Messages sync, and one that finds the last check of sending without scanning the log.
+  `DROP INDEX audit_log_actions;
+   CREATE INDEX audit_log_actions ON audit_log (seq) WHERE action NOT IN (
+     'things.read.lists', 'things.read.items', 'things.read.projects', 'things.read.areas',
+     'things.read.tags', 'messages.read.sync', 'messages.read.present',
+     'messages.read.conversations', 'messages.read.people', 'mail.read.folders',
+     'mail.read.state', 'mail.read.messages', 'mail.read.flags', 'apple.read.list_calendars',
+     'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
+     'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
+     'egress_allowed');
+   CREATE INDEX audit_log_sending_check ON audit_log (seq)
+     WHERE action GLOB 'messages.sending_check.*';`,
+  // Clearing an inbox (email.sort). A list of messages is stored under the SHA-256 the owner signs.
+  // A run has one row, and one more for each message it reached: `n` is the message's place on the
+  // list, before_json what Undo needs of it. No address and no message id is in either.
+  `CREATE TABLE mail_sort_lists (
+     sha256    TEXT PRIMARY KEY,
+     list_json TEXT NOT NULL,
+     saved_at  TEXT NOT NULL
+   ) STRICT;
+   CREATE TABLE mail_sort_runs (
+     intent_id   TEXT PRIMARY KEY REFERENCES intents(id),
+     phase       TEXT NOT NULL CHECK (phase IN ('run', 'ended', 'undo')),
+     runner      TEXT NOT NULL,
+     paused      INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+     stop        INTEGER NOT NULL DEFAULT 0 CHECK (stop IN (0, 1)),
+     undo_groups INTEGER NOT NULL DEFAULT 0,
+     started_at  TEXT NOT NULL,
+     ended_at    TEXT,
+     counts_json TEXT
+   ) STRICT;
+   CREATE TABLE mail_sort_items (
+     intent_id   TEXT NOT NULL REFERENCES mail_sort_runs(intent_id),
+     n           INTEGER NOT NULL,
+     state       TEXT NOT NULL CHECK (state IN ('claimed', 'done', 'skipped', 'undo_aside', 'undone', 'undo_skipped')),
+     reason      TEXT,
+     before_json TEXT,
+     PRIMARY KEY (intent_id, n)
+   ) STRICT, WITHOUT ROWID;`,
+  // The same index without the reads of who a Proton folder's messages are from: a large inbox
+  // takes dozens of them.
+  `DROP INDEX audit_log_actions;
+   CREATE INDEX audit_log_actions ON audit_log (seq) WHERE action NOT IN (
+     'things.read.lists', 'things.read.items', 'things.read.projects', 'things.read.areas',
+     'things.read.tags', 'messages.read.sync', 'messages.read.present',
+     'messages.read.conversations', 'messages.read.people', 'mail.read.folders', 'mail.read.state', 'mail.read.messages',
+     'mail.read.flags', 'mail.read.entries', 'apple.read.list_calendars',
+     'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
+     'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
+     'egress_allowed');`,
   // The access rules decide what an AI outside eido reads (ADR 0012). A call's row says which one
   // was asked, what opened the items, how many there were and how many details were hidden.
   // A call has two rows: one with outcome `started`, written before anything is sent, and one that
@@ -508,11 +593,11 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE INDEX audit_log_actions ON audit_log (seq) WHERE action NOT IN (
      'things.read.lists', 'things.read.items', 'things.read.projects', 'things.read.areas',
      'things.read.tags', 'messages.read.sync', 'messages.read.present',
-     'messages.read.conversations', 'mail.read.folders', 'mail.read.state', 'mail.read.messages',
-     'mail.read.flags', 'apple.read.list_calendars', 'apple.read.list_events',
-     'apple.read.list_reminder_lists', 'apple.read.list_reminders', 'files.list', 'files.read',
-     'drive.list', 'drive.read', 'things.read.items.not_found', 'egress_allowed',
-     'inference.remote.ended');`,
+     'messages.read.conversations', 'messages.read.people', 'mail.read.folders', 'mail.read.state', 'mail.read.messages',
+     'mail.read.flags', 'mail.read.entries', 'apple.read.list_calendars',
+     'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
+     'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
+     'egress_allowed', 'inference.remote.ended');`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */

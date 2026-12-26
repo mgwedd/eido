@@ -111,6 +111,8 @@ export function findBackfillCandidates(
        -- Most of a large index came in longer ago, which this tells without a look at each row's
        -- extractions.
        WHERE (d.ingested_at >= $recent OR $since IS NOT NULL)
+       -- A text is never read for a bill, and there can be very many of them.
+       AND d.source <> 'messages'
        AND CASE
          WHEN NOT EXISTS (
            SELECT 1 FROM extractions e WHERE e.doc_id = d.sha256 AND e.schema = $schema

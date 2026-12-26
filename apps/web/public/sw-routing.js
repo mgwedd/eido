@@ -30,6 +30,8 @@ var SENSITIVE_SEGMENTS = [
   "permissions",
   // Who gets what, and the names, addresses and topics in it (ADR 0023).
   "access",
+  // Whose replies a remote assistant hears, and in which conversation (ADR 0026).
+  "listening",
   "control",
   // The password manager settings and item titles (ADR 0021).
   "pass",
@@ -37,6 +39,8 @@ var SENSITIVE_SEGMENTS = [
   "proton-drive",
   // The text cleaner: private details, and the way back to them.
   "clean",
+  // Who the mail of a batch that clears an inbox is from.
+  "sort",
   // Which items hold a password someone wrote down (ADR 0023).
   "password-notice",
   "push",

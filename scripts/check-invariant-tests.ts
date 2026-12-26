@@ -178,6 +178,35 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: drops what the model wrote when the owner hid more while it was writing",
   ],
+  // The catch-up call: what is closed leaves no trace, and what is kept tells nothing.
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: an area that is closed leaves no trace in an answer",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: one person who is closed leaves no trace, however many pages of theirs there are",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: an event or a to-do that is closed leaves no trace, gone or not",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: decides again after the texts, and keeps the place of an area closed meanwhile",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: drops what the model wrote when the owner hid more while it was writing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: says nothing when a whole calendar is hidden, nor when one of its events goes",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: holds no bookmark, id or word of an item in the database or the log",
+  ],
   // Then what the gate makes of it.
   [
     "packages/gate/src/internal/assistant/email.test.ts",
@@ -288,6 +317,30 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a topic the model did not judge can close an item and never open one",
   ],
   [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: waits for the passkey under the widest rules there are",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: says one and the same thing of every item no text can go to",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: a core that lies about who it goes to gets no further than a person the rules let it text",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: names nobody, no number and no words in any answer or log",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: finds texts by someone's name only for who may see names",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: who a conversation is with, at every setting of the dial",
+  ],
+  [
     "packages/gate/src/internal/inference/outside.test.ts",
     "invariant: without a rule nothing reaches an outside AI",
   ],
@@ -298,6 +351,14 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/inference/outside.test.ts",
     "invariant: a sensitive subject stays on the Mac under the default rules",
+  ],
+  [
+    "packages/gate/src/internal/inference/outside.test.ts",
+    "invariant: takes a text only under the choice of conversations in force",
+  ],
+  [
+    "packages/core/src/main.access.test.ts",
+    "invariant: sends an outside AI no text until a sync ran under the choice in force",
   ],
   [
     "packages/core/src/outside/outside.test.ts",
@@ -452,6 +513,125 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/things/things-undo.test.ts",
     "invariant: a change that would replace the owner's words is not made while they cannot be kept",
+  ],
+  // What nobody can learn of the texts of a conversation or a person the owner closed.
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: changes nothing in the answer, at any limit and for any words (%s)",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: opens a person's own conversation with their line, and no group they are in",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: closes a group for someone who only reads along",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: a hidden name or number is confirmed by no search (%i at a time)",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: no line of a text reads as if somebody else had written it",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: makes a proposal of its own for each item, so that none tells that two are with one person",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: says of a text that did not go only that, and never why",
+  ],
+  // A closed conversation is given to nobody, also before core has removed it.
+  [
+    "packages/core/src/main.access.test.ts",
+    "invariant: gives no text until a sync ran under the choice the gate says is in force",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: are given by no job, from the start or once that changed while core answered",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: are read by no question, and their answer is held back when that changed meanwhile",
+  ],
+  [
+    "packages/core/src/connectors/messages/runtime.test.ts",
+    "invariant: says which choice the texts are of only after a whole sync under it",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: gives no text when the owner changed that while core answered",
+  ],
+  // Hearing the replies to one email the owner approved (ADR 0026).
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: opens nothing outside it, nor for anyone else",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: does not outweigh a line that closes %s",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: is no part of any rules the owner can save",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: hides a code that only the mail it answers asks for, and never shows that mail",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a mail that only looks like an answer is said to be there and nothing of it",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a code that only the question gives away reaches neither the model nor the gate",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: waits for the passkey where the email alone would go without asking",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: the replies are heard only as the owner approved",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: once the owner stops it, nothing more is given",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: a closer line of the owner's still closes a conversation",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: a reply is data, whatever it says",
+  ],
+  [
+    "packages/gate/src/internal/assistant/email-replies.test.ts",
+    "invariant: goes to nobody the first email did not go to",
+  ],
+  [
+    "packages/gate/src/internal/assistant/listening.test.ts",
+    "invariant: a stop that cannot be verified opens nothing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/listening.test.ts",
+    "invariant: an email nobody signed opens nothing",
+  ],
+  [
+    "packages/gate/src/internal/assistant/hidden.test.ts",
+    "invariant: what is hidden of a reply changes no answer about it",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: says nothing of mail from someone who is closed, and gives its place to the others",
+  ],
+  [
+    "packages/core/src/access/replies.test.ts",
+    "invariant: a code that a question earlier in the thread gives away is hidden too",
   ],
   [
     "packages/gate/src/internal/control-approvals.test.ts",

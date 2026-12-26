@@ -13,7 +13,12 @@ export function startSyncTimer(
   sync: () => Promise<void>,
   intervalMs: number,
   retryAt?: () => Promise<number | undefined>
-): { stop: () => void; inFlight: () => Promise<void> | undefined } {
+): {
+  stop: () => void
+  inFlight: () => Promise<void> | undefined
+  /** Runs one more, beside the timer. */
+  runNow: () => void
+} {
   let current: Promise<void> | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
   let stopped = false
@@ -48,5 +53,8 @@ export function startSyncTimer(
       clearTimeout(retry)
     },
     inFlight: () => current,
+    runNow: () => {
+      if (!stopped) run()
+    },
   }
 }

@@ -1,6 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
-import { attachment, mail, sha } from "../context/context.test-support"
+import {
+  attachment,
+  indexEvents,
+  mail,
+  sha,
+} from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
 import { threadKeyOf } from "../digest/thread"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
@@ -42,7 +47,7 @@ const store = (
   ])
 }
 
-function related(): Omit<RelatedItem, "excerpt">[] {
+function related(): Omit<RelatedItem, "excerpt" | "from">[] {
   const key = threadKeyOf(db, sha("own"))
   if (key === undefined) throw new Error("no thread")
   return findRelated(
@@ -129,6 +134,24 @@ describe("findRelated", () => {
     own()
     store({ id: "theirs", from: "Cleo Varn", body: "INV-20417" }, otherEntity)
     expect(related()).toEqual([])
+  })
+
+  test("dates an all-day event with the day it is written with", () => {
+    own({ subject: "Hi", body: "About INV-20417" })
+    indexEvents(
+      db,
+      [
+        {
+          uid: "day",
+          title: "Pay INV-20417",
+          start: "2030-03-02T00:00:00+13:00",
+          end: "2030-03-03T00:00:00+13:00",
+          allDay: true,
+        },
+      ],
+      entityId
+    )
+    expect(related().map(({ date }) => date)).toEqual(["2030-03-02"])
   })
 
   test("needs the whole reference number, not its parts", () => {

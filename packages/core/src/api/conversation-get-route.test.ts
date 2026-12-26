@@ -13,6 +13,7 @@ import {
   storeFixture,
 } from "../conversation/conversation.test-support"
 import type { StoreFixture } from "../conversation/conversation.test-support"
+import { fingerprintTurns } from "../conversation/fingerprint"
 
 let fixture: StoreFixture
 let handle: ApiHandler
@@ -37,7 +38,7 @@ beforeEach(async () => {
   await store.putDigest(
     "c1",
     "Summary of zebrafish lease discussions and roof repair.",
-    store.fingerprint("c1") ?? "fingerprint-c1",
+    fingerprintTurns(store.getTurns("c1").slice(0, 2)),
     "2025-10-20T10:00:00Z",
     {
       summary: "Zebrafish lease summary.",

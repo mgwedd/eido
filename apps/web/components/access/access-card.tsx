@@ -18,7 +18,7 @@ import {
 import {
   AccessEditor,
   savedNotice,
-  type AccessEditorProps,
+  type AccessStart,
 } from "@/components/access/access-editor"
 import { AccessReview } from "@/components/access/access-review"
 import { ReadProblem } from "@/components/day-section"
@@ -53,7 +53,7 @@ type Load = AccessLoad | { status: "loading" }
 function startAt(
   { rules }: GateAccessView,
   { thing, party }: Readonly<Record<string, string>>
-): AccessEditorProps["start"] {
+): AccessStart | undefined {
   const known = partiesOf(rules).find((one) => one.id === (party ?? "claude"))
   if (known === undefined) return undefined
   if (thing !== undefined)
@@ -90,8 +90,8 @@ function unsavedNotice(
 /**
  * Who gets what, on its own: a card in the chat, or full size on its page. `params.review` "1"
  * opens the list of what the newest defaults would open; `params.thing` and `params.party` open
- * the editor on one rule, and `params.party` alone on that party, also while new defaults wait. It
- * says no title, because what holds it does.
+ * the editor on one rule, also while new defaults wait, and `params.party` alone on everything that
+ * party gets. It says no title, because what holds it does.
  */
 export default function AccessCard({
   params,

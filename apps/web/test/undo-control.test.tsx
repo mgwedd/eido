@@ -99,6 +99,21 @@ test("Undoing… while the request is open, then Undone on a confirmed response"
   expect(onSettled).toHaveBeenCalledTimes(1)
 })
 
+test("an undo that goes on after the reply says so, and is not called done", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(Response.json({ id: EXECUTED_ID, undone: false }))
+  )
+  const onSettled = vi.fn()
+  await mount("available", { onSettled })
+  await act(async () => {
+    button("Undo")?.click()
+    await tick()
+  })
+  expect(region("status")).toBe("Undoing…")
+  expect(container.querySelector("button")).toBeNull()
+  expect(onSettled).toHaveBeenCalledTimes(1)
+})
+
 test("a double click issues one call", async () => {
   const fetchMock = vi.fn<typeof fetch>(() => new Promise<Response>(noop))
   vi.stubGlobal("fetch", fetchMock)

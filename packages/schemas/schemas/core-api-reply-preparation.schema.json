@@ -43,6 +43,12 @@
       "enum": ["group", "service"],
       "description": "Present when the drafts can only be copied: the conversation is a group, or its service is neither iMessage nor SMS (ADR 0017, decision 9)."
     },
+    "topic": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "What a text conversation is about, in at most four words. Absent for mail, which has a subject."
+    },
     "summary": {
       "type": "array",
       "minItems": 1,

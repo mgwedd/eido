@@ -2,9 +2,11 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   MOST_PLACE,
   SPELLED_FROM,
+  foldText,
   searchWords,
   secretsOf,
   soundex,
+  tokenize,
   withoutPlace,
   wordsHeld,
 } from "@eido/schemas"
@@ -18,6 +20,8 @@ import { expansions } from "../index/search"
 import type { MaterialSource } from "../inference/fence"
 import { looksLikeRoleSender } from "../obligations/senders"
 import { parseAddress } from "../propose/draft-recipients"
+import { peopleReader } from "../texts/people"
+import type { Person } from "../texts/people"
 import { areaOf, sourcesOf } from "./areas"
 import { createSenderReader, directHandle } from "./senders"
 import type { SenderKinds, SenderReader, UnaskedMail } from "./senders"
@@ -37,6 +41,8 @@ import {
 
 /** The most people one item may have: what the gate's answer can name (the schema's `maxItems`). */
 const MAX_PEOPLE = 60
+/** The most names one conversation may have (the schemas' `maxItems`): each person has a few. */
+const MAX_NAMES = 120
 /** The most words their names may hold together: hiding names reads the whole text for each. */
 const MAX_NAME_WORDS = 400
 const MAX_ADDRESS = 254
@@ -45,8 +51,9 @@ const MAX_WHO = 300
 /** The longest id a line about a single item can name, with some room. */
 const MAX_ID = 300
 const DAY = 10
-/** What is read together of two days of a conversation, on either side of the midnight between them. */
-const AROUND_MIDNIGHT = 1_000
+/** How many texts on either side of midnight are read together, and how much of each. */
+const TEXTS_AROUND = 8
+const MAX_AROUND = 400
 /** The items whose passwords are remembered. What a mail says never changes. */
 const MOST_REMEMBERED = 10_000
 
@@ -86,6 +93,8 @@ export interface AccessUnit {
   who?: string
   /** Every name known on it, for hiding them. */
   names: readonly string[]
+  /** What a group is called. No view gives it, and it can say what the item is about. */
+  groupName?: string
   /** Its date. A to-do has none: the day it is due stands in its text. */
   when?: string
   /** Its whole title. No more than `MAX_ABOUT` of it is given to anyone. */
@@ -115,6 +124,9 @@ export interface AccessUnit {
   material: MaterialSource
 }
 
+/** One day of a text conversation. */
+export type TextsUnit = AccessUnit & { ref: { kind: "texts" } }
+
 /** One item across versions and areas, as the caches key it. */
 export const unitKey = (unit: Pick<AccessUnit, "area" | "id">): string =>
   `${unit.area}:${unit.id}`
@@ -127,6 +139,8 @@ export interface UnitQuery {
   limit?: number
   /** What to look for: words from outside, only ever matched against the index. */
   about?: string
+  /** Only the items at these places, in this order. `since` then does not count. */
+  among?: readonly UnitRef[]
 }
 
 /** A document that holds what a question looks for. */
@@ -163,6 +177,8 @@ export interface UnitReader {
   threadOf: (sha256: string) => StoredUnit[]
   /** The item a document is, or is part of. Undefined when it is gone or nobody can be given it. */
   ofDocument: (sha256: string) => AccessUnit | undefined
+  /** The day of a conversation with this id. Undefined when nothing open has it. */
+  ofTexts: (id: string) => TextsUnit | undefined
   read: (ref: UnitRef) => AccessUnit | undefined
   /** As `read`, without the text. */
   placed: (ref: UnitRef) => PlacedUnit | undefined
@@ -171,7 +187,7 @@ export interface UnitReader {
    * and after it in the same conversation. They are for hiding them in other items, and go nowhere
    * else.
    */
-  passwordsOf: (unit: Pick<StoredUnit, "ref">) => readonly string[]
+  passwordsOf: (unit: Pick<StoredUnit, "ref" | "sources">) => readonly string[]
   /**
    * Where the newest items are, a few more than `limit`. With `about`, only those whose own words
    * or names hold one of its words. That is said of each item by itself: what any other item holds
@@ -281,7 +297,10 @@ function factLine(facts: Row | undefined): string {
   return `Time: ${start} to ${end}${facts?.["all_day"] === 1 ? ALL_DAY : ""}\n`
 }
 
-/** As many of these people as fit, each of them whole. */
+/**
+ * As many of these people as fit, each of them whole: half a number would no longer read as one, and
+ * would not be hidden.
+ */
 function fitting(people: readonly string[]): string {
   let all = people[0] ?? ""
   for (const one of people.slice(1)) {
@@ -314,6 +333,63 @@ export function addressNames(address: string): string[] {
   return local.split(/[._+-]/u).filter((part) => /^\p{L}{3,}$/u.test(part))
 }
 
+/**
+ * The parts of a name to hide beside it. What hides names takes one apart at its spaces, so "Mira
+ * Holt" hides "Holt" too. These are the ones it would miss: "Brien" in "O'Brien", "Zoe" for "Zoë".
+ */
+function nameParts(name: string): string[] {
+  const apart = new Set(
+    name.toLowerCase().split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
+  )
+  return tokenize(name).filter(
+    (word) => [...word].length >= 2 && !apart.has(word)
+  )
+}
+
+/** What the owner's own lines start with. */
+const OWNER = "Owner"
+/** What a line starts with when nobody knows who wrote it. */
+const SOMEONE = "Someone"
+
+/** A name that would read as the owner, or as nobody known, at the start of a line. */
+const posesAs = (name: string): boolean =>
+  [OWNER, SOMEONE].some(
+    (taken) =>
+      foldText(name).split(":")[0]?.trim().toLowerCase() === taken.toLowerCase()
+  )
+
+/**
+ * Who wrote a line, or who a conversation is with: by name where the contacts give one. Some keep a
+ * code in the name of whoever it is for, and such a name is not used.
+ */
+function labelOf({ handle, name }: Person): string {
+  if (name === null || posesAs(name) || withoutSecrets(name) !== name)
+    return handle
+  // A line's name ends at its first colon, whatever character reads as one.
+  const label = [...name]
+    .map((char) => (foldText(char) === ":" ? " " : char))
+    .join("")
+    .replace(/^[^\p{L}\p{N}\p{Extended_Pictographic}]+/u, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+  return label === "" || posesAs(label) ? handle : label
+}
+
+/** Every way to end a line, whatever a reader takes for one. */
+const LINE_END = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/u
+/**
+ * Before each further line of one text. Whoever writes a text also writes its line ends, so a line
+ * of theirs could read like one of the owner's. Blank space, which the masks read across.
+ */
+const INSIDE = "    "
+
+/** A text as it stands in a conversation: only its first line is at the start of one. */
+const saidBy = (name: string, body: string): string =>
+  `${name}: ${body
+    .split(LINE_END)
+    .map((line) => line.trim())
+    .join(`\n${INSIDE}`)}`
+
 export function createUnitReader(
   db: DatabaseSync,
   /** The owner's own addresses. They are on everything, so they say nothing about an item. */
@@ -323,6 +399,7 @@ export function createUnitReader(
 ): UnitReader {
   const nameOf = counterpartyReader(db)
   const senders = createSenderReader(db, own, unasked)
+  const peopleOf = peopleReader(db)
   const placeholders = (list: readonly string[]): string =>
     list.map(() => "?").join(", ")
 
@@ -513,6 +590,8 @@ export function createUnitReader(
     if (people === undefined) return undefined
     const facts = factsIn(area, sha256)
     const line = factLine(facts)
+    // The text of a file is put in later when it could not be read at first.
+    const stored = row["body"] === "" ? `${sha256} unread` : sha256
     const calendar = string(facts?.["calendar_id"])
     return {
       area,
@@ -521,7 +600,7 @@ export function createUnitReader(
       ...(calendar === undefined
         ? {}
         : { keptIn: [calendar].filter((one) => one.length <= MAX_ID) }),
-      version: line === "" ? sha256 : sha256Hex(`${sha256}\0${line}`),
+      version: line === "" ? stored : sha256Hex(`${stored}\0${line}`),
       ref: { kind: "document", sha256 },
       sources: [sha256],
       addresses: people.addresses,
@@ -599,13 +678,18 @@ export function createUnitReader(
      ORDER BY t.occurred_at, f.sha256`
   )
 
-  const textOfDay = (rows: readonly Row[], named = true): string =>
+  /** What was said in these texts, one after the other, each with who said it in front. */
+  const saidIn = (
+    rows: readonly Row[],
+    labelled: (sender: string | undefined) => string
+  ): string =>
     rows
-      .map((row) => {
-        const sender = named ? string(row["sender"]) : undefined
-        const by = row["from_me"] === 1 ? "Owner" : (sender ?? "Someone")
-        return `${by}: ${String(row["body"])}`
-      })
+      .map((row) =>
+        saidBy(
+          row["from_me"] === 1 ? OWNER : labelled(string(row["sender"])),
+          String(row["body"])
+        )
+      )
       .join("\n")
 
   const versionOfDay = (rows: readonly Row[]): string =>
@@ -628,20 +712,116 @@ export function createUnitReader(
     const key = `texts ${days.map(versionOfDay).join(" ")}`
     const known = remembered.get(key)
     if (known !== undefined) return known
-    // Without who wrote each: beside the word "code", a phone number would count as one.
-    const [before = "", now = "", after = ""] = days.map((rows) =>
-      textOfDay(rows, false)
-    )
-    const across = (earlier: string, later: string): string =>
-      `${earlier.slice(-AROUND_MIDNIGHT)}\n${later.slice(0, AROUND_MIDNIGHT)}`
+    // Told apart, but not by name: beside the word "code", a phone number would count as one.
+    const people = new Map<string | undefined, string>()
+    const labelled = (sender: string | undefined): string => {
+      const label =
+        people.get(sender) ?? `${SOMEONE} (${String(people.size + 1)})`
+      people.set(sender, label)
+      return label
+    }
+    const [before = [], now = [], after = []] = days
+    const across = (earlier: readonly Row[], later: readonly Row[]): string =>
+      saidIn(
+        [
+          // What stands nearest to midnight is what goes together.
+          ...earlier.slice(-TEXTS_AROUND).map((row) => ({
+            ...row,
+            body: String(row["body"]).slice(-MAX_AROUND),
+          })),
+          ...later.slice(0, TEXTS_AROUND).map((row) => ({
+            ...row,
+            body: String(row["body"]).slice(0, MAX_AROUND),
+          })),
+        ],
+        labelled
+      )
     return remember(
       key,
       secretsOf(
-        [before, now, after, across(before, now), across(now, after)].map(
-          (text) => ({ text: text.slice(0, MAX_TEXT) })
-        )
+        [
+          ...days.map((rows) => saidIn(rows, labelled)),
+          across(before, now),
+          across(now, after),
+        ].map((text) => ({ text: text.slice(0, MAX_TEXT) }))
       )
     )
+  }
+
+  const writers = db.prepare(
+    "SELECT DISTINCT sender FROM message_facts WHERE chat = ? AND from_me = 0 AND sender IS NOT NULL"
+  )
+
+  /** Who a conversation is with, whatever day of it is read. */
+  interface Conversation extends People {
+    everyone: readonly Person[]
+    title: string | null
+    /** What the lines of one of them start with. */
+    labelled: (sender: string | undefined) => string
+  }
+
+  /**
+   * Everyone in a conversation, whether they write or not, and whoever wrote before they left it.
+   * Undefined for a group whose people the gate has not named yet: a line about one of them could
+   * apply, and their names could not be hidden.
+   */
+  function conversationOf(chat: string): Conversation | undefined {
+    const known = peopleOf(chat)
+    const direct = directHandle(chat)
+    if (known === undefined && direct === undefined) return undefined
+    // Messages can list nobody for a group, which says no more of who is in it.
+    if (known?.group === true && known.people.length === 0) return undefined
+    // One handle can be spelled in capitals or not.
+    const people = new Map<string, Person>()
+    const join = (person: Person): void => {
+      const key = person.handle.toLowerCase()
+      if (!people.has(key)) people.set(key, person)
+    }
+    known?.people.forEach(join)
+    for (const row of writers.all(chat))
+      join({ handle: String(row["sender"]), name: null })
+    if (direct !== undefined) join({ handle: direct, name: null })
+    const everyone = [...people.values()]
+    const handles = everyone.map(({ handle }) => handle)
+    const called = everyone.flatMap(({ name }) => name ?? [])
+    const labels = new Map(
+      everyone.map((person) => [person.handle.toLowerCase(), labelOf(person)])
+    )
+    // A group's own name often says who is in it.
+    const title = known?.title ?? null
+    const names = [
+      ...new Set([
+        ...handles,
+        ...handles.flatMap(addressNames),
+        ...called,
+        // As the lines and the head of the conversation have it.
+        ...labels.values(),
+        ...called.flatMap(nameParts),
+        ...(title === null ? [] : [title]),
+      ]),
+    ]
+    if (
+      handles.length > MAX_PEOPLE ||
+      handles.some((handle) => handle.length > MAX_ADDRESS) ||
+      names.length > MAX_NAMES ||
+      names.some((name) => name.length > MAX_NAME) ||
+      tooManyWords(names)
+    )
+      return undefined
+    // Anyone can start a group with someone the owner opened in it.
+    const alone = known?.group === true ? undefined : direct?.toLowerCase()
+    const isThem = (handle: string): boolean => handle.toLowerCase() === alone
+    const who = fitting([...labels.values()])
+    return {
+      addresses: handles.filter(isThem),
+      others: handles.filter((handle) => !isThem(handle)),
+      senderKinds: senders.ofChat(chat, handles),
+      ...(who === "" ? {} : { who }),
+      names,
+      everyone,
+      title,
+      labelled: (sender) => labels.get(sender?.toLowerCase() ?? "") ?? SOMEONE,
+    }
   }
 
   /**
@@ -653,57 +833,44 @@ export function createUnitReader(
     const first = rows[0]
     const last = rows.at(-1)
     if (first === undefined || last === undefined) return undefined
-    const direct = directHandle(chat)
-    // The sync names no participants, so a group is everyone who ever wrote in it.
-    const people = new Set(
-      db
-        .prepare(
-          "SELECT DISTINCT sender FROM message_facts WHERE chat = ? AND from_me = 0 AND sender IS NOT NULL"
-        )
-        .all(chat)
-        .map((row) => String(row["sender"]))
-    )
-    if (direct !== undefined) people.add(direct)
-    const everyone = [...people]
-    if (
-      everyone.length > MAX_PEOPLE ||
-      everyone.some((address) => address.length > MAX_NAME)
-    )
-      return undefined
-    const placed: PlacedUnit = {
-      area: "texts",
+    const conversation = conversationOf(chat)
+    if (conversation === undefined) return undefined
+    const { everyone, title, labelled, who, names, ...people } = conversation
+    const sources = rows.map((row) => String(row["sha256"]))
+    const placed = {
+      area: "texts" as const,
       id: firstVersion(MESSAGES_CONNECTOR, String(first["guid"])),
-      version: versionOfDay(rows),
-      ref: { kind: "texts", chat, day },
-      sources: rows.map((row) => String(row["sha256"])),
-      // Anyone can start a group with someone the owner opened in it.
-      addresses: direct === undefined ? [] : [direct],
-      others: everyone.filter((address) => address !== direct),
-      senderKinds: senders.ofChat(chat, everyone),
-      named: [everyone.join(", ")],
+      // Who is in it and what they are called are part of what a model reads and of what is hidden.
+      version: sha256Hex(JSON.stringify([sources, everyone, title])),
+      ref: { kind: "texts" as const, chat, day },
+      sources,
+      ...people,
+      named: [who ?? "", title ?? ""],
     }
     return {
       placed,
-      everyone,
+      who,
+      names,
+      title,
       when: String(last["occurred_at"]),
-      text: textOfDay(rows),
+      text: saidIn(rows, labelled),
     }
   }
 
-  function textsUnit(chat: string, day: string): AccessUnit | undefined {
+  function textsUnit(chat: string, day: string): TextsUnit | undefined {
     const found = textsDay(chat, day)
     if (found === undefined) return undefined
-    const { placed, everyone, when, text } = found
+    const { placed, who, names, title, when, text } = found
     return {
       ...factsOnly(placed),
-      ...(everyone.length === 0 ? {} : { who: fitting(everyone) }),
-      names: [
-        ...new Set([...everyone, ...everyone.flatMap(addressNames)]),
-      ].slice(0, MAX_PEOPLE),
+      ref: placed.ref,
+      ...(who === undefined ? {} : { who }),
+      names,
+      ...(title === null ? {} : { groupName: title }),
       when,
       ...safeText(
         text,
-        withoutSecrets(text, { given: passwordsAround(chat, day) })
+        withoutSecrets(text, { names, given: passwordsAround(chat, day) })
       ),
       material: "message",
     }
@@ -801,6 +968,26 @@ export function createUnitReader(
   const ofDocument = (sha256: string): AccessUnit | undefined =>
     read({ kind: "document", sha256 })
 
+  function ofTexts(id: string): TextsUnit | undefined {
+    // An id is that of a text's first version, which an edit leaves with no text and no facts.
+    const row = db
+      .prepare(
+        `SELECT f.chat, substr(t.occurred_at, 1, ${String(DAY)}) AS day
+         FROM documents first
+         JOIN documents d ON d.source_ref = first.source_ref AND d.source = first.source
+         JOIN message_facts f ON f.sha256 = d.sha256
+         JOIN document_text t ON t.sha256 = d.sha256
+         WHERE first.sha256 = ? AND first.source = ?`
+      )
+      .get(id, MESSAGES_CONNECTOR)
+    const unit =
+      row === undefined
+        ? undefined
+        : textsUnit(String(row["chat"]), String(row["day"]))
+    // Any other text of that day names no item.
+    return unit?.id === id ? unit : undefined
+  }
+
   /** These words, and those of the index a letter off. Words are letters and digits only. */
   const spellings = (words: readonly string[]): string[] => [
     ...new Set(
@@ -813,11 +1000,36 @@ export function createUnitReader(
   const anyOf = (words: readonly string[]): string =>
     words.map((word) => `"${word}"`).join(" OR ")
 
-  /** The documents that hold one of the words, or name someone who sounds like one. */
+  /**
+   * The conversations with someone the words name, or whose own name holds one of them. The id of a
+   * conversation with one person holds their handle, before the gate has named anyone.
+   */
+  const chatsNamed = (words: readonly string[]): string[] =>
+    db
+      .prepare(
+        `SELECT chat, group_concat(name, char(10)) AS names FROM (
+           SELECT chat, chat AS name FROM message_chats
+           UNION ALL SELECT chat, handle FROM message_people
+           UNION ALL SELECT chat, name FROM message_people WHERE name IS NOT NULL
+           UNION ALL SELECT chat, title FROM message_chats WHERE title IS NOT NULL
+         ) GROUP BY chat`
+      )
+      .all()
+      .filter(
+        (row) => wordsHeld(words, { names: String(row["names"]), text: "" }) > 0
+      )
+      .map((row) => String(row["chat"]))
+
+  /**
+   * The documents that hold one of the words, or name someone who sounds like one, and the texts of a
+   * conversation with someone they name.
+   */
   const HELD = `(SELECT t.sha256 FROM document_fts
        JOIN document_text t ON t.rowid = document_fts.rowid WHERE document_fts MATCH ?
      UNION SELECT sha256 FROM name_keys
-       WHERE phonetic_key IN (SELECT value FROM json_each(?)))`
+       WHERE phonetic_key IN (SELECT value FROM json_each(?))
+     UNION SELECT sha256 FROM message_facts
+       WHERE chat IN (SELECT value FROM json_each(?)))`
   const heldBy = (words: readonly string[]): string[] => [
     anyOf(spellings(words)),
     JSON.stringify(
@@ -825,6 +1037,7 @@ export function createUnitReader(
         .filter((word) => !/\d/u.test(word))
         .flatMap((word) => soundex(word) ?? [])
     ),
+    JSON.stringify(chatsNamed(words)),
   ]
 
   function refs({ area, since, limit, about }: UnitQuery): UnitRef[] {
@@ -898,12 +1111,13 @@ export function createUnitReader(
       })),
     senders,
     ofDocument,
+    ofTexts,
     read,
     placed,
     refs,
     async *items(query, keep, signal) {
       const seen = new Set<string>()
-      for (const ref of refs(query)) {
+      for (const ref of query.among ?? refs(query)) {
         await breathe()
         if (signal.aborted) return
         const found = placed(ref)

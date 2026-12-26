@@ -26,7 +26,10 @@ export type StoredStep = {
 }
 
 /** Whether the owner signed this exact step with a passkey that is still theirs. */
-function signed(db: DatabaseSync, step: StoredStep): boolean {
+export function ownerSigned(
+  db: DatabaseSync,
+  step: Pick<StoredStep, "id" | "hash">
+): boolean {
   return (
     db
       .prepare(
@@ -67,14 +70,19 @@ export function ownerApproved(
   step: StoredStep,
   kind: Intent["kind"]
 ): boolean {
-  return signed(db, step) || tapped(db, step, kind)
+  return ownerSigned(db, step) || tapped(db, step, kind)
 }
 
-/** Why this step may not run now, or undefined when it may. */
+/**
+ * Why this step may not run now, or undefined when it may. `begun` is for one that runs in many
+ * pieces and is under way: the same asked for again takes the place of one that still waits and does
+ * not end that one, as its time does not (`lapsedBy`). Everything else is checked before each piece.
+ */
 export function runProblem(
   db: DatabaseSync,
   step: StoredStep,
-  intent: Intent
+  intent: Intent,
+  begun = false
 ):
   | "invalid_state"
   | "missing_approval"
@@ -87,7 +95,7 @@ export function runProblem(
   const party = partyOf(db, step.id)
   if (step.tier === "approval") {
     if (!ownerApproved(db, step, intent.kind)) return "missing_approval"
-    if (askedAgain(db, step.id)) return AGAIN_REASON
+    if (!begun && askedAgain(db, step.id)) return AGAIN_REASON
   } else {
     const unasked = unaskedKind(intent.kind, party)
     if (

@@ -5,6 +5,8 @@ import {
   GROUP_CHAT,
   MIRA,
   TOBIN,
+  chatWith,
+  namePeople,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
@@ -199,6 +201,7 @@ it("invariant: someone the owner opened opens no group chat a stranger is in", a
       sender: TOBIN,
     }),
   ])
+  namePeople(db, [chatWith(GROUP_CHAT, { [MIRA]: null, [TOBIN]: null })])
   const units = await itemsAt(reader, {
     area: "texts",
     since: new Date("2030-01-01T00:00:00.000Z"),

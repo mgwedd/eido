@@ -11,6 +11,7 @@ import { parseEnv } from "node:util"
 import {
   validateMessagesReaderDoctor,
   validateMessagesReaderResponse,
+  type MessagesReaderDoctor,
 } from "@eido/schemas"
 
 import {
@@ -946,12 +947,29 @@ export const messagesReaderSocket = (env: Env, home: string): string =>
 
 const MESSAGES_READER_INSTALLED_PATH = `${PLANE_ROOT}/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_PRODUCT}`
 
+/** What the reader's Contacts permission means for the names beside texts, which are optional. */
+function readerNames(
+  contacts: MessagesReaderDoctor["contacts"],
+  split: boolean
+): string {
+  switch (contacts) {
+    case "granted":
+      return "names from Contacts"
+    case "denied":
+      return "no names (optional): Contacts is off for eido-messages-reader in System Settings > Privacy & Security > Contacts"
+    case "not_asked":
+      return `no names yet (optional): ${split ? "allow Contacts in the app's Messages setup" : "run pnpm install:messages-reader to allow Contacts"}`
+    case undefined:
+      return `no names (optional): this reader is older than this checkout; ${split ? "run the plane plan again with a new build" : "run pnpm install:messages-reader"}`
+  }
+}
+
 /**
  * The Messages reader (#1147, ADR 0017): the owner's login agent that reads chat.db, installed by
  * the plane plan on the split plane and by `pnpm install:messages-reader` on the login stack
  * (#1381). The check asks
  * its socket for the `doctor` op, as the owner, and reports only what that answers: whether it can
- * open chat.db and four row counts, never an identifier or text. The id is `ports`, with no fix,
+ * open chat.db, four row counts and its Contacts permission, never an identifier or text. The id is `ports`, with no fix,
  * for the reason `checkPlane` gives: the report schema has no reader id or action yet. Not
  * installed is a warn, since reading Messages is opt in; the other failures do not stop the stack
  * (`startsWithoutIt`): the gate answers Messages calls `unavailable` until the owner fixes them.
@@ -1026,7 +1044,7 @@ async function checkMessagesReader(
     return down(
       "schema mismatch: its doctor answer does not match the reader contract; the reader and this checkout are different versions"
     )
-  const { fullDiskAccess, counts } = doctor.value
+  const { fullDiskAccess, counts, contacts } = doctor.value
   if (!fullDiskAccess) return noAccess
   if (counts === null)
     return down(
@@ -1034,7 +1052,7 @@ async function checkMessagesReader(
     )
   return ok(
     "ports",
-    `${label}: ok; ${String(counts.chats)} chats, ${String(counts.messages)} messages, ${String(counts.handles)} handles, ${String(counts.attachments)} attachments`,
+    `${label}: ok; ${String(counts.chats)} chats, ${String(counts.messages)} messages, ${String(counts.handles)} handles, ${String(counts.attachments)} attachments; ${readerNames(contacts, split)}`,
     undefined,
     MAC
   )

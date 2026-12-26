@@ -5,9 +5,11 @@ import type {
   GateAccessLine,
   GateAccessRules,
 } from "../generated/types"
+import { validateGateAccessRules } from "../generated/validators"
 import {
   accessChanges,
   accessRulesProblem,
+  conversationThing,
   decide,
   groupAreas,
   heldTo,
@@ -356,6 +358,86 @@ describe("decide: a line with several blanks filled", () => {
     const greenhouseIn = (area: AccessPlace["area"]) =>
       decide([split], at([["greenhouse", 100]], area), "claude").see
     expect([greenhouseIn("email"), greenhouseIn("texts")]).toEqual([20, 100])
+  })
+})
+
+describe("decide: the line for one conversation", () => {
+  const heard = line(conversationThing("c1"), { see: 45, hide: ["numbers"] })
+  const reply = (
+    groups?: [string, number][],
+    over: Partial<AccessPlace> = {}
+  ) => ({ ...at(groups), conversation: "c1", ...over })
+
+  it("opens a reply in it where all email is closed, and lets nothing be done", () => {
+    expect(decide([rules([heard], 0)], reply(), "claude")).toEqual({
+      see: 45,
+      hide: ["numbers"],
+      act: 0,
+      readFrom: "conversation:c1",
+      actFrom: "dial",
+    })
+  })
+
+  it("invariant: opens nothing outside it, nor for anyone else", () => {
+    const drawn = rules([heard], 0)
+    expect(decide([drawn], at(), "claude").see).toBe(0)
+    expect(
+      decide([drawn], reply([], { conversation: "c2" }), "claude").see
+    ).toBe(0)
+    expect(decide([drawn], reply([], { area: "docs" }), "claude").see).toBe(0)
+    expect(decide([drawn], reply(), "somebody").see).toBe(0)
+  })
+
+  it.each([
+    ["a person", "group:kai", [["kai", 100]]],
+    ["a person in email", "group:email/kai", [["kai", 100]]],
+    ["someone copied in", "group:kai", [["kai", 55]]],
+    ["a topic", "group:garden", [["garden", 45]]],
+    ["a kind of sender", "group:strangers", [["strangers", 55]]],
+    [
+      "a topic from a kind of sender",
+      "group:garden+known",
+      [
+        ["garden", 90],
+        ["known", 100],
+      ],
+    ],
+  ] satisfies [string, string, [string, number][]][])(
+    "invariant: does not outweigh a line that closes %s",
+    (_, thing, groups) => {
+      const closed = line(thing, { see: 0, hide: [] })
+      expect(
+        decide([rules([heard, closed])], reply(groups), "claude").see
+      ).toBe(0)
+      // The same mail outside the line's reach is still heard.
+      expect(decide([rules([heard, closed])], reply(), "claude").see).toBe(45)
+    }
+  )
+
+  it("does not give less for a line that gives someone more", () => {
+    const more = line("group:kai", { see: 100, hide: [] })
+    expect(
+      decide([rules([heard, more])], reply([["kai", 100]]), "claude")
+    ).toMatchObject({ see: 45, hide: ["numbers"] })
+  })
+
+  it("gives way to a line for that one mail", () => {
+    const one = line("item:email:m1", { see: 0, hide: [] })
+    expect(
+      decide([rules([heard, one])], reply([], { item: "m1" }), "claude").see
+    ).toBe(0)
+    expect(
+      decide(
+        [rules([heard, one])],
+        reply([], { item: "reply:m1", partOf: "m1" }),
+        "claude"
+      ).see
+    ).toBe(0)
+  })
+
+  it("invariant: is no part of any rules the owner can save", () => {
+    const checked = validateGateAccessRules({ ...rules([]), lines: [heard] })
+    expect(checked.ok).toBe(false)
   })
 })
 

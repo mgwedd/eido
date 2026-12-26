@@ -4,7 +4,14 @@ import type { AccessHide } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import { assistantAsk } from "../assistant/ask"
 import {
+  GROUP_CHAT,
   MIRA,
+  TOBIN,
+  TOBIN_CHAT,
+  chatWith,
+  nameMira,
+  namePeople,
+  own as ownText,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
@@ -92,6 +99,7 @@ const ask = (
     {
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      textsCurrent: () => true,
       model,
       queue: model.queue,
       timezone,
@@ -142,6 +150,19 @@ describe("a remote question", () => {
         sensitive: true,
         length: 25,
       },
+    ])
+  })
+
+  it("says each name once, with the first item it is on", async () => {
+    letters({ id: "a", from: "Cleo Varn" }, { id: "b", from: "Cleo Varn" })
+    const { used } = await ask(
+      modelFor(["inspection"]),
+      rulesOf(layer([every()]))
+    )
+    expect(used).toHaveLength(2)
+    expect(used.map(({ names }) => names)).toEqual([
+      ["cleo", "varn", "bram", "oster"],
+      undefined,
     ])
   })
 
@@ -1066,5 +1087,169 @@ describe("what a question finds", () => {
       AbortSignal.abort()
     )
     await expect(found).rejects.toThrow(/abort/)
+  })
+
+  it.each([
+    [
+      "right after a question",
+      [
+        "What is the wifi password at the cabin?",
+        "Maple7Lantern cabin",
+        "and the cabin alarm code?",
+        "4829 cabin",
+      ],
+      /Maple7Lantern|4829/u,
+    ],
+    [
+      "as an ordinary word",
+      [
+        "What is the wifi password at the cabin?",
+        "it's sunflower, for the cabin",
+      ],
+      /sunflower/u,
+    ],
+    [
+      "again later that day",
+      ["The cabin password is sunflower", "Rain today", "cabin is sunflower"],
+      /sunflower/u,
+    ],
+  ])(
+    "invariant: a password that only the text before gives away does not reach the model, %s",
+    async (_, said, secret) => {
+      await syncTexts(
+        db,
+        entityId,
+        said.map((body, i) =>
+          (i % 2 === 0 ? ownText : text)(
+            `t${String(i)}`,
+            `2030-01-05T09:0${String(i)}:00.000Z`,
+            body
+          )
+        )
+      )
+      const model = modelFor(["cabin"], { topic: () => 0.01 })
+      const reply = await ask(model, rulesOf(layer([line("area:texts", 100)])))
+      expect(reply.status).toBe("answered")
+      expect(shown(model)).toContain("cabin")
+      expect(shown(model)).toContain("[hidden]")
+      expect(model.prompts.join("\n")).not.toMatch(secret)
+    }
+  )
+})
+
+describe("invariant: a question about texts tells nothing by whether it is answered", () => {
+  const CABIN = "The cabin wifi password is sunflower, ask Dana Whitlock"
+  const at = (minute: number, day = "10") =>
+    `2030-01-${day}T09:${String(minute).padStart(2, "0")}:00.000Z`
+  const statusOf = async (
+    terms: string[],
+    rules: AccessRules,
+    more: { after?: string; before?: string } = {}
+  ) => {
+    const model = fakeModel({
+      topic: () => 0.01,
+      reply: (request) =>
+        request.kind === "ask.plan"
+          ? JSON.stringify({ terms, wants: "find", ...more })
+          : request.kind === "ask.answer"
+            ? "There is one."
+            : undefined,
+    })
+    return (await ask(model, rules)).status
+  }
+  const texts = (hide: AccessHide[] = []) =>
+    rulesOf(layer([line("area:texts", 100, hide)]))
+  const withoutTobin = rulesOf(
+    layer(
+      [line("area:texts", 100), line("group:tobin", 0)],
+      [personGroup("tobin", [TOBIN])]
+    )
+  )
+
+  it.each([
+    ["a password", "sunflower", "moonbeam", []],
+    ["a password nearly spelled", "sunflowr", "moonbeem", []],
+    ["a name", "whitlock", "marlowe", ["people", "contact"]],
+  ] satisfies [string, string, string, AccessHide[]][])(
+    "whether the word beside one it is given is %s that is hidden",
+    async (_, hidden, other, hide) => {
+      await syncTexts(db, entityId, [text("t1", at(0), CABIN)])
+      const rules = texts(hide)
+      expect(await statusOf(["cabin"], rules)).toBe("answered")
+      expect(await statusOf(["cabin", hidden], rules)).toBe("no_match")
+      expect(await statusOf(["cabin", other], rules)).toBe("no_match")
+    }
+  )
+
+  it("nor the date of one whose date is hidden", async () => {
+    await syncTexts(db, entityId, [text("t1", at(30), "The cabin roof leaks")])
+    for (const period of [{ after: at(31) }, { before: at(29) }]) {
+      expect(await statusOf(["cabin"], texts(["when"]), period)).toBe(
+        "answered"
+      )
+      expect(await statusOf(["cabin"], texts(), period)).toBe("no_match")
+    }
+    const around = { after: at(29), before: at(31) }
+    expect(await statusOf(["cabin"], texts(), around)).toBe("answered")
+  })
+
+  it("nor how much a closed conversation says of it", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", at(0), "The inspection of the cabin found a leak in the roof"),
+      ...Array.from({ length: 200 }, (_, i) =>
+        text(`c${String(i)}`, at(i % 60), "inspection inspection", {
+          chat: TOBIN_CHAT,
+          sender: TOBIN,
+          rowid: i + 2,
+        })
+      ),
+    ])
+    expect(await statusOf(["inspection"], withoutTobin)).toBe("answered")
+  })
+
+  it("nor a word of one, by how a name is matched", async () => {
+    const open = text("t1", at(0), "The cabin roof leaks")
+    await syncTexts(db, entityId, [open])
+    nameMira(db, "Mira Holt")
+    const asked = () => statusOf(["cabin", "myra"], withoutTobin)
+    const before = await asked()
+    await syncTexts(db, entityId, [
+      open,
+      text("c1", at(1), "myra called", {
+        chat: TOBIN_CHAT,
+        sender: TOBIN,
+        rowid: 2,
+      }),
+    ])
+    nameMira(db, "Mira Holt")
+    expect(await asked()).toBe(before)
+  })
+
+  it("nor what a group is called, which nobody is given", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", at(0), "The cabin roof leaks", { chat: GROUP_CHAT }),
+    ])
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        { [MIRA]: "Mira Holt" },
+        { group: true, title: "Lantern planning" }
+      ),
+    ])
+    expect(await statusOf(["cabin", "holt"], texts())).toBe("answered")
+    expect(await statusOf(["cabin", "lantern"], texts())).toBe("no_match")
+  })
+
+  it("and a password answered after midnight does not reach the model", async () => {
+    await syncTexts(db, entityId, [
+      ownText("t1", "2030-01-10T23:59:30.000Z", "What's the cabin password?"),
+      text("t2", "2030-01-11T00:00:10.000Z", "sunflower"),
+      text("t3", "2030-01-11T00:01:00.000Z", "The cabin is yours"),
+    ])
+    const model = modelFor(["cabin"], { topic: () => 0.01 })
+    expect((await ask(model, texts())).status).toBe("answered")
+    expect(shown(model)).toContain("The cabin is yours")
+    expect(model.prompts.join("\n")).not.toContain("sunflower")
+    expect(await statusOf(["sunflower"], texts())).toBe("no_match")
   })
 })

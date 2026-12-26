@@ -46,6 +46,7 @@ import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
 import { apiError } from "../http"
 import type { Log, Reply } from "../http"
+import { choiceInForce } from "../messages/scope"
 import { allowAttempt } from "../rate-limit"
 import type { RateState } from "../rate-limit"
 import { sensitiveWords } from "../sensitivity"
@@ -164,6 +165,8 @@ function writeRecord(db: DatabaseSync, call: CallRecord): number {
 type Basis = {
   layers: readonly GateAccessRules[]
   sensitivity: SensitivityConfig
+  /** The owner's choice of Messages conversations, when it verifies (ADR 0017). */
+  messages: string | undefined
   hash: string
 }
 
@@ -202,8 +205,8 @@ const speaksOfSecret = (question: string): boolean =>
  * refuses the whole question, since core was wrong about the rules and could be about the rest.
  */
 function clear(
-  { layers, sensitivity }: Basis,
-  { party, question, today, items }: GateOutsideRequest
+  { layers, sensitivity, messages: chosen }: Basis,
+  { party, question, today, items, messages }: GateOutsideRequest
 ): Cleared {
   if (!isModelParty(party))
     return { ok: false, reason: "not_a_model", rules: [] }
@@ -230,6 +233,12 @@ function clear(
       { text: question },
     ])
   )
+  // The owner may have closed a conversation that core still holds texts of.
+  if (
+    items.some(({ area }) => area === "texts") &&
+    (chosen === undefined || messages !== chosen)
+  )
+    return refuse("not_open")
   if (given.length > MOST_GIVEN) return refuse("still_there")
   if (speaksOfSecret(question)) return refuse("sensitive")
   const hidden = new Set<AccessHide>()
@@ -373,7 +382,13 @@ export function createOutsideInference(
   const basis = (): Basis => {
     const layers = accessLayers(db)
     const sensitivity = options.sensitivity()
-    return { layers, sensitivity, hash: payloadHash({ layers, sensitivity }) }
+    const messages = choiceInForce(db)
+    return {
+      layers,
+      sensitivity,
+      messages,
+      hash: payloadHash({ layers, sensitivity, messages: messages ?? null }),
+    }
   }
 
   return async (value, closed) => {

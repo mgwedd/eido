@@ -19,7 +19,7 @@ import {
   MESSAGES_SEND_SCRIPT_PATH,
   MESSAGES_SEND_SCRIPT_SHA256,
   directMessagesSender,
-  directSenderFor,
+  runsMessagesScripts,
 } from "./direct-send"
 
 // The gate's own runner for the send script (the login stack). Every run here is a real child
@@ -158,16 +158,16 @@ describe("directMessagesSender", () => {
   }, 30_000)
 })
 
-describe("directSenderFor", () => {
+describe("runsMessagesScripts", () => {
   const reader = { socketPath: "/invented/reader.sock", ownerUid: 501 }
 
-  test("gives a sender only where the gate is the owner and has no bridge", () => {
-    expect(directSenderFor({ messagesReader: reader }, 501)).toBeDefined()
+  test("only where the gate is the owner and has no bridge", () => {
+    expect(runsMessagesScripts({ messagesReader: reader }, 501)).toBe(true)
     // The plane split: the gate is another user, or has the bridge.
-    expect(directSenderFor({ messagesReader: reader }, 299)).toBeUndefined()
+    expect(runsMessagesScripts({ messagesReader: reader }, 299)).toBe(false)
     expect(
-      directSenderFor({ messagesReader: reader, sessionBridge: {} }, 501)
-    ).toBeUndefined()
-    expect(directSenderFor({}, 501)).toBeUndefined()
+      runsMessagesScripts({ messagesReader: reader, sessionBridge: {} }, 501)
+    ).toBe(false)
+    expect(runsMessagesScripts({}, 501)).toBe(false)
   })
 })
