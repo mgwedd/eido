@@ -1124,7 +1124,7 @@ async function restoreSmall(
 function coreRestart(deps: Deps): string {
   return planeOf(stackEnv(deps)) === "split"
     ? 'run the plane plan again and apply it (infra/plane-split.md, "Update")'
-    : "restart core (Restart both on the health card, or pnpm stack:stop, then pnpm stack:prod --background)"
+    : "restart core (Restart both on the health card, or pnpm stack:reload)"
 }
 
 async function useSmall(deps: Deps, base: Base, id: string): Promise<number> {

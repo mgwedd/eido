@@ -18,7 +18,6 @@ import {
   sharedBridgeOpen,
   thingsUnavailable,
 } from "./fixtures/connectors"
-import type { Connector } from "../lib/connectors"
 import { formatTime } from "../lib/simplefin-sync"
 import { told } from "./fixtures/setup"
 import { NOW } from "./fixtures/today"
@@ -210,17 +209,6 @@ describe("stoppedConnections", () => {
         why: "Your Mac is signed out. Sign in there, and eido goes on.",
         href: "/?open=connections",
       },
-    ])
-  })
-  test("Messages alone leads to its own card, and to the review when its setup changed", () => {
-    const refused = { ...gmail, name: "messages", enabled: false }
-    const hrefs = (connector: Connector) =>
-      stoppedConnections([connector], NOW).map(({ href }) => href)
-    expect(hrefs({ ...refused, lastError: "auth_failed" })).toEqual([
-      "/?open=messages",
-    ])
-    expect(hrefs({ ...refused, drift: driveDrifted.drift })).toEqual([
-      "/?open=connections&connector=messages",
     ])
   })
   test("Messages alone leads to its own card, and to the review when its setup changed", () => {

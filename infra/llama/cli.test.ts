@@ -373,7 +373,7 @@ describe("the active model when none was chosen", () => {
 
   it("still launches when the settings file cannot be written", async () => {
     const h = machine([MODEL])
-    h.deps.settings.write = () => {
+    h.deps.settings.replace = () => {
       throw new Error("ENOSPC: no space left on device")
     }
     expect(await launched(h)).toBe(MODEL)

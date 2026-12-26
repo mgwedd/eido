@@ -39,7 +39,7 @@ const BOTH_SET = `${SMALL_SET}${MAIN_26B}`
 const REFUSED = { code: 5, stdout: "", stderr: "Input/output error\n" }
 const DOWN = { "/health": new Error("ECONNREFUSED") }
 const RESTART_CORE =
-  "restart core (Restart both on the health card, or pnpm stack:stop, then pnpm stack:prod --background)"
+  "restart core (Restart both on the health card, or pnpm stack:reload)"
 
 /** A Mac with E4B downloaded and launchd accepting the small agent. */
 const mac = (o: Options = {}) =>

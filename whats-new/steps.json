@@ -248,18 +248,16 @@
   },
   {
     "step": "messages/reader",
-    "version": 2,
+    "version": 1,
     "title": "Install the Messages reader",
-    "changed": "The new reader shows names and leaves out more sign-in codes. Install it once more.",
     "only": {
       "platform": "darwin"
     }
   },
   {
     "step": "messages/access",
-    "version": 2,
+    "version": 1,
     "title": "Give the reader Full Disk Access",
-    "changed": "macOS gives this to one version of the reader only. Give it to the new one.",
     "only": {
       "platform": "darwin"
     }

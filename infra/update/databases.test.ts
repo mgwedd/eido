@@ -353,13 +353,13 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     expect(statSync(path).mode & 0o777).toBe(0o600)
   })
 
-  it("needs room for a copy, and as much again for a migration, of what is there", () => {
+  it("needs room for a copy, and twice as much again for a migration, of what is there", () => {
     writeFileSync(path, "x".repeat(1_000))
     writeFileSync(`${path}-wal`, "x".repeat(200))
     writeFileSync(join(dir, "other.db"), "x".repeat(30))
     expect(
       roomForDatabases([path, join(dir, "other.db"), join(dir, "none.db")])
-    ).toBe(2 * 1_230)
+    ).toBe(3 * 1_230)
   })
 
   it("asks the disk to share the blocks of the copy, which then needs no room", () => {

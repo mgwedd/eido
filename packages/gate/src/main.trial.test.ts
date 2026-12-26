@@ -70,8 +70,8 @@ function gateHolds(path: string): boolean {
 // checkpoint (or writes the first one), loads the policy (audit rows), rejects waiting changes
 // with no writer and fails unstarted emails, makes the profile-audit and push keys, copies the
 // file helper and pass-cli, reconciles the Bridge pin, listens on the data-plane, control and
-// phone ports, starts the egress proxy, dials the assistant relay and asks the supervisor how the
-// last update ended. A trial does the first five as reads and none of the rest.
+// phone ports, starts the egress proxy, goes on with a clearing of the inbox, dials the assistant
+// relay and asks the supervisor how the last update ended. A trial does the first five as reads and none of the rest.
 
 const COMMIT = "b".repeat(40)
 type Env = Record<string, string>

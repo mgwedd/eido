@@ -35,9 +35,7 @@ export const messages = defineFeature({
   steps: [
     {
       id: "reader",
-      version: 2,
-      changed:
-        "The new reader shows names and leaves out more sign-in codes. Install it once more.",
+      version: 1,
       title: "Install the Messages reader",
       tip: "It is part of eido and is built on this Mac. The command opens the next setting and waits for you.",
       only: { platform: "darwin" },
@@ -49,11 +47,9 @@ export const messages = defineFeature({
     },
     {
       id: "access",
-      version: 2,
-      changed:
-        "macOS gives this to one version of the reader only. Give it to the new one.",
+      version: 1,
       title: "Give the reader Full Disk Access",
-      tip: "macOS keeps your texts behind this setting. Only the reader gets it, not the rest of eido.",
+      tip: "macOS keeps your texts behind this setting. Only the reader gets it, not the rest of eido, and a new reader needs it again.",
       only: { platform: "darwin" },
       opens: [
         "macOS lets the reader open every file on this Mac. It opens only your Messages history.",

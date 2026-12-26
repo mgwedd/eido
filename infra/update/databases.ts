@@ -80,10 +80,10 @@ export const databasePaths = (
 
 /**
  * The room an update needs for the databases at `paths` beside what they take up now: a copy of
- * each, and as much again for what a migration writes next to it.
+ * each, and twice as much again for what a migration that writes one anew keeps next to it.
  */
 export const roomForDatabases = (paths: readonly string[]): number =>
-  2 *
+  3 *
   paths
     .flatMap((path) => [path, `${path}-wal`])
     .reduce(
