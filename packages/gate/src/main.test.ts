@@ -16,7 +16,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { request } from "node:http"
+import { createServer, request } from "node:http"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -71,6 +71,7 @@ import {
   manifest,
   passkeyApprover,
   sample,
+  signedAccess,
   signedPin,
   socketAddress,
   THINGS_OPS,
@@ -79,7 +80,9 @@ import {
 } from "./internal/test-fixtures"
 import { reloadPolicy } from "./internal/runtime"
 import { validateGatePrepareApproval } from "@eido/schemas"
+import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
 import type { WorkAccess } from "./internal/assistant/work"
+import { STAND_INS_DB_FILE } from "./internal/stand-ins/store"
 import { createAssistantWorkClient } from "./internal/work-client"
 import { FileVault } from "./internal/vault/file-vault"
 import { InMemoryVault } from "./internal/vault/vault"
@@ -904,6 +907,109 @@ describe.skipIf(process.platform === "win32")("the work channel", () => {
     expect(told[0]?.terms.map(({ subject }) => subject)).toContain("health")
     await gate.close()
   }, 60_000)
+
+  it("gives a remote assistant what stands for a hidden person, the same after a restart", async () => {
+    const vaultPath = join(dir, "stand-ins-vault.json")
+    await new FileVault({ path: vaultPath, devFlag: true }).set(
+      ASSISTANT_TOKEN_KEY,
+      "relay-token"
+    )
+    // The relay on this Mac: it hands out one message each time and keeps what comes back.
+    const waiting: unknown[] = []
+    const answers: string[] = []
+    const relay = createServer((req, res) => {
+      if (req.method === "GET") {
+        const message = waiting.shift()
+        setTimeout(() => {
+          res.writeHead(message === undefined ? 204 : 200)
+          res.end(message === undefined ? "" : JSON.stringify([message]))
+        }, 20)
+        return
+      }
+      let body = ""
+      req.on("data", (chunk) => (body += String(chunk)))
+      req.on("end", () => {
+        answers.push(body)
+        res.writeHead(200).end("{}")
+      })
+    })
+    await new Promise<void>((resolve) =>
+      relay.listen(0, "127.0.0.1", () => resolve())
+    )
+    const at = relay.address()
+    const c: GateConfig = {
+      ...config(),
+      vault: { kind: "file", path: vaultPath, devFlag: true },
+      assistant: {
+        host: "127.0.0.1",
+        port: typeof at === "object" && at !== null ? at.port : 0,
+        surfaces: ["replies"],
+      },
+    }
+    mkdirSync(c.dataDir, { recursive: true, mode: 0o700 })
+    const seeded = openControlDb(join(c.dataDir, CONTROL_DB_FILE))
+    signedAccess(seeded, {
+      lines: [
+        { party: "claude", thing: "area:email", see: 100, hide: ["people"] },
+      ],
+    })
+    seeded.close()
+
+    const standIns: (string | undefined)[] = []
+    for (const id of [1, 2]) {
+      const gate = await runGate(c)
+      // Core asks for work first, as it does once eido runs.
+      const core = createAssistantWorkClient({ socketPath: c.socketPath })
+      let jobs = await core.next()
+      waiting.push({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "reply_tracking", arguments: {} },
+      })
+      while (jobs.length === 0) jobs = await core.next()
+      await core.answer(jobs[0]?.id ?? "", {
+        owed: { count: 1, oldestDays: 1 },
+        waiting: { count: 0, oldestDays: null },
+        threads: [
+          {
+            direction: "owed",
+            counterparty: "Dana Whitlock",
+            person: { address: "dana@yard.example" },
+            subject: "The roof",
+            days: 1,
+            sensitive: false,
+            see: 100,
+            hide: ["people"],
+            mail: {
+              id: "m1",
+              addresses: ["dana@yard.example"],
+              matches: { topics: [], unjudged: [] },
+            },
+          },
+        ],
+      })
+      await vi.waitFor(
+        () => {
+          expect(
+            answers.some((one) => one.includes(`"id":${String(id)}`))
+          ).toBe(true)
+        },
+        { timeout: 20_000 }
+      )
+      standIns.push(
+        /\[Person [A-Z]{3}13\]/.exec(
+          answers.find((one) => one.includes(`"id":${String(id)}`)) ?? ""
+        )?.[0]
+      )
+      await gate.close()
+    }
+    relay.closeAllConnections()
+    await new Promise((resolve) => relay.close(resolve))
+    expect(standIns[0]).toBeDefined()
+    expect(standIns[1]).toBe(standIns[0])
+    expect(answers.join()).not.toMatch(/Dana|yard\.example/)
+  }, 60_000)
 })
 
 describe("assistant relay configuration (#1186)", () => {
@@ -1079,6 +1185,28 @@ describe("runGate", () => {
     expect(logged).not.toContain("evil")
   })
 
+  it("keeps the stand-ins of hidden people in a file of their own, and starts without one it can't open", async () => {
+    const c: GateConfig = {
+      ...config(),
+      vault: {
+        kind: "file",
+        path: join(dir, "stand-ins-vault.json"),
+        devFlag: true,
+      },
+    }
+    const path = join(c.dataDir, STAND_INS_DB_FILE)
+    const gate = await runGate(c)
+    await gate.close()
+    // Closed with the gate, so nothing else holds it.
+    const db = new DatabaseSync(path)
+    db.exec("PRAGMA user_version = 2")
+    db.close()
+    const again = await runGate(c)
+    await again.close()
+    const logged = readFileSync(join(c.dataDir, GATE_LOG_FILE), "utf8")
+    expect(logged.split("stand_ins_unavailable")).toHaveLength(2)
+    expect(logged.split('"started"')).toHaveLength(3)
+  }, 60_000)
   it.skipIf(process.platform === "win32")(
     "closes its data folder and database to other users at start, whatever they were before",
     async () => {

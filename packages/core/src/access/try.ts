@@ -12,10 +12,12 @@ import type {
   AccessSegment,
   AccessTryAnswer,
   AccessTryRequest,
+  GateAssistantPerson,
   SensitiveWords,
 } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
 import { parseAddress } from "../propose/draft-recipients"
+import { listedOn } from "./listed"
 import type { AccessModel } from "./model"
 import { accessTo, topicsIn } from "./rules"
 import {
@@ -79,6 +81,24 @@ function factsIn(
     : { addresses: [], others: named, senderKinds }
 }
 
+/**
+ * The people the "who" field names, as a real item would have them: one with their own name when it
+ * is written before the address, and nobody for a mail with two senders.
+ */
+function peopleIn(who: string, area: AccessArea): GateAssistantPerson[] {
+  if (area !== "email" && area !== "texts") return []
+  const named = addressesIn(who, area)
+  if (area === "email" && named.length > 1) return []
+  const name = /^\s*"?([^"<>@]{1,200}?)"?\s*<[^<>]*>\s*$/u
+    .exec(who)?.[1]
+    ?.trim()
+  return named.map((address) => ({
+    address,
+    ...(named.length > 1 || name === undefined || name === "" ? {} : { name }),
+    who: true,
+  }))
+}
+
 /** The areas whose tools name someone: who a mail or a text is from, or who a payment went to. */
 const NAMES_WHO: readonly AccessArea[] = ["email", "texts", "money"]
 
@@ -139,7 +159,10 @@ export async function tryAccess(
   )
   const withheld = sensitive && hide.includes("sensitive")
   const zone = seeZone(see)
-  const readable = withoutHidden(item, { hide, ...words })
+  const people = peopleIn(who, area)
+  const named = listedOn(layers, { area, names: [], ...item, people })
+  const hidden = { hide, ...words, listed: named }
+  const readable = withoutHidden(item, hidden)
   // An event's notes go nowhere but into an answer to a party that gets every word.
   const noNotes = area === "calendar" && zone !== "every"
   // Notes with one of the owner's words in them are held back whole by the to-do tool.
@@ -152,7 +175,7 @@ export async function tryAccess(
     withheld || noNotes || notesHeld || zone !== "summary"
       ? undefined
       : area === "money"
-        ? cutFor("text", item, { hide, ...words }, length)
+        ? cutFor("text", item, hidden, length)
         : await summarize(client, readable, length, options)
   const line =
     withheld || zone !== "about" || about !== ""
@@ -162,6 +185,7 @@ export async function tryAccess(
     {
       id: "try",
       ...(who === "" ? {} : { who }),
+      ...(named.whoAs === undefined ? {} : { whoAs: named.whoAs }),
       ...(about === "" ? {} : { about }),
       ...(line === undefined ? {} : { about: line }),
       text,
@@ -169,7 +193,7 @@ export async function tryAccess(
       sensitive,
     },
     { see, hide },
-    words
+    { ...words, shown: named.shown }
   )
   const shown: Partial<AccessItemView> = typeof view === "object" ? view : {}
   const held: AccessSegment[] = [{ hidden: "sensitive" }]

@@ -290,6 +290,8 @@ describe("a mail", () => {
       addresses: ["ada.quill@example.invalid"],
       material: "attachment",
       within: { id: sha("m6"), about: "Plot inspection", material: "mail" },
+      // Whether a reader wrote to the thread is told by the mail, and not by the file's name.
+      titled: "Plot inspection",
     })
     expect(reader.ofDocument(stray)).toBeUndefined()
   })
@@ -307,6 +309,7 @@ describe("a file", () => {
       about: "Lease.pdf",
       addresses: [],
     })
+    expect(reader.ofDocument(second)).not.toHaveProperty("titled")
   })
 
   it("says how long a very long one is and reads only its start", () => {

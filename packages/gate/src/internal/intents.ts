@@ -20,6 +20,7 @@ import type {
   GateIntentStatus,
   GateLapseReason,
   Intent,
+  KnownPerson,
   Lifetime,
 } from "@eido/schemas"
 import {
@@ -71,7 +72,7 @@ import {
   kindTier,
 } from "./policy"
 import { intentBindings } from "./connectors"
-import { requireControlState } from "./control-checkpoint"
+import { ControlStateError, requireControlState } from "./control-checkpoint"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendCheck } from "./messages/proposal"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
@@ -82,12 +83,22 @@ import type { RequestKey } from "./request-keys"
 import {
   ALTERED_DISCARDED,
   isSettledReason,
+  NOT_AS_WRITTEN_REASON,
+  NOT_KEPT_REASON,
   RESOLVED_NOT_HAPPENED,
 } from "./settled-reasons"
 import { intactIntent, intentIn, isIntact } from "./stored-intent"
+import {
+  AGAIN_NOTE,
+  closedNote,
+  filledInNote,
+  filledInPeople,
+} from "./stand-ins/card-note"
 import { encodedField } from "./mail-read-back"
 import type { SettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
+import { nameInText, onlyByStandIn, writtenTexts } from "./written"
+import type { WrittenText } from "./written"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
 // validates, canonicalizes, hashes and tiers each proposal itself; nothing here executes, and
@@ -124,7 +135,7 @@ export type ProposeInput = {
    * and for an email within the email checks, does anything a connector proposes run without them.
    */
   party?: string
-  /** Nothing here can run it now, so it waits whatever the rules say. */
+  /** It waits whatever the rules say: nothing here can run it now, or `wording` is set. */
   waits?: true
   /** How many of this party's proposals of this kind may wait at once; one more is not stored. */
   mostWaiting?: number
@@ -135,6 +146,16 @@ export type ProposeInput = {
    * change lapses then.
    */
   eventStart?: string
+  /**
+   * What tells the party's own words from others, when it named people only by their stand-ins
+   * (ADR 0025, `ReaderPeople.wording`). Only the same words then count as the same proposal, so
+   * naming the right person outright is never answered with the proposal that a stand-in made.
+   */
+  wording?: string
+  /** The texts the party wrote, by field and cut where eido put a name in (written.ts). */
+  written?: readonly WrittenText[]
+  /** Whom eido put in, for the owner's card alone (`stand-ins/card-note.ts`). */
+  filledIn?: readonly KnownPerson[]
   /**
    * It holds something its party is not shown, so it is never answered as the same as one that
    * waits: that would tell them what it holds.
@@ -295,7 +316,14 @@ function optionalText(value: unknown): string | null {
   return typeof value === "string" ? value : null
 }
 
-type StoredIntent = {
+/** What a proposal keeps of the stand-ins in it, as its row holds it (control-db.ts). */
+type StandInColumns = {
+  wording: string | null
+  written: string | null
+  filledIn: string | null
+}
+
+type StoredIntent = StandInColumns & {
   id: string
   kind: string
   payloadHash: string
@@ -314,7 +342,7 @@ type StoredIntent = {
 function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
   const row = db
     .prepare(
-      "SELECT id, kind, payload_hash, tier, state, origin, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, event_start FROM intents WHERE id = ?"
+      "SELECT id, kind, payload_hash, tier, state, origin, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, wording, written, filled_in, event_start FROM intents WHERE id = ?"
     )
     .get(id)
   if (row === undefined) return undefined
@@ -331,9 +359,19 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
     rationale: optionalText(row["rationale"]),
     injectionJson: optionalText(row["injection_reasons_json"]),
     party: optionalText(row["party"]),
+    wording: optionalText(row["wording"]),
+    written: optionalText(row["written"]),
+    filledIn: optionalText(row["filled_in"]),
     eventStart: optionalText(row["event_start"]),
   }
 }
+
+/** What an intent made from another one keeps, since the same party wrote the words of both. */
+const standInsOf = ({
+  wording,
+  written,
+  filledIn,
+}: StoredIntent): StandInColumns => ({ wording, written, filledIn })
 
 /** What the intent stored under `id` holds; undefined when there is none or its text was altered. */
 function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
@@ -341,6 +379,23 @@ function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
     .prepare("SELECT payload_json, payload_hash FROM intents WHERE id = ?")
     .get(id)
   return row === undefined ? undefined : intactIntent(row)
+}
+
+/**
+ * The recipients of a stored intent whom its proposer named only by a stand-in; undefined for one
+ * with no stand-in in it at all.
+ */
+export function unseenIn(
+  db: DatabaseSync,
+  id: string
+): ReadonlySet<string> | undefined {
+  const row = db
+    .prepare("SELECT written FROM intents WHERE id = ? AND wording IS NOT NULL")
+    .get(id)
+  const written = row?.["written"]
+  return typeof written === "string"
+    ? onlyByStandIn(writtenTexts(written))
+    : undefined
 }
 
 type MessagesSend = Extract<Intent, { kind: "messages.send" }>
@@ -626,7 +681,7 @@ function replaceSort(
     })
 }
 
-type NewIntent = {
+type NewIntent = StandInColumns & {
   checked: Extract<Checked, { ok: true }>
   tier: Tier
   origin: IntentOrigin
@@ -643,8 +698,8 @@ type NewIntent = {
 function insert(db: DatabaseSync, intent: NewIntent): string {
   const id = randomUUID()
   db.prepare(
-    `INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, event_start, reason, created_at)
-     VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+    `INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, wording, written, filled_in, event_start, reason, created_at)
+     VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
   ).run(
     id,
     intent.checked.intent.kind,
@@ -659,6 +714,9 @@ function insert(db: DatabaseSync, intent: NewIntent): string {
     intent.rationale,
     intent.injectionJson,
     intent.party,
+    intent.wording,
+    intent.written,
+    intent.filledIn,
     intent.eventStart,
     new Date().toISOString()
   )
@@ -779,6 +837,7 @@ export const AGAIN_REASON = "already_again"
 
 /** The reasons only the owner is told (`remoteIntentStatus`). */
 const UNTOLD_REASONS: readonly (string | null)[] = [
+  NOT_KEPT_REASON,
   CLOSED_REASON,
   AGAIN_REASON,
   ALTERED_DISCARDED,
@@ -900,6 +959,13 @@ function lapseUntold(
     : waited
 }
 
+/**
+ * Whether a proposal names people by their stand-ins. Its party is never told when what it is about
+ * happens: whether the rules show that can depend on who they are, which would say something of them.
+ */
+const saysStandIn = (db: DatabaseSync, id: string): boolean =>
+  unseenIn(db, id) !== undefined
+
 /** Whether a party is shown when what a step is about happens, by the rules as they are. */
 const showsWhen = (db: DatabaseSync, party: string, intent: Intent): boolean =>
   stepDated(readStep(stepRules(db), party, intent), intent.kind)
@@ -914,7 +980,11 @@ function stillTold(
   party: string
 ): IntentState | undefined {
   const intent = storedPayload(db, intentId)
-  if (intent === undefined || showsWhen(db, party, intent)) return undefined
+  if (
+    intent === undefined ||
+    (!saysStandIn(db, intentId) && showsWhen(db, party, intent))
+  )
+    return undefined
   const untold = lapseUntold(db, intentId, gaveTime(db, intentId, intent.kind))
   return untold !== undefined && Date.now() < untold.until
     ? untold.state
@@ -946,7 +1016,7 @@ export function endUntold(
     if (intent === undefined) continue
     // One of eido's own is counted for others, who may not be shown its time.
     const knows = party !== EIDO
-    if (knows && showsWhen(db, party, intent)) continue
+    if (knows && !saysStandIn(db, id) && showsWhen(db, party, intent)) continue
     const untold = lapseUntold(db, id, knows && gaveTime(db, id, intent.kind))
     if (untold === undefined || now >= untold.until) continue
     const reason = reasonFor(id, intent, party)
@@ -1002,7 +1072,7 @@ export function remoteIntentStatus(
   const intent = stored(db, id)
   if (intent === undefined) return undefined
   const payload = storedPayload(db, id)
-  const when = payload !== undefined && dated(payload)
+  const when = payload !== undefined && !saysStandIn(db, id) && dated(payload)
   // When an event begins is told by the tools that read it, as far as the owner opened it. So of a
   // change to one, or of a time the owner chose, neither the time nor the reason is said here.
   const ownTime =
@@ -1030,10 +1100,10 @@ export function remoteIntentStatus(
       ...(edited ? { edited: true as const } : {}),
     }
   }
-  // Left out: what Things or Reminders holds, what the owner closed, that another party may have
-  // asked for the same, and that the owner discarded what was altered. A proposal the gate let go
-  // so reads as one they turned down, and one they had said yes to and closed before it ran as one
-  // that did not work.
+  // Left out: what Things or Reminders holds and how long it is, what the owner closed, that another
+  // party may have asked for the same, and that the owner discarded what was altered. A proposal the
+  // gate let go so reads as one they turned down, and one they had said yes to and closed before it
+  // ran as one that did not work.
   const reason =
     intent.kind === "messages.send" &&
     stated !== UNKNOWN_OUTCOME &&
@@ -1043,7 +1113,9 @@ export function remoteIntentStatus(
         ? FAILED_REASON
         : isSettledReason(stated) ||
             UNTOLD_REASONS.includes(stated) ||
-            (isLapseReason(stated) && !ownTime)
+            (isLapseReason(stated) && !ownTime) ||
+            // What eido filled in may be what could not be written: that says something about who it is.
+            (intent.wording !== null && stated === NOT_AS_WRITTEN_REASON)
           ? null
           : stated
   return {
@@ -1172,7 +1244,7 @@ const waitingOf = (
 ): Record<string, unknown>[] =>
   db
     .prepare(
-      `SELECT id, state, payload_json, document_ids_json FROM intents
+      `SELECT id, state, payload_json, document_ids_json, wording FROM intents
        WHERE kind = ? AND (state = 'pending' OR (${ENDED_AS_IT_HAPPENED})) ORDER BY rowid ASC`
     )
     .all(kind)
@@ -1211,7 +1283,10 @@ type EmailSays = {
 function emailSays(
   db: DatabaseSync,
   policy: Policy,
-  input: Pick<ProposeInput, "party" | "origin" | "injection" | "waits">,
+  input: Pick<
+    ProposeInput,
+    "party" | "origin" | "injection" | "waits" | "wording"
+  >,
   intent: Intent,
   edited?: string
 ): EmailSays {
@@ -1219,7 +1294,11 @@ function emailSays(
   if (intent.kind !== "email.send" || party === EIDO) return { warnings: [] }
   const access = { ...stepRules(db), party }
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
-  const decided = decidedBefore(db, intent, edited)
+  const byStandIn = input.wording !== undefined
+  const decided = decidedBefore(db, intent, {
+    ...(edited === undefined ? {} : { edited }),
+    byStandIn,
+  })
   // A reply that tried to steer the party warns of whatever it writes next, however it is held.
   if (readSteeringSince(db, party, dayAgo)) decided.push("steered")
   const verdict = (): EmailVerdict | undefined => {
@@ -1245,7 +1324,7 @@ function emailSays(
   }
   return {
     verdict: verdict(),
-    warnings: emailWarnings(db, access, intent, decided),
+    warnings: emailWarnings(db, access, intent, decided, byStandIn),
   }
 }
 
@@ -1411,7 +1490,13 @@ export function propose(
   const party = input.party ?? EIDO
   const outside = party !== EIDO
   const result = atomically(db, () => {
-    const tiered = intentTier(db, policy, checked.intent, party)
+    const tiered = intentTier(
+      db,
+      policy,
+      checked.intent,
+      party,
+      onlyByStandIn(input.written ?? [])
+    )
     // Whoever may only look cannot fill the owner's list either: refused before anything is stored.
     if (outside && tiered.tier === "forbidden" && tiered.reason === "closed")
       return undefined
@@ -1455,6 +1540,8 @@ export function propose(
         : queued.find(
             (row) =>
               isAbout(input.documentIds)(row) &&
+              // One that names people by their stand-ins is the same only in the same words.
+              row["wording"] === (input.wording ?? null) &&
               same(row) &&
               firstAlike(db, String(row["id"]), same) &&
               stillWaits(db, row, party)
@@ -1505,7 +1592,8 @@ export function propose(
               input.rationale,
               checked.intent,
               verdict?.hold,
-              warnings
+              warnings,
+              input.wording !== undefined
             )
           : checked.intent.kind === "email.draft" && secretDraft
             ? draftNote(input.rationale, checked.intent.args)
@@ -1516,6 +1604,15 @@ export function propose(
         input.injection === undefined ? null : JSON.stringify(input.injection),
       editedFrom: null,
       party: outside ? party : null,
+      wording: input.wording ?? null,
+      written:
+        input.written === undefined ? null : JSON.stringify(input.written),
+      filledIn:
+        input.filledIn === undefined
+          ? null
+          : JSON.stringify(
+              input.filledIn.map(({ name, address }) => ({ name, address }))
+            ),
       eventStart: input.eventStart ?? eventStartOf(policy, checked.intent),
     })
     if (input.requestKey !== undefined)
@@ -1617,25 +1714,29 @@ export function propose(
  * The party's newest proposal that is the same as this one and was sent after `after`, or that was
  * let go at any time and has no known end. A remote client that lost an answer asks again; for an email
  * that would send it twice. One that the party is told is on its way counts too: a new proposal would
- * say that it ended.
+ * say that it ended. `wording` as in `ProposeInput`.
  */
 export function recentRemoteTwin(
   db: DatabaseSync,
   intent: Intent,
   party: string,
   after: string,
-  documentIds?: readonly string[]
+  {
+    documentIds,
+    wording,
+  }: { documentIds?: readonly string[]; wording?: string | undefined } = {}
 ): { id: string; state: IntentState } | undefined {
   const rows = db
     .prepare(
-      `SELECT id, state, payload_json, document_ids_json FROM intents WHERE kind = ?
+      `SELECT id, state, payload_json, document_ids_json FROM intents
+       WHERE kind = ? AND wording IS ?
          AND (state = 'approved' OR (state = 'executed' AND EXISTS (
            SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
            WHERE e.intent_id = intents.id AND e.to_state = 'executed' AND a.ts > ?))
            OR (state = 'failed' AND ${LAST_LAPSED} AND ${BECAME_NO_OTHER}))
        ORDER BY rowid DESC`
     )
-    .all(intent.kind, after)
+    .all(intent.kind, wording ?? null, after)
   const same = isSameProposal(intent)
   for (const row of rows.filter(isAbout(documentIds)).filter(same)) {
     const id = String(row["id"])
@@ -1700,7 +1801,8 @@ export function expireClosed(
     if (
       intent === undefined ||
       intent.kind === "confirm.field" ||
-      decideStep(rules(), partyOf(db, intentId), intent).act > 0
+      decideStep(rules(), partyOf(db, intentId), intent, unseenIn(db, intentId))
+        .act > 0
     )
       return false
     return (
@@ -1903,7 +2005,10 @@ export function waitingSteps(
     const intent = storedPayload(db, id)
     if (intent === undefined || intent.kind === "confirm.field") continue
     const party = partyOf(db, id)
-    if (closed !== undefined && decideStep(closed, party, intent).act > 0)
+    if (
+      closed !== undefined &&
+      decideStep(closed, party, intent, unseenIn(db, id)).act > 0
+    )
       continue
     const { area } = KIND_ACCESS[intent.kind]
     const key = `${party} ${area}`
@@ -1922,7 +2027,7 @@ export function expireAllClosed(db: DatabaseSync): number {
   endUntold(db, Date.now(), (id, intent, party) => {
     if (stored(db, id)?.state !== "rejected") return undefined
     requireControlState(db)
-    return decideStep(rules(), party, intent).act > 0
+    return decideStep(rules(), party, intent, unseenIn(db, id)).act > 0
       ? undefined
       : CLOSED_REASON
   })
@@ -1983,6 +2088,12 @@ export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
   }
 }
 
+/** What says that a stored proposal named people by their stand-ins: such a one always waits. */
+const byStandIn = ({
+  wording,
+}: StoredIntent): Pick<ProposeInput, "wording" | "waits"> =>
+  wording === null ? {} : { wording, waits: true }
+
 /**
  * The note on a card whose words take the place of earlier ones. What the gate said of a remote
  * assistant's email or text, or of a draft, is said again of the words as they are now, so a warning goes
@@ -1991,7 +2102,7 @@ export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
 function noteAgain(
   db: DatabaseSync,
   policy: Policy,
-  input: Pick<ProposeInput, "origin" | "injection" | "waits"> & {
+  input: Pick<ProposeInput, "origin" | "injection" | "waits" | "wording"> & {
     party: string
   },
   intent: Intent,
@@ -2010,7 +2121,8 @@ function noteAgain(
     saidBefore(said),
     intent,
     verdict?.go === false ? verdict.hold : undefined,
-    warnings
+    warnings,
+    input.wording !== undefined
   )
 }
 
@@ -2030,6 +2142,7 @@ function noteInstead(
       party,
       origin: original.origin,
       ...(injection === null ? {} : { injection }),
+      ...byStandIn(original),
     },
     intent,
     original.rationale,
@@ -2102,7 +2215,7 @@ export function editIntent(
   // would let run. So does a draft: it may wait for what it holds, which the edit can take out.
   const decision = escalateInjected(
     escalateProactive(
-      intentTier(db, policy, checked.intent, party),
+      intentTier(db, policy, checked.intent, party, unseenIn(db, originalId)),
       original.origin
     ),
     original.injectionJson !== null ||
@@ -2127,6 +2240,7 @@ export function editIntent(
       injectionJson: original.injectionJson,
       editedFrom: originalId,
       party: original.party,
+      ...standInsOf(original),
       eventStart: original.eventStart,
     })
     record(db, {
@@ -2268,7 +2382,8 @@ export function renewIntent(
     const party = partyOf(db, originalId)
     if (
       messagesRefusal !== undefined ||
-      intentTier(db, policy, checked.intent, party).tier === "forbidden"
+      intentTier(db, policy, checked.intent, party, unseenIn(db, originalId))
+        .tier === "forbidden"
     )
       return { ok: false, code: "forbidden" }
     const id = insert(db, {
@@ -2282,6 +2397,7 @@ export function renewIntent(
       injectionJson: original.injectionJson,
       editedFrom: originalId,
       party: original.party,
+      ...standInsOf(original),
       eventStart: original.eventStart,
     })
     record(db, {
@@ -2339,15 +2455,24 @@ export function recordAlteredDiscarded(
  * once its write was claimed, unless the owner said that it did not happen. It is compared by what
  * was approved too, since a write can fail because its row was altered while the call was out.
  * `exceptId` is the resend that is being checked.
+ *
+ * For what a connector proposed only the same words count, when people were named by their stand-ins
+ * on either side: it sees what became of its proposal, and that would confirm whom it guessed. With
+ * `inOtherWords` it is those that differ in this, which is for the owner alone (`AGAIN_NOTE`).
  */
 export function proposedAgain(
   db: DatabaseSync,
   originalId: string,
   signedJson: string,
-  exceptId?: string
+  {
+    exceptId,
+    inOtherWords = false,
+  }: { exceptId?: string; inOtherWords?: boolean } = {}
 ): boolean {
+  // Nobody outside the Mac sees what became of eido's own, so there any words count.
+  const own = partyOf(db, originalId) === EIDO
   const checked = check(JSON.parse(signedJson))
-  if (!checked.ok) return false
+  if (!checked.ok || (own && inOtherWords)) return false
   const same = holdsSame(checked.intent)
   return db
     .prepare(
@@ -2355,6 +2480,7 @@ export function proposedAgain(
        FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id
        WHERE i.kind = ? AND i.id IS NOT ?
          AND i.id <> ?
+         AND (? OR (i.wording IS (SELECT o.wording FROM intents o WHERE o.id = ?)) = ?)
          AND (i.rowid > (SELECT rowid FROM intents WHERE id = ?)
            OR i.state IN ('proposed', 'pending', 'approved')
            OR EXISTS (SELECT 1 FROM intent_events y
@@ -2372,6 +2498,9 @@ export function proposedAgain(
       checked.intent.kind,
       exceptId ?? null,
       originalId,
+      own ? 1 : 0,
+      originalId,
+      inOtherWords ? 0 : 1,
       originalId,
       originalId
     )
@@ -2385,9 +2514,14 @@ export function proposedAgain(
 
 /**
  * Whether an intent puts a change up again, altered or lapsed, that was asked for again meanwhile:
- * checked when it is approved and before it runs, since days may lie between.
+ * checked when it is approved and before it runs, since days may lie between. `inOtherWords` as in
+ * `proposedAgain`.
  */
-export function askedAgain(db: DatabaseSync, intentId: string): boolean {
+export function askedAgain(
+  db: DatabaseSync,
+  intentId: string,
+  inOtherWords = false
+): boolean {
   const original = alteredBehind(db, intentId) ?? lapsedBehind(db, intentId)
   const row = db
     .prepare("SELECT payload_json, payload_hash FROM intents WHERE id = ?")
@@ -2397,7 +2531,7 @@ export function askedAgain(db: DatabaseSync, intentId: string): boolean {
   return (
     original !== undefined &&
     isIntact(own, row?.["payload_hash"]) &&
-    proposedAgain(db, original, own, intentId)
+    proposedAgain(db, original, own, { exceptId: intentId, inOtherWords })
   )
 }
 
@@ -2421,9 +2555,10 @@ export function expireAgain(db: DatabaseSync, intentId: string): boolean {
  * Proposes what the owner had signed of an altered intent again, byte for byte, as a new pending
  * intent. Policy re-runs on it as it stands now: forbidden is refused, and anything else waits for
  * a passkey, whatever the kind's own tier says. The altered row's unsigned notes are left behind,
- * since they may have been altered too; its injection warning is kept, and the gate says again
- * itself what warns about the words that were approved. The caller holds the
- * transaction and has checked `signedJson` against the signature.
+ * since they may have been altered too; its injection warning is kept, and what it holds of
+ * stand-ins, without which the party would read the people in it. The gate says again itself what
+ * warns about the words that were approved. The caller holds the transaction and has checked
+ * `signedJson` against the signature.
  */
 export function proposeApprovedAgain(
   db: DatabaseSync,
@@ -2440,7 +2575,8 @@ export function proposeApprovedAgain(
   if (
     !checked.ok ||
     checked.canonical !== signedJson ||
-    !injectionReadable(original.injectionJson) ||
+    !readable(() => injectionOf(original.injectionJson)) ||
+    !readable(() => standInWarnings(db, originalId)) ||
     // The list of messages it names may be gone since: nobody could see whose mail it is.
     (checked.intent.kind === "email.sort" &&
       sortProblem(db, checked.intent) !== undefined)
@@ -2449,7 +2585,8 @@ export function proposeApprovedAgain(
   const party = partyOf(db, originalId)
   if (
     messagesRefusal !== undefined ||
-    intentTier(db, policy, checked.intent, party).tier === "forbidden"
+    intentTier(db, policy, checked.intent, party, unseenIn(db, originalId))
+      .tier === "forbidden"
   )
     return { ok: false, code: "forbidden" }
   const id = insert(db, {
@@ -2463,13 +2600,19 @@ export function proposeApprovedAgain(
     rationale: noteAgain(
       db,
       policy,
-      { party, origin: original.origin, waits: true },
+      {
+        party,
+        origin: original.origin,
+        waits: true,
+        ...byStandIn(original),
+      },
       checked.intent,
       null
     ),
     injectionJson: original.injectionJson,
     editedFrom: null,
     party: original.party,
+    ...standInsOf(original),
     eventStart: original.eventStart,
   })
   record(db, {
@@ -2596,14 +2739,19 @@ export const pendingCount = (db: DatabaseSync): number =>
 export type StepTold = { count: boolean; when: boolean }
 
 /**
- * What waits, counted by kind, and since when, as far as `told` allows for each step. One that ended
- * as something happened counts on where the time of that is hidden, as `proposal_status` says it.
+ * What waits, counted by kind, and since when, as far as `told` allows for each step. It hears whom
+ * the proposer named only by a stand-in too. One that ended as something happened counts on where
+ * the time of that is hidden, as `proposal_status` says it.
  */
 export function pendingByKind(
   db: DatabaseSync,
   now: number,
   party: string,
-  told: (intent: Intent, proposer: string) => StepTold
+  told: (
+    intent: Intent,
+    proposer: string,
+    unseen: ReadonlySet<string> | undefined
+  ) => StepTold
 ): { kind: string; count: number; oldestAt: string | null }[] {
   const found = new Map<string, { count: number; oldestAt: string | null }>()
   for (const row of db
@@ -2616,7 +2764,7 @@ export function pendingByKind(
     const intent = storedPayload(db, id)
     if (intent === undefined) continue
     const proposer = partyOf(db, id)
-    const { count, when } = told(intent, proposer)
+    const { count, when } = told(intent, proposer, unseenIn(db, id))
     if (!count) continue
     if (row["state"] !== "pending") {
       const own = proposer === party && gaveTime(db, id, intent.kind)
@@ -2651,13 +2799,16 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
     ) < 2
   return db
     .prepare(
-      "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json, payload_hash FROM intents WHERE state = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT ?"
+      "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json, payload_hash, wording FROM intents WHERE state = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT ?"
     )
     .all(PENDING_LISTED)
     .reverse()
     .map((row) => {
       const editedFrom = optionalText(row["edited_from"])
-      const rationale = optionalText(row["rationale"])
+      // Core reads this list. What warns of a proposal with stand-ins says something about who is
+      // behind them, which is for the owner's card alone.
+      const rationale =
+        row["wording"] === null ? optionalText(row["rationale"]) : null
       const injection = injectionOf(optionalText(row["injection_reasons_json"]))
       const intent = intactIntent(row)
       const messageSha256 =
@@ -2746,9 +2897,9 @@ function injectionOf(json: string | null): GateIntentInjection | null {
   return checked.value
 }
 
-function injectionReadable(json: string | null): boolean {
+function readable(read: () => unknown): boolean {
   try {
-    injectionOf(json)
+    read()
     return true
   } catch {
     return false
@@ -2767,6 +2918,49 @@ function documentIds(json: string | null): string[] {
   return value
 }
 
+/**
+ * Whether the owner's rules would have refused this proposal, had whoever made it known whom it goes
+ * to. Worked out for each card, since they may have closed someone while it waited.
+ */
+function closedTo(db: DatabaseSync, party: string, intent: Intent): boolean {
+  try {
+    return decideStep(stepRules(db), party, intent).act === 0
+  } catch (error) {
+    // While the rules cannot be read nothing can be approved either.
+    if (error instanceof ControlStateError) return false
+    throw error
+  }
+}
+
+/** Every text in the arguments of a step, in lower case. */
+const textsIn = (value: unknown): string[] =>
+  typeof value === "string"
+    ? [value.toLowerCase()]
+    : typeof value === "object" && value !== null
+      ? Object.values(value).flatMap(textsIn)
+      : []
+
+/** What the owner reads of the stand-ins in a proposal, and nobody else (ADR 0025). */
+function standInWarnings(db: DatabaseSync, id: string): string[] {
+  const intent = storedPayload(db, id)
+  // The owner may have taken somebody out of it since.
+  const texts = intent === undefined ? [] : textsIn(intent.args)
+  const isIn = (text = ""): boolean =>
+    text !== "" && texts.some((one) => one.includes(text.toLowerCase()))
+  const filledIn = filledInPeople(stored(db, id)?.filledIn ?? "[]").filter(
+    (person) => isIn(nameInText(person)) || isIn(person.address)
+  )
+  const unseen = [...(unseenIn(db, id) ?? [])].filter(isIn)
+  const party = partyOf(db, id)
+  return [
+    ...(filledIn.length === 0 ? [] : [filledInNote(party, filledIn)]),
+    ...(intent !== undefined && unseen.length > 0 && closedTo(db, party, intent)
+      ? [closedNote(party, unseen.length)]
+      : []),
+    ...(askedAgain(db, id, true) ? [AGAIN_NOTE] : []),
+  ]
+}
+
 /** The approval card's fields for one intent besides payload and nonce; undefined when unknown. */
 export function approvalCard(
   db: DatabaseSync,
@@ -2778,8 +2972,9 @@ export function approvalCard(
     )
     .get(intentId)
   if (row === undefined) return undefined
-  const rationale = optionalText(row["rationale"])
+  const said = optionalText(row["rationale"])
   const party = partyOf(db, intentId)
+  const standIns = standInWarnings(db, intentId)
   return {
     kind: String(row["kind"]),
     party,
@@ -2787,8 +2982,12 @@ export function approvalCard(
     contextPackId: optionalText(row["context_pack_id"]),
     documentIds: documentIds(optionalText(row["document_ids_json"])),
     editedFrom: optionalText(row["edited_from"]),
-    rationale,
-    warnings: party === EIDO || rationale === null ? [] : warningsIn(rationale),
+    rationale:
+      [said, ...standIns].filter((part) => part !== null).join(" ") || null,
+    warnings: [
+      ...(party === EIDO || said === null ? [] : warningsIn(said)),
+      ...standIns,
+    ],
     injection: injectionOf(optionalText(row["injection_reasons_json"])),
     confirm: confirmOf(db, intentId, row),
   }

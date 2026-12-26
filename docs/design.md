@@ -23,6 +23,8 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `chats`         | Past chats: conversations, search in them, and Leanings               |
 | `inbox`         | Clear the inbox: mail in groups, cleared with one approval            |
 | `access`        | Who gets what                                                         |
+| `clean`         | Clean a text: private details out before it is shared, and back in    |
+| `names`         | Hidden names: who stands behind a stand-in, and whose name shows      |
 | `connections`   | Connections; opens the cards of the folders, messages, pass and drive |
 | `folders`       | The folders eido reads; `folders-review` signs a change to them       |
 | `messages`      | What texts still need, and who eido reads; `messages-review` signs it |

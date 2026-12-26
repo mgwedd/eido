@@ -117,7 +117,9 @@ function beforeTheUpdate(): void {
   db.exec(`DROP TABLE control_narrowed; DROP TABLE access_suggestions_declined;
     DROP TABLE approved_access_rules; DROP TABLE tap_approvals;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
-    DROP TRIGGER altered_resends_decided;
+    DROP TRIGGER altered_resends_decided; DROP INDEX intents_wording;
+    ALTER TABLE intents DROP COLUMN wording; ALTER TABLE intents DROP COLUMN written;
+    ALTER TABLE intents DROP COLUMN filled_in;
     DROP INDEX audit_log_sending_check; DROP INDEX audit_log_target; DROP INDEX audit_log_control;
     DROP TABLE request_keys; DROP INDEX intents_edited_from; DROP TABLE assistant_bookmarks; DROP TABLE assistant_shown;
     DROP TABLE assistant_change_key; DROP TABLE outages; DROP TABLE gate_awake; ALTER TABLE intents DROP COLUMN event_start;

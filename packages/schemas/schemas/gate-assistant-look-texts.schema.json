@@ -57,6 +57,22 @@
           "later": {
             "const": true,
             "description": "The summary is being written; ask again shortly."
+          },
+          "people": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "$ref": "gate-assistant-person.schema.json"
+            },
+            "description": "Whom it is from or with, as far as eido is sure of it, each with the name that goes with their address. Whoever else is on it is only in names. Never sent on."
+          },
+          "sent": {
+            "const": true,
+            "description": "A mail from one of the owner's own addresses, or a file that came with one, for the gate alone (ADR 0025). Never sent on."
+          },
+          "left": {
+            "const": true,
+            "description": "Something else gives a name in it away as a password. It is left there as the name it is, for the gate to hide (ADR 0025). Never sent on."
           }
         },
         "required": ["id"],

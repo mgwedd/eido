@@ -167,6 +167,7 @@ export function maskTexts(
       terms: {},
       patterns,
       item,
+      secretsFirst: true,
     })
     let out = ""
     let read = 0

@@ -1599,6 +1599,18 @@ test("in the calendar and to-dos a tooltip says how sensitive subjects are known
   expect(has("About sensitive subjects here")).toBe(false)
 })
 
+test("beside Names a tooltip says how they are found", async () => {
+  render(undefined, { start: { thing: "area:calendar", party: "claude" } })
+  const tip = button("About names")
+  expect(tip.previousElementSibling?.textContent).toBe("Names")
+  await click(tip)
+  expect(
+    document.querySelector('[data-slot="popover-content"]')?.textContent
+  ).toBe(
+    "eido finds names by how they are written, so some in titles can still show."
+  )
+})
+
 describe("the test", () => {
   test("asks once, a moment after the last change, with the rules on screen", async () => {
     render(undefined, { start: { thing: "area:email", party: "claude" } })

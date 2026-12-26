@@ -56,6 +56,7 @@ async function lookOver(message: unknown): Promise<{
     textsCurrent: () => true,
     wanted: () => undefined,
     words: () => words,
+    listed: () => ({ shown: [] }),
     now: () => now,
     stepMs: 1,
   })

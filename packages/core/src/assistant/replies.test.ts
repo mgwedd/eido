@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateGateAssistantReplyTracking } from "@eido/schemas"
+import {
+  maskedText,
+  maskText,
+  validateGateAssistantReplyTracking,
+} from "@eido/schemas"
 import type { AccessHide, GateAssistantReplyTracking } from "@eido/schemas"
 import { beforeEach, describe, expect, test } from "vitest"
 import {
@@ -12,6 +16,7 @@ import {
 import type { ThreadMail } from "../access/look"
 import { createUnitReader } from "../access/units"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
+import { recordSentMail } from "../connectors/mail/sent"
 import type { IndexedDocument } from "../index/ingest"
 import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"
 import { insertObligation } from "../ledger/store"
@@ -104,6 +109,8 @@ async function obligation(
       addresses: people.map(({ role, address }) => ({ role, address })),
     }),
   ])
+  if (people.some(({ role, address }) => role === "from" && address === OWNER))
+    recordSentMail(db, [docId])
   const roles = direction === "owed" ? ["cc", "from"] : ["cc", "to"]
   const party = [...people]
     .sort((a, b) => a.role.localeCompare(b.role))
@@ -200,8 +207,14 @@ describe("replyTracking", () => {
           direction: "waiting",
           counterparty: "Rowan Hale",
           subject: "Quarterly plan",
+          titled: "Quarterly plan",
           days: 9,
           sensitive: false,
+          person: {
+            address: "rowan@example.invalid",
+            name: "Rowan Hale",
+            who: true,
+          },
         }),
         open({
           direction: "owed",
@@ -209,26 +222,39 @@ describe("replyTracking", () => {
           subject: null,
           days: 5,
           sensitive: false,
+          person: { address: "c@example.invalid", who: true },
         }),
         open({
           direction: "owed",
           counterparty: "Avery Quinn",
           subject: "Venue options",
+          titled: "Venue options",
           days: 2,
           sensitive: false,
+          person: {
+            address: "avery@example.invalid",
+            name: "Avery Quinn",
+            who: true,
+            own: true,
+          },
         }),
         open({
           direction: "owed",
           counterparty: null,
           subject: "No date",
+          titled: "No date",
           days: null,
           sensitive: false,
         }),
       ],
     })
     expect(validateGateAssistantReplyTracking(tracking).ok).toBe(true)
-    // Only the facts the gate decides by name an address.
-    const told = tracking.threads.map((thread) => ({ ...thread, mail: null }))
+    // Only the facts the gate decides by name an address, and who a stand-in would stand for.
+    const told = tracking.threads.map((thread) => ({
+      ...thread,
+      mail: null,
+      person: null,
+    }))
     expect(JSON.stringify(told)).not.toContain("@")
     expect(tracking.threads[1]?.mail).toMatchObject({
       addresses: ["c@example.invalid"],
@@ -290,10 +316,55 @@ describe("replyTracking", () => {
         direction: "waiting",
         counterparty: "Morgan Lee",
         subject: "Seating plan",
+        titled: "Seating plan",
         days: 3,
         sensitive: false,
+        person: {
+          address: "morgan@example.invalid",
+          name: "Morgan Lee",
+          who: true,
+        },
       }),
     ])
+  })
+
+  test("invariant: says who the other party is only where eido can vouch for them", async () => {
+    const DANA = { name: "Dana Whitlock", address: "dana@yard.example" }
+    const at = "2026-03-17T12:00:00Z"
+    const owner = { name: "Avery Quinn", address: OWNER }
+    // Two senders, so nobody can say who wrote it.
+    await obligation(
+      "two",
+      mail("Two", at, [
+        { role: "from", ...DANA },
+        { role: "from", name: "Mallory", address: "mallory@evil.example" },
+      ]),
+      "owed"
+    )
+    // The owner did not write to whom they only copied in.
+    await obligation(
+      "copied",
+      mail("Copied", at, [
+        { role: "from", ...owner },
+        { role: "to", name: "Rowan Hale", address: "rowan@yard.example" },
+        { role: "cc", ...DANA },
+      ]),
+      "waiting"
+    )
+    await obligation(
+      "one",
+      mail("One", at, [{ role: "from", ...DANA }]),
+      "owed"
+    )
+    const { threads } = track()
+    expect(threads.map(({ subject, person }) => [subject, person])).toEqual([
+      ["Two", undefined],
+      ["Copied", undefined],
+      ["One", { ...DANA, who: true, own: true }],
+    ])
+    expect(threads.map(({ counterparty }) => counterparty)).toEqual(
+      Array(3).fill(DANA.name)
+    )
   })
 
   test("gives no name when names and addresses do not line up one to one", async () => {
@@ -338,8 +409,11 @@ describe("replyTracking", () => {
         direction: "owed",
         counterparty: null,
         subject: null,
+        // For the gate alone, which finds by it what a reader wrote.
+        titled: "Write to avery [at] example dot invalid",
         days: 1,
         sensitive: false,
+        person: { address: "avery@example.invalid", who: true },
       }),
     ])
   })
@@ -363,8 +437,8 @@ describe("replyTracking", () => {
 describe("what the rules open of the threads", () => {
   const ADA = "ada@example.com"
   const BEN = "ben@example.com"
-  const from = (address: string, name: string): Person[] => [
-    { role: "from", name, address },
+  const from = (address: string, name?: string): Person[] => [
+    { role: "from", address, ...(name === undefined ? {} : { name }) },
     { role: "to", name: "Owner Name", address: OWNER },
   ]
   const groups = [
@@ -473,6 +547,14 @@ describe("what the rules open of the threads", () => {
     expect(new Set(subjects)).not.toEqual(new Set(oldest))
   })
 
+  /** A subject as the gate gives it on, which hides again and knows the names in it. */
+  const passedOn = ({
+    subject,
+    hide,
+    names = [],
+  }: GateAssistantReplyTracking["threads"][number]) =>
+    maskedText(maskText(subject ?? "", { hide, names, terms: {} }))
+
   test.each<[string, AccessHide, string]>([
     ["a sum", "amounts", "$4,200 for the greenhouse"],
     ["a number", "numbers", "account 4471 2208 for the greenhouse"],
@@ -492,26 +574,51 @@ describe("what the rules open of the threads", () => {
           "owed"
         )
       const { threads } = track(by(["area:email", 100, [hide]]))
-      const cut = threads.flatMap(({ subject }) =>
-        subject?.startsWith("w") === true ? [subject.replace(/^w+/, "")] : []
-      )
+      const cut = threads
+        .map(passedOn)
+        .flatMap((text) =>
+          text.startsWith("w") ? [text.replace(/^w+/, "")] : []
+        )
       expect(cut).toHaveLength(14)
       for (const rest of cut)
-        expect(rest).toMatch(/^(?: \[hidden\])?(?: for)?$/)
+        expect(rest).toMatch(/^(?: \[hidden\])?(?: for(?: the)?)?$/)
     }
   )
 
-  test("invariant: hides whoever is hidden in a short subject too, since the gate is not told the name", async () => {
+  test("invariant: tells the gate each name in a subject, for it to hide", async () => {
     await obligation(
       "named",
       mail("lunch with ada", "2026-03-01T08:00:00Z", from(ADA, "Ada")),
       "owed"
     )
     const { threads } = track(by(["area:email", 100, ["people"]]))
-    expect(threads[0]).toMatchObject({
-      counterparty: null,
-      subject: "lunch with [hidden]",
-    })
+    expect(threads[0]?.counterparty).toBeNull()
+    expect(threads.map(passedOn)[0]).toBe("lunch with [hidden]")
+  })
+
+  test("invariant: gives no subject that holds more names than the gate can be told of", async () => {
+    // Two letters each, so that all of them fit an address and a subject.
+    const words = Array.from(
+      { length: 64 },
+      (_, i) => `${"xyz".charAt(i / 26)}${String.fromCharCode(97 + (i % 26))}`
+    )
+    await obligation(
+      "many",
+      mail(
+        words.join(" "),
+        "2026-03-01T08:00:00Z",
+        from(`${words.join(".")}@q.example`)
+      ),
+      "owed"
+    )
+    await obligation(
+      "named",
+      mail("lunch with ada", "2026-03-02T08:00:00Z", from(ADA, "Ada")),
+      "owed"
+    )
+    const answer = track(by(["area:email", 100, ["people"]]))
+    expect(validateGateAssistantReplyTracking(answer).ok).toBe(true)
+    expect(answer.threads.map(passedOn)).toContain("lunch with [hidden]")
   })
 
   test("invariant: a password that another mail of the thread gives away is in no subject", async () => {
@@ -533,6 +640,57 @@ describe("what the rules open of the threads", () => {
       }),
     ])
     expect(track().threads[0]?.subject).toBe("[hidden] fails")
+  })
+
+  test("invariant: one that is the name of whom it is from is left for the gate where people are hidden, and hidden where they show", async () => {
+    const headers = { references: [], threadId: "t1" }
+    await obligation(
+      "asked",
+      {
+        ...mail(
+          "Lovell fails",
+          "2026-03-01T08:00:00Z",
+          from(ADA, "Ada Lovell")
+        ),
+        headers,
+      },
+      "owed"
+    )
+    addDocs(db, [
+      testDoc("said", {
+        entityId,
+        headers,
+        body: "The wifi password is Lovell.",
+        occurredAt: "2026-02-28T08:00:00Z",
+      }),
+    ])
+    expect(track().threads[0]).toMatchObject({
+      counterparty: "Ada [hidden]",
+      subject: "[hidden] fails",
+    })
+    const hiding = askerOf(layer([line("area:email", 100, ["people"])]))
+    expect(track(hiding).threads[0]).toMatchObject({
+      counterparty: null,
+      subject: "Lovell fails",
+    })
+  })
+
+  test("invariant: tells the gate each word in a subject of an address someone has in place of a name", async () => {
+    await obligation(
+      "asked",
+      {
+        ...mail(
+          "lantern fails",
+          "2026-03-01T08:00:00Z",
+          from("ada@lantern.example")
+        ),
+        headers: { references: [], threadId: "t1" },
+      },
+      "owed"
+    )
+    const { threads } = track(by(["area:email", 100, ["people"]]))
+    expect(threads[0]?.names).toEqual(["lantern"])
+    expect(threads.map(passedOn)[0]).toBe("[hidden] fails")
   })
 
   test("leaves out a thread nobody can be given", () => {

@@ -52,7 +52,7 @@ const PART = "part-1"
 
 export interface RepliesDeps extends Pick<
   LookDeps,
-  "db" | "reader" | "model" | "words" | "now" | "deadlineMs"
+  "db" | "reader" | "model" | "words" | "listed" | "now" | "deadlineMs"
 > {
   own: () => ReadonlySet<string>
   /** When a connector's mail was last read to the end, or null when it was not since the start. */
@@ -216,11 +216,13 @@ export function createReplies(deps: RepliesDeps): Replies {
       const client = queuedModelClient(model.queue, "assistant")
       const asking = { db, client, model, signal }
       if (topics.length > 0) await judgeUnit(asking, unit, topics)
-      if (summary !== undefined)
-        await summarizeUnit(asking, unit, summary.length, {
-          hide: summary.hide,
-          ...deps.words(),
-        })
+      if (summary === undefined) return
+      const { length, ...from } = summary
+      await summarizeUnit(asking, unit, length, {
+        ...from,
+        ...deps.words(),
+        listed: deps.listed(unit),
+      })
     }
     making.set(
       key,
@@ -247,6 +249,7 @@ export function createReplies(deps: RepliesDeps): Replies {
     textsCurrent: () => false,
     wanted: later,
     words: deps.words,
+    listed: deps.listed,
     ...(deps.now === undefined ? {} : { now: deps.now }),
     ...(deps.deadlineMs === undefined ? {} : { deadlineMs: deps.deadlineMs }),
   })
@@ -321,7 +324,10 @@ export function createReplies(deps: RepliesDeps): Replies {
         conversations.flatMap(({ listed }) =>
           listed.map(({ part }) => part.unit)
         ),
-        topicsIn(job.layers, "email"),
+        {
+          topics: topicsIn(job.layers, "email"),
+          ...(job.apart === undefined ? {} : { apart: job.apart }),
+        },
         signal
       )
       const byId = new Map(facts.items.map((fact) => [fact.id, fact]))

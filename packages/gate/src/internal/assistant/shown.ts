@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto"
 import {
+  HIDDEN,
   datesShown,
   decide,
   heldTo,
@@ -9,7 +10,7 @@ import {
   maskText,
   parseThing,
   seeZone,
-  seriesOf,
+  wholeId,
   sensitiveText,
 } from "@eido/schemas"
 import type {
@@ -25,14 +26,17 @@ import type {
 } from "@eido/schemas"
 import { decideItem, NOBODY } from "../decisions/places"
 import { isDeterministicSensitive, sensitiveWords } from "../sensitivity"
-import type { AssistantContext } from "./types"
+import { ownWords, withoutStandIns } from "./own"
+import type { OwnItem } from "./own"
+import { peopleOn } from "./people"
+import type { AccessNow, AssistantContext } from "./types"
 
 // What one party gets of one item (ADR 0023). Every read tool asks this for each item it lists, so
 // no tool decides anything itself.
 
-export const HIDDEN = "[hidden]"
-
-type Access = Pick<AssistantContext, "party" | "access" | "policy">
+type Access = Pick<AssistantContext, "party" | "access" | "policy" | "people">
+/** Who asks, by which rules. */
+type Asker = { party: string; access: () => Pick<AccessNow, "layers"> }
 
 export type Shown = {
   level: AccessDecision
@@ -45,6 +49,20 @@ export type Shown = {
    * every part of the item it is a part of.
    */
   text: (value: string, under?: string, item?: MaskedItem) => string
+  /** The same of one field, by its key: one the party wrote by stand-in reads as it wrote it. */
+  field: (
+    key: string,
+    value: string,
+    under?: string,
+    item?: MaskedItem
+  ) => string
+  /**
+   * A field as it stands beside another while that is masked. One the party wrote by stand-in holds
+   * a name now, and what is hidden for that name would say whose it is.
+   */
+  beside: (key: string, value: string) => string
+  /** Whether a field is on a subject the owner hides, by their words and patterns. */
+  sensitive: (key: string, value: string) => boolean
   /** A date or time, or that it is hidden. */
   when: <T extends string | null>(value: T) => T | typeof HIDDEN
 }
@@ -67,6 +85,13 @@ export const factsOf = ({
   others,
   ...(senderKinds === undefined ? {} : { senderKinds }),
 })
+
+/**
+ * A text that was cut, without the start of a stand-in the cut may have gone through: closed by a
+ * guess, it could be someone else's.
+ */
+export const wholeStandIns = (cut: string): string =>
+  cut.replace(/\[[^\][\n]{0,20}$/u, "")
 
 /**
  * Whether one of these is about a subject the owner calls sensitive. Until they sign rules of their
@@ -94,7 +119,7 @@ type Item = {
  * says of anything it is kept in (`heldTo`).
  */
 export function levelIn(
-  { access, party }: Pick<Access, "access" | "party">,
+  { access, party }: Asker,
   area: AccessArea,
   { within = [], ...item }: Item
 ): AccessDecision {
@@ -105,7 +130,7 @@ export function levelIn(
 
 /** The most the lines about these let the party do with what is kept in them. */
 export const actIn = (
-  { access, party }: Pick<Access, "access" | "party">,
+  { access, party }: Asker,
   area: AccessArea,
   within: readonly string[]
 ): AccessAct =>
@@ -115,40 +140,80 @@ export const actIn = (
   )
 
 /** The ids of every single item in an area that a line of the party's is about. */
-export const namedIn = (
-  { access, party }: Pick<Access, "access" | "party">,
-  area: AccessArea
-): string[] => itemLines(access().layers, { area, party }).map(({ id }) => id)
+export const namedIn = ({ access, party }: Asker, area: AccessArea): string[] =>
+  itemLines(access().layers, { area, party }).map(({ id }) => id)
+
+/**
+ * A field as it stands beside another while that is masked, for `own` of the item it is of
+ * (`Shown.beside`).
+ */
+export function besideOwn(
+  own: OwnItem | undefined,
+  key: string,
+  value: string
+): string {
+  const written = own?.(key, value)
+  return written === undefined ? value : withoutStandIns(written)
+}
 
 /**
  * How much of an item goes to the party: `nothing`, only that it is there (`count`), that it is
  * there and private (`withheld`), or what `Shown` lets through. `values` are the texts that say
- * what the item is.
+ * what the item is, and `fields` those of them the party may have written, by key: `own` reads what
+ * it wrote by stand-in.
  */
 export function showItem(
   access: Access,
   area: AccessArea,
-  { values, ...item }: Item & { values: readonly string[] }
+  {
+    values,
+    fields = {},
+    ...item
+  }: Item & {
+    values: readonly string[]
+    fields?: Readonly<Record<string, string>>
+  },
+  own?: OwnItem
 ): Shown | "nothing" | "count" | "withheld" {
   const level = levelIn(access, area, item)
   const zone = seeZone(level.see)
   if (zone === "nothing" || zone === "count") return zone
-  if (level.hide.includes("sensitive") && flagged(access, values))
+  // What the party wrote is judged by its own words: that it is withheld would say something about
+  // the name in it.
+  const sensitive = (key: string, value: string) =>
+    level.hide.includes("sensitive") &&
+    flagged(access, [own?.(key, value) ?? value])
+  if (
+    (level.hide.includes("sensitive") && flagged(access, values)) ||
+    Object.entries(fields).some(([key, value]) => sensitive(key, value))
+  )
     return "withheld"
+  const words = sensitiveWords(access.policy.sensitivity)
+  const people = peopleOn(access, { hide: level.hide })
+  const text: Shown["text"] = (value, under, item) => {
+    const parts = maskText(value, {
+      ...people,
+      hide: level.hide,
+      ...words,
+      ...(under === undefined ? {} : { under }),
+      ...(item === undefined ? {} : { item }),
+    })
+    // Nothing to hide: the owner's own spelling, which masking would fold.
+    return parts.some((part) => "hidden" in part) ? maskedText(parts) : value
+  }
   return {
     level,
     about: zone !== "who",
     every: zone === "every",
-    text: (value, under, item) => {
-      const parts = maskText(value, {
-        hide: level.hide,
-        ...sensitiveWords(access.policy.sensitivity),
-        ...(under === undefined ? {} : { under }),
-        ...(item === undefined ? {} : { item }),
-      })
-      // Nothing to hide: the owner's own spelling, which masking would fold.
-      return parts.some((part) => "hidden" in part) ? maskedText(parts) : value
+    text,
+    field: (key, value, under, item) => {
+      const written = own?.(key, value)
+      return written === undefined
+        ? text(value, under, item)
+        : ownWords(written, words.terms)
     },
+    beside: (key, value) => besideOwn(own, key, value),
+    sensitive,
     when: (value) =>
       value !== null && level.hide.includes("when") ? HIDDEN : value,
   }
@@ -173,10 +238,7 @@ type Counting = {
 }
 
 /** The lines in force that say how much the party gets of something in an area. */
-function linesIn(
-  { access, party }: Pick<Access, "access" | "party">,
-  area: AccessArea
-): Counting[] {
+function linesIn({ access, party }: Asker, area: AccessArea): Counting[] {
   const { layers } = access()
   const groups = new Set(
     layers
@@ -209,7 +271,7 @@ function linesIn(
  * gets the more private of them.
  */
 export function readings(
-  access: Pick<Access, "access" | "party">,
+  access: Asker,
   area: AccessArea
 ): [AccessDecision, ...AccessDecision[]] {
   const { party } = access
@@ -273,9 +335,7 @@ const opaque = (id: string): string =>
  * another. eido refuses a change to one of those, so nothing needs the real one back.
  */
 export const eventIdFor = (id: string): string =>
-  seriesOf("calendar", id) === undefined
-    ? id
-    : `repeats-${opaque(id).slice(0, 32)}`
+  wholeId("calendar", id) === id ? id : `repeats-${opaque(id).slice(0, 32)}`
 
 /** The items in an order that tells nothing of them, the same each time while the gate runs. */
 export function inNoOrder<T>(

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantPerson",
+  "description": "Someone an item is from or with, and nobody that others only put on it, as core knows them, for the gate alone (ADR 0025): it decides whether a reader gets their name or a stand-in for it. Never sent on.",
+  "type": "object",
+  "properties": {
+    "address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 254,
+      "description": "Their mail address, or what a text conversation knows them by."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Their display name on this item, when it has one."
+    },
+    "who": {
+      "const": true,
+      "description": "They are whom the item is from or with."
+    },
+    "own": {
+      "const": true,
+      "description": "The name is what they call themselves: it came with a mail that eido is sure they sent. Any other name is what somebody else calls them."
+    }
+  },
+  "required": ["address"],
+  "additionalProperties": false
+}

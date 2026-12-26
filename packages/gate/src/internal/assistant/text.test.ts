@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   ACCESS_DIAL,
   REVIEWED_MANIFESTS,
+  textKey,
   validateConnectorManifest,
 } from "@eido/schemas"
 import type {
@@ -12,6 +14,7 @@ import type {
   GateMessagesAllowlist,
 } from "@eido/schemas"
 import { firstRules } from "../access/first-rules"
+import { accessState } from "../access/layers"
 import { batchEligible } from "../batch-kinds"
 import { confirmStored } from "../decisions/places"
 import {
@@ -38,6 +41,7 @@ import {
   signedAccess,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
+import { textsWritten } from "../texts-written"
 import { createAssistantServer } from "./mcp"
 import { contextOf, openConversations, workOf } from "./rules.test-support"
 import { TEXT_PER_HOUR } from "./text"
@@ -910,6 +914,65 @@ describe("propose_text", () => {
     expect(expireAllClosed(db)).toBe(1)
     expect(pendingIntents(db)).toHaveLength(0)
     expect(state.notified).toBe(1)
+  })
+})
+
+describe("the texts core is told to hide", () => {
+  const hiding = {
+    ...BEA_ONLY,
+    lines: [
+      line("area:texts", { ...read, hide: ["people"] }),
+      line("group:texts/bea", { act: 1 }),
+    ],
+  }
+  const listed = (db: Setup["db"]) =>
+    textsWritten(db, accessState(db).layers).map(({ key }) => key)
+  const keyOf = (text: string) =>
+    createHash("sha256")
+      .update(textKey(CHAT_B, text) ?? "")
+      .digest("hex")
+
+  it("invariant: are those a party proposed that went or may have, as they went, where people are hidden from it", async () => {
+    const { propose, stored, db } = made(hiding)
+    for (const text of ["is dana in?", "never sent", "👍"])
+      await propose(ITEM_B, text)
+    expect(listed(db)).toEqual([])
+    const [sent = "", waiting = "", sign = ""] = stored().map(({ id }) => id)
+    for (const id of [sent, sign]) {
+      passkeyApprover(db)(id)
+      transition(db, id, "executed", "executor")
+    }
+    decidePending(db, waiting, "rejected", "approver", {})
+    expect(listed(db)).toEqual([keyOf("Is Dana in"), keyOf("\u{1f44d}")])
+  })
+
+  it("are none where the party sees people, and none that eido drafted", async () => {
+    const { propose, stored, db, s } = made(BEA_ONLY)
+    await propose(ITEM_B, "is dana in?")
+    const id = stored()[0]?.id ?? ""
+    passkeyApprover(db)(id)
+    transition(db, id, "executed", "executor")
+    expect(listed(db)).toEqual([])
+    signedAccess(db, hiding)
+    expect(listed(db)).toEqual([keyOf("is dana in?")])
+    const own = proposeIntent(db, s.policy, {
+      intent: {
+        kind: "messages.send",
+        args: {
+          conversation: CHAT_B,
+          to: BEA,
+          service: "SMS",
+          text: "is mira in?",
+        },
+      },
+      messages: {},
+      origin: "reactive",
+      rationale: "",
+    })
+    const drafted = own.ok ? own.intentId : ""
+    passkeyApprover(db)(drafted)
+    transition(db, drafted, "executed", "executor")
+    expect(listed(db)).toEqual([keyOf("is dana in?")])
   })
 })
 

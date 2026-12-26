@@ -281,8 +281,8 @@ export function summariesOpen(
 }
 
 /** Names one summary of an item among the others. */
-export const summaryKey = ({ length, hide }: SummaryWanted): string =>
-  `${String(length)} ${hideKey(hide)}`
+export const summaryKey = ({ length, hide, own }: SummaryWanted): string =>
+  `${String(length)} ${hideKey(hide)}${own === undefined ? "" : " own"}`
 
 /** What the model should have ready for one item: judgements, then a summary per reader. */
 export interface Preparation {

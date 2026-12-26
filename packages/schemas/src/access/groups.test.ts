@@ -3,6 +3,7 @@ import type { GateAccessGroup, GateAccessRules } from "../generated/types"
 import { decide } from "./decide"
 import {
   TOPIC_UNJUDGED,
+  foldPlace,
   groupsOf,
   lacksCountryCode,
   matchEntry,
@@ -304,4 +305,34 @@ describe("matchEntry", () => {
       expect(matchEntry(entry)).toBeUndefined()
     }
   )
+})
+
+describe("foldPlace", () => {
+  it.each([
+    ["dana@yard.example", "Dana Whitlock <Dana@Yard.example.>"],
+    ["dana@yard.example", " ｄａｎａ@yard.example\n"],
+    ["+12025550100", "(202) 555-0100"],
+    ["+12025550100", "1 202 555 0100"],
+    ["+31201234567", "0031 20 123 4567"],
+    // Ten digits with their own country code are not a North American number.
+    ["+3161234567", "+31 6 123 4567"],
+    ["40404", "40404"],
+    ["yard.example", "Yard.Example"],
+  ])("gives %j for %j, and once more the same", (folded, text) => {
+    expect(foldPlace(text)).toBe(folded)
+    expect(foldPlace(folded)).toBe(folded)
+  })
+
+  it("keeps two people apart who only look alike", () => {
+    const places = [
+      "dana@yard.example",
+      "dana+news@yard.example",
+      "dana@mail.yard.example",
+      "dana.whitlock@yard.example",
+      "+12025550100",
+      "+12025550101",
+      "+202555010",
+    ].map(foldPlace)
+    expect(new Set(places).size).toBe(7)
+  })
 })

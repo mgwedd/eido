@@ -84,7 +84,8 @@ const group = (extra: Partial<GateAccessGroup>): GateAccessGroup => ({
 function made(
   rules: Partial<GateAccessRules>,
   items: CoreItem[],
-  between?: (s: Setup) => void
+  between?: (s: Setup) => void,
+  during: WorkJob["kind"] = "look_texts"
 ) {
   current?.cleanup()
   const s = setup()
@@ -93,7 +94,7 @@ function made(
   const jobs: WorkJob[] = []
   const work = workOf((job) => {
     jobs.push(job)
-    if (job.kind === "look_texts") between?.(s)
+    if (job.kind === during) between?.(s)
     return Promise.resolve(
       lookAnswer(items, job, sensitiveWords(s.policy.sensitivity))
     )
@@ -447,6 +448,20 @@ describe("looking for something", () => {
       value(await look({ area: "texts" }, texts.context))["items"]
     ).toEqual([{ who: "Ada Byron", when: "2026-12-20T10:00:00Z" }])
   })
+
+  it.each(["look", "look_texts"] as const)(
+    "invariant: leaves out a mail with a name in it that is a password too, when the owner showed people during %s",
+    async (during) => {
+      const { context } = made(
+        mail(100, ["people"]),
+        [item("m1", { left: true }), item("m2")],
+        (s) => signedAccess(s.db, mail(100)),
+        during
+      )
+      const { items } = value(await look({ area: "email" }, context))
+      expect(items).toMatchObject([{ who: "Ada Byron" }])
+    }
+  )
 
   it("finds an item by the words the reader is given of it, and by no others", async () => {
     const one = item("m1", {

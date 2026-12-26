@@ -1,16 +1,18 @@
 import type { DatabaseSync } from "node:sqlite"
 import { containsAddress, datedFirst } from "@eido/gate"
-import { datesShown, joinReading, seeZone } from "@eido/schemas"
+import { datesShown, joinReading, onlyNames, seeZone } from "@eido/schemas"
 import type { AccessHide, GateAssistantReplyTracking } from "@eido/schemas"
+import { listedOn } from "../access/listed"
 import type { ThreadMail } from "../access/look"
 import { accessTo } from "../access/rules"
 import type { AccessRules } from "../access/rules"
-import { withoutHidden } from "../access/summary"
+import { cutFor, withoutPasswords } from "../access/summary"
 import type { HiddenFrom } from "../access/summary"
-import { cutToWords } from "../access/text"
+import { namesOn } from "../access/text"
 import type { AccessUnit } from "../access/units"
 import { counterpartyReader } from "../index/counterparty"
 import type { ReplyDirection } from "../index/counterparty"
+import { parseAddress } from "../propose/draft-recipients"
 
 // Core's answer to the gate's reply_tracking job (#1337, ADR 0018 amendment): counts and ages of
 // the open reply obligations (obligations/replies.ts), and the oldest threads with the other
@@ -18,7 +20,9 @@ import type { ReplyDirection } from "../index/counterparty"
 // asker every mail in it (ADR 0023): one with a closed mail in it is left out of all of this. Never
 // a body or an attachment, and an address only of the mail to answer, for the gate to decide by: a
 // name or subject that holds one (by the gate's detector, which the gate applies again) is dropped.
-// A text conversation is not counted or listed (ADR 0017).
+// A text conversation is not counted or listed (ADR 0017). Who the other party is, the names in the
+// subject and the whole subject line go along for the gate alone, to tell who a stand-in stands for
+// and what the asker wrote by one (ADR 0025).
 
 export const MAX_THREADS = 25
 const MAX_SUBJECT = 200
@@ -39,17 +43,37 @@ function ageDays(occurredAt: string | null, now: Date): number | null {
   return Math.max(0, Math.floor((now.getTime() - at) / DAY_MS))
 }
 
-/**
- * A mail's subject, without what is hidden from the asker or is a password. That goes first, so the
- * cut leaves no half of it at the end.
- */
-function subjectOf(
-  mail: AccessUnit | undefined,
+/** A mail's subject without a password in it, for the gate to hide the rest that is hidden. */
+const subjectOf = (
+  { about, passwords = [], ...mail }: AccessUnit,
   hidden: HiddenFrom
-): string | null {
-  if (mail?.about === undefined || containsAddress(mail.about)) return null
-  const { about = "" } = withoutHidden({ ...mail, text: "" }, hidden)
-  return cutToWords(about, MAX_SUBJECT)
+): string | null =>
+  about === undefined || containsAddress(about)
+    ? null
+    : cutFor(
+        "about",
+        { ...mail, about: withoutPasswords(about, mail, passwords, hidden) },
+        hidden,
+        MAX_SUBJECT
+      )
+
+/** The names of one thread that the gate can be told of. */
+const MAX_NAMES = 60
+
+const wordsOf = (name: string): string[] =>
+  name.split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u).filter((word) => word !== "")
+
+/** Whether a subject holds a word of a name. */
+const holdsPart = (subject: string | null, name: string): boolean =>
+  onlyNames(subject ?? "", wordsOf(name)).some((segment) => "text" in segment)
+
+/** Whom the reply is owed to or waited on from, where eido is sure of them. */
+function personOf(
+  mail: AccessUnit | undefined,
+  party: string | null
+): Thread["person"] {
+  const address = parseAddress(party ?? "")
+  return mail?.people.find((one) => one.address === address)
 }
 
 /** Who asks, by the id the owner's rules know them by, and those rules. */
@@ -152,19 +176,48 @@ export function replyTracking(
     .map((open): Thread => {
       const { row, direction, level, mail, sensitive } = open
       const id = text(row, "doc_id")
+      const whole = read(mail.version)
+      const person = personOf(whole, text(row, "party"))
+      const hidden: HiddenFrom = {
+        hide: level.hide,
+        terms,
+        flags,
+        listed: whole === undefined ? { shown: [] } : listedOn(layers, whole),
+      }
+      const subject =
+        seeZone(level.see) === "who" || whole === undefined
+          ? null
+          : subjectOf(whole, hidden)
+      const name = level.hide.includes("people")
+        ? null
+        : nameOf(id, text(row, "party"), direction)
+      const names =
+        whole === undefined
+          ? []
+          : [
+              ...new Set(
+                // The gate gives nothing of a thread that names an address, so the words of one do.
+                namesOn(whole).flatMap((name) =>
+                  name.includes("@") ? wordsOf(name) : [name]
+                )
+              ),
+            ].filter((name) => holdsPart(subject, name))
+      // A subject with more in it than the gate can be told of is not given.
+      const tooMany = names.length > MAX_NAMES
       return {
         direction,
-        counterparty: level.hide.includes("people")
-          ? null
-          : nameOf(id, text(row, "party"), direction),
-        subject:
-          seeZone(level.see) === "who"
-            ? null
-            : subjectOf(read(mail.version), { hide: level.hide, terms, flags }),
+        counterparty:
+          name === null || whole?.passwords === undefined
+            ? name
+            : withoutPasswords(name, whole, whole.passwords, hidden),
+        subject: tooMany ? null : subject,
         days: dated(open) ? open.days : null,
         sensitive,
         ...level,
         mail: factOf(mail),
+        ...(person === undefined ? {} : { person }),
+        ...(tooMany || names.length === 0 ? {} : { names }),
+        ...(whole?.titled === undefined ? {} : { titled: whole.titled }),
       }
     })
   return { ...tallies, threads }

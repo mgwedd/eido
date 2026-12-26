@@ -124,6 +124,7 @@ const LABELS = {
   "access.rules.changed": "You changed who gets what",
   "access.narrowed": "You took some access away",
   "access.open_refused": "Refused to open access without your passkey",
+  "stand_ins.reset": "You gave the people hidden from readers new stand-ins",
   "changes.many": "Many changes in a few minutes, so you were alerted",
   "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",

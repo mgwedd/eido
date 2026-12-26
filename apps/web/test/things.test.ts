@@ -102,6 +102,9 @@ describe("thingAskedFor", () => {
     ["my money", "money"],
     ["my password manager", "pass"],
     ["Password manager", "pass"],
+    ["Hidden names", "names"],
+    ["Who is hidden?", "names"],
+    ["stand-ins", "names"],
   ])("%s opens %s", (message, kind) =>
     expect(thingAskedFor(message)).toBe(kind)
   )

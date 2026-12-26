@@ -112,7 +112,11 @@ const MAX_PATTERN_LENGTH = 1000
 export function workAccess(
   layers: readonly GateAccessRules[],
   { terms, flags }: SensitiveWords,
-  { unasked, messages }: Pick<WorkAccess, "unasked" | "messages"> = {}
+  {
+    unasked,
+    messages,
+    written = [],
+  }: Pick<WorkAccess, "unasked" | "messages" | "written"> = {}
 ): WorkAccess {
   const fits = (text: string, most: number): boolean =>
     text !== "" && text.length <= most
@@ -131,6 +135,7 @@ export function workAccess(
       .filter((pattern) => fits(pattern, MAX_PATTERN_LENGTH))
       .slice(0, MAX_PATTERNS),
     ...(messages === undefined ? {} : { messages }),
+    ...(written.length === 0 ? {} : { written }),
     ...(unasked === undefined ? {} : { unasked }),
   }
 }

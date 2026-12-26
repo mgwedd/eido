@@ -79,21 +79,23 @@
             },
             "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
           },
-          "names": {
-            "type": "array",
-            "maxItems": 120,
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            },
-            "description": "Every name eido knows on it, each under the first item that has it, so the gate can hide them in the answer. Never sent on."
-          },
           "length": {
             "type": "integer",
             "minimum": 0,
             "maximum": 100000000,
             "description": "How long its whole text is. An answer is no longer than the shortest summary its reader may have of anything it drew on. Without it, that is the shortest there is."
+          },
+          "titled": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Its title, or for mail the subject line of the mail it is or came with, for the gate alone: it finds what a reader wrote by stand-in (ADR 0025). Never sent on."
+          },
+          "changed": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "When it was last changed, or for mail when it was sent, for the gate alone: it is none of what a reader wrote after that (ADR 0025). Left out when that is not known."
           }
         },
         "required": ["area", "id", "addresses", "matches", "sensitive"],

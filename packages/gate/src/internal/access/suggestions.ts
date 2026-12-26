@@ -31,7 +31,7 @@ type Answer = "read" | "reflex" | "rejected" | "changed"
 function answered(db: DatabaseSync, from: number) {
   return db
     .prepare(
-      `SELECT i.id, i.kind, i.payload_json, i.payload_hash, i.origin, i.injection_reasons_json, e.to_state, e.reason, a.ts,
+      `SELECT i.id, i.kind, i.payload_json, i.payload_hash, i.origin, i.injection_reasons_json, i.wording, e.to_state, e.reason, a.ts,
          (SELECT MIN(n.issued_at) FROM approval_nonces n WHERE n.intent_id = i.id AND n.nonce <>
            (SELECT f.nonce FROM approval_nonces f WHERE f.intent_id = i.id ORDER BY f.rowid LIMIT 1)) AS opened_at
        FROM intent_events e JOIN intents i ON i.id = e.intent_id JOIN audit_log a ON a.seq = e.audit_seq
@@ -113,7 +113,9 @@ export function accessSuggestions(
     if (
       answer !== "rejected" &&
       answer !== "changed" &&
-      (row["origin"] === "proactive" || row["injection_reasons_json"] !== null)
+      (row["origin"] === "proactive" ||
+        row["injection_reasons_json"] !== null ||
+        row["wording"] !== null)
     )
       continue
     const { area } = KIND_ACCESS[kind]

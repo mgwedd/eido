@@ -55,6 +55,7 @@ function setUp(model: FakeModel, over: Partial<RepliesDeps> = {}) {
     reader: createUnitReader(db, () => own, nothingUnasked),
     model: () => Promise.resolve(model),
     words: () => ({ terms: SENSITIVE_TERMS, flags: [] }),
+    listed: () => ({ shown: [] }),
     own: () => own,
     checkedAt: () => "2030-03-01T12:00:00.000Z",
     log: (event) => logged.push(event),
@@ -111,6 +112,7 @@ describe("look_replies", () => {
                 version: VERSION,
                 partOf: sha("reply"),
                 addresses: [ADA],
+                titled: "Re: Garden plan",
                 matches: {
                   topics: [{ group: "garden", sure: 90 }],
                   unjudged: [],

@@ -76,7 +76,7 @@ function allowed(context: AssistantContext, { item, to }: Target): boolean {
   const others = new Set([...item.addresses, ...(item.others ?? [])])
   others.delete(to)
   const fact = { ...item, addresses: [to], others: [...others] }
-  const { see, hide } = decideFact(context, "texts", fact)
+  const { see, hide } = decideFact(context, "texts", fact).level
   return (
     // At a count or less it was never given the item.
     see > 10 &&
@@ -146,7 +146,9 @@ export async function proposeText(
   // All of this goes by the item it was asked for. That the same words went, wait or were turned
   // down for another item would tell that both are with one person.
   const about = [item]
-  const twin = recentRemoteTwin(db, intent, party, dayAgo, about)
+  const twin = recentRemoteTwin(db, intent, party, dayAgo, {
+    documentIds: about,
+  })
   if (twin !== undefined) {
     if (requestKey !== undefined) keepRequestKey(context, requestKey, twin.id)
     return {

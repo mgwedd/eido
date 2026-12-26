@@ -62,6 +62,12 @@
       },
       "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
     },
+    "titled": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "For mail, the subject line of the mail it is or came with, for the gate alone: it finds the mails a reader wrote by stand-in, and the replies to them (ADR 0025). Never sent on."
+    },
     "words": {
       "type": "integer",
       "minimum": 1,

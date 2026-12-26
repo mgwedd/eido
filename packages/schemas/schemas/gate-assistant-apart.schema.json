@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantApart",
+  "description": "What a remote assistant wrote by stand-in, now with the real people in it (ADR 0025). Its question may not draw on these: the answer to \"is it Dana?\" would say who a stand-in is. A search finds such a mail by the words of its subject alone, as the assistant wrote them. It says where they are and not who is in them.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "title": "GateAssistantApartItem",
+        "type": "object",
+        "properties": {
+          "area": {
+            "$ref": "access-area.schema.json"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": ["area", "id"],
+        "additionalProperties": false
+      }
+    },
+    "titled": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "title": "GateAssistantApartTitled",
+        "type": "object",
+        "properties": {
+          "area": {
+            "$ref": "access-area.schema.json"
+          },
+          "between": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "description": "What stands around each person in the title or the subject, in order. Any text may stand between."
+          },
+          "since": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 30,
+            "description": "When the reader wrote it. One that was last changed, or for a mail sent, well before then is not meant."
+          },
+          "changed": {
+            "const": true,
+            "description": "The owner changed this subject, so nothing in it is as the assistant wrote it."
+          }
+        },
+        "required": ["area", "between", "since"],
+        "additionalProperties": false
+      },
+      "description": "Found by title: every mail with such a subject, and an item whose id eido was not told."
+    }
+  },
+  "required": ["items", "titled"],
+  "additionalProperties": false
+}

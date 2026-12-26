@@ -8,11 +8,15 @@ import type {
   GateAssistantWorkPoll,
 } from "@eido/schemas"
 import {
+  HIDDEN,
+  isApart,
   searchWords,
   seeZone,
   summaryCap,
   viewHolds,
   viewItem,
+  wordsHeld,
+  wordsWritten,
 } from "@eido/schemas"
 import { conversationKey, textTarget } from "../prepared/conversation"
 import { readSummary } from "./cache"
@@ -25,9 +29,11 @@ import {
   createFacts,
   isOpen,
   orNothing,
+  peopleOf,
   within,
 } from "./facts"
 import type { Facts, FactsDeps } from "./facts"
+import type { Listed } from "./listed"
 import { summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import { owedPlaces } from "./owed"
@@ -39,9 +45,15 @@ import {
   namesSensitive,
   topicsIn,
 } from "./rules"
-import { TOPIC_LINE, cutFor, summaryLength } from "./summary"
-import type { SummaryWanted } from "./summary"
-import { MAX_ABOUT, breathe, withoutSecrets } from "./text"
+import {
+  TOPIC_LINE,
+  cutFor,
+  summaryLength,
+  withoutHidden,
+  withoutPasswords,
+} from "./summary"
+import type { HiddenFrom, SummaryWanted } from "./summary"
+import { MAX_ABOUT, breathe } from "./text"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
 import type { AccessUnit, PlacedUnit } from "./units"
@@ -63,6 +75,8 @@ import type { AccessUnit, PlacedUnit } from "./units"
 type Job = GateAssistantWorkPoll["jobs"][number]["job"]
 type LookJob = Extract<Job, { kind: "look" }>
 type LookTextsJob = Extract<Job, { kind: "look_texts" }>
+/** What the party wrote by stand-in, as the gate finds it (ADR 0025). */
+type Apart = LookJob["apart"]
 type TextTargetJob = Extract<Job, { kind: "text_target" }>
 type Fact = GateAssistantLookFacts["items"][number]
 type Text = GateAssistantLookTexts["items"][number]
@@ -76,6 +90,8 @@ const LIST_MS = 5_000
 const MODEL_WAIT_MS = 2_000
 
 export interface LookDeps extends FactsDeps {
+  /** The people on an item whose names the owner lets everyone see. */
+  listed: (unit: AccessUnit) => Listed
   /** Stands in for the length of a search's step. */
   stepMs?: number
 }
@@ -93,13 +109,14 @@ export interface Look {
    */
   thread: (
     topics: readonly AccessTopic[],
+    apart: Apart,
     signal: AbortSignal
   ) => Promise<(mail: string) => ThreadMail[]>
   look: (job: LookJob, signal: AbortSignal) => Promise<GateAssistantLookFacts>
   /** The same facts about these items, for a caller that found them another way. */
   facts: (
     units: readonly AccessUnit[],
-    topics: readonly AccessTopic[],
+    by: { topics: readonly AccessTopic[]; apart?: LookJob["apart"] },
     signal: AbortSignal
   ) => Promise<GateAssistantLookFacts>
   texts: (
@@ -110,6 +127,12 @@ export interface Look {
     job: TextTargetJob,
     signal: AbortSignal
   ) => Promise<GateAssistantTextTarget>
+}
+
+/** An item whose texts the gate asked for, and what is hidden from whoever they are for. */
+interface Asked {
+  unit: AccessUnit
+  hidden: HiddenFrom
 }
 
 export function createLook(
@@ -132,8 +155,8 @@ export function createLook(
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<string | undefined> {
-    const { length, hide } = wanted
-    const hidden = { hide, ...deps.words() }
+    const { length, ...from } = wanted
+    const hidden = { ...from, ...deps.words(), listed: deps.listed(unit) }
     // A transaction is one line already, written by code.
     if (unit.area === "money") return cutFor("text", unit, hidden, length)
     const stored =
@@ -160,15 +183,18 @@ export function createLook(
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<Text> {
-    const { part, cap, hide } = asked
+    const { part, cap, hide, own } = asked
+    const people = peopleOf(unit, part === "who" ? "who" : undefined)
     const text: Text = {
       id: unit.id,
       names: [...unit.names],
+      ...(people.length === 0 ? {} : { people }),
+      ...(unit.sent === undefined ? {} : { sent: unit.sent }),
       ...(unit.who === undefined ? {} : { who: unit.who }),
       ...(unit.when === undefined ? {} : { when: unit.when.slice(0, 40) }),
     }
     if (part === "who") return text
-    const hidden = { hide, ...deps.words() }
+    const hidden = { hide, ...deps.words(), listed: deps.listed(unit) }
     if (unit.about !== undefined)
       text.about = cutFor("about", unit, hidden, MAX_ABOUT)
     if (part === "about") {
@@ -189,24 +215,44 @@ export function createLook(
       return { ...text, text: cutFor("text", unit, hidden, MAX_TEXT_CHARS) }
     const length = summaryLength(cap)
     if (length === 0 || unit.text === "") return text
-    const made = await summary(unit, { length, hide }, followed, model, signal)
+    const made = await summary(
+      unit,
+      { length, hide, ...(own === undefined ? {} : { own }) },
+      followed,
+      model,
+      signal
+    )
     return made === undefined
       ? { ...text, later: true }
       : { ...text, summary: made }
   }
 
   /**
-   * What the model wrote of an item before another mail of its thread said that a word in it is a
-   * password.
+   * Whether an item holds one of a search's words once what is hidden is taken out of it. Only for
+   * one of those is the model asked for something later: that it was, for a word that is hidden here,
+   * would say that the word is.
    */
-  function withoutThread(
+  function heldOpenly(
     unit: AccessUnit,
-    text: string | undefined
-  ): string | undefined {
-    const given = reader.passwordsOf(unit)
-    return text === undefined || given.length === 0
-      ? text
-      : withoutSecrets(text, { given })
+    hide: AccessDecision["hide"],
+    words: readonly string[]
+  ): boolean {
+    const {
+      who = "",
+      about = "",
+      text,
+    } = withoutHidden(unit, {
+      hide,
+      ...deps.words(),
+      listed: deps.listed(unit),
+    })
+    const plain = (part: string) => part.replaceAll(HIDDEN, "\n")
+    return (
+      wordsHeld(words, {
+        names: plain(who),
+        text: `${plain(about)}\n${plain(text)}`,
+      }) > 0
+    )
   }
 
   /**
@@ -220,7 +266,8 @@ export function createLook(
     model: AccessModel | undefined
   ): { held: number; unwritten?: SummaryWanted } {
     const owners = deps.words()
-    const hidden = { hide, ...owners }
+    const listed = deps.listed(unit)
+    const hidden = { hide, ...owners, listed }
     const zone = seeZone(see)
     const length =
       zone === "summary"
@@ -235,16 +282,14 @@ export function createLook(
           ? cutFor("text", unit, hidden, length)
           : model === undefined
             ? undefined
-            : withoutThread(
-                unit,
-                readSummary(db, unit, length, hidden, model.modelId)?.text
-              )
+            : readSummary(db, unit, length, hidden, model.modelId)?.text
     const view = viewItem(
       {
         id: unit.id,
         names: unit.names,
         length: unit.length,
         ...(unit.who === undefined ? {} : { who: unit.who }),
+        ...(listed.whoAs === undefined ? {} : { whoAs: listed.whoAs }),
         ...(unit.about !== undefined
           ? { about: cutFor("about", unit, hidden, MAX_ABOUT) }
           : zone === "about" && written !== undefined
@@ -258,35 +303,59 @@ export function createLook(
           : {}),
       },
       { see, hide },
-      owners
+      { ...owners, shown: listed.shown, given: reader.passwordsOf(unit) }
     )
     return {
       held: view === undefined || view === "count" ? 0 : viewHolds(view, words),
-      ...(length > 0 && written === undefined && unit.text !== ""
+      ...(length > 0 &&
+      written === undefined &&
+      unit.text !== "" &&
+      heldOpenly(unit, hide, words)
         ? { unwritten: { length, hide } }
         : {}),
     }
   }
 
-  /** The same texts without any password that one of them gives away, or the thread of one. */
-  function withoutPasswords(items: Text[], given: readonly string[]): Text[] {
-    if (given.length === 0) return items
-    const safe = (text: string) => withoutSecrets(text, { given })
-    return items.map(({ about, text, summary, ...item }) => ({
-      ...item,
-      ...(about === undefined ? {} : { about: safe(about) }),
-      ...(text === undefined ? {} : { text: safe(text) }),
-      ...(summary === undefined ? {} : { summary: safe(summary) }),
-    }))
-  }
+  /**
+   * The same texts without any password that one of them gives away, or the thread of one. A name is
+   * `left` where the reader has people hidden, and said to be one.
+   */
+  const withoutGiven = (
+    items: readonly Text[],
+    given: readonly string[],
+    asked: ReadonlyMap<string, Asked>
+  ): Text[] =>
+    items.map(({ who, about, text, summary, ...item }) => {
+      const one = asked.get(item.id)
+      // Nothing of it is given.
+      if (one === undefined) return item
+      const { unit, hidden } = one
+      // A summary may be older than the mail of its thread that gives a password away.
+      const all = [...new Set([...given, ...reader.passwordsOf(unit)])]
+      const without = (value: string, hide = hidden.hide) =>
+        withoutPasswords(value, unit, all, { ...hidden, hide })
+      const texts = [who, about, text, summary].flatMap((value) => value ?? [])
+      return {
+        ...item,
+        ...(who === undefined ? {} : { who: without(who) }),
+        ...(about === undefined ? {} : { about: without(about) }),
+        ...(text === undefined ? {} : { text: without(text) }),
+        ...(summary === undefined ? {} : { summary: without(summary) }),
+        ...(texts.every((value) => without(value) === without(value, []))
+          ? {}
+          : { left: true }),
+      }
+    })
 
   /** Cuts the longest texts until the whole answer is one the gate reads. */
   async function fitted(
     items: Text[],
-    hides: ReadonlyMap<string, SummaryWanted["hide"]>
+    asked: ReadonlyMap<string, Asked>
   ): Promise<Text[]> {
     let room =
-      MAX_ANSWER_BYTES - bytes(items.map((item) => ({ ...item, text: "" })))
+      MAX_ANSWER_BYTES -
+      // As if each had a name left: how much is cut must not say that one has.
+      bytes(items.map((item) => ({ ...item, text: "", left: true })))
     const long = items
       .filter((item) => item.text !== undefined)
       .sort((a, b) => bytes(a.text) - bytes(b.text))
@@ -294,8 +363,8 @@ export function createLook(
       await breathe()
       const share = Math.max(0, Math.floor(room / (long.length - i)))
       let text = item.text ?? ""
-      const hidden = { hide: hides.get(item.id) ?? [], ...deps.words() }
-      while (bytes(text) > share && text !== "")
+      const hidden = asked.get(item.id)?.hidden
+      while (hidden !== undefined && bytes(text) > share && text !== "")
         text = cutFor(
           "text",
           { ...item, text },
@@ -311,7 +380,14 @@ export function createLook(
     return items
   }
 
-  type Opened = { sensitive: boolean; level: AccessDecision }
+  type Opened = {
+    sensitive: boolean
+    level: AccessDecision
+    /** Closed while the model has not said what it is about. */
+    closed: boolean
+    /** What it has not said. */
+    needed?: readonly AccessTopic[]
+  }
   type Found = { items: { unit: AccessUnit; fact: Fact }[]; more: boolean }
 
   const placesOf = ({ area, days, owed }: LookJob) => {
@@ -373,7 +449,7 @@ export function createLook(
    * them. Every one the party may be given is looked at before any is left out for want of room.
    */
   async function search(job: LookJob, signal: AbortSignal): Promise<Found> {
-    const { area, about = "", limit, party, layers } = job
+    const { area, about = "", limit, party, layers, apart } = job
     const words = searchWords(about)
     // Asked for once the answer is there, so that nothing else runs while it is timed.
     const wanted: Parameters<LookDeps["wanted"]>[] = []
@@ -389,20 +465,25 @@ export function createLook(
             const needed = judgementsFor(layers, placed, party, SHOWN_FROM)
             if (needed === undefined) return false
             const judged = facts.judged(placed, needed, model)
-            if (judged.size < needed.length) wanted.push([placed, needed])
+            const whole = judged.size === needed.length
             const { matches, sensitive } = matchesOf(
               topicsIn(layers, area),
               judged
             )
             const level = accessTo(layers, placed, matches, party)
-            const secret =
-              sensitive || namesSensitive(placed.named, deps.words())
-            if (
-              level.see < SHOWN_FROM ||
-              (secret && level.hide.includes("sensitive"))
-            )
-              return false
-            open.set(placed.id, { matches, sensitive: secret, level })
+            const named =
+              !isApart(apart, placed) &&
+              namesSensitive(placed.named, deps.words())
+            const hides = level.hide.includes("sensitive")
+            const closed = level.see < SHOWN_FROM || (sensitive && hides)
+            if ((named && hides) || (closed && whole)) return false
+            open.set(placed.id, {
+              matches,
+              sensitive: sensitive || named,
+              level,
+              closed,
+              ...(whole ? {} : { needed }),
+            })
             return true
           },
           over
@@ -411,16 +492,24 @@ export function createLook(
         for await (const unit of units) {
           const as = open.get(unit.id)
           if (as === undefined) continue
-          const { held, unwritten: summary } = wordsIn(
-            unit,
-            as.level,
-            words,
-            model
+          // One it wrote by stand-in is found by what it wrote: any other word may be of the name.
+          const own = wordsWritten(apart, unit, words)
+          if (
+            as.needed !== undefined &&
+            (own === undefined
+              ? heldOpenly(unit, as.level.hide, words)
+              : own > 0)
           )
+            wanted.push([unit, as.needed])
+          if (as.closed) continue
+          const { held, unwritten: summary } =
+            own === undefined
+              ? wordsIn(unit, as.level, words, model)
+              : { held: own }
           if (held > 0)
             holding.push({
               unit,
-              fact: { ...facts.factOf(unit, as), words: held },
+              fact: { ...facts.factOf(unit, as, apart), words: held },
               dated: !as.level.hide.includes("when"),
             })
           else if (summary !== undefined && unwritten++ < MOST_WANTED)
@@ -445,7 +534,7 @@ export function createLook(
   }
 
   return {
-    async thread(topics, signal) {
+    async thread(topics, apart, signal) {
       const asked = [SENSITIVE_TOPIC, ...topics]
       const model = await modelSoon(signal)
       return (mail) => {
@@ -456,7 +545,10 @@ export function createLook(
           const judged = facts.judged(placed, asked, model)
           if (judged.size < asked.length) deps.wanted(placed, asked)
           const { matches, sensitive } = matchesOf(topics, judged)
-          const secret = sensitive || namesSensitive(placed.named, deps.words())
+          const secret =
+            sensitive ||
+            (!isApart(apart, placed) &&
+              namesSensitive(placed.named, deps.words()))
           return [{ ...placed, matches, sensitive: secret }]
         })
         return mails.length < units.length ? [] : mails
@@ -475,7 +567,7 @@ export function createLook(
       // What was closed while the model read it is not given.
       return isOpen(deps, job.area) ? reportOf(found) : nothing
     },
-    facts: async (units, topics, signal) => {
+    facts: async (units, { topics, apart }, signal) => {
       facts.forget()
       const found = await within(deadlineMs, signal, async (deadline) => {
         const model =
@@ -487,7 +579,11 @@ export function createLook(
           await breathe()
           const fact = await facts.judgeBy(
             unit,
-            { needed: [SENSITIVE_TOPIC, ...topics], topics },
+            {
+              needed: [SENSITIVE_TOPIC, ...topics],
+              topics,
+              ...(apart === undefined ? {} : { apart }),
+            },
             false,
             model,
             deadline
@@ -508,6 +604,7 @@ export function createLook(
           ? await orNothing(deps.model(), deadline)
           : undefined
         const items: Text[] = []
+        const given = new Map<string, Asked>()
         const areas = new Map<string, AccessArea>()
         const passwords = new Set<string>()
         for (const asked of job.items) {
@@ -530,7 +627,17 @@ export function createLook(
             items.push({ id: asked.id, later: true })
             continue
           }
-          for (const word of reader.passwordsOf(unit)) passwords.add(word)
+          // In a thread the party began by stand-in, a name can stand where a password would.
+          if (asked.own === undefined)
+            for (const word of reader.passwordsOf(unit)) passwords.add(word)
+          given.set(unit.id, {
+            unit,
+            hidden: {
+              hide: asked.hide,
+              ...deps.words(),
+              listed: deps.listed(unit),
+            },
+          })
           items.push(await textOf(asked, unit, known.followed, model, deadline))
         }
         for (const other of job.beside ?? []) {
@@ -541,8 +648,8 @@ export function createLook(
           for (const word of reader.passwordsOf(unit)) passwords.add(word)
         }
         const fit = await fitted(
-          withoutPasswords(items, [...passwords]),
-          new Map(job.items.map(({ id, hide }) => [id, hide]))
+          withoutGiven(items, [...passwords], given),
+          given
         )
         signal.throwIfAborted()
         // Nor is what was closed while the model wrote.

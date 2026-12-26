@@ -1,7 +1,15 @@
 import type { AccessHide } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
 import { fakeModel } from "./access.test-support"
-import { TOPIC_LINE, cutFor, summarize, summaryLength } from "./summary"
+import { summaryKey } from "./rules"
+import {
+  TOPIC_LINE,
+  cutFor,
+  summarize,
+  summaryLength,
+  summaryMaker,
+  withoutHidden,
+} from "./summary"
 import { MAX_TEXT, cutToWords, readOf, withoutSecrets } from "./text"
 
 const options = { contextTokens: 8_192 }
@@ -29,6 +37,53 @@ describe("cutToWords", () => {
     ["inside a character", "ab\u{1F600}cd", 3, "ab"],
   ])("%s", (_, text, cap, cut) => {
     expect(cutToWords(text, cap)).toBe(cut)
+  })
+})
+
+describe("what the model reads to sum up an item", () => {
+  const read = (text: string, own?: true) =>
+    withoutHidden(
+      { ...item, text, material: "mail" },
+      { hide: [], terms: {}, flags: [], listed: { shown: [] }, own }
+    )
+
+  it("holds nothing that a mail of the reader's own thread repeats of an earlier one", () => {
+    const answered = "Ten is fine.\n\n> Hi Dana,\n> Ten on Saturday?"
+    expect(read(answered, true).text).toBe("Ten is fine.")
+  })
+
+  it.each([
+    ["a trip", "Your trip is booked.\n\nFrom: Boston\nTo: New York\nSeat 14C."],
+    [
+      "an invitation",
+      "You are invited.\n\nFrom: 18:00\nTo: 23:00\nWhere: the old mill.",
+    ],
+    [
+      "a mail that was sent on",
+      "---------- Forwarded message ---------\nFrom: Cy <cy@yard.example>\nDate: Mon\n\nThe pipe leaks.",
+    ],
+    [
+      "answers between the lines",
+      "> Can we start?\nYes.\n\n> And the price?\nTwo hundred.",
+    ],
+  ])("holds all of any other mail, such as %s", (_, text) => {
+    expect(read(text).text).toBe(text)
+  })
+
+  it("is another one for the reader's own thread, so neither is given for the other", () => {
+    const hidden = { hide: [], terms: {}, flags: [], listed: { shown: [] } }
+    expect(summaryMaker("m", { ...hidden, own: true })).not.toBe(
+      summaryMaker("m", hidden)
+    )
+    const wanted = { length: 80, hide: [] }
+    expect(summaryKey({ ...wanted, own: true })).not.toBe(summaryKey(wanted))
+  })
+
+  it("is hidden whole for a mail that says nothing itself, without asking the model", async () => {
+    const model = fakeModel()
+    const only = read("> Hi Dana,\n> Ten on Saturday?", true)
+    expect(await summarize(model.client, only, 80, options)).toBe("[hidden]")
+    expect(model.requests).toEqual([])
   })
 })
 
@@ -124,7 +179,12 @@ describe("summarize", () => {
 
 describe("cutFor", () => {
   const cut = (text: string, most: number, hide: AccessHide[]) =>
-    cutFor("text", { ...item, text }, { hide, terms: {}, flags: [] }, most)
+    cutFor(
+      "text",
+      { ...item, text },
+      { hide, terms: {}, flags: [], listed: { shown: [] } },
+      most
+    )
 
   it("leaves what fits as it is, for the gate to hide in", () => {
     expect(cut(" It costs 6500 euros. ", 21, ["amounts"])).toBe(

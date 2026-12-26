@@ -24,6 +24,11 @@ import {
   THINGS_OPS,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
+import {
+  fakeItem,
+  fakeThings,
+  ITEM_ID,
+} from "../things/fake-things.test-support"
 import { createThingsTransport, THINGS_WRITERS } from "../things/things-writers"
 import { openRules } from "./rules.test-support"
 import { ASSISTANT_TOOLS } from "./tools"
@@ -33,6 +38,7 @@ import type { AssistantContext, ToolResult } from "./tools"
 // case that still waits for them.
 
 const START = Date.parse("2026-12-21T10:00:00.000Z")
+const OTHER_ID = "Ab3dEf6HjKm9PqRs2TuVwB"
 
 let current: Setup | undefined
 
@@ -211,7 +217,7 @@ describe("a change where changes may run", () => {
     })
   })
 
-  it("is executed by the executor, with no passkey and no undo", async () => {
+  it("is executed by the executor, with no passkey", async () => {
     const { s, context } = made()
     const executor = createExecutor(
       s.db,
@@ -224,9 +230,44 @@ describe("a change where changes may run", () => {
       { ...context, execute: (id) => executor.execute(id) }
     )
     expect(done.state).toBe("executed")
-    expect(done.next).toBe(
-      "Done without asking, as the owner's rules allow; eido cannot undo it."
-    )
+    expect(done.next).toBe("Done without asking, as the owner's rules allow.")
+  })
+
+  it("invariant: is answered the same whether or not another to-do has the same title", async () => {
+    const answers = []
+    for (const other of ["Buy stamps", "Buy bread"]) {
+      const { s, context } = made()
+      const things = fakeThings({
+        [ITEM_ID]: fakeItem({ name: "Buy stamps" }),
+        [OTHER_ID]: fakeItem({ name: other }),
+      })
+      const executor = createExecutor(
+        s.db,
+        THINGS_WRITERS,
+        createThingsTransport(things.run)
+      )
+      const { id, ...said } = await answer(
+        "propose_things_complete",
+        { id: ITEM_ID },
+        {
+          ...context,
+          dataPlane: (request) =>
+            request.path === `/things/items/${ITEM_ID}`
+              ? Promise.resolve({
+                  status: 200,
+                  body: todo(ITEM_ID, "Buy stamps"),
+                })
+              : dataPlane(request),
+          execute: (id) => executor.execute(id),
+        }
+      )
+      // Whether it can be undone does differ, and only the owner's screens say so.
+      answers.push({ said, undone: (await executor.undo(id)).ok })
+      s.cleanup()
+      current = undefined
+    }
+    expect(answers.map(({ undone }) => undone)).toEqual([false, true])
+    expect(answers[0]?.said).toEqual(answers[1]?.said)
   })
 
   it.each([

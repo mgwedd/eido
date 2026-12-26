@@ -13,6 +13,8 @@ import {
   summarized,
 } from "./cache"
 import { awaitedItems, keyOf, placeOf, settleItem } from "./feed"
+import { listedOn } from "./listed"
+import type { Listed } from "./listed"
 import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import {
@@ -83,6 +85,8 @@ export interface Ahead {
    * ships with.
    */
   words: () => SensitiveWords
+  /** The people on an item whose names the rules let everyone see. Before any came, nobody. */
+  listed: (unit: AccessUnit) => Listed
   /** Whether the rules give anyone anything in an area. Before any came, they give nothing. */
   opensArea: (area: AccessArea) => boolean
   /** Puts an item first: somebody asked for it and it was not ready. */
@@ -117,6 +121,8 @@ export function createAhead(deps: AheadDeps): Ahead {
   /** The model last heard of, by whose judgements a summary may have to go. */
   let modelId: string | undefined
 
+  const listed = (unit: AccessUnit): Listed => listedOn(layers ?? [], unit)
+
   /** Prepares one item: whether the model was asked, and whether nothing is missing now. */
   async function prepare(
     unit: AccessUnit,
@@ -147,13 +153,19 @@ export function createAhead(deps: AheadDeps): Ahead {
         wantedNow.set(summaryKey(one), one)
       return [...wantedNow.values()]
     }
+    const hidden = { ...words, listed: listed(unit) }
     const unwritten = (): SummaryWanted[] =>
       unit.text === ""
         ? []
         : summariesNow().filter(
-            ({ length, hide }) =>
-              readSummary(db, unit, length, { hide, ...words }, model.modelId)
-                ?.cap !== length
+            ({ length, ...from }) =>
+              readSummary(
+                db,
+                unit,
+                length,
+                { ...from, ...hidden },
+                model.modelId
+              )?.cap !== length
           )
     if (!missing(judged) && unwritten().length === 0)
       return { asked: false, whole: true }
@@ -167,10 +179,10 @@ export function createAhead(deps: AheadDeps): Ahead {
       judged = await judgeUnit(asking, unit, asked)
       whole = !missing(judged)
     }
-    for (const { length, hide } of unwritten()) {
+    for (const { length, ...from } of unwritten()) {
       await breathe()
       whole =
-        (await summarizeUnit(asking, unit, length, { hide, ...words })) !==
+        (await summarizeUnit(asking, unit, length, { ...from, ...hidden })) !==
           undefined && whole
     }
     if (whole) failing.delete(key)
@@ -379,6 +391,7 @@ export function createAhead(deps: AheadDeps): Ahead {
       schedule()
     },
     words: () => words,
+    listed,
     opensArea: (area) => layers !== undefined && opensArea(layers, area),
     want(unit, topics, summary) {
       want(unit, topics, summary)

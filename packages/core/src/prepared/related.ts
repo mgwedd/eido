@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { REPLY_PREFIX } from "@eido/schemas"
 import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { messageSender } from "../context/assemble"
 import { compactMessage } from "../context/compact"
@@ -49,7 +50,6 @@ const LABELLED_REFERENCE =
   /\b(?:invoice|order|case|ref|reference|ticket|booking|policy|claim|contract|quote|account)\b\.?(?:\s*(?:no\.?|nr\.?|number|id))?\s*[#:]?\s*([a-z0-9][a-z0-9/-]{4,30})/giu
 const CODE_REFERENCE = /\b[A-Z]{2,6}[-/]?\d[A-Z0-9]*(?:[-/][A-Z0-9]+)*\b/gu
 const DATE = /^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}$/u
-const REPLY_PREFIX = /^(?:\s*(?:re|fwd?|aw|wg)\s*:)+/iu
 
 /** The reference numbers (invoice, case, order) named in a text, in order. */
 export function referencesIn(text: string): string[] {

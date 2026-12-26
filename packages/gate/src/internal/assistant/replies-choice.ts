@@ -30,9 +30,13 @@ const HIDDEN_AT_FIRST: readonly AccessHide[] = [
   "amounts",
 ]
 
-export const repliesAsked = (ask: RepliesAsk): EmailRepliesChoice => ({
+/** `people` when the owner's rules hide people in the mail that the party gets as it is. */
+export const repliesAsked = (
+  ask: RepliesAsk,
+  people: boolean
+): EmailRepliesChoice => ({
   see: REPLIES_ASKS[ask],
-  hide: [...HIDDEN_AT_FIRST],
+  hide: [...HIDDEN_AT_FIRST, ...(people ? (["people"] as const) : [])],
   days: REPLIES_DAYS,
 })
 
