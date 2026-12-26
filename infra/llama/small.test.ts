@@ -24,6 +24,7 @@ import {
   SMALL_PRINT,
   tick,
   WIN,
+  stackEnvOf,
   type Options,
 } from "./test-support.ts"
 
@@ -31,11 +32,9 @@ const TARGET = "gui/501/com.eido.llama-server-small"
 const BOOTSTRAP = `launchctl bootstrap gui/501 ${SMALL_PLIST}`
 const BOOTOUT = `launchctl bootout ${TARGET}`
 const KICKSTART = `launchctl kickstart -k ${TARGET}`
-const HEADER =
-  "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\n"
-const SMALL_SET = `${HEADER}EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\n`
 const MAIN_26B = "EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n"
-const BOTH_SET = `${SMALL_SET}${MAIN_26B}`
+const SMALL_SET = stackEnvOf("EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\n")
+const BOTH_SET = stackEnvOf(`EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\n${MAIN_26B}`)
 const REFUSED = { code: 5, stdout: "", stderr: "Input/output error\n" }
 const DOWN = { "/health": new Error("ECONNREFUSED") }
 const RESTART_CORE =
@@ -54,7 +53,9 @@ describe("llama use ID --small", () => {
     const h = mac({ files: { [SETTINGS]: "EIDO_CORE_PORT=4000\n" } })
     expect(await main(["use", "gemma-4-e4b", "--small"], h.deps)).toBe(0)
     expect(h.written[SETTINGS]).toBe(
-      `${HEADER}EIDO_CORE_PORT=4000\nEIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\n${MAIN_26B}`
+      stackEnvOf(
+        `EIDO_CORE_PORT=4000\nEIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\n${MAIN_26B}`
+      )
     )
     expect(Object.keys(h.written).sort()).toEqual(
       [SETTINGS, SMALL_PLIST].sort()
@@ -128,7 +129,7 @@ describe("llama use ID --small", () => {
     expect(await main(["use", "gemma-4-e4b", "--small"], h.deps)).toBe(1)
     expect(h.err).toEqual(["FAIL: launchctl bootstrap: Input/output error"])
     // The setting stands for a server that is there, and the plist would start at every login.
-    expect(h.files[SETTINGS]).toBe(`${HEADER}${MAIN_26B}`)
+    expect(h.files[SETTINGS]).toBe(stackEnvOf(MAIN_26B))
     expect(h.files).not.toHaveProperty([SMALL_PLIST])
   })
 
@@ -139,7 +140,7 @@ describe("llama use ID --small", () => {
     }
     expect(await main(["use", "gemma-4-e4b", "--small"], h.deps)).toBe(1)
     expect(h.err).toEqual(["FAIL: EACCES: permission denied"])
-    expect(h.files[SETTINGS]).toBe(`${HEADER}${MAIN_26B}`)
+    expect(h.files[SETTINGS]).toBe(stackEnvOf(MAIN_26B))
   })
 
   it("removes an agent left without a setting when it cannot be restarted", async () => {
@@ -155,7 +156,7 @@ describe("llama use ID --small", () => {
         },
       })
       expect(await main(["use", "gemma-4-e4b", "--small"], h.deps)).toBe(1)
-      expect(h.files[SETTINGS]).toBe(`${HEADER}${MAIN_26B}`)
+      expect(h.files[SETTINGS]).toBe(stackEnvOf(MAIN_26B))
       expect(h.files).not.toHaveProperty([SMALL_PLIST])
       expect(h.ran.at(-1)).toBe(BOOTOUT)
       expect(h.err).toEqual([
@@ -170,7 +171,9 @@ describe("llama use ID --small", () => {
   })
 
   describe("when another small model was set and the new one cannot be started", () => {
-    const OSS_SET = `${HEADER}EIDO_LLAMA_SMALL_MODEL=gpt-oss-20b\n${MAIN_26B}`
+    const OSS_SET = stackEnvOf(
+      `EIDO_LLAMA_SMALL_MODEL=gpt-oss-20b\n${MAIN_26B}`
+    )
 
     it("puts its setting and its plist back, and loads it again", async () => {
       const h = mac({ files: { [SMALL_PLIST]: "old", [SETTINGS]: OSS_SET } })
@@ -213,7 +216,7 @@ describe("llama use ID --small", () => {
         runs: { [BOOTSTRAP]: REFUSED },
       })
       expect(await main(["use", "gemma-4-e4b", "--small"], h.deps)).toBe(1)
-      expect(h.files[SETTINGS]).toBe(`${HEADER}${MAIN_26B}`)
+      expect(h.files[SETTINGS]).toBe(stackEnvOf(MAIN_26B))
       expect(h.files).not.toHaveProperty([SMALL_PLIST])
     })
   })
@@ -353,7 +356,7 @@ describe("llama use --small --off", () => {
     expect(h.ran).toEqual([SMALL_PRINT, BOOTOUT])
     expect(h.removed).toEqual([SMALL_PLIST])
     expect(h.files[SETTINGS]).toBe(
-      `${HEADER}EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n`
+      stackEnvOf("EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n")
     )
     expect(h.out).toEqual([
       `ok: ${TARGET} is not loaded and its plist is gone`,
@@ -386,7 +389,7 @@ describe("llama use --small --off", () => {
       files: { [settings]: SMALL_SET },
     })
     expect(await main(["use", "--small", "--off"], h.deps)).toBe(0)
-    expect(h.files[settings]).toBe(HEADER)
+    expect(h.files[settings]).toBe(stackEnvOf(""))
     expect(h.ran).toEqual([])
   })
 })

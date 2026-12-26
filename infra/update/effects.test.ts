@@ -702,7 +702,7 @@ if [ "$1" = install ]; then mkdir -p node_modules apps/web/node_modules/next; el
     expect(await m.portsInUse()).toEqual([])
     const { gate = "", core = "" } = m.databases()
     // The databases come on top of a version: a copy, and what a migration writes.
-    free = VERSION_BYTES + 2 * 500
+    free = VERSION_BYTES + 3 * 500
     mkdirSync(dirname(core), { recursive: true })
     writeFileSync(core, "x".repeat(500))
     expect(m.diskFull()).toBe(false)
