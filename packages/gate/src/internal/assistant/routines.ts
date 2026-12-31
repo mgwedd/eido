@@ -258,17 +258,19 @@ function allowed(
   { when, steps, ends }: RoutineContent,
   context: AssistantContext,
   email: boolean,
-  /** Whom the party knows only by a stand-in: the answer must not depend on who that is. */
-  unseen: ReadonlySet<string>
+  /** By step, whom the party knows only by a stand-in: the answer must not depend on who that is. */
+  unseen: readonly (ReadonlySet<string> | undefined)[]
 ): boolean {
   const rules = stepRules(context.db)
-  const may = (intent: Intent) =>
-    decideStep(rules, context.party, intent, unseen).act > 0
+  const may = (intent: Intent, place: number) =>
+    decideStep(rules, context.party, intent, unseen[place]).act > 0
   if ((when.type !== "time" || ends?.type === "mail") && !email) return false
-  return steps.every((step) => {
-    if (step.do === "email")
-      return may(emailOf(step, DATES, { connector: step.account, address: "" }))
-    if (step.do === "todo") return may(todoOf(step, DATES))
+  return steps.every((step, place) => {
+    if (step.do === "email") {
+      const from = { connector: step.account, address: "" }
+      return may(emailOf(step, DATES, from), place)
+    }
+    if (step.do === "todo") return may(todoOf(step, DATES), place)
     // What a question brings back is the owner's alone, but it is read from their mail.
     return step.do === "ask" && email
   })
@@ -308,8 +310,8 @@ export async function proposeRoutine(
   // What is wrong only with the person in it is not told: it would say something about them.
   if (!checked.ok)
     throw new ArgumentError("eido cannot suggest this with that stand-in")
-  const unseen = new Set(byStandIn?.addresses)
-  if (!allowed(checked.content, context, email, unseen)) return REFUSED
+  if (!allowed(checked.content, context, email, byStandIn?.unseen ?? []))
+    return REFUSED
   const kept = suggest(
     context.db,
     context.party,

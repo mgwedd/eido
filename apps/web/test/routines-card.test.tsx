@@ -8,6 +8,7 @@ import {
 } from "@eido/schemas"
 import { RoutineDraft } from "../components/routines/routine-draft"
 import RoutinesThing from "../components/things/routines"
+import { useWorkChanged } from "../hooks/use-work-changed"
 import {
   everything,
   gmailOnly,
@@ -310,6 +311,31 @@ describe("one routine", () => {
     })
     await page.press("Dec 14, Left out")
     expect(page.text()).toContain("this routine leaves such a run out")
+  })
+
+  test("a run that waited is read again once its change was decided elsewhere", async () => {
+    let runs = routineRuns
+    serve(undefined, { "/api/core/routines": () => runs })
+    let decided = () => {}
+    function Elsewhere() {
+      decided = useWorkChanged()
+      return null
+    }
+    await page.show(
+      <>
+        <RoutinesThing params={{ routine: plants.id }} size="card" />
+        <Elsewhere />
+      </>
+    )
+    expect(page.text()).toContain("Look at it")
+    runs = {
+      ...routineRuns,
+      routines: routineRuns.routines.map((one) =>
+        one.id === plants.id ? { ...one, history: [] } : one
+      ),
+    }
+    act(() => decided())
+    await waitUntil(() => !page.text().includes("Look at it"), "it still waits")
   })
 
   test.each([
@@ -1029,6 +1055,24 @@ describe("saving", () => {
     await page.press("Delete")
     await waitUntil(() => page.rows("Routines").length === 1, "it is there")
     expect(inForce()).toEqual([{ ...plants, alert: true }])
+  })
+
+  test("a save that may have let go of what waited says that work changed", async () => {
+    serve()
+    const told = vi.fn()
+    function Elsewhere() {
+      useWorkChanged(told)
+      return null
+    }
+    await page.show(
+      <>
+        <RoutinesThing params={{ routine: rentNote.id }} size="card" />
+        <Elsewhere />
+      </>
+    )
+    await page.press("Rename, pause or delete")
+    await page.press("Pause")
+    await waitUntil(() => told.mock.calls.length === 1, "nobody was told")
   })
 
   test("one that changed elsewhere is deleted only once the owner has seen it as it is", async () => {

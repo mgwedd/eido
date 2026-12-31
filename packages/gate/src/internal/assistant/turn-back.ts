@@ -13,6 +13,7 @@ import type { ReaderPeople } from "../stand-ins/types"
 import {
   between,
   nameInText,
+  namesIn,
   onlyByStandIn,
   realText,
   RECIPIENT_FIELDS,
@@ -397,10 +398,15 @@ export type RoutineTurnedBack = {
   probe: Args
   /** Set when there were stand-ins. */
   byStandIn?: {
-    /** Tells what the routine does, as written, from the same one with the people written out. */
-    wording?: string
-    /** The addresses, in lower case, that only a stand-in named. */
+    /** Tells a routine with stand-ins, as written, from the same one with the people written out. */
+    wording: string
+    /** The recipients, in lower case, that a stand-in named. */
     addresses: readonly string[]
+    /**
+     * For each step, the recipients that only a stand-in named in it. A step is judged by what is
+     * written in it alone, so that no other step can say who a stand-in stands for.
+     */
+    unseen: readonly ReadonlySet<string>[]
     /** Whom eido filled in, each once, for the owner alone. */
     filledIn: readonly KnownPerson[]
   }
@@ -426,7 +432,7 @@ export function turnBackRoutine(
   withoutControls(args)
   const filledIn: KnownPerson[] = []
   const addresses = new Set<string>()
-  let doesByStandIn = false
+  const unseen: ReadonlySet<string>[] = []
   let made = 0
   const madeUp = () => `person-${String(++made)}@stand-in.invalid`
 
@@ -456,22 +462,24 @@ export function turnBackRoutine(
     const real: unknown[] = []
     const probe: unknown[] = []
     const seen = new Set<string>()
+    // Apart for the probe: what a stand-in stands for drops nothing that is checked in its place.
+    const probed = new Set<string>()
     for (const entry of value as readonly unknown[]) {
       if (
         typeof entry !== "string" ||
         plainAddress(entry) !== undefined ||
         lookalike(entry, people) === undefined
       ) {
-        if (seen.has(String(entry).toLowerCase())) continue
-        seen.add(String(entry).toLowerCase())
-        real.push(entry)
-        probe.push(entry)
+        const written = String(entry).toLowerCase()
+        if (!probed.has(written)) probe.push(entry)
+        probed.add(written)
+        if (!seen.has(written)) real.push(entry)
+        seen.add(written)
         continue
       }
       const back = recipientsBack({ to: [entry] }, people)
       const [address = ""] = back.args["to"] as readonly string[]
       filledIn.push(...back.written.flatMap(({ people: to = [] }) => to))
-      doesByStandIn = true
       probe.push(madeUp())
       // Someone named twice is one, without a word about it.
       if (seen.has(address.toLowerCase())) continue
@@ -501,7 +509,7 @@ export function turnBackRoutine(
     ]
   }
 
-  const stepOf = (step: unknown): [unknown, unknown] => {
+  const stepOf = (step: unknown, place: number): [unknown, unknown] => {
     if (!isRecord(step)) return [step, step]
     const mail = step["do"] === "email"
     for (const [key, value] of Object.entries(step))
@@ -516,8 +524,9 @@ export function turnBackRoutine(
     const named = back.written.flatMap(({ people: to = [] }) => to)
     if (named.length === 0) return [step, step]
     filledIn.push(...named)
-    doesByStandIn = true
-    for (const address of onlyByStandIn(back.written)) addresses.add(address)
+    unseen[place] = onlyByStandIn(back.written)
+    for (const address of back.written.flatMap(namesIn))
+      addresses.add(address.toLowerCase())
     const standIns = back.written.filter(({ parts }) => parts.length > 1)
     const stoodFor = new Map(
       standIns.map(({ raw }) => [raw, madeUp()] as const)
@@ -553,16 +562,15 @@ export function turnBackRoutine(
       ? {}
       : {
           byStandIn: {
-            ...(doesByStandIn
-              ? {
-                  wording: known(people).wording({
-                    when: args["when"],
-                    steps: args["steps"],
-                    ends: args["ends"] ?? null,
-                  }),
-                }
-              : {}),
+            wording: known(people).wording({
+              // Its name makes it no other routine, but a stand-in in it does.
+              name: String(args["name"]).match(WRITTEN) ?? [],
+              when: args["when"],
+              steps: args["steps"],
+              ends: args["ends"] ?? null,
+            }),
             addresses: [...addresses],
+            unseen,
             filledIn: eachOnce(filledIn),
           },
         }),

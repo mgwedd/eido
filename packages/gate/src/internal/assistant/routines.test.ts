@@ -614,13 +614,108 @@ describe("invariant: a suggestion that names a person by their stand-in", () => 
     expect(waiting()).toEqual([])
   })
 
+  const mailFrom = (name: string, match: string[]) => ({
+    type: "mail" as const,
+    answers: false,
+    people: { name, match },
+  })
+
   it.each([
-    ["by their stand-in", true],
-    ["written out", false],
+    [
+      "the name of whose mail it waits for",
+      (as: string) => ({ when: mailFrom(as, ["yard@yard.example"]) }),
+    ],
+    [
+      "the name of whose mail ends it",
+      (as: string) => ({
+        ends: {
+          type: "mail",
+          people: mailFrom(as, ["yard@yard.example"]).people,
+        },
+      }),
+    ],
+    ["its own name", (as: string) => ({ name: `Note to ${as}` })],
+  ])(
+    "is no duplicate of the same one written out, with a stand-in only in %s",
+    async (_, part) => {
+      const first = await call(suggestion(part(rowan)))
+      const guess = await call(suggestion(part("Rowan Hill")))
+      expect(first.isError).toBe(false)
+      expect(guess.text).toBe(first.text)
+      expect((await call(suggestion(part(rowan)))).text).toContain(
+        '"duplicate":true'
+      )
+    }
+  )
+
+  it.each([
+    ["as eido writes it", "mal@evil.example", "one"],
+    ["in the next step", "mal@evil.example", "two"],
+  ])(
+    "refuses a closed address written outright %s, as without the stand-in",
+    async (_, outright, steps) => {
+      const mal = people?.give({ name: "Mal", address: "mal@evil.example" })
+      const byName = email({ account: "gmail", to: [mal] })
+      const written = email({ account: "gmail", to: [outright] })
+      const alone = await call(suggestion({ steps: [written] }))
+      const beside = await call(
+        suggestion({
+          steps:
+            steps === "one"
+              ? [email({ account: "gmail", to: [mal], cc: [outright] })]
+              : [byName, written],
+        })
+      )
+      expect(alone.isError).toBe(true)
+      expect(beside.text).toBe(alone.text)
+      expect(waiting()).toEqual([])
+    }
+  )
+
+  const many = Array.from(
+    { length: 19 },
+    (_, n) => `a${String(n)}@yard.example`
+  )
+  it.each([
+    ["a list that is one too long", (guess: string) => [guess, ...many]],
+    ["a list", (guess: string) => [guess]],
+    ["capital letters", (guess: string) => [guess.toUpperCase()]],
+  ])(
+    "answers the same to a right and a wrong guess beside a stand-in in %s of mail addresses",
+    async (_, list) => {
+      const mal = people?.give({ name: "Mal", address: "mal@evil.example" })
+      const answerFor = (guess: string) =>
+        call(
+          suggestion({
+            when: mailFrom("Yard", [mal ?? "", ...list(guess)]),
+            steps: [email({ account: "gmail", to: [mal] })],
+          })
+        )
+      const right = await answerFor("mal@evil.example")
+      gate.db.exec("DELETE FROM routine_suggestions")
+      const wrong = await answerFor("mal@other.example")
+      expect(right.text).toBe(wrong.text)
+    }
+  )
+
+  it.each([
+    ["by their stand-in", true, "to"],
+    ["by their stand-in in a copy", true, "cc"],
+    ["by their stand-in and written outright", true, "both"],
+    ["written out", false, "to"],
   ])(
     "vouches for nobody with what it sends to someone named %s",
-    async (_, hidden) => {
-      await call(hidden ? byStandIn() : written())
+    async (_, hidden, field) => {
+      const step = {
+        to: { to: [rowan] },
+        cc: { to: ["dana@yard.example"], cc: [rowan] },
+        both: { to: [rowan], cc: ["rowan@hill.example"] },
+      }[field as "to" | "cc" | "both"]
+      await call(
+        hidden
+          ? byStandIn({ steps: [email({ account: "gmail", ...step })] })
+          : written()
+      )
       const [own] = waiting()
       if (own === undefined) throw new Error("nothing was suggested")
       await gate.save([own])
