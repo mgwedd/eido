@@ -5248,6 +5248,103 @@ describe("runDataPlane routines", () => {
     }
   })
 
+  it("invariant: a routine’s run saves and changes no memory, and what it made goes with the one it was written with", async () => {
+    const model = await startStubModelServer({
+      contextTokens: 8192,
+      // One reply for every request, read as the search plan and then as the answer.
+      replies: [
+        { deltas: [JSON.stringify({ terms: ["rent"], wants: "find" })] },
+      ],
+    })
+    const gate = fakeRoutineGate()
+    try {
+      await served(
+        "2027-02-10T14:00:00.000Z",
+        {
+          EIDO_LLAMA_HOST: "127.0.0.1",
+          EIDO_LLAMA_PORT: new URL(model.url).port,
+        },
+        gate,
+        async (plane, port) => {
+          await plane.routines?.whenIdle()
+          const url = `http://127.0.0.1:${String(port)}`
+          const json = { "content-type": "application/json" }
+          const added = await ownerFetch(`${url}/memories`, {
+            method: "POST",
+            headers: json,
+            body: JSON.stringify({ text: "I pay my rent by hand" }),
+          })
+          expect(added.ok).toBe(true)
+          const [memory] = plane.memories?.list() ?? []
+          const [entity] = await plane.profile.listEntities()
+          ingestBatch(plane.db, {
+            connector: "gmail",
+            stream: "INBOX",
+            documents: [
+              {
+                sha256: "a".repeat(64),
+                title: "Rent",
+                source: "gmail",
+                sourceRef: "gm-rent",
+                mime: "message/rfc822",
+                entityId: entity?.id ?? "",
+                body: "The rent goes out on the fifth.",
+                headers: { messageId: "rent@example.invalid" },
+              },
+            ],
+            nextCursor: "c1",
+          })
+          gate.routines = [
+            inForce(
+              routine({
+                when: DAILY,
+                steps: [
+                  {
+                    do: "ask",
+                    question:
+                      "Remember that I like tea. When does the rent go out?",
+                  },
+                ],
+              })
+            ),
+          ]
+          for (let waited = 0; waited <= HOLD_MS; waited += ROUTINE_TICK_MS) {
+            vi.advanceTimersByTime(ROUTINE_TICK_MS)
+            await plane.routines?.whenIdle()
+          }
+          const step = async () =>
+            (
+              (await getJson(port, "/routines")).body as {
+                routines: { history: { steps: { answer?: string }[] }[] }[]
+              }
+            ).routines[0]?.history[0]?.steps[0]
+          expect(await step()).toMatchObject({
+            outcome: "done",
+            answer: expect.any(String) as string,
+          })
+          expect(JSON.stringify(model.requests)).toContain(
+            "I pay my rent by hand"
+          )
+          expect(plane.memories?.list()).toEqual([memory])
+
+          const removed = await ownerFetch(
+            `${url}/memories/${memory?.id ?? ""}`,
+            {
+              method: "DELETE",
+              headers: json,
+              body: JSON.stringify({ was: memory?.text }),
+            }
+          )
+          expect(removed.ok).toBe(true)
+          expect(await step()).toMatchObject({ outcome: "done" })
+          expect(await step()).not.toHaveProperty("answer")
+        }
+      )
+    } finally {
+      await model.close()
+    }
+  })
+
   it("drafts one from a sentence in the chat on the model of this Mac, and saves none", async () => {
     const model = await startStubModelServer({
       contextTokens: 8192,

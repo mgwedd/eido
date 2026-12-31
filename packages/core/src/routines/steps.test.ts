@@ -332,6 +332,111 @@ describe("looking something up", () => {
   })
 })
 
+// What the owner told eido (ADR 0027), as a routine's run reads it.
+const WISH = { id: "w", text: "Keep my mails short" }
+const FACT = { id: "f", text: "I am allergic to walnuts" }
+/** The memories as the store holds them, which a test may change in the middle of a run. */
+function remembering(...memories: (typeof WISH)[]) {
+  const held = { memories }
+  return { held, memories: () => ({ memories: [...held.memories] }) }
+}
+/** The requests of one kind, with what was in each. */
+const requestsOf = (using: FakeModel, kind: string) =>
+  using.requests.flatMap((request, at) =>
+    request.kind === kind
+      ? [{ onMac: request.onMac, prompt: using.prompts[at] ?? "" }]
+      : []
+  )
+
+describe("with the owner’s memories", () => {
+  test("a question is answered with those a question of theirs would be, on this Mac", async () => {
+    mail("m1", "The roof leaks.")
+    const using = model("It leaks [M1].")
+    await ran(using, remembering(WISH, FACT))
+    const [answer] = requestsOf(using, "ask.answer")
+    expect(answer?.prompt).toContain(WISH.text)
+    expect(answer?.prompt).toContain(FACT.text)
+    expect(answer?.onMac).toBe(true)
+    // The search is planned without them, as for the owner's own question.
+    expect(requestsOf(using, "ask.plan")[0]?.prompt).not.toContain(FACT.text)
+  })
+
+  test("a question that asks for a text is answered with the wishes alone", async () => {
+    gate.routines = [
+      inForce(
+        routine({
+          steps: [{ do: "ask", question: "Draft a note about the roof." }],
+        })
+      ),
+    ]
+    mail("m1", "The roof leaks.")
+    const using = model("The roof leaks [M1].")
+    await ran(using, remembering(WISH, FACT))
+    expect(requestsOf(using, "ask.answer")[0]?.prompt).toContain(WISH.text)
+    expect(using.prompts.join("\n")).not.toContain(FACT.text)
+  })
+
+  test("a draft is written with the wishes alone, on this Mac", async () => {
+    gate.routines = [inForce(routine({ steps: [WRITE] }))]
+    const using = model("", { kind: "add_todo", title: "Call the roofer" })
+    await ran(using, remembering(WISH, FACT))
+    const [written] = requestsOf(using, "propose.intents")
+    expect(written?.prompt).toContain(WISH.text)
+    expect(written?.onMac).toBe(true)
+    expect(using.prompts.join("\n")).not.toContain(FACT.text)
+  })
+
+  test("a memory deleted while the search is planned is not in the answer’s prompt", async () => {
+    mail("m1", "The roof leaks.")
+    const { held, memories } = remembering(FACT)
+    const using = fakeModel({
+      reply: ({ kind }) => {
+        if (kind !== "ask.plan") return "It leaks [M1]."
+        held.memories = []
+        return JSON.stringify(plan)
+      },
+    })
+    await ran(using, { memories })
+    expect(requestsOf(using, "ask.answer")).toHaveLength(1)
+    expect(using.prompts.join("\n")).not.toContain(FACT.text)
+  })
+
+  test("an answer whose memory goes while it is written is written again without it", async () => {
+    mail("m1", "The roof leaks.")
+    const { held, memories } = remembering(FACT)
+    const using = fakeModel({
+      reply: ({ kind }) => {
+        if (kind === "ask.plan") return JSON.stringify(plan)
+        const knew = held.memories.length > 0
+        held.memories = []
+        return knew ? "No walnuts for the roofer [M1]." : "It leaks [M1]."
+      },
+    })
+    const [step] = (await ran(using, { memories })) ?? []
+    expect(step?.answer).toBe("It leaks [M1].")
+  })
+
+  test("a sentence that says what to remember is only the question it is", async () => {
+    gate.routines = [
+      inForce(
+        routine({
+          steps: [
+            {
+              do: "ask",
+              question:
+                "Remember that I like tea. What came in about the roof?",
+            },
+          ],
+        })
+      ),
+    ]
+    mail("m1", "The roof leaks.")
+    expect(await ran(model("It leaks [M1]."), remembering(FACT))).toMatchObject(
+      [{ outcome: "done", answer: "It leaks [M1]." }]
+    )
+  })
+})
+
 describe("having a change written", () => {
   const intent = {
     kind: "things.add_todo",

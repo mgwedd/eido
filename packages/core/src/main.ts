@@ -118,6 +118,7 @@ import { createProposalLimiter } from "./propose/limiter"
 import { openIndex } from "./index/schema"
 import { briefInputsReady } from "./brief/index"
 import { createRoutines } from "./routines/index"
+import { dropStaleAnswers } from "./routines/store"
 import type { RoutineGate, Routines } from "./routines/index"
 import { openDataDb } from "./ledger/db"
 import {
@@ -1679,6 +1680,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reply_preparations'"
       )
       .get() !== undefined
+  // A ledger that waits for a default entity has not been moved on to the routines' tables yet.
+  const hasRoutines =
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'routine_runs'"
+      )
+      .get() !== undefined
   const memories =
     conversation === undefined
       ? undefined
@@ -1687,6 +1695,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           conversations: conversation,
           log,
           onChange: async () => {
+            if (hasRoutines)
+              try {
+                await dropStaleAnswers(db, () => ({
+                  memories: memories?.list() ?? [],
+                }))
+              } catch (error) {
+                log("stale_routine_answers_kept", {
+                  reason:
+                    error instanceof Error ? error.message : "unknown error",
+                })
+              }
             if (!hasPreparations) return
             try {
               await dropStalePreparations(db, {
@@ -2233,13 +2252,6 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     simplefin === undefined
       ? gate.getConnectorHealth
       : withSimpleFinStatus(gate.getConnectorHealth, simplefin)
-  // A ledger that waits for a default entity has not been moved on to the routines' tables yet.
-  const hasRoutines =
-    db
-      .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'routine_runs'"
-      )
-      .get() !== undefined
   // The one clock of everything that eido does by itself at a time, the morning brief included.
   const routines = !hasRoutines
     ? undefined
@@ -2250,6 +2262,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         timezone: () => ownersTimezone(profile),
         ownerName: async () => (await profile.getProfile())?.displayName ?? "",
         own: () => ownerAddresses(db, ownAccounts()),
+        ...(memories === undefined
+          ? {}
+          : { memories: () => ({ memories: memories.list() }) }),
         // The queue runs on the Mac's models alone, and a step is given no way to an AI outside
         // eido: what a routine reads never leaves the Mac.
         ...(config.api.modelBaseUrl === undefined

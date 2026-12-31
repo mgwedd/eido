@@ -261,7 +261,7 @@ export async function carryOn(run: Run, deps: RunDeps): Promise<void> {
       ? await attempt(run, place, step, entry, live, deps)
       : { outcome: "not_run", why: "stopped" }
     if (result === undefined) return
-    await endStep(db, routine.id, slot, place, result)
+    await endStep(db, routine.id, slot, place, result, deps.memories)
     results.set(place, result)
   }
   const waits = await tell(

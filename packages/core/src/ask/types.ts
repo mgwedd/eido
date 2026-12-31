@@ -66,6 +66,12 @@ export interface AskMemory extends ChatMemories {
    * role and still reads them, and none saves one.
    */
   spoken?: true
+  /**
+   * Set by a routine's question alone. It is the owner's own sentence, so it reads them, though
+   * what it may draw on is handed to it, and it saves and forgets none: only what the owner types
+   * in the chat counts.
+   */
+  routine?: true
   /** The owner's message without what it only asks to be kept (`Captured`). */
   rest?: string
 }

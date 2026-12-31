@@ -12,6 +12,7 @@ import type {
 import { sourcesOf } from "../access/areas"
 import { breathe, itemWithoutSecrets, withoutSecrets } from "../access/text"
 import { ask } from "../ask/ask"
+import { queueWith } from "../ask/queue"
 import type { AskAccess, SourceView } from "../ask/types"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { prepareSearch } from "../index/search"
@@ -22,6 +23,9 @@ import {
 } from "../inference/errors"
 import type { InferenceQueue } from "../inference/queue"
 import { DEFAULT_CHARS_PER_TOKEN } from "../inference/budget"
+import { stillKnown } from "../memory/known"
+import { repeatedIn } from "../memory/repeats"
+import type { KnownMemories } from "../memory/types"
 import { proposeIntents } from "../propose/propose"
 import type { ProposalRequest, ProposalResult } from "../propose/propose"
 import type { StepResult } from "./store"
@@ -80,6 +84,8 @@ export interface ModelStepDeps {
   targets: WriteTargets
   /** The passwords that a document gives away, with the rest of the thread it is in. */
   passwordsOf: (sha256: string) => readonly string[]
+  /** What the owner told eido about how they like things, read as each prompt is built. */
+  memories?: () => KnownMemories
   now: () => Date
   /** The owner's, for what a date or a time in a question or a request means. */
   timezone: string
@@ -117,6 +123,18 @@ async function withModel(
       throw new StepWaits("model")
     throw error
   }
+}
+
+/** `queue` for a step whose own words say a memory: every request of it stays on this Mac. */
+function queueFor(
+  queue: InferenceQueue,
+  { memories }: ModelStepDeps,
+  words: string
+): InferenceQueue {
+  return memories !== undefined &&
+    repeatedIn(memories().memories)(words).length > 0
+    ? queueWith(queue, { onMac: true })
+    : queue
 }
 
 /** What a question may draw on, and the passwords that what was found gives away. */
@@ -208,16 +226,35 @@ export function runAsk(
 ): Promise<StepResult> {
   return withModel(deps, signal, async ({ queue, budgetTokens }) => {
     const { access, passwords, gone } = withoutPasswords(deps, document)
-    const result = await ask(fillBlanks(step.question, facts), {
-      db: deps.db,
-      queue,
-      budgetTokens,
-      now: deps.now,
-      timezone: deps.timezone,
-      signal,
-      access,
-      store: deps.store,
-    })
+    const question = fillBlanks(step.question, facts)
+    const { memories } = deps
+    const used: KnownMemories["memories"][number][] = []
+    const answered = (remembering: boolean) =>
+      ask(question, {
+        db: deps.db,
+        queue: queueFor(queue, deps, question),
+        budgetTokens,
+        now: deps.now,
+        timezone: deps.timezone,
+        signal,
+        access,
+        store: deps.store,
+        ...(memories === undefined || !remembering
+          ? {}
+          : {
+              memory: {
+                known: memories,
+                onUsed: (more) => used.push(...more),
+                routine: true,
+              },
+            }),
+      })
+    let result = await answered(true)
+    // One was deleted or changed while the model wrote. Without any, none can go again.
+    if (memories !== undefined && !stillKnown(used, memories())) {
+      used.length = 0
+      result = await answered(false)
+    }
     // An answer about another document would read as one about this.
     if (result.status === "refused" || gone()) return notRun("failed")
     const answer = withoutSecrets(
@@ -242,6 +279,7 @@ export function runAsk(
       outcome: "done",
       answer,
       ...(documentIds.length === 0 ? {} : { documentIds }),
+      ...(used.length === 0 ? {} : { memories: used }),
     }
   })
 }
@@ -302,7 +340,7 @@ export function runWrite(
         { ...request, ...picked },
         {
           db: deps.db,
-          queue,
+          queue: queueFor(queue, deps, request.text),
           gate: {
             propose: async (proposal) => {
               signal.throwIfAborted()
@@ -329,6 +367,10 @@ export function runWrite(
           store: deps.store,
           now: deps.now,
           timezone: deps.timezone,
+          // The wishes alone shape it, as for what the owner asks to have written.
+          ...(deps.memories === undefined
+            ? {}
+            : { memory: { known: deps.memories } }),
           ...(apple === undefined ? {} : { apple }),
           ...(emailConnectors === undefined ? {} : { emailConnectors }),
           ...(things === undefined ? {} : { things }),

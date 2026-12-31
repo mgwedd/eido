@@ -341,16 +341,13 @@ function withoutMemory(deps: AskDeps): AskDeps {
 /**
  * The turn's memories, or undefined when the reader may not have them: a remote assistant, a
  * reader the access rules open documents to, or the assistant role. A spoken turn of the owner's
- * that is read-only runs as the assistant role, and is still theirs.
+ * that is read-only runs as the assistant role, and is still theirs. So is a routine's question.
  */
 function memoryOf(deps: AskDeps): AskMemory | undefined {
   const { memory } = deps
-  if (
-    memory === undefined ||
-    deps.fenceQuestion === true ||
-    deps.access !== undefined
-  )
-    return undefined
+  if (memory === undefined || deps.fenceQuestion === true) return undefined
+  if (memory.routine === true) return memory
+  if (deps.access !== undefined) return undefined
   return memory.spoken === true || deps.settings?.role === "owner"
     ? memory
     : undefined
@@ -944,7 +941,7 @@ async function capture(
   deps: AskDeps,
   memory: AskMemory
 ): Promise<Captured | "forget" | undefined> {
-  if (memory.spoken === true) return undefined
+  if (memory.spoken === true || memory.routine === true) return undefined
   if (asksToForget(question, memory.known())) return "forget"
   if (memory.remember === undefined) return askedUntyped(question, memoryText)
   // A request to set a password or a key is answered by code and never reaches the model.
@@ -980,6 +977,8 @@ async function answerTurn(question: string, deps: AskDeps): Promise<AskResult> {
   const { memory } = deps
   if (
     memory !== undefined &&
+    // A question about one document is answered from it.
+    deps.access?.about === undefined &&
     asksAboutMemories(question) &&
     memory.known().memories.length > 0
   )

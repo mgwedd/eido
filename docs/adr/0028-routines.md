@@ -29,6 +29,8 @@ An email of a routine, and every change the model wrote, waits for the owner wha
 
 A question is answered on the Mac from what the owner has, without passwords and sign-in codes. One that any item found gives away is hidden in all of them and in the answer, as in what an assistant asks (ADR 0023). So an item that calls ordinary words passwords can blank them there, and the owner sees `[hidden]` in their place. A long mail or file that started the run is read from its start. When not even that fits, or a newer file took its place, the step does not run: the answer is never about another one.
 
+**With memories (ADR 0027).** A routine's question uses the memories that the same question of the owner's would, and a change the model writes is shaped by the wishes alone. Both are read as the prompt is built and never leave the Mac. A run saves, changes and forgets no memory, whatever its sentence says: only what the owner types in the chat counts. An answer that was written with a memory is dropped from the run when that memory is deleted or says something else, as a prepared reply is. A change that is already waiting stays, as one asked for in the chat does.
+
 ### 3. So a tap saves it
 
 Opening access takes the passkey (ADR 0023). A routine opens nothing, so turning one on, changing it, pausing and deleting it all take a tap in the owner's session. A passkey there would only teach the owner to sign without reading.

@@ -228,6 +228,10 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a step that goes wrong is logged by what kind of error it was, and never in its words",
   ],
   [
+    "packages/core/src/main.test.ts",
+    "invariant: a routine’s run saves and changes no memory, and what it made goes with the one it was written with",
+  ],
+  [
     "packages/core/src/routines/steps.test.ts",
     "invariant: no text creates, changes or starts a routine",
   ],

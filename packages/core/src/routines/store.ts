@@ -14,6 +14,8 @@ import type {
   RoutineWhy,
 } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
+import { sha256Hex } from "../digest/fingerprint"
+import type { KnownMemories } from "../memory/types"
 
 // The runs of the owner's routines, in eido-data.db. Every write goes through the connection's
 // write queue, and what belongs together is one transaction.
@@ -29,6 +31,8 @@ export interface StepResult {
   why?: RoutineWhy
   answer?: string
   documentIds?: string[]
+  /** The memories the answer was written with. */
+  memories?: KnownMemories["memories"]
 }
 
 /** A run that is not finished, with the routine as it was when the run began. */
@@ -311,18 +315,53 @@ export async function noteWait(
   )
 }
 
+/** A memory named with its words, so that a changed one is another. */
+const memoryKey = ({ id, text }: KnownMemories["memories"][number]): string =>
+  `${id}:${sha256Hex(text)}`
+
+/** Whether every memory that a stored answer names is still there, in the same words. */
+function standing(keys: unknown, { memories }: KnownMemories): boolean {
+  const now = new Set(memories.map(memoryKey))
+  return Array.isArray(keys) && keys.every((key) => now.has(String(key)))
+}
+
+/**
+ * Drops every answer that was written with a memory that is gone or says something else by now,
+ * as for a prepared reply (ADR 0027).
+ */
+export async function dropStaleAnswers(
+  db: DatabaseSync,
+  known: () => KnownMemories
+): Promise<void> {
+  await inTransaction(db, () => {
+    const rows = db
+      .prepare(
+        "SELECT rowid, memories_json FROM routine_run_steps WHERE memories_json IS NOT NULL"
+      )
+      .all()
+    const drop = db.prepare(
+      "UPDATE routine_run_steps SET answer = NULL, documents_json = NULL, memories_json = NULL WHERE rowid = ?"
+    )
+    for (const row of rows)
+      if (!standing(JSON.parse(String(row["memories_json"])), known()))
+        drop.run(Number(row["rowid"]))
+  })
+}
+
 function putResult(
   db: DatabaseSync,
   id: string,
   slot: string,
   step: number,
-  { outcome, why, answer, documentIds }: StepResult
+  { outcome, why, answer, documentIds, memories }: StepResult
 ): void {
   db.prepare(
-    `INSERT INTO routine_run_steps (routine_id, slot, step, outcome, why, answer, documents_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO routine_run_steps
+       (routine_id, slot, step, outcome, why, answer, documents_json, memories_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (routine_id, slot, step) DO UPDATE SET outcome = excluded.outcome,
-       why = excluded.why, answer = excluded.answer, documents_json = excluded.documents_json`
+       why = excluded.why, answer = excluded.answer, documents_json = excluded.documents_json,
+       memories_json = excluded.memories_json`
   ).run(
     id,
     slot,
@@ -330,18 +369,29 @@ function putResult(
     outcome,
     why ?? null,
     answer ?? null,
-    documentIds === undefined ? null : JSON.stringify(documentIds)
+    documentIds === undefined ? null : JSON.stringify(documentIds),
+    memories === undefined ? null : JSON.stringify(memories.map(memoryKey))
   )
 }
 
+/**
+ * `known` are the memories there are now: an answer written with one that went in the last moment
+ * is not kept.
+ */
 export async function endStep(
   db: DatabaseSync,
   id: string,
   slot: string,
   step: number,
-  result: StepResult
+  result: StepResult,
+  known: () => KnownMemories = () => ({ memories: [] })
 ): Promise<void> {
-  await writeQueueFor(db).run(() => putResult(db, id, slot, step, result))
+  await writeQueueFor(db).run(() => {
+    const { answer, documentIds, memories, ...bare } = result
+    const gone =
+      memories !== undefined && !standing(memories.map(memoryKey), known())
+    putResult(db, id, slot, step, gone ? bare : result)
+  })
 }
 
 export async function endRun(
