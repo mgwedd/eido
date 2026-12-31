@@ -100,7 +100,7 @@ describe("mail that arrives", () => {
     expect(gate.asked).toBe(4)
   })
 
-  test("from anyone else, or while the routine is paused, starts none", async () => {
+  test("invariant: mail from anyone else, or while the routine is paused, starts none", async () => {
     arrives({ id: "m1", from: "rowan@nothill.example" })
     arrives({ id: "m2", from: "ada@lake.example", to: [OWNER, ROWAN] })
     await tick()

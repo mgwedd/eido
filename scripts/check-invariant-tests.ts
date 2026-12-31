@@ -197,6 +197,10 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   ],
   [
     "packages/core/src/routines/events.test.ts",
+    "invariant: mail from anyone else, or while the routine is paused, starts none",
+  ],
+  [
+    "packages/core/src/routines/events.test.ts",
     "invariant: old mail starts nothing",
   ],
   [
@@ -587,6 +591,10 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/routines/run.test.ts",
     "invariant: nothing a routine proposes by email ever runs unasked, under any access rules",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: a routine's email is handed to the gate as one that waits",
   ],
   [
     "packages/gate/src/internal/routines/run.test.ts",

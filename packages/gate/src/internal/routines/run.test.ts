@@ -22,6 +22,7 @@ import {
   intentStatus,
   lastReason,
   pendingIntents,
+  propose,
   renewable,
   renewIntent,
   transition,
@@ -322,6 +323,12 @@ describe("a run that may have been made before a restore from a backup", () => {
   })
 })
 
+// Watches what the gate hands to its one way of storing a change, which works as ever.
+vi.mock("../intents", async (importOriginal) => {
+  const actual = await importOriginal<{ propose: typeof propose }>()
+  return { ...actual, propose: vi.fn(actual.propose) }
+})
+
 describe("invariant: core cannot change the owner's words of an email or to-do step", () => {
   it.each<[string, GateRoutineStep[]]>([
     ["an email", rentNote().steps],
@@ -495,6 +502,19 @@ describe("invariant: nothing a routine proposes by email ever runs unasked, unde
       ).toEqual({ n: 0 })
     }
   )
+
+  // No table of kinds lets eido send an email unasked today, so nothing the owner sees would tell
+  // if this mark were gone (ADR 0028).
+  it("invariant: a routine's email is handed to the gate as one that waits", async () => {
+    await gate.save([rentNote()])
+    gate.open(eidoRules(2))
+    at("2027-02-01T14:00:00.000Z")
+    resultOf(await gate.propose("rent-note", { slot: FEB, step: 0 }))
+    expect(vi.mocked(propose).mock.lastCall?.[2]).toMatchObject({
+      intent: { kind: "email.send" },
+      waits: true,
+    })
+  })
 
   it("nor does a tap let the owner's own words go: they take the passkey", async () => {
     await gate.save([rentNote()])
