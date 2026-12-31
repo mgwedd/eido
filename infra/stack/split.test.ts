@@ -193,7 +193,7 @@ describe("planeHealth", () => {
       asked.push(url)
       return Promise.resolve({ status: 503, text: () => Promise.resolve("") })
     })
-    expect(asked).toEqual(["http://127.0.0.1:8789/connectors/health"])
+    expect(asked).toEqual(["http://127.0.0.1:8789/healthz"])
     expect(status).toBe(503)
   })
 
@@ -573,7 +573,7 @@ describe("doctor in split mode", () => {
       "OK   ports: com.eido.plane.gate is running (pid 4242); http://127.0.0.1:8791/passkey/status answers 200"
     )
     expect(w.out).toContain(
-      "OK   ports: com.eido.plane.core is running (pid 4242); http://127.0.0.1:8789/connectors/health answers 200"
+      "OK   ports: com.eido.plane.core is running (pid 4242); http://127.0.0.1:8789/healthz answers 200"
     )
     expect(w.out).toContain(
       "OK   ports: com.eido.plane.parser is running (pid 4242)"

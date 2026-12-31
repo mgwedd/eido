@@ -28,11 +28,16 @@ import { InjectionFlag } from "@/components/injection-flag"
 import { CitationSignalMark } from "@/components/mail-signals"
 import {
   answerParts,
+  cardPointer,
   computedFigures,
   FIGURE_LABELS,
   flaggedSources,
   isChatReply,
+  memoryNoteIn,
+  NOTE_ADDRESS,
+  readersWords,
   sourceCountLabel,
+  type AnswerReaders,
 } from "@/lib/ask"
 import { formatSourceLabel } from "@/lib/documents"
 import { INJECTION_CHIP_LABEL, isInjectionSuspected } from "@/lib/injection"
@@ -66,17 +71,13 @@ export function QuestionBubble({ question }: { question: string }) {
   )
 }
 
-// How core writes where a change is made: the name, then the address of the card.
-const CARD_ADDRESS = /\(\/\?open=([a-z-]+)\)/
-
-/** An answer's words, where the address of a card is a link that opens it. Nothing else is one. */
-export function AnswerText({ text }: { text: string }) {
-  // Split on a group: every second piece is what it matched.
-  return text.split(CARD_ADDRESS).map((piece, index) => {
-    if (index % 2 === 0)
-      return <React.Fragment key={index}>{piece}</React.Fragment>
-    if (!isThingKind(piece)) return `(/?open=${piece})`
-    return (
+/** What eido says of memories, where the address of a card opens it. Only core writes one. */
+export function MemoryNote({ text }: { text: string }) {
+  // Split on a group: every second piece is the card it names.
+  return text.split(NOTE_ADDRESS).map((piece, index) =>
+    index % 2 === 0 || !isThingKind(piece) ? (
+      <React.Fragment key={index}>{piece}</React.Fragment>
+    ) : (
       <React.Fragment key={index}>
         (
         <Link
@@ -89,15 +90,80 @@ export function AnswerText({ text }: { text: string }) {
         )
       </React.Fragment>
     )
-  })
+  )
+}
+
+/**
+ * An answer's words, as plain text: no Markdown, so nothing in them loads a picture or leads
+ * anywhere. Two things do: eido's own sentence about where a setting is changed opens that card, and
+ * so does what it says of memories at the end. `note` is that part, where core sent it apart.
+ */
+function AnswerText({
+  text,
+  note,
+  ...from
+}: { text: string; note?: string } & Parameters<typeof cardPointer>[1]) {
+  const own = note ?? memoryNoteIn(text, from)
+  if (own !== undefined && text.endsWith(own))
+    return (
+      <>
+        {text.slice(0, -own.length)}
+        <MemoryNote text={own} />
+      </>
+    )
+  const pointer = cardPointer(text, from)
+  if (pointer === undefined) return text
+  return (
+    <>
+      {pointer.before}
+      <Link
+        href={thingHref(pointer.kind)}
+        aria-label={`Open ${thingOf(pointer.kind).title}`}
+        className="underline underline-offset-4"
+      >
+        Open
+      </Link>
+      {pointer.after}
+    </>
+  )
+}
+
+/** "Anthropic read 3 items for this answer.", or that nothing left the Mac. */
+function WrittenBy({
+  cites,
+  answered,
+  ...readers
+}: AnswerReaders & {
+  /** It says something about the owner's own items, so where they were read matters. */
+  cites: boolean
+  answered: boolean
+}) {
+  const words = readersWords(readers, { cites, answered })
+  if (words === undefined) return null
+  const model = readers.readBy?.model
+  return (
+    <p className="flex items-center gap-1 text-xs text-muted-foreground">
+      {words}
+      {model === undefined ? null : (
+        <InfoTip label="Which model wrote this">{`It was ${model}.`}</InfoTip>
+      )}
+    </p>
+  )
 }
 
 /** Eido's turn as text alone: a chat reply, or an answer core stored without its sources. */
 export function PlainReply({
   text,
+  cites = false,
+  route,
+  readBy,
+  alsoAsked,
   children,
-}: {
+}: AnswerReaders & {
   text: string
+  /** It was written from the owner's own items. */
+  cites?: boolean
+  route?: CoreApiAskResponse["route"]
   children?: React.ReactNode
 }) {
   return (
@@ -105,9 +171,20 @@ export function PlainReply({
       <MessageContent className="gap-3">
         <article aria-label="eido's answer">
           <p className="text-base leading-relaxed whitespace-pre-wrap">
-            <AnswerText text={text} />
+            <AnswerText
+              text={text}
+              route={route}
+              readBy={readBy}
+              cites={cites}
+            />
           </p>
         </article>
+        <WrittenBy
+          readBy={readBy}
+          alsoAsked={alsoAsked}
+          cites={cites}
+          answered={text !== ""}
+        />
         {children}
       </MessageContent>
     </Message>
@@ -364,12 +441,16 @@ function SearchReply({
         >
           <p className="text-base leading-relaxed whitespace-pre-wrap">
             {result.status === "refused" ? (
-              <AnswerText text={result.reason || REFUSED_FALLBACK} />
+              <AnswerText
+                text={result.reason || REFUSED_FALLBACK}
+                note={result.memoryNote}
+                cites
+              />
             ) : noMatch !== undefined ? (
               <>
                 {noMatch}
                 {result.memoryNote !== undefined && (
-                  <AnswerText text={`\n\n${result.memoryNote}`} />
+                  <MemoryNote text={`\n\n${result.memoryNote}`} />
                 )}
               </>
             ) : (
@@ -377,7 +458,14 @@ function SearchReply({
                 const citation =
                   part.tag === undefined ? undefined : byTag.get(part.tag)
                 return citation === undefined ? (
-                  <AnswerText key={index} text={part.text} />
+                  <AnswerText
+                    key={index}
+                    text={part.text}
+                    note={result.memoryNote}
+                    route={result.route}
+                    readBy={result.readBy}
+                    cites={result.citations.length > 0}
+                  />
                 ) : (
                   <React.Fragment key={index}>
                     <InlineCitation
@@ -412,6 +500,12 @@ function SearchReply({
             rowRef={rowRef}
           />
         )}
+        <WrittenBy
+          readBy={result.readBy}
+          alsoAsked={result.alsoAsked}
+          cites={result.citations.length > 0}
+          answered={result.status !== "refused"}
+        />
         {children}
       </MessageContent>
     </Message>
@@ -439,6 +533,9 @@ export function AskReply({
           ? result.reason || REFUSED_FALLBACK
           : result.answer
       }
+      route={result.route}
+      readBy={result.readBy}
+      alsoAsked={result.alsoAsked}
     >
       {children}
     </PlainReply>

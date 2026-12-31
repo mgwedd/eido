@@ -13,7 +13,7 @@ import type {
   Remember,
 } from "./types"
 
-// Saves what the owner says in the chat about how they like things (ADR 0026). The local model
+// Saves what the owner says in the chat about how they like things (ADR 0027). The local model
 // only points at a piece of the message. Code decides which part of it the owner typed, checks
 // that the piece is there word for word and is a whole statement, and stores the owner's own
 // words, never the model's. Nothing else is shown to the model: no earlier turn, no search result

@@ -14,9 +14,14 @@ import type { MemoryBlock } from "../memory/prompt"
 import { stillKnown } from "../memory/known"
 import { wishesOf } from "../memory/wishes"
 import type { KnownMemories } from "../memory/types"
+import { TEXT_QUIET_MINUTES } from "../obligations/texts"
+import { waitingConversations } from "../texts/waiting"
+import type { WaitingConversation } from "../texts/waiting"
+import { briefFingerprint, buildBriefPrompt, checkBrief } from "./brief"
 import { checkReply } from "./check"
-import type { CheckedReply, ReplyCheck } from "./check"
+import type { ReplyCheck } from "./check"
 import {
+  conversationKey,
   conversationTexts,
   isConversation,
   textFingerprint,
@@ -38,7 +43,8 @@ import {
   writeFailure,
   writePreparation,
 } from "./store"
-import type { FailureReason } from "./store"
+import type { FailureReason, StoredBrief, StoredPreparation } from "./store"
+import { styleSamples } from "./style"
 import {
   owedThreads,
   replyFingerprint,
@@ -51,7 +57,7 @@ import { buildTextPrompt } from "./text-prompt"
 
 // Prepares a reply for each mail thread (#1417) and text conversation (#1420) with an open owed
 // reply, with the local model and on the
-// background lane. Nothing here reaches the gate: a draft leaves core only when the owner picks one.
+// background lane. A conversation that waits without one gets a brief instead (brief.ts). Nothing here reaches the gate: a draft leaves core only when the owner picks one.
 
 /** Threads tried in one run. The rest wait for the next run, so one batch of mail is a bounded job. */
 export const MAX_THREADS_PER_RUN = 10
@@ -61,7 +67,7 @@ const MAX_CALLS = 2
 
 export interface PrepareDeps {
   db: DatabaseSync
-  /** The queue that answers on this Mac whatever routes are signed. */
+  /** The queue of the models on this Mac. */
   queue: InferenceQueue
   modelId: string
   contextTokens: number
@@ -69,6 +75,12 @@ export interface PrepareDeps {
   ownerName: string
   /** What the owner told eido about how they like things, read for each thread. */
   memories?: () => KnownMemories
+  /** The owner's IANA zone, for the times in a text conversation. */
+  timezone: string
+  /** Patterns for senders whose texts never wait, as for the owed replies. */
+  excludeSenders?: readonly string[]
+  /** The owner's signature, which is cut from the mails their way of writing is shown by. */
+  ownerSignature?: string
   now?: () => Date
 }
 
@@ -77,29 +89,32 @@ export interface PrepareRun {
   failed: number
 }
 
+/** What is stored of an answer; the caller adds what it was made for. */
+type Made =
+  | Omit<StoredPreparation, "fingerprint" | "key">
+  | Omit<StoredBrief, "fingerprint" | "key">
+
+type Checked = { ok: true; made: Made } | { ok: false; failures: string[] }
+
 type Generated = {
   /** The memories the attempt stands for: another set makes the thread due again. */
   given: MemoryBlock["used"]
 } & (
   | {
       ok: true
-      reply: CheckedReply
-      prompt: ReplyPrompt
+      made: Made
       /** The memories the reply was written with. */
       memories: MemoryBlock["used"]
     }
   | { ok: false; reason: FailureReason }
 )
 
-/** What one preparation is written from, and how its prompt is built and its answer checked. */
+/** What one thread is prepared from, and how its prompt is built and its answer checked. */
 interface Material {
-  /** What code decided: who the reply goes to, and whether it can be sent at all. */
-  head: Pick<CoreApiReplyPreparation, "to" | "subject" | "copyOnly">
-  related: readonly RelatedItem[]
-  /** The mails or texts it is written from. */
+  /** Every document it is written from: a purge of one removes what was made. */
   sources: readonly string[]
   build: (options: ReplyPromptOptions) => ReplyPrompt
-  check: (text: string, prompt: ReplyPrompt) => ReplyCheck
+  check: (text: string, prompt: ReplyPrompt) => Checked
 }
 
 const budgetFor = (deps: PrepareDeps): number =>
@@ -168,8 +183,7 @@ async function generate(
     if (checked.ok)
       return {
         ok: true,
-        reply: checked.reply,
-        prompt,
+        made: checked.made,
         memories: memories.used,
         given: given.used,
       }
@@ -205,7 +219,44 @@ function currentDigest(
 interface Job {
   fingerprint: string
   material?: () => Material
+  /** It only says what a conversation is about, so no wish of the owner's shapes it. */
+  plain?: true
 }
+
+/** A checked reply as it is stored, with what code decided: who it goes to and what is related. */
+function preparationOf(
+  deps: PrepareDeps,
+  head: Pick<CoreApiReplyPreparation, "to" | "subject" | "copyOnly">,
+  related: readonly RelatedItem[],
+  checked: ReplyCheck,
+  { injectionReasons }: ReplyPrompt
+): Checked {
+  if (!checked.ok) return checked
+  const preparation: CoreApiReplyPreparation = {
+    preparedAt: (deps.now?.() ?? new Date()).toISOString(),
+    outOfDate: false,
+    ...head,
+    ...checked.reply,
+    related: related.map((item) => ({
+      documentId: item.documentId,
+      source: item.source,
+      title: item.title,
+      date: item.date,
+      reason: item.reason,
+      detail: item.detail,
+    })),
+    injectionSuspected: injectionReasons.length > 0,
+  }
+  return { ok: true, made: { preparation, injectionReasons } }
+}
+
+const documentsOf = (
+  own: readonly { sha256: string }[],
+  related: readonly RelatedItem[]
+): string[] => [
+  ...own.map(({ sha256 }) => sha256),
+  ...related.map(({ documentId }) => documentId),
+]
 
 function mailJob(deps: PrepareDeps, thread: OwedThread): Job {
   const { db, ownerName } = deps
@@ -218,26 +269,40 @@ function mailJob(deps: PrepareDeps, thread: OwedThread): Job {
     material: () => {
       const related = findRelated(db, thread.key, mails, target.to)
       const digest = currentDigest(db, thread.ref, mails)
+      const style = styleSamples(db, target, mails, deps.ownerSignature ?? "")
       const input: ReplyPromptInput = {
         mails,
         related,
         target,
         ownerName,
+        now: deps.now?.() ?? new Date(),
+        timezone: deps.timezone,
+        style,
         ...(digest === undefined ? {} : { digest }),
       }
       return {
-        head: { to: target.to, subject: target.subject },
-        related,
-        sources: mails.map((mail) => mail.sha256),
+        sources: [
+          ...new Set([
+            ...documentsOf(mails, related),
+            ...style.map(({ sha256 }) => sha256),
+          ]),
+        ],
         build: (options) => buildReplyPrompt(input, options),
-        check: (text, prompt) => checkReply(text, prompt, mails, ownerName),
+        check: (text, prompt) =>
+          preparationOf(
+            deps,
+            { to: target.to, subject: target.subject },
+            related,
+            checkReply(text, prompt, mails, ownerName),
+            prompt
+          ),
       }
     },
   }
 }
 
 function conversationJob(deps: PrepareDeps, thread: OwedThread): Job {
-  const { db, ownerName } = deps
+  const { db, ownerName, timezone } = deps
   const texts = conversationTexts(db, thread.key)
   const target = textTarget(db, thread)
   return {
@@ -257,28 +322,52 @@ function conversationJob(deps: PrepareDeps, thread: OwedThread): Job {
         target.to,
         rareWords(db, asked?.body ?? "")
       )
-      const input = { texts, related, target, ownerName }
+      const input = { texts, related, target, ownerName, timezone }
+      const head = {
+        to: target.to,
+        subject: null,
+        ...(target.copyOnly === undefined ? {} : { copyOnly: target.copyOnly }),
+      }
+      const people = texts.map(({ sender }) => ({ from: sender ?? "", to: [] }))
       return {
-        head: {
-          to: target.to,
-          subject: null,
-          ...(target.copyOnly === undefined
-            ? {}
-            : { copyOnly: target.copyOnly }),
-        },
-        related,
-        sources: texts.map(({ sha256 }) => sha256),
+        sources: documentsOf(texts, related),
         build: (options) => buildTextPrompt(input, options),
         check: (text, prompt) =>
-          checkReply(
-            text,
-            prompt,
-            texts.map(({ sender }) => ({ from: sender ?? "", to: [] })),
-            ownerName,
-            "text"
+          preparationOf(
+            deps,
+            head,
+            related,
+            checkReply(text, prompt, people, ownerName, "text"),
+            prompt
           ),
       }
     },
+  }
+}
+
+function briefJob(deps: PrepareDeps, waiting: WaitingConversation): Job {
+  const texts = conversationTexts(deps.db, conversationKey(waiting))
+  return {
+    fingerprint: briefFingerprint(texts),
+    plain: true,
+    material: () => ({
+      sources: documentsOf(texts, []),
+      build: (options) => buildBriefPrompt(texts, deps, options),
+      check: (text, { shown, injectionReasons }) => {
+        const checked = checkBrief(text, shown)
+        return checked.ok
+          ? {
+              ok: true,
+              made: {
+                brief: {
+                  ...checked.reply,
+                  injectionSuspected: injectionReasons.length > 0,
+                },
+              },
+            }
+          : checked
+      },
+    }),
   }
 }
 
@@ -287,45 +376,27 @@ async function prepareThread(
   ref: string,
   material: Material,
   fingerprint: string,
+  plain: boolean,
   signal: AbortSignal
 ): Promise<{ reason?: FailureReason; given?: MemoryBlock["used"] }> {
-  const { related } = material
   const store = ({
-    reply,
-    prompt: { injectionReasons },
+    made,
     memories,
     given,
-  }: Extract<Generated, { ok: true }>): Promise<boolean> => {
-    const preparation: CoreApiReplyPreparation = {
-      preparedAt: (deps.now?.() ?? new Date()).toISOString(),
-      outOfDate: false,
-      ...material.head,
-      ...reply,
-      related: related.map((item) => ({
-        documentId: item.documentId,
-        source: item.source,
-        title: item.title,
-        date: item.date,
-        reason: item.reason,
-        detail: item.detail,
-      })),
-      injectionSuspected: injectionReasons.length > 0,
-    }
-    return writePreparation(
+  }: Extract<Generated, { ok: true }>): Promise<boolean> =>
+    writePreparation(
       deps.db,
       ref,
       {
-        preparation,
-        injectionReasons,
+        ...made,
         fingerprint,
         key: preparationKey(fingerprint, deps.modelId, given),
       },
-      [...material.sources, ...related.map((item) => item.documentId)],
+      material.sources,
       { used: memories, known: () => knownTo(deps) }
     )
-  }
   try {
-    let generated = await generate(deps, material, signal)
+    let generated = await generate(deps, material, signal, plain)
     if (
       generated.ok &&
       !(await store(generated)) &&
@@ -348,9 +419,45 @@ async function prepareThread(
   }
 }
 
+/** One thread to look at, read only when its turn comes. */
+interface Task {
+  ref: string
+  job: () => Job
+}
+
 /**
- * One pass over the open owed replies, most urgent and newest first. A thread whose preparation is
- * current is skipped, and so is one that failed and is not due again.
+ * The threads to prepare: the open owed replies, most urgent and newest first, then the
+ * conversations that wait without one. One that is going on now is left until it is quiet.
+ */
+function tasksOf(
+  deps: PrepareDeps,
+  owed: readonly OwedThread[],
+  waiting: readonly WaitingConversation[],
+  now: Date
+): Task[] {
+  // Until the sent mail is in, an answered mail thread still looks owed.
+  const mailPending = sentPassPending(deps.db)
+  const quietSince = now.getTime() - TEXT_QUIET_MINUTES * 60_000
+  return [
+    ...owed.flatMap((thread): Task[] =>
+      isConversation(thread.key)
+        ? [{ ref: thread.ref, job: () => conversationJob(deps, thread) }]
+        : mailPending
+          ? []
+          : [{ ref: thread.ref, job: () => mailJob(deps, thread) }]
+    ),
+    ...waiting
+      .filter(({ newestAt }) => Date.parse(newestAt) <= quietSince)
+      .map((conversation): Task => ({
+        ref: conversation.threadId,
+        job: () => briefJob(deps, conversation),
+      })),
+  ]
+}
+
+/**
+ * One pass over what waits for the owner. A thread whose preparation is current is skipped, and so is
+ * one that failed and is not due again.
  */
 export async function prepareReplies(
   deps: PrepareDeps,
@@ -359,50 +466,50 @@ export async function prepareReplies(
   const { db } = deps
   const run: PrepareRun = { prepared: 0, failed: 0 }
   const now = deps.now ?? (() => new Date())
-  const mailPending = sentPassPending(db)
-  const threads = owedThreads(db, now())
-  await prunePreparations(
+  const owed = owedThreads(db, now())
+  const owedRefs = new Set(owed.map(({ ref }) => ref))
+  const waiting = waitingConversations(now(), {
     db,
-    threads.map((thread) => thread.ref)
-  )
+    ownerName: deps.ownerName,
+    excludeSenders: deps.excludeSenders ?? [],
+  }).filter(({ threadId }) => !owedRefs.has(threadId))
+  await prunePreparations(db, [
+    ...owedRefs,
+    ...waiting.map(({ threadId }) => threadId),
+  ])
   if (deps.memories !== undefined)
     await dropStalePreparations(db, deps.memories())
-  for (const thread of threads) {
+  for (const task of tasksOf(deps, owed, waiting, now())) {
     if (run.prepared + run.failed >= MAX_THREADS_PER_RUN) break
-    const conversation = isConversation(thread.key)
-    // Until the sent mail is in, an answered mail thread still looks owed.
-    if (mailPending && !conversation) continue
     // Reading a thread is synchronous: let the API answer in between.
     await new Promise<void>((resolve) => setImmediate(resolve))
     if (signal.aborted) break
-    const job = conversation
-      ? conversationJob(deps, thread)
-      : mailJob(deps, thread)
-    const { fingerprint } = job
-    const known = memoriesFor(deps).used
+    const { fingerprint, material, plain = false } = task.job()
+    const known = plain ? [] : memoriesFor(deps).used
     const key = preparationKey(fingerprint, deps.modelId, known)
-    const { stored, failure } = readPreparation(db, thread.ref)
-    if (stored?.key === key) continue
+    const { stored, brief, failure } = readPreparation(db, task.ref)
+    if ((stored ?? brief)?.key === key) continue
     if (
       failure?.key === key &&
       (failure.retryAt === null || failure.retryAt > now().toISOString())
     )
       continue
     const { reason, given = known } =
-      job.material === undefined
+      material === undefined
         ? ({ reason: "no_reply_address" } as const)
         : await prepareThread(
             deps,
-            thread.ref,
-            job.material(),
+            task.ref,
+            material(),
             fingerprint,
+            plain,
             signal
           )
     if (reason === undefined) run.prepared += 1
     else {
       await writeFailure(
         db,
-        thread.ref,
+        task.ref,
         {
           key: preparationKey(fingerprint, deps.modelId, given),
           fingerprint,

@@ -31,6 +31,10 @@ import type {
   ControlAuthorization,
 } from "./control-approvals"
 import { openControlDb } from "./control-db"
+import {
+  MESSAGES_CONVERSATIONS_TARGET,
+  messagesAllowlist,
+} from "./messages/allowlist"
 import type { FileHelper } from "./files/file-helper"
 import { prepareFileRoots, setFileRoots } from "./files/file-roots"
 import {
@@ -113,6 +117,7 @@ export const MAIL_OPS: readonly Op[] = [
   op("set_labels", "email.label", "reversible", "auto"),
   op("archive", "email.archive", "reversible", "auto"),
   op("mark_read", "email.markRead", "reversible", "auto"),
+  op("sort", "email.sort", "reversible", "approval"),
   op("send", "email.send", "irreversible", "approval"),
   op("reply", "email.reply", "irreversible", "approval"),
   op("forward", "email.forward", "irreversible", "approval"),
@@ -151,6 +156,13 @@ const ARGS = {
   "email.label": { messageIds: ["msg-1"], add: ["work"] },
   "email.archive": { messageIds: ["msg-1"] },
   "email.markRead": { messageIds: ["msg-1"], read: true },
+  "email.sort": {
+    listSha256: SAMPLE_SHA256,
+    count: 1,
+    groups: [
+      { name: "Receipts", count: 1, change: { to: "archive", read: true } },
+    ],
+  },
   "email.send": {
     to: ["someone@example.com"],
     subject: "Hello",
@@ -243,7 +255,12 @@ export function sample(
   kind: IntentKind,
   args: Readonly<Record<string, unknown>> = {}
 ): Intent {
-  const result = validateIntent({ kind, args: { ...ARGS[kind], ...args } })
+  const result = validateIntent({
+    kind,
+    // The one kind that never goes without a connector.
+    ...(kind === "email.sort" ? { connector: "mail" } : {}),
+    args: { ...ARGS[kind], ...args },
+  })
   if (!result.ok) {
     throw new Error(`fixture ${kind} is invalid: ${result.errors.join("; ")}`)
   }
@@ -273,16 +290,25 @@ export function attendeeRecord(
  * A control DB with the mail, calendar, files and things fixtures pinned, and the policy loaded. The
  * sample event `evt-1` is stored with the owner as its only attendee.
  */
-let made: Uint8Array | undefined
-/** A new control database, copied from one: making each table again would take most of many tests. */
-function newControlDb(): DatabaseSync {
-  if (made === undefined) {
-    const first = openControlDb(":memory:")
-    made = first.serialize()
-    first.close()
+const pinnedDbs = new Map<string, Uint8Array>()
+
+/**
+ * A new control database in memory with these connectors pinned. Migrating one and signing its pins
+ * takes longer than most tests, so each set of connectors is made once per file and copied.
+ */
+function pinnedDb(connectors: readonly ConnectorManifest[]): DatabaseSync {
+  const key = JSON.stringify(connectors)
+  let bytes = pinnedDbs.get(key)
+  if (bytes === undefined) {
+    const made = openControlDb(":memory:")
+    for (const connector of connectors) signedPin(made, connector)
+    bytes = made.serialize()
+    made.close()
+    pinnedDbs.set(key, bytes)
   }
   const db = new DatabaseSync(":memory:")
-  db.deserialize(made)
+  db.deserialize(bytes)
+  // The one setting of openControlDb that belongs to the connection and not to the database.
   db.exec("PRAGMA foreign_keys = ON")
   return db
 }
@@ -297,8 +323,7 @@ export function setup(
   storedAttendees: StoredAttendees = attendeeRecord({ "evt-1": [OWNER] })
 ): Setup {
   const dataDir = mkdtempSync(join(tmpdir(), "eido-gate-"))
-  const db = newControlDb()
-  for (const connector of connectors) signedPin(db, connector)
+  const db = pinnedDb(connectors)
   const options: PolicyOptions = {
     dataDir,
     ownerAddresses: [OWNER],
@@ -638,6 +663,27 @@ export function signedAccess(
   })
   try {
     accessTable.set(db, value, authorization)
+  } finally {
+    db.prepare("DELETE FROM credentials WHERE credential_id = ?").run(
+      authorization.credentialId
+    )
+  }
+}
+
+/** The owner's choice of Messages conversations, signed. */
+export function signedChoice(
+  db: DatabaseSync,
+  conversations: readonly string[]
+): void {
+  const value = { conversations: [...conversations] }
+  const authorization = controlAuthorization(db, {
+    ...messagesAllowlist.prepare(db, value),
+    purpose: "policy.set",
+    target: MESSAGES_CONVERSATIONS_TARGET,
+    payload: canonicalize(value),
+  })
+  try {
+    messagesAllowlist.set(db, value, authorization)
   } finally {
     db.prepare("DELETE FROM credentials WHERE credential_id = ?").run(
       authorization.credentialId

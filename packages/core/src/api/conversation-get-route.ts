@@ -97,6 +97,10 @@ export function conversationGetRoute(
       digested: isDigested,
       digest: isDigested,
       ...(turn.route === undefined ? {} : { route: turn.route }),
+      ...(turn.readBy === undefined ? {} : { readBy: turn.readBy }),
+      ...(turn.alsoAsked === undefined
+        ? {}
+        : { alsoAsked: [...turn.alsoAsked] }),
     }
   })
 

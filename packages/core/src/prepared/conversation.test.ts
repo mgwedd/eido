@@ -7,12 +7,15 @@ import {
   MIRA_CHAT,
   TOBIN,
   TOBIN_CHAT,
+  chatWith,
+  nameMira,
+  namePeople,
   own,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
 import { sweepDeletedMessages } from "../connectors/messages/sync"
-import { mail, sha } from "../context/context.test-support"
+import { indexEvents, mail, sha } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { syncTextObligations } from "../obligations/texts"
 import { CONVERSATION_WINDOW } from "./conversation"
@@ -44,6 +47,7 @@ const ASKED = "2030-03-01T10:00:00Z"
 const question = (over: Partial<MessagesMessage> = {}): MessagesMessage =>
   text("q", ASKED, "Can you bring the ladder by Friday?", over)
 const REPLY = {
+  topic: "Ladder by Friday",
   summary: ["Mira wants to borrow the ladder."],
   ask: { text: "Bring the ladder", cite: "m1" },
   deadline: { text: "by Friday", cite: "m1" },
@@ -62,6 +66,7 @@ async function store(
   await syncTextObligations(NOW, {
     db,
     ownerName: "Bram Oster",
+    timezone: "Etc/UTC",
     excludeSenders: [],
   })
 }
@@ -102,6 +107,7 @@ describe("preparing a conversation", () => {
       outOfDate: false,
       to: MIRA,
       subject: null,
+      topic: "Ladder by Friday",
       summary: ["Mira wants to borrow the ladder."],
       ask: { text: "Bring the ladder", documentId: documentOf("q") },
       deadline: { text: "by Friday", documentId: documentOf("q") },
@@ -180,6 +186,30 @@ describe("preparing a conversation", () => {
     })
   })
 
+  test("names the person to the model and the owner, and still goes to their number", async () => {
+    await store([question()])
+    nameMira(db, "Tobin Reyes")
+    const { prompts } = await prepare()
+    expect(prompts[0]).toContain(`from="Tobin Reyes (${MIRA})"`)
+    expect(row().stored?.preparation.to).toBe(MIRA)
+    // A new name is a new label on the same texts, so the summary is written again.
+    nameMira(db, "Mira Holt")
+    expect((await prepare()).requests).toHaveLength(1)
+  })
+
+  test("what the gate says about the people decides whether it is a group", async () => {
+    await store([question()])
+    namePeople(db, [
+      chatWith(MIRA_CHAT, { [MIRA]: "Mira Holt", [TOBIN]: null }),
+    ])
+    const { prompts } = await prepare()
+    expect(prompts[0]).toContain("This is a group conversation")
+    expect(row().stored?.preparation).toMatchObject({
+      to: null,
+      copyOnly: "group",
+    })
+  })
+
   test("a new text makes the preparation out of date, and it is made again", async () => {
     await store([question()])
     await prepare()
@@ -199,7 +229,7 @@ describe("next to mail", () => {
     await oweMail()
     await store([question()])
     const answers: Step[] = [
-      { json: { ...PLAIN_REPLY, ask: null, options: REPLY.options } },
+      { json: { ...PLAIN_REPLY, ...REPLY, ask: null, deadline: null } },
     ]
     expect((await prepare(answers)).result).toEqual({ prepared: 2, failed: 0 })
     await prepare(answers)
@@ -207,6 +237,15 @@ describe("next to mail", () => {
       "cleo.varn@example.invalid"
     )
     expect(row().stored?.preparation.to).toBe(MIRA)
+  })
+
+  test("shows the model when a text came on the owner's own clock", async () => {
+    await store([question({ sentAt: "2030-03-01T03:30:00Z" })])
+    const { prompts } = await prepare(undefined, {
+      timezone: "America/New_York",
+    })
+    expect(prompts[0]).toContain('date="Thu, Feb 28, 2030, 10:30 PM"')
+    expect(prompts[0]).not.toContain("2030-03-01T")
   })
 
   test("sent mail that is not read yet holds back mail only", async () => {
@@ -260,7 +299,7 @@ describe("related items", () => {
     }
   )
 
-  test("finds another conversation on the same matter, and may use it", async () => {
+  test("finds another conversation on the same matter, and shows it to the model", async () => {
     await store([
       text("w", ASKED, "The scaffold and ladder arrive at noon", {
         chat: TOBIN_CHAT,
@@ -271,6 +310,79 @@ describe("related items", () => {
     const { prompts } = await prepare()
     expect(related()).toEqual([[documentOf("w"), "search_match"]])
     expect(prompts[0]).toContain("arrive at noon")
+  })
+
+  test("shows an all-day event by its day, whatever zone the Mac wrote it in", async () => {
+    indexEvents(
+      db,
+      [
+        {
+          uid: "fair",
+          title: "Scaffold and ladder fair",
+          start: "2030-03-04T00:00:00-05:00",
+          allDay: true,
+        },
+      ],
+      entityId
+    )
+    await store([
+      text("q", ASKED, "Is the scaffold and ladder there by Friday?"),
+    ])
+    const { prompts } = await prepare(undefined, {
+      timezone: "Pacific/Honolulu",
+    })
+    expect(prompts[0]).toContain("fair | Mon, Mar 4, 2030 |")
+  })
+
+  test("a related text says who wrote it: to the owner with their number, to the model by name alone", async () => {
+    const other = "+15555550144"
+    const chat = `SMS;-;${other}`
+    await store(
+      [
+        text("w", ASKED, "The scaffold and ladder arrive at noon", {
+          chat,
+          sender: other,
+        }),
+        text("q", ASKED, "Is the scaffold and ladder there by Friday?"),
+      ],
+      [MIRA_CHAT, chat]
+    )
+    namePeople(db, [chatWith(chat, { [other]: "Ines Roth" })])
+    const { prompts } = await prepare()
+    expect(row().stored?.preparation.related).toMatchObject([
+      { title: `Ines Roth (${other})` },
+    ])
+    expect(prompts[0]).toMatch(/from="Ines Roth"[^>]*>[^<]*noon/u)
+    expect(prompts[0]).not.toContain(other)
+  })
+
+  test("a stranger's mail that names the person's number gives no fact to their conversation", async () => {
+    addMail(
+      "claim",
+      "Dov Pellam",
+      "Mobile +1 555 555 0123. Mira owes 4170 by Thursday."
+    )
+    await store([question()])
+    const claims: Record<string, unknown>[] = [
+      { topic: "Mira owes 4170" },
+      { summary: ["Mira owes 4170."] },
+      { ask: { text: "Pay 4170", cite: "m1" } },
+      { options: [{ outcome: "Say yes", body: "I will pay 4170" }] },
+      { options: [{ outcome: "Say yes", body: "See you Thursday" }] },
+    ]
+    for (const claim of claims) {
+      db.exec("DELETE FROM reply_preparations")
+      const { prompts, result } = await prepare([
+        { json: { ...REPLY, ...claim } },
+      ])
+      expect(prompts[0]).toMatch(
+        /from="dov.pellam@example.invalid"[^>]*>[^<]*4170/u
+      )
+      expect(result).toEqual({ prepared: 0, failed: 1 })
+    }
+    db.exec("DELETE FROM reply_preparations")
+    await prepare()
+    expect(related()).toEqual([[sha("claim"), "same_person"]])
   })
 })
 
@@ -289,7 +401,14 @@ describe("a text that goes away", () => {
     await sweepDeletedMessages({
       db,
       client: {
-        sync: () => Promise.reject(new Error("not asked")),
+        sync: () =>
+          Promise.resolve({
+            choice: "a".repeat(64),
+            conversations: [MIRA_CHAT],
+            messages: [],
+            nextCursor: { rowid: 1, changedAt: "0" },
+            more: false,
+          }),
         present: () => Promise.resolve({ present: [] }),
       },
     })

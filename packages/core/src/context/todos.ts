@@ -15,6 +15,8 @@ export const MAX_TITLE_CHARS = 80
 
 export interface TodoLine {
   id: string
+  /** The document it was read from. */
+  documentId: string
   title: string
   status: "open"
   due?: string
@@ -44,7 +46,7 @@ function words(text: string): Set<string> {
   return matchWords(text, STOP_WORDS)
 }
 
-const LIVE_OPEN_TODOS = `SELECT f.todo_id, t.title, f.due_date, t.occurred_at
+const LIVE_OPEN_TODOS = `SELECT h.sha256, f.todo_id, t.title, f.due_date, t.occurred_at
   FROM document_heads h
   JOIN documents d ON d.sha256 = h.sha256
   JOIN things_todo_facts f ON f.sha256 = h.sha256
@@ -78,6 +80,7 @@ export function listOpenTodos(db: DatabaseSync, request: string): OpenTodos {
           at: typeof row["occurred_at"] === "string" ? row["occurred_at"] : "",
           line: {
             id,
+            documentId: String(row["sha256"]),
             title: title.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS),
             status: "open" as const,
             ...(typeof due === "string" && due !== "" ? { due } : {}),

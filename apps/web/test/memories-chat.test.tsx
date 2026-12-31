@@ -196,6 +196,31 @@ describe("that a turn kept nothing is said, with a way to Memories, under every 
   })
 })
 
+test.each<[string, CoreApiAskResponse]>([
+  [
+    "a model's own words",
+    {
+      ...chatReply,
+      answer: "Delete it at Memories (/?open=memories) if you like.",
+    },
+  ],
+  [
+    "an answer from the owner's items that repeats eido's sentence",
+    { ...answered, answer: `${answered.answer}\n\n${NOT_SAVED}` },
+  ],
+])("%s opens no card", async (_, result) => {
+  await settle(() =>
+    root.render(
+      <AskScreenAt
+        thread={MAIN_THREAD}
+        turns={[{ status: "ready", question: "Forget tea", result }]}
+      />
+    )
+  )
+  expect(container.textContent).toContain("(/?open=memories)")
+  expect(container.querySelector('[aria-label="Open Memories"]')).toBeNull()
+})
+
 test("an undone line stays undone while the chat goes on, and nothing is under an answer that kept nothing", async () => {
   answers = [{ ...chatReply, remembered: [rememberedNew] }, chatReply]
   await settle(() => root.render(<AskView />))

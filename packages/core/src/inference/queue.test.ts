@@ -8,7 +8,7 @@ import {
   MAX_STOPS,
   STOP_GRACE_MS,
   createInferenceQueue,
-  localOnly,
+  onlyFor,
   splitIntoBatches,
 } from "./queue"
 import type { BatchPlan } from "./queue"
@@ -476,7 +476,7 @@ describe("runBatched", () => {
   })
 })
 
-describe("localOnly", () => {
+describe("onlyFor", () => {
   const named = (name: string): ModelClient => ({
     complete: () =>
       Promise.resolve({
@@ -490,7 +490,7 @@ describe("localOnly", () => {
 
   it("hands every job the local client, never the queue's own", async () => {
     const local = named("local")
-    const view = localOnly(createInferenceQueue(named("routed")), local)
+    const view = onlyFor(createInferenceQueue(named("routed")), local)
     const viaRun = await view.run("foreground", async (client) => {
       return (
         await client.complete({ kind: "ask.plan", system: "", messages: [] })
@@ -511,7 +511,7 @@ describe("localOnly", () => {
 
   it("waits behind the shared queue's running job and counts in its lanes", async () => {
     const queue = createInferenceQueue(named("routed"))
-    const view = localOnly(queue, named("local"))
+    const view = onlyFor(queue, named("local"))
     const order: string[] = []
     let release = (): void => undefined
     const first = queue.run(
@@ -863,7 +863,7 @@ describe("stopping a background job for a foreground one", () => {
     const routed = abortableClient()
     const local = abortableClient()
     const q = createInferenceQueue(routed.client)
-    const background = localOnly(q, local.client).run("background", (c) =>
+    const background = onlyFor(q, local.client).run("background", (c) =>
       ask(c, "private")
     )
     void q.run("foreground", (c) => ask(c, "fg"))

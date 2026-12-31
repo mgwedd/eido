@@ -1,10 +1,17 @@
 import type { DatabaseSync } from "node:sqlite"
 import { validateGateAssistantAskAnswer } from "@eido/schemas"
-import type { AccessHide } from "@eido/schemas"
+import type { AccessHide, GateAssistantApart } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import { assistantAsk } from "../assistant/ask"
 import {
+  GROUP_CHAT,
   MIRA,
+  TOBIN,
+  TOBIN_CHAT,
+  chatWith,
+  nameMira,
+  namePeople,
+  own as ownText,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
@@ -84,14 +91,22 @@ const ask = (
   model: FakeModel,
   rules: AccessRules,
   party = "claude",
-  wanted: Wanted[] = [],
-  timezone = "Etc/UTC"
+  {
+    wanted = [],
+    apart,
+    timezone = "Etc/UTC",
+  }: {
+    wanted?: Wanted[]
+    apart?: GateAssistantApart
+    timezone?: string
+  } = {}
 ) =>
   assistantAsk(
-    { question: "What about the inspection?", party, rules },
+    { question: "What about the inspection?", party, rules, apart },
     {
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      textsCurrent: () => true,
       model,
       queue: model.queue,
       timezone,
@@ -104,7 +119,7 @@ const ask = (
 /** Asks again once whatever the first question found unjudged was judged in the background. */
 async function askAgain(model: FakeModel, rules: AccessRules) {
   const wanted: Wanted[] = []
-  await ask(model, rules, "claude", wanted)
+  await ask(model, rules, "claude", { wanted })
   const reader = createUnitReader(db, () => new Set(), nothingUnasked)
   for (const { unit, topics } of wanted) {
     const read = reader.read(unit.ref)
@@ -136,13 +151,51 @@ describe("a remote question", () => {
         id: sha("a"),
         addresses: ["cleo.varn@example.invalid"],
         others: ["bram.oster@example.invalid"],
-        // The gate hides these in the answer, whatever the model made of the text.
-        names: ["cleo", "varn", "bram", "oster"],
         matches: { topics: [], unjudged: [] },
         sensitive: true,
         length: 25,
+        titled: "Note a",
+        changed: "2030-01-05T08:00:00.000Z",
       },
     ])
+    // Whose mail it is goes in the addresses, and no name goes to the gate, which hides none for it.
+    expect(JSON.stringify(reply.used)).not.toMatch(/"names"|"people"/u)
+  })
+
+  it("invariant: draws on nothing the reader wrote by stand-in, whatever is hidden", async () => {
+    letters(
+      { id: "a", subject: "Re: Fence panel, Dana Whitlock" },
+      { id: "b", subject: "The fence" }
+    )
+    const writtenAt = (since: string) => ({
+      items: [],
+      titled: [
+        { area: "email" as const, between: ["Fence panel, ", ""], since },
+      ],
+    })
+    const apart = writtenAt("2030-01-04T08:00:00.000Z")
+    const drawn = async (hide: AccessHide[], use?: typeof apart) => {
+      const model = modelFor(["inspection"])
+      const { used } = await ask(
+        model,
+        rulesOf(layer([every(hide)])),
+        "claude",
+        use === undefined ? {} : { apart: use }
+      )
+      return {
+        used: used.map(({ id }) => id).sort(),
+        read: model.prompts.some((prompt) => prompt.includes("panel")),
+      }
+    }
+    const [a, b] = [sha("a"), sha("b")]
+    expect(await drawn([])).toEqual({ used: [a, b].sort(), read: true })
+    expect(await drawn([], apart)).toEqual({ used: [b], read: false })
+    expect(await drawn(["people"], apart)).toEqual({ used: [b], read: false })
+    // Long before the reader wrote its own, so it is another one.
+    expect(await drawn([], writtenAt("2030-02-01T08:00:00.000Z"))).toEqual({
+      used: [a, b].sort(),
+      read: true,
+    })
   })
 
   it("invariant: never reads a source the rules close, in its answer, its count or its facts", async () => {
@@ -515,6 +568,45 @@ describe("invariant: an event's notes", () => {
     }
   )
 
+  it("are not drawn on when the reader wrote the event by stand-in, known by the calendar's id", async () => {
+    event()
+    const status = async (id: string) =>
+      (
+        await ask(
+          modelFor(["inspection"]),
+          rulesOf(layer([line("area:calendar", 100, [])])),
+          "claude",
+          { apart: { items: [{ area: "calendar", id }], titled: [] } }
+        )
+      ).status
+    expect(await status("e2")).toBe("answered")
+    expect(await status("e1")).toBe("no_match")
+  })
+
+  it("are left out by the title until the event is one that was changed long before", async () => {
+    // It is on a day in January, and what counts is when it was changed.
+    event()
+    db.prepare("UPDATE calendar_event_facts SET modified_at = ?").run(
+      "2029-12-01T09:00:00.000Z"
+    )
+    const status = async (since: string) =>
+      (
+        await ask(
+          modelFor(["inspection"]),
+          rulesOf(layer([line("area:calendar", 100, [])])),
+          "claude",
+          {
+            apart: {
+              items: [],
+              titled: [{ area: "calendar", between: ["Plot ", ""], since }],
+            },
+          }
+        )
+      ).status
+    expect(await status("2030-01-02T09:00:00.000Z")).toBe("answered")
+    expect(await status("2029-12-02T09:00:00.000Z")).toBe("no_match")
+  })
+
   it("reach it at every word", async () => {
     event()
     expect((await asked(100)).prompt).toContain("greenhouse key")
@@ -526,6 +618,30 @@ describe("invariant: an event's notes", () => {
     const { status, prompt } = await asked(80, ["when"])
     expect(status).toBe("answered")
     expect(prompt).not.toMatch(/Fern Road|greenhouse key/)
+    const every = await asked(100, ["when"])
+    expect(every.prompt).toContain("greenhouse key")
+    expect(every.prompt).not.toContain("Fern Road")
+    // Stored before eido could tell its place from its notes, so it gives neither.
+    event({ uid: "e2", title: "Fence inspection", detailsKnown: false })
+    const old = await asked(100, ["when"], "fence")
+    expect(old.status).toBe("answered")
+    expect(old.prompt).toContain("Fence inspection")
+    expect(old.prompt).not.toMatch(/Fern Road|greenhouse key/)
+  })
+
+  it("give nothing of a title where the place is too long to look for", async () => {
+    const long = `Quarry Hall North\n${"Dial in by phone. ".repeat(80)}`
+    event({ title: "Quarry Hall North inspection", location: long })
+    for (const see of [60, 100]) {
+      const { prompt } = await asked(see, ["when"])
+      expect(prompt).not.toMatch(/Quarry|Dial/)
+    }
+  })
+
+  it("give no rest of a password that has the place in it", async () => {
+    event({ notes: "The door password is Fern Road Velvet Lantern" })
+    for (const hide of [[], ["when"]] satisfies AccessHide[][])
+      expect((await asked(100, hide)).prompt).not.toMatch(/velvet|lantern/i)
   })
 
   it("stay out when they were stored before they could be told from the place", async () => {
@@ -800,8 +916,7 @@ describe("the time a question asks about", () => {
         )
       ),
       "claude",
-      [],
-      timezone
+      { timezone }
     )
     return {
       ids: reply.used.map(({ id }) => id).sort(),
@@ -884,6 +999,21 @@ describe("what a question finds", () => {
     expect(await found).toEqual([])
     expect(model.requests).toEqual([])
     expect(new Set(wanted)).toEqual(new Set([sha("a"), sha("b")]))
+  })
+
+  it("invariant: has nothing judged on account of a word that is hidden", async () => {
+    letters({ id: "a", body: "Dana Whitlock has the lease of the panel." })
+    const wantedFor = async (...terms: string[]) => {
+      const { found, wanted } = search(
+        rulesOf(layer([every(["sensitive", "people"])])),
+        terms
+      )
+      expect(await found).toEqual([])
+      return wanted
+    }
+    expect(await wantedFor("lease", "whitlock")).toEqual([])
+    expect(await wantedFor("lease", "quinnell")).toEqual([])
+    expect(await wantedFor("lease", "panel")).toEqual([sha("a")])
   })
 
   it("invariant: is not crowded out by any number of mails that are closed", async () => {
@@ -1042,5 +1172,169 @@ describe("what a question finds", () => {
       AbortSignal.abort()
     )
     await expect(found).rejects.toThrow(/abort/)
+  })
+
+  it.each([
+    [
+      "right after a question",
+      [
+        "What is the wifi password at the cabin?",
+        "Maple7Lantern cabin",
+        "and the cabin alarm code?",
+        "4829 cabin",
+      ],
+      /Maple7Lantern|4829/u,
+    ],
+    [
+      "as an ordinary word",
+      [
+        "What is the wifi password at the cabin?",
+        "it's sunflower, for the cabin",
+      ],
+      /sunflower/u,
+    ],
+    [
+      "again later that day",
+      ["The cabin password is sunflower", "Rain today", "cabin is sunflower"],
+      /sunflower/u,
+    ],
+  ])(
+    "invariant: a password that only the text before gives away does not reach the model, %s",
+    async (_, said, secret) => {
+      await syncTexts(
+        db,
+        entityId,
+        said.map((body, i) =>
+          (i % 2 === 0 ? ownText : text)(
+            `t${String(i)}`,
+            `2030-01-05T09:0${String(i)}:00.000Z`,
+            body
+          )
+        )
+      )
+      const model = modelFor(["cabin"], { topic: () => 0.01 })
+      const reply = await ask(model, rulesOf(layer([line("area:texts", 100)])))
+      expect(reply.status).toBe("answered")
+      expect(shown(model)).toContain("cabin")
+      expect(shown(model)).toContain("[hidden]")
+      expect(model.prompts.join("\n")).not.toMatch(secret)
+    }
+  )
+})
+
+describe("invariant: a question about texts tells nothing by whether it is answered", () => {
+  const CABIN = "The cabin wifi password is sunflower, ask Dana Whitlock"
+  const at = (minute: number, day = "10") =>
+    `2030-01-${day}T09:${String(minute).padStart(2, "0")}:00.000Z`
+  const statusOf = async (
+    terms: string[],
+    rules: AccessRules,
+    more: { after?: string; before?: string } = {}
+  ) => {
+    const model = fakeModel({
+      topic: () => 0.01,
+      reply: (request) =>
+        request.kind === "ask.plan"
+          ? JSON.stringify({ terms, wants: "find", ...more })
+          : request.kind === "ask.answer"
+            ? "There is one."
+            : undefined,
+    })
+    return (await ask(model, rules)).status
+  }
+  const texts = (hide: AccessHide[] = []) =>
+    rulesOf(layer([line("area:texts", 100, hide)]))
+  const withoutTobin = rulesOf(
+    layer(
+      [line("area:texts", 100), line("group:tobin", 0)],
+      [personGroup("tobin", [TOBIN])]
+    )
+  )
+
+  it.each([
+    ["a password", "sunflower", "moonbeam", []],
+    ["a password nearly spelled", "sunflowr", "moonbeem", []],
+    ["a name", "whitlock", "marlowe", ["people", "contact"]],
+  ] satisfies [string, string, string, AccessHide[]][])(
+    "whether the word beside one it is given is %s that is hidden",
+    async (_, hidden, other, hide) => {
+      await syncTexts(db, entityId, [text("t1", at(0), CABIN)])
+      const rules = texts(hide)
+      expect(await statusOf(["cabin"], rules)).toBe("answered")
+      expect(await statusOf(["cabin", hidden], rules)).toBe("no_match")
+      expect(await statusOf(["cabin", other], rules)).toBe("no_match")
+    }
+  )
+
+  it("nor the date of one whose date is hidden", async () => {
+    await syncTexts(db, entityId, [text("t1", at(30), "The cabin roof leaks")])
+    for (const period of [{ after: at(31) }, { before: at(29) }]) {
+      expect(await statusOf(["cabin"], texts(["when"]), period)).toBe(
+        "answered"
+      )
+      expect(await statusOf(["cabin"], texts(), period)).toBe("no_match")
+    }
+    const around = { after: at(29), before: at(31) }
+    expect(await statusOf(["cabin"], texts(), around)).toBe("answered")
+  })
+
+  it("nor how much a closed conversation says of it", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", at(0), "The inspection of the cabin found a leak in the roof"),
+      ...Array.from({ length: 200 }, (_, i) =>
+        text(`c${String(i)}`, at(i % 60), "inspection inspection", {
+          chat: TOBIN_CHAT,
+          sender: TOBIN,
+          rowid: i + 2,
+        })
+      ),
+    ])
+    expect(await statusOf(["inspection"], withoutTobin)).toBe("answered")
+  })
+
+  it("nor a word of one, by how a name is matched", async () => {
+    const open = text("t1", at(0), "The cabin roof leaks")
+    await syncTexts(db, entityId, [open])
+    nameMira(db, "Mira Holt")
+    const asked = () => statusOf(["cabin", "myra"], withoutTobin)
+    const before = await asked()
+    await syncTexts(db, entityId, [
+      open,
+      text("c1", at(1), "myra called", {
+        chat: TOBIN_CHAT,
+        sender: TOBIN,
+        rowid: 2,
+      }),
+    ])
+    nameMira(db, "Mira Holt")
+    expect(await asked()).toBe(before)
+  })
+
+  it("nor what a group is called, which nobody is given", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", at(0), "The cabin roof leaks", { chat: GROUP_CHAT }),
+    ])
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        { [MIRA]: "Mira Holt" },
+        { group: true, title: "Lantern planning" }
+      ),
+    ])
+    expect(await statusOf(["cabin", "holt"], texts())).toBe("answered")
+    expect(await statusOf(["cabin", "lantern"], texts())).toBe("no_match")
+  })
+
+  it("and a password answered after midnight does not reach the model", async () => {
+    await syncTexts(db, entityId, [
+      ownText("t1", "2030-01-10T23:59:30.000Z", "What's the cabin password?"),
+      text("t2", "2030-01-11T00:00:10.000Z", "sunflower"),
+      text("t3", "2030-01-11T00:01:00.000Z", "The cabin is yours"),
+    ])
+    const model = modelFor(["cabin"], { topic: () => 0.01 })
+    expect((await ask(model, texts())).status).toBe("answered")
+    expect(shown(model)).toContain("The cabin is yours")
+    expect(model.prompts.join("\n")).not.toContain("sunflower")
+    expect(await statusOf(["sunflower"], texts())).toBe("no_match")
   })
 })

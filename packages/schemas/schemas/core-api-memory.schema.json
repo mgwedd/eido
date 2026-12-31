@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiMemory",
-  "description": "One thing the owner told eido about how they like things, in their own words (ADR 0026). origin says whether they said it in the chat or typed it in the list. changedAt is set once its words were changed. suggestsRule: it reads like a rule about who may see or do something, which a memory never sets.",
+  "description": "One thing the owner told eido about how they like things, in their own words (ADR 0027). origin says whether they said it in the chat or typed it in the list. changedAt is set once its words were changed. suggestsRule: it reads like a rule about who may see or do something, which a memory never sets.",
   "type": "object",
   "properties": {
     "id": {

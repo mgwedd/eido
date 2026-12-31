@@ -22,7 +22,7 @@ import type { EvalCandidate } from "./types"
 //
 //   pnpm --filter @eido/core eval-content -- [--cases <file>] [--candidates <file>] [--out <dir>] [--code-spans <file>] [--code-only]
 //
-// The masking table's code-only row comes from the gate, which holds the masking code and which
+// The masking table's code-only row comes from the gate, which reads the finder's patterns and which
 // core cannot import (ADR 0001): `pnpm --filter @eido/gate masking-spans` writes what the code
 // masks to a file, and this scores it. Without the file the row, and the one for both together,
 // are left out. `--code-only` prints that row alone and asks no model.
@@ -152,7 +152,7 @@ async function readCodeSpans(
     throw new Error(`${file}: expected the kinds it hides`)
   if (hide.length > 0 && !options.codeOnly)
     throw new Error(
-      `${file} hides ${hide.join(" and ")}, which a live request does not; make it again without --hide, or score it with --code-only`
+      `${file} hides ${hide.join(" and ")}, which every rule does not; make it again without --hide, or score it with --code-only`
     )
   return { spans, hide }
 }
@@ -168,9 +168,9 @@ export type ContentCandidateResult =
   | { name: string; status: "failed"; error: string }
 
 export interface ContentResults {
-  /** The masking code alone; the same for every candidate. */
+  /** The finder alone; the same for every candidate. */
   codeOnly?: MaskReport
-  /** The kinds the code was asked to hide on top of what a live request hides. */
+  /** The kinds the code was asked to hide on top of what every rule hides. */
   codeHides?: readonly string[]
   candidates: ContentCandidateResult[]
 }

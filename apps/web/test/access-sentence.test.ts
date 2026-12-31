@@ -151,7 +151,7 @@ describe("the sentence of what is on screen", () => {
     expect(
       say(rulesWith(), at("group:example-nursery", { area: "texts" }))
     ).toBe(
-      "Claude gets who, when and the gist of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
+      "Claude gets who, when and the gist of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden, and may change nothing."
     )
   })
 
@@ -428,6 +428,59 @@ describe("filling a blank", () => {
     expect(say(rules, shown)).toBe(
       "Claude gets every word of documents, for this one item only, with account numbers hidden."
     )
+  })
+
+  test("moved from Claude to a model and back, it says only what the new one can be told", () => {
+    const reading = { see: 100, hide: ["numbers" as const] }
+    const rules = rulesWith([{ thing: "area:email", ...reading, act: 2 }])
+    const model = fill(rules, at("area:email"), {
+      blank: "party",
+      party: "openai",
+    })
+    expect(model.rules.lines).toEqual([
+      { party: "openai", thing: "area:email", ...reading },
+    ])
+    const sooner = fill(model.rules, model.at, { blank: "when", when: "only" })
+    expect(sooner.rules.lines).toEqual([
+      { party: "openai", thing: "area:email", ...reading, when: "only" },
+    ])
+    const other = fill(sooner.rules, sooner.at, {
+      blank: "party",
+      party: "gemini",
+    })
+    expect(other.rules.lines).toMatchObject([{ party: "gemini", when: "only" }])
+    const back = fill(other.rules, other.at, {
+      blank: "party",
+      party: "claude",
+    })
+    expect(back.rules.lines).toEqual([
+      { party: "claude", thing: "area:email", ...reading },
+    ])
+  })
+
+  test("a rule only about what Claude may do says nothing about a model", () => {
+    const rules = rulesWith([{ thing: "area:email", act: 0 }])
+    expect(
+      fill(rules, at("area:email"), { blank: "party", party: "lumo" }).rules
+        .lines
+    ).toEqual([])
+  })
+
+  test("a rule made narrower from the one on screen asks a model as that does", () => {
+    const rules: GateAccessRules = {
+      ...rulesWith(),
+      lines: [{ party: "openai", thing: "area:email", ...LINE, when: "first" }],
+    }
+    const placed = placeRule(
+      rules,
+      at("group:garden", { party: "openai" }),
+      { party: "openai", area: "email", topic: "garden" },
+      { moves: false, draws: true }
+    )
+    expect(placed?.rules.lines.at(-1)).toMatchObject({
+      thing: "group:email/garden",
+      when: "first",
+    })
   })
 
   test("how much, what is hidden and what it may do are the dials' own edits", () => {

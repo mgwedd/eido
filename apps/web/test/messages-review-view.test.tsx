@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { GateMessagesAllowlist } from "@eido/schemas"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -6,16 +7,23 @@ import { MessagesReviewView } from "../components/messages-review-view"
 import { OpenThingProvider } from "../components/things/context"
 import { onConnectionsChanged } from "@/lib/connections"
 import {
-  allowlistFrom,
   MESSAGES_FAILURES,
   type MessagesDevice,
 } from "@/lib/messages-conversations"
 import {
   clearMessagesDraft,
   readMessagesDraft,
+  reviewMessagesDraft,
   saveMessagesDraft,
 } from "@/lib/messages-draft"
-import { entries, pendingDraft, preparedFor } from "./fixtures/messages"
+import {
+  data,
+  many,
+  now,
+  pendingDraft,
+  preparedFor,
+  ruleDraft,
+} from "./fixtures/messages"
 import { stubWebAuthnGlobals } from "./push-device"
 
 ;(
@@ -26,11 +34,8 @@ const LIST = "/api/gate/messages/conversations"
 const PREPARE = "/api/gate/messages/conversations/prepare"
 const COMPLETE = "/api/gate/messages/conversations/complete"
 
-/** What the picker would have asked to sign, in the reader's order. */
-const request = allowlistFrom(
-  entries.conversations,
-  new Set(pendingDraft.conversations)
-)
+/** What the picker asks to sign: the edit is already in the reader's order. */
+const request = pendingDraft
 
 type Routes = Record<string, () => Response>
 
@@ -61,7 +66,7 @@ function gate(routes: Routes) {
 }
 
 const reviewable: Routes = {
-  [LIST]: json(entries),
+  [LIST]: json(data),
   [PREPARE]: json(preparedFor(request)),
 }
 
@@ -92,9 +97,8 @@ const changed = vi.fn()
 let stop: () => void
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now })
   stubWebAuthnGlobals()
-  open.mockReset()
-  changed.mockReset()
   stop = onConnectionsChanged(changed)
   saveMessagesDraft(pendingDraft)
   container = document.createElement("div")
@@ -105,8 +109,11 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
-  stop()
   clearMessagesDraft()
+  stop()
+  open.mockClear()
+  changed.mockClear()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -122,12 +129,17 @@ async function render(device?: MessagesDevice, untilPrepared = true) {
     )
     await settle()
   })
-  if (untilPrepared)
-    await vi.waitFor(async () => {
+  if (untilPrepared) await prepared()
+}
+
+const prepared = () =>
+  vi.waitFor(
+    async () => {
       await act(settle)
       expect(container.querySelector('[aria-busy="true"]')).toBeNull()
-    })
-}
+    },
+    { timeout: 15_000 }
+  )
 
 const button = (name: RegExp) => {
   const found = [...container.querySelectorAll("button")].find((b) =>
@@ -137,6 +149,22 @@ const button = (name: RegExp) => {
   return found
 }
 
+/** A part of the review by the start of its title: the title and what each row says. */
+const part = (title: string) => {
+  const section = [...container.querySelectorAll("section")].find((el) =>
+    el.querySelector("h3")?.textContent?.startsWith(title)
+  )
+  return section === undefined
+    ? undefined
+    : [
+        section.querySelector("h3")?.textContent,
+        ...[...section.querySelectorAll("li")].map((li) => li.textContent),
+      ]
+}
+
+const rule = () =>
+  container.querySelector('[data-region="messages-rule"]')?.textContent
+
 async function click(target: HTMLElement) {
   await act(async () => {
     target.click()
@@ -145,7 +173,8 @@ async function click(target: HTMLElement) {
 }
 
 const status = () =>
-  container.querySelector('p[role="status"]')?.textContent ?? ""
+  container.querySelector('section[aria-label="Confirm"] [role="status"]')
+    ?.textContent ?? ""
 const alertText = () =>
   container.querySelector('[role="alert"]')?.textContent ?? ""
 
@@ -166,83 +195,253 @@ describe("reviewing", () => {
     ])
   })
 
-  test("marks each conversation Keeping, Adding or Removing", async () => {
+  test("shows every row that opens and closes by name and handle, and folds what stays", async () => {
     gate(reviewable)
     await render()
-    const rows = [...container.querySelectorAll("tbody tr")].map(
-      (row) => row.textContent
-    )
-    expect(rows).toEqual([
-      "+1 555 0101iMessageKeeping",
-      "Trip planning+1 555 0102, +1 555 0103, +1 555 0104iMessageAdding",
-      "friend@example.invalidiMessageRemoving",
-      "sample@example.invalidiMessageAdding",
+    expect(rule()).toBe("eido reads only the ones you picked.")
+    expect(part("Opens")).toEqual([
+      "Opens 2",
+      "Trip planningAna Lima +15555550102, +15555550103iMessage · Yesterday",
+      "sample@example.invalidiMessage · No activity",
     ])
+    expect(part("Closes")).toEqual([
+      "Closes 1",
+      "friend@example.invalidiMessage · Mon",
+    ])
+    expect(container.textContent).not.toContain("Sam Rivera")
+    await click(button(/^Stays 1$/))
+    expect(container.textContent).toContain(
+      "Sam Rivera+15555550101iMessage · Today 9:14 AM"
+    )
   })
 
-  test("a phone gets cards, and what signing does too", async () => {
-    vi.stubGlobal("matchMedia", () => ({
-      matches: true,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }))
+  test("with the rule, shows exactly the people it opens now, and whom it leaves out", async () => {
+    saveMessagesDraft(ruleDraft)
+    gate({ ...reviewable, [PREPARE]: json(preparedFor(ruleDraft)) })
+    await render()
+    expect(rule()).toBe(
+      "eido reads everyone you have written to or write to later, except friend@example.invalid, and only the groups you pick. An exception covers one number or address, not the person's others."
+    )
+    expect(part("Opens")).toEqual([
+      "Opens 3",
+      "Trip planningAna Lima +15555550102, +15555550103iMessage · Yesterday",
+      "Sam Rivera+15555550105SMS · Sep 3",
+      "sample@example.invalidiMessage · No activity",
+    ])
+    expect(part("Closes")).toEqual([
+      "Closes 1",
+      "friend@example.invalidiMessage · Mon",
+    ])
+    expect(button(/^Not opened by the rule 1$/)).toBeDefined()
+  })
+
+  test("a chat that arrived since the edit is in the review when the rule opens it", async () => {
+    saveMessagesDraft({ conversations: [], everyoneWrittenTo: true })
+    const added = many(1).conversations
+    gate({
+      [LIST]: json({
+        ...data,
+        conversations: [...added, ...data.conversations],
+      }),
+      [PREPARE]: json(
+        preparedFor({ conversations: [], everyoneWrittenTo: true })
+      ),
+    })
+    await render()
+    expect(part("Opens")?.[1]).toBe(
+      "friend0@example.invalidiMessage · No activity"
+    )
+  })
+
+  test("a thousand people are all there, and the limit is said", async () => {
+    const everyone = { conversations: [], everyoneWrittenTo: true as const }
+    saveMessagesDraft(everyone)
+    gate({
+      [LIST]: json(many(2000)),
+      [PREPARE]: json(preparedFor(everyone)),
+    })
+    await render()
+    const shown = part("Opens")
+    expect(shown?.[0]).toBe("Opens 1000")
+    expect(shown).toHaveLength(1001)
+    expect(shown?.at(-1)).toContain("friend999@example.invalid")
+    expect(
+      container.querySelector('[data-region="messages-limit"]')?.textContent
+    ).toContain("1,000 chats at most")
+  }, 30_000)
+
+  test("open chats that Messages does not list now are counted, whether they close or stay", async () => {
+    saveMessagesDraft({ conversations: ["chat-sam", "away"] })
+    const allowlist = {
+      conversations: ["chat-sam", "away", "gone", "gone-too"],
+    }
+    const asked = { conversations: ["chat-sam", "away"] }
+    gate({
+      [LIST]: json({ ...data, allowlist }),
+      [PREPARE]: json(preparedFor(asked)),
+    })
+    await render()
+    expect(part("Closes")).toEqual(["Closes 2"])
+    expect(container.textContent).toContain("2 chats are not in Messages now.")
+    await click(button(/^Stays 2$/))
+    expect(container.textContent).toContain("1 chat is not in Messages now.")
+  })
+
+  test("says beside Sign that nothing changes before", async () => {
     gate(reviewable)
     await render()
-    expect(container.querySelector("table")).toBeNull()
-    expect(
-      container.querySelectorAll('ul[aria-label="Conversations"] li')
-    ).toHaveLength(4)
-    expect(status()).toBe("3 conversations will be allowed, and no others.")
+    expect(status()).toBe("Nothing changes until you sign.")
   })
 
-  test("without a kept list it says so, asks the gate nothing and leads back to the picker", async () => {
+  test("without a kept list it says so, asks the gate nothing and leads to the picker", async () => {
     clearMessagesDraft()
     const calls = gate(reviewable)
     await render()
-    expect(status()).toBe("There is no change to review.")
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "There is no change to review."
+    )
     expect(calls).toEqual([])
-    await click(button(/^Choose conversations$/))
+    await click(button(/^Choose who$/))
     expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
+  })
+
+  test("a card that is still open reads the next choice handed to it", async () => {
+    gate({
+      ...reviewable,
+      [PREPARE]: () =>
+        Response.json(preparedFor(readMessagesDraft() ?? pendingDraft)),
+    })
+    await render()
+    await click(button(/^Cancel$/))
+    await act(async () => {
+      reviewMessagesDraft(ruleDraft)
+      await settle()
+    })
+    await prepared()
+    expect(rule()).toContain("eido reads everyone you have written to")
   })
 })
 
-describe("a shorter list", () => {
+describe("a choice that opens no more", () => {
   const NARROW = "/api/gate/control/narrow"
-  const shorter = allowlistFrom(entries.conversations, new Set(["chat-0001"]))
-  const routes = {
-    [LIST]: json(entries),
-    [PREPARE]: json(preparedFor(shorter)),
+  const RULE = {
+    conversations: ["chat-trip"],
+    everyoneWrittenTo: true as const,
+    except: ["chat-friend"],
   }
-  beforeEach(() => saveMessagesDraft(shorter))
-
-  test("is saved on a tap, with the list left and no passkey", async () => {
-    const calls = gate({ ...routes, [NARROW]: json({}) })
+  const review = async (
+    signed: GateMessagesAllowlist,
+    next: GateMessagesAllowlist,
+    narrow?: () => Response
+  ) => {
+    saveMessagesDraft(next)
+    const calls = gate({
+      [LIST]: json({ ...data, allowlist: signed }),
+      [PREPARE]: json(preparedFor(next)),
+      ...(narrow === undefined ? {} : { [NARROW]: narrow }),
+    })
     const { device } = prompt()
-    const getCredential = vi.spyOn(device, "getCredential")
+    const asked = vi.spyOn(device, "getCredential")
     await render(device)
+    return { calls, asked }
+  }
+
+  test("is saved on a tap, whole, with no challenge and no passkey", async () => {
+    const next = { conversations: ["chat-sam"] }
+    const { calls, asked } = await review(data.allowlist, next, json({}))
+    expect(status()).toBe("Nothing more opens, so no passkey is needed.")
+    expect(
+      container.querySelector('[data-region="messages-challenge"]')
+    ).toBeNull()
     await click(button(/^Save$/))
     expect(calls.at(-1)).toEqual({
       url: NARROW,
-      body: { target: "messages-conversations", value: shorter },
+      body: { target: "messages-conversations", value: next },
     })
-    expect(getCredential).not.toHaveBeenCalled()
+    expect(status()).toBe("Your choice is in use.")
+    expect(asked).not.toHaveBeenCalled()
     expect(readMessagesDraft()).toBeUndefined()
+    expect(changed).toHaveBeenCalledOnce()
   })
 
-  test("is signed after all when the gate says it opens something", async () => {
-    gate({ ...routes, [NARROW]: apiError("opens_access", 409) })
-    await render(prompt().device)
+  test.each<[string, GateMessagesAllowlist, GateMessagesAllowlist, RegExp]>([
+    [
+      "one more exception to the rule",
+      RULE,
+      { ...RULE, except: ["chat-friend", "chat-sample"] },
+      /^Save$/,
+    ],
+    [
+      "the rule taken off, its picks kept",
+      RULE,
+      { conversations: ["chat-trip"] },
+      /^Save$/,
+    ],
+    [
+      "one exception fewer",
+      RULE,
+      { conversations: ["chat-trip"], everyoneWrittenTo: true },
+      /^Sign with passkey$/,
+    ],
+    [
+      "the rule turned on, though it opens nobody new today",
+      { conversations: ["chat-sam", "chat-friend", "chat-sam-work"] },
+      {
+        conversations: ["chat-sam", "chat-friend", "chat-sam-work"],
+        everyoneWrittenTo: true,
+        except: ["chat-code", "chat-sample"],
+      },
+      /^Sign with passkey$/,
+    ],
+    [
+      "someone the rule opens picked as well",
+      RULE,
+      { ...RULE, conversations: ["chat-sam", "chat-trip"] },
+      /^Sign with passkey$/,
+    ],
+  ])("%s", async (_name, signed, next, confirm) => {
+    await review(signed, next)
+    expect(button(confirm).disabled).toBe(false)
+  })
+
+  test("does not claim that nothing opens when a full list lets in the next one", async () => {
+    const everyone = { conversations: [], everyoneWrittenTo: true as const }
+    const picked = { ...everyone, conversations: ["chat-1000"] }
+    saveMessagesDraft(everyone)
+    gate({
+      [LIST]: json({ ...many(1001), allowlist: picked }),
+      [PREPARE]: json(preparedFor(everyone)),
+    })
+    await render()
+    expect(part("Opens")?.[0]).toBe("Opens 1")
+    expect(status()).toBe("No passkey is needed.")
+  }, 30_000)
+
+  test("is signed after all when the gate says it opens something, next to what is in force now", async () => {
+    const next = { conversations: ["chat-sam"] }
+    await review(data.allowlist, next, apiError("opens_access", 409))
+    expect(part("Opens")).toBeUndefined()
+    // Another screen closed Sam meanwhile.
+    const calls = gate({
+      [LIST]: json({ ...data, allowlist: { conversations: [] } }),
+      [PREPARE]: json(preparedFor(next)),
+      [NARROW]: apiError("opens_access", 409),
+    })
     await click(button(/^Save$/))
-    expect(button(/Sign with/).disabled).toBe(false)
-    expect(readMessagesDraft()).toEqual(shorter)
+    await prepared()
+    expect(calls.map(({ url }) => url)).toEqual([NARROW, LIST, PREPARE])
+    expect(part("Opens")?.[0]).toBe("Opens 1")
+    expect(button(/^Sign with passkey$/).disabled).toBe(false)
+    expect(status()).toBe("Nothing changes until you sign.")
+    expect(readMessagesDraft()).toEqual(next)
   })
 
   test("says when the gate did not answer, and keeps the edit", async () => {
-    gate(routes)
-    await render(prompt().device)
+    const next = { conversations: ["chat-sam"] }
+    await review(data.allowlist, next)
     await click(button(/^Save$/))
     expect(alertText()).toContain("No answer from your Mac. Nothing changed.")
-    expect(readMessagesDraft()).toEqual(shorter)
+    expect(readMessagesDraft()).toEqual(next)
   })
 })
 
@@ -258,7 +457,7 @@ describe("signing", () => {
     await sign(approve)
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Saved.")
+      expect(status()).toBe("Your choice is in use.")
     })
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE, COMPLETE])
     expect(calls[2]?.body).toMatchObject({ allowlist: request })
@@ -272,8 +471,11 @@ describe("signing", () => {
     )
   })
 
-  test("a refused signature says nothing changed and offers to sign again", async () => {
-    gate({ ...reviewable, [COMPLETE]: apiError("already_decided", 409) })
+  test("a refused signature says nothing changed and prepares the choice again to sign", async () => {
+    const calls = gate({
+      ...reviewable,
+      [COMPLETE]: apiError("already_decided", 409),
+    })
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
@@ -285,6 +487,13 @@ describe("signing", () => {
       )
     })
     expect(button(/Sign with/).disabled).toBe(false)
+    expect(calls.map(({ url }) => url)).toEqual([
+      LIST,
+      PREPARE,
+      COMPLETE,
+      LIST,
+      PREPARE,
+    ])
     expect(readMessagesDraft()).toEqual(pendingDraft)
   })
 
@@ -332,8 +541,8 @@ describe("signing", () => {
     vi.stubGlobal("location", {
       ...window.location,
       replace,
-      pathname: "/admin/connectors/messages/review",
-      search: "",
+      pathname: "/",
+      search: "?open=messages-review",
     })
     const { device, approve } = prompt()
     await render(device)
@@ -364,7 +573,6 @@ describe("cancelling", () => {
     await click(button(/^Cancel$/))
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE])
     expect(readMessagesDraft()).toBeUndefined()
-    expect(status()).toBe("There is no change to review.")
   })
 })
 
@@ -384,7 +592,7 @@ describe("when the list cannot be prepared", () => {
   test("a list the gate prepared differently is never signed", async () => {
     gate({
       ...reviewable,
-      [PREPARE]: json(preparedFor({ conversations: ["chat-0001"] })),
+      [PREPARE]: json(preparedFor({ conversations: ["chat-sam"] })),
     })
     await render()
     expect(alertText()).toBe(MESSAGES_FAILURES.mismatch)
@@ -403,8 +611,8 @@ describe("when the list cannot be prepared", () => {
     vi.stubGlobal("location", {
       ...window.location,
       replace,
-      pathname: "/admin/connectors/messages/review",
-      search: "",
+      pathname: "/",
+      search: "?open=messages-review",
     })
     await render(undefined, false)
     await vi.waitFor(() =>
@@ -418,8 +626,8 @@ describe("when the list cannot be prepared", () => {
     vi.stubGlobal("location", {
       ...window.location,
       replace,
-      pathname: "/admin/connectors/messages/review",
-      search: "",
+      pathname: "/",
+      search: "?open=messages-review",
     })
     await render(undefined, false)
     await vi.waitFor(() =>

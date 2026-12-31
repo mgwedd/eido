@@ -7,7 +7,7 @@
     "id": { "type": "string", "minLength": 1, "maxLength": 64 },
     "execution": {
       "type": "string",
-      "enum": ["executed", "refused", "failed", "unknown"],
+      "enum": ["executed", "refused", "failed", "unknown", "running"],
       "maxLength": 32
     }
   },

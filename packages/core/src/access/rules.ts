@@ -1,4 +1,5 @@
 import {
+  isModelParty,
   ACCESS_PARTIES,
   decide,
   groupsOf,
@@ -14,10 +15,11 @@ import type {
   AccessDecision,
   AccessMatch,
   AccessTopicMatches,
+  GateAccessInForce,
   GateAccessRules,
   SensitiveWords,
 } from "@eido/schemas"
-import { TOPIC_LINE, hideKey, summaryLength } from "./summary"
+import { TOPIC_LINE, keptAs, summaryLength } from "./summary"
 import type { SummaryReader, SummaryWanted } from "./summary"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
@@ -34,6 +36,17 @@ export type AccessLayers = readonly GateAccessRules[]
 export interface AccessRules extends SensitiveWords {
   layers: AccessLayers
 }
+
+/** What makes a text sensitive to the owner, as the gate sends it. */
+export const wordsOf = ({
+  terms,
+  patterns = [],
+}: GateAccessInForce): SensitiveWords => ({
+  terms: Object.fromEntries(
+    terms.map(({ subject, words }) => [subject, words])
+  ),
+  flags: patterns,
+})
 
 /** Below this a reader gets at most a count, and nothing the model could judge matters. */
 export const SHOWN_FROM = 11
@@ -70,10 +83,15 @@ export const namesSensitive = (
 
 /** The same of an item that was read, with the mail an attachment came with. */
 export const unitNamesSensitive = (
-  { who, about, within }: Pick<AccessUnit, "who" | "about" | "within">,
+  {
+    who,
+    about,
+    groupName,
+    within,
+  }: Pick<AccessUnit, "who" | "about" | "groupName" | "within">,
   words: SensitiveWords
 ): boolean =>
-  namesSensitive([who, about], words) ||
+  namesSensitive([who, about, groupName], words) ||
   (within !== undefined && unitNamesSensitive(within, words))
 
 /** Everyone outside the Mac the rules could give something to. */
@@ -248,6 +266,10 @@ export const opensItem = (layers: AccessLayers, unit: Placed): boolean =>
     (party) => judgementsFor(layers, unit, party, SHOWN_FROM) !== undefined
   )
 
+/** An AI model has summaries of its own. */
+const keptFor = (party: string): Pick<SummaryWanted, "bare"> =>
+  isModelParty(party) ? { bare: true } : {}
+
 /**
  * Who could be given a summary of an item, going by what `judged` says of its topics, and the topics
  * that are not judged and could still tell.
@@ -270,14 +292,14 @@ export function summariesOpen(
     const secret = sensitive || namesSensitive(unit.named, words)
     return see < ABOUT_FROM || (secret && hide.includes("sensitive"))
       ? []
-      : [{ hide, line: seeZone(see) === "about" }]
+      : [{ hide, line: seeZone(see) === "about", ...keptFor(party) }]
   })
   return { to, missing: [...missing.values()] }
 }
 
 /** Names one summary of an item among the others. */
-export const summaryKey = ({ length, hide }: SummaryWanted): string =>
-  `${String(length)} ${hideKey(hide)}`
+export const summaryKey = ({ length, own, ...from }: SummaryWanted): string =>
+  `${String(length)} ${keptAs(from)}${own === undefined ? "" : " own"}`
 
 /** What the model should have ready for one item: judgements, then a summary per reader. */
 export interface Preparation {
@@ -319,8 +341,13 @@ export function preparationFor(
             : zone === "about" && unit.about === undefined
               ? TOPIC_LINE
               : 0
-        if (length > 0)
-          wanted.set(summaryKey({ length, hide }), { length, hide })
+        if (length === 0) continue
+        const one: SummaryWanted = {
+          length,
+          hide,
+          ...keptFor(party),
+        }
+        wanted.set(summaryKey(one), one)
       }
       return [...wanted.values()]
     },

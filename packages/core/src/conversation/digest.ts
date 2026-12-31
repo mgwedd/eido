@@ -148,6 +148,7 @@ export async function runDigestSweep(
       deps.now().toISOString(),
       { summary: summarized.summary, coveredTurns: turns.length }
     )
+    // One whose turns changed meanwhile is still due, so the next sweep builds it.
     if (stored !== undefined) result.built.push(conversationId)
   }
   return result

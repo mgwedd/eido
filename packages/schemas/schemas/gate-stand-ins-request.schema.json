@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateStandInsRequest",
+  "description": "What to look for among the hidden people: a stand-in, or part of a name or an address. Left out, the newest.",
+  "type": "object",
+  "properties": {
+    "find": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "additionalProperties": false
+}

@@ -52,6 +52,64 @@ enum AskPresentation {
         result.status == .answered ? result.followUps ?? [] : []
     }
 
+    /// Where the owner's items were read for an answer, in the words the web app uses. Nil when
+    /// nothing was sent out and nothing of the owner's is in it.
+    static func readers(of result: AskAnswer) -> String? {
+        readers(
+            readBy: result.readBy, alsoAsked: result.alsoAsked, cites: !result.citations.isEmpty,
+            answered: result.status != .refused)
+    }
+
+    /// The same line for a stored answer. A question or a digest has none.
+    static func readers(of turn: Conversation.Turn) -> String? {
+        guard turn.role == .assistant else { return nil }
+        return readers(
+            readBy: turn.readBy, alsoAsked: turn.alsoAsked, cites: turn.sources?.isEmpty == false,
+            answered: !turn.text.isEmpty)
+    }
+
+    private static func readers(
+        readBy: AskReader?, alsoAsked: [AskReader]?, cites: Bool, answered: Bool
+    ) -> String? {
+        let others = alsoAsked ?? []
+        if let readBy {
+            let line = "\(partyName(readBy.party)) read \(itemCount(readBy.items)) for this answer."
+            return others.isEmpty ? line : line + " " + sent(others) { String($0) } + " too."
+        }
+        if !others.isEmpty {
+            return sent(others, count: itemCount) + "." + (answered ? " Your Mac wrote this answer." : "")
+        }
+        return cites ? "Written on your Mac" : nil
+    }
+
+    /// "OpenAI was sent 3 items, Gemini 2 and Proton Lumo 1".
+    private static func sent(_ readers: [AskReader], count: (Int) -> String) -> String {
+        var words: [String] = []
+        for reader in readers {
+            let name = partyName(reader.party)
+            words.append(
+                words.isEmpty ? "\(name) was sent \(count(reader.items))" : "\(name) \(reader.items)")
+        }
+        guard words.count > 1, let last = words.popLast() else { return words.first ?? "" }
+        return words.joined(separator: ", ") + " and " + last
+    }
+
+    private static func itemCount(_ count: Int) -> String {
+        "\(count) \(count == 1 ? "item" : "items")"
+    }
+
+    /// An AI outside eido as the access rules name it. One this app does not know shows its id.
+    private static func partyName(_ party: String) -> String {
+        switch party {
+        case "apple": "Apple’s model"
+        case "lumo": "Proton Lumo"
+        case "anthropic": "Anthropic"
+        case "openai": "OpenAI"
+        case "gemini": "Gemini"
+        default: party
+        }
+    }
+
     /// The web screen that shows a proposed intent: the approval queue when the owner must sign
     /// it, Activity when the gate ran it on its own policy. Nil for a forbidden intent, which was
     /// not stored and has nothing to open.

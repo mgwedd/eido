@@ -36,6 +36,9 @@ export type HistoryPage = {
   nextPageToken?: string
 }
 
+/** A label the owner made; Gmail's own (INBOX, CATEGORY_SOCIAL) are left out. */
+export type OwnLabel = { id: string; name: string }
+
 export type Profile = { emailAddress?: string; historyId: string }
 
 function path(template: string, id?: string): string {
@@ -137,6 +140,30 @@ export function createGmailClient(transport: GmailTransport) {
         ...(internalDate === undefined ? {} : { internalDate }),
         raw: new Uint8Array(Buffer.from(required(body, "raw"), "base64url")),
       }
+    },
+
+    async listOwnLabels(): Promise<OwnLabel[]> {
+      const body = await get(READ_PATHS.labels, undefined)
+      return objects(body, "labels")
+        .filter((label) => optionalString(label, "type") === "user")
+        .map((label) => ({
+          id: required(label, "id"),
+          name: required(label, "name"),
+        }))
+    },
+
+    /** A message's From header as sent, read without its content; undefined when it has none. */
+    async getFrom(id: string): Promise<string | undefined> {
+      const body = await get(READ_PATHS.message, id, {
+        format: "metadata",
+        metadataHeaders: "From",
+      })
+      return optionalString(
+        objects(asObject(body["payload"]), "headers").find(
+          (header) => optionalString(header, "name")?.toLowerCase() === "from"
+        ),
+        "value"
+      )
     },
 
     /** When Gmail received a message, read without its content. */

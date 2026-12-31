@@ -70,6 +70,10 @@ describe("thingAskedFor", () => {
     ["Who gets what", "access"],
     ["SHOW MY BILLS!", "bills"],
     ["what have you done, eido", "done"],
+    ["Clear my inbox", "inbox"],
+    ["clean up my inbox, please", "inbox"],
+    ["Inbox zero!", "inbox"],
+    ["catch up", "inbox"],
   ])("%s asks for %s", (message, kind) =>
     expect(thingAskedFor(message)).toBe(kind)
   )
@@ -77,6 +81,7 @@ describe("thingAskedFor", () => {
   test.each([
     "what's waiting at the dentist",
     "add bills to my list",
+    "clear my inbox of everything from the marina",
     "document",
     "",
   ])("%j is a question", (message) => expect(thingAskedFor(message)).toBeNull())
@@ -99,6 +104,9 @@ describe("thingAskedFor", () => {
     ["Password manager", "pass"],
     ["Memories", "memories"],
     ["what do you know about me?", "memories"],
+    ["Hidden names", "names"],
+    ["Who is hidden?", "names"],
+    ["stand-ins", "names"],
   ])("%s opens %s", (message, kind) =>
     expect(thingAskedFor(message)).toBe(kind)
   )
@@ -122,6 +130,7 @@ describe("the Everything list", () => {
     expect(kinds("queue")).toEqual(["waiting"])
     expect(kinds("spending")).toEqual(["money"])
     expect(kinds("preferences")).toEqual(["memories"])
+    expect(kinds("newsletters")).toEqual(["inbox"])
     expect(kinds("zzz")).toEqual([])
   })
 

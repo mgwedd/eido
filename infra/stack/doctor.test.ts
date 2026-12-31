@@ -24,6 +24,9 @@ const MODEL_SHA =
   "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"
 const LLAMA_BIN =
   "/home/u/Library/Application Support/eido-dev/llama.cpp/b11149/llama-server"
+const E4B =
+  "/home/u/Library/Application Support/eido-dev/models/gemma-4-E4B_q4_0-it.gguf"
+const E4B_SIZE = 5154941280
 const RUN = "/home/u/Library/Application Support/eido-dev/run"
 const NO_READER =
   "messages reader: not installed (optional); run pnpm install:messages-reader to read Messages"
@@ -73,7 +76,11 @@ function machine() {
   ])
   const listeners = new Map<number, string>()
   const groups = new Map<number, number>()
-  const health = { status: 200 as number | undefined }
+  const health = {
+    status: 200 as number | undefined,
+    /** The small model's server; nothing listens there unless a test says so. */
+    small: undefined as number | undefined,
+  }
   const calls: string[] = []
   let hashed = 0
   const remote = { main: undefined as string | undefined, asked: 0 }
@@ -116,9 +123,11 @@ function machine() {
       )
     },
     fetch: (url) =>
-      url === "http://127.0.0.1:8080/health" && health.status !== undefined
-        ? Promise.resolve(new Response(null, { status: health.status }))
-        : Promise.reject(new Error("ECONNREFUSED")),
+      url === "http://127.0.0.1:8082/health" && health.small !== undefined
+        ? Promise.resolve(new Response(null, { status: health.small }))
+        : url === "http://127.0.0.1:8080/health" && health.status !== undefined
+          ? Promise.resolve(new Response(null, { status: health.status }))
+          : Promise.reject(new Error("ECONNREFUSED")),
     files: {
       exists: (path) => files.has(path),
       read: (path) => files.get(path),
@@ -126,6 +135,7 @@ function machine() {
       write: (path, text) => files.set(path, text),
     },
     freeBytes: () => disk.free,
+    totalMemory: 36 * 1024 ** 3,
     remoteMain: () => {
       remote.asked++
       return Promise.resolve(remote.main)
@@ -428,11 +438,14 @@ describe("runDoctor", () => {
       ok("", "version: 0.5.0-dev (build 11149, commit d2e54583c)")
     )
     m.stats.delete(MODEL)
+    expect((await only(m, "llama-pin"))[0]?.fix).toEqual({
+      action: "download-model",
+      text: `curl -L --fail -o '${E4B}' 'https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf'`,
+    })
     const download = {
       action: "download-model",
       text: `curl -L --fail -o '${MODEL}' 'https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/d1c082be9cf3c8a514acf63b8761f4b41935842e/gemma-4-26B_q4_0-it.gguf'`,
     }
-    expect((await only(m, "llama-pin"))[0]?.fix).toEqual(download)
     m.stats.set(MODEL, { isFile: true, mode: 0o100644, size: MODEL_SIZE })
     m.deps.sha256 = () => Promise.resolve("0".repeat(64))
     expect((await only(m, "llama-pin"))[0]).toMatchObject({
@@ -511,9 +524,118 @@ describe("runDoctor", () => {
       summary: "no model file at /blobs/m.gguf",
       fix: {
         action: "fix-settings",
-        text: "point profile mine at an existing GGUF, or run: pnpm --filter @eido/infra llama use gemma-4-26b-a4b",
+        text: "point profile mine at an existing GGUF, or run: pnpm --filter @eido/infra llama use gemma-4-e4b",
       },
     })
+  })
+
+  it("checks the model that runs when none was chosen: the 26B-A4B where its file is, else E4B", async () => {
+    const m = machine()
+    const quick = { serve: true, quick: true }
+    const file = { isFile: true, mode: 0o100644 }
+    const pin = async () => (await only(m, "llama-pin", quick))[0]?.summary
+    const matches = (id: string) =>
+      `b11149 and profile ${id} match the pin (size only)`
+    expect(await pin()).toBe(matches("gemma-4-26b-a4b"))
+    m.stats.set(E4B, { ...file, size: E4B_SIZE })
+    expect(await pin()).toBe(matches("gemma-4-26b-a4b"))
+
+    m.deps.env = { ...m.deps.env, EIDO_LLAMA_MODEL: "gemma-4-e4b" }
+    expect(await pin()).toBe(matches("gemma-4-e4b"))
+    m.deps.env = { ...m.deps.env, EIDO_LLAMA_MODEL: "" }
+    m.stats.delete(MODEL)
+    expect(await pin()).toBe(matches("gemma-4-e4b"))
+    m.stats.delete(E4B)
+    expect(await pin()).toBe(`no model file at ${E4B}`)
+
+    // A chosen 26B-A4B whose file is gone is reported, not replaced.
+    m.deps.env = { ...m.deps.env, EIDO_LLAMA_MODEL: "gemma-4-26b-a4b" }
+    expect(await pin()).toBe(`no model file at ${MODEL}`)
+  })
+
+  it("checks a small model's file and server after the main one's", async () => {
+    const m = machine()
+    m.deps.env = { ...m.deps.env, EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" }
+    m.stats.set(E4B, { isFile: true, mode: 0o100644, size: E4B_SIZE })
+    m.health.small = 200
+    const quick = { serve: true, quick: true }
+    expect(
+      (await only(m, "llama-pin", quick)).map((c) => [c.status, c.summary])
+    ).toEqual([
+      ["ok", "b11149 and profile gemma-4-26b-a4b match the pin (size only)"],
+      ["ok", "small model: profile gemma-4-e4b matches the pin (size only)"],
+    ])
+    expect(
+      (await only(m, "llama-health")).map((c) => [c.status, c.summary])
+    ).toEqual([
+      ["ok", "http://127.0.0.1:8080/health answers 200"],
+      ["ok", "small model: http://127.0.0.1:8082/health answers 200"],
+    ])
+  })
+
+  it("only warns when the small model is missing, altered, unknown or stopped", async () => {
+    const m = machine()
+    m.deps.env = { ...m.deps.env, EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" }
+    expect((await only(m, "llama-pin"))[1]).toMatchObject({
+      status: "warn",
+      summary: `small model: no model file at ${E4B}; eido uses the main model instead`,
+      fix: {
+        text: "pnpm --filter @eido/infra llama fetch --model gemma-4-e4b",
+      },
+    })
+    expect((await only(m, "llama-health"))[1]).toMatchObject({
+      status: "warn",
+      summary:
+        "small model: http://127.0.0.1:8082/health does not answer; eido uses the main model instead",
+      fix: { text: "pnpm --filter @eido/infra llama use gemma-4-e4b --small" },
+    })
+
+    // The fake hashes every file to the main model's digest, so this one does not match.
+    m.stats.set(E4B, { isFile: true, mode: 0o100644, size: E4B_SIZE })
+    const altered = (await only(m, "llama-pin"))[1]
+    expect(altered?.status).toBe("warn")
+    expect(altered?.summary).toContain(`small model: ${E4B}: sha256 mismatch`)
+
+    m.deps.env = { ...m.deps.env, EIDO_LLAMA_SMALL_MODEL: "nope" }
+    expect((await only(m, "llama-pin"))[1]).toMatchObject({
+      status: "warn",
+      fix: { text: "pnpm --filter @eido/infra llama use --small --off" },
+    })
+    expect(await only(m, "llama-health")).toHaveLength(1)
+  })
+
+  it("warns that a small model that cannot run beside the main one is off, with the command that clears it", async () => {
+    const m = machine()
+    const cases = [
+      ["qwen3.6-35b-a3b", "do not fit in memory together"],
+      ["gemma-4-e4b", "cannot be both the main and the small model"],
+    ] as const
+    for (const [main, why] of cases) {
+      m.deps.env = {
+        ...m.deps.env,
+        EIDO_LLAMA_MODEL: main,
+        EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b",
+      }
+      const check = (await only(m, "llama-health"))[1]
+      expect(check).toMatchObject({
+        status: "warn",
+        fix: { text: "pnpm --filter @eido/infra llama use --small --off" },
+      })
+      expect(check?.summary).toMatch(
+        /^small model: eido uses the main model instead: /
+      )
+      expect(check?.summary).toContain(why)
+    }
+  })
+
+  it("does not take the small model for the main one when nothing was chosen and the 26B-A4B is lost", async () => {
+    const m = machine()
+    m.stats.delete(MODEL)
+    m.stats.set(E4B, { isFile: true, mode: 0o100644, size: E4B_SIZE })
+    m.deps.env = { ...m.deps.env, EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" }
+    expect((await only(m, "llama-pin"))[0]?.summary).toBe(
+      `no model file at ${MODEL}`
+    )
   })
 
   it("fails an unknown EIDO_LLAMA_MODEL, naming the profiles", async () => {
@@ -631,6 +753,30 @@ describe("the running stack", () => {
         : exec(command, args)
     return m
   }
+
+  it("fails with what core says is wrong while it runs, and with nothing for a core that is well", async () => {
+    const m = started([700, 701])
+    const { fetch } = m.deps
+    let answer = () =>
+      Response.json(
+        { error: { code: "gate_unavailable", message: "half updated" } },
+        { status: 503 }
+      )
+    m.deps.fetch = (url) =>
+      url === "http://127.0.0.1:8789/healthz"
+        ? Promise.resolve(answer())
+        : fetch(url)
+    const [check] = await only(m, "stack")
+    expect(check).toMatchObject({
+      status: "fail",
+      summary: "half updated",
+      fix: { action: "restart-stack", text: "pnpm stack:update" },
+    })
+    answer = () => Response.json({ ok: true })
+    expect((await only(m, "stack"))[0]?.status).toBe("ok")
+    answer = () => new Response("busy", { status: 503 })
+    expect((await only(m, "stack"))[0]?.status).toBe("ok")
+  })
 
   it("fails with what stopped when a pid file is there and its process is gone", async () => {
     const [check] = await only(started([700]), "stack")
@@ -878,10 +1024,15 @@ describe("runDoctor on Windows", () => {
       `${WIN_BIN} --version`,
       ok("", "version: 0.5.0-dev (build 11149, commit d2e54583c)")
     )
+    expect((await only(m, "llama-pin"))[0]).toMatchObject({
+      status: "ok",
+      summary: "b11149 and profile gemma-4-26b-a4b match the pin",
+    })
     m.stats.clear()
+    const missing = `${WIN_STACK}\\models\\gemma-4-E4B_q4_0-it.gguf`
     expect((await only(m, "llama-pin"))[0]?.fix?.text).toMatch(
       new RegExp(
-        `^curl\\.exe -L --fail -o "${WIN_MODEL.replaceAll("\\", "\\\\")}" "https://`
+        `^curl\\.exe -L --fail -o "${missing.replaceAll("\\", "\\\\")}" "https://`
       )
     )
   })
@@ -1138,20 +1289,43 @@ describe("the messages reader (#1147)", () => {
     expect(m.readerAsked).toEqual([SOCKET])
   })
 
-  it("reports the four row counts when the reader can read chat.db, and nothing else", async () => {
+  it("reports the four row counts and the names when the reader can read chat.db, and nothing else", async () => {
     const { checks } = await readerCheck(
-      answer({ fullDiskAccess: true, counts })
+      answer({ fullDiskAccess: true, counts, contacts: "granted" })
     )
     expect(checks).toEqual([
       {
         id: "ports",
         status: "ok",
         summary:
-          "messages reader: ok; 12 chats, 3456 messages, 7 handles, 89 attachments",
+          "messages reader: ok; 12 chats, 3456 messages, 7 handles, 89 attachments; names from Contacts",
         platforms: ["darwin"],
       },
     ])
   })
+
+  it.each([
+    ["denied", "single", "Privacy & Security > Contacts"],
+    ["not_asked", "single", "run pnpm install:messages-reader to allow"],
+    ["not_asked", "split", "in the app's Messages setup"],
+    [undefined, "single", "older than this checkout; run pnpm install"],
+    [undefined, "split", "older than this checkout; run the plane plan"],
+  ])(
+    "stays ok without names when Contacts is %s (%s)",
+    async (contacts, plane, text) => {
+      const { check } = await readerCheck(
+        answer({
+          fullDiskAccess: true,
+          counts,
+          ...(contacts === undefined ? {} : { contacts }),
+        }),
+        { plane }
+      )
+      expect(check?.status).toBe("ok")
+      expect(check?.summary).toContain("(optional)")
+      expect(check?.summary).toContain(text)
+    }
+  )
 
   it("only warns when it was never installed, since reading Messages is opt in", async () => {
     const { check } = await readerCheck({ kind: "absent" })

@@ -1,4 +1,4 @@
-// Deliberately lets a connector reach what saves a memory (ADR 0026).
+// Deliberately lets a connector reach what saves a memory (ADR 0027).
 // CI asserts that dependency-cruiser fails on this file.
 import { MEMORY_STORE_PLACEHOLDER } from "../memory/store"
 

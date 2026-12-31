@@ -5,6 +5,7 @@ import {
   cleanItems,
   cleanText,
   lettersApart,
+  COMMON_LETTERS,
   newLetters,
   restoreText,
 } from "./stand-ins"
@@ -51,6 +52,20 @@ describe("newLetters", () => {
       )
       taken.push(letters)
     }
+  })
+
+  it("never picks an abbreviation everybody knows, for a reader outside of one text", () => {
+    const known = new Set(COMMON_LETTERS.trim().split(/\s+/u))
+    for (const one of ["RFC", "PDF", "BMW", "GBP", "CFR", "PMC", "NCT"])
+      expect(known, one).toContain(one)
+    let from = 0
+    const letters = newLetters([], COMMON_LETTERS, (below) => {
+      from = below
+      return 0
+    })
+    expect(letters).toBe("BBB")
+    // Each of them is one that could have been picked, and none can be.
+    expect(from).toBe(19 ** 3 - known.size)
   })
 
   it("says so when none are left", () => {

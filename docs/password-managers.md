@@ -1,9 +1,10 @@
 # Password managers
 
-eido works with a password manager in two places. In neither does it read a website login.
+eido works with a password manager in three places. In none does it read a website login.
 
 - **eido's recovery key:** any manager can save and fill it, Apple Passwords and the ones built into Chrome, Safari, Firefox and Brave included. Nothing to set up.
 - **Model API keys:** the gate can read a vendor's key (Anthropic, OpenAI, Gemini or Lumo) from 1Password, Bitwarden or Proton Pass at each call, so the key is not kept in eido. The gate uses the key for that one call. The key is never shown, never sent to core or a remote assistant, and never logged. Design: [ADR 0021](adr/0021-proton-pass-vendor-keys.md). It is off until every step below is done.
+- **A password someone wrote down:** when eido notices one in a mail, a text, a file or a to-do, a card helps you move it to any manager. eido opens your manager's own page or says where to find it. The manager makes the new password and keeps it. Nothing to set up.
 
 ## The recovery key
 
@@ -78,7 +79,7 @@ Open Settings, Password manager.
 3. For each vendor, pick the item, check the field, then sign.
 4. Press "Test". It reads each key once and says whether it worked.
 
-A vendor with no item keeps using the key typed on Admin, Inference, if there is one. A vendor with an item never does: if the manager cannot be read, the request runs on the local model.
+A vendor with no item keeps using the key typed on the AI model card in Settings, if there is one. A vendor with an item never does: if the manager cannot be read, that vendor is not asked.
 
 ## Turning it off
 

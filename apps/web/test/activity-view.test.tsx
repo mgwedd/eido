@@ -18,6 +18,7 @@ import {
   executedUndoneRow,
   history,
   inferenceUseRow,
+  remoteModelRow,
   instructionChangeRow,
   intentRow,
   refusedRow,
@@ -249,6 +250,20 @@ test("a row opens to the exact time and the whole hash, and closes again", async
   )
   act(() => toggle?.click())
   expect(toggle?.getAttribute("aria-expanded")).toBe("false")
+})
+
+test("a question to a model outside eido says which one was asked, and that it was the owner's question", async () => {
+  serve((url) =>
+    url.includes("/audit/chain")
+      ? Response.json(chainOk)
+      : page([remoteModelRow])
+  )
+  await render()
+  const row = container.querySelector("li")
+  expect(row?.getAttribute("data-kind")).toBe("normal")
+  expect(row?.textContent).toMatch(
+    /^Asked an outside AI.*Proton Lumo, for your question, /
+  )
 })
 
 test("renders sensitive read and local AI access rows with human-readable labels and no content excerpts", async () => {
@@ -599,6 +614,29 @@ test("one change lists its steps in order, with when, who and why", async () => 
   expect(items[1]).toMatch(/^ApprovedBy you, .*Reason: looks right$/)
   expect(container.querySelector('a[href="/?open=done"]')).not.toBeNull()
   expect(localStorage.length).toBe(0)
+})
+
+test("a change that lapsed says so and why, not that it was turned down", async () => {
+  serveSteps(() =>
+    Response.json({
+      ...history,
+      entries: [
+        { ...history.entries[0], reason: "renewed" },
+        {
+          ...history.entries[1],
+          to: "rejected",
+          actor: "system",
+          reason: "lapsed_waited",
+        },
+      ],
+    })
+  )
+  await render(INTENT_ID)
+  const items = [...container.querySelectorAll("ol > li")].map(
+    (li) => li.textContent
+  )
+  expect(items[0]).toMatch(/You asked for it again$/)
+  expect(items[1]).toMatch(/^LapsedBy eido, .*\. It waited too long$/)
 })
 
 test.each([

@@ -7,7 +7,7 @@ import {
   withPlainNumbers,
 } from "./words"
 
-// Whether a chat turn holds a memory's words (ADR 0026, rules 6 and 10). A turn can say one without
+// Whether a chat turn holds a memory's words (ADR 0027, rules 6 and 10). A turn can say one without
 // having been written with it: "Forget that I like tea", a pasted question, or words that were
 // added to the list later.
 

@@ -3,7 +3,7 @@ import { fence, normalizeMaterial, toMaterial } from "../inference/fence"
 import { inDigits } from "./words"
 import type { MemoryRefusal } from "./types"
 
-// What may be kept as a memory (ADR 0026). Every way in goes through `memoryText`, so the chat, the
+// What may be kept as a memory (ADR 0027). Every way in goes through `memoryText`, so the chat, the
 // list and a change of either refuse the same words. What is kept goes into prompts as the owner's
 // own, so nothing that could pass for a prompt's own marks may get that far.
 

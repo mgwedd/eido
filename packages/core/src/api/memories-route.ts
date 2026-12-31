@@ -10,7 +10,7 @@ import type {
 import { MEMORY_LIMIT, MEMORY_MAX_CHARS, memoryText } from "../memory/text"
 import type { MemoryRefusal, MemoryStore } from "../memory/types"
 
-/** `GET`/`POST /memories` (ADR 0026): the owner's memories, or a new one typed in the list. */
+/** `GET`/`POST /memories` (ADR 0027): the owner's memories, or a new one typed in the list. */
 export const MEMORIES_PATH = "/memories"
 /**
  * `PATCH`/`DELETE /memories/:id`: change one's words, or forget it. Both name the words the owner

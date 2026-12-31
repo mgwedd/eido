@@ -9,8 +9,15 @@ import type {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { InjectionFlag } from "@/components/injection-flag"
+import { ClearTip } from "@/components/replies/clear-parts"
 import { Conversation } from "@/components/replies/conversation"
-import { ReplyBox, type Signing } from "@/components/replies/reply-box"
+import { Note, Said as Words } from "@/components/replies/parts"
+import {
+  OwedReplyBox,
+  ReplyBox,
+  type Signing,
+} from "@/components/replies/reply-box"
 import { SenderActions, type Said } from "@/components/replies/sender-actions"
 import {
   useConversation,
@@ -20,6 +27,7 @@ import type { Replies } from "@/components/replies/use-replies"
 import { useSecondPressOver } from "@/hooks/use-second-press"
 import type { ObligationItem } from "@/lib/ledger"
 import { oneLine } from "@/lib/replies/plain"
+import { gistOf, type LooseText } from "@/lib/replies/texts"
 import {
   answerBy,
   count,
@@ -31,6 +39,8 @@ import {
 /** Everything the list can open, by the group it is in. */
 export type Item =
   | { group: "waiter"; waiter: Waiter }
+  /** A text conversation that waits with no reply owed in it. */
+  | { group: "text"; loose: LooseText }
   | { group: "person"; row: CoreApiMailRow }
   | { group: "date"; row: CoreApiMailRow }
   | { group: "sender"; sender: CoreApiMailSender; notImportant: boolean }
@@ -41,6 +51,8 @@ const docOf = (item: Item): string => {
   switch (item.group) {
     case "waiter":
       return item.waiter.doc
+    case "text":
+      return item.loose.doc
     case "person":
     case "date":
       return item.row.documentId
@@ -64,7 +76,12 @@ function senderOf(
       : { address: party.address, name: partyName(party), notImportant }
   switch (item.group) {
     case "waiter":
-      return of({ name: item.waiter.who, address: item.waiter.address })
+      // A mark is about one person, and a group goes by the name of all of them.
+      return item.waiter.text?.group === true
+        ? null
+        : of({ name: item.waiter.who, address: item.waiter.address })
+    case "text":
+      return of({ name: item.loose.who, address: item.loose.address })
     case "person":
       return of(item.row.sender)
     case "sender":
@@ -99,6 +116,9 @@ function Heading({
       ? [answerBy(item.waiter.deadline, now)]
       : []),
     ...(thread === null ? [] : [count(thread.total, "message")]),
+    ...(item.group === "text"
+      ? [`${String(item.loose.text.unanswered)} unanswered`]
+      : []),
     // Which of the owner's mailboxes only matters when there is more than one.
     ...(account === null || accounts.length < 2
       ? []
@@ -109,14 +129,16 @@ function Heading({
   const about =
     item.group === "waiter"
       ? item.waiter.about
-      : item.group === "sender"
-        ? oneLine(item.sender.newest.subject, "No subject")
-        : item.group === "doc"
-          ? oneLine(
-              thread?.subject ?? null,
-              thread?.kind === "text" ? "Texts" : "No subject"
-            )
-          : oneLine(item.row.subject, "No subject")
+      : item.group === "text"
+        ? (gistOf(item.loose.text, null).topic ?? "Texts")
+        : item.group === "sender"
+          ? oneLine(item.sender.newest.subject, "No subject")
+          : item.group === "doc"
+            ? oneLine(
+                thread?.subject ?? null,
+                thread?.kind === "text" ? "Texts" : "No subject"
+              )
+            : oneLine(item.row.subject, "No subject")
   return (
     <div>
       <h4
@@ -134,6 +156,29 @@ function Heading({
         </p>
       )}
     </div>
+  )
+}
+
+/** What a text conversation is about, where no reply is owed and so none is prepared. */
+function Brief({
+  brief,
+  full,
+}: Pick<LooseText["text"], "brief"> & { full: boolean }) {
+  if (brief === null) return null
+  return (
+    <>
+      {brief.injectionSuspected ? <InjectionFlag injectionSuspected /> : null}
+      {full ? (
+        <>
+          <p className="text-muted-foreground">
+            <Words>{brief.summary.join(" ")}</Words>
+          </p>
+          {brief.outOfDate ? (
+            <Note>A newer message came after this was written.</Note>
+          ) : null}
+        </>
+      ) : null}
+    </>
   )
 }
 
@@ -193,18 +238,24 @@ export function Detail({
   const conversation = (
     <Conversation read={read} onRetry={retry} now={now} whole={full} />
   )
+  const isText =
+    item.group === "text" ||
+    (item.group === "waiter" && item.waiter.text !== null)
   const done =
     onDone === undefined ? null : (
-      <Button
-        variant="ghost"
-        className="min-h-11 px-4"
-        disabled={signing.offline || saving || !pressable}
-        aria-busy={saving}
-        title={signing.offline ? "Unavailable offline" : undefined}
-        onClick={onDone}
-      >
-        Done
-      </Button>
+      <span className="inline-flex items-center">
+        <Button
+          variant="ghost"
+          className="min-h-11 px-4"
+          disabled={signing.offline || saving || !pressable}
+          aria-busy={saving}
+          title={signing.offline ? "Unavailable offline" : undefined}
+          onClick={onDone}
+        >
+          {isText ? "Clear" : "Done"}
+        </Button>
+        {isText ? <ClearTip /> : null}
+      </span>
     )
   return (
     <>
@@ -212,7 +263,7 @@ export function Detail({
         <Heading item={item} read={read} accounts={list.accounts} now={now} />
       ) : null}
       {item.group === "waiter" ? (
-        <ReplyBox
+        <OwedReplyBox
           waiter={item.waiter}
           replies={replies}
           signing={signing}
@@ -223,6 +274,19 @@ export function Detail({
           cameUp={cameUp}
           done={done}
         >
+          {conversation}
+        </OwedReplyBox>
+      ) : item.group === "text" ? (
+        <ReplyBox
+          waiter={item.loose}
+          replies={replies}
+          signing={signing}
+          full={full}
+          now={now}
+          cameUp={cameUp}
+          done={done}
+        >
+          <Brief brief={item.loose.text.brief} full={full} />
           {conversation}
         </ReplyBox>
       ) : (

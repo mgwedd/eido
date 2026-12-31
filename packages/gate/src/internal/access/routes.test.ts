@@ -22,7 +22,6 @@ import { payloadHash } from "../canonical"
 import type { Reply } from "../http"
 import { pinManifest, prepareManifestPin } from "../connectors"
 import { intentHistory, intentStatus, propose } from "../intents"
-import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
 import { ownerTable } from "../owner-table"
 import type { OwnerTable } from "../owner-table"
@@ -637,14 +636,6 @@ describe("POST /control/narrow", () => {
 
   it.each<[string, () => GateControlNarrow]>([
     ["file-roots", () => ({ target: "file-roots", value: { roots: [] } })],
-    [
-      "inference-routes",
-      () => ({
-        target: "inference-routes",
-        value: { buckets: [] },
-        replaces: hashOf(inferenceRoutes),
-      }),
-    ],
     [
       "settings-tools",
       () => ({

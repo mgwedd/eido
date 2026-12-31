@@ -107,6 +107,14 @@ describe("GET /dev/diagnostics", () => {
       expect(body).not.toContain(secret)
   })
 
+  it("invariant: is 404 once the gate says that the session has ended", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json({ live: false })))
+    )
+    expect((await GET(request(mint(privateKey, exp())))).status).toBe(404)
+  })
+
   it("is 404 in a production build", async () => {
     vi.stubEnv("NODE_ENV", "production")
     expect((await GET(request(mint(privateKey, exp())))).status).toBe(404)

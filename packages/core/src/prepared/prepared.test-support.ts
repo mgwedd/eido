@@ -112,6 +112,7 @@ export const depsFor = (
   modelId: "test-model",
   contextTokens: 8192,
   ownerName: "Bram Oster",
+  timezone: "Etc/UTC",
   now: () => NOW,
   ...over,
 })

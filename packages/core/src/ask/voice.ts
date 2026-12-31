@@ -1,20 +1,12 @@
-import type { CoreApiVoiceTurnResponse, InferenceTaskKind } from "@eido/schemas"
-import type { InferenceQueue } from "../inference/queue"
+import type { CoreApiVoiceTurnResponse } from "@eido/schemas"
 import { asksToRemember } from "../memory/capture"
 import { ask } from "./ask"
 import { asksToForget } from "./memories"
-import { queueWith } from "./queue"
 import type { AskDeps, AskResult, AskRole } from "./types"
 
 // One voice turn (ADR 0016): a question transcribed on the phone, answered by the Ask pipeline
 // and shaped to be spoken. A voice turn runs no write: a write the owner asks for comes back as a
 // settings proposal, which the phone signs with its passkey or Face ID step like any other card.
-
-/**
- * The task kind every model call of a voice turn carries. It is not on the gate's remote-eligible
- * list (ADR 0012), so no bucket the owner signs can send a voice turn off the Mac.
- */
-export const VOICE_TURN_KIND = "voice.turn" satisfies InferenceTaskKind
 
 /** The longest spoken answer, in characters: a few sentences. */
 export const SPOKEN_LIMIT = 600
@@ -42,7 +34,10 @@ export interface VoiceTurnCaller {
   readOnly: boolean
 }
 
-/** The ask deps a voice turn uses. It keeps no conversation, so a turn stands alone. */
+/**
+ * The ask deps a voice turn uses. It keeps no conversation, so a turn stands alone. It is answered
+ * on the Mac whatever the access rules open: speech has no place to say that another AI read it.
+ */
 export type VoiceTurnDeps = Omit<
   AskDeps,
   | "conversation"
@@ -50,14 +45,8 @@ export type VoiceTurnDeps = Omit<
   | "followUpReserveTokens"
   | "onFound"
   | "onText"
+  | "outside"
 >
-
-/**
- * `queue` whose jobs see a client that labels every request `VOICE_TURN_KIND`, so the router
- * keeps each call of the turn local whatever step of the pipeline makes it.
- */
-export const voiceQueue = (queue: InferenceQueue): InferenceQueue =>
-  queueWith(queue, { kind: VOICE_TURN_KIND })
 
 /** The role the turn runs under: the owner only when the caller is the owner and asked for writes. */
 export function voiceRole(caller: VoiceTurnCaller): AskRole {
@@ -107,7 +96,7 @@ export function voiceTurnResponse(
 }
 
 /**
- * Answers one transcribed question through the Ask pipeline on a local-only queue. A caller that
+ * Answers one transcribed question through the Ask pipeline. A caller that
  * is not the owner, or asks read-only, gets the read settings tools and no proposals; the
  * settings toolkit still offers only reads once a fenced result is in the prompt. The owner's
  * memories shape the answer; a request to save or delete one is only answered.
@@ -118,6 +107,9 @@ export async function voiceTurn(
   deps: VoiceTurnDeps
 ): Promise<CoreApiVoiceTurnResponse> {
   const role = voiceRole(caller)
+  // The type leaves it out, and a wider object would still bring it along.
+  const own: AskDeps = { ...deps }
+  delete own.outside
   // Only the owner's own memories exist, whoever holds the phone.
   const memory = caller.role === "owner" ? deps.memory : undefined
   if (memory !== undefined) {
@@ -129,12 +121,11 @@ export async function voiceTurn(
     if (spoken !== undefined) return { status: "answered", spoken }
   }
   const result = await ask(transcript, {
-    ...deps,
+    ...own,
     memory:
       memory === undefined
         ? undefined
         : { known: memory.known, onUsed: memory.onUsed, spoken: true },
-    queue: voiceQueue(deps.queue),
     ...(deps.settings === undefined
       ? {}
       : { settings: { ...deps.settings, role } }),

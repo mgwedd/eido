@@ -25,6 +25,8 @@ export type Answer =
   | { status: number; body: string }
   /** Accept the request and never answer. */
   | "hang"
+  /** Accept the request and break the connection. */
+  | "reset"
 
 export type FakeHeadroom = {
   address: HeadroomAddress
@@ -52,6 +54,10 @@ export async function fakeHeadroom(
       const answer = handler(request)
       if (answer === "hang") {
         hanging.add(res)
+        return
+      }
+      if (answer === "reset") {
+        req.socket.destroy()
         return
       }
       res.writeHead(answer.status, { "content-type": "application/json" })

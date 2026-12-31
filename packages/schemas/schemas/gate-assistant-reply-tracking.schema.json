@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAssistantReplyTracking",
-  "description": "Core's answer to a reply_tracking job (#1337): how many of the open mail threads the asking party may know of the owner owes a reply to and is waiting on, the age in whole days of the oldest of each whose age it may have, and some of those threads. Core decides what the party gets of each by every mail in it, counts none that gives nothing, and sends no part that is closed. The gate decides again by the mail the reply is about, and by its sensitivity rules, before a remote client sees any of it (ADR 0023).",
+  "description": "Core's answer to a reply_tracking job (#1337): how many of the open mail threads the asking party may know of the owner owes a reply to and is waiting on, the age in whole days of the oldest of each whose age it may have, and some of those threads. Core decides what the party gets of each by every mail in it, counts none that gives nothing, and sends no part that is closed, but for the people the owner hides: the gate puts a stand-in in the place of each (ADR 0025). The gate decides again by the mail the reply is about, and by its sensitivity rules, before a remote client sees any of it (ADR 0023).",
   "type": "object",
   "properties": {
     "owed": {
@@ -162,6 +162,26 @@
             },
             "required": ["id", "addresses", "matches"],
             "additionalProperties": false
+          },
+          "person": {
+            "$ref": "gate-assistant-person.schema.json",
+            "description": "The other party, where eido is sure of them: they sent the mail that waits for a reply, or the owner wrote to them. For the gate alone, which gives a stand-in for them (ADR 0025). Never sent on."
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "The names on the mail that the subject holds a part of, so the gate can hide them there. Never sent on."
+          },
+          "titled": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "The whole subject line without a password in it, for the gate alone: it finds the threads a reader began by stand-in (ADR 0025). Never sent on."
           }
         },
         "required": [

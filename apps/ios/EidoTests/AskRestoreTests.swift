@@ -60,6 +60,27 @@ struct AskRestoreTests {
         #expect(list.query == "limit=1")
     }
 
+    @Test("a restored answer still says who read the items for it")
+    func restoresTheReaders() async throws {
+        func answer(_ id: String, _ rest: String) -> String {
+            #"{"id":"\#(id)","role":"assistant","text":"a","at":"2026-12-10T09:00:00.000Z","digested":false,\#(rest)}"#
+        }
+        let (ask, _) = try ask(Self.core([
+            Self.turn("t1", "user", "one"),
+            answer("t2", #""sources":["M1"]"#),
+            Self.turn("t3", "user", "two"),
+            answer("t4", #""sources":["M1"],"alsoAsked":[{"party":"openai","items":3}]"#),
+            Self.turn("t5", "user", "three"),
+            answer("t6", #""sources":[],"readBy":{"party":"lumo","items":1,"model":"example-1"}"#),
+        ]))
+        await ask.restore()
+        #expect(ask.entries.map(\.state) == [
+            .restored("a", readers: "Written on your Mac"),
+            .restored("a", readers: "OpenAI was sent 3 items. Your Mac wrote this answer."),
+            .restored("a", readers: "Proton Lumo read 1 item for this answer."),
+        ])
+    }
+
     @Test("a question after a restore continues the restored thread")
     func continuesTheThread() async throws {
         let (ask, transport) = try ask(Self.core([

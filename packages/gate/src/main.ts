@@ -2,15 +2,31 @@ import type { Server } from "node:http"
 import { isAbsolute, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { createProtonBridge } from "./internal/bridge/bridge"
+import { createProtonSorter } from "./internal/bridge/sorter"
 import {
   PROTON_CALENDAR_CONNECTOR,
   PROTON_CONNECTOR,
   bridgeConfig,
 } from "./internal/bridge/config"
 import type { BridgeConfig } from "./internal/bridge/config"
+import { settleRestored } from "./internal/restored"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
-import { gmailProbe, gmailWriteTransport } from "./internal/gmail-transport"
+import { createGmailSorter } from "./internal/gmail-sorter"
+import {
+  gmailConversation,
+  gmailProbe,
+  gmailWriteTransport,
+} from "./internal/gmail-transport"
+import {
+  bridgeConversation,
+  conversationCheck,
+  messagesConversation,
+} from "./internal/conversation"
+import { startLapseSweep } from "./internal/lapse-sweep"
+import type { LapseSweep } from "./internal/lapse-sweep"
+import { startOutageWatch } from "./internal/outages"
+import type { OutageWatch } from "./internal/outages"
 import { bridgeProbe } from "./internal/connector-connect"
 import type {
   ConnectorProbe,
@@ -40,7 +56,11 @@ import { watchThings } from "./internal/things/things-settled"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
 import { messagesReaderConfig } from "./internal/messages/config"
-import { directSenderFor } from "./internal/messages/direct-send"
+import {
+  directMessagesSender,
+  runsMessagesScripts,
+} from "./internal/messages/direct-send"
+import { createSendingCheck } from "./internal/messages/sending-check"
 import type { MessagesReaderConfig } from "./internal/messages/config"
 import { createMessagesReader } from "./internal/messages/reader-client"
 import { approvedMessagesAllowlist } from "./internal/messages/allowlist"
@@ -48,7 +68,8 @@ import {
   MESSAGES_WRITER,
   createMessagesTransport,
 } from "./internal/messages/send"
-import { MESSAGES_CONNECTOR, messagesProbe } from "./internal/messages/routes"
+import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
+import { messagesProbe } from "./internal/messages/routes"
 import type { SessionBridgeConfig } from "./internal/session-bridge/config"
 import {
   THINGS_WRITERS,
@@ -58,6 +79,9 @@ import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
+import { createMailSorts } from "./internal/mail-sort/run"
+import type { MailSorts } from "./internal/mail-sort/run"
+import type { MailSorter } from "./internal/mail-sort/types"
 import { openControlDb } from "./internal/control-db"
 import { secureDatabase, secureDataDir } from "./internal/data-perms"
 import { createExecutor, writerLookup } from "./internal/executor"
@@ -73,7 +97,7 @@ import {
 import type { Handler, Log, LoopbackHost } from "./internal/http"
 import { headroomAddress } from "./internal/inference/headroom"
 import type { HeadroomAddress } from "./internal/inference/headroom"
-import { createRemoteInference } from "./internal/inference/proxy"
+import { createOutsideInference } from "./internal/inference/outside"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
 import { executeUnasked } from "./internal/phone/approvals"
@@ -104,19 +128,19 @@ import {
 import type {
   ApnsEnvironment,
   AssistantSetting,
+  InferenceVendor,
   PassManager,
 } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
+import { accessInForce } from "./internal/access/in-force"
 import { accessState } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
-import { createAssistantWork, workAccess } from "./internal/assistant/work"
-import { mailsSentUnasked } from "./internal/mail-unasked"
-import { sensitiveWords } from "./internal/sensitivity"
+import { createAssistantWork } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -129,6 +153,7 @@ import {
 import {
   OWNER_CONFIG_FILE,
   createStoredAttendeesReader,
+  createStoredStartReader,
 } from "./internal/policy"
 import type { StoredAttendees } from "./internal/policy"
 import {
@@ -157,6 +182,8 @@ import type { CleanStore } from "./internal/clean/store"
 import { createDriveReader } from "./internal/proton-drive/reader"
 import type { DriveReader } from "./internal/proton-drive/reader"
 import type { FileHelperCopy } from "./internal/files/file-helper-copy"
+import { openStandIns, STAND_INS_DB_FILE } from "./internal/stand-ins/store"
+import type { StandIns } from "./internal/stand-ins/store"
 import { devFlagFromEnv, FileVault } from "./internal/vault/file-vault"
 import { reportingLocks } from "./internal/vault/vault"
 import type { Vault } from "./internal/vault/vault"
@@ -182,10 +209,10 @@ import type { ProfileAudit } from "./internal/profile-audit"
 import { GOOGLE_CALLBACK_PATH, GoogleFlows } from "./internal/google-connect"
 import type { GoogleTarget } from "./internal/google-connect"
 
-// The gate process (ADR 0003). It owns eido-control.db, and beside it only the text cleaner's
-// eido-clean.db, which no backup copies. It
-// listens on two local sockets: the data-plane socket, the only path the data plane is given,
-// and the control socket, which stays outside the data plane's configuration. When
+// The gate process (ADR 0003). It owns eido-control.db, and beside it only eido-stand-ins.db (ADR
+// 0025) and the text cleaner's eido-clean.db, which no backup copies. It listens on two local
+// sockets: the data-plane socket, the only path the data plane is given, and the control socket,
+// which stays outside the data plane's configuration. When
 // EIDO_GATE_PHONE_PORT is set it also listens on one loopback TCP port, the phone listener
 // (#85) that `tailscale serve` forwards /api/gate to. When a read connector's OAuth client is
 // configured it also runs the read egress proxy (#14, #515) on its own loopback TCP port,
@@ -342,15 +369,15 @@ export type GateConfig = {
   /** The stack supervisor's socket (#659); absent outside the stack, so the admin routes answer 503. */
   supervisorSocketPath?: string
   /**
-   * Where Headroom answers for the buckets that set `headroomProxy` (#1056): loopback TCP or a
-   * Unix socket, never another host, or `gateConfig` throws. Unused by buckets without it.
+   * Where the owner's own Headroom answers (ADR 0012): loopback TCP or a Unix socket, never
+   * another host, or `gateConfig` throws. Absent, calls go straight to the provider.
    */
-  headroom?: HeadroomAddress
+  headroom?: HeadroomAddress | undefined
   /** The owner's pinned password manager commands (ADR 0021); a manager without one is off. */
   passCommands?: PassCommands
   /** The Bitwarden server `bws` signs in to; absent for Bitwarden's own. */
   bitwardenServerUrl?: string
-  /** The gate vault the Admin page's connector secret routes seal into (#661). */
+  /** The gate vault the web app's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /**
    * The remote assistant relay the gate dials out to (#1186, ADR 0018): its loopback agent port
@@ -378,6 +405,8 @@ export type GateConfig = {
   calendarTracker?: CalendarTracker
   /** Overrides the stored attendees reader for policy (#168, #290). */
   storedAttendees?: StoredAttendees
+  /** The mailboxes an inbox can be cleared in. Defaults to Proton and Gmail, where configured. */
+  sorters?: readonly MailSorter[]
 }
 
 /** `stdin`: the gate reads its keychain passphrase from stdin at start (#821). */
@@ -833,6 +862,9 @@ export async function runGate(
   secureDatabase(controlDbPath)
   const db: DatabaseSync = openControlDb(controlDbPath)
   secureDatabase(controlDbPath)
+  // Before anything can be approved or run: what waited in a backup may have run since.
+  const restored = settleRestored(db)
+  if (restored !== undefined) log("database_restored", { letGo: restored })
   if (config.googleDailyRequests !== undefined)
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
@@ -882,8 +914,12 @@ export async function runGate(
   let helperCopy: FileHelperCopy | undefined
   const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
+  let standIns: StandIns | undefined
+  let lapses: LapseSweep | undefined
+  let outages: OutageWatch | undefined
   let clean: CleanStore | undefined
   let cleanSweep: NodeJS.Timeout | undefined
+  let mailSorts: MailSorts | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -900,6 +936,25 @@ export async function runGate(
       ...APPLE_WRITERS,
       MESSAGES_WRITER,
     ]
+    const sorters = config.sorters ?? [
+      ...(config.bridge === undefined
+        ? []
+        : [
+            createProtonSorter({
+              config: config.bridge.config,
+              vault: openVault(config.bridge.vault),
+            }),
+          ]),
+      ...(config.gmail === undefined
+        ? []
+        : [
+            createGmailSorter({
+              db,
+              vault: openVault(config.gmail.vault),
+              clientId: config.gmail.clientId,
+            }),
+          ]),
+    ]
     const overlayErrors = startGate(
       db,
       {
@@ -908,7 +963,8 @@ export async function runGate(
         allowedRoots: [],
         ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
         storedAttendees,
-        hasWriter: writerLookup(writers),
+        storedStart: createStoredStartReader(tracker),
+        hasWriter: writerLookup(writers, sorters),
       },
       config.webAuthn
     )
@@ -1100,6 +1156,19 @@ export async function runGate(
             config.messagesReader.socketPath,
             config.messagesReader.ownerUid
           )
+    const conversation = conversationCheck(db, {
+      ...(gmailOptions === undefined
+        ? {}
+        : { [GMAIL_CONNECTOR]: gmailConversation(gmailOptions) }),
+      ...(mail === undefined
+        ? {}
+        : { [PROTON_CONNECTOR]: bridgeConversation(mail) }),
+      ...(messages === undefined
+        ? {}
+        : {
+            [MESSAGES_CONNECTOR]: messagesConversation(db, messages),
+          }),
+    })
     const probes: ConnectorProbes = {
       ...readProbes,
       ...(config.appleHelper === undefined
@@ -1194,6 +1263,26 @@ export async function runGate(
             onUnreachable: (host) => log("proton_drive_unreachable", { host }),
           })
     const driveReader = drive
+    // Without this table hidden people are only hidden, so a file it can't open stops nothing.
+    if (secretVault !== undefined)
+      try {
+        standIns = openStandIns({
+          path: join(config.dataDir, STAND_INS_DB_FILE),
+          vault: secretVault,
+        })
+      } catch {
+        log("stand_ins_unavailable")
+      }
+    const hiddenPeople = standIns
+    const findKey = (vendor: InferenceVendor) =>
+      vendorKey(
+        {
+          db: gate.db,
+          ...(secretVault === undefined ? {} : { vault: secretVault }),
+          ...(pass === undefined ? {} : { pass }),
+        },
+        vendor
+      )
     // The cleaner is a convenience: a file it can't open leaves it off, and the gate still starts.
     if (secretVault !== undefined)
       try {
@@ -1215,33 +1304,33 @@ export async function runGate(
           log("clean_sweep_failed")
         }
       }, CLEAN_SWEEP_MS).unref()
-    const inference = createRemoteInference({
+    const outside = createOutsideInference({
       db: gate.db,
-      vendorKey: (vendor) =>
-        vendorKey(
-          {
-            db: gate.db,
-            ...(secretVault === undefined ? {} : { vault: secretVault }),
-            ...(pass === undefined ? {} : { pass }),
-          },
-          vendor
-        ),
-      ...(secretVault === undefined ? {} : { vault: secretVault }),
+      vendorKey: findKey,
       sensitivity: () => gate.policy.sensitivity,
-      headroom: config.headroom ?? headroomAddress({}),
+      headroom: config.headroom,
       log,
     })
+    const messagesScripts = runsMessagesScripts(config)
+    const messagesSendingCheck = messagesScripts
+      ? createSendingCheck(gate.db)
+      : undefined
     const state = () => ({
-      inference,
+      vendorKey: findKey,
+      outside,
       probes,
+      conversation,
       ...(messages === undefined ? {} : { messages }),
+      ...(messagesSendingCheck === undefined ? {} : { messagesSendingCheck }),
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       ...(bridge === undefined ? {} : { bridge }),
       ...(pass === undefined ? {} : { pass }),
       passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
+      ...(hiddenPeople === undefined ? {} : { standIns: hiddenPeople }),
       ...(cleanStore === undefined ? {} : { clean: cleanStore }),
+      ...(mailSorts === undefined ? {} : { mailSorts }),
       fileHelper: nativeFiles,
       files: fileReads,
       assistantSurfaces: config.assistant?.surfaces ?? [],
@@ -1285,10 +1374,13 @@ export async function runGate(
     const appleTransport = createAppleTransport(appleRunner)
     const messagesTransport = createMessagesTransport({
       bridge: sessionBridge,
-      direct: directSenderFor(config),
+      direct: messagesScripts ? directMessagesSender() : undefined,
       reader: messages,
-      allowlist: () => approvedMessagesAllowlist(db).conversations,
+      allowlist: () => approvedMessagesAllowlist(db),
     })
+    const recheck = (id: string) =>
+      recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+    mailSorts = createMailSorts({ db, sorters, now, recheck, log })
     const executor = createExecutor(
       db,
       writers,
@@ -1309,12 +1401,14 @@ export async function runGate(
                   : Promise.reject(
                       new Error("no write transport for connector")
                     ),
-      nativeFiles
+      nativeFiles,
+      conversation,
+      mailSorts
     )
     const execute = (id: string) => executor.execute(id)
     // The owner is waiting on these: a decision or a retry.
     const executeApproved = async (id: string) => {
-      await recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+      await recheck(id)
       return execute(id)
     }
     // The data plane and the assistant run only what needs no approval, and drop its result.
@@ -1328,6 +1422,9 @@ export async function runGate(
         return changes && notifier?.notifyManyChanges(changes)
       }
     )
+    const executeLeftOver = executeUnasked(db, execute, (outcome) =>
+      notifier?.notifyExecution(outcome)
+    )
     onConnectorStopped(db, () => {
       void notifier?.notifyConnectorStopped().catch(() => undefined)
     })
@@ -1337,12 +1434,7 @@ export async function runGate(
       assistantWork = createAssistantWork({
         access: (asOf) => {
           const { db: current, policy } = state()
-          const mails = mailsSentUnasked(current)
-          return workAccess(
-            accessState(current).layers,
-            sensitiveWords(policy.sensitivity),
-            mails === undefined ? undefined : { asOf, mails }
-          )
+          return accessInForce(current, policy.sensitivity, asOf)
         },
       })
     const dataPlaneRoutes = dataPlaneHandler(
@@ -1403,9 +1495,14 @@ export async function runGate(
         prepare: prepareSecrets,
         log,
       })
+      // A batch the last run of the gate did not finish goes on now, and nobody waits for a reply.
+      if (!policyPending()) mailSorts?.resume(executeLeftOver)
     }
     // The checkpoint may have verified while the gate was still starting.
     if (checkpoint?.denied() === undefined) onVerified()
+    // Only once the gate runs: a start that fails has to stay part of the time eido was away.
+    const watch = startOutageWatch({ db, now: () => now().getTime(), log })
+    outages = watch
     // The remote assistant link (#1186): outbound to the relay's loopback agent port only. Its
     // reads run through the data-plane routes in process. The connection is one party, and what it
     // is offered, gets and may do follows the owner's access rules (ADR 0023), read live.
@@ -1444,19 +1541,32 @@ export async function runGate(
                       },
                     }),
               }),
+            ...(current.messages === undefined
+              ? {}
+              : { messages: current.messages }),
             ...(assistantWork === undefined ? {} : { work: assistantWork }),
             now: () => now().getTime(),
           }
         },
+        // While the keychain is locked nobody can be told apart, and a call goes on without it.
+        people: async () =>
+          hiddenPeople?.reader(REMOTE_ASSISTANT).catch(() => undefined),
       })
       assistantAgent = startAssistantAgent({
         setting: config.assistant,
         token: () => vault.get(ASSISTANT_TOKEN_KEY),
         handle: server.handle,
         toolsFingerprint: server.fingerprint,
+        onLink: watch.relay,
         log,
       })
     }
+    lapses = startLapseSweep({
+      db,
+      now: () => now().getTime(),
+      check: conversation,
+      log,
+    })
     log("started", {
       socket: config.socketPath,
       controlSocket: config.controlSocketPath,
@@ -1471,9 +1581,12 @@ export async function runGate(
       settings: (config.settingNames ?? []).join(","),
     })
   } catch (error) {
+    outages?.stop()
+    await lapses?.stop()
     await assistantAgent?.stop()
     assistantWork?.stop()
     notifier?.close()
+    await mailSorts?.close()
     await egressProxy?.close()
     await Promise.all(servers.filter((s) => s.listening).map(close))
     stopGate()
@@ -1482,6 +1595,7 @@ export async function runGate(
     await helperCopy?.remove()
     for (const copy of passCopies.values()) await copy.remove()
     drive?.close()
+    standIns?.close()
     clearInterval(cleanSweep)
     clean?.close()
     throw error
@@ -1492,9 +1606,14 @@ export async function runGate(
       ? {}
       : { egress: { port: egressProxy.port } }),
     close: async () => {
+      outages?.stop()
+      await lapses?.stop()
       await assistantAgent?.stop()
       assistantWork?.stop()
       notifier?.close()
+      // Before the database closes, so that it writes down where it is; after the notifier, since a
+      // batch that goes on at the next start is nothing to alert about.
+      await mailSorts?.close()
       await egressProxy?.close()
       await Promise.all(servers.map(close))
       stopGate()
@@ -1503,6 +1622,7 @@ export async function runGate(
       await helperCopy?.remove()
       for (const copy of passCopies.values()) await copy.remove()
       drive?.close()
+      standIns?.close()
       clearInterval(cleanSweep)
       clean?.close()
       log("stopped")

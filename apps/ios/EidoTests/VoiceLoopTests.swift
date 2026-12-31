@@ -43,6 +43,14 @@ struct VoiceLoopTests {
         #expect(t.ask.entries.map(\.question) == ["When is the invoice due?"])
     }
 
+    @Test("a spoken question says that it was spoken, so core asks no AI outside eido")
+    func saysSpoken() async throws {
+        let t = try Self()
+        await t.askAloud("When is the invoice due?")
+        #expect(await waitUntil { t.loop.state == .speaking })
+        #expect(askBodies(t.server.transport).map { $0["spoken"] as? Bool } == [true])
+    }
+
     @Test("the loop walks idle, listening, thinking, speaking and back to listening")
     func states() async throws {
         let gate = AsyncGate()

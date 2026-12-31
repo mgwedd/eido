@@ -1,6 +1,6 @@
 {
   "name": "proton-mail",
-  "version": 2,
+  "version": 3,
   "description": "Proton Mail through Proton Bridge: mail is read and written by the gate; core indexes it and proposes intents as the assistant identity.",
   "auth": {
     "type": "password",
@@ -104,6 +104,16 @@
       "reversibility": "reversible",
       "defaultTier": "approval",
       "intentKind": "email.trash",
+      "sensitivity": "sensitive",
+      "untrustedOutput": false,
+      "authScopes": ["bridge-password"]
+    },
+    {
+      "name": "sort",
+      "effect": "write",
+      "reversibility": "reversible",
+      "defaultTier": "approval",
+      "intentKind": "email.sort",
       "sensitivity": "sensitive",
       "untrustedOutput": false,
       "authScopes": ["bridge-password"]

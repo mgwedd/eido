@@ -211,7 +211,7 @@ describe("catalogRows", () => {
       connector: unknown,
     })
   })
-  test("every connector is set up in Connections, opened at it; Messages is set up on the Mac", () => {
+  test("every connector is set up in Connections, opened at it, and Messages in its own card", () => {
     expect(
       Object.fromEntries(
         catalogRows([]).map((row) => [row.id, row.setup?.href ?? null])
@@ -225,7 +225,7 @@ describe("catalogRows", () => {
       files: "/?open=connections&connector=files",
       things: "/?open=connections&connector=things",
       "apple-eventkit": "/?open=connections&connector=apple-eventkit",
-      messages: null,
+      messages: "/?open=messages",
     })
   })
 })

@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign } from "node:crypto"
+import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -8,6 +8,7 @@ import type { CoreApi } from "./api/index"
 import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
 import type { InferenceQueue } from "./inference/queue"
+import { purgeSourceRef } from "./index/purge"
 import { startStubModelServer } from "./inference/stub-server"
 import { fakeGate } from "./propose/propose.test-support"
 import type { StubModelServer, StubReply } from "./inference/stub-server"
@@ -16,8 +17,8 @@ import {
   CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
   dataPlaneConfig,
   runDataPlane,
-  serveDataPlane,
 } from "./main"
+import { ownerFetch, serveSignedIn } from "./api/session.test-support"
 import type { DataPlane } from "./main"
 
 // The chat over the whole data plane: what a question waits for, what a stop leaves behind, and
@@ -134,7 +135,7 @@ async function serve(
     nextCursor: "{}",
   })
   markLookedThrough(plane.db, "a".repeat(64))
-  api = await serveDataPlane(plane, config.api)
+  api = await serveSignedIn(plane, config.api)
 }
 
 function post(
@@ -142,7 +143,9 @@ function post(
   body: unknown,
   headers: Record<string, string> = {}
 ): Promise<Response> {
-  return fetch(`http://127.0.0.1:${String(api.port)}${path}`, {
+  // A cookie of the caller's own, such as a role's, decides who is asking.
+  const send = headers["cookie"] === undefined ? ownerFetch : fetch
+  return send(`http://127.0.0.1:${String(api.port)}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
@@ -215,6 +218,55 @@ describe("a question over the data plane", () => {
     expect(events).not.toContain("inference.fallback_local")
     expect(events).not.toContain("request.failed")
   }, 30_000)
+
+  it.each<[string, string | null]>([
+    ["removed", null],
+    ["edited", "The invoice is not paid yet."],
+  ])(
+    "keeps no answer from a text that was %s while it was written, and says that it could not answer",
+    async (_change, body) => {
+      await serve([SEARCH, "Paid [M1]."])
+      const write = (words: string) => {
+        const sha256 = createHash("sha256").update(words).digest("hex")
+        const sourceRef = "text-1"
+        ingestBatch(plane.db, {
+          connector: "messages",
+          stream: "messages",
+          documents: [
+            {
+              sha256,
+              source: "messages",
+              sourceRef,
+              mime: "application/x-eido-message",
+              entityId: "entity-test",
+              body: words,
+              occurredAt: "2030-01-05T00:00:00.000Z",
+            },
+          ],
+          heads: [{ source: "messages", sourceRef, sha256 }],
+          nextCursor: "{}",
+        })
+      }
+      write("I paid the invoice, the invoice is done.")
+      const store = plane.conversation
+      if (store === undefined) throw new Error("no conversation store")
+      const append = store.appendTurn.bind(store)
+      vi.spyOn(store, "appendTurn").mockImplementation((...turn) => {
+        // A sync that was first in the queue of writes.
+        if (turn[1].role === "assistant")
+          if (body === null) purgeSourceRef(plane.db, "messages", "text-1")
+          else write(body)
+        return append(...turn)
+      })
+      const question = "Is the invoice paid?"
+      const response = await post("/ask", { question }, STREAM)
+      const text = await response.text()
+      expect(text).toContain("event: error")
+      expect(text).not.toContain("event: final")
+      expect(turns()).toEqual([["user", question]])
+    },
+    30_000
+  )
 
   it("stopped once a change reached the gate, stores the answer that says so and sends it", async () => {
     const todo = (title: string) => ({
@@ -427,7 +479,8 @@ describe("a question over the data plane", () => {
       reply: { deltas: [text], hang: true, onFirstChunk: () => writing() },
     }
   }
-  const open = () => fetch(`http://127.0.0.1:${String(api.port)}/conversations`)
+  const open = () =>
+    ownerFetch(`http://127.0.0.1:${String(api.port)}/conversations`)
 
   it("a question cuts off the summary being written ahead of it, and writes it itself", async () => {
     const early = endless('{"summary')
@@ -448,7 +501,6 @@ describe("a question over the data plane", () => {
 
   it("the local model reads what every question begins with when the app opens, once", async () => {
     await serve([".", ".", ".", ".", "."])
-    const routed = vi.spyOn(plane, "getInferenceQueue")
     expect((await open()).status).toBe(200)
     await vi.waitFor(() => expect(model.completions()).toHaveLength(5), {
       timeout: 10_000,
@@ -457,14 +509,12 @@ describe("a question over the data plane", () => {
     await open()
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(model.completions()).toHaveLength(5)
-    // Never through the owner's routes, which can lead off the Mac.
-    expect(routed).not.toHaveBeenCalled()
   }, 30_000)
 
   it("a list that was asked for wrongly has the model read nothing", async () => {
     await serve([])
     const wrong = `http://127.0.0.1:${String(api.port)}/conversations?limit=x`
-    expect((await fetch(wrong)).status).toBe(422)
+    expect((await ownerFetch(wrong)).status).toBe(422)
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(model.completions()).toHaveLength(0)
   }, 30_000)
@@ -511,7 +561,7 @@ describe("what the owner told eido", () => {
   const kept = (words = MEMORY, asks = false) =>
     JSON.stringify({ items: [{ words, replaces: null }], asks })
   const memories = async (path = "", method = "GET", body?: unknown) =>
-    fetch(`http://127.0.0.1:${String(api.port)}/memories${path}`, {
+    ownerFetch(`http://127.0.0.1:${String(api.port)}/memories${path}`, {
       method,
       ...(body === undefined
         ? {}
@@ -567,6 +617,30 @@ describe("what the owner told eido", () => {
     expect(plane.memories?.list()).toEqual([])
     await (await post("/ask", { question, typed: true }, STREAM)).text()
     expect(plane.memories?.list()).toHaveLength(1)
+  }, 30_000)
+
+  it("invariant: is said to be kept, with nothing quoted from a text that went meanwhile", async () => {
+    await serve([kept("I like tea", true), SEARCH, "Paid [M1]."])
+    const store = plane.conversation
+    if (store === undefined) throw new Error("no conversation store")
+    const append = store.appendTurn.bind(store)
+    vi.spyOn(store, "appendTurn").mockImplementation((...turn) => {
+      if (turn[1].role === "assistant")
+        purgeSourceRef(plane.db, "gmail", "gm-1")
+      return append(...turn)
+    })
+    const response = await post("/ask", {
+      question: "Remember that I like tea. Is the invoice paid?",
+      typed: true,
+    })
+    const answer: unknown = await response.json()
+    expect(answer).toMatchObject({
+      answer:
+        "I’ll remember that. I couldn’t answer the rest. Please ask it again.",
+      citations: [],
+      remembered: [{ text: "I like tea" }],
+    })
+    expect(JSON.stringify(answer)).not.toContain("Paid")
   }, 30_000)
 
   const SUMMARY = JSON.stringify({ summary: "They spoke of boats." })

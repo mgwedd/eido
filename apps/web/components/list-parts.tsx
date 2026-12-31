@@ -130,10 +130,13 @@ export function CardFoot({ children }: { children: React.ReactNode }) {
 export function LoadMore({
   more,
   hasNext,
+  label = "Load more",
   onLoadMore,
 }: {
   more: "idle" | "loading" | "error"
   hasNext: boolean
+  /** What the button says when more than its place tells what comes: "All 12 senders". */
+  label?: string
   onLoadMore: () => void
 }) {
   return (
@@ -148,7 +151,7 @@ export function LoadMore({
           disabled={more === "loading"}
           onClick={onLoadMore}
         >
-          {more === "loading" ? "Loading more…" : "Load more"}
+          {more === "loading" ? "Loading more…" : label}
         </Button>
       ) : null}
     </>

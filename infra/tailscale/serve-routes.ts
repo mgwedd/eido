@@ -1,7 +1,7 @@
 // The `tailscale serve` edge for Eido (ADR 0004, #178). Eido gets its own HTTPS port on the
 // node's *.ts.net name and three routes on it, each to a loopback target:
 //   /          -> Next (shell, service worker, manifest)
-//   /api/core  -> core's API (no auth; tailnet trusted)
+//   /api/core  -> core's API (checks the sign-in itself, ADR 0010)
 //   /api/gate  -> the gate's phone listener (passkey session)
 // Nothing on any other serve port is read for the route check, changed or removed: other apps
 // on the same host keep their own ports. Funnel must stay off for Eido's port.

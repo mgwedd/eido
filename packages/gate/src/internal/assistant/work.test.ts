@@ -1,12 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { CLOSED_RULES, validateGateAssistantWorkPoll } from "@eido/schemas"
 import { MAX_BODY_BYTES } from "../http"
 import type { GateRequest, Reply } from "../http"
 import {
+  AWAY_AFTER_MS,
   createAssistantWork,
   MAX_ANSWER_BYTES,
   MAX_PENDING,
   MAX_PENDING_ASKS,
+  MAX_PENDING_CHANGES,
   MAX_TEXTS_BYTES,
   workAccess,
   WorkUnavailable,
@@ -82,6 +84,15 @@ const ASK: WorkJob = {
   layers: [{ edition: 1, dial: 0, groups: [], lines: [] }],
 }
 
+const CHANGES: WorkJob = {
+  kind: "changes",
+  areas: [{ area: "email" }],
+  days: 30,
+  limit: 50,
+  party: "claude",
+  layers: [CLOSED_RULES],
+}
+
 describe("the owner's rules on each poll", () => {
   const layers = [{ edition: 1, dial: 2, groups: [], lines: [] }]
 
@@ -139,6 +150,32 @@ describe("the owner's rules on each poll", () => {
     expect((await waiting).body).toEqual({ jobs: [] })
   })
 
+  it("name the choice of conversations in force, and wake core for another one", async () => {
+    let messages: string | undefined = "a".repeat(64)
+    const work = createAssistantWork({
+      pollWaitMs: 60_000,
+      access: () =>
+        workAccess(
+          layers,
+          { terms: {}, flags: [] },
+          messages === undefined ? {} : { messages }
+        ),
+    })
+    const heard = async () => {
+      const reply = await routed(work, request("GET", "/assistant/work"))
+      const checked = validateGateAssistantWorkPoll(reply.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value.access
+    }
+    expect((await heard())?.messages).toBe(messages)
+    messages = "b".repeat(64)
+    expect((await heard())?.messages).toBe(messages)
+    // One that does not verify is not named, and then core gives no text.
+    messages = undefined
+    expect(await heard()).toEqual({ layers, terms: [], patterns: [] })
+    work.stop()
+  })
+
   it("say since when they hold each time, and wake core only for another mail", async () => {
     const asked: string[] = []
     const mails: { at: string; ref: string }[] = []
@@ -149,7 +186,7 @@ describe("the owner's rules on each poll", () => {
         return workAccess(
           layers,
           { terms: {}, flags: [] },
-          { asOf, mails: [...mails] }
+          { unasked: { asOf, mails: [...mails] } }
         )
       },
     })
@@ -216,12 +253,19 @@ describe("the size of an answer", () => {
       items: [{ id: "m1", version: "v1", part: "every", cap: 0, hide: [] }],
     })
     await answered(REPLIES)
-    expect(limits).toEqual([MAX_TEXTS_BYTES, MAX_ANSWER_BYTES])
+    await answered(CHANGES)
+    await answered({ kind: "sources" })
+    expect(limits).toEqual([
+      MAX_TEXTS_BYTES,
+      MAX_ANSWER_BYTES,
+      MAX_TEXTS_BYTES,
+      MAX_ANSWER_BYTES,
+    ])
     const longest = JSON.stringify({
       items: Array.from({ length: 20 }, () => ({
         id: "\u0001".repeat(200),
         who: "\u0001".repeat(300),
-        names: Array<string>(60).fill("\u0001".repeat(200)),
+        names: Array<string>(120).fill("\u0001".repeat(200)),
         when: "\u0001".repeat(40),
         about: "\u0001".repeat(500),
         text: "\u0001".repeat(40_000),
@@ -304,6 +348,24 @@ describe("assistant work channel", () => {
       "ask",
       "ask",
       "reply_tracking",
+    ])
+    work.stop()
+    await Promise.all([...asks, other])
+  })
+
+  it("refuses a third catch-up request, but still takes other jobs", async () => {
+    const work = broker()
+    const asks = Array.from({ length: MAX_PENDING_CHANGES }, () =>
+      work.ask(CHANGES).catch(() => undefined)
+    )
+    await expect(work.ask(CHANGES)).rejects.toThrow(
+      "too many catch-up requests wait"
+    )
+    const other = work.ask({ kind: "sources" }).catch(() => undefined)
+    expect((await poll(work)).map((entry) => entry.job.kind)).toEqual([
+      "changes",
+      "changes",
+      "sources",
     ])
     work.stop()
     await Promise.all([...asks, other])
@@ -429,4 +491,52 @@ describe("assistant work channel", () => {
   ])("leaves %s %s to the other routes", (method, path) => {
     expect(broker().route(request(method, path))).toBeUndefined()
   })
+})
+
+describe("a job for a core that may be away", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const sources = (work: AssistantWork) =>
+    work.ask({ kind: "sources" }, { timeoutMs: 5_000, unlessAway: true })
+
+  it("waits for core just after the gate started, and fails at once when none has come", async () => {
+    vi.useFakeTimers()
+    const work = broker()
+    vi.setSystemTime(Date.now() + AWAY_AFTER_MS)
+    const early = sources(work)
+    const [job] = await poll(work)
+    const answered = await routed(
+      work,
+      request("POST", `/assistant/work/${job?.id ?? ""}`, '{"sources":[]}')
+    )
+    expect(answered.status).toBe(200)
+    expect(await early).toEqual({ sources: [] })
+    vi.setSystemTime(Date.now() + AWAY_AFTER_MS + 1)
+    await expect(sources(work)).rejects.toThrow("core is away")
+    // Other jobs still wait for it, as they did.
+    const patient = work.ask(REPLIES)
+    expect((await poll(work)).map(({ job: { kind } }) => kind)).toEqual([
+      "reply_tracking",
+    ])
+    work.stop()
+    await expect(patient).rejects.toThrow("the gate is stopping")
+  }, 30_000)
+
+  it("knows core by a poll that waits, however long, and by when the last one ended", async () => {
+    vi.useFakeTimers()
+    const work = broker(3 * AWAY_AFTER_MS)
+    const waiting = poll(work)
+    await vi.advanceTimersByTimeAsync(2 * AWAY_AFTER_MS)
+    const asked = sources(work)
+    expect((await waiting).map(({ job: { kind } }) => kind)).toEqual([
+      "sources",
+    ])
+    // It took the job and went: the job ends at its own time.
+    const late = expect(asked).rejects.toThrow("did not answer in time")
+    await vi.advanceTimersByTimeAsync(5_000)
+    await late
+    await vi.advanceTimersByTimeAsync(AWAY_AFTER_MS)
+    await expect(sources(work)).rejects.toThrow("core is away")
+  }, 30_000)
 })

@@ -65,7 +65,7 @@ describe("a reply prepared with memories", () => {
     const model = scriptedModel([reply("Hello Cleo, yes.")])
     await run(model, knows(RHYME, DANA, SHORT))
     expect(model.prompts[0]).toContain(
-      "\n- Write my mails in rhyme\n- Keep my mails short\n\nThe owner is Bram Oster."
+      "\n- Write my mails in rhyme\n- Keep my mails short\n\nIt is now Friday, March 1, 2030, 12:00 PM (Etc/UTC).\nThe owner is Bram Oster."
     )
     expect(model.requests[0]?.onMac).toBe(true)
     expect(shown().state).toBe("ready")

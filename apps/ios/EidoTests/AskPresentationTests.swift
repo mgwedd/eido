@@ -94,6 +94,39 @@ struct AskPresentationTests {
         try JSONDecoder().decode(AskAnswer.self, from: Data(json.utf8))
     }
 
+    private static func body(
+        status: String = "answered", tags: [String] = ["M1"], readers: String
+    ) -> String {
+        let citations = tags.map {
+            #"{"tag":"\#($0)","documentId":"d","source":"mail","sourceRef":"r","injectionSuspected":false}"#
+        }.joined(separator: ",")
+        return #"""
+        {"status":"\#(status)","answer":"Friday.","citations":[\#(citations)],"coverage":{"searched":1,"matched":1,"readInFull":1,"label":"label"},"figures":[],"possiblyTruncated":false\#(readers)}
+        """#
+    }
+
+    @Test("an answer says who read the owner's items, in the web app's words", arguments: [
+        ("", "Written on your Mac"),
+        (#","alsoAsked":[{"party":"openai","items":3}]"#, "OpenAI was sent 3 items. Your Mac wrote this answer."),
+        (#","readBy":{"party":"anthropic","items":1,"model":"example-1"}"#, "Anthropic read 1 item for this answer."),
+        (
+            #","readBy":{"party":"anthropic","items":3},"alsoAsked":[{"party":"lumo","items":2},{"party":"apple","items":4}]"#,
+            "Anthropic read 3 items for this answer. Proton Lumo was sent 2 and Apple’s model 4 too."
+        ),
+        (#","readBy":{"party":"new-one","items":2}"#, "new-one read 2 items for this answer."),
+    ])
+    func readers(json: String, expected: String) throws {
+        #expect(AskPresentation.readers(of: try decode(Self.body(readers: json))) == expected)
+    }
+
+    @Test("an answer that names no item says nothing, and one that was refused never says the Mac wrote it")
+    func readersWithoutAnAnswer() throws {
+        #expect(AskPresentation.readers(of: try decode(Self.body(tags: [], readers: ""))) == nil)
+        let refused = Self.body(
+            status: "refused", tags: [], readers: #","alsoAsked":[{"party":"openai","items":3}]"#)
+        #expect(AskPresentation.readers(of: try decode(refused)) == "OpenAI was sent 3 items.")
+    }
+
     private static func body(route: String?) -> String {
         let routeJSON = route.map { #","route":\#($0)"# } ?? ""
         return #"""

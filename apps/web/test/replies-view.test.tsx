@@ -712,7 +712,7 @@ describe(SEND, () => {
       })
     )
     await openRow("Avery Quinn")
-    expect(page.text()).toContain(`To ${TEXT}`)
+    expect(page.text()).toContain(`To Avery Quinn ${TEXT}`)
     await page.press(SEND)
     await shows(`Sent to ${TEXT}.`)
     expect(server.to(PROPOSE)[0]?.body).toMatchObject({ obligationId: 31 })
@@ -804,6 +804,31 @@ describe("a reply the gate already holds", () => {
       () => page.el().querySelector("textarea") !== null,
       "never back to writing"
     )
+  })
+
+  test("one that lapsed says why and is the owner's to write again", async () => {
+    await card({
+      ...held("pending"),
+      [NONCE]: Response.json(
+        { code: "lapsed", message: "The conversation moved on." },
+        { status: 409 }
+      ),
+      [HISTORY]: {
+        intentId: "i-1",
+        entries: [
+          {
+            at: "2026-10-18T09:00:00.000Z",
+            from: "pending",
+            to: "rejected",
+            actor: "system",
+            reason: "lapsed_moved_on",
+          },
+        ],
+      },
+    })
+    await openRow("Kai Mercer")
+    await shows("Lapsed. The conversation moved on. Nothing was done.")
+    expect(field().value).not.toBe("")
   })
 
   test("a saved draft says so and leads to it", async () => {

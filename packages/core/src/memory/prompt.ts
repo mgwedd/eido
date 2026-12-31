@@ -3,7 +3,7 @@ import { normalizeMaterial } from "../inference/fence"
 import { meaningfulWords } from "./words"
 import type { KnownMemories } from "./types"
 
-// How memories get into a prompt (ADR 0026). They are the owner's own words, so they are trusted
+// How memories get into a prompt (ADR 0027). They are the owner's own words, so they are trusted
 // text and not a material block. Every request that holds them sets `onMac`. Which of them are
 // used depends on their age alone, or on the owner's own question: never on a mail, a page or any
 // other text somebody else wrote, or a sender could pull one into a reply.

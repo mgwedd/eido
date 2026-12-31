@@ -8,7 +8,8 @@ import {
 } from "../executor"
 import { readsAsWritten } from "../mail-read-back"
 import type { WrittenMail } from "../mail-read-back"
-import { sentFromApproved } from "../mail-send"
+import { NothingSentError, sentFromApproved, threadHeaders } from "../mail-send"
+import { NOT_AS_WRITTEN_REASON } from "../settled-reasons"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -22,7 +23,7 @@ import type {
   ProtonBridge,
 } from "./bridge"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./config"
-import { BridgeError } from "./errors"
+import { BridgeError, BridgeNotOpenedError } from "./errors"
 import { executeCalendarIntent, type ExecuteCalendarOptions } from "./calendar"
 
 // The executor's writers and transport for Proton Bridge (#195). Each approved (or auto-tier)
@@ -191,7 +192,7 @@ function copies(args: {
 /** Refuses, before anything is sent, a message that would not arrive as it was approved. */
 async function checkWritten(mail: WrittenMail): Promise<void> {
   if (!(await readsAsWritten(mail)))
-    throw new WriteRefusedError("not_as_written")
+    throw new WriteRefusedError(NOT_AS_WRITTEN_REASON)
 }
 
 async function draft(
@@ -261,6 +262,7 @@ async function run(
         ...copies(args),
         subject: args.subject,
         text: args.body,
+        ...threadHeaders(intent.answers),
       })
       if (draftRef !== undefined) {
         const { moved } = await bridge.moveToTrash([draftRef])
@@ -332,5 +334,28 @@ export function bridgeTransport(
   bridge: ProtonBridge,
   options?: ExecuteCalendarOptions
 ): WriteTransport {
-  return async (request) => run(bridge, bridgeIntent(request), options)
+  return async (request) => {
+    let wrote = false
+    const writing = async <R>(write: Promise<R>): Promise<R> => {
+      const result = await write
+      wrote = true
+      return result
+    }
+    try {
+      return await run(
+        {
+          ...bridge,
+          send: (mail) => writing(bridge.send(mail)),
+          appendDraft: (raw) => writing(bridge.appendDraft(raw)),
+          moveToTrash: (refs) => writing(bridge.moveToTrash(refs)),
+        },
+        bridgeIntent(request),
+        options
+      )
+    } catch (error) {
+      throw error instanceof BridgeNotOpenedError && !wrote
+        ? new NothingSentError(error)
+        : error
+    }
+  }
 }

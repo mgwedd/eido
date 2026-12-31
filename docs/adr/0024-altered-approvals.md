@@ -1,7 +1,7 @@
 # 0024: A copy of what was approved is kept, so an altered change can be shown and approved again
 
 Status: accepted (#1466). Built: `packages/gate/src/internal/altered-approval.ts`.
-Related: ADR 0001, 0005, 0008, 0019, 0023. Behaviour: [Gate executor](../gate-executor.md#altered-after-it-was-approved).
+Related: ADR 0001, 0005, 0008, 0019, 0023, 0025. Behaviour: [Gate executor](../gate-executor.md#altered-after-it-was-approved).
 
 ## Context
 
@@ -20,6 +20,7 @@ The gate stores one payload and its signed hash for each intent. When the stored
 9. **A record that was altered closes, and never opens.** What the owner answered before is read from stored emails, so an altered one must not quietly drop out of it (`packages/gate/src/internal/assistant/email-rules.ts`):
    - An approved email that was altered may have been the one that called a domain personal. So it ends every answer that called a domain a business before it, and a card from before it cannot bring one back. Answers that said personal stay.
    - An email that was turned down, changed, sent, or discarded after it was altered, and of which neither the stored text nor the approved copy still matches its hash, may have been like the next one. For 30 days after it was decided (`ALTERED_RECORD_ASKS_MS`) every email waits, whoever it goes to and whatever its subject, and the card says "The record of an earlier email was altered, so eido asks about every email for a while." The exact same email is still known by its hash, with no limit of time.
+   - An email written with stand-ins is left out of all this, altered or not, as it is where nothing was altered: what became of it may not show in what happens to another (ADR 0025).
 
 ## No second send
 
@@ -35,12 +36,14 @@ Another run may still hold the claim, for a file change retried after an unknown
 
 The resend check does not rest on that alone. It also refuses when a claim or a result is recorded, when the audit log's last word on the claim is that it was taken (it is given up only when nothing was sent), and when the same change was proposed again since and waits, runs, ran or may have run. A failed one counts from its claim on, unless the owner said that it did not happen, and it is compared by its approved copy and signed hash too, since a row altered while its call is out fails as `changed_during_execution`.
 
+Where a remote assistant named people by their stand-ins, only a proposal in the same words counts as the same change, and the card warns the owner of any other: it sees what became of its proposal, and an end would confirm whom it guessed (ADR 0025, section 4).
+
 That last check is repeated, because the new intent can wait for days: when the owner approves it, where it ends as `already_again` in place of being approved, and in the transaction that claims it, where it fails with the same code before any call. The other proposal stays as it is, for the owner to decide.
 
 ## Consequences
 
 - The gate holds an approved payload twice until the write is done. The gate deletes no intent payloads today; if it ever does, the copy goes with them.
-- The new intent leaves out the altered row's note, sources and context pack, which no signature covers. Its injection warning is kept, and a warning that cannot be read refuses the resend. What the gate itself warns of in an email or a draft is worked out again from the approved text, as after an edit, never taken from the altered row. The altered card does not show such a warning, so it opens the new intent in "Waiting for you", where it is read before the passkey.
+- The new intent leaves out the altered row's note, sources and context pack, which no signature covers. Its injection warning is kept, and so is what it holds of stand-ins (ADR 0025). If either cannot be read, the resend is refused. What the gate itself warns of in an email or a draft is worked out again from the approved text, as after an edit, never taken from the altered row. The altered card does not show such a warning, so it opens the new intent in "Waiting for you", where it is read before the passkey.
 - Discarding an altered email deletes its copy, so nothing says any more who it was for, and every email waits for the 30 days. After them, an email in other words like one whose record was altered may go without asking when the rules let it.
 - A change approved before this has no copy, and neither has one that ran without asking. Both can only be discarded and asked for again.
 - Someone who can rewrite the whole database, the audit chain included, could still make a false copy pass as the approved one. They cannot send it: the owner reads it on the card and signs it, or does not.

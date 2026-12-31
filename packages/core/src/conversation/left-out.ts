@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 
-// Turns the transcript keeps and no model or search reads again (ADR 0026).
+// Turns the transcript keeps and no model or search reads again (ADR 0027).
 
 /** Holds for a row of `conversation_turns` that prompts, digests and the chat search may use. */
 export const TURN_IN_USE_SQL =

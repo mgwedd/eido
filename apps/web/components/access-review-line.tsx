@@ -8,7 +8,7 @@ import { Dot, ThingRow } from "@/components/things/marks"
 import { useAccessReview } from "@/hooks/use-access-review"
 import { thingHref } from "@/lib/things"
 
-/** Where the owner says which of the new defaults Claude gets. */
+/** Where the owner says which of the new defaults to allow, and for whom. */
 const REVIEW_HREF = thingHref("access", { review: "1" })
 
 /**
@@ -22,7 +22,7 @@ export function AccessReviewLine() {
     <div className="flex flex-col">
       <ThingRow
         mark={<Dot mark="waits" />}
-        title={<p>New defaults for Claude</p>}
+        title={<p>New defaults for {review.names}</p>}
       >
         <Link
           href={REVIEW_HREF}

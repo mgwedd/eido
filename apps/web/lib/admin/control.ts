@@ -132,8 +132,8 @@ export type SubmitOutcome<T> = GateOutcome<T> | { kind: "cancelled" }
 /**
  * Signs a checked prepared change with the passkey and sends it. `extra` is read only at send
  * time, so a secret is taken from its field at the last moment and never held in state. The
- * signed approval goes in `field`: `approval` for the connector routes, `authorization` for the
- * inference routes.
+ * signed approval goes in `field`: `approval` for the connector routes, `authorization` for a
+ * model's key and the signed settings.
  */
 export async function submitControl<T>(
   prepared: Pick<GateControlPrepared, "id" | "nonce" | "challenge">,

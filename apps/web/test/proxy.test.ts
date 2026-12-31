@@ -70,10 +70,24 @@ describe("proxy in passkey-only mode (AUTH0_DOMAIN unset)", () => {
       publicKeyRaw: jwk.x as string,
     }
     setWebSessionPublicKey(keys.publicKeyRaw)
+    gateSays(Response.json({ live: true }))
   })
+
+  /** Answers what the proxy asks the gate, or fails as a gate that is down does. */
+  const gate = vi.fn<typeof fetch>()
+  const gateSays = (answer: Response | Error) => {
+    gate.mockReset()
+    gate.mockImplementation(() =>
+      answer instanceof Error
+        ? Promise.reject(answer)
+        : Promise.resolve(answer.clone())
+    )
+    vi.stubGlobal("fetch", gate)
+  }
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.unstubAllGlobals()
     resetWebSessionPublicKey()
     vi.unstubAllEnvs()
   })
@@ -113,6 +127,39 @@ describe("proxy in passkey-only mode (AUTH0_DOMAIN unset)", () => {
       const response = await proxy(request(path, token))
       expect(response.headers.get("x-middleware-next")).toBe("1")
     }
+  })
+
+  it("invariant: sends a device whose session has ended to /unlock", async () => {
+    const token = mintWebSession(
+      { sub: "phone", role: "owner", iat: nowSec, exp: nowSec + 3600 },
+      keys.privateKey
+    )
+    gateSays(Response.json({ live: false }))
+    const response = await proxy(request("/queue?id=1", token))
+    expect(response.status).toBe(307)
+    const target = new URL(getRedirectUrl(response) ?? "")
+    expect(target.pathname).toBe("/unlock")
+    expect(target.searchParams.get("next")).toBe("/queue?id=1")
+    expect(target.searchParams.get("expired")).toBe("1")
+    const [url, init] = gate.mock.calls[0] ?? []
+    expect(url).toBe("http://127.0.0.1:8791/auth/web-session")
+    expect(new Headers(init?.headers).get("cookie")).toBe(
+      `eido_web_session=${token}`
+    )
+  })
+
+  it.each([
+    ["does not answer", new TypeError("fetch failed")],
+    ["answers with an error", new Response(null, { status: 502 })],
+    ["answers something else", Response.json({ live: "yes" })],
+  ])("still loads the page's shell when the gate %s", async (_how, answer) => {
+    const token = mintWebSession(
+      { sub: "phone", role: "owner", iat: nowSec, exp: nowSec + 3600 },
+      keys.privateKey
+    )
+    gateSays(answer)
+    const response = await proxy(request("/queue", token))
+    expect(response.headers.get("x-middleware-next")).toBe("1")
   })
 
   it("redirects to /unlock when the cookie is expired", async () => {
@@ -304,6 +351,13 @@ describe("proxy role assertion for core (#720)", () => {
       permissions: string[]
     }
   }
+
+  it("renews the owner's cookie on the way to a document's original", async () => {
+    sdk.session = withSub(owner)
+    const path = `/documents/${"a1".repeat(32)}/original`
+    const [cookie] = roleCookies(await proxy(request(path)))
+    expect(claimsOf(cookie!).role).toBe("owner")
+  })
 
   it("sets the owner's cookie on a page request", async () => {
     sdk.session = withSub(owner)

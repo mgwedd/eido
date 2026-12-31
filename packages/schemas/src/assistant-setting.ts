@@ -27,6 +27,7 @@ export const ASSISTANT_SURFACES = [
   "replies",
   "answers",
   "email",
+  "texts",
   "look",
 ] as const
 export type AssistantSurface = (typeof ASSISTANT_SURFACES)[number]

@@ -72,7 +72,7 @@ function transaction<T>(db: DatabaseSync, work: () => T): Promise<T> {
   })
 }
 
-/** The owner's memories (ADR 0026), and everything that goes with one when it goes. */
+/** The owner's memories (ADR 0027), and everything that goes with one when it goes. */
 export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
   const { db } = deps
   const now = (): string => (deps.now?.() ?? new Date()).toISOString()

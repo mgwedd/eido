@@ -14,6 +14,8 @@ import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import {
   controlApprovalChallenge,
+  controlRefusal,
+  endPreparedChanges,
   prepareControlApproval,
   withControlApproval,
 } from "../control-approvals"
@@ -27,7 +29,7 @@ import type { WebAuthnConfig } from "../webauthn"
 // naming the action and the vendor, the same ceremony as the connector secrets (#661,
 // connector-secrets.ts). Removing one only closes something, so it takes no passkey (ADR 0023).
 // The key is only in the request body: it goes to the gate vault and is never sent back, logged,
-// or hashed into an audit row. Core never sees it; only `proxy.ts` reads it, per call.
+// or hashed into an audit row. Core never sees it; `outside.ts` and `models.ts` read it, per call.
 
 export type InferenceKeyState = {
   db: DatabaseSync
@@ -164,15 +166,15 @@ export async function setVendorKey(
       config: state.webAuthn,
       request: authorization,
     })
-  } catch {
-    return REFUSED()
+  } catch (error) {
+    return controlRefusal(error, REFUSED())
   }
   await state.vault.set(vendorKeyEntry(vendor), key)
   const body: GateInferenceKeySaved = { vendor, action: "set" }
   return { status: 200, body }
 }
 
-/** Deletes the key from the vault. */
+/** Deletes the key from the vault, and ends a prepared change that would set it again. */
 export async function removeVendorKey(
   request: GateRequest,
   state: InferenceKeyState
@@ -183,6 +185,7 @@ export async function removeVendorKey(
   if (!checked.ok) return BAD_BODY("a vendor")
   if (state.vault === undefined) return NO_VAULT()
   const { vendor } = checked.value
+  endPreparedChanges(state.db, "policy.set", target(vendor))
   await state.vault.delete(vendorKeyEntry(vendor))
   audit(state.db, "inference.key.remove", vendor, "removed")
   const body: GateInferenceKeySaved = { vendor, action: "remove" }

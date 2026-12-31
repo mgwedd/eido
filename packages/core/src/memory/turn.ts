@@ -60,6 +60,11 @@ export interface TurnMemories {
    */
   queue: InferenceQueue
   /**
+   * Whether the question itself says a memory, so no AI outside eido may be asked it. An earlier
+   * turn that says one does not count: none of them is told what was said before.
+   */
+  saysMemory: boolean
+  /**
    * Links the question to the memories it says, and the answer to every memory it may hold words
    * of, just before it is stored under this id: those in its prompts, those the question or an
    * earlier turn says, and those it says it kept.
@@ -67,14 +72,15 @@ export interface TurnMemories {
   link: (answer: string, result: Pick<AskResult, "remembered">) => Promise<void>
 }
 
-/** The memories of one owner's chat turn (ADR 0026). */
+/** The memories of one owner's chat turn (ADR 0027). */
 export function turnMemories(deps: TurnMemoriesDeps): TurnMemories {
   const { store, queue, question, earlier, typed, signal } = deps
   // With their words as they are now: one that changes while the answer is written must not leave
   // an answer that rests on the old ones.
   let used: KnownMemories["memories"][number][] = memoriesOf(store, earlier)
   let asked = memoriesOf(store, [question])
-  const saysOne = used.length > 0 || asked.length > 0
+  const saysMemory = asked.length > 0
+  const saysOne = used.length > 0 || saysMemory
   const save = createRemember({
     store,
     turn: question.id,
@@ -101,6 +107,7 @@ export function turnMemories(deps: TurnMemoriesDeps): TurnMemories {
       ...(typed ? { remember } : {}),
     },
     queue: saysOne ? onMac(queue) : queue,
+    saysMemory,
     link: async (answer, { remembered = [] }) => {
       // It can have been stored just after a memory it says was deleted.
       await store.used(question.id, asked)

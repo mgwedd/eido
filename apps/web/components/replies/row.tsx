@@ -6,6 +6,8 @@ import { Button } from "@eido/ui/components/button"
 import { Note } from "@/components/replies/parts"
 import type { Closing } from "@/components/replies/use-closing"
 import { Dot, type Mark } from "@/components/things/marks"
+import { INJECTION_CHIP_LABEL } from "@/lib/injection"
+import type { TextGist } from "@/lib/replies/texts"
 import type { Channel } from "@/lib/replies/waiter"
 
 const CHANNELS = {
@@ -53,6 +55,49 @@ export function Group({
   )
 }
 
+/** The quiet line above rows that stand apart from the ones before them. */
+export function Divider({
+  id,
+  aside,
+  children,
+}: {
+  id: string
+  aside: React.ReactNode
+  children: string
+}) {
+  return (
+    <div className={`${LIST_CELL} flex min-h-11 items-center gap-2`}>
+      <h3 id={id} className="text-sm font-medium text-muted-foreground">
+        {children}
+      </h3>
+      {aside}
+    </div>
+  )
+}
+
+/** What a text conversation is about, and in words what is wrong with that. */
+export function Gist({ topic, detail, steered, outOfDate }: TextGist) {
+  return (
+    <>
+      <bdi className="line-clamp-2 [overflow-wrap:anywhere]">
+        {topic === null ? null : (
+          <span className="text-foreground">{topic}: </span>
+        )}
+        {detail}
+      </bdi>
+      {steered || outOfDate ? (
+        <span className="block">
+          {steered ? (
+            <span className="text-destructive">{INJECTION_CHIP_LABEL}</span>
+          ) : null}
+          {steered && outOfDate ? ", " : null}
+          {outOfDate ? "summary out of date" : null}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
 /** One conversation: a line that opens it in place, or beside the list when there is room. */
 export function ReplyRow({
   itemKey,
@@ -69,11 +114,12 @@ export function ReplyRow({
   failed,
   onToggle,
   onUndo,
+  action,
   children,
 }: {
   itemKey: string
   title: string
-  detail: string
+  detail: React.ReactNode
   unread: boolean
   /** How long, by when or how many, on the right. */
   aside: string | null
@@ -89,6 +135,8 @@ export function ReplyRow({
   failed: string | null
   onToggle: () => void
   onUndo: () => void
+  /** What can be done from the row while it is closed. */
+  action?: React.ReactNode
   /** The conversation, while it is open. */
   children: React.ReactNode
 }) {
@@ -131,9 +179,7 @@ export function ReplyRow({
                   </>
                 ) : null}
               </span>
-              <bdi className="line-clamp-1 text-sm [overflow-wrap:anywhere] text-muted-foreground">
-                {detail}
-              </bdi>
+              <span className="text-sm text-muted-foreground">{detail}</span>
             </span>
             <span className="flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground">
               {kind === undefined ? null : (
@@ -162,6 +208,7 @@ export function ReplyRow({
               Undo
             </Button>
           ) : null}
+          {open ? null : action}
         </div>
         {failed === null ? null : (
           <div className="pb-2">

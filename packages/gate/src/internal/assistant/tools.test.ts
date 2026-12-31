@@ -202,7 +202,9 @@ function withApple(): readonly ConnectorManifest[] {
 }
 
 describe("offeredTools", () => {
-  const every = [...new Set(ASSISTANT_TOOLS.map((tool) => tool.surface))]
+  const every = [
+    ...new Set(ASSISTANT_TOOLS.flatMap((tool) => tool.surface ?? [])),
+  ]
   const names = (surfaces: AssistantSurface[], party = "claude") => {
     const s = current ?? setup(withApple())
     current = s
@@ -232,18 +234,25 @@ describe("offeredTools", () => {
     current = setup(withApple())
     openRules(current.db, 1)
     expect(names(["things"])).toEqual([
+      "changes_since",
       "things_list",
       "things_due",
       "things_todo",
       "things_projects",
       "things_areas_tags",
     ])
-    expect(names(["calendar"])).toEqual(["calendar_events", "calendar_list"])
+    expect(names(["calendar"])).toEqual([
+      "changes_since",
+      "calendar_events",
+      "calendar_list",
+    ])
     expect(names(["calendar_busy"])).toEqual(["calendar_busy"])
-    expect(names(["reminders"])).toEqual(["reminders_list"])
+    expect(names(["reminders"])).toEqual(["changes_since", "reminders_list"])
     expect(names(["replies"])).toEqual(["reply_tracking"])
     expect(names(["answers"])).toEqual(["ask_local"])
-    expect(names(["look"])).toEqual(["look"])
+    expect(names(["look"])).toEqual(["look", "changes_since"])
+    // Texts are not set up on this Mac.
+    expect(names(["texts"])).toEqual([])
     expect(names(["proposals"])).toEqual([
       "proposal_status",
       "propose_things_todo",
@@ -256,6 +265,7 @@ describe("offeredTools", () => {
       "propose_reminder_complete",
       "propose_calendar_event",
       "propose_calendar_event_update",
+      "propose_group",
     ])
   })
 
@@ -269,7 +279,10 @@ describe("offeredTools", () => {
     )
   })
 
-  const opening = (lines: [area: string, see: number][]) => {
+  const opening = (
+    lines: [area: string, see: number][],
+    surfaces: AssistantSurface[] = ["answers"]
+  ) => {
     current = setup(withApple())
     const { db } = current
     signedAccess(db, {
@@ -281,8 +294,38 @@ describe("offeredTools", () => {
       })),
     })
     const access = { party: "claude", access: () => accessState(db) }
-    return offeredTools(db, ["answers"], access).map(advertisedDescription)
+    return offeredTools(db, surfaces, access)
+      .filter(({ tool }) => tool.namesAreas === true)
+      .map(advertisedDescription)
   }
+
+  it("offers the catch-up call for exactly the areas the tools it gathers read", () => {
+    const named = (
+      lines: [area: string, see: number][],
+      surfaces: AssistantSurface[]
+    ) => {
+      const [described] = opening(lines, surfaces)
+      current?.cleanup()
+      current = undefined
+      return described?.replace(/^.*open to you now: /, "")
+    }
+    const all: [string, number][] = [
+      ["email", 10],
+      ["money", 45],
+      ["calendar", 100],
+      ["todos", 100],
+    ]
+    expect(named(all, ["look", "things", "calendar"])).toBe(
+      "email, money, calendar, to-dos."
+    )
+    // Not past the ceiling on the Mac, nor through a tool that gives nothing at this level.
+    expect(named(all, ["look"])).toBe("email, money.")
+    expect(named(all, ["reminders"])).toBe("to-dos.")
+    expect(named([["calendar", 100]], ["calendar_busy", "things"])).toBe(
+      undefined
+    )
+    expect(named(all, ["status", "calendar_busy", "proposals"])).toBe(undefined)
+  })
 
   it("offers questions only where eido can answer from what is open, and names those areas", () => {
     // A payment is no document, so an answer never draws on one.
@@ -306,7 +349,7 @@ describe("offeredTools", () => {
     )
   })
 
-  it("offers no questions before the owner has rules of their own, though to-dos are open", () => {
+  it("offers no question and no catch-up call before the owner has rules of their own, though to-dos are open", () => {
     current = setup(withApple())
     const { db } = current
     expect(accessState(db).layers[0]?.lines).toContainEqual(
@@ -317,6 +360,8 @@ describe("offeredTools", () => {
       })
     )
     expect(names(["answers"])).toEqual([])
+    expect(names(["things"])).toContain("things_list")
+    expect(names(["things"])).not.toContain("changes_since")
     // Closing something, or taking none of the new defaults, takes no passkey and opens it to nobody.
     const rules = accessState(db).layers[0]
     if (rules === undefined) throw new Error("no rules")
@@ -328,6 +373,7 @@ describe("offeredTools", () => {
     expect(names(["answers"])).toEqual([])
     signedAccess(db, rules)
     expect(names(["answers"])).toEqual(["ask_local"])
+    expect(names(["things"])).toContain("changes_since")
   })
 
   it("offers no proposal in an area the owner closed to changes", () => {
@@ -342,6 +388,7 @@ describe("offeredTools", () => {
       "proposal_status",
       "propose_calendar_event",
       "propose_calendar_event_update",
+      "propose_group",
     ])
   })
 
@@ -364,9 +411,9 @@ describe("offeredTools", () => {
     ).toEqual(["approvals_waiting", "proposal_status", "connector_health"])
   })
 
-  it("never offers a tool for money, deletes or files, nor one for mail but propose_email", () => {
+  it("never offers a tool for money, deletes or files, nor one for mail but propose_email and its replies", () => {
     for (const tool of ASSISTANT_TOOLS)
-      if (tool.name !== "propose_email")
+      if (!["propose_email", "email_replies"].includes(tool.name))
         expect(tool.name).not.toMatch(/mail|file|delete|pay|money|send/)
   })
 })
@@ -403,10 +450,11 @@ describe("status tools", () => {
         { name: "things", enabled: true, health: "healthy" },
         { name: "apple-eventkit", enabled: false, health: "not_set_up" },
         { name: "gmail", enabled: false, health: "not_set_up" },
+        { name: "messages", enabled: false, health: "not_set_up" },
         { name: "proton-mail", enabled: false, health: "not_set_up" },
       ])
     )
-    expect(connectors).toHaveLength(7)
+    expect(connectors).toHaveLength(8)
   })
 
   it("says stopped and access_refused for a connector the gate turned off after macOS refused it", async () => {
@@ -1448,7 +1496,10 @@ describe("calendar_list and event proposals", () => {
       ctx.db
         .prepare("SELECT origin, rationale FROM intents WHERE id = ?")
         .get(String(result["proposalId"]))
-    ).toMatchObject({ origin: "reactive", rationale: proposedBy("claude") })
+    ).toMatchObject({
+      origin: "reactive",
+      rationale: proposedBy("claude"),
+    })
     expect(payload(ctx, result["proposalId"])).toMatchObject({
       kind: "apple.event_create",
       payload: {
@@ -1728,6 +1779,86 @@ describe("calendar_list and event proposals", () => {
     })
   })
 
+  describe("invariant: says nothing of what the owner hides in the event", () => {
+    const changed = async (
+      own: Record<string, unknown>,
+      args: Record<string, unknown>,
+      hide: AccessHide[] = ["when"]
+    ) => {
+      const { context: ctx } = context(
+        {
+          "/apple/calendars": calendars,
+          "/apple/events": events(event("e1", own)),
+        },
+        withApple()
+      )
+      signedAccess(ctx.db, {
+        lines: [
+          { party: "claude", thing: "area:calendar", see: 100, hide, act: 1 },
+        ],
+      })
+      const all = { id: "e1", calendarId: "c1", ...args }
+      try {
+        const result = await run("propose_calendar_event_update", all, ctx)
+        return result.outcome === "ok" ? "ok" : result
+      } catch (error) {
+        return error instanceof ArgumentError ? error.message : error
+      } finally {
+        current?.cleanup()
+        current = undefined
+      }
+    }
+
+    it("not whether a time is before or after the one that is there", async () => {
+      const [start, end] = ["2026-12-12T14:00:00Z", "2026-12-12T15:00:00Z"]
+      const both =
+        "the time of that event is hidden from you, so a new one needs both start and end, and allDay for an all-day event"
+      for (const args of [{ start }, { end }, { allDay: true }])
+        expect(await changed({}, args)).toEqual({
+          outcome: "refused",
+          message: both,
+        })
+      expect(await changed({}, { start, end })).toBe("ok")
+      expect(await changed({}, { title: "Lunch" })).toBe("ok")
+      expect(await changed({}, { start: end, end: start }, [])).toMatchObject({
+        outcome: "refused",
+      })
+    })
+
+    it("not what its place looks like", async () => {
+      const hidden = {
+        outcome: "refused",
+        message:
+          "part of what this would replace is hidden from you, so it cannot be replaced; leave that field out",
+      }
+      const location = "Cafe"
+      expect(
+        await changed({ location: "Lunch in Lincoln" }, { location })
+      ).toEqual(hidden)
+      expect(await changed({ location: "the office" }, { location })).toEqual(
+        hidden
+      )
+      expect(await changed({ location: null }, { location })).toBe("ok")
+      expect(await changed({}, { location }, [])).toBe("ok")
+    })
+
+    it("not which text of it is too long", async () => {
+      const refused = {
+        outcome: "refused",
+        message:
+          "that event cannot be changed through this connector: it may repeat, have guests, hold something eido cannot carry over, or not say when it last changed",
+      }
+      for (const own of [
+        { title: "x".repeat(201) },
+        { title: "" },
+        { location: "x".repeat(501) },
+      ])
+        expect(await changed(own, { allDay: false }, ["people"])).toEqual(
+          refused
+        )
+    })
+  })
+
   it("refuses to change a missing, flagged, repeating or shared event", async () => {
     const { context: ctx } = context(
       {
@@ -1880,7 +2011,11 @@ describe("proposal_status", () => {
     transition(ctx.db, done, "executed", "executor")
     transition(ctx.db, broken, "failed", "executor", "Upstream said: Waiting")
     expect(await statuses(ctx, waiting, rejected, done, broken)).toEqual([
-      { proposalId: waiting, state: "pending" },
+      {
+        proposalId: waiting,
+        state: "pending",
+        lapsesAt: expect.any(String) as string,
+      },
       { proposalId: rejected, state: "rejected", reason: "not_needed" },
       { proposalId: done, state: "executed" },
       // Text that is not a code never leaves the gate.
@@ -2216,7 +2351,7 @@ describe("the Things update, cancel and project proposals", () => {
   )
 
   it.each(NEW_KINDS)(
-    "%s runs where the owner allows it, and does not offer an undo there is not",
+    "%s runs where the owner allows it",
     async (name, args) => {
       const { context: ctx } = autoThings()
       const executor = createExecutor(
@@ -2232,36 +2367,10 @@ describe("the Things update, cancel and project proposals", () => {
       )
       expect(result["state"]).toBe("executed")
       expect(result["next"]).toBe(
-        "Done without asking, as the owner's rules allow; eido cannot undo it."
+        "Done without asking, as the owner's rules allow."
       )
-      expect(await executor.undo(String(result["proposalId"]))).toEqual({
-        ok: false,
-        code: "no_inverse",
-      })
     }
   )
-
-  it("says a to-do added without asking can be undone, and it can", async () => {
-    const { context: ctx } = autoThings()
-    const executor = createExecutor(
-      ctx.db,
-      THINGS_WRITERS,
-      createThingsTransport(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7"))
-    )
-    const result = value(
-      await run(
-        "propose_things_todo",
-        { title: "Book flights" },
-        { ...ctx, execute: (id) => executor.execute(id) }
-      )
-    )
-    expect(result["next"]).toBe(
-      "Done without asking, as the owner's rules allow; it can be undone in eido."
-    )
-    expect(await executor.undo(String(result["proposalId"]))).toMatchObject({
-      ok: true,
-    })
-  })
 
   it("lists the three only while the Things connector is on", () => {
     context({}, shippedThings())
@@ -2405,6 +2514,24 @@ describe("the Things update, cancel and project proposals", () => {
       ).outcome
     ).toBe("refused")
     expect(queued(ctx)).toBe(0)
+  })
+
+  it.each([
+    ["propose_things_update", { title: "Renamed" }],
+    ["propose_things_schedule", { when: "today" }],
+    ["propose_things_complete", {}],
+    ["propose_things_cancel", {}],
+  ])("%s keeps the id that Things has for it", async (name, change) => {
+    const { context: ctx } = context({
+      "/things/items/T1": () => ({ status: 200, body: todo("t1", "Stamps") }),
+    })
+    const { proposalId } = value(await run(name, { id: "T1", ...change }, ctx))
+    const row = ctx.db
+      .prepare("SELECT payload_json FROM intents WHERE id = ?")
+      .get(String(proposalId))
+    expect(JSON.parse(String(row?.["payload_json"]))).toMatchObject({
+      args: { id: "t1" },
+    })
   })
 
   it("answers a flagged to-do exactly as one that is not there, or is a project", async () => {

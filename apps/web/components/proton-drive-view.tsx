@@ -327,7 +327,8 @@ function useProtonDrive() {
     setBusy(false)
     if (done) connectionsChanged()
     // The folders in force are not the ones shown.
-    if (done || outcome.status === "stale") setAttempt((n) => n + 1)
+    if (done || outcome.status === "stale" || outcome.status === "late")
+      setAttempt((n) => n + 1)
   }
 
   return {

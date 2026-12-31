@@ -10,6 +10,7 @@ import { payloadHash } from "./canonical"
 import {
   approvedControlValue,
   controlApprovalChallenge,
+  endPreparedChanges,
   prepareControlApproval,
   withControlApproval,
 } from "./control-approvals"
@@ -75,8 +76,8 @@ function binding(subscription: GatePushSubscription) {
     }),
   }
 }
-function target(subscription: GatePushSubscription): string {
-  return `push:${payloadHash(subscription.endpoint)}`
+function target({ endpoint }: Pick<GatePushSubscription, "endpoint">): string {
+  return `push:${payloadHash(endpoint)}`
 }
 const detail = (hash: string, ref: string) =>
   payloadHash({ subscriptionHash: hash, approvalRefHash: ref })
@@ -137,18 +138,23 @@ export function removePushSubscription(
   id: string,
   actor: "approver" | "system" = "approver"
 ): void {
-  const changed = db
+  const removed = db
     .prepare(
-      "UPDATE push_subscriptions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"
+      "UPDATE push_subscriptions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING endpoint"
     )
-    .run(new Date().toISOString(), id)
-  if (Number(changed.changes))
-    append(db, {
-      actor,
-      action: "push.removed",
-      target: id,
-      detailHash: payloadHash({ subscriptionId: id }),
-    })
+    .get(new Date().toISOString(), id)
+  if (removed === undefined) return
+  endPreparedChanges(
+    db,
+    "policy.set",
+    target({ endpoint: String(removed["endpoint"]) })
+  )
+  append(db, {
+    actor,
+    action: "push.removed",
+    target: id,
+    detailHash: payloadHash({ subscriptionId: id }),
+  })
 }
 
 /** True when the endpoint's host is one the gate sends Web Push to; an unparseable one is not. */

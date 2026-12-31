@@ -28,6 +28,20 @@ export function allowAttempt(
   return window.count <= limit
 }
 
+/** How many more attempts `allowAttempt` would allow for `key` at `nowMs`. Counts none. */
+export function attemptsLeft(
+  state: RateState,
+  key: string,
+  nowMs: number,
+  limit: number,
+  windowMs: number
+): number {
+  const window = state.get(key)
+  return window === undefined || nowMs - window.start >= windowMs
+    ? limit
+    : Math.max(0, limit - window.count)
+}
+
 /** Takes back the attempt `allowAttempt` last counted for `key`, as if it had not been made. */
 export function refundAttempt(state: RateState, key: string): void {
   const window = state.get(key)

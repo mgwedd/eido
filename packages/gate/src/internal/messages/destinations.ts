@@ -1,3 +1,5 @@
+export const MESSAGES_CONNECTOR = "messages"
+
 /**
  * The one destination of `messages.send`. The send is an AppleScript run in the owner's session
  * through the session bridge (ADR 0017, decision 8), not an HTTPS call, so the URL is a fixed

@@ -19,6 +19,7 @@ export interface PurgeOptions {
  * stored version, so the FTS trigger drops their search rows, plus their name keys and message
  * facts, and every prepared reply, summary, topic match and password find made from it. The documents rows stay, so a later sync that
  * delivers a removed version again finds it stored and leaves it removed. Core keeps no vectors.
+ * `openIndex` has what goes overwritten, and the database has no write-ahead log that could hold it.
  * Returns how many versions lost text.
  * Runs in a savepoint, so it joins the caller's transaction when there is one.
  */

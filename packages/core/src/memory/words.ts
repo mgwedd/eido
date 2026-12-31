@@ -1,7 +1,7 @@
 import { tokenize } from "../index/text"
 
 // The words and numbers of a text, in one form each, so that a memory and what is said later can be
-// compared (ADR 0026).
+// compared (ADR 0027).
 
 /** Words that say nothing alone: grammar, and the verbs that every preference is told with. */
 const FILLER = new Set(

@@ -144,12 +144,10 @@ describe("a message that says how the owner likes things", () => {
     })
     await turn("I like tea. When does the lease end?", {
       model,
-      extra: { routing: { planAssigned: () => Promise.resolve(true) } },
     })
     expect(model.requests.map(({ kind, onMac }) => [kind, onMac])).toEqual([
       ["ask.remember", true],
       ["ask.route", true],
-      ["ask.plan", true],
       ["ask.answer", true],
     ])
   })
@@ -164,12 +162,12 @@ describe("a message that says how the owner likes things", () => {
     const { result } = await turn("I like tea. When does the lease end?", {
       model,
       store: fakeStore(["I like tea"]),
-      extra: { routing: { planAssigned: () => Promise.resolve(true) } },
+      // With no router, the search writes its own plan.
+      extra: { routing: undefined },
     })
     expect(result.answer).toContain("I already remember that.")
     // The last is the answer asked for again, without the memories.
     expect(model.kinds().slice(1)).toEqual([
-      "ask.route",
       "ask.plan",
       "ask.answer",
       "ask.answer",
@@ -752,7 +750,7 @@ describe("where memories go", () => {
     [
       "a search with its own plan",
       "When does the lease end?",
-      { routing: { planAssigned: () => Promise.resolve(true) } },
+      { routing: undefined },
     ],
     ["small talk", "hi", {}],
   ])(
@@ -796,6 +794,7 @@ describe("where memories go", () => {
       {
         area: "things",
         lines: ["lorem ipsum ".repeat(205)],
+        documents: ["rye"],
         matched: 1,
         searched: 1,
       },
@@ -1090,6 +1089,47 @@ describe("text that says it is the owner's wish", () => {
       expect(result).not.toHaveProperty("remembered")
     }
   )
+
+  /** An AI outside eido that the rules let answer, with every turn it is offered. */
+  function outsideReader() {
+    const nothing = () => Promise.resolve(undefined)
+    const before = vi.fn(nothing)
+    const after = vi.fn(nothing)
+    const open = vi.fn(() => Promise.resolve({ before, after, sent: [] }))
+    return { outside: { open }, open, before, after }
+  }
+
+  test("invariant: a message that saves something asks no AI outside eido", async () => {
+    const model = fakeModel({
+      "ask.remember": picked(["I like tea"], true),
+      "ask.route": SEARCH,
+      "ask.answer": "It ends in May.",
+    })
+    const reader = outsideReader()
+    await turn("I like tea. When does the lease end?", {
+      model,
+      extra: { outside: reader.outside },
+    })
+    expect(model.kinds()).toContain("ask.answer")
+    expect(reader.open).not.toHaveBeenCalled()
+  })
+
+  test("invariant: an answer written again without memories asks an AI outside eido no second time", async () => {
+    const model = fakeModel({
+      "ask.route": SEARCH,
+      "ask.answer": [new PromptTooLargeError(9, 9, 9), "It ends in May."],
+    })
+    const reader = outsideReader()
+    await turn("When does the lease end?", {
+      model,
+      store: fakeStore(["I like tea"]),
+      extra: { outside: reader.outside },
+    })
+    expect(model.kinds()).toEqual(["ask.route", "ask.answer", "ask.answer"])
+    expect(reader.open).toHaveBeenCalledTimes(1)
+    expect(reader.before).toHaveBeenCalledTimes(1)
+    expect(reader.after).toHaveBeenCalledTimes(1)
+  })
 
   test("in a remote assistant's question is only searched for", async () => {
     const model = greedy()

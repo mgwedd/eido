@@ -5,7 +5,9 @@ import type { Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { putBack } from "@eido/schemas"
+import type { GateOutsideRequest } from "@eido/schemas"
 import { payloadHash } from "./canonical"
 import { append } from "./audit"
 import {
@@ -20,6 +22,8 @@ import type { AuditClient, IntentClient } from "./client"
 import { close, createGateServer, listen, MAX_BODY_BYTES } from "./http"
 import type { Handler } from "./http"
 import { getConnectorHealth } from "./connector-health"
+import { createInferenceClient } from "./inference/client"
+import { createOutsideInference } from "./inference/outside"
 import { intentHistory, pendingIntents } from "./intents"
 import { controlHandler, dataPlaneHandler } from "./routes"
 import { runningGate, startGate, stopGate } from "./runtime"
@@ -29,6 +33,7 @@ import {
   auditRows,
   sample,
   setup,
+  signedAccess,
   socketAddress,
 } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
@@ -178,6 +183,60 @@ describe("POST /intents", () => {
     expect(
       s.db.prepare("SELECT task_id FROM intents WHERE id = ?").get(result.id)
     ).toEqual({ task_id: "task-1" })
+  })
+
+  it("answers a request key that came back with the proposal it made, as it is now", async () => {
+    const keyed = { ...proposal, requestKey: "triage:0001" }
+    const first = await client.propose(keyed)
+    const stored = auditRows(s.db).length
+    expect(await client.propose(keyed)).toEqual(first)
+    expect(auditRows(s.db)).toHaveLength(stored)
+    const again = await raw(
+      dataSocket,
+      "POST",
+      "/intents",
+      JSON.stringify(keyed)
+    )
+    expect(again.status).toBe(200)
+    s.db
+      .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+      .run("2026-01-01T00:00:00.000Z", first.id)
+    expect(await client.propose(keyed)).toEqual({
+      ...first,
+      state: "rejected",
+      reason: "lapsed_waited",
+    })
+  })
+
+  it("refuses a request key that names something else, and one that is no key", async () => {
+    await client.propose({ ...proposal, requestKey: "triage:0001" })
+    await expect(
+      client.propose({
+        intent: sample("email.archive"),
+        origin: "reactive",
+        requestKey: "triage:0001",
+      })
+    ).rejects.toMatchObject({ status: 409, code: "key_reused" })
+    for (const requestKey of ["short", "has a space", 7])
+      expect(
+        (
+          await raw(
+            dataSocket,
+            "POST",
+            "/intents",
+            JSON.stringify({ ...proposal, requestKey })
+          )
+        ).status
+      ).toBe(400)
+  })
+
+  it("does not list what has lapsed as waiting", async () => {
+    const { id } = await client.propose(proposal)
+    s.db
+      .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+      .run("2026-01-01T00:00:00.000Z", id)
+    const reply = await raw(dataSocket, "GET", "/intents?state=pending")
+    expect(JSON.parse(reply.text)).toMatchObject({ intents: [], total: 0 })
   })
 
   it("lands an auto-tier intent in approved", async () => {
@@ -759,6 +818,148 @@ describe("everything else on the data-plane listener", () => {
       expect([method, path, reply.status]).toEqual([method, path, 404])
     }
     expect(dump(s.db)).toBe(before)
+  })
+})
+
+describe("asking an AI outside eido", () => {
+  const question: GateOutsideRequest = {
+    party: "openai",
+    question: "What does the survey cost?",
+    today: "2030-01-09",
+    items: [
+      {
+        tag: "M1",
+        area: "email",
+        id: "message-1",
+        addresses: ["dana@yard.example"],
+        matches: { topics: [], unjudged: [] },
+        sensitive: false,
+        names: ["Dana"],
+        text: "Dana says 900.",
+        length: 14,
+      },
+    ],
+  }
+
+  it("serves core the rules, the providers and the call, and the control listener none of them", async () => {
+    signedAccess(s.db, {
+      lines: [
+        { party: "openai", thing: "area:email", see: 100, hide: ["people"] },
+      ],
+    })
+    s.db.exec("INSERT INTO outside_models VALUES ('openai', 'example-model')")
+    const sent: string[] = []
+    const outside = createOutsideInference({
+      db: s.db,
+      vendorKey: () => Promise.resolve("fake-vendor-key-0003"),
+      sensitivity: () => s.policy.sensitivity,
+      log: silent,
+      fetch: (_url, init) => {
+        const body = typeof init?.body === "string" ? init.body : ""
+        sent.push(body)
+        // The first one is the example in the instructions.
+        const name = body.match(/PERSON_[A-Z]{6}/g)?.at(-1) ?? ""
+        return Promise.resolve(
+          Response.json({
+            choices: [{ message: { content: `${name} says 900 [M1].` } }],
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
+          })
+        )
+      },
+    })
+    const socket = socketAddress(dir, "outside.sock")
+    await serve(
+      dataPlaneHandler(() => ({
+        ...runningGate(),
+        outside,
+        policy: {
+          ...s.policy,
+          sensitivity: {
+            ...s.policy.sensitivity,
+            patterns: { berth: "berth [A-Z]\\d+" },
+          },
+        },
+      })),
+      socket
+    )
+    const inference = createInferenceClient({ socketPath: socket })
+    const rules = await inference.rules()
+    expect(rules.layers[0]?.lines).toHaveLength(1)
+    expect(rules.terms).not.toEqual([])
+    expect(rules.patterns).toEqual(["berth [A-Z]\\d+"])
+    expect((await inference.capabilities()).providers).toContainEqual({
+      vendor: "openai",
+      key: false,
+      model: "example-model",
+    })
+    const reply = await inference.outside(question)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).not.toContain("Dana")
+    expect(
+      putBack(reply.status === "answered" ? reply.text : "", reply.standIns)
+    ).toBe("Dana says 900 [M1].")
+    await expect(
+      inference.outside({ ...question, party: "gemini" })
+    ).rejects.toMatchObject({ code: "remote_refused", reason: "not_open" })
+    for (const path of ["/access/rules", "/inference/capabilities"])
+      expect((await raw(controlSocket, "GET", path)).status).toBe(404)
+    expect(
+      (await raw(controlSocket, "POST", "/inference/outside")).status
+    ).toBe(404)
+  })
+
+  it("invariant: a question the owner stops on the way never leaves", async () => {
+    signedAccess(s.db, {
+      edition: 2,
+      lines: [{ party: "openai", thing: "area:email", see: 100, hide: [] }],
+    })
+    s.db.exec("INSERT INTO outside_models VALUES ('openai', 'example-model')")
+    const stop = new AbortController()
+    let sent = 0
+    const dropped = new Promise<void>((resolve) =>
+      stop.signal.addEventListener("abort", () => setTimeout(resolve, 100))
+    )
+    const outside = createOutsideInference({
+      db: s.db,
+      vendorKey: async () => {
+        stop.abort()
+        // The key comes only once the connection is long closed.
+        await dropped
+        return "fake-vendor-key-0003"
+      },
+      sensitivity: () => s.policy.sensitivity,
+      log: silent,
+      fetch: () => {
+        sent++
+        return Promise.resolve(Response.json({}))
+      },
+    })
+    const socket = socketAddress(dir, "stopped.sock")
+    await serve(
+      dataPlaneHandler(() => ({ ...runningGate(), outside })),
+      socket
+    )
+    await expect(
+      createInferenceClient({ socketPath: socket }).outside(question, {
+        signal: stop.signal,
+      })
+    ).rejects.toThrow()
+    await vi.waitFor(() =>
+      expect(
+        s.db
+          .prepare("SELECT outcome FROM inference_remote_calls")
+          .all()
+          .map((row) => row["outcome"])
+      ).toEqual(["refused:stopped"])
+    )
+    await dropped
+    expect(sent).toBe(0)
+  })
+
+  it("answers 503 while the gate has nothing to ask with", async () => {
+    await expect(
+      createInferenceClient({ socketPath: dataSocket }).outside(question)
+    ).rejects.toMatchObject({ status: 503 })
   })
 })
 

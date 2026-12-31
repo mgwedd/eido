@@ -129,6 +129,17 @@ describe("invariant: a short note that only names a password gives none away", (
     ["Garage keypad 4417", "Garage keypad [hidden]"],
     ["Front door: 4417", "Front door: [hidden]"],
     ["Buzzer 4417#", "Buzzer [hidden]"],
+    // What each line starts with says what it holds, and nobody who said it.
+    ["Wifi: velvetharbor\nGarage: 4417", "Wifi: [hidden]\nGarage: [hidden]"],
+    [
+      "Front door: 4417\nBack door: 9921",
+      "Front door: [hidden]\nBack door: [hidden]",
+    ],
+    [
+      "Buzzer: 4417\nCleaner: comes on friday",
+      "Buzzer: [hidden]\nCleaner: comes on friday",
+    ],
+    ["Gate: 4417\nGate: 9921", "Gate: [hidden]\nGate: [hidden]"],
     ["alarm: 4829#", "alarm: [hidden]"],
     ["Google app password abcd efgh ijkl mnop", "Google app password [hidden]"],
     ["Backup codes abcd-efgh-ijkl", "Backup codes [hidden]"],

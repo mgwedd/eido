@@ -116,7 +116,7 @@ const config: IConfiguration = {
     {
       name: "memories-come-from-the-owner",
       comment:
-        "What saves a memory (ADR 0026) is reached only from main.ts, which hands it to the owner's own chat turn and to their list. No connector, parser, extraction or assistant code can write one.",
+        "What saves a memory (ADR 0027) is reached only from main.ts, which hands it to the owner's own chat turn and to their list. No connector, parser, extraction or assistant code can write one.",
       severity: "error",
       from: {
         path: "(^|/)packages/",

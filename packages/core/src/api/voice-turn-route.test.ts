@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest"
 import type { VoiceTurnCaller } from "../ask/voice"
 import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
-import { ROLE_COOKIE, createCallerRole, createRoleGuard } from "./caller-role"
+import { ROLE_COOKIE, createAdmission } from "./caller-role"
 import { createApiHandler } from "./handler"
 import type { ApiDeps } from "./handler"
 import { voiceTurnRoute } from "./voice-turn-route"
@@ -151,8 +151,7 @@ describe("POST /voice/turn with a role key", () => {
 
   const guarded = (): Harness =>
     harness({
-      roleGuard: createRoleGuard(web.publicKey),
-      callerRole: createCallerRole(web.publicKey),
+      admit: createAdmission({ rolePublicKey: web.publicKey }),
     })
 
   test("refuses a turn with no role assertion", async () => {

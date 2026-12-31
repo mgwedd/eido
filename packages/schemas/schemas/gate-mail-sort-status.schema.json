@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailSortStatus",
+  "description": "Response of GET /mail/sort/:id (phone, session tier): what an email.sort covers and how far it is. Senders and counts are read from the list the owner signs, not from core. Sender addresses are untrusted text.",
+  "type": "object",
+  "properties": {
+    "intentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "connector": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "waiting",
+        "running",
+        "paused",
+        "done",
+        "undoing",
+        "undone",
+        "failed",
+        "rejected"
+      ],
+      "description": "paused: the mailbox could not be reached; the gate goes on by itself. failed: nothing at all was changed, so there is nothing to undo. A run that moved nothing, but labelled messages or marked them read before the mailbox refused the move, is done."
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20000
+    },
+    "done": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20000
+    },
+    "undone": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20000
+    },
+    "skipped": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "title": "GateMailSortSkipped",
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "gone",
+              "moved",
+              "sender_changed",
+              "starred",
+              "refused",
+              "stopped"
+            ],
+            "description": "gone: the message is not there any more. moved: it was put somewhere else since, before the run or before its undo. starred: the owner starred it since. refused: the mailbox refused the change. stopped: the run ended before it got to them; `endedBy` says why."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20000
+          }
+        },
+        "required": ["reason", "count"],
+        "additionalProperties": false
+      },
+      "description": "Messages left as they were, by reason."
+    },
+    "endedBy": {
+      "description": "What ended the run before all of it was reached, or null when nothing did or the owner pressed Stop. rules: the owner's access rules no longer allow it. passkey: the passkey that approved it was revoked. connection: the mail connection was turned off, or its approved setup cannot sort. again: the owner asked for the same again before it began, and that one takes its place. lapsed: its time was up before it could begin. restored: eido was put back from a backup while it ran. altered: what is stored is not what the owner approved. It never says which rule or sender.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "rules",
+            "passkey",
+            "connection",
+            "again",
+            "lapsed",
+            "restored",
+            "altered"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "groups": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "title": "GateMailSortStatusGroup",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "change": {
+            "$ref": "mail-sort-change.schema.json"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20000
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000
+          },
+          "undone": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000
+          },
+          "partly": {
+            "title": "GateMailSortPartly",
+            "description": "Messages with a part of the change on them that are still in the inbox, because the mailbox refused the rest. They are not in `done`, and among the `skipped` as refused. Undo takes that part off.",
+            "type": "object",
+            "properties": {
+              "labelled": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20000,
+                "description": "They got the label, and may be marked read."
+              },
+              "read": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20000,
+                "description": "They were only marked read."
+              }
+            },
+            "required": ["labelled", "read"],
+            "additionalProperties": false
+          },
+          "senders": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "title": "GateMailSortSender",
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 320
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "required": ["address", "count"],
+              "additionalProperties": false
+            },
+            "description": "The senders with the most messages first."
+          },
+          "senderCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000
+          },
+          "starred": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000,
+            "description": "How many were starred when the list was made; clearing takes them too."
+          }
+        },
+        "required": [
+          "name",
+          "change",
+          "count",
+          "done",
+          "undone",
+          "partly",
+          "senders",
+          "senderCount",
+          "starred"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "undoUntil": {
+      "description": "Until when Undo works, or null when there is nothing to undo.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "intentId",
+    "connector",
+    "state",
+    "total",
+    "done",
+    "undone",
+    "skipped",
+    "endedBy",
+    "groups",
+    "undoUntil"
+  ],
+  "additionalProperties": false
+}

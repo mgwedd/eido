@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateMessagesConversations",
-  "description": "Response of GET /messages/conversations on the phone listener (owner session): every conversation's metadata from the reader, each marked approved when it is on the signed allowlist. No message text.",
+  "description": "Response of GET /messages/conversations on the phone listener (owner session): every conversation's metadata from the reader, with the Contacts names of its participants, and why it is open now: picked by the owner, written_to by the signed rule, or null when it is closed. allowlist is the signed choice itself. No message text.",
   "type": "object",
   "properties": {
     "conversations": {
@@ -13,15 +13,53 @@
           "conversation": {
             "$ref": "messages-conversation.schema.json"
           },
-          "approved": {
-            "type": "boolean"
+          "open": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": ["picked", "written_to"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 100,
+            "description": "The participants Contacts names, by handle. A handle without one is left out.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "handle": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 320
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": ["handle", "name"],
+              "additionalProperties": false
+            }
           }
         },
-        "required": ["conversation", "approved"],
+        "required": ["conversation", "open", "names"],
         "additionalProperties": false
       }
+    },
+    "allowlist": {
+      "$ref": "gate-messages-allowlist.schema.json"
+    },
+    "contacts": {
+      "description": "The reader's Contacts permission; unknown when the reader is older than the field.",
+      "type": "string",
+      "enum": ["granted", "denied", "not_asked", "unknown"]
     }
   },
-  "required": ["conversations"],
+  "required": ["conversations", "allowlist", "contacts"],
   "additionalProperties": false
 }

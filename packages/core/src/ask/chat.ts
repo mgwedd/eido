@@ -37,7 +37,7 @@ import type { AskResult, ChatMemories } from "./types"
 // anything about the owner's data: code drops every citation tag and replaces a reply that states
 // owner data with an offer to search.
 
-/** Every chat call's kind. It is not on the gate's remote-eligible list, so it runs locally. */
+/** Every chat call's kind. Chat runs on the models on the Mac and is never sent anywhere else. */
 export const CHAT_KIND = "ask.chat" satisfies InferenceTaskKind
 
 /** Stable across requests, so the server's prompt cache keeps it. */
@@ -174,11 +174,10 @@ const refused = (reason: string, possiblyTruncated = false): AskResult =>
 
 /**
  * Answers one chat turn with a single local `ask.chat` call. Run it inside a foreground job of the
- * inference queue and pass that job's client; a voice turn passes its relabelled client, so its
- * call carries `voice.turn` and stays local too. The result carries `route: "chat"`, no
- * citations, no figures and an empty coverage. A reply that states anything about the owner's
- * data or claims something never happened is replaced by `CHAT_SEARCH_OFFER`. One that claims to have
- * kept or deleted a memory, when the turn did not, is replaced by `CHAT_MEMORY_UNCHANGED`, or
+ * inference queue and pass that job's client. The result carries `route: "chat"`, no citations,
+ * no figures and an empty coverage. A reply that states anything about the owner's
+ * data or claims something never happened is replaced by `CHAT_SEARCH_OFFER`. One that claims to
+ * have kept or deleted a memory, when the turn did not, is replaced by `CHAT_MEMORY_UNCHANGED`, or
  * followed by it when it holds more than that.
  */
 export async function runChat(

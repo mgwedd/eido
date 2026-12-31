@@ -29,9 +29,10 @@ public struct Conversation: Equatable, Encodable {
   public var displayName: String?
   public var participants: [String]
   public var lastMessageAt: String?
+  public var writtenTo: Bool
 
   enum CodingKeys: String, CodingKey {
-    case guid, service, style, displayName, participants, lastMessageAt
+    case guid, service, style, displayName, participants, lastMessageAt, writtenTo
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -43,6 +44,7 @@ public struct Conversation: Equatable, Encodable {
     try container.encode(displayName, forKey: .displayName)
     try container.encode(participants, forKey: .participants)
     try container.encode(lastMessageAt, forKey: .lastMessageAt)
+    try container.encode(writtenTo, forKey: .writtenTo)
   }
 }
 
@@ -119,6 +121,8 @@ enum WireLimits {
   static let attachmentsPerMessage = 32
   static let participants = 100
   static let conversations = 2_000
+  static let requestedChats = 1_000
+  static let requestedHandles = 2_000
 }
 
 /// `^[\x21-\x7e]+$` with a maximum length: the shape of every guid on the wire.

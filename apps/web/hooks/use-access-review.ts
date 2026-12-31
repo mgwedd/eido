@@ -6,6 +6,7 @@ import { accessOffers, LATEST_EDITION } from "@eido/schemas"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { loadAccess } from "@/lib/access/api"
+import { offeredTo } from "@/lib/access/changes"
 import { partiesOf } from "@/lib/access/draft"
 import { stoppedWords } from "@/lib/access/extra"
 
@@ -29,11 +30,16 @@ const putOff = (): string | null => {
 export function useAccessReview(): {
   /** What the update stopped, in words. */
   stopped: string | undefined
+  /** Who the new defaults are for. */
+  names: string
   /** The owner said not now, on this device. */
   dismissed: boolean
   dismiss: () => void
 } | null {
-  const [due, setDue] = React.useState<{ stopped: string | undefined }>()
+  const [due, setDue] = React.useState<{
+    stopped: string | undefined
+    names: string
+  }>()
   const [attempt, setAttempt] = React.useState(0)
   const [now, setNow] = React.useState(false)
   const stored = React.useSyncExternalStore(NOWHERE, putOff, () => null)
@@ -43,15 +49,22 @@ export function useAccessReview(): {
       (load) => {
         if (controller.signal.aborted || load.status !== "ready") return
         const { view } = load
-        const waits =
-          view.review &&
-          view.verified &&
-          accessOffers(
-            view.rules,
-            view.chosen,
-            partiesOf(view.rules).map((party) => party.id)
-          ).length > 0
-        setDue(waits ? { stopped: stoppedWords(view) } : undefined)
+        const offers =
+          view.review && view.verified
+            ? accessOffers(
+                view.rules,
+                view.chosen,
+                partiesOf(view.rules).map((party) => party.id)
+              )
+            : []
+        setDue(
+          offers.length > 0
+            ? {
+                stopped: stoppedWords(view),
+                names: offeredTo(view.rules, offers),
+              }
+            : undefined
+        )
       },
       () => {
         // Aborted on unmount; nothing to show.
@@ -65,7 +78,7 @@ export function useAccessReview(): {
   const changed = useSettingsChanged(readAgain)
   if (due === undefined) return null
   return {
-    stopped: due.stopped,
+    ...due,
     dismissed: now || stored === String(LATEST_EDITION),
     dismiss: () => {
       setNow(true)

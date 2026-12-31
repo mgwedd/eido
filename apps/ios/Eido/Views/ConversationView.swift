@@ -24,6 +24,9 @@ struct ConversationView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(Self.role(turn.role)).font(.caption).foregroundStyle(.secondary)
                                 Text(turn.text)
+                                if let readers = AskPresentation.readers(of: turn) {
+                                    ReadersLine(text: readers)
+                                }
                             }
                         }
                     }

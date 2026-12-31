@@ -137,9 +137,38 @@ describe("who an item is matched to", () => {
   })
 })
 
+describe("what the model is asked about a conversation with several people", () => {
+  const mira = "+15555550123"
+  const tobin = "tobin@example.invalid"
+  const people = [personGroup("mira", [mira]), personGroup("tobin", [tobin])]
+  const about = (all: number, ...lines: ReturnType<typeof line>[]) =>
+    asked(layer([line("area:texts", all), ...lines], [garden, ...people]), {
+      area: "texts",
+      addresses: [],
+      others: [mira, tobin],
+    })
+
+  it("is nothing when only lines for people could open it, who never open a group", () => {
+    expect(
+      about(0, line("group:mira", 100), line("group:tobin", 100))
+    ).toBeUndefined()
+    expect(about(0, line("group:garden+mira", 100))).toBeUndefined()
+  })
+
+  it("is nothing when a line for one of them closes it, whoever writes", () => {
+    expect(about(100)).toEqual([])
+    expect(about(100, line("group:tobin", 0))).toBeUndefined()
+  })
+})
+
 describe("the readers of the rules", () => {
   it("open an area by a line or by the dial, whoever it is for", () => {
-    expect(readersIn([layer()])).toEqual(["claude"])
+    const known = ["claude", "apple", "lumo", "anthropic", "openai", "gemini"]
+    expect(readersIn([layer()])).toEqual(known)
+    expect(readersIn([layer([line("area:texts", 5, [], "other")])])).toEqual([
+      ...known,
+      "other",
+    ])
     expect(opensArea([layer()], "texts")).toBe(false)
     expect(opensArea([layer([], [], 1)], "texts")).toBe(false)
     expect(opensArea([layer([], [], 2)], "texts")).toBe(true)

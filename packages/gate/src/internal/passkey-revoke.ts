@@ -6,6 +6,7 @@ import { payloadHash } from "./canonical"
 import { controlTransaction } from "./control-checkpoint"
 import {
   controlApprovalChallenge,
+  ControlApprovalStale,
   prepareControlApproval,
   withControlApproval,
 } from "./control-approvals"
@@ -13,6 +14,7 @@ import type {
   ControlAuthorization,
   PreparedControlApproval,
 } from "./control-approvals"
+import { endUnusedCodes } from "./enrolment"
 import { sha256 } from "./webauthn"
 
 // Revoking a passkey or device key from the phone listener (#1229). A session alone cannot
@@ -39,7 +41,9 @@ export type PrepareRevokeResult =
   | { ok: false; code: Exclude<RevokeRefusal, "verification_failed"> }
 
 export type SignedRevokeResult =
-  { ok: true; credentialId: string } | { ok: false; code: RevokeRefusal }
+  | { ok: true; credentialId: string }
+  | { ok: false; code: RevokeRefusal }
+  | { ok: false; code: "stale"; message: string }
 
 const hex = (value: string) => sha256(value).toString("hex")
 
@@ -149,6 +153,7 @@ export function revokeSignedPasskey(
           db.prepare(
             "UPDATE credentials SET revoked_at = ? WHERE credential_id = ?"
           ).run(new Date().toISOString(), checked.credentialId)
+          endUnusedCodes(db, new Date())
           const auditSeq = audit(
             db,
             "credential.revoked",
@@ -162,6 +167,10 @@ export function revokeSignedPasskey(
     )
     return { ok: true, credentialId }
   } catch (error) {
+    if (error instanceof ControlApprovalStale) {
+      audit(db, "credential.revoke_refused", fingerprint, "stale")
+      return { ok: false, code: "stale", message: error.reply }
+    }
     const code = error instanceof Refused ? error.code : "verification_failed"
     audit(db, "credential.revoke_refused", fingerprint, code)
     return { ok: false, code }

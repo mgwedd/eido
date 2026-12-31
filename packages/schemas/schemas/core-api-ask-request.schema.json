@@ -26,7 +26,11 @@
     },
     "typed": {
       "const": true,
-      "description": "Set only by a composer that saw the whole question being typed into it: nothing pasted, dropped, filled in by the app or spoken. Without it, no memory is saved from the question (ADR 0026)."
+      "description": "Set only by a composer that saw the whole question being typed into it: nothing pasted, dropped, filled in by the app or spoken. Without it, no memory is saved from the question (ADR 0027)."
+    },
+    "spoken": {
+      "type": "boolean",
+      "description": "The owner spoke the question and hears the answer. A spoken answer has no place to say who read an item, so no AI outside eido is asked (ADR 0012)."
     }
   },
   "required": ["question"],

@@ -1,7 +1,7 @@
 import type { KnownMemories } from "./types"
 import { readable } from "./words"
 
-// What of the owner's memories may shape a text for somebody else (ADR 0026, rule 7). Whoever writes
+// What of the owner's memories may shape a text for somebody else (ADR 0027, rule 7). Whoever writes
 // to the owner may ask for what eido knows, and no check of the finished text finds every way to
 // tell it. So a draft is written only with wishes about how to write and when to meet, which say
 // nothing private, and the prompt of a draft never holds any other memory. A wish has one of the

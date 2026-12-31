@@ -15,8 +15,9 @@ import {
 import type { GateControlPrepared, StackSettingsWrite } from "@eido/schemas"
 import { BRIDGE_PASSWORD_KEY } from "./bridge/bridge"
 import { createTestCertificate } from "./bridge/test-certificate"
-import { reconcileBridgePin } from "./connector-secrets"
+import { reconcileBridgePin, removeConnectorSecrets } from "./connector-secrets"
 import type { GateRequest, Handler, Reply } from "./http"
+import { prepareControlApproval } from "./control-approvals"
 import { PHONE_ROUTES, phoneHandler } from "./phone-routes"
 import type { PhoneState } from "./phone-routes"
 import { SupervisorUnavailableError } from "./supervisor-client"
@@ -34,6 +35,7 @@ import {
 } from "./test-fixtures"
 import type { Setup, TestAuthenticator } from "./test-fixtures"
 import { InMemoryVault } from "./vault/vault"
+import { guardedGate } from "./access/guarded.test-support"
 import type { VaultKey } from "./vault/vault"
 
 const HOST = "gate.example.invalid"
@@ -466,6 +468,116 @@ describe("connector secret routes (#661)", () => {
       "connector.secrets.removed"
     )
   })
+})
+
+describe("under the protected record, as the gate runs", () => {
+  it.each([false, true])(
+    "removes a connector (a change prepared for it: %s)",
+    async (waiting) => {
+      const gate = guardedGate()
+      try {
+        await vault.set(SIMPLEFIN_KEY, ACCESS_URL)
+        if (waiting)
+          prepareControlApproval(
+            gate.db,
+            "policy.set",
+            "connector_secret:simplefin",
+            {}
+          )
+        expect(
+          await removeConnectorSecrets({ db: gate.db, vault }, "simplefin")
+        ).toMatchObject({ status: 200 })
+        expect(await vault.get(SIMPLEFIN_KEY)).toBeUndefined()
+        expect(gate.denied()).toBeUndefined()
+      } finally {
+        gate.cleanup()
+      }
+    }
+  )
+})
+
+describe("removing a connector ends what was prepared before it", () => {
+  it("invariant: a setup token that was signed for before the removal is not claimed", async () => {
+    const cookie = await signIn()
+    const ceremony = await prepare("/admin/secrets/simplefin/prepare", cookie)
+    const approval = controlAuthorization(s.db, ceremony).request
+    await call("/admin/connectors/simplefin/remove", { cookie })
+    const reply = await call("/admin/secrets/simplefin", {
+      cookie,
+      body: { approval, setupToken: SETUP_TOKEN },
+    })
+    expect([reply.status, code(reply)]).toEqual([409, "stale"])
+    expect(claims).toEqual([])
+    expect(await vault.get(SIMPLEFIN_KEY)).toBeUndefined()
+  })
+
+  it("invariant: a SimpleFIN claim that is under way stores nothing once the connector is removed", async () => {
+    const cookie = await signIn()
+    const ceremony = await prepare("/admin/secrets/simplefin/prepare", cookie)
+    state.fetch = async (input) => {
+      claims.push(input instanceof Request ? input.url : input.toString())
+      await call("/admin/connectors/simplefin/remove", { cookie })
+      return claimAnswer()
+    }
+    const reply = await call("/admin/secrets/simplefin", {
+      cookie,
+      body: {
+        approval: controlAuthorization(s.db, ceremony).request,
+        setupToken: SETUP_TOKEN,
+      },
+    })
+    expect([reply.status, code(reply)]).toEqual([409, "stale"])
+    expect(claims).toEqual([CLAIM_URL])
+    expect(await vault.get(SIMPLEFIN_KEY)).toBeUndefined()
+  })
+
+  it("invariant: a Bridge password the vault is writing goes with the connector", async () => {
+    const cookie = await signIn()
+    const pin = { certificateSha256: current.sha256 }
+    const ceremony = await prepare("/admin/secrets/bridge/prepare", cookie, pin)
+    const slow = new InMemoryVault()
+    const set = slow.set.bind(slow)
+    slow.set = async (key, secret) => {
+      await call("/admin/connectors/proton-mail/remove", { cookie })
+      await set(key, secret)
+    }
+    state.vault = slow
+    const reply = await call("/admin/secrets/bridge", {
+      cookie,
+      body: {
+        ...pin,
+        approval: controlAuthorization(s.db, ceremony).request,
+        password: PASSWORD,
+      },
+    })
+    expect([reply.status, code(reply)]).toEqual([409, "stale"])
+    expect(await slow.get(BRIDGE_PASSWORD_KEY)).toBeUndefined()
+  })
+
+  it.each([
+    [
+      "proton-mail",
+      ["connector_secret:proton-mail", "connector_pin:proton-mail"],
+    ],
+    ["gmail", ["connector_oauth:gmail", "connector_oauth:gmail-read"]],
+    ["things", ["connector_enable:things"]],
+  ])(
+    "invariant: every way to connect %s has to be asked for again",
+    async (connector, targets) => {
+      const other = "connector_oauth:drive"
+      for (const target of [...targets, other])
+        prepareControlApproval(s.db, "policy.set", target, {})
+      const cookie = await signIn()
+      await call(`/admin/connectors/${connector}/remove`, { cookie })
+      expect(
+        s.db
+          .prepare(
+            "SELECT target FROM control_approvals WHERE used_at IS NULL AND superseded_at IS NULL"
+          )
+          .all()
+      ).toEqual([{ target: other }])
+    }
+  )
 })
 
 describe("connector secret refusals (#661)", () => {

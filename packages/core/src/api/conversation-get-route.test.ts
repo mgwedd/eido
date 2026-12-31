@@ -39,7 +39,7 @@ beforeEach(async () => {
   await store.putDigest(
     "c1",
     "Summary of zebrafish lease discussions and roof repair.",
-    store.fingerprint("c1") ?? "fingerprint-c1",
+    fingerprintTurns(store.getTurns("c1").slice(0, 2)),
     "2025-10-20T10:00:00Z",
     {
       summary: "Zebrafish lease summary.",
@@ -162,6 +162,20 @@ describe("GET /conversations/:id", () => {
       undefined,
       undefined,
       undefined,
+    ])
+  })
+
+  it("returns who outside eido was sent items for a turn", async () => {
+    const readBy = { party: "openai", model: "example-model", items: 3 }
+    const alsoAsked = [{ party: "apple", items: 2 }]
+    await fixture.store.appendTurn("c3", rawTurn(7, "hi"))
+    await fixture.store.appendTurn("c3", rawTurn(8, "Two.", { readBy }))
+    await fixture.store.appendTurn("c3", rawTurn(9, "Three.", { alsoAsked }))
+    const { turns } = await getConversation("/conversations/c3")
+    expect(turns.map((turn) => [turn.readBy, turn.alsoAsked])).toEqual([
+      [undefined, undefined],
+      [readBy, undefined],
+      [undefined, alsoAsked],
     ])
   })
 

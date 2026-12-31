@@ -1,7 +1,7 @@
 import { CONVERSATION_LEFT_OUT_SQL } from "../conversation/schema"
 
 /**
- * What the owner told eido about how they like things (ADR 0026), and which stored turns said each
+ * What the owner told eido about how they like things (ADR 0027), and which stored turns said each
  * memory or were written with it. Applied once by the ledger migration chain.
  *
  * `memory_turns.turn_id` has no foreign key, since a turn is linked before it is stored. Its

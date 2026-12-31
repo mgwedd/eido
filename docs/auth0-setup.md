@@ -267,7 +267,7 @@ The app refuses to start (`instrumentation.ts`) if `EIDO_OWNER_EMAIL` is missing
 
 `apps/web/proxy.ts` enforces this on every request except `/healthz`, `/auth/*`, `/_next/static`, `/_next/image`, the favicon, the PWA manifest and icons, and the service worker files.
 
-What sign-in does not cover: on the tailnet origin, `tailscale serve` sends `/api/gate/*` and `/api/core/*` straight to the gate and core, not through Next, so the proxy never sees those requests. The gate's own checks guard `/api/gate/*` there. Core checks the role itself on every state-changing request, and on the one owner-only read (`GET /things/todos`), from a role assertion the web app signs (ADR 0010); see "Role assertion for core" below. Until that key pair is set, core does not enforce roles, so the roles below do not limit what a client on the tailnet can change on core. Every approval route needs the gate's passkey session cookie (`eido_gate_session`, from Unlock), and every decision needs the owner's passkey signature. The Auth0 cookie means nothing to the gate (see the gate test "401s ... with only the web app's sign-in cookie").
+What sign-in does not cover: on the tailnet origin, `tailscale serve` sends `/api/gate/*` and `/api/core/*` straight to the gate and core, not through Next, so the proxy never sees those requests. The gate's own checks guard `/api/gate/*` there. Core checks the caller itself on every request, from a role assertion the web app signs or from the gate's session (ADR 0010); see "Role assertion for core" below. Until that key pair is set, an Auth0 sign-in means nothing to core: only someone who unlocked with a passkey gets in, as the owner, and an assistant does not. Every approval route needs the gate's passkey session cookie (`eido_gate_session`, from Unlock), and every decision needs the owner's passkey signature. The Auth0 cookie means nothing to the gate (see the gate test "401s ... with only the web app's sign-in cookie").
 
 ### Role assertion for core
 
@@ -286,7 +286,7 @@ node -e 'const c=require("node:crypto");const k=c.generateKeyPairSync("ed25519")
 
 Add the public key to `stack.env` in your stack directory (`~/Library/Application Support/eido-dev/stack.env` on macOS by default). The stack validates the base64 Ed25519 SPKI key and gives it to core. On a split host, regenerate and apply the plane plan after changing the key so the core daemon picks it up. Use the local file to set, rotate or remove the key. The web settings API refuses these edits because the key controls core's authorization.
 
-The private key stays in the web app. Core holds only the public key, so it can check an assertion and never make one. Set both and restart both. Set only the public key and every state-changing request to core answers `401` (the owner's too); set only the private key and core ignores the assertion. The web app refuses to start if the private key is set but is not a valid Ed25519 PKCS#8 key. Use this with Auth0 on: with `AUTH0_DOMAIN` unset there is no role to assert, so leave both unset.
+The private key stays in the web app. Core holds only the public key, so it can check an assertion and never make one. Set both and restart both. Set only one of them and core goes by the gate's session alone. The web app refuses to start if the private key is set but is not a valid Ed25519 PKCS#8 key. Use this with Auth0 on: with `AUTH0_DOMAIN` unset there is no role to assert, so leave both unset.
 
 What the web app does with the key (`apps/web/lib/auth/core-role.ts`, `apps/web/proxy.ts`):
 
@@ -298,7 +298,7 @@ What the web app does with the key (`apps/web/lib/auth/core-role.ts`, `apps/web/
 
 To rotate the key, generate a new pair and restart the web app and core together; open sessions pick up a fresh assertion on the next call.
 
-The native app (`apps/ios`) has no Auth0 session. With the key set, core also accepts the gate's `eido_web_session` cookie, which the app receives when it signs in to the gate, as the owner's assertion. Core fetches the gate's session public key itself over the data-plane socket, so there is nothing to set for the app. A valid `eido_core_role` cookie always decides alone (ADR 0010).
+The native app (`apps/ios`) has no Auth0 session. Core accepts the gate's `eido_web_session` cookie, which the app receives when it signs in to the gate, as the owner's, for as long as the gate says that the session runs. Core asks the gate itself over the data-plane socket, so there is nothing to set for the app. A valid `eido_core_role` cookie always decides alone (ADR 0010).
 
 ### Actions
 

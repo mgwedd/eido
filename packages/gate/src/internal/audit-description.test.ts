@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { describeIntent, describeTransition } from "./audit-description"
+import {
+  describeCall,
+  describeIntent,
+  describeTransition,
+} from "./audit-description"
+import type { StoredCall } from "./audit-description"
 import { sample } from "./test-fixtures"
 
 const json = (value: unknown) => JSON.stringify(value)
@@ -83,6 +88,30 @@ describe("describeIntent", () => {
     expect(describeIntent(json(sample(kind)))).toBe(sentence)
   })
 
+  it.each([
+    [undefined, "Cleared 4,812 emails in Proton Mail"],
+    [
+      '{"done":4800,"skipped":{"gone":12}}',
+      "Cleared 4,800 emails in Proton Mail",
+    ],
+    ['{"done":1}', "Cleared 1 email in Proton Mail"],
+    ["not json", "Cleared 4,812 emails in Proton Mail"],
+    [
+      '{"done":10,"partly":6,"skipped":{"refused":6}}',
+      "Cleared 10 emails in Proton Mail",
+    ],
+    [
+      '{"done":0,"partly":6,"skipped":{"refused":6}}',
+      "Changed 6 emails in Proton Mail, and moved none",
+    ],
+  ])("counts what a cleared inbox came to, from %s", (result, sentence) => {
+    const intent = {
+      ...sample("email.sort", { count: 4812 }),
+      connector: "proton-mail",
+    }
+    expect(describeIntent(json(intent), result)).toBe(sentence)
+  })
+
   it("returns undefined for text that is not an intent", () => {
     expect(describeIntent("not json")).toBeUndefined()
     expect(describeIntent(json({ kind: "email.archive" }))).toBeUndefined()
@@ -129,6 +158,31 @@ describe("describeTransition", () => {
       "Already done in Apple Reminders, so eido let it go",
     ],
     [
+      "rejected",
+      "system",
+      "sort_replaced",
+      "Replaced by a newer choice of what to clear",
+    ],
+    [
+      "rejected",
+      "system",
+      "lapsed_waited",
+      "It waited too long, so eido let it go",
+    ],
+    [
+      "rejected",
+      "system",
+      "lapsed_event_began",
+      "The event has begun, so eido let it go",
+    ],
+    [
+      "failed",
+      "executor",
+      "lapsed_moved_on",
+      "The conversation moved on, so eido let it go",
+    ],
+    ["proposed", "approver", "renewed", "You asked for it again"],
+    [
       "executed",
       "approver",
       "owner_resolved_happened",
@@ -148,5 +202,124 @@ describe("describeTransition", () => {
     expect(describeTransition("executed", "executor", null)).toBeUndefined()
     expect(describeTransition("failed", "executor", "gone")).toBeUndefined()
     expect(describeTransition("proposed", "data-plane", null)).toBeUndefined()
+  })
+})
+
+describe("describeCall", () => {
+  const groups = () => [
+    {
+      id: "bank",
+      kind: "company" as const,
+      name: "The bank",
+      match: ["bank.example"],
+      about: "",
+      areas: [],
+    },
+    {
+      id: "long",
+      kind: "topic" as const,
+      name: "A name as long as they come ".repeat(3).slice(0, 80),
+      match: [],
+      about: "",
+      areas: [],
+    },
+  ]
+  const call = (rest: Partial<StoredCall> = {}): string =>
+    describeCall(
+      {
+        party: "openai",
+        outcome: "started",
+        items: 3,
+        hidden: 0,
+        rules: '["area:email"]',
+        isEnd: false,
+        end: "ok",
+        ...rest,
+      },
+      groups
+    )
+
+  it("says who was asked, how much went, what was hidden and which rule let it through", () => {
+    expect(call()).toBe(
+      "Asked OpenAI a question with 3 items, under your rule for email"
+    )
+    expect(
+      call({ items: 1, hidden: 1, rules: '["group:email/bank","dial"]' })
+    ).toBe(
+      "Asked OpenAI a question with 1 item, 1 detail hidden, under your rule for The bank in email and the main dial"
+    )
+    expect(call({ rules: '["area:email","area:docs","item:money"]' })).toBe(
+      "Asked OpenAI a question with 3 items, under 3 rules of yours"
+    )
+  })
+
+  it.each([
+    ["failed:timeout", "It did not answer in time"],
+    ["failed:key_refused", "It refused your key"],
+    ["failed:vendor_error", "It did not answer correctly"],
+    ["failed:invalid_reply", "Its answer could not be read"],
+    ["failed:not_open", "Your rules changed, so it was not sent once more"],
+    ["failed:stopped", "The question was stopped before it answered"],
+    ["failed:another", "It did not answer"],
+    [undefined, "No answer was recorded"],
+  ])("says how one that ended as %s ended", (end, words) => {
+    expect(call({ end })).toBe(
+      `Asked OpenAI a question with 3 items, under your rule for email. ${words}`
+    )
+  })
+
+  it("says that Apple's model was let answer, since the gate cannot see whether it did", () => {
+    expect(
+      call({
+        party: "apple",
+        outcome: "cleared",
+        rules: '["dial"]',
+        end: undefined,
+      })
+    ).toBe(
+      "Let Apple\u2019s model answer a question with 3 items, under the main dial"
+    )
+  })
+
+  it.each([
+    ["not_open", "your rules do not open every item to it"],
+    ["sensitive", "it was about a sensitive subject that you hide"],
+    ["still_there", "a detail that you hide could not be taken out"],
+    ["too_large", "there was too much text for one question"],
+    ["no_model", "you have chosen no model for it"],
+    ["no_key", "eido has no key for it"],
+    ["rate_limited", "it was asked too often in that hour"],
+    ["timeout", "its key could not be read in time"],
+    ["stopped", "the question was stopped first"],
+  ])("says why one was refused as %s", (reason, words) => {
+    expect(
+      call({ outcome: `refused:${reason}`, rules: "[]", end: undefined })
+    ).toBe(`Did not ask OpenAI: ${words}`)
+  })
+
+  it("says so of a reader that is none, and leaves out a reason it has no words for", () => {
+    expect(call({ party: "unknown", outcome: "refused:not_a_model" })).toBe(
+      "Did not ask an outside AI: eido asks no such reader"
+    )
+    expect(call({ outcome: "refused:another" })).toBe("Did not ask OpenAI")
+  })
+
+  it("says of the row of the end only how it ended", () => {
+    const end = { isEnd: true, end: undefined }
+    expect(call({ ...end, outcome: "ok" })).toBe("OpenAI answered")
+    expect(call({ ...end, outcome: "failed:timeout" })).toBe(
+      "A question to OpenAI had no answer. It did not answer in time"
+    )
+  })
+
+  it("fits in the page's row, whatever the owner called their rules", () => {
+    const text = call({
+      items: 20,
+      hidden: 1999,
+      rules: '["group:email/long+bank","group:docs/long"]',
+      end: "failed:not_open",
+    })
+    expect(text.length).toBeLessThanOrEqual(200)
+    expect(text).toContain("under 2 rules of yours")
   })
 })

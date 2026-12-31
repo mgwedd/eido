@@ -50,12 +50,14 @@ public enum ReaderRequest: Equatable, Sendable {
   case sync(chats: [String], cursor: SyncCursor?, limit: Int)
   case present(chats: [String], guids: [String])
   case tail(chat: String, limit: Int)
+  case names(handles: [String])
+  case askContacts
 
   /// The owner's own uid may use these, which return no identifiers or text.
   var ownerMayUse: Bool {
     switch self {
-    case .status, .doctor: return true
-    case .conversations, .sync, .present, .tail: return false
+    case .status, .doctor, .askContacts: return true
+    case .conversations, .sync, .present, .tail, .names: return false
     }
   }
 
@@ -72,13 +74,14 @@ public enum ReaderRequest: Equatable, Sendable {
     case "conversations": return keys == ["op"] ? .conversations : nil
     case "sync":
       guard keys == ["op", "chats", "cursor", "limit"],
-        let chats = guidList(object["chats"], max: 200),
+        let chats = guidList(object["chats"], max: WireLimits.requestedChats),
         let limit = integer(object["limit"]), (1...500).contains(limit),
         let cursor = cursor(object["cursor"])
       else { return nil }
       return .sync(chats: chats, cursor: cursor.value, limit: Int(limit))
     case "present":
-      guard keys == ["op", "chats", "guids"], let chats = guidList(object["chats"], max: 200),
+      guard keys == ["op", "chats", "guids"],
+        let chats = guidList(object["chats"], max: WireLimits.requestedChats),
         let guids = guidList(object["guids"], max: 5_000)
       else { return nil }
       return .present(chats: chats, guids: guids)
@@ -87,6 +90,12 @@ public enum ReaderRequest: Equatable, Sendable {
         isWireGUID(chat), let limit = integer(object["limit"]), (1...50).contains(limit)
       else { return nil }
       return .tail(chat: chat, limit: Int(limit))
+    case "names":
+      guard keys == ["op", "handles"], let handles = handleList(object["handles"]) else {
+        return nil
+      }
+      return .names(handles: handles)
+    case "ask_contacts": return keys == ["op"] ? .askContacts : nil
     default: return nil
     }
   }
@@ -97,6 +106,15 @@ public enum ReaderRequest: Equatable, Sendable {
     let strings = list.compactMap { $0 as? String }
     guard strings.count == list.count, strings.allSatisfy(isWireGUID) else { return nil }
     return strings
+  }
+
+  /// A non-empty list of handles within the wire's limits.
+  private static func handleList(_ value: Any?) -> [String]? {
+    guard let list = value as? [Any], (1...WireLimits.requestedHandles).contains(list.count) else {
+      return nil
+    }
+    let handles = list.compactMap { bounded($0 as? String, WireLimits.handleLength) }
+    return handles.count == list.count ? handles : nil
   }
 
   /// A JSON integer: a number that is not a boolean and has no fractional part.
@@ -129,7 +147,7 @@ public enum ReaderRequest: Equatable, Sendable {
 public enum Peer: Sendable {
   /// The gate's uid: every operation.
   case gate
-  /// The owner's own uid: `status` and `doctor` only.
+  /// The owner's own uid: `status`, `doctor` and `ask_contacts` only.
   case owner
 }
 
@@ -138,13 +156,16 @@ public enum Peer: Sendable {
 public final class ReaderHandler: Sendable {
   let databasePath: String
   let buildSHA256: String
+  let contacts: ContactsDirectory
   let responseLimit: Int
 
   public init(
-    databasePath: String, buildSHA256: String, responseLimit: Int = ReaderFrame.responseLimit
+    databasePath: String, buildSHA256: String, contacts: ContactsDirectory,
+    responseLimit: Int = ReaderFrame.responseLimit
   ) {
     self.databasePath = databasePath
     self.buildSHA256 = buildSHA256
+    self.contacts = contacts
     self.responseLimit = responseLimit
   }
 
@@ -166,13 +187,17 @@ public final class ReaderHandler: Sendable {
     switch request {
     case .status:
       return try success(
-        Status(buildSha256: buildSHA256, fullDiskAccess: ChatDB.readable(path: databasePath)))
+        Status(
+          buildSha256: buildSHA256, fullDiskAccess: ChatDB.readable(path: databasePath),
+          contacts: contacts.access()))
     case .doctor:
       do {
         let counts = try ChatDB(path: databasePath).counts()
-        return try success(Doctor(fullDiskAccess: true, counts: counts))
+        return try success(
+          Doctor(fullDiskAccess: true, counts: counts, contacts: contacts.access()))
       } catch ChatDBError.noFullDiskAccess {
-        return try success(Doctor(fullDiskAccess: false, counts: nil))
+        return try success(
+          Doctor(fullDiskAccess: false, counts: nil, contacts: contacts.access()))
       }
     case .conversations:
       return try success(Conversations(conversations: try ChatDB(path: databasePath).conversations()))
@@ -189,6 +214,11 @@ public final class ReaderHandler: Sendable {
       return try success(Tail(messages: try ChatDB(path: databasePath).tail(chat: chat, limit: limit)))
     case .present(let chats, let guids):
       return try success(Present(present: try ChatDB(path: databasePath).present(chats: chats, guids: guids)))
+    case .names(let handles):
+      let (access, names) = try contacts.names(of: handles)
+      return try success(Names(contacts: access, names: names))
+    case .askContacts:
+      return try success(AskedContacts(contacts: contacts.ask()))
     }
   }
 
@@ -207,19 +237,22 @@ private struct Envelope<Result: Encodable>: Encodable {
 private struct Status: Encodable {
   let buildSha256: String
   let fullDiskAccess: Bool
+  let contacts: ContactsAccess
 }
 
 private struct Doctor: Encodable {
   let fullDiskAccess: Bool
   let counts: RowCounts?
+  let contacts: ContactsAccess
 
-  enum CodingKeys: String, CodingKey { case fullDiskAccess, counts }
+  enum CodingKeys: String, CodingKey { case fullDiskAccess, counts, contacts }
 
   func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(fullDiskAccess, forKey: .fullDiskAccess)
     // Required and nullable: written as null, not left out.
     try container.encode(counts, forKey: .counts)
+    try container.encode(contacts, forKey: .contacts)
   }
 }
 
@@ -233,4 +266,13 @@ private struct Tail: Encodable {
 
 private struct Present: Encodable {
   let present: [String]
+}
+
+private struct Names: Encodable {
+  let contacts: ContactsAccess
+  let names: [NamedHandle]
+}
+
+private struct AskedContacts: Encodable {
+  let contacts: ContactsAccess
 }

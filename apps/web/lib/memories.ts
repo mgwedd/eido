@@ -15,7 +15,7 @@ import {
   type ValidationResult,
 } from "@eido/schemas"
 
-// What the owner told eido about how they like things (ADR 0026), as the list and the chat read
+// What the owner told eido about how they like things (ADR 0027), as the list and the chat read
 // and change it. Nothing here is kept in the browser.
 
 export type Memory = CoreApiMemory

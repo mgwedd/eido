@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import type { Intent } from "@eido/schemas"
 import { CONFIRM_NOT_SHOWN } from "../components/queue-bodies"
 import { QueueView } from "../components/queue-view"
-import { NOT_SHOWN } from "../lib/queue/card"
+import { ANSWER_NOT_SHOWN, NOT_SHOWN } from "../lib/queue/card"
 import { FULL_INTENTS } from "./fixtures/approvals"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
@@ -27,6 +27,10 @@ const READS_AS: Readonly<Record<string, string>> = {
   "email.send connector": "owner@example.invalid (Gmail)",
   "email.send recipientDomains[0].kind": "dana@yard.example.invalid · Business",
   "email.send recipientDomains[1].kind": "copy@mail.example.invalid · Personal",
+  "email.send replies.see": "Claude gets a short summary of the replies",
+  "email.send replies.hide[0]": "with account numbers and amounts hidden",
+  "email.send replies.hide[1]": "with account numbers and amounts hidden",
+  "email.send replies.days": "for 21 days after it is sent",
   "email.reply connector": "FromProton Mail",
   "email.reply args.replyAll": "Reply to allYes",
   "email.forward connector": "FromGmail",
@@ -35,6 +39,15 @@ const READS_AS: Readonly<Record<string, string>> = {
   "email.archive connector": "AccountGmail",
   "email.markRead connector": "AccountGmail",
   "email.markRead args.read": "Mark as readNo",
+  "email.sort connector": "AccountGmail",
+  "email.sort args.count": "Clear 4,812 emails",
+  "email.sort args.groups[0].count": "2,900",
+  "email.sort args.groups[0].change.to": "Archive, label “Reading”",
+  "email.sort args.groups[0].change.read": "“Reading”, mark read",
+  "email.sort args.groups[1].count": "1,912",
+  "email.sort args.groups[1].change.to": "Move to “Paperwork”",
+  // Nothing after the folder: it is not marked read.
+  "email.sort args.groups[1].change.read": "Move to “Paperwork”1,912",
   "email.trash connector": "AccountGmail",
   "email.untrash connector": "AccountGmail",
   "calendar.create args.start": "Thu, Dec 24, 2026, 4:00 to 4:30 PM UTC",
@@ -44,6 +57,8 @@ const READS_AS: Readonly<Record<string, string>> = {
   "calendar.edit args.start": "Mon, Dec 28 to Tue, Dec 29, 2026",
   "calendar.edit args.end": "Mon, Dec 28 to Tue, Dec 29, 2026",
   "calendar.edit args.allDay": "Dec 29, 2026, all day",
+  // A text to one person: its conversation is the service and the number, each on its own row.
+  "messages.send args.conversation": "+15550100",
   "reminder.create args.due": "DueWed, Dec 30, 2026, 2:00 PM UTC",
   "apple.event_create args.start": "Thu, Dec 24, 2026, 4:00 to 5:00 PM UTC",
   "apple.event_create args.end": "Thu, Dec 24, 2026, 4:00 to 5:00 PM UTC",
@@ -121,7 +136,8 @@ async function openCard(kind: string, payload: string) {
             ? Response.json({
                 intentId: "intent-a",
                 kind,
-                party: "eido",
+                // Only a connector's email can ask to hear its replies.
+                party: kind === "email.send" ? "claude" : "eido",
                 origin: "reactive",
                 state: "pending",
                 payload,
@@ -175,6 +191,11 @@ describe(
       const missing = leaves(intent).filter(([path, value]) => {
         const name = path.replace(/^args\./, "")
         if (Object.hasOwn(NOT_SHOWN, name)) return false
+        const answers = /^answers\.(\w+)/.exec(path)?.[1]
+        if (answers !== undefined && Object.hasOwn(ANSWER_NOT_SHOWN, answers))
+          return !seen.includes(
+            "ConversationAn answer in one whose replies Claude hears"
+          )
         if (kind === "confirm.field" && Object.hasOwn(CONFIRM_NOT_SHOWN, name))
           return false
         return !seen.includes(

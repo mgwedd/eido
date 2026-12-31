@@ -1,43 +1,65 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateInferenceCapabilities",
-  "description": "Body of GET /inference/capabilities on the phone listener (ADR 0012, escalation amendment): what the settings page may offer. remoteEligibleKinds is the gate's REMOTE_ELIGIBLE_KINDS, vendors the vendors it can call, protonMailVendors the vendors that may also summarize Proton mail, keys whether each vendor has a key in the vault, and the two limits are the most buckets in a list and the most escalation steps in a bucket. Never carries a key.",
+  "description": "Body of GET /inference/capabilities (ADR 0012): for each provider the gate can call, whether it holds a key and which of its models it asks. `ended` lists the routes the owner signed before the access rules, none of which is in force, until they clear the list with POST /inference/ended/dismiss, which answers with this body too. Never carries a key.",
   "type": "object",
   "properties": {
-    "remoteEligibleKinds": {
+    "providers": {
       "type": "array",
-      "items": { "$ref": "inference-task-kind.schema.json" }
-    },
-    "vendors": {
-      "type": "array",
-      "items": { "$ref": "inference-vendor.schema.json" }
-    },
-    "protonMailVendors": {
-      "type": "array",
-      "items": { "$ref": "inference-vendor.schema.json" }
-    },
-    "keys": {
-      "type": "array",
+      "maxItems": 8,
       "items": {
         "type": "object",
         "properties": {
-          "vendor": { "$ref": "inference-vendor.schema.json" },
-          "set": { "type": "boolean" }
+          "vendor": {
+            "$ref": "inference-vendor.schema.json"
+          },
+          "key": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+          }
         },
-        "required": ["vendor", "set"],
-        "additionalProperties": false
+        "required": ["vendor", "key"],
+        "additionalProperties": false,
+        "title": "GateInferenceProvider"
       }
     },
-    "maxBuckets": { "type": "integer", "minimum": 1 },
-    "maxEscalationSteps": { "type": "integer", "minimum": 0 }
+    "ended": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "to": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "description": "The access party of each provider it named."
+          },
+          "mail": {
+            "type": "boolean",
+            "description": "It sent Proton mail to be summed up, rather than a typed question."
+          }
+        },
+        "required": ["name", "to", "mail"],
+        "additionalProperties": false,
+        "title": "GateInferenceEnded"
+      }
+    }
   },
-  "required": [
-    "remoteEligibleKinds",
-    "vendors",
-    "protonMailVendors",
-    "keys",
-    "maxBuckets",
-    "maxEscalationSteps"
-  ],
+  "required": ["providers", "ended"],
   "additionalProperties": false
 }

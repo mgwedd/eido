@@ -14,6 +14,30 @@ import { inAddresses } from "./addresses"
 /** Consonants without L and Y: no words, and nothing that reads as a digit. */
 const ALPHABET = "BCDFGHJKMNPQRSTVWXZ"
 
+/**
+ * What three of these letters already stand for in ordinary mail: "PDF1" and "BMW3" would be read as
+ * something else, and hidden where they are not a stand-in. A reader's own letters are none of them.
+ */
+export const COMMON_LETTERS = `
+  BBC BBQ BMC BMJ BMR BMW BMX BPD BPH BPM BRB BSC BST BTC BTW CBC CBD CBS CBT CCC CCD CDC CDN CDR
+  CDT CFC CFM CFR CFS CGT CHF CHP CMD CMS CNC CNN CNS CPC CPD CPR CPT CRC CRM CRP CRT CSC CSR CSS
+  CST CSV CTC CTR CVC CVD CVS CVV CZK DBS DDR DDS DDT DFW DHS DKK DMC DMS DMV DNR DNS DPD DPH DPS
+  DRC DRM DSM DST DTC DTP DVD DVM DVR DVT DWP FBR FCC FDR FHD FMC FPS FRB FRS FSB FTC FTD FTP FTR
+  FWB FWD GBH GBP GCP GDP GHZ GMB GMC GMP GMT GNC GPM GPS GPT GSM GST GTM HBR HDD HGH HGV HKD HMS
+  HPV HRC HRK HRS HRT HST HSV HTC HVD JCB JFK JPG JPM JST JVC KBB KFC KGB KHZ KJV KKR KMH KPH KRW
+  KWH MBC MCQ MDF MDM MDT MFN MGM MGR MHC MHZ MMC MMR MMS MNC MPC MPG MPH MPS MRC MRN MRP MRR MSC
+  MSG MSN MSP MSR MST MTB MTG MTN MTV MVP MWH NBC NCT NDC NFC NFT NGN NHK NHS NHT NMR NNW NPR NPS
+  NPV NRC NSC NSF NSW NTP NTS NVM NWS NZD PBS PCB PCM PCP PCR PCT PDF PDP PDT PFC PGP PHD PHP PHX
+  PKG PKR PMC PMP PMS PMT PNC PNG PPC PPD PPM PPP PPS PPT PPV PRC PSD PSG PSR PST PTS PVC PVR PWC
+  PWR QBR QTR RBC RBS RCD RCM RCS RCT RDS RFC RFP RFQ RGB RHS RMB RMD RMS RNC RNG RPG RPM RSM RSS
+  RSV RTD RTF RTP RTX SBC SCC SCR SCT SDK SDN SDR SDS SFC SFX SGD SGT SMB SMR SMS SMT SNP SPC SPD
+  SPF SPV SQM SRC SRS SRT SSB SSC SSD SSG SSH SSN SSP SST SSW STB STC STD STR SVG SVP SVR SWF SWP
+  SWR TBC TBD TBH TBS TCM TCP TDD TDS TFR TFT TGV THB THC THX TKT TMC TMJ TMZ TNT TPM TPS TRC TRX
+  TSB TSH TSP TSS TTC TTD TTM TTS TVR TVS TWD TXT VBS VCR VCS VFR VFX VGC VHF VHS VMT VPC VPN VPS
+  VRM VSD VST VTC VTR WBC WCB WCS WDC WFH WMD WMS WNW WPM WPP WPS WRC WRT WSB WSJ WSW WTC WTF WTH
+  WTS WWF WWW XPS XRD XRF XRP
+`
+
 /** How many letters differ. Two texts always differ in two, so one slip never names another. */
 export function lettersApart(a: string, b: string): number {
   let apart = 0
@@ -23,7 +47,8 @@ export function lettersApart(a: string, b: string): number {
 
 /**
  * Three letters that `taken` leaves free, or undefined when none are: ones the text does not hold,
- * unless it holds them all. `pick(n)` is a random integer below n.
+ * unless it holds them all. Stand-ins that are not for one text hand in `COMMON_LETTERS` as that.
+ * `pick(n)` is a random integer below n.
  */
 export function newLetters(
   taken: readonly string[],
@@ -133,15 +158,15 @@ const TYPE = TYPES.join("|")
 const LETTERS = `[${ALPHABET}]{3}`
 /** A bracket, also as Markdown escapes it, a stand-in that lost its brackets, or an amount. */
 const TOKEN = new RegExp(
-  `\\\\?\\[([^\\[\\]\\n]{1,60}?)\\\\?\\]|(?<![\\p{L}\\p{N}])((?:(?:${TYPE})[ -]?)?${LETTERS}[ -]?\\d{1,4})(?![\\p{L}\\p{N}])|([$\\u20AC\\u00A3] ?\\d[\\d,]{0,20}(?:\\.\\d{1,6})?)`,
+  `\\\\?\\[([^\\[\\]\\n]{1,60}?)\\\\?\\]|(?<![\\p{L}\\p{N}])((?:(?:${TYPE})[ -]?)?${LETTERS}[ -]?\\d{1,9})(?![\\p{L}\\p{N}])|([$\\u20AC\\u00A3] ?\\d[\\d,]{0,20}(?:\\.\\d{1,6})?)`,
   "giu"
 )
 const STAND_IN = new RegExp(
-  `^(?:(${TYPE})[ -]{0,4})?(?:(${LETTERS})[ -]{0,4})?(\\d{1,4})$`,
+  `^(?:(${TYPE})[ -]{0,4})?(?:(${LETTERS})[ -]{0,4})?(\\d{1,9})$`,
   "iu"
 )
 const LETTERS_LEFT = new RegExp(
-  `(?:^|[^\\p{L}])(${LETTERS})[ -]?(\\d{1,4})(?!\\d)`,
+  `(?:^|[^\\p{L}])(${LETTERS})[ -]?(\\d{1,9})(?!\\d)`,
   "iu"
 )
 

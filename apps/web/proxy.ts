@@ -14,6 +14,7 @@ import {
   loadWebSessionPublicKey,
   verifyWebSessionToken,
   WEB_SESSION_COOKIE,
+  webSessionRuns,
 } from "@/lib/auth/web-session"
 
 /** Copies the session cookies the SDK set (rolling session, cleared session) onto `to`. */
@@ -26,7 +27,7 @@ function withCookies(to: NextResponse, from: NextResponse): NextResponse {
 /**
  * The role assertion core checks (ADR 0010, #720) on `response`: a fresh one for a signed-in
  * user with a role, a clearing one otherwise (signed out, no role). Does nothing when
- * EIDO_WEB_ROLE_PRIVATE_KEY is unset, as core then does not enforce roles either. The cookie
+ * EIDO_WEB_ROLE_PRIVATE_KEY is unset, as core then goes by the gate's session alone. The cookie
  * is scoped to /api/core, so the browser never sends it back to this proxy: it is reissued on
  * each page request and on POST /auth/core-role, and lasts minutes.
  */
@@ -53,8 +54,9 @@ function withCoreRole<T extends NextResponse>(
  * In passkey-only mode (AUTH0_DOMAIN unset, #679):
  * /unlock, /enroll, and /healthz are reachable without a session so the owner can enrol the
  * first passkey (#648) and unlock. All other routes verify the gate-signed eido_web_session
- * cookie (#678). Requests without a valid cookie redirect to /unlock?next=<pathname><search>;
- * requests with a valid cookie pass its role ("owner") to guard() (apps/web/lib/auth/access.ts).
+ * cookie (#678) and ask the gate whether its session still runs. Requests without a valid cookie
+ * redirect to /unlock?next=<pathname><search>; requests with a valid cookie pass its role
+ * ("owner") to guard() (apps/web/lib/auth/access.ts).
  *
  * When Auth0 is enabled (AUTH0_DOMAIN set, #370 / #382):
  * The SDK serves /auth/* (login, callback, logout, profile). Signed-out requests go to
@@ -93,6 +95,15 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     if (!verified.ok) {
       const unlock = new URL("/unlock", request.url)
       unlock.searchParams.set("next", `${pathname}${search}`)
+      return NextResponse.redirect(unlock)
+    }
+
+    // Signed out elsewhere, or the device was removed. While the gate is down the page still
+    // loads and says so: it holds nothing of the owner's, and core lets nobody in by itself.
+    if ((await webSessionRuns(token)) === false) {
+      const unlock = new URL("/unlock", request.url)
+      unlock.searchParams.set("next", `${pathname}${search}`)
+      unlock.searchParams.set("expired", "1")
       return NextResponse.redirect(unlock)
     }
 

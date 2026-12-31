@@ -9,6 +9,9 @@ import {
   QWEN_SHA,
   OSS_SHA,
   OSS_SIZE,
+  E4B,
+  E4B_SHA,
+  E4B_SIZE,
   ASSET_SHA,
   HOME,
   MODEL,
@@ -31,7 +34,7 @@ import {
 } from "./test-support.ts"
 
 describe("llama verify", () => {
-  it("passes the default profile's binary and model, and logs the digest", async () => {
+  it("passes the active profile's binary and model, and logs the digest", async () => {
     const h = harness()
     expect(await main(["verify"], h.deps)).toBe(0)
     expect(h.out).toEqual([
@@ -105,12 +108,12 @@ describe("llama launch", () => {
     expect(await main(["launch"], h.deps)).toBe(1)
     expect(h.spawned).toEqual([])
     expect(h.err).toEqual([
-      "FAIL: no model file at /empty/gemma-4-26B_q4_0-it.gguf",
+      "FAIL: no model file at /empty/gemma-4-E4B_q4_0-it.gguf",
       "llama-server was not started",
     ])
   })
 
-  it("starts the default profile on loopback with --jinja and its flags, then reports ready", async () => {
+  it("starts the active profile on loopback with --jinja and its flags, then reports ready", async () => {
     const h = harness()
     const running = main(["launch"], h.deps)
     await tick()
@@ -311,6 +314,213 @@ describe("llama start", () => {
   })
 })
 
+describe("the active model when none was chosen", () => {
+  const HEADER =
+    "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\n"
+  const PINNED = `${HEADER}EIDO_LLAMA_MODEL=gemma-4-e4b\n`
+  const A26B = `${HEADER}EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n`
+
+  /** A machine with these model files on disk, and only these. */
+  function machine(models: string[], o: Parameters<typeof harness>[0] = {}) {
+    const h = harness({
+      ...o,
+      files: {
+        ...Object.fromEntries(models.map((path) => [path, ""])),
+        ...o.files,
+      },
+    })
+    if (!models.includes(MODEL)) delete h.files[MODEL]
+    return h
+  }
+
+  /** The file `llama launch` hands to llama-server. */
+  async function launched(h: ReturnType<typeof harness>) {
+    const running = main(["launch"], h.deps)
+    await tick()
+    const file = h.spawned[0]?.args[1]
+    h.stop()
+    expect(await running).toBe(0)
+    return file
+  }
+
+  it.each([
+    ["keeps the 26B-A4B where only its file is on disk", [MODEL], MODEL, A26B],
+    ["keeps the 26B-A4B with both files on disk", [MODEL, E4B], MODEL, A26B],
+    ["is E4B where the 26B-A4B is not on disk", [E4B], E4B, PINNED],
+  ])(
+    "%s, and the first launch writes it down",
+    async (_name, models, expected, settings) => {
+      const h = machine(models)
+      expect(await launched(h)).toBe(expected)
+      expect(h.files[SETTINGS]).toBe(settings)
+    }
+  )
+
+  it("stays what it was at the first launch when its file is lost, or the other one arrives", async () => {
+    const lost = machine([MODEL, E4B])
+    await launched(lost)
+    delete lost.files[MODEL]
+    lost.err.length = 0
+    expect(await main(["launch"], lost.deps)).toBe(1)
+    expect(lost.err[0]).toBe(`FAIL: no model file at ${MODEL}`)
+
+    const joined = machine([E4B])
+    await launched(joined)
+    joined.files[MODEL] = ""
+    joined.spawned.length = 0
+    expect(await launched(joined)).toBe(E4B)
+  })
+
+  it("still launches when the settings file cannot be written", async () => {
+    const h = machine([MODEL])
+    h.deps.settings.write = () => {
+      throw new Error("ENOSPC: no space left on device")
+    }
+    expect(await launched(h)).toBe(MODEL)
+    expect(h.out).toContain(
+      "note: the active model was not written down: ENOSPC: no space left on device"
+    )
+  })
+
+  it("is E4B on a machine with no model, which refuses to start until it is fetched", async () => {
+    const h = machine([])
+    expect(await main(["launch"], h.deps)).toBe(1)
+    expect(h.err[0]).toBe(`FAIL: no model file at ${E4B}`)
+    expect(h.files[SETTINGS]).toBeUndefined()
+  })
+
+  it("does not decide anything once a model was chosen, by the settings file or the environment", async () => {
+    const saved = "EIDO_LLAMA_MODEL=gemma-4-e4b\n"
+    const inFile = machine([MODEL, E4B], { files: { [SETTINGS]: saved } })
+    expect(await launched(inFile)).toBe(E4B)
+    const exported = machine([MODEL, E4B], {
+      env: { EIDO_LLAMA_MODEL: "gemma-4-e4b" },
+    })
+    expect(await launched(exported)).toBe(E4B)
+    // A chosen 26B-A4B whose file is gone stays the active model; E4B does not replace it.
+    const gone = machine([E4B], {
+      files: { [SETTINGS]: "EIDO_LLAMA_MODEL=gemma-4-26b-a4b\n" },
+    })
+    expect(await main(["launch"], gone.deps)).toBe(1)
+    expect(gone.err[0]).toBe(`FAIL: no model file at ${MODEL}`)
+  })
+
+  it("looks for the 26B-A4B in EIDO_MODEL_DIR when that is set", async () => {
+    const moved = "/big/gemma-4-26B_q4_0-it.gguf"
+    const h = machine([E4B], {
+      env: { EIDO_MODEL_DIR: "/big" },
+      files: { [moved]: "" },
+    })
+    h.deps.probe.size = (p) => Promise.resolve(p === moved ? SIZE : undefined)
+    h.deps.probe.sha256 = () => Promise.resolve(SHA)
+    expect(await launched(h)).toBe(moved)
+  })
+
+  it("shows in llama list, where E4B is the default and the 26B-A4B is active", async () => {
+    const h = machine([MODEL, E4B])
+    expect(await main(["list"], h.deps)).toBe(0)
+    expect(h.out.filter((line) => line.includes("gemma-4"))).toEqual([
+      "* gemma-4-26b-a4b: gemma-4-26B-A4B-it Q4_0 (QAT), on disk, verified, active",
+      "  gemma-4-e4b: gemma-4-E4B-it Q4_0 (QAT), on disk, verified, default",
+    ])
+  })
+
+  describe("and llama fetch", () => {
+    const FETCH_26B = ["fetch", "--model", "gemma-4-26b-a4b"]
+
+    /** Lets a download of either Gemma pass its check while it is still a .partial file. */
+    function downloads(h: ReturnType<typeof harness>) {
+      h.deps.probe.size = (p) =>
+        Promise.resolve(
+          !(p in h.files) ? undefined : p.startsWith(MODEL) ? SIZE : E4B_SIZE
+        )
+      h.deps.probe.sha256 = (p) =>
+        Promise.resolve(p.startsWith(MODEL) ? SHA : E4B_SHA)
+      return h
+    }
+
+    it("writes the default down before the 26B-A4B arrives, so the active model stays", async () => {
+      const h = downloads(machine([E4B]))
+      const { download } = h.deps
+      let atDownload: string | undefined
+      h.deps.download = (url, dest) => {
+        atDownload = h.files[SETTINGS]
+        return download(url, dest)
+      }
+      expect(await main(FETCH_26B, h.deps)).toBe(0)
+      expect(atDownload).toBe(PINNED)
+      expect(h.files[MODEL]).toBe("")
+      expect(h.out).toContain(
+        "note: this download does not change the active model; llama use gemma-4-26b-a4b does"
+      )
+      expect(await launched(h)).toBe(E4B)
+    })
+
+    it("puts a lost 26B-A4B back as the active model where neither file is here", async () => {
+      const h = downloads(machine([]))
+      expect(await main(FETCH_26B, h.deps)).toBe(0)
+      expect(h.files[SETTINGS]).toBe(A26B)
+      expect(await launched(h)).toBe(MODEL)
+    })
+
+    it("puts a lost 26B-A4B back as the active model where E4B is the small one", async () => {
+      const h = downloads(
+        machine([E4B], {
+          files: { [SETTINGS]: "EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\n" },
+        })
+      )
+      expect(await activeOf(h)).toBe("* gemma-4-26b-a4b")
+      expect(await main(FETCH_26B, h.deps)).toBe(0)
+      expect(h.files[SETTINGS]).toBe(
+        `${HEADER}EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\nEIDO_LLAMA_MODEL=gemma-4-26b-a4b\n`
+      )
+      expect(await launched(h)).toBe(MODEL)
+    })
+
+    it("writes it down when only this shell names a model, which launchd's server never sees", async () => {
+      const h = downloads(
+        machine([E4B], { env: { EIDO_LLAMA_MODEL: "gemma-4-26b-a4b" } })
+      )
+      expect(await main(FETCH_26B, h.deps)).toBe(0)
+      expect(h.files[SETTINGS]).toBe(PINNED)
+    })
+
+    it.each([
+      ["a re-check of the 26B-A4B already on disk", [MODEL], FETCH_26B, A26B],
+      ["the default, on a fresh machine", [], ["fetch"], PINNED],
+      [
+        "the default, beside a 26B-A4B that runs",
+        [MODEL],
+        ["fetch", "--model", "gemma-4-e4b"],
+        A26B,
+      ],
+    ])(
+      "writes down the model that was active before %s",
+      async (_name, models, args, settings) => {
+        const h = downloads(machine(models))
+        const running = await activeOf(h)
+        expect(await main(args, h.deps)).toBe(0)
+        expect(h.files[SETTINGS]).toBe(settings)
+        expect(await activeOf(h)).toBe(running)
+      }
+    )
+
+    it("leaves a chosen model as it is", async () => {
+      const chosen = "EIDO_LLAMA_MODEL=gpt-oss-20b\n"
+      const h = downloads(machine([], { files: { [SETTINGS]: chosen } }))
+      expect(await main(FETCH_26B, h.deps)).toBe(0)
+      expect(h.files[SETTINGS]).toBe(chosen)
+    })
+
+    /** The id `llama list` marks active. */
+    async function activeOf(h: ReturnType<typeof harness>) {
+      h.out.length = 0
+      await main(["list"], h.deps)
+      return h.out.find((line) => line.startsWith("* "))?.split(":")[0]
+    }
+  })
+})
+
 describe("llama verify-archive", () => {
   const path = "/dl/llama-b11149-bin-macos-arm64.tar.gz"
 
@@ -432,10 +642,10 @@ describe("llama list", () => {
       Promise.resolve(p === MODEL ? SIZE : p === QWEN ? 5 : undefined)
     expect(await main(["list"], h.deps)).toBe(0)
     expect(h.out).toEqual([
-      "* gemma-4-26b-a4b: gemma-4-26B-A4B-it Q4_0 (QAT), on disk, verified, default, active",
+      "* gemma-4-26b-a4b: gemma-4-26B-A4B-it Q4_0 (QAT), on disk, verified, active",
       "  qwen3.6-35b-a3b: Qwen3.6-35B-A3B UD-Q4_K_M, wrong size (5 bytes), unverified",
       "  gpt-oss-20b: gpt-oss-20b MXFP4, not on disk, unverified",
-      "  gemma-4-e4b: gemma-4-E4B-it Q4_0 (QAT), not on disk, verified",
+      "  gemma-4-e4b: gemma-4-E4B-it Q4_0 (QAT), not on disk, verified, default",
     ])
   })
 
@@ -974,14 +1184,14 @@ describe("llama install", () => {
     expect(h.written).toEqual({})
   })
 
-  it("fetches and verifies the Windows release asset and model on win32", async () => {
+  it("fetches and verifies the Windows release asset and the default model on win32", async () => {
     const root = "C:\\Users\\s\\AppData\\Local\\eido-dev"
     const llamaDir = `${root}\\llama.cpp`
     const buildDir = `${llamaDir}\\b11149`
     const staging = `${llamaDir}\\.b11149.partial`
     const archive = `${llamaDir}\\llama-b11149-bin-win-vulkan-x64.zip.partial`
     const bin = `${buildDir}\\llama-server.exe`
-    const model = `${root}\\models\\gemma-4-26B_q4_0-it.gguf`
+    const model = `${root}\\models\\gemma-4-E4B_q4_0-it.gguf`
     const winSha =
       "ca432b775c5dcb5af85bbdcf22b06b6e2dca792f30334b19ef4a45ee4a512446"
     const h = harness({
@@ -997,30 +1207,31 @@ describe("llama install", () => {
     h.deps.fs.list = (dir) =>
       dir === staging ? [{ name: "llama-server.exe", directory: false }] : []
     h.deps.probe.size = (p) =>
-      Promise.resolve(p === `${model}.partial` ? SIZE : undefined)
-    h.deps.probe.sha256 = (p) => Promise.resolve(p === archive ? winSha : SHA)
+      Promise.resolve(p === `${model}.partial` ? E4B_SIZE : undefined)
+    h.deps.probe.sha256 = (p) =>
+      Promise.resolve(p === archive ? winSha : E4B_SHA)
     expect(await main(["install"], h.deps)).toBe(0)
     expect(h.downloaded).toEqual([
       `https://github.com/ggml-org/llama.cpp/releases/download/b11149/llama-b11149-bin-win-vulkan-x64.zip -> ${archive}`,
-      `https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/d1c082be9cf3c8a514acf63b8761f4b41935842e/gemma-4-26B_q4_0-it.gguf -> ${model}.partial`,
+      `https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf -> ${model}.partial`,
     ])
     expect(h.ran).toEqual([
       `tar -xf ${archive} -C ${staging}`,
       `${bin} --version`,
     ])
     expect(h.out.at(-1)).toBe(
-      "ok: b11149 and profile gemma-4-26b-a4b are installed"
+      "ok: b11149 and profile gemma-4-e4b are installed"
     )
   })
 
-  it("fetches and verifies the Linux release asset and model on linux without xattr", async () => {
+  it("fetches and verifies the Linux release asset and the default model on linux without xattr", async () => {
     const root = `${HOME}/.local/share/eido-dev`
     const llamaDir = `${root}/llama.cpp`
     const buildDir = `${llamaDir}/b11149`
     const staging = `${llamaDir}/.b11149.partial`
     const archive = `${llamaDir}/llama-b11149-bin-ubuntu-vulkan-x64.tar.gz.partial`
     const bin = `${buildDir}/llama-server`
-    const model = `${root}/models/gemma-4-26B_q4_0-it.gguf`
+    const model = `${root}/models/gemma-4-E4B_q4_0-it.gguf`
     const linuxSha =
       "d93606c124863e26750f0fa02daba8ae73aa39395507534fcbb57f5e7bbe7b55"
     const h = harness({
@@ -1033,19 +1244,20 @@ describe("llama install", () => {
     h.deps.fs.list = (dir) =>
       dir === staging ? [{ name: "llama-server", directory: false }] : []
     h.deps.probe.size = (p) =>
-      Promise.resolve(p === `${model}.partial` ? SIZE : undefined)
-    h.deps.probe.sha256 = (p) => Promise.resolve(p === archive ? linuxSha : SHA)
+      Promise.resolve(p === `${model}.partial` ? E4B_SIZE : undefined)
+    h.deps.probe.sha256 = (p) =>
+      Promise.resolve(p === archive ? linuxSha : E4B_SHA)
     expect(await main(["install"], h.deps)).toBe(0)
     expect(h.downloaded).toEqual([
       `https://github.com/ggml-org/llama.cpp/releases/download/b11149/llama-b11149-bin-ubuntu-vulkan-x64.tar.gz -> ${archive}`,
-      `https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/d1c082be9cf3c8a514acf63b8761f4b41935842e/gemma-4-26B_q4_0-it.gguf -> ${model}.partial`,
+      `https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf -> ${model}.partial`,
     ])
     expect(h.ran).toEqual([
       `tar -xf ${archive} -C ${staging}`,
       `${bin} --version`,
     ])
     expect(h.out.at(-1)).toBe(
-      "ok: b11149 and profile gemma-4-26b-a4b are installed"
+      "ok: b11149 and profile gemma-4-e4b are installed"
     )
   })
 })
@@ -1170,7 +1382,7 @@ describe("usage", () => {
     const h = harness()
     expect(await main(["stop"], h.deps)).toBe(2)
     expect(h.err).toEqual([
-      "usage: llama verify|verify-archive PATH|fetch [--model ID] [--build-only]|list|add REPO FILE [--revision SHA] [--id ID] [--marker TEXT] [--kwargs JSON]|use ID|launch|start|check-template [--model ID]|plan|install|uninstall|status",
+      "usage: llama verify|verify-archive PATH|fetch [--model ID] [--build-only]|list|add REPO FILE [--revision SHA] [--id ID] [--marker TEXT] [--kwargs JSON]|use ID [--small]|use --small --off|launch [--small]|start [--small]|check-template [--model ID]|plan|install|uninstall|status",
     ])
   })
 })

@@ -78,9 +78,11 @@ import {
   ruleName,
 } from "@/lib/access/changes"
 import {
+  carriedFor,
   changesOf,
   closePair,
   drawLine,
+  graphParties,
   levelAt,
   lineOf,
   nameOf,
@@ -163,6 +165,9 @@ function inWords(
   return aloud(said.join(" "))
 }
 
+/** The rule to open on. `by` "party" draws everything that party gets, not only this one. */
+export type AccessStart = AccessPair & Partial<Pick<AccessSelection, "by">>
+
 export type AccessEditorProps = {
   /**
    * The rules in force. After it opens, the editor keeps what the gate answers to a save; a newer
@@ -177,7 +182,7 @@ export type AccessEditorProps = {
   /** From a card: the same editor, full size. */
   onOpenFull?: () => void
   /** The rule to open on, for a card or a chat message about one. */
-  start?: AccessPair
+  start?: AccessStart
   /** What was just done elsewhere, such as in the list of new defaults. */
   notice?: BarNotice
   /** What was left unsaved when this was last open, to go on from. */
@@ -229,11 +234,15 @@ export function AccessEditor({
     (from) => startDraft(from, unsaved)
   )
   const [selection, setSelection] = React.useState<AccessSelection>(() => {
-    const pair = start ?? { thing: areaThing("email"), party: "claude" }
+    const opened = start ?? {
+      thing: areaThing("email"),
+      party: "claude",
+      by: "party",
+    }
     return {
-      ...pair,
-      by: start === undefined ? "party" : "thing",
-      area: placeOf(read.rules, pair.thing, "email").area,
+      by: "thing",
+      ...opened,
+      area: placeOf(read.rules, opened.thing, "email").area,
     }
   })
   const [side, setSide] = React.useState<Side>({ kind: "pair" })
@@ -268,6 +277,10 @@ export function AccessEditor({
 
   const saved = view.rules
   const parties = React.useMemo(() => partiesOf(saved, draft), [saved, draft])
+  const drawnParties = React.useMemo(
+    () => graphParties(parties, [saved, draft], selection.party),
+    [parties, saved, draft, selection.party]
+  )
   // A group can be gone after an undo; its line then shows on the area it was looked at in.
   const thing =
     partsOf(draft, selection.thing) === undefined
@@ -313,7 +326,8 @@ export function AccessEditor({
     // Worked out only when it is asked: with hundreds of rules it takes a moment.
     const still = (reads ? see : act) > 0 ? [] : stillGives(draft, pair)
     const gets = (reads && see > 0) || act > 0
-    const more = still.length > 0 || (carried && shown.area === "todos")
+    const more =
+      still.length > 0 || (carried && carriedFor(shownParty, shown.area))
     return { still, stops: !compact && (gets || (whole && more)) }
   }, [draft, thing, shownParty, party, shown.area, whole, carried, compact])
   /** What the buttons beside the rule close, together. */
@@ -777,7 +791,7 @@ export function AccessEditor({
       <AccessGraph
         saved={saved}
         draft={draft}
-        parties={parties}
+        parties={drawnParties}
         selection={shown}
         room={room}
         compact={compact}

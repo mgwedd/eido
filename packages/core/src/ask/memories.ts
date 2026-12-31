@@ -5,7 +5,7 @@ import { claimsForgotten, claimsKept } from "./answer"
 import { CHAT_MEMORY_UNCHANGED, chatResult } from "./chat"
 import type { AskResult } from "./types"
 
-// What Ask says about memories (ADR 0026). Code writes every sentence here, so a turn never claims
+// What Ask says about memories (ADR 0027). Code writes every sentence here, so a turn never claims
 // to have kept something that was not kept. A place is named with its address, which the chat
 // shows as a link.
 

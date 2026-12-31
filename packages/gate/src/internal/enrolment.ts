@@ -81,6 +81,16 @@ function audit(
   }).seq
 }
 
+/**
+ * Ends the codes nobody has used. A new one replaces them, and so does removing a device, which may
+ * have asked for one itself.
+ */
+export function endUnusedCodes(db: DatabaseSync, at: Date): void {
+  db.prepare(
+    "UPDATE enrolment_codes SET superseded_at = ? WHERE used_at IS NULL AND superseded_at IS NULL"
+  ).run(at.toISOString())
+}
+
 function issue(
   db: DatabaseSync,
   surface: Surface,
@@ -91,9 +101,7 @@ function issue(
   const raw = encode(randomBytes(10))
   const codeHash = hex(raw)
   const seq = atomically(db, () => {
-    db.prepare(
-      "UPDATE enrolment_codes SET superseded_at = ? WHERE used_at IS NULL AND superseded_at IS NULL"
-    ).run(issued.toISOString())
+    endUnusedCodes(db, issued)
     db.prepare(
       "INSERT INTO enrolment_codes (code_hash, issued_at, expires_at) VALUES (?, ?, ?)"
     ).run(codeHash, issued.toISOString(), expiresAt.toISOString())

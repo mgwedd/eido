@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateGoogleConnectFlow",
-  "description": "Response of GET /connect/google/flows/{flow} on the control socket (#662): `pending` until Google redirects back, then `connected` with the connector's health, or `failed` with the reason. Unknown and expired flows are 404.",
+  "description": "Response of GET /connect/google/flows/{flow} on the control socket (#662): `pending` until Google redirects back, then `connected` with the connector's health, or `failed` with the reason (`removed`: the connector, or the device that started the sign-in, was removed meanwhile). Unknown and expired flows are 404.",
   "type": "object",
   "properties": {
     "status": {
@@ -14,7 +14,8 @@
         "token_endpoint_unreachable",
         "token_endpoint_refused",
         "no_refresh_token",
-        "scope_not_granted"
+        "scope_not_granted",
+        "removed"
       ]
     },
     "health": {

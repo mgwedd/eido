@@ -31,7 +31,7 @@ import {
   TraceTitle,
 } from "@eido/ui/components/trace"
 import { ChangeRows } from "@/components/access/access-bar"
-import { AnswerText, AskReply } from "@/components/ask-turn"
+import { AskReply, MemoryNote } from "@/components/ask-turn"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { Remembered } from "@/components/memories/remembered"
 import {
@@ -153,7 +153,6 @@ function Proposal({
 }
 
 const CEREMONY_TITLES: Readonly<Record<CardCeremony["target"], string>> = {
-  "inference-routes": thingOf("model").title,
   "settings-tools": "Settings tools",
 }
 
@@ -645,7 +644,7 @@ export function TurnReply({
               />
               {memoryNote !== undefined && (
                 <p className="text-base leading-relaxed whitespace-pre-wrap">
-                  <AnswerText text={memoryNote} />
+                  <MemoryNote text={memoryNote} />
                 </p>
               )}
               <Remembered items={remembered} />

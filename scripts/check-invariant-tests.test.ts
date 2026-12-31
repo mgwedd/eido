@@ -35,10 +35,12 @@ describe("findMissingTests", () => {
     ).toHaveLength(1)
   })
 
-  test("lists the named invariants of the gate, the data plane and the shared rules", () => {
+  test("lists the named invariants of the gate, the data plane, the shared rules and the web app", () => {
     expect(REQUIRED_TESTS.length).toBeGreaterThan(0)
     for (const [path, name] of REQUIRED_TESTS) {
-      expect(path).toMatch(/^packages\/(gate|core|schemas)\/.*\.test\.ts$/)
+      expect(path).toMatch(
+        /^(packages\/(gate|core|schemas)|apps\/web\/test)\/.*\.test\.ts$/
+      )
       expect(name).toMatch(/^invariant: /)
     }
   })

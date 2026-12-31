@@ -55,11 +55,11 @@ test("on a fresh install every built-in connector is a row that reads Not connec
     "FoldersNot connectedConnect",
     "ThingsNot connectedConnect",
     "Apple CalendarNot connectedConnect",
-    "MessagesNot connected",
+    "MessagesNot connectedConnect",
   ])
 })
 
-test("Connect opens that connection, and Messages has none", () => {
+test("Connect opens that connection, and Messages its own card", () => {
   render({ status: "ready", connectors: [] })
   expect(links(rows()[0]!)).toEqual([
     ["Connect", "/?open=connections&connector=gmail"],
@@ -70,7 +70,7 @@ test("Connect opens that connection, and Messages has none", () => {
   expect(links(rows()[6]!)).toEqual([
     ["Connect", "/?open=connections&connector=things"],
   ])
-  expect(links(rows()[8]!)).toEqual([])
+  expect(links(rows()[8]!)).toEqual([["Connect", "/?open=messages"]])
 })
 
 test("a reported connector shows the gate's state and no Connect link", () => {

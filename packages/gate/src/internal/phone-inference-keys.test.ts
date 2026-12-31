@@ -334,23 +334,19 @@ describe("GET /inference/capabilities on the phone listener", () => {
     expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
   })
 
-  it("lists the eligible kinds, the vendors and the limits, with no key set", async () => {
+  it("lists every provider, with no key and no model", async () => {
     const reply = await read(await signIn())
     expect(reply.status).toBe(200)
     expect(validateGateInferenceCapabilities(reply.body)).toEqual({
       ok: true,
       value: {
-        remoteEligibleKinds: ["ask.plan"],
-        vendors: ["anthropic", "openai", "gemini", "lumo"],
-        protonMailVendors: ["lumo"],
-        keys: [
-          { vendor: "anthropic", set: false },
-          { vendor: "openai", set: false },
-          { vendor: "gemini", set: false },
-          { vendor: "lumo", set: false },
+        providers: [
+          { vendor: "anthropic", key: false },
+          { vendor: "openai", key: false },
+          { vendor: "gemini", key: false },
+          { vendor: "lumo", key: false },
         ],
-        maxBuckets: 16,
-        maxEscalationSteps: 2,
+        ended: [],
       },
     })
   })
@@ -361,11 +357,11 @@ describe("GET /inference/capabilities on the phone listener", () => {
     const cookie = await signIn()
     const reply = await read(cookie)
     const checked = validateGateInferenceCapabilities(reply.body)
-    expect(checked.ok && checked.value.keys).toEqual([
-      { vendor: "anthropic", set: false },
-      { vendor: "openai", set: true },
-      { vendor: "gemini", set: true },
-      { vendor: "lumo", set: false },
+    expect(checked.ok && checked.value.providers).toEqual([
+      { vendor: "anthropic", key: false },
+      { vendor: "openai", key: true },
+      { vendor: "gemini", key: true },
+      { vendor: "lumo", key: false },
     ])
     expect(leaks(reply, KEY)).toBe(false)
     expect(leaks(reply, OTHER_KEY)).toBe(false)
@@ -375,12 +371,9 @@ describe("GET /inference/capabilities on the phone listener", () => {
     state = { ...state, vault: undefined }
     const reply = await read(await signIn())
     const checked = validateGateInferenceCapabilities(reply.body)
-    expect(checked.ok && checked.value.keys.map((k) => k.set)).toEqual([
-      false,
-      false,
-      false,
-      false,
-    ])
+    expect(checked.ok && checked.value.providers.map(({ key }) => key)).toEqual(
+      [false, false, false, false]
+    )
   })
 
   it("answers 503 rather than 'no key' when the keychain is locked", async () => {
@@ -395,5 +388,42 @@ describe("GET /inference/capabilities on the phone listener", () => {
     }
     const reply = await read(cookie)
     expect([reply.status, code(reply)]).toEqual([503, "unavailable"])
+  })
+})
+
+describe("the models of a provider on the phone listener", () => {
+  it.each([
+    "/inference/models",
+    "/inference/model",
+    "/inference/ended/dismiss",
+  ])("%s is refused without a session", async (path) => {
+    const reply = await call(path, { body: { vendor: "openai" } })
+    expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
+  })
+
+  it("invariant: a session alone cannot name a model the provider was not asked about", async () => {
+    const reply = await call("/inference/model", {
+      cookie: await signIn(),
+      body: { vendor: "openai", model: "example-made-up" },
+    })
+    expect([reply.status, code(reply)]).toEqual([409, "unavailable"])
+    expect(s.db.prepare("SELECT * FROM outside_models").all()).toEqual([])
+  })
+
+  it("clears the list of routes that ended with a tap, and answers what is left", async () => {
+    const reply = await call("/inference/ended/dismiss", {
+      cookie: await signIn(),
+      body: {},
+    })
+    expect(reply.status).toBe(200)
+    expect(validateGateInferenceCapabilities(reply.body)).toMatchObject({
+      ok: true,
+      value: { ended: [] },
+    })
+    expect(
+      auditRows(s.db).filter(
+        ({ action }) => action === "inference.ended.dismissed"
+      )
+    ).toHaveLength(1)
   })
 })

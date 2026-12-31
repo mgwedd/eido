@@ -35,10 +35,14 @@ describe("every kind in the schemas reads as words", () => {
     expect(describeKind(kind)).toMatch(/^[A-Z][A-Za-z ]+ · [A-Z][a-z -]+$/)
   })
 
-  // confirm.field is drawn by its own card, never as a list of its arguments.
+  // confirm.field is drawn by its own card and email.sort by its groups (queue-card.test.ts), never
+  // as a list of their arguments.
   test.each(
     shapes
-      .filter(({ kind }) => kind.const !== "confirm.field")
+      .filter(
+        ({ kind }) =>
+          kind.const !== "confirm.field" && kind.const !== "email.sort"
+      )
       .map(({ kind, args }) => [kind.const, Object.keys(args.properties)])
   )("%s has a label for each field", (kind, keys) => {
     const args = Object.fromEntries(keys.map((key) => [key, key]))
@@ -123,6 +127,36 @@ describe("pendingLabel", () => {
     )
     expect(pendingLabel(complete, now, named("gone")).detail).toBe(
       "Things · Complete a to-do · No longer an open to-do in Things · Waiting 2 h"
+    )
+  })
+
+  test("a text says who it goes to, as the gate wrote it", () => {
+    const subtitle = "\u2068דנה\u2069 (+15555550101)"
+    expect(
+      pendingLabel(
+        {
+          ...intent("i2", complete.createdAt),
+          kind: "messages.send",
+          subtitle,
+        },
+        now,
+        new Map()
+      )
+    ).toEqual({ title: "Messages · Send message", detail: subtitle })
+  })
+
+  test("says which mail an inbox clearing is for", () => {
+    const clears = (connector: string): PendingIntent => ({
+      ...intent("i1", "2026-10-18T10:00:00.000Z"),
+      kind: "email.sort",
+      connector,
+    })
+    expect(pendingLabel(clears("gmail"), now, new Map())).toEqual({
+      title: "Email · Clear mail",
+      detail: "Gmail · Waiting 2 h",
+    })
+    expect(pendingLabel(clears("proton-mail"), now, new Map()).detail).toBe(
+      "Proton Mail · Waiting 2 h"
     )
   })
 

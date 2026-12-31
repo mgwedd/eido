@@ -12,14 +12,14 @@ export type Health = Connector["health"]
 
 export const CONNECTORS_URL = "/api/gate/connector-settings"
 
-/** Where a connector is set up: Connections, opened at that connector. */
+/** Where a connector is set up: Connections, opened at that connector, or a card of its own. */
 export type ConnectorSetup = { href: string }
 
 export type CatalogEntry = {
   /** The name the gate uses for the connector. */
   id: string
   name: string
-  /** Null where nothing in the web app connects it (Messages: the reader's Full Disk Access is granted on the Mac). */
+  /** Null for a connector the catalog does not know. */
   setup: ConnectorSetup | null
 }
 
@@ -54,7 +54,7 @@ export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
     name: "Apple Calendar",
     setup: setup("apple-eventkit"),
   },
-  { id: "messages", name: "Messages", setup: null },
+  { id: "messages", name: "Messages", setup: { href: thingHref("messages") } },
 ]
 
 const NAMES: ReadonlyMap<string, string> = new Map(

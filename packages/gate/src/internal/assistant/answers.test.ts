@@ -6,11 +6,12 @@ import type {
   GateAssistantAskAnswer,
 } from "@eido/schemas"
 import { accessLayers } from "../access/layers"
+import { CHAT_A } from "../messages/fake-messages-reader.test-support"
 import { setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ANSWER_MAX_BYTES, ASK_TIMEOUT_MS, askLocal } from "./answers"
 import { ArgumentError } from "./args"
-import { contextOf, openRules } from "./rules.test-support"
+import { contextOf, openConversations, openRules } from "./rules.test-support"
 import { WorkUnavailable } from "./work"
 import type { AssistantWork, WorkJob } from "./work"
 
@@ -192,23 +193,36 @@ describe("what an answer drew on", () => {
     })
   })
 
-  it("hides the names on it where the owner hides people, however they are written", async () => {
-    const context = asking(
-      answering(
-        answered(
-          "you should call ada about it",
-          mail({ names: ["Ada Byron"], senderKinds: [] })
-        )
-      ).work,
+  it("invariant: a word is hidden for how it looks, and not because it is from someone it drew on", async () => {
+    const lines = [
       {
-        lines: [
-          { party: "claude", thing: "area:email", see: 100, hide: ["people"] },
-        ],
-      }
+        party: "claude",
+        thing: "area:email",
+        see: 100,
+        hide: ["people" as const, "contact" as const],
+      },
+    ]
+    // Core took Ada out of what the model read, so "ada" is a word that the question or some other
+    // item holds: to hide it would say that one of these mails is from her.
+    const said = "The list is cy, ada and robin, says Ada Byron."
+    const answers = await Promise.all(
+      ["ada@yard.example", "cy@yard.example", "zed@yard.example"].map(
+        (address) =>
+          askLocal(
+            { question: "Is ada on the list?" },
+            asking(
+              answering(
+                answered(said, mail({ addresses: [address], senderKinds: [] }))
+              ).work,
+              { lines }
+            )
+          )
+      )
     )
-    expect(await askLocal({ question: "q" }, context)).toMatchObject({
-      value: { answer: "you should call [hidden] about it" },
-    })
+    for (const answer of answers)
+      expect(answer).toMatchObject({
+        value: { answer: "The list is cy, ada and robin, says [hidden]." },
+      })
   })
 })
 
@@ -592,16 +606,50 @@ describe("what an answer drew on, against the owner's rules", () => {
     ).toEqual({ outcome: "withheld", reason: "sensitive" })
   })
 
-  it("takes the rules in force when the answer comes, not when it was asked", async () => {
-    const work: AssistantWork = {
-      ...answering(answered(text)).work,
-      ask: () => {
-        if (current !== undefined) signedAccess(current.db, closedToAda)
-        return Promise.resolve(answered(text)())
-      },
+  it("invariant: withholds one from texts when the owner changed which conversations are open meanwhile", async () => {
+    const used = mail({ area: "texts", id: "t1", addresses: ["+15555550123"] })
+    const rules = { lines: [open(100, [], "texts"), open(100)] }
+    const answer = (source: Used, change: boolean) => {
+      const context = asking(
+        {
+          ...answering(answered(text)).work,
+          ask: () => {
+            if (change)
+              openConversations(context.db, { conversations: [CHAT_A] })
+            return Promise.resolve(answered(text, source)())
+          },
+        },
+        rules
+      )
+      return askLocal({ question: "q" }, context)
     }
-    expect(
-      await askLocal({ question: "q" }, asking(work, { lines: [open(100)] }))
-    ).toEqual(notOpen)
+    expect(await answer(used, false)).toMatchObject({ outcome: "ok" })
+    expect(await answer(used, true)).toEqual(notOpen)
+    // It says nothing of a mail.
+    expect(await answer(mail(), true)).toMatchObject({ outcome: "ok" })
+  })
+
+  it("withholds one when the rules are others when it comes than when it was asked", async () => {
+    const meanwhile = async (rules: Parameters<typeof asking>[1]) => {
+      const work: AssistantWork = {
+        ...answering(answered(text)).work,
+        ask: () => {
+          if (current !== undefined && rules !== undefined)
+            signedAccess(current.db, rules)
+          return Promise.resolve(answered(text)())
+        },
+      }
+      const context = asking(work, { lines: [open(100)] })
+      return askLocal({ question: "q" }, context)
+    }
+    const withheld = { outcome: "withheld", reason: "rules_changed" }
+    expect(await meanwhile(closedToAda)).toEqual(withheld)
+    // Core took out what the rules hid then, so a name can be in it that is hidden now.
+    expect(await meanwhile({ lines: [open(100, ["people"])] })).toEqual(
+      withheld
+    )
+    expect(await meanwhile({ lines: [open(100)] })).toMatchObject({
+      outcome: "ok",
+    })
   })
 })

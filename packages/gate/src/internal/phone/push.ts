@@ -8,6 +8,7 @@ import {
   registerApnsToken,
   unregisterApnsTokens,
 } from "../apns-tokens"
+import { controlRefusal } from "../control-approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import {
@@ -64,7 +65,10 @@ export async function registerPush(
     return { status: 201, body: { id } }
   } catch (error) {
     if (error instanceof PushHostRefused) return hostRefused()
-    return apiError(403, "verification_failed", "push registration refused")
+    return controlRefusal(
+      error,
+      apiError(403, "verification_failed", "push registration refused")
+    )
   }
 }
 

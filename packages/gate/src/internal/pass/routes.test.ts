@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { canonicalize, payloadHash } from "../canonical"
 import type { GateRequest, Reply } from "../http"
-import { getInferenceCapabilities } from "../inference/routes"
+import { getInferenceCapabilities } from "../inference/models"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import {
   auditRows,
@@ -314,6 +314,16 @@ describe("the settings ceremony", () => {
     expect(status(await getPass(state))).toBe(503)
   })
 
+  it("invariant: a token removed while a new one is being stored stays removed", async () => {
+    const forget = vault.delete.bind(vault)
+    vi.spyOn(vault, "delete").mockImplementationOnce(async (key) => {
+      passSettings.narrow(env.db, { token: "remove", keys: [] })
+      await forget(key)
+    })
+    expect(status(await sign(SET, FAKE_TOKEN))).toBe(200)
+    expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
+  })
+
   it("removes the token and its session, after which nothing is read", async () => {
     await sign(SET, FAKE_TOKEN)
     await vendorKey(state, "lumo")
@@ -368,13 +378,15 @@ describe("a vendor read from Pass", () => {
     expect(status(await passCheckRoute(state))).toBe(503)
   })
 
-  it("is offered for a bucket, though the vault holds nothing for it", async () => {
+  it("counts as a key, though the vault holds nothing for it", async () => {
     await vault.delete(vendorKeyEntry("lumo"))
     const reply = await getInferenceCapabilities({ db: env.db, vault })
     const parsed = validateGateInferenceCapabilities(reply.body)
     if (!parsed.ok) throw new Error(parsed.errors.join("; "))
     expect(
-      parsed.value.keys.filter((entry) => entry.set).map((e) => e.vendor)
+      parsed.value.providers
+        .filter(({ key }) => key)
+        .map(({ vendor }) => vendor)
     ).toEqual(["lumo"])
   })
 

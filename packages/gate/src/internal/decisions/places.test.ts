@@ -6,6 +6,7 @@ import {
 } from "@eido/schemas"
 import type { GateAccessLine, GateAccessRules, Intent } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
+import { payloadHash } from "../canonical"
 import { sample } from "../test-fixtures"
 import {
   confirmStored,
@@ -64,6 +65,33 @@ describe("decideItem", () => {
       }).see
     expect(see("bea@example.com")).toBe(80)
     expect(see("ada@example.com")).toBe(0)
+  })
+
+  it("invariant: opens a conversation for the one person it is with, and never a group with them", () => {
+    const at = (
+      facts: { with?: string; others?: string[] },
+      ada: Parameters<typeof rules>[0],
+      all: Parameters<typeof rules>[0]
+    ) => {
+      const handles = facts.with === undefined ? [] : [facts.with]
+      return decideItem(rules(all, ada), REMOTE_ASSISTANT, {
+        area: "texts",
+        facts: { addresses: handles, handles, others: facts.others ?? [] },
+      })
+    }
+    const nothing = { thing: "area:texts", see: 0, hide: [] }
+    const every = { thing: "area:texts", see: 100, hide: [], act: 1 as const }
+    const opened = { ...every, thing: "group:ada" }
+    const closed = { thing: "group:ada", see: 0, hide: [], act: 0 as const }
+    const ADA = "+15550101234"
+    const group = { others: [ADA, "+15550109999"] }
+    expect(at({ with: ADA }, opened, nothing)).toMatchObject({
+      see: 100,
+      act: 1,
+    })
+    expect(at(group, opened, nothing)).toMatchObject({ see: 0, act: 0 })
+    // Whether they ever write there or not, a line that closes them closes the group.
+    expect(at(group, closed, every)).toMatchObject({ see: 0, act: 0 })
   })
 
   it("holds name+tag@ to what closes name@, and lets it have nothing that only name@ was given", () => {
@@ -256,6 +284,71 @@ const confirmedBy = (
   edited: string | null = null
 ) => confirmStored({ kind, injection_reasons_json: flag, edited_from: edited })
 
+describe("a step that clears an inbox", () => {
+  const KIND: GateAccessRules["groups"][number] = {
+    id: "new",
+    kind: "sender",
+    name: "Someone new",
+    match: ["new"],
+    about: "",
+    areas: [],
+  }
+  /** The step names its list by a hash, so each list of senders has its own. */
+  const clearing = (senders: readonly string[] = []): Intent => {
+    const intent = sample("email.sort")
+    if (intent.kind !== "email.sort") throw new Error("not an email.sort")
+    return {
+      ...intent,
+      args: { ...intent.args, listSha256: payloadHash(senders) },
+    }
+  }
+  const act = (
+    lines: Omit<GateAccessLine, "party">[],
+    senders?: readonly string[]
+  ) =>
+    decideStep(
+      {
+        layers: [
+          {
+            edition: 1,
+            dial: 0,
+            groups: [...GROUPS, KIND],
+            lines: lines.map((line) => ({ party: EIDO, ...line })),
+          },
+        ],
+        ...(senders === undefined ? {} : { listedSenders: () => senders }),
+      },
+      EIDO,
+      clearing(senders)
+    )
+  const shops = ["orders@example.com", "news@example.org"]
+
+  it("gets the least that anyone on its list allows", () => {
+    const closed = [{ thing: "group:ada", act: 0 as const }]
+    expect(act(closed, shops)).toMatchObject({ act: 2, actFrom: "dial" })
+    expect(act(closed, [...shops, "ada@example.com"])).toMatchObject({
+      act: 0,
+      actFrom: "group:ada",
+    })
+    expect(act(closed, ["ada+list@example.com"]).act).toBe(0)
+    const only = [
+      { thing: "area:email", act: 0 as const },
+      { thing: "group:ada", act: 1 as const },
+    ]
+    expect(act(only, ["ada@example.com"]).act).toBe(1)
+    expect(act(only, ["ada@example.com", ...shops]).act).toBe(0)
+  })
+
+  it("is held to its area alone when the gate has no list of senders", () => {
+    expect(act([{ thing: "group:ada", act: 0 }]).act).toBe(2)
+    expect(act([{ thing: "area:email", act: 0 }], []).act).toBe(0)
+  })
+
+  it("waits, and is not closed, by a line for a kind of sender the gate cannot tell", () => {
+    expect(act([{ thing: "group:new", act: 0 }], shops).act).toBe(1)
+  })
+})
+
 describe("how a kind is confirmed and whether it can run unasked", () => {
   it("reads both from the table of kinds, and nothing for a party it does not name", () => {
     expect(unaskedKind("things.add_todo", REMOTE_ASSISTANT)).toBe("runs")
@@ -282,8 +375,11 @@ describe("how a kind is confirmed and whether it can run unasked", () => {
         "apple.reminder_create",
         "apple.reminder_complete",
         "file.delete",
+        // Undone as easily as archiving, but one of them can move a whole inbox.
+        "email.sort",
       ])
     )
+    expect(KIND_ACCESS["email.sort"].unasked).toEqual({})
     // Flagged material is signed, but for the owner's own to-dos, which nobody else sees and which
     // can be undone. There it takes what the kind takes.
     for (const kind of KINDS)

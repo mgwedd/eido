@@ -18,6 +18,7 @@ import {
   stillAsShown,
   type ApprovalResult,
 } from "@/lib/approval/sign"
+import type { LapsedIntent } from "@/lib/queue/lapsed"
 import type { PendingIntent } from "@/lib/today"
 
 const APPROVALS_URL = "/api/gate/approvals"
@@ -48,6 +49,8 @@ async function getJson<T>(
 type QueueLoad = Loaded<PendingIntent[]> & {
   /** How many wait in all, when that is more than the gate lists. */
   total?: number
+  /** What lapsed in the last few days, newest first. It does not wait and never counts. */
+  lapsed?: LapsedIntent[]
 }
 
 async function readQueue(signal: AbortSignal): Promise<QueueLoad> {
@@ -60,11 +63,12 @@ async function readQueue(signal: AbortSignal): Promise<QueueLoad> {
   const sorted = [...result.value.intents].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
   )
-  const { total = 0 } = result.value
+  const { total = 0, lapsed = [] } = result.value
   return {
     ok: true,
     value: sorted,
     ...(total > sorted.length ? { total } : {}),
+    ...(lapsed.length > 0 ? { lapsed } : {}),
   }
 }
 
@@ -190,6 +194,18 @@ export async function loadSourceNames(
   }
 }
 
+/** The gate's word that a proposal's time was up, or undefined when it refused for another reason. */
+async function lapseIn(
+  response: Response
+): Promise<{ code: "lapsed"; message: string } | undefined> {
+  const refusal = validateGateApiError(
+    await response.json().catch(() => undefined)
+  )
+  return refusal.ok && refusal.value.code === "lapsed"
+    ? { code: "lapsed", message: refusal.value.message }
+    : undefined
+}
+
 /** Rejects an intent; the reason is optional and feeds the evals. */
 export async function rejectIntent(
   intentId: string,
@@ -213,7 +229,10 @@ export async function rejectIntent(
     if (response.status === 409)
       return {
         ok: false,
-        error: { code: "already_decided", message: "Already decided." },
+        error: (await lapseIn(response)) ?? {
+          code: "already_decided",
+          message: "Already decided.",
+        },
       }
     if (response.status === 401)
       return {
@@ -253,6 +272,7 @@ export type EditFailure = {
     | "forbidden"
     | "invalid_request"
     | "already_decided"
+    | "lapsed"
     | "not_found"
     | "unauthenticated"
     | "network"
@@ -303,6 +323,7 @@ export async function editIntent(
           refusal.value.code === "forbidden" ||
           refusal.value.code === "invalid_request" ||
           refusal.value.code === "already_decided" ||
+          refusal.value.code === "lapsed" ||
           refusal.value.code === "not_found" ||
           refusal.value.code === "unauthenticated")
       )
@@ -362,5 +383,9 @@ export async function confirmFieldIntent(
       error: { code: "network", message: "No connection to your Mac." },
     }
   }
-  return confirmAnswer(shown)
+  const closed = await confirmAnswer(shown)
+  // Core has the value already, so a question that lapsed meanwhile is answered all the same.
+  return !closed.ok && closed.error.code === "lapsed"
+    ? { ok: true, value: { intentId: shown.intentId, state: "rejected" } }
+    : closed
 }

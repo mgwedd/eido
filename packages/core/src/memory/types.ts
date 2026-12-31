@@ -1,7 +1,7 @@
 import type { AskRemembered, CoreApiMemory } from "@eido/schemas"
 import type { InferenceQueue } from "../inference/queue"
 
-// What the owner told eido about how they like things (ADR 0026). A memory holds the owner's own
+// What the owner told eido about how they like things (ADR 0027). A memory holds the owner's own
 // words, said in the chat or typed in the list, and nothing else ever writes one: no mail, text,
 // file, page, tool result or model reply. It shapes answers and drafts on this Mac. It is never a
 // rule: nothing that decides access or approval reads one.

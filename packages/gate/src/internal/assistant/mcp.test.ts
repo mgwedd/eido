@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest"
+import { readPersonStandIn } from "@eido/schemas"
 import type { AssistantSurface } from "@eido/schemas"
 import { verifyChain } from "../audit"
 import { accessLayers, accessState } from "../access/layers"
-import { contextOf, openRules, workOf } from "./rules.test-support"
-import { offeredTools } from "./tools"
+import { contextOf, keyed, openRules, workOf } from "./rules.test-support"
+import { ASSISTANT_TOOLS, offeredTools } from "./tools"
 import {
   auditRows,
   CALENDAR_OPS,
@@ -456,7 +457,9 @@ describe("tools/call", () => {
       await s.handle(
         request(1, "tools/call", {
           name: "propose_things_todo",
-          arguments: { title: "Renew passport-7f3a" },
+          arguments: keyed("propose_things_todo", {
+            title: "Renew passport-7f3a",
+          }),
         })
       )
     )
@@ -492,7 +495,10 @@ describe("tools/call", () => {
       await s.handle(
         request(1, "tools/call", {
           name: "propose_things_schedule",
-          arguments: { id: "t1", when: "soon" },
+          arguments: keyed("propose_things_schedule", {
+            id: "t1",
+            when: "soon",
+          }),
         })
       )
     )
@@ -655,5 +661,31 @@ describe("the server instructions", () => {
     ]
     expect(instructions).toContain("proposal_status")
     expect(instructions).toContain("connector_health")
+  })
+
+  it("say how to catch up after an outage, in order, with a group that may be sent again", async () => {
+    const { server: s } = server(["proposals"])
+    const instructions = String(
+      result(await s.handle(request(1, "initialize")))["instructions"]
+    )
+    expect(instructions).toMatch(
+      /catch up in this order: connector_health .*; changes_since .*; then propose_group /
+    )
+    const tools = result(await s.handle(request(2, "tools/list")))["tools"]
+    if (!Array.isArray(tools)) throw new Error("no tools")
+    expect(
+      tools.find((tool: { name: unknown }) => tool.name === "propose_group")
+    ).toMatchObject({
+      annotations: { readOnlyHint: false, idempotentHint: true },
+    })
+  })
+
+  it("alone give an example of a stand-in, and it is nobody's", async () => {
+    const { server: s } = server()
+    const told = JSON.stringify(await s.handle(request(1, "initialize")))
+    const examples = told.match(/\[Person [^\]]*\]/g) ?? []
+    expect(examples).toHaveLength(1)
+    expect(readPersonStandIn(examples[0] ?? "")).toBeUndefined()
+    expect(JSON.stringify(ASSISTANT_TOOLS)).not.toContain("[Person")
   })
 })
