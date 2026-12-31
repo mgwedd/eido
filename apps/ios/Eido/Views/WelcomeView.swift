@@ -24,5 +24,6 @@ struct WelcomeView: View {
             Button("Lost your devices? Recover") { go(.recovery) }.buttonStyle(.quiet)
             HelpLinks()
         }
+        .solidBar()
     }
 }

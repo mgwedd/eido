@@ -45,6 +45,7 @@ struct EverythingView: View {
             .onSubmit(of: .search, submit)
             .navigationTitle("Everything")
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar(Color(uiColor: .systemGroupedBackground))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } }
             }

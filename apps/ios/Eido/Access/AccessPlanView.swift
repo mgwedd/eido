@@ -21,6 +21,7 @@ struct AccessPlanView: View {
             .demoMark(isDemo)
             .navigationTitle(model.plan.map(Self.title) ?? "Who gets what")
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close", systemImage: "xmark") { dismiss() }
@@ -105,7 +106,15 @@ struct AccessPlanView: View {
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("\(row.name), \(AccessRows.aloud(row.text))")
-                            AccessHoldingsView(holdings: row.holdings).padding(.leading, 32).padding(.bottom, 10)
+                            // Behind a mark that is not shown, as wide as the one above at every text
+                            // size, so it starts where the words above it do.
+                            if !row.holdings.isEmpty {
+                                HStack(alignment: .top, spacing: 12) {
+                                    Image(systemName: symbol).hidden()
+                                    AccessHoldingsView(holdings: row.holdings)
+                                }
+                                .padding(.bottom, 10)
+                            }
                         }
                     }
                 }

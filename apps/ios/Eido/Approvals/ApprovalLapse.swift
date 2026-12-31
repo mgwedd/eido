@@ -70,6 +70,7 @@ struct LapsedFold: View {
         }
         .font(.subheadline)
         .tint(Palette.muted)
+        .multilineTextAlignment(.leading)
     }
 
     private func row(_ item: LapsedItem) -> some View {

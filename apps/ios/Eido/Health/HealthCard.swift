@@ -149,6 +149,7 @@ private struct ProblemRow: View {
                 words.padding(.vertical, 10)
             }
             .tint(Palette.muted)
+            .multilineTextAlignment(.leading)
         }
     }
 
@@ -209,6 +210,7 @@ private struct PartsList: View {
             .frame(minHeight: 44)
         }
         .tint(Palette.muted)
+        .multilineTextAlignment(.leading)
     }
 
     private func row(_ part: EidoParts.Part) -> some View {

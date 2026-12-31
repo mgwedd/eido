@@ -233,6 +233,7 @@ struct ApprovalOrigin: View {
             Text("Where this came from").foregroundStyle(Palette.ink).frame(minHeight: 44)
         }
         .tint(Palette.muted)
+        .multilineTextAlignment(.leading)
         .sheet(item: $opened) { ref in ThingScreen(ref: ref, session: session) }
     }
 

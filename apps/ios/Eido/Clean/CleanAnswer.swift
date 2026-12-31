@@ -65,6 +65,7 @@ private struct CleanRestoredView: View {
                     .foregroundStyle(Palette.ink)
                     .tint(Palette.muted)
                     .frame(minHeight: 44)
+                    .multilineTextAlignment(.leading)
             }
         }
     }
@@ -226,6 +227,7 @@ struct CleanSaved: View {
                     .frame(minHeight: 44)
             }
             .tint(Palette.muted)
+            .multilineTextAlignment(.leading)
             .confirmationDialog(
                 "Delete the way back?", isPresented: isLeaving, titleVisibility: .visible, presenting: leaving
             ) { share in

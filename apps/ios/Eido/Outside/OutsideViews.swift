@@ -179,6 +179,7 @@ private struct OutsideQuestion: View {
             .demoMark(session.isDemo)
             .navigationTitle("Before you ask")
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }

@@ -108,6 +108,7 @@ struct Folded<Content: View>: View {
             Text(verbatim: title).foregroundStyle(Palette.muted).frame(minHeight: 44)
         }
         .tint(Palette.muted)
+        .multilineTextAlignment(.leading)
     }
 }
 

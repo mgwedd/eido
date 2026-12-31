@@ -32,6 +32,7 @@ struct BatchScreen: View {
             .demoMark(session.isDemo)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close", systemImage: "xmark") { dismiss() }.disabled(isSigning)

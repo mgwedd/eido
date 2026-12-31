@@ -37,6 +37,7 @@ struct ApprovalEditor: View {
             .demoMark(session.isDemo)
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(model.isLocked ? "Close" : "Cancel", action: close).disabled(model.isSaving)

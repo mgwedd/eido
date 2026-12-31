@@ -60,6 +60,15 @@ struct PressStyle: ButtonStyle {
     }
 }
 
+extension View {
+    /// A navigation bar that nothing shows through: text behind it runs under the title. Every page
+    /// with a title has it (BarTests). A form or a list passes the ground it stands on.
+    func solidBar(_ ground: Color = Palette.background) -> some View {
+        toolbarBackground(ground, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+    }
+}
+
 extension ButtonStyle where Self == PressStyle {
     static var press: PressStyle { PressStyle() }
 }

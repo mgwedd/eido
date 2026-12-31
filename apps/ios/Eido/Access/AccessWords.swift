@@ -364,16 +364,34 @@ enum AccessRows {
         }
         // What opens only on paper: eido has no way to do that there, or to be kept from reading.
         var onPaper: [AccessChange] = []
-        for change in changes where change.name == nil {
+        func differenceOf(_ change: AccessChange) -> (words: String, follows: Bool) {
             let parts = known.parts(change.thing) ?? AccessParts()
-            let canRead = reads[change.party] ?? true
             // What only follows its area is told by the area's own line.
             let own = whole.first { $0.party == change.party && $0.area == change.area }
             let follows = Self.follows(change, own)
             let before = follows ? withAct(change.before.level, change.after.level.act) : change.before.level
-            let words = difference(change, isNamed: parts.isNamed, before: before, reads: canRead)
+            let words = difference(
+                change, isNamed: parts.isNamed, before: before, reads: reads[change.party] ?? true)
+            return (words: words, follows: follows)
+        }
+        // A rule that names no area says of one area what the rule for that area says too, where there
+        // is one: the same items, so it is told once, by the line that names the area. Only where it
+        // closes, so that no row Face ID is asked for goes.
+        func isToldByItsArea(_ change: AccessChange, _ words: String) -> Bool {
+            guard !change.isWider, let parts = known.parts(change.thing), parts.area == nil, parts.item == nil
+            else { return false }
+            let placed = parts.thing(in: change.area)
+            guard let own = changes.first(where: {
+                $0.name == nil && !$0.isWider && $0.party == change.party && $0.area == change.area && $0.thing == placed
+            }) else { return false }
+            let said = differenceOf(own).words.components(separatedBy: "; ")
+            return words.components(separatedBy: "; ").allSatisfy { said.contains($0) }
+        }
+        for change in changes where change.name == nil {
+            let canRead = reads[change.party] ?? true
+            let (words, follows) = differenceOf(change)
             if !words.isEmpty {
-                add(change, words)
+                if !isToldByItsArea(change, words) { add(change, words) }
             } else if change.isWider, !follows || !change.opens.isEmpty {
                 if canRead, change.opens.contains(.see) {
                     add(change, opening(change, reads: true))

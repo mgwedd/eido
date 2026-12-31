@@ -281,6 +281,7 @@ private struct ActivityPushedView: View {
         .background(Palette.background)
         .navigationTitle(name ?? "What eido did")
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
     }
 }
 
