@@ -102,7 +102,7 @@ final class PictureTests: XCTestCase {
     private func full(_ demo: DemoApp) throws {
         try demo.enter()
         for (title, name) in [("What eido did", "did"), ("Who gets what", "access"), ("Clean a text", "clean"),
-                              ("Connections", "connections")] {
+                              ("Connections", "connections"), ("Hidden names", "names")] {
             try demo.open(title)
             try keep(name, demo)
             try demo.openFull()

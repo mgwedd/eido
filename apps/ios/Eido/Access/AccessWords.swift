@@ -31,6 +31,15 @@ enum AccessWords {
         }
     }
 
+    /// When eido asks an AI model outside it, as a choice.
+    static func when(_ when: AccessWhen) -> String {
+        switch when {
+        case .fails: "Only when my Mac\u{2019}s answer isn\u{2019}t good enough"
+        case .first: "Before my Mac, which answers if it can\u{2019}t"
+        case .only: "In place of my Mac, even if it can\u{2019}t answer"
+        }
+    }
+
     static func symbol(_ area: AccessArea) -> String {
         switch area {
         case .email: "envelope"
@@ -137,7 +146,9 @@ enum AccessWords {
 
     /// Said wherever a signature lets a party outside the Mac have something.
     static func leavesMac(_ who: String) -> String {
-        "What \(who) reads leaves your Mac and can\u{2019}t be taken back. Hiding can miss something."
+        // Of a model just outside the Mac, only its maker says that it stays, so that one may.
+        let leaves = AccessParty.known.contains { $0.name == who && $0.zone == .near } ? "may leave" : "leaves"
+        return "What \(who) reads \(leaves) your Mac and can\u{2019}t be taken back. Hiding can miss something."
     }
 
     static func drops(_ count: Int) -> String {
@@ -153,7 +164,7 @@ enum AccessWords {
 // MARK: A rule as a sentence
 
 /// What the owner can change in a rule's sentence.
-enum AccessBlank: Sendable { case party, see, area, topic, who, hide, act }
+enum AccessBlank: Sendable { case party, see, area, topic, who, hide, act, when }
 
 /// One stretch of a rule's sentence. A blank left empty says that it means any.
 struct AccessPhrase: Equatable, Sendable {
@@ -214,7 +225,20 @@ extension AccessBook {
             said.append(AccessPhrase(text: " hidden"))
         }
         let acting = areas.filter { AccessKinds.mostAct(pair.party, $0) > 0 }
-        if !acting.isEmpty {
+        if AccessParty.isModel(pair.party) {
+            // A count answers nothing, so a model that gets no more is never asked, whatever its rule says.
+            if level.see > 0, level.see < AccessParty.leastToAsk {
+                said.append(AccessPhrase(text: ", and eido doesn\u{2019}t ask it"))
+            } else if level.see > 0 {
+                said.append(AccessPhrase(text: ", and eido asks it "))
+                let words = switch level.when ?? .fails {
+                case .fails: "only when my Mac\u{2019}s answer isn\u{2019}t good enough"
+                case .first: "before my Mac, which answers if it can\u{2019}t"
+                case .only: "in place of my Mac"
+                }
+                said.append(AccessPhrase(text: words, blank: .when))
+            }
+        } else if !acting.isEmpty {
             if isWide, line?.act == nil {
                 said.append(AccessPhrase(text: ", and "))
                 said.append(AccessPhrase(text: "asks as usual", blank: .act, isEmpty: true))
@@ -334,7 +358,7 @@ enum AccessRows {
         }
         // What opens only on paper: eido has no way to do that there, or to be kept from reading.
         var onPaper: [AccessChange] = []
-        for change in changes {
+        for change in changes where change.name == nil {
             let parts = known.parts(change.thing) ?? AccessParts()
             let canRead = reads[change.party] ?? true
             // What only follows its area is told by the area's own line.
@@ -357,7 +381,17 @@ enum AccessRows {
         for change in onPaper where !told.contains(AccessPair(thing: change.thing, party: change.party)) {
             add(change, opening(change, reads: reads[change.party] ?? true))
         }
-        return order.map { key in
+        // A real name that starts or stops to show holds wherever a name can stand.
+        let names = changes.compactMap { change -> AccessRow? in
+            guard let name = change.name else { return nil }
+            let pair = AccessPair(thing: change.thing, party: change.party)
+            let words = name == .shown
+                ? "their real name always shows, everywhere" : "their real name no longer always shows"
+            return AccessRow(
+                pair: pair, name: known.ruleName(pair), text: words, isWider: change.isWider,
+                holdings: known.holdings(change.thing))
+        }
+        return names + order.map { key in
             let pair = AccessPair(thing: key.thing, party: key.party)
             return AccessRow(
                 pair: pair, name: known.ruleName(pair, in: found[key] ?? []), text: key.words, isWider: key.isWider,
@@ -372,7 +406,7 @@ enum AccessRows {
     }
 
     private static func withAct(_ level: AccessLevel, _ act: Int) -> AccessLevel {
-        AccessLevel(see: level.see, hide: level.hide, act: act)
+        AccessLevel(see: level.see, hide: level.hide, act: act, when: level.when)
     }
 
     /// What opens where nothing differs for an item this rule alone is about. Another item changes: one
@@ -415,9 +449,28 @@ enum AccessRows {
                 if !shown.isEmpty { words.append("\(AccessWords.hidden(shown)) no longer hidden") }
                 if !hidden.isEmpty { words.append("\(AccessWords.hidden(hidden)) hidden too") }
             }
+            if after.see >= AccessParty.leastToAsk {
+                let when = askedWhen(after)
+                if when != askedWhen(before) { words.append(Self.now(when)) }
+            } else if after.see > 0, (after.when ?? .fails) != (before.when ?? .fails) {
+                words.append("not asked while it gets only a count")
+            }
         }
         if after.act != before.act { words.append(acts(party, area, from: before.act, to: after.act, isNamed: isNamed)) }
         return words.joined(separator: "; ")
+    }
+
+    /// When a model is asked, or the usual when it gets too little to be asked at all.
+    private static func askedWhen(_ level: AccessLevel) -> AccessWhen {
+        level.see < AccessParty.leastToAsk ? .fails : level.when ?? .fails
+    }
+
+    private static func now(_ when: AccessWhen) -> String {
+        switch when {
+        case .fails: "asked only when your Mac\u{2019}s answer isn\u{2019}t good enough"
+        case .first: "asked before your Mac"
+        case .only: "asked in place of your Mac"
+        }
     }
 
     private static func acts(_ party: String, _ area: AccessArea, from before: Int, to after: Int, isNamed: Bool) -> String {
@@ -461,12 +514,12 @@ extension AccessOffer {
         let words = isClosed ? difference.replacingOccurrences(of: AccessRows.fromTo("nothing", ""), with: "") : difference
         // A summary of the mail is also what eido answers from, and who wrote is who is owed a reply.
         var more: [String] = []
-        if reads, area == .email {
+        if reads, area == .email, !AccessParty.isModel(party) {
             if before.see < 30, after.see >= 30 { more.append("ask eido questions") }
             if before.see < 11, after.see >= 11 { more.append("see who is owed a reply") }
         }
         return (
-            name: party == "claude" ? AccessWords.area(area) : "\(AccessWords.area(area)) for eido",
+            name: party == "claude" ? AccessWords.area(area) : "\(AccessWords.area(area)) for \(AccessParty.name(party))",
             text: [words, more.isEmpty ? "" : "can \(more.joined(separator: " and "))"].filter { !$0.isEmpty }.joined(separator: "; "))
     }
 }

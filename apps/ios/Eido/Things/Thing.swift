@@ -5,7 +5,7 @@ import Foundation
 enum ThingKind: String, CaseIterable, Sendable {
     case day, waiting, bills, replies
     case documents, document, money, done, chats
-    case access, clean, connections
+    case access, clean, names, connections
     case you, devices, look, setup, update, health, recovery
 }
 
@@ -69,6 +69,9 @@ struct Thing: Identifiable, Sendable {
         Thing(kind: .clean, title: "Clean a text", group: .change, symbol: "eraser",
               phrases: ["clean a text", "clean this", "clean text", "clean before i share"],
               words: "redact hide share private cleaner", opensFull: true),
+        Thing(kind: .names, title: "Hidden names", group: .change, symbol: "eye.slash",
+              phrases: ["my hidden names", "who is hidden", "real names", "stand-ins", "my stand-ins"],
+              words: "people person company always show hide claude start over", opensFull: true),
         Thing(kind: .connections, title: "Connections", group: .change, symbol: "point.3.connected.trianglepath.dotted",
               phrases: ["connections", "my connections", "connectors", "my connectors", "show my connections"],
               words: "connectors gmail calendar things bank sync sign in", opensFull: true),

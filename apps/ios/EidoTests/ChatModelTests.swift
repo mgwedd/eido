@@ -119,7 +119,7 @@ struct ChatModelTests {
             == ["My day", "Waiting for you", "Bills and dates", "Replies you owe"])
         #expect(Thing.all.filter { $0.group == .find }.map(\.title)
             == ["Documents", "Money", "What eido did", "Past chats"])
-        #expect(Thing.all.filter { $0.group == .change }.map(\.title) == ["Who gets what", "Clean a text", "Connections"])
+        #expect(Thing.all.filter { $0.group == .change }.map(\.title) == ["Who gets what", "Clean a text", "Hidden names", "Connections"])
     }
 
     @Test("the search in Everything finds every word, across a thing's title, phrases and words")

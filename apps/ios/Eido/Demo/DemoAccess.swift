@@ -37,6 +37,8 @@ enum DemoAccess {
 
     static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
         if request.matches("GET", "/api/gate/access") { return .ok(view(world.access)) }
+        if request.matches("POST", "/api/gate/stand-ins/find") { return .ok(standIns(request.body["find"]?.string)) }
+        if request.matches("POST", "/api/gate/stand-ins/reset") { return .ok(standIns(nil)) }
         if request.matches("POST", "/api/gate/access/prepare") {
             guard isCurrent(request.body, world) else { return .refuse(409, "stale") }
             return prepared(request.body)
@@ -49,6 +51,24 @@ enum DemoAccess {
         if request.matches("POST", "/api/gate/access/close/drops") { return .ok(["drops": []]) }
         if request.matches("POST", "/api/gate/access/close") { return close(request.body, &world) }
         return nil
+    }
+
+    /// Two people Claude knows by a stand-in only.
+    private static func standIns(_ find: String?) -> JSONValue {
+        let people = [
+            ("[Person KQR26]", "Dana Whitlock", "dana@yard.example.com"),
+            ("[Person KQR37]", "Max Whitby", "max@yard.example.com"),
+        ]
+        let found = people.filter { person in
+            guard let find else { return true }
+            return [person.0, person.1, person.2].contains { $0.localizedCaseInsensitiveContains(find) }
+        }
+        return [
+            "readable": true, "more": false,
+            "people": .array(found.map {
+                ["party": "claude", "standIn": .string($0.0), "name": .string($0.1), "address": .string($0.2)]
+            }),
+        ]
     }
 
     private static func view(_ state: State) -> JSONValue {

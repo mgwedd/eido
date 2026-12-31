@@ -174,7 +174,7 @@ private struct AccessOverview: View {
         if !sheet.offers.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 MarkedLine(
-                    mark: .waits, text: AccessLeftovers.stopped(sheet.stopped) ?? "New defaults for Claude wait for your answer.",
+                    mark: .waits, text: AccessLeftovers.stopped(sheet.stopped) ?? "New defaults for \(AccessDefaults.names(sheet)) wait for your answer.",
                     isHeadline: false)
                 Button("Choose", action: review).buttonStyle(.outline)
             }

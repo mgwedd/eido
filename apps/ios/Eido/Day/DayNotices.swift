@@ -101,7 +101,7 @@ final class DayNoticesModel {
     /// New defaults that wait, or what an update stopped until they are answered.
     var review: String? {
         guard putOff < AccessDial.latest, let sheet = access.value?.sheet, !sheet.offers.isEmpty else { return nil }
-        return AccessLeftovers.stopped(sheet.stopped) ?? "New defaults for Claude wait for your answer."
+        return AccessLeftovers.stopped(sheet.stopped) ?? "New defaults for \(AccessDefaults.names(sheet)) wait for your answer."
     }
 
     var password: PasswordNotice? { passwords.loader.value.flatMap { $0.isShown ? $0 : nil } }

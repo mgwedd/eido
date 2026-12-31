@@ -211,7 +211,16 @@ struct AccessParties<Detail: View>: View {
     private var place: AccessPlace { book.place(thing, in: area) }
 
     private var rows: [Row] {
-        AccessParty.all(in: book).map { Row(party: $0, level: book.decision(at: place, for: $0.id).level) }
+        Self.drawn(book, opened: opened).map { Row(party: $0, level: book.decision(at: place, for: $0.id).level) }
+    }
+
+    /// An AI model is drawn once a rule or the dial gives it something, or its rule is open: five that
+    /// get nothing would only be in the way.
+    static func drawn(_ book: AccessBook, opened: String?) -> [AccessParty] {
+        AccessParty.all(in: book).filter { party in
+            !party.isModel || party.id == opened || book.lines.contains { $0.party == party.id }
+                || AccessArea.allCases.contains { AccessDial.start(book, $0, party.id).see > 0 }
+        }
     }
 
     var body: some View {

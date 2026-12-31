@@ -40,10 +40,12 @@ struct AccessVectorTests {
             #expect(own.map(\.says) == stops.compactMap { $0["says"]?.string })
             for (dial, stop) in stops.enumerated() {
                 let book = AccessBook(edition: index + 1, dial: dial, groups: [], lines: [])
-                for area in AccessArea.allCases {
-                    let row = stop["parties"]?["claude"]?[area.rawValue]
-                    let published: AccessLevel = try row.map { try Self.level($0) } ?? AccessLevel.nothing
-                    #expect(AccessDial.start(book, area, "claude") == published, "\(dial) \(area)")
+                for party in AccessParty.known where !party.isOnMac {
+                    for area in AccessArea.allCases {
+                        let row = stop["parties"]?[party.id]?[area.rawValue]
+                        let published: AccessLevel = try row.map { try Self.level($0) } ?? AccessLevel.nothing
+                        #expect(AccessDial.start(book, area, party.id) == published, "\(dial) \(party.id) \(area)")
+                    }
                 }
             }
         }
@@ -159,10 +161,11 @@ struct AccessVectorTests {
     }
 
     @Test("rules that hold anything this version does not know are not read at all", arguments: [
-        #"{"edition":2,"dial":0,"groups":[],"lines":[]}"#, #"{"edition":1,"dial":6,"groups":[],"lines":[]}"#,
+        #"{"edition":3,"dial":0,"groups":[],"lines":[]}"#, #"{"edition":1,"dial":6,"groups":[],"lines":[]}"#,
         #"{"edition":1,"dial":0,"groups":[],"lines":[],"until":"noon"}"#,
         #"{"edition":1,"dial":0,"groups":[],"lines":[{"party":"claude","thing":"area:photos","act":1}]}"#,
         #"{"edition":1,"dial":0,"groups":[],"lines":[{"party":"claude","thing":"area:email","see":5,"hide":["faces"]}]}"#,
+        #"{"edition":1,"dial":0,"groups":[],"lines":[{"party":"openai","thing":"area:email","see":25,"hide":[],"when":"later"}]}"#,
         #"{"edition":1,"dial":0,"groups":[{"id":"a","kind":"herd","name":"A","match":[],"about":"","areas":[]}],"lines":[]}"#,
         #"{"edition":1,"dial":0,"groups":[{"id":"a","kind":"topic","name":"A","match":[],"about":"","areas":["photos"]}],"lines":[]}"#,
     ])

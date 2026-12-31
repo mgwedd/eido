@@ -32,6 +32,7 @@ struct AccessRuleView: View {
             if party.reads {
                 seen
                 hiding
+                if party.isModel, level.see >= AccessParty.leastToAsk { asked }
             }
             if book.actLimit(pair, in: area) > 0 || level.act > 0 { acts }
             buttons
@@ -134,6 +135,35 @@ struct AccessRuleView: View {
                 if isHidden { hide.insert(kind) } else { hide.remove(kind) }
                 edit(book.reading(level.see, hiding: hide, for: pair, in: area))
             })
+    }
+
+    // MARK: When a model is asked
+
+    private var asked: some View {
+        let limit = book.whenLimit(pair, in: area)
+        let now = level.when ?? .fails
+        return VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                ForEach(AccessWhen.allCases, id: \.self) { when in
+                    Toggle(AccessWords.when(when), isOn: Binding(
+                        get: { now == when }, set: { _ in edit(book.asking(when, for: pair, in: area)) }))
+                        .disabled(!limit.choices.contains(when))
+                }
+            } label: {
+                choice("Asked", Self.short(now))
+            }
+            .accessibilityLabel("When it is asked")
+            .accessibilityValue(AccessWords.when(now))
+            if let why = limit.why { Text(verbatim: why).modifier(Aside()) }
+        }
+    }
+
+    private static func short(_ when: AccessWhen) -> String {
+        switch when {
+        case .fails: "If your Mac can\u{2019}t"
+        case .first: "Before your Mac"
+        case .only: "Instead of your Mac"
+        }
     }
 
     // MARK: What may be done

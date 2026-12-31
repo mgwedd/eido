@@ -29,6 +29,11 @@ struct AccessChange: Equatable, Sendable {
     /// What a rule about this thing itself opens. Empty where the thing only follows a wider rule, which
     /// has a change of its own.
     var opens: Set<AccessHalf> = []
+    /// Set when the change is not in a level: the group's real name starts or stops showing whatever
+    /// is hidden. That holds in every area, and is told once.
+    var name: NameChange?
+
+    enum NameChange: Equatable, Sendable { case shown, hidden }
 }
 
 /// eido's own `decide` and `accessChanges` (`packages/schemas/src/access/decide.ts`), for showing the
@@ -56,12 +61,12 @@ extension AccessBook {
         group.kind != .sender || group.match.contains { AccessKinds.openingSenders.contains($0) }
     }
 
-    /// What the ids of all occurrences of one repeating event start with. The rest of such an id is when
-    /// the occurrence starts.
-    fileprivate static func series(_ area: AccessArea, _ id: String) -> String? {
-        guard area == .calendar else { return nil }
-        let pattern = "^recurrence:.+:(?=[0-9]{4}-[0-9]{2}-[0-9]{2}T)"
-        return id.range(of: pattern, options: .regularExpression).map { String(id[$0]) }
+    /// The id of an item whichever part of it another id names: each occurrence of a repeating event
+    /// has that of the event, which it had before it was made to repeat, with when the occurrence starts.
+    fileprivate static func wholeId(_ area: AccessArea, _ id: String) -> String {
+        guard area == .calendar, let found = id.prefixMatch(of: #/recurrence:(.+):[0-9]{4}-[0-9]{2}-[0-9]{2}T/#)
+        else { return id }
+        return String(found.1)
     }
 
     /// Whether a rule about a group is read in an area at all, where it may only ever close.
@@ -87,7 +92,7 @@ private struct DrawnLine {
     /// Only takes access away, whatever it says.
     var closes = false
 
-    var reading: AccessLevel? { line.see.map { AccessLevel(see: $0, hide: Set(line.hide ?? []), act: 0) } }
+    var reading: AccessLevel? { line.see.map { AccessLevel(see: $0, hide: Set(line.hide ?? []), act: 0, when: line.when) } }
 
     /// Whether this is closer than `other`: the same or more in every blank, and more in one.
     func isCloser(than other: DrawnLine) -> Bool {
@@ -151,7 +156,7 @@ private struct AccessPrepared {
 
     /// One item, or all occurrences of the repeating event it is one of.
     private static func single(_ id: String, in area: AccessArea) -> String {
-        "item:\(area.rawValue):\(AccessBook.series(area, id) ?? id)"
+        "item:\(area.rawValue):\(AccessBook.wholeId(area, id))"
     }
 
     /// The rules that bear on a place, in the order they stand.
@@ -177,6 +182,7 @@ private struct AccessPrepared {
             if let own = item.reading {
                 decided.level.see = own.see
                 decided.level.hide = own.hide
+                decided.level.when = own.when
                 decided.readFrom = item.line.thing
             }
             if let own = item.line.act {
@@ -247,6 +253,7 @@ struct AccessComparison {
         for party in AccessParty.all(in: before, after).map(\.id) where walk.touches(party) {
             changes += walk.changes(for: party)
         }
+        changes += AccessListed.changes(from: before, to: after)
         self.changes = changes
         opens = changes.contains(where: \.isWider) || walk.opensAnything || (before.linesOnly && !after.linesOnly)
             || after.groups.contains { Self.meansMore($0, than: before.groups) }
@@ -405,7 +412,9 @@ private struct AccessWalk {
     /// Whether `one` gives more than `other` in this half.
     private func gives(_ half: AccessHalf, _ one: DrawnLine, _ other: DrawnLine) -> Bool {
         if half == .act { return (one.line.act ?? 0) > (other.line.act ?? 0) }
-        let level = { (line: AccessLine) -> AccessLevel in AccessLevel(see: line.see ?? 0, hide: Set(line.hide ?? []), act: 0) }
+        let level = { (line: AccessLine) -> AccessLevel in
+            AccessLevel(see: line.see ?? 0, hide: Set(line.hide ?? []), act: 0, when: line.when)
+        }
         return !level(one.line).readsNoMore(than: level(other.line))
     }
 
@@ -415,7 +424,8 @@ private struct AccessWalk {
         if own.contains(where: { $0.line.thing == area.thing }) { return own }
         let start = AccessDial.start(book, area, party)
         let line = AccessLine(
-            party: party, thing: Self.dial, see: start.see, hide: AccessHide.ordered(start.hide), act: start.act)
+            party: party, thing: Self.dial, see: start.see, hide: AccessHide.ordered(start.hide), act: start.act,
+            when: start.when)
         return own + [DrawnLine(line: line, order: own.count, isOwn: false)]
     }
 
@@ -438,7 +448,10 @@ private struct AccessWalk {
             }
             for old in was where !now.contains(where: { key($0) == key(old) }) {
                 let isUncovered = now.contains { line in
-                    !isUnder(line, old) && (line.item == nil || old.item == nil) && gives(half, line, old)
+                    // One about a single item may be about something kept in the one that is gone.
+                    let isLeft = line.item == nil || old.item == nil
+                        ? !isUnder(line, old) : half == .see && (area == .calendar || area == .todos)
+                    return isLeft && gives(half, line, old)
                 }
                 if isUncovered { found[shown(old), default: []].insert(half) }
             }

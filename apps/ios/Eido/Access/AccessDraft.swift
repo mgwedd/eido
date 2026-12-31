@@ -100,13 +100,47 @@ extension AccessBook {
         return with(line)
     }
 
-    func reading(_ see: Int, hiding hide: Set<AccessHide>, for pair: AccessPair, in area: AccessArea) -> AccessBook {
+    func reading(
+        _ see: Int, hiding hide: Set<AccessHide>, when: AccessWhen? = nil, for pair: AccessPair, in area: AccessArea
+    ) -> AccessBook {
         var level = AccessLevel(see: see, hide: hide, act: 0)
+        // Left out, when a model is asked stays as it is on screen.
+        if AccessParty.isModel(pair.party) { level.when = when ?? whenNow(pair, in: area) }
         if let limit = readLimit(pair, in: area) { level = level.readingJoined(limit) }
         var line = self.line(pair) ?? AccessLine(party: pair.party, thing: pair.thing)
         line.see = level.see
         line.hide = AccessHide.ordered(level.hide)
+        // `fails` is what a line that says nothing means.
+        line.when = level.when == .fails ? nil : level.when
         return with(line)
+    }
+
+    /// When eido asks the pair's model, as things are on screen. Only a model has it.
+    func whenNow(_ pair: AccessPair, in area: AccessArea) -> AccessWhen {
+        if let line = self.line(pair), line.see != nil { return line.when ?? .fails }
+        return decision(pair, in: area).level.when ?? .fails
+    }
+
+    /// The choices of when to ask a model that stay as they are picked, and why the others are off:
+    /// for a kind of sender anyone can be, those that open no more than there is without its rule.
+    func whenLimit(_ pair: AccessPair, in area: AccessArea) -> (choices: [AccessWhen], why: String?) {
+        guard parts(pair.thing)?.onlyCloses == true else { return (AccessWhen.allCases, nil) }
+        let most = without(pair).decision(pair, in: area)
+        let choices = AccessWhen.allCases.filter { when in
+            var asked = most.level
+            asked.when = when
+            return (asked.readingJoined(most.level).when ?? .fails) == when
+        }
+        if choices.count == AccessWhen.allCases.count { return (choices, nil) }
+        let from = most.readFrom == "dial" ? "the main dial" : name(most.readFrom)
+        return (choices, "The rest are off. Anyone can be this, so it\u{2019}s asked no more than \(from) says.")
+    }
+
+    /// Sets when eido asks a model: a rule of its own, with what the model gets now.
+    func asking(_ when: AccessWhen, for pair: AccessPair, in area: AccessArea) -> AccessBook {
+        guard AccessParty.isModel(pair.party) else { return self }
+        let level = decision(pair, in: area).level
+        return reading(level.see, hiding: level.hide, when: when, for: pair, in: area)
     }
 
     /// At the most a pair could do without a rule of its own, the rule has nothing to say, so it goes.
@@ -131,7 +165,8 @@ extension AccessBook {
     private static func shut(_ pair: AccessPair, reads: Bool, was line: AccessLine?) -> AccessLine {
         AccessLine(
             party: pair.party, thing: pair.thing, see: reads ? 0 : line?.see,
-            hide: reads ? AccessHide.allCases : line?.hide, act: 0)
+            hide: reads ? AccessHide.allCases : line?.hide, act: AccessParty.isModel(pair.party) ? nil : 0,
+            when: reads ? nil : line?.when)
     }
 
     /// The party gets nothing from this any more and may change nothing there. A closer rule that would
@@ -167,7 +202,7 @@ extension AccessBook {
         }
         let own = AccessPair(thing: area.thing, party: party)
         next = next.with(Self.shut(own, reads: reads, was: line(own)))
-        if carried, area == .todos, party != "eido" { next.linesOnly = true }
+        if carried, area == .todos, party != "eido", !AccessParty.isModel(party) { next.linesOnly = true }
         return next
     }
 
@@ -227,7 +262,8 @@ extension AccessBook {
                 let want = picked.contains("\(party) \(area.rawValue)") ? Self.added(before, after) : before
                 guard !Self.isAlike(want, after) else { continue }
                 kept.append(AccessLine(
-                    party: party, thing: area.thing, see: want.see, hide: AccessHide.ordered(want.hide), act: want.act))
+                    party: party, thing: area.thing, see: want.see, hide: AccessHide.ordered(want.hide), act: want.act,
+                    when: want.when))
             }
         }
         let replaced = Set(kept.map(\.pair))
