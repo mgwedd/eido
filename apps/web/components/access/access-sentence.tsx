@@ -56,7 +56,6 @@ import {
   saidParts,
   seeStops,
   sentenceOf,
-  shortSentence,
   stopOf,
   type Filled,
   type ShownPair,
@@ -324,21 +323,18 @@ function senderChoices(rules: GateAccessRules, parts: AccessParts) {
 
 /**
  * The rule on screen as one sentence, each blank of which can be changed in place. It is another
- * view of the line the graph draws and the dials set, so what it says always comes from the draft.
+ * view of the rule the table shows and the chips set, so what it says always comes from the draft.
  */
 export function AccessSentence({
   rules,
   at,
   parties,
-  short = false,
   onFill,
   onAdd,
 }: {
   rules: GateAccessRules
   at: ShownPair
   parties: readonly AccessParty[]
-  /** In a card: without the blanks that say any. */
-  short?: boolean
   onFill: (filled: Filled) => void
   /** Adds a topic or a sender that is not in the list, for this blank. */
   onAdd: (blank: "topic" | "who", name: string) => void
@@ -346,8 +342,7 @@ export function AccessSentence({
   const place = placeOf(rules, at.thing, at.area)
   const level = levelAt(rules, place, at.party)
   const { item, topic, who, area } = saidParts(rules, at)
-  const whole = sentenceOf(rules, at)
-  const parts = short ? shortSentence(whole, level.hide.length) : whole
+  const parts = sentenceOf(rules, at)
 
   const blankOf = (props: BlankProps) => {
     switch (props.blank) {

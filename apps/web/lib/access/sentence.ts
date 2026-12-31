@@ -28,6 +28,7 @@ import {
   saveGroup,
   setAct,
   setReading,
+  setSee,
   setWhen,
   thingOf,
   withLine,
@@ -37,7 +38,7 @@ import {
 import { MAX_GROUPS, senderGroup } from "@/lib/access/group-draft"
 
 // A rule as a sentence with blanks (ADR 0023), and what filling or clearing one does to the draft.
-// The words come from the shared `ruleSentence`; the dials and the graph edit the same line.
+// The words come from the shared `ruleSentence`; the choices beside it edit the same line.
 
 /** The line on screen, and the area it is looked at in. */
 export type ShownPair = AccessPair & { area: AccessArea }
@@ -97,29 +98,7 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
   })
 }
 
-/**
- * The same sentence for a card: a blank that means any goes, with the words before it, and three
- * or more hidden kinds are counted. Full size has every blank.
- */
-export const shortSentence = (
-  parts: readonly RulePart[],
-  hidden: number
-): RulePart[] => {
-  const any = (part: RulePart | undefined) =>
-    part !== undefined &&
-    "blank" in part &&
-    part.empty === true &&
-    (part.blank === "topic" || part.blank === "who")
-  return parts
-    .filter((part, index) => !any(part) && !any(parts[index + 1]))
-    .map((part) =>
-      "blank" in part && part.blank === "hide" && hidden > 2
-        ? { ...part, text: `${String(hidden)} kinds of detail` }
-        : part
-    )
-}
-
-/** The stops the amount can be set to in the sentence. The slider sets anything between. */
+/** The stops the amount can be set to. A rule from before can stand anywhere between two. */
 export const seeStops = (
   area: AccessArea
 ): readonly { see: number; text: string }[] =>
@@ -315,7 +294,7 @@ export function placeRule(
     )
     return { rules: drawn(known, to, level, area), at: to }
   }
-  // Nothing is drawn at either end: look at the groups alone, which the graph has a place for.
+  // Nothing is drawn at either end: look at the groups alone, which the table has a row for.
   const plain = thingOf({ ...parts, area: undefined })
   return { rules: known, at: { ...to, thing: plain ?? thing } }
 }
@@ -334,9 +313,7 @@ export function fillBlank(
   const same = (next: GateAccessRules) => ({ rules: next, at })
   switch (filled.blank) {
     case "see":
-      return same(
-        setReading(rules, at, { see: filled.see, hide: level.hide }, at.area)
-      )
+      return same(setSee(rules, at, filled.see, at.area))
     case "hide":
       return same(
         setReading(rules, at, { see: level.see, hide: filled.hide }, at.area)

@@ -2,6 +2,8 @@
 
 import * as React from "react"
 
+import { EyeOff } from "lucide-react"
+
 import {
   ACCESS_HIDES,
   ACCESS_WHENS,
@@ -10,17 +12,15 @@ import {
   HIDE_WORDS,
   isModelParty,
   LEAST_TO_ASK,
-  seeWords,
+  seeZone,
   WHEN_WORDS,
   type AccessAct,
   type AccessParty,
   type GateAccessRules,
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { Slider } from "@eido/ui/components/slider"
 import { Toggle } from "@eido/ui/components/toggle"
 import { cn } from "@eido/ui/lib/utils"
-import type { AccessSelection } from "@/components/access/access-graph"
 import { InfoTip } from "@/components/info-tip"
 import {
   actLimit,
@@ -30,15 +30,20 @@ import {
   placeOf,
   readLimit,
   resetPart,
-  sameLevel,
   setAct,
   setReading,
+  setSee,
   setWhen,
   sourceWords,
   whenLimit,
   type AccessPair,
 } from "@/lib/access/draft"
-import { isNamed } from "@/lib/access/sentence"
+import {
+  isNamed,
+  seeStops,
+  stopOf,
+  type ShownPair,
+} from "@/lib/access/sentence"
 
 /**
  * Puts edited rules in the draft. Edits with the same `hold` are one step to undo. `pair` is the
@@ -54,9 +59,14 @@ export type EditRules = (
 export const CHIP =
   "min-h-11 px-3.5 font-normal text-muted-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
 
-function isAct(value: number): value is AccessAct {
-  return value === 0 || value === 1 || value === 2
-}
+const ACTS = [0, 1, 2] as const satisfies readonly AccessAct[]
+
+/** How long a summary is, by the stops it can stand at. */
+const LENGTHS = [
+  { see: 45, text: "Short" },
+  { see: 65, text: "Medium" },
+  { see: 85, text: "Most of it" },
+] as const
 
 /** Where a setting comes from when that is not the main dial, and the way back to it when it was set here. */
 function Source({
@@ -95,28 +105,22 @@ function Source({
  * ask does nothing by itself, so for one it is when it is asked.
  */
 export function AccessControls({
-  saved,
   draft,
   selection,
   party,
   onEdit,
-  onRelease,
 }: {
-  saved: GateAccessRules
   draft: GateAccessRules
-  selection: AccessSelection
+  selection: ShownPair
   party: AccessParty
   onEdit: EditRules
-  /** The slider was let go, so the next move is a new step to undo. */
-  onRelease: () => void
 }) {
   const id = React.useId()
   const place = placeOf(draft, selection.thing, selection.area)
   const level = levelAt(draft, place, party.id)
-  const changed = !sameLevel(level, levelAt(saved, place, party.id))
   const line = lineOf(draft, selection)
-  const most = actLimit(draft, selection, selection.area)
-  // A kind of sender anyone can be only takes away, so its scale ends at what there is without it.
+  const topAct = actLimit(draft, selection, selection.area)
+  // A kind of sender anyone can be only takes away, so it ends at what there is without it.
   const limit = readLimit(draft, selection, selection.area)
   const { choices: whens, why } = whenLimit(draft, selection, selection.area)
   const askable = level.see >= LEAST_TO_ASK
@@ -126,42 +130,77 @@ export function AccessControls({
     level.act,
     isNamed(partsOf(draft, selection.thing) ?? {})
   )
-  const value = cn("text-right font-medium", changed && "text-wait")
+  const most = stopOf(limit?.see ?? 100)
+  const get = (see: number) =>
+    onEdit(
+      setSee(draft, selection, Math.min(see, limit?.see ?? 100), selection.area)
+    )
+  // The lengths of a summary are a choice of their own, once it is one.
+  const stops = seeStops(place.area).flatMap(({ see, text }) =>
+    seeZone(see) !== "summary"
+      ? [{ see, text: text.charAt(0).toUpperCase() + text.slice(1) }]
+      : see === LENGTHS[0].see
+        ? [{ see, text: "A summary" }]
+        : []
+  )
+  const reads =
+    seeZone(level.see) === "summary" ? LENGTHS[0].see : stopOf(level.see)
   return (
     <div className="flex flex-col gap-1">
       {party.reads ? (
         <>
           <div role="group" aria-labelledby={`${id}-gets`}>
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span id={`${id}-gets`}>Gets</span>
-              <span className={value}>{seeWords(level.see, place.area)}</span>
+            <div className="mb-2 text-sm" id={`${id}-gets`}>
+              Gets
             </div>
-            <Slider
-              aria-labelledby={`${id}-gets`}
-              valueText={seeWords(level.see, place.area)}
-              max={Math.max(limit?.see ?? 100, 1)}
-              disabled={limit?.see === 0}
-              value={level.see}
-              onValueChange={(see) =>
-                onEdit(
-                  setReading(
-                    draft,
-                    selection,
-                    { see, hide: level.hide },
-                    selection.area
-                  ),
-                  `see ${selection.thing} ${selection.party}`
-                )
-              }
-              onValueCommitted={onRelease}
-            />
-            <Source
-              words={sourceWords(draft, level.readFrom, selection.thing)}
-              own={line?.see !== undefined}
-              label="what it gets"
-              onReset={() => onEdit(resetPart(draft, selection, "reading"))}
-            />
+            <div className="flex flex-wrap gap-1.5">
+              {stops.map(({ see, text }) => (
+                <Toggle
+                  key={see}
+                  variant="outline"
+                  pressed={reads === see}
+                  disabled={most < see}
+                  onPressedChange={() => {
+                    if (reads !== see) get(see)
+                  }}
+                  className={CHIP}
+                >
+                  {text}
+                </Toggle>
+              ))}
+            </div>
           </div>
+          {seeZone(level.see) === "summary" ? (
+            <div
+              role="group"
+              aria-label="How long the summary is"
+              className="mt-2 flex flex-wrap items-center gap-1.5"
+            >
+              <span aria-hidden className="pr-1.5 text-sm">
+                How long
+              </span>
+              {LENGTHS.map(({ see, text }) => (
+                <Toggle
+                  key={see}
+                  variant="outline"
+                  pressed={stopOf(level.see) === see}
+                  disabled={most < see}
+                  onPressedChange={() => {
+                    if (stopOf(level.see) !== see) get(see)
+                  }}
+                  className={CHIP}
+                >
+                  {text}
+                </Toggle>
+              ))}
+            </div>
+          ) : null}
+          <Source
+            words={sourceWords(draft, level.readFrom, selection.thing)}
+            own={line?.see !== undefined}
+            label="what it gets"
+            onReset={() => onEdit(resetPart(draft, selection, "reading"))}
+          />
           {/* Where nothing gets through there is nothing to hide. */}
           {level.see === 0 ? null : (
             <div
@@ -204,6 +243,7 @@ export function AccessControls({
                       }
                       className={CHIP}
                     >
+                      {hidden ? <EyeOff aria-hidden /> : null}
                       {HIDE_WORDS[kind]}
                     </Toggle>
                   )
@@ -267,34 +307,36 @@ export function AccessControls({
             ))}
           </div>
         </div>
-      ) : most === 0 && line?.act === undefined ? (
+      ) : topAct === 0 && line?.act === undefined ? (
         <p className="text-sm text-muted-foreground">
           {party.name} can’t change anything here.
         </p>
       ) : (
         <div role="group" aria-labelledby={`${id}-act`}>
-          <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span id={`${id}-act`} className="shrink-0">
-              May change
-            </span>
-            <span className={value}>{actShort(level.act)}</span>
+          <div className="mb-2 text-sm" id={`${id}-act`}>
+            May change
           </div>
-          <Slider
-            aria-labelledby={`${id}-act`}
-            valueText={act}
-            min={0}
-            max={Math.max(most, 1)}
-            value={level.act}
-            disabled={most === 0}
-            onValueChange={(to) => {
-              if (isAct(to))
-                onEdit(
-                  setAct(draft, selection, to, selection.area),
-                  `act ${selection.thing} ${selection.party}`
-                )
-            }}
-            onValueCommitted={onRelease}
-          />
+          <div className="flex flex-wrap gap-1.5">
+            {ACTS.filter((to) => to <= Math.max(topAct, level.act)).map(
+              (to) => (
+                <Toggle
+                  key={to}
+                  variant="outline"
+                  pressed={level.act === to}
+                  onPressedChange={() => {
+                    if (level.act !== to)
+                      onEdit(setAct(draft, selection, to, selection.area))
+                  }}
+                  className={CHIP}
+                >
+                  {actShort(to)}
+                </Toggle>
+              )
+            )}
+          </div>
+          {level.act === 0 ? null : (
+            <p className="mt-2 text-sm text-muted-foreground">{act}.</p>
+          )}
           <Source
             words={sourceWords(draft, level.actFrom, selection.thing)}
             own={line?.act !== undefined}

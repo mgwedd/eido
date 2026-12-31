@@ -18,8 +18,7 @@ import {
   changesOf,
   closePair,
   decidedBy,
-  drawLine,
-  graphParties,
+  hidesBoth,
   levelAt,
   levelText,
   lineOf,
@@ -32,8 +31,10 @@ import {
   saveStrength,
   setAct,
   setReading,
+  setSee,
   setWhen,
   shownExtras,
+  shownParties,
   sourceWords,
   stillGives,
   stopArea,
@@ -92,15 +93,31 @@ describe("lines", () => {
     ).toEqual({ thing: "area:email", party: "eido", act: 0 })
   })
 
-  test("drawing a line from nothing gives who and when, with all else hidden", () => {
-    const drawn = drawLine(bare(0), EMAIL, "email")
-    expect(lineOf(drawn, EMAIL)).toEqual({
+  test("what opens from nothing or a count comes with names and dates, and the rest hidden", () => {
+    const opened = setSee(bare(0), EMAIL, 15, "email")
+    expect(lineOf(opened, EMAIL)).toEqual({
       ...EMAIL,
       see: 15,
-      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+      hide: ["numbers", "sensitive", "contact", "amounts"],
     })
-    // One that is open already is left as it is.
-    expect(drawLine(bare(3), EMAIL, "email")).toEqual(bare(3))
+    expect(hidesBoth({ see: 15, hide: ["people", "when"] })).toBe(true)
+    expect(hidesBoth({ see: 15, hide: ["people"] })).toBe(false)
+    // With more than that, something still gets through.
+    expect(hidesBoth({ see: 25, hide: ["people", "when"] })).toBe(false)
+  })
+
+  test("what the owner hid of something that is open stays hidden", () => {
+    const hidden = setReading(
+      bare(),
+      EMAIL,
+      { see: 45, hide: ["people", "when"] },
+      "email"
+    )
+    expect(lineOf(setSee(hidden, EMAIL, 100, "email"), EMAIL)).toEqual({
+      ...EMAIL,
+      see: 100,
+      hide: ["people", "when"],
+    })
   })
 
   test("a suggested line goes in place of the one there, but not for a group that is gone", () => {
@@ -270,12 +287,12 @@ describe("a model eido can ask", () => {
       ],
     })
 
-  test("invariant: no line drawn, closed or changed for one says that it may act, and only such a line says when", () => {
-    const drawn = drawLine(bare(0), ON_EMAIL, "email")
+  test("invariant: no line opened, closed or changed for one says that it may act, and only such a line says when", () => {
+    const drawn = setSee(bare(0), ON_EMAIL, 15, "email")
     expect(lineOf(drawn, ON_EMAIL)).toEqual({
       ...ON_EMAIL,
       see: 15,
-      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+      hide: ["numbers", "sensitive", "contact", "amounts"],
     })
     const closed = closePair(asked("first"), ON_EMAIL, true)
     expect(lineOf(closed, ON_EMAIL)).toEqual({
@@ -413,9 +430,9 @@ describe("a model eido can ask", () => {
     )
   })
 
-  test("is on the graph once something names it, opens to it or picks it", () => {
+  test("has a column once something names it, opens to it or picks it", () => {
     const drawn = (layers: GateAccessRules[], selected = "claude"): string[] =>
-      graphParties(partiesOf(...layers), layers, selected).map(({ id }) => id)
+      shownParties(partiesOf(...layers), layers, selected).map(({ id }) => id)
     expect(drawn([bare()])).toEqual(["eido", "claude"])
     expect(drawn([bare()], "gemini")).toEqual(["eido", "claude", "gemini"])
     // Closed in the draft and open in what is in force, or the other way round.

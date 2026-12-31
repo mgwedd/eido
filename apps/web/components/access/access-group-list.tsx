@@ -51,7 +51,7 @@ export function findThings(
   })
 }
 
-/** Everything the graph has no room for, with what the selected party gets of each. */
+/** Everything the table has no room for, with what the selected party gets of each. */
 export function AccessGroupList({
   rules,
   query,

@@ -107,7 +107,7 @@ export function SaveNotice({ notice }: { notice: BarNotice | null }) {
         </ProblemLine>
       ) : (
         <span ref={text} role={role} tabIndex={-1} className="outline-none">
-          {notice.text}
+          <ArrowText text={notice.text} />
         </span>
       )}
       {signIn === true ? <SignInLink /> : null}
