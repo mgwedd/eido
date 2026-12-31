@@ -69,10 +69,13 @@ struct GateActs {
         return await send("/api/gate/setup/records", Body(step: at.key, version: at.step.version, state: state))
     }
 
-    /// Something eido can put right by itself, safe to run twice.
-    func repair(_ name: String) async -> ActAnswer { await send("/api/gate/setup/repairs", ["repair": name]) }
+    /// Something eido can put right by itself, safe to run twice. The gate wants a Face ID match from
+    /// the last five minutes, since it starts parts of eido again.
+    func repair(_ name: String, reason: String) async -> ActAnswer {
+        await send("/api/gate/setup/repairs", ["repair": name], elevating: reason)
+    }
 
-    /// Settings eido writes itself. The gate wants a Face ID match from the last five minutes.
+    /// Settings eido writes itself, behind Face ID in the same way.
     func save(_ settings: [Setting], reason: String) async -> ActAnswer {
         await send("/api/gate/setup/settings", ["set": settings], elevating: reason)
     }

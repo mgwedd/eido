@@ -12,19 +12,27 @@ enum SetupActionWords {
 
     private static let privacy = "Privacy & Security"
 
-    /// Where a pane of System Settings is, with the names macOS shows. A pane this app does not know
-    /// still says which app it is in; `place`, the server's own words, names the row.
+    /// Where a pane of System Settings is, with the names macOS shows (`MAC_PANES`). A pane this app
+    /// does not know still says which app it is in; `place`, the server's own words, names the row.
     static func path(to pane: String) -> String {
-        let rest = switch pane {
+        (["System Settings on your Mac"] + names(of: pane)).joined(separator: " > ")
+    }
+
+    /// The row to look for, or nil where the pane is one switch, named like the pane itself.
+    static func row(_ place: String, in pane: String) -> String? { names(of: pane).last == place ? nil : place }
+
+    private static func names(of pane: String) -> [String] {
+        switch pane {
         case "automation": [privacy, "Automation"]
         case "calendars": [privacy, "Calendars"]
+        case "contacts": [privacy, "Contacts"]
         case "reminders": [privacy, "Reminders"]
         case "full-disk-access": [privacy, "Full Disk Access"]
         case "login-items": ["General", "Login Items & Extensions"]
         case "filevault": [privacy, "FileVault"]
-        default: [String]()
+        case "storage": ["General", "Storage"]
+        default: []
         }
-        return (["System Settings on your Mac"] + rest).joined(separator: " > ")
     }
 
     /// The sites eido's own steps send people to. An address anywhere else is shown and never opened.
@@ -41,17 +49,42 @@ enum SetupActionWords {
         return parts.url
     }
 
-    /// The value for each field: the fixed one, else what was typed. Nil when a field is empty.
-    static func settings(_ fields: [SetupAction.Field], typed: [String: String]) -> [GateActs.Setting]? {
-        let all = fields.map { field in
-            GateActs.Setting(key: field.key, value: field.value ?? trimmed(typed[field.key]))
-        }
-        return all.contains { $0.value.isEmpty } ? nil : all
+    /// An address starts with its kind, which a person need not know.
+    private static let mailto = "mailto:"
+
+    /// What stands in an empty field: the hint as a person would type it.
+    static func typedHint(_ hint: String?) -> String {
+        guard let hint else { return "" }
+        return hint.hasPrefix(mailto) ? String(hint.dropFirst(mailto.count)) : hint
     }
 
-    static func empty(_ fields: [SetupAction.Field], typed: [String: String]) -> [String: String] {
-        let missing = fields.filter { $0.value == nil && trimmed(typed[$0.key]).isEmpty }
-        return Dictionary(missing.map { ($0.key, "Fill this in.") }, uniquingKeysWith: { first, _ in first })
+    /// True for a field that wants an email address.
+    static func isEmail(_ field: SetupAction.Field) -> Bool { field.hint?.contains("@") == true }
+
+    /// The value for each field, the fixed one or what was typed. The Mac checks the rest.
+    static func settings(_ fields: [SetupAction.Field], typed: [String: String]) -> [GateActs.Setting] {
+        fields.map { GateActs.Setting(key: $0.key, value: $0.value ?? value(typed[$0.key], for: $0)) }
+    }
+
+    private static func value(_ typed: String?, for field: SetupAction.Field) -> String {
+        let text = (typed ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasKind = ["mailto:", "https:"].contains { text.lowercased().hasPrefix($0) }
+        return field.hint?.hasPrefix(mailto) == true && !text.isEmpty && !hasKind ? mailto + text : text
+    }
+
+    /// What keeps a field from being sent: it is empty, or no email address where one is asked for.
+    static func problems(_ fields: [SetupAction.Field], typed: [String: String]) -> [String: String] {
+        let found = fields.filter { $0.value == nil }.compactMap { field -> (String, String)? in
+            let sent = value(typed[field.key], for: field)
+            if sent.isEmpty { return (field.key, "Fill this in.") }
+            let isWhole = !isEmail(field) || sent.hasPrefix("https:") || isAddress(sent)
+            return isWhole ? nil : (field.key, "Type a whole email address.")
+        }
+        return Dictionary(found, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func isAddress(_ text: String) -> Bool {
+        text.range(of: #"^(mailto:)?[^\s@:]+@[^\s@]+\.[^\s@.]+$"#, options: .regularExpression) != nil
     }
 
     /// Puts the Mac's reason under the field it is about, with the field's label in place of the
@@ -62,9 +95,5 @@ enum SetupActionWords {
         guard let named, let start = reason.range(of: named.key)?.lowerBound else { return nil }
         let words = String(reason[start...]).replacingOccurrences(of: named.key, with: named.ask ?? "This")
         return [named.key: words.hasSuffix(".") ? words : "\(words)."]
-    }
-
-    private static func trimmed(_ text: String?) -> String {
-        (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

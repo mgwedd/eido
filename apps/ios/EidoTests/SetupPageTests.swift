@@ -76,7 +76,15 @@ struct SetupPageTests {
     func panes() {
         #expect(SetupActionWords.path(to: "full-disk-access")
             == "System Settings on your Mac > Privacy & Security > Full Disk Access")
+        #expect(SetupActionWords.path(to: "storage") == "System Settings on your Mac > General > Storage")
         #expect(SetupActionWords.path(to: "tomorrow") == "System Settings on your Mac")
+    }
+
+    @Test("a pane that is one switch is not named twice")
+    func rows() {
+        #expect(SetupActionWords.row("FileVault", in: "filevault") == nil)
+        #expect(SetupActionWords.row("Things, under node", in: "automation") == "Things, under node")
+        #expect(SetupActionWords.row("Storage", in: "tomorrow") == "Storage")
     }
 
     @Test("eido's own commands say which folder they need")
@@ -91,15 +99,27 @@ struct SetupPageTests {
         SetupAction.Field(key: "MADE_UP_SYNC", ask: nil, hint: nil, value: "1"),
     ]
 
-    @Test("a setting is sent trimmed with its fixed values, and not at all while a field is empty")
+    @Test("a setting is sent trimmed with its fixed values, and a field left empty is said")
     func settings() {
         #expect(SetupActionWords.settings(Self.bridge, typed: ["MADE_UP_USERNAME": " sam ", "MADE_UP_KIND": "a"]) == [
             GateActs.Setting(key: "MADE_UP_USERNAME", value: "sam"), GateActs.Setting(key: "MADE_UP_KIND", value: "a"),
             GateActs.Setting(key: "MADE_UP_SYNC", value: "1"),
         ])
         let typed = ["MADE_UP_USERNAME": "  ", "MADE_UP_KIND": "a"]
-        #expect(SetupActionWords.settings(Self.bridge, typed: typed) == nil)
-        #expect(SetupActionWords.empty(Self.bridge, typed: typed) == ["MADE_UP_USERNAME": "Fill this in."])
+        #expect(SetupActionWords.problems(Self.bridge, typed: typed) == ["MADE_UP_USERNAME": "Fill this in."])
+    }
+
+    @Test("an email address is typed as people know it, and sent with the kind the Mac wants", arguments: [
+        (" you@example.com ", "mailto:you@example.com", true), ("mailto:you@example.com", "mailto:you@example.com", true),
+        ("https://example.com/me", "https://example.com/me", true), ("you@example", "mailto:you@example", false),
+        ("you", "mailto:you", false), ("you and me@example.com", "mailto:you and me@example.com", false),
+    ])
+    func email(typed: String, sent: String, isWhole: Bool) {
+        let field = SetupAction.Field(key: "MADE_UP_CONTACT", ask: "Your email address", hint: "mailto:you@example.com", value: nil)
+        #expect(SetupActionWords.typedHint(field.hint) == "you@example.com")
+        #expect(SetupActionWords.settings([field], typed: ["MADE_UP_CONTACT": typed]).map(\.value) == [sent])
+        #expect(SetupActionWords.problems([field], typed: ["MADE_UP_CONTACT": typed])
+            == (isWhole ? [:] : ["MADE_UP_CONTACT": "Type a whole email address."]))
     }
 
     @Test("the Mac's reason lands under the field it names, in that field's own words")

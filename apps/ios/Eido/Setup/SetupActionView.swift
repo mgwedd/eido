@@ -22,7 +22,7 @@ struct SetupActionView: View {
             }
         case .terminal(let label, let command): TerminalCommand(label: label, command: command)
         case .mac(let label, let pane, let place):
-            DoneOnMac(label: label, text: SetupActionWords.path(to: pane), place: place)
+            DoneOnMac(label: label, text: SetupActionWords.path(to: pane), place: SetupActionWords.row(place, in: pane))
         case .link(let label, let address): link(label, address)
         case .setting(let label, let fields):
             if fields.contains(where: \.isSecret) {
@@ -75,7 +75,7 @@ private struct DoneOnMac: View {
     }
 }
 
-/// Something eido puts right by itself, safe to ask for twice.
+/// Something eido puts right by itself, safe to ask for twice, behind Face ID.
 private struct RepairButton: View {
     let label: String
     let name: String
@@ -87,7 +87,10 @@ private struct RepairButton: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            WorkButton(title: label, isWorking: isAsking, style: style) { Task { await ask() } }.disabled(isAsking)
+            WorkButton(title: label, isWorking: isAsking, style: style, symbol: Biometry.here.symbol) {
+                Task { await ask() }
+            }
+            .disabled(isAsking)
             if answer == .taken { Text("Your Mac is on it.").modifier(Aside()) }
             if let problem = answer?.problem { ProblemNote(text: problem) }
         }
@@ -96,7 +99,7 @@ private struct RepairButton: View {
     private func ask() async {
         guard !isAsking else { return }
         isAsking = true
-        let came = await GateActs(session).repair(name)
+        let came = await GateActs(session).repair(name, reason: label)
         answer = came
         isAsking = false
         if came == .taken { asked() }
@@ -135,7 +138,8 @@ private struct SettingForm: View {
         let name = field.ask ?? label
         return VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: name).font(.subheadline).foregroundStyle(Palette.ink).accessibilityHidden(true)
-            TextField(field.hint ?? "", text: text(field.key))
+            TextField(SetupActionWords.typedHint(field.hint), text: text(field.key))
+                .keyboardType(SetupActionWords.isEmail(field) ? .emailAddress : .default)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($focused, equals: field.key)
@@ -158,14 +162,14 @@ private struct SettingForm: View {
     private func save() async {
         guard !isSaving else { return }
         answer = nil
-        problems = SetupActionWords.empty(fields, typed: typed)
-        guard let settings = SetupActionWords.settings(fields, typed: typed) else {
+        problems = SetupActionWords.problems(fields, typed: typed)
+        guard problems.isEmpty else {
             focused = asked.first { problems[$0.key] != nil }?.key
             return
         }
         focused = nil
         isSaving = true
-        let came = await GateActs(session).save(settings, reason: label)
+        let came = await GateActs(session).save(SetupActionWords.settings(fields, typed: typed), reason: label)
         isSaving = false
         answer = came
         if case .refused(let reason) = came { problems = SetupActionWords.refused(asked, reason) ?? [:] }

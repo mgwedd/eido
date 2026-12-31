@@ -19,13 +19,17 @@ struct GateActsTests {
     private static let setting = [GateActs.Setting(key: "EIDO_UPDATE_CHECK", value: "1")]
     private static let stepUpRequired = #"{"code":"step_up_required","message":"confirm with your passkey"}"#
 
-    /// A gate that takes settings only after a step-up, as the real one does.
+    /// A gate that takes settings and repairs only after a step-up, as the real one does.
     private func wantsFace() {
         let gate = gate, confirmed = Counter(), required = Self.stepUpRequired
         gate.answers("POST /api/gate/setup/settings") { body in
             guard confirmed.value > 0 else { return (403, required) }
             let set = body["set"] as? [[String: String]]
             return (set == [["key": "EIDO_UPDATE_CHECK", "value": "1"]] ? 202 : 400, "{}")
+        }
+        gate.answers("POST /api/gate/setup/repairs") { body in
+            guard confirmed.value > 0 else { return (403, required) }
+            return (body as? [String: String] == ["repair": "start-core"] ? 202 : 400, "{}")
         }
         gate.answers("POST /api/gate/auth/step-up/options",
                      #"{"challenge":"abc","rpId":"eido.example.invalid","expiresAt":"2026-05-01T10:00:00.000Z"}"#)
@@ -62,11 +66,26 @@ struct GateActsTests {
         #expect(t.gate.asked.filter { $0.hasSuffix("/settings") }.count == 1)
     }
 
-    @Test("a repair never asks for Face ID, whatever the gate answers")
+    @Test("a repair asks for Face ID when the gate wants it, and is then sent again")
     func repair() async throws {
         let t = try Self()
-        t.gate.answers("POST /api/gate/setup/repairs", 403, Self.stepUpRequired)
-        #expect(await t.acts.repair("start-core") == .refused("confirm with your passkey"))
+        t.wantsFace()
+        #expect(await t.acts.repair("start-core", reason: "Start it again") == .taken)
+        #expect(t.gate.asked == [
+            "POST /api/gate/setup/repairs", "POST /api/gate/auth/step-up/options", "POST /api/gate/auth/step-up",
+            "POST /api/gate/setup/repairs",
+        ])
+        #expect(t.signer.signCount == 1)
+    }
+
+    @Test("a step written down never asks for Face ID, whatever the gate answers")
+    func record() async throws {
+        let t = try Self()
+        t.gate.answers("POST /api/gate/setup/records", 403, Self.stepUpRequired)
+        let page = try SetupAnswers.decoded(SetupAnswers.page(
+            features: [SetupAnswers.feature("mac", "off", [SetupAnswers.step("a")])]))
+        let step = try #require(page.step("mac/a"))
+        #expect(await t.acts.record(step, .done) == .refused("confirm with your passkey"))
         #expect(t.signer.signCount == 0)
     }
 
@@ -80,7 +99,7 @@ struct GateActsTests {
     func answers(status: Int, body: String, answer: ActAnswer) async throws {
         let t = try Self()
         t.gate.answers("POST /api/gate/setup/repairs", status, body)
-        #expect(await t.acts.repair("start-core") == answer)
+        #expect(await t.acts.repair("start-core", reason: "Start it again") == answer)
     }
 
     @Test("no answer means that it is not known, and it is not sent again")
@@ -95,7 +114,7 @@ struct GateActsTests {
     func signedOut() async throws {
         let t = try Self()
         t.gate.answers("POST /api/gate/setup/repairs", 401, #"{"code":"unauthenticated","message":"No."}"#)
-        #expect(await t.acts.repair("start-core") == .stopped("You were signed out. Nothing was changed."))
+        #expect(await t.acts.repair("start-core", reason: "Start it again") == .stopped("You were signed out. Nothing was changed."))
         #expect(t.ended.value == 1)
     }
 }
