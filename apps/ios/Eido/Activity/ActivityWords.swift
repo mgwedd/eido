@@ -18,9 +18,11 @@ enum ActivityWords {
         return words.prefix(1).uppercased() + words.dropFirst()
     }
 
-    /// A background read that worked, or a request a connected service answered.
+    /// A background read that worked, a request a connected service answered, or the end of a question
+    /// to an outside AI, which the row of the question says itself.
     static func isRead(_ action: String) -> Bool {
         reads[action] != nil || action == "things.read.items.not_found" || action == "egress_allowed"
+            || action == "inference.remote.ended"
     }
 
     /// Something that did not match what it should, rather than an ordinary refusal.
@@ -138,7 +140,9 @@ enum ActivityWords {
         "mail.read.folders": "Proton Mail folders",
         "mail.read.state": "Proton Mail for new mail",
         "mail.read.messages": "Proton Mail messages",
+        "messages.read.people": "who your open conversations are with",
         "mail.read.flags": "the unread marks in Proton Mail",
+        "mail.read.entries": "who the messages in a Proton Mail folder are from",
         "apple.read.list_calendars": "Apple calendars",
         "apple.read.list_events": "Apple Calendar events",
         "apple.read.list_reminder_lists": "Apple reminder lists",
@@ -191,10 +195,9 @@ enum ActivityWords {
         "egress_allowed": "Fetched data from a connected service",
         "egress_refused": "Blocked a request to a service",
         "inference.remote": "Asked an outside AI",
-        "messages.read.people": "who your open conversations are with",
-        "mail.read.entries": "who the messages in a Proton Mail folder are from",
         "execute.released": "Nothing was sent: the service was not reached",
         "mail.sort.list_saved": "Noted which emails you may clear",
+        "mail.sort.resumed": "Went on with your inbox after a restart",
         "mail.sort.stopped": "You stopped clearing your inbox",
         "inference.remote.refused": "Did not ask an outside AI",
         "inference.remote.ended": "A question to an outside AI ended",
@@ -242,6 +245,10 @@ enum ActivityWords {
         "policy.rejected": "Ignored permission settings that you have not signed",
         "access.rules.changed": "You changed who gets what",
         "access.narrowed": "You took some access away",
+        "routines.changed": "You changed your routines",
+        "routine.proposed": "A routine suggested a change",
+        "routine.suggested": "Claude suggested a routine",
+        "routine.suggestion_declined": "You turned down a routine Claude suggested",
         "access.open_refused": "Refused to open access without your passkey",
         "changes.many": "Many changes in a few minutes, so you were alerted",
         "policy.sensitivity.changed": "You changed what counts as sensitive",
@@ -331,6 +338,7 @@ enum ActivityWords {
         "approval.reject_refused.": "Your rejection was refused",
         "intent.request_refused.": "Refused a suggestion",
         "audit.request_refused.": "Refused a record for this log",
+        "routine.refused.": "A step of a routine did not run",
         "session.login_refused.": "A sign-in was refused",
         "session.step_up_refused.": "A passkey confirmation was refused",
         "assistant.tool_call.": "Claude asked for something",
@@ -345,12 +353,16 @@ enum ActivityWords {
         "connector_": "a connector that stopped",
         "recovery_": "account recovery",
         "changes_": "many changes in a few minutes",
+        "routine_result_": "a routine that has something to show",
+        "routine_not_run_": "a routine that did not run",
         "probe_": "a delivery test",
         "apns_pending_": "approvals waiting",
         "apns_execution_": "a change that did not run",
         "apns_connector_": "a connector that stopped",
         "apns_recovery_": "account recovery",
         "apns_changes_": "many changes in a few minutes",
+        "apns_routine_result_": "a routine that has something to show",
+        "apns_routine_not_run_": "a routine that did not run",
     ]
 
     private static let reasons: [String: String] = [
@@ -358,6 +370,14 @@ enum ActivityWords {
         "asks_now": "your rules now ask you first",
         "closed": "your rules no longer let it be done",
         "needs_passkey": "it takes your passkey",
+        "account": "there is no account it can send from",
+        "connection": "the connection it needs is off or not answering",
+        "limit": "it had run too often that day",
+        "mailbox_refused": "the mailbox refused it",
+        "nothing_to_undo": "there was nothing left to undo",
+        "passed": "its time had passed",
+        "rules": "your rules do not let it be done",
+        "stopped": "you changed or stopped the routine",
         "auth_failed": "sign-in no longer works",
         "automation_denied": "the Mac does not allow it",
         "busy": "too many reads at once",

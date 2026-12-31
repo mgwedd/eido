@@ -1,7 +1,7 @@
 import Foundation
 
-/// Why a connection does not work, in plain words, with the one step that fixes it. A port of the
-/// web app's `connector-problem.ts`, which says the same on every page.
+/// Why a connection does not work, in plain words, with the one step that fixes it, from what the gate
+/// says of the connection alone. The setup and the health card draw the Mac's own words instead.
 struct ConnectorProblem: Equatable, Sendable {
     let why: String
     let step: String

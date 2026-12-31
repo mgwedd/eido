@@ -24,6 +24,11 @@ struct ActivityWordsTests {
         ("access.open_refused", "Refused to open access without your passkey"),
         ("push.apns_changes_sent.200", "Sent a notification about many changes in a few minutes"),
         ("push.refused_egress", "Couldn't send a notification about approvals waiting"),
+        ("mail.read.entries", "Read who the messages in a Proton Mail folder are from"),
+        ("messages.read.people.failed.busy", "Couldn't read who your open conversations are with: too many reads at once"),
+        ("routine.refused.limit", "A step of a routine did not run: it had run too often that day"),
+        ("push.apns_routine_not_run_sent.200", "Sent a notification about a routine that did not run"),
+        ("undo.refused.nothing_to_undo", "Not undone: there was nothing left to undo"),
         ("future.thing_happened", "Future thing happened"),
     ])
     func labels(action: String, words: String) {
