@@ -31,6 +31,7 @@ export const THING_CODE: Readonly<
   passwords: () => import("@/components/things/passwords"),
   drive: () => import("@/components/things/drive"),
   you: () => import("@/components/things/you"),
+  memories: () => import("@/components/things/memories"),
   model: () => import("@/components/things/model"),
   devices: () => import("@/components/things/devices"),
   look: () => import("@/components/things/look"),

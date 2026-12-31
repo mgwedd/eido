@@ -12,7 +12,7 @@ import {
   readSummary,
   summarized,
 } from "./cache"
-import { awaitedItems, keyOf, placeOf, settleItem } from "./feed"
+import { awaitedItems, keyOf, placeOf, settleItem, isFollowed } from "./feed"
 import { NOBODY_LISTED, listedOn } from "./listed"
 import type { Listed } from "./listed"
 import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
@@ -232,9 +232,9 @@ export function createAhead(deps: AheadDeps): Ahead {
     await dropReplies(db, now())
     const rules = layers
     if (rules === undefined) return
-    for (const { item, version, sha256 } of summarized(db)) {
+    for (const { item, version, ref } of summarized(db)) {
       await breathe()
-      const unit = reader.placed({ kind: "document", sha256 })
+      const unit = reader.placed(ref)
       const open =
         unit === undefined || unit.version !== version
           ? { to: [], missing: [] }
@@ -269,7 +269,7 @@ export function createAhead(deps: AheadDeps): Ahead {
   /** A caller that was given the item as it was gets it again with what was made. */
   async function settle(unit: AccessUnit): Promise<void> {
     const { area } = unit
-    if (area !== "calendar")
+    if (isFollowed(area))
       await writeQueueFor(db).run(() => settleItem(db, area, keyOf(unit), true))
   }
 

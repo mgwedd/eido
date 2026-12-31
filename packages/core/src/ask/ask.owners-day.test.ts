@@ -160,8 +160,8 @@ describe("the owner's day in a search", () => {
     ]
     const model = dated("search")
     await model.asked(QUESTION, {
-      conversation: turns,
-      routing: { history: { turns } },
+      conversation: () => turns,
+      routing: { history: () => ({ turns }) },
     })
     for (const kind of ["ask.route", "ask.answer"]) {
       const [prompt = ""] = model.prompts(kind)

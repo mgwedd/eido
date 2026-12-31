@@ -100,6 +100,27 @@ describe("the idle digest job", () => {
     expect(contentOf(model.requests[0])).toContain("Yes, see [M1].")
   })
 
+  it("sums each conversation up on the queue that its turns may go to", async () => {
+    await seed()
+    await fixture.store.appendTurn("c2", rawTurn(3, "Is the lease signed?"))
+    const anywhere = summarizingModel()
+    const onMac = summarizingModel()
+    await runDigestSweep(fixture.store, {
+      queue: anywhere.queue,
+      timezone: "Etc/UTC",
+      queueFor: (turns) =>
+        turns.some(({ id }) => id === "t1") ? onMac.queue : anywhere.queue,
+      now: () => minutes(61),
+      failures: new Map(),
+    })
+    expect(onMac.requests.map((r) => contentOf(r).includes("walrus"))).toEqual([
+      true,
+    ])
+    expect(
+      anywhere.requests.map((r) => contentOf(r).includes("lease"))
+    ).toEqual([true])
+  })
+
   it("does not rebuild a digest that is up to date", async () => {
     await seed()
     const model = summarizingModel("S")

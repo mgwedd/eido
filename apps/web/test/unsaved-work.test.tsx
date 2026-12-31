@@ -9,8 +9,10 @@ import { ProtonDriveView } from "../components/proton-drive-view"
 import { QueueEditForm } from "../components/queue-edit-sheet"
 import { UnsavedWorkProvider } from "../components/things/context"
 import RoutinesThing from "../components/things/routines"
+import MemoriesCard from "../components/things/memories"
 import { accessView } from "./fixtures/access"
 import { rentNote, routinesView } from "./fixtures/routines"
+import { memoriesCore } from "./memories-core"
 import { json, stubOwnerGate } from "./owner-gate"
 import { answerFetch } from "./thing-harness"
 
@@ -165,6 +167,16 @@ test("a changed routine and a sentence for a new one, until each is let go of", 
   type("textarea", "Every Friday, look up what waits")
   expect(unsaved.size).toBe(1)
   press("All routines")
+  expect(unsaved.size).toBe(0)
+})
+
+test("a memory being written, until the box is empty again", async () => {
+  memoriesCore()
+  await show(<MemoriesCard params={{}} size="card" />)
+  expect(unsaved.size).toBe(0)
+  type("input", "I like tea")
+  expect(unsaved.size).toBe(1)
+  type("input", "")
   expect(unsaved.size).toBe(0)
 })
 

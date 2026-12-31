@@ -907,6 +907,16 @@ describe("what the owner closed", () => {
     ).not.toContain("texts")
   })
 
+  it("invariant: never asks core what changed among the owner's memories", async () => {
+    const { run, jobs } = mac(only("email", "memories"))
+    value(await run())
+    expect(
+      jobs.flatMap((job) =>
+        job.kind === "changes" ? job.areas.map(({ area }) => area) : []
+      )
+    ).toEqual(["email"])
+  })
+
   it("invariant: decides again after the texts, and keeps the place of an area closed meanwhile", async () => {
     const { m, run } = mac(EVERY)
     m.events = [event("e0", NOW + DAY)]

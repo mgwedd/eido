@@ -45,6 +45,8 @@ export type StoredSummary = {
     covered: readonly Turn[],
     summarized: { text: string; summary: string }
   ): Promise<void>
+  /** Those of `turns` that a model may still read: the owner can have one left out at any time. */
+  inUse(turns: readonly Turn[]): Turn[]
 }
 
 const SYSTEM_PROMPT = [
@@ -194,6 +196,11 @@ export type Summarized =
 /** A summary already made of the first `coveredTurns` turns, to fold the rest into. */
 export type SummaryStart = { summary: string; coveredTurns: number }
 
+const someLeftOut = (
+  turns: readonly Turn[],
+  stored: StoredSummary | undefined
+): boolean => stored !== undefined && stored.inUse(turns).length < turns.length
+
 /**
  * Summarize `turns` into one text through the model queue. Older text goes in chunks, each call
  * folding the next chunk into the running summary, so no input is cut to fit. With `start`, the
@@ -211,18 +218,32 @@ export async function summarizeTurns(
   let running = start?.summary ?? ""
   const pending = turns.slice(start?.coveredTurns ?? 0)
   for (const chunk of chunkTurns(pending, chunkTokens)) {
-    const content = summaryContent(running, chunk, deps.timezone)
     try {
-      const result = await deps.queue.run(lane, (client) =>
-        client.complete({
+      const result = await deps.queue.run(lane, async (client) => {
+        // Looked at here, after the wait. What was summed up so far may hold its words too.
+        if (someLeftOut(turns, deps.stored)) return undefined
+        return client.complete({
           kind: "conversation.compact",
           system: SYSTEM_PROMPT,
-          messages: [{ role: "user", content }],
+          messages: [
+            {
+              role: "user",
+              content: summaryContent(running, chunk, deps.timezone),
+            },
+          ],
           jsonSchema: SUMMARY_SCHEMA,
           temperature: 0,
           maxTokens: DEFAULT_SUMMARY_REPLY_TOKENS,
         })
-      )
+      })
+      if (result === undefined)
+        return {
+          ok: false,
+          error: {
+            kind: "left_out",
+            message: "a turn was left out while it was summed up",
+          },
+        }
       const summary =
         result.finishReason === "stop" ? parseSummary(result.text) : undefined
       if (summary === undefined) {
@@ -281,11 +302,23 @@ function fits(
  * result names the cause and the turns come back unchanged: nothing is truncated.
  *
  * With `deps.stored`, a summary kept from an earlier question is used again with no model call
- * while it and the turns after it fit, so only turns that no longer fit are ever folded in.
+ * while it and the turns after it fit, so only turns that no longer fit are ever folded in. When
+ * a turn is left out meanwhile, it starts again with those that remain.
  */
 export async function compactConversation(
   turns: Turn[],
   opts: CompactOptions = {},
+  deps: CompactDeps
+): Promise<CompactResult> {
+  const result = await compactTurns(turns, opts, deps)
+  return deps.stored !== undefined && someLeftOut(turns, deps.stored)
+    ? compactConversation(deps.stored.inUse(turns), opts, deps)
+    : result
+}
+
+async function compactTurns(
+  turns: Turn[],
+  opts: CompactOptions,
   deps: CompactDeps
 ): Promise<CompactResult> {
   const threshold = opts.thresholdTokens ?? DEFAULT_THRESHOLD_TOKENS

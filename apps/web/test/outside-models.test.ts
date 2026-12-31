@@ -157,7 +157,9 @@ describe("one row for each", () => {
 
   test("the dial at its widest opens Apple's model and no other", () => {
     expect(rows([], { dial: 5 })).toMatchObject({
-      apple: "asks: All six areas, from the main dial",
+      // Every area but memories, which no setting of the dial opens.
+      apple:
+        "asks: Email, texts, money, documents, the calendar and to-dos, from the main dial",
       anthropic: "closed: No rule lets it read anything",
     })
   })

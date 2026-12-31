@@ -281,6 +281,15 @@ describe("createAppleOnDeviceClient", () => {
       expect(fallbacks).toEqual(["unsupported_request"])
     })
 
+    it("for what the owner told eido about themselves", async () => {
+      const { client, fallbacks, helper } = await setup(
+        helperThat(() => reply("never"))
+      )
+      expect(await declined(client, { onMac: true })).toBe("holds_memories")
+      expect(helper.connections()).toBe(0)
+      expect(fallbacks).toEqual(["holds_memories"])
+    })
+
     it("serves a request with an empty tool list from the helper", async () => {
       const { client } = await setup(helperThat(() => reply("ok")))
       const result = await client.complete(request({ tools: [] }))

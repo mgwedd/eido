@@ -17,6 +17,7 @@ import { writeQueueFor } from "../db/write-queue"
 import { threadKeyOf, threadSubjectId } from "../digest/thread"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
+import type { PromptMemories } from "../memory/prompt"
 import { hasGapMarker } from "../prepared/check"
 import {
   chatOf,
@@ -79,6 +80,8 @@ export interface ReplyDraftDeps {
   /** Context budget for the draft's pack, in estimated tokens. Read per call: it can depend on the model. */
   budgetTokens: () => number
   charsPerToken: number
+  /** What the owner told eido about how they like things, for the draft the model writes. */
+  memory?: PromptMemories
   now?: () => Date
   /** The owner's IANA time zone. Read per call: the owner travels. */
   timezone: () => Promise<string>
@@ -97,10 +100,12 @@ export type ReplyDraftResult =
 
 /**
  * Drafts the reply a validated request asks for: the model's, or `body` when the owner picked a
- * text, sent rather than saved with `send`.
+ * text, sent rather than saved with `send`. Only a draft the owner asks for is shaped by their
+ * memories.
  */
 export type ReplyDrafter = (
-  request: CoreApiReplyDraftRequest
+  request: CoreApiReplyDraftRequest,
+  role: "owner" | "assistant"
 ) => Promise<ReplyDraftResult>
 
 /** The thread a reply goes to, as the synced messages have it. */
@@ -213,6 +218,7 @@ async function modelDraft(
         maxIntentsPerRequest: 1,
         charsPerToken: deps.charsPerToken,
       },
+      ...(deps.memory === undefined ? {} : { memory: deps.memory }),
       ...(deps.now === undefined ? {} : { now: deps.now }),
       timezone: await deps.timezone(),
     }
@@ -548,11 +554,16 @@ function textSubject({ db }: ReplyDraftDeps, chat: string): Subject | NoDraft {
  * while the thread has a live draft), connector_paused, no_draft, and busy when the hourly draft
  * limit is reached.
  */
-export function createReplyDrafter(deps: ReplyDraftDeps): ReplyDrafter {
+export function createReplyDrafter({
+  memory,
+  ...rest
+}: ReplyDraftDeps): ReplyDrafter {
   // Per thread, the tail of the calls running for it: a call starts once the one before settled.
   const running = new Map<string, Promise<unknown>>()
 
-  return async (request) => {
+  return async (request, role) => {
+    const deps: ReplyDraftDeps =
+      role === "owner" && memory !== undefined ? { ...rest, memory } : rest
     const subject =
       "chat" in request
         ? textSubject(deps, request.chat)

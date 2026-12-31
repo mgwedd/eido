@@ -15,6 +15,8 @@ import type {
   PromptPart,
 } from "../inference/fence"
 import type { InferenceRequest } from "../inference/types"
+import { NO_MEMORIES } from "../memory/prompt"
+import type { MemoryBlock } from "../memory/prompt"
 import type { RelatedItem } from "./related"
 import type { StyleSample } from "./style"
 import type { ReplyTarget, ThreadMail } from "./thread"
@@ -125,6 +127,8 @@ export interface ReplyPromptOptions {
   short: boolean
   /** Why the reply before was refused, as fixed codes. */
   refused: readonly string[]
+  /** What the owner told eido about how they like things. */
+  memories?: MemoryBlock
 }
 
 export interface ReplyPrompt {
@@ -246,6 +250,7 @@ export function replyPrompt(input: {
   refs: ReplyPrompt["refs"]
   reasons: Iterable<InjectionReason>
   short: boolean
+  memories: MemoryBlock
   /** Ask for a topic too, which a mail has in its subject. */
   topic?: boolean
   examples?: readonly StyleSample[]
@@ -258,6 +263,7 @@ export function replyPrompt(input: {
       kind: "reply.prepare",
       system: input.system,
       messages: [{ role: "user", content: input.parts }],
+      ...(input.memories.used.length > 0 ? { onMac: true } : {}),
       jsonSchema: replySchema(
         input.short ? MAX_SHORT_OPTIONS : MAX_OPTIONS,
         input.topic === true
@@ -271,6 +277,10 @@ export function replyPrompt(input: {
     injectionReasons: [...reasons],
   }
 }
+
+/** The memories as lines of the task, after the material. */
+export const memoryLines = ({ text }: MemoryBlock): string[] =>
+  text === "" ? [] : [text, ""]
 
 /** The one request that prepares a reply, with what is needed to check its answer. */
 export function buildReplyPrompt(
@@ -365,9 +375,10 @@ export function buildReplyPrompt(
 
   // Message text stays on this Mac (ADR 0017), and a reply is mail: a related text is listed for
   // the owner, but nothing in a draft may come from it, so it has no source here.
+  const memories = options.memories ?? NO_MEMORIES
   const related = relatedBlocks(
     dated,
-    options.budgetTokens - tokensOf(parts),
+    options.budgetTokens - tokensOf([...parts, memories.text]),
     RELATED_SOURCES
   )
   if (related.length > 0) parts.push("\n\nOn the same matter:")
@@ -378,6 +389,7 @@ export function buildReplyPrompt(
     [
       "",
       "",
+      ...memoryLines(memories),
       nowLine(input.now, timezone),
       `The owner is ${input.ownerName === "" ? "the person this mail was sent to" : input.ownerName}. The reply goes to the sender of ${targetRef}.`,
       ...retryNotes(options, "each body at most three sentences"),
@@ -392,6 +404,7 @@ export function buildReplyPrompt(
     refs,
     reasons,
     short: options.short,
+    memories,
     examples,
   })
 }

@@ -1503,8 +1503,6 @@ describe("what is kept, and how long", () => {
 
   it("drops a list after a day once nothing waiting or done needs it", async () => {
     const w = open(30, 10)
-    // The lists are saved by this clock, and the sweep below counts a day from it.
-    w.now.at = new Date()
     const rejected = proposed(w, [{ name: "B", ids: ids(5, 9), change: NEWS }])
     decidePending(w.db, rejected, "rejected", "approver")
     const broken = proposed(w, [{ name: "C", ids: ids(9, 12), change: NEWS }])
@@ -1517,7 +1515,7 @@ describe("what is kept, and how long", () => {
     early.resume()
     expect(lists(w)).toBe(3)
     await early.close()
-    w.now.at = new Date(Date.now() + day + 1000)
+    w.now.at = new Date(w.now.at.getTime() + day + 1000)
     const late = w.gate()
     late.resume()
     expect(lists(w)).toBe(1)

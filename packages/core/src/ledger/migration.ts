@@ -8,6 +8,7 @@ import {
   CONVERSATION_TURN_READERS_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
 } from "../conversation/schema"
+import { MEMORIES_SCHEMA_SQL } from "../memory/schema"
 import { ROUTINES_SCHEMA_SQL } from "../routines/schema"
 import { TRIAGE_SCHEMA_SQL } from "../triage/schema"
 
@@ -306,6 +307,8 @@ BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
   CONVERSATION_REMOVED_TEXTS_SQL,
   // The AIs outside eido that were sent items for an assistant turn (ADR 0012).
   CONVERSATION_TURN_READERS_SQL,
+  // What the owner told eido about how they like things, and the turns made with it (ADR 0027).
+  MEMORIES_SCHEMA_SQL,
   // The runs of the owner's routines (ADR 0028).
   ROUTINES_SCHEMA_SQL,
 ]

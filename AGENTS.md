@@ -64,6 +64,7 @@ Work is worktree-driven, and claimed on an issue. Read the rule file before you 
 - Tokens are read only by the gate.
 - Inference is local by default. An AI model outside eido gets content only through the gate, to answer a question the owner typed, and only the items that the owner's access rules open to that model; with no such rule every request runs on the local model. The gate decides on each item again, hides what the rules hide and always passwords and codes, writes the prompt, and records the call without content. Nothing eido does by itself, and no spoken or remote question, goes to an outside model (ADR 0012, ADR 0023).
 - That content leaves the Mac in one other way: the gate gives the remote assistant connector what the access rules open to it, item by item, from a count up to every word (ADR 0018, ADR 0023). Nothing but `decide` opens it, and the work it needs from a model runs on the local model.
+- A memory (ADR 0027) holds words the owner typed and comes from nowhere else, stays on the Mac unless a line of theirs opens it, reaches a draft only as a wish on writing or times, and never decides an access or an approval.
 - The audit log is append-only.
 
 ## Conventions

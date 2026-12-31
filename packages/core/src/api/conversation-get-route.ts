@@ -78,8 +78,16 @@ export function conversationGetRoute(
   const coveredTurns =
     digest !== undefined ? (start?.coveredTurns ?? turns.length) : 0
 
-  const bodyTurns = turns.map((turn, index) => {
-    const isDigested = index < coveredTurns
+  // The digest counts the turns a model may read, so one that was left out is not among them.
+  const covered = new Set(
+    conversations
+      .turnsForModel(id)
+      .slice(0, coveredTurns)
+      .map((turn) => turn.id)
+  )
+
+  const bodyTurns = turns.map((turn) => {
+    const isDigested = covered.has(turn.id)
     return {
       id: turn.id,
       role: turn.role,
