@@ -74,6 +74,9 @@ private struct StepView: View {
             }
             if let changed = step.changed { Text(verbatim: changed).foregroundStyle(Palette.ink) }
             if let how = step.how, !isDone { Text(verbatim: how).font(.subheadline).foregroundStyle(Palette.muted) }
+            if let undone = model.putBack(for: step) {
+                ProblemNote(text: undone.says, detail: undone.means)
+            }
             if let opens = step.opens, !opens.isEmpty { BeforeYouPress(lines: opens) }
             SetupActionView(action: step.action, session: session, isPrimary: !isDone, taken: model.taken)
             state
@@ -168,8 +171,11 @@ private struct SetupList: View {
             if let first = left.first {
                 MarkedLine(mark: .waits, text: first.step.title, detail: first.feature.title)
                 Button("Continue") { model.open() }.buttonStyle(.primary)
+            } else if let first = page.leftForLater.first {
+                MarkedLine(mark: .off, text: first.step.title, detail: "\(first.feature.title), left for later")
+                Button("Continue") { model.openLater() }.buttonStyle(.outline)
             }
-            if !page.wrong.isEmpty { problems }
+            if !page.broken.isEmpty { problems }
             if !begun.isEmpty { features(begun) }
             if !others.isEmpty {
                 let title = "\(others.count) more you could use"
@@ -184,7 +190,7 @@ private struct SetupList: View {
 
     private var problems: some View {
         ThingRow(
-            title: page.wrong.count == 1 ? "1 thing needs a look" : "\(page.wrong.count) things need a look", opens: true,
+            title: page.broken.count == 1 ? "1 thing needs a look" : "\(page.broken.count) things need a look", opens: true,
             spokenState: FlowState.waiting.spoken, action: { session.chat.show(ThingRef(.health)) }
         ) { StateDot(state: .waiting) }
     }

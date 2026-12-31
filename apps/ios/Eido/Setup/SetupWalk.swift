@@ -34,10 +34,22 @@ extension SetupPage {
         features.flatMap(\.stepsAt).first { $0.key == key }
     }
 
-    /// What this person has to look at: what eido needs first, then the order of the features.
+    /// What this person has to look at: what an update changed, then what eido needs, then the order of
+    /// the features.
     var forPerson: [StepAt] {
-        let all = forYou.compactMap { step($0) }
-        return all.filter { $0.feature.needed } + all.filter { !$0.feature.needed }
+        let ranked = forYou.compactMap { step($0) }.map { at in
+            (rank: at.step.state == .changed ? 0 : at.feature.needed ? 1 : 2, at: at)
+        }
+        return (0...2).flatMap { rank in ranked.filter { $0.rank == rank }.map(\.at) }
+    }
+
+    /// What eido needs and was left for later. Nothing asks for it again, so the setup is not done.
+    var leftForLater: [StepAt] { skipped(onlyNeeded: true) }
+
+    func skipped(onlyNeeded: Bool) -> [StepAt] {
+        features.flatMap(\.stepsAt).filter { at in
+            at.step.state == .skipped && (!onlyNeeded || (at.feature.needed && !at.step.optional))
+        }
     }
 }
 
@@ -46,8 +58,14 @@ extension SetupPage {
 struct SetupWalk: Equatable, Sendable {
     enum Going: Equatable, Sendable { case done, later, next }
 
-    /// The feature being worked through. Nil: what the Mac says needs this person.
-    let feature: String?
+    /// What is being worked through: what the Mac says needs this person, what they left for later, or
+    /// one feature.
+    enum Within: Equatable, Sendable {
+        case you, later
+        case feature(String)
+    }
+
+    let within: Within
     /// The step on screen. Nil: the list.
     private(set) var key: String?
     /// Brought back with Back, so it stays on screen though it may be done.
@@ -61,7 +79,12 @@ struct SetupWalk: Equatable, Sendable {
 
     /// Opens one feature at its next step or, with none named, what needs this person.
     init(_ page: SetupPage, feature: String? = nil) {
-        self.feature = page.features.contains { $0.id == feature } ? feature : nil
+        let known = page.features.first { $0.id == feature }
+        self.init(page, within: known.map { Within.feature($0.id) } ?? .you)
+    }
+
+    init(_ page: SetupPage, within: Within) {
+        self.within = within
         key = next(in: page)
     }
 
@@ -97,12 +120,16 @@ struct SetupWalk: Equatable, Sendable {
     /// pulled away from what they are typing. Once its check passes the next one comes by itself.
     func taking(_ page: SetupPage) -> SetupWalk {
         guard let key, !isBack else { return self }
-        guard let shown = page.step(key) else { return SetupWalk(page, feature: feature) }
+        guard let shown = page.step(key) else { return SetupWalk(page, within: within) }
         return shown.step.state == .done ? going(.done, in: page) : self
     }
 
     private func next(in page: SetupPage) -> String? {
-        let left = page.features.first { $0.id == feature }?.openSteps ?? page.forPerson
+        let left = switch within {
+        case .you: page.forPerson
+        case .later: page.leftForLater
+        case .feature(let id): page.features.first { $0.id == id }?.openSteps ?? page.forPerson
+        }
         return left.first { !passed.contains($0.key) }?.key
     }
 }

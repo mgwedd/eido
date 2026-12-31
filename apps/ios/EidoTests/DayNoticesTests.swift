@@ -17,10 +17,10 @@ struct DayNoticesTests {
 
     private func model() -> DayNoticesModel { DayNoticesModel(session: session, memory: DayNoticeMemory(defaults: defaults)) }
 
-    private func access(review: Bool, stopped: String = "") {
+    private func access(review: Bool, more: String = "") {
         server.answer("/api/gate/access", """
         {"verified":true,"chosen":false,"review":\(review),"suggestions":[],"hash":"\(String(repeating: "a", count: 64))",
-         "rules":{"edition":1,"dial":0,"groups":[],"lines":[]}\(stopped)}
+         "rules":{"edition":1,"dial":0,"groups":[],"lines":[]}\(more)}
         """)
     }
 
@@ -54,10 +54,20 @@ struct DayNoticesTests {
         #expect(later.review == nil)
     }
 
+    @Test("defaults for nobody, while no assistant is linked, ask for no answer")
+    func nobody() async throws {
+        let t = try Self()
+        t.access(review: true, more: #","nobody":true"#)
+        let model = t.model()
+        await model.access.refresh()
+        #expect(model.review == nil)
+        #expect(model.access.value?.sheet?.offers.isEmpty == false, "they can still be looked at")
+    }
+
     @Test("what an update stopped is said in place of the defaults")
     func stopped() async throws {
         let t = try Self()
-        t.access(review: true, stopped: #","stopped":["questions","replies"]"#)
+        t.access(review: true, more: #","stopped":["questions","replies"]"#)
         let model = t.model()
         await model.access.refresh()
         #expect(model.review == "Claude can\u{2019}t ask eido questions or see who is owed a reply until you let it.")

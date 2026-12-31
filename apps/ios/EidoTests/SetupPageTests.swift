@@ -52,6 +52,30 @@ struct SetupPageTests {
         #expect(page.notes.map { SetupMark($0.level) } == [.so, .off])
     }
 
+    @Test("nobody is told twice what waits in the setup or was left for later, and what stops eido always counts")
+    func broken() throws {
+        let settings = #"{"kind":"setting","label":"Save","settings":[{"key":"MADE_UP","ask":"It"}]}"#
+        let page = try SetupAnswers.decoded(SetupAnswers.page(
+            features: [
+                SetupAnswers.feature("mac", "part", [SetupAnswers.step("a")]),
+                SetupAnswers.feature("backup", "off", [SetupAnswers.step("b", "skipped")]),
+                SetupAnswers.feature("mail", "on", [SetupAnswers.step("c", "changed"), SetupAnswers.step("d", action: settings)]),
+            ],
+            problems: [
+                SetupAnswers.problem("mac.login", "off", "warn"), SetupAnswers.problem("mac.parts", "missing", "stop"),
+                SetupAnswers.problem("backup.setup", "no-password", "warn", feature: "backup"),
+                SetupAnswers.problem("mail.connection", "changed", "warn", feature: "mail"),
+                SetupAnswers.problem("things.sync", "failing", "warn", feature: "things"),
+                SetupAnswers.problem("mac.settings", "put-back", "note", says: "It put the old one back."),
+            ],
+            forYou: ["mac/a", "mail/c"]))
+        #expect(page.wrong.count == 5)
+        #expect(page.broken.map(\.check) == ["mac.parts", "mail.connection", "things.sync"])
+        let setting = try #require(page.step("mail/d")).step, command = try #require(page.step("mac/a")).step
+        #expect(page.putBack(for: setting)?.says == "It put the old one back.")
+        #expect(page.putBack(for: command) == nil, "it saves no setting")
+    }
+
     // MARK: Actions
 
     @Test("a card this app has opens with its parameters, and any other is for the Mac")

@@ -28,6 +28,28 @@ struct SetupWalkTests {
         #expect(walk.said == "Left for later. Nothing left here.")
     }
 
+    @Test("what an update changed comes before what eido needs")
+    func changedFirst() throws {
+        let page = try page(texts: [SetupAnswers.step("a"), SetupAnswers.step("b", "changed")])
+        #expect(page.forPerson.map(\.key) == ["texts/b", "mac/login", "texts/a"])
+    }
+
+    @Test("what eido needs and was left for later can be gone through again, and nothing else")
+    func later() throws {
+        let page = try SetupAnswers.decoded(SetupAnswers.page(features: [
+            SetupAnswers.feature("texts", "off", [SetupAnswers.step("a", "skipped")]),
+            SetupAnswers.feature("mac", "on", needed: true, [
+                SetupAnswers.step("login", "skipped"), SetupAnswers.step("extra", "skipped", optional: true),
+                SetupAnswers.step("disk", "skipped"),
+            ]),
+        ]))
+        #expect(SetupWalk(page).key == nil)
+        let walk = SetupWalk(page, within: .later)
+        #expect(walk.key == "mac/login")
+        #expect(walk.going(.done, in: page).key == "mac/disk")
+        #expect(walk.going(.done, in: page).going(.later, in: page).key == nil)
+    }
+
     @Test("a feature opens at what changed, then what is to do, then the optional, and what was left last")
     func openSteps() throws {
         let page = try page(texts: [
@@ -98,6 +120,37 @@ struct SetupModelTests {
         await t.model.record(try #require(t.model.step), .done)
         #expect(t.model.problem == "Not done: that has changed meanwhile.")
         #expect(t.model.step?.key == "mac/a")
+    }
+
+    @Test("a setup with something left for later is not called done, and it can be gone on with")
+    func leftForLater() async throws {
+        let t = try Self()
+        t.gate.answers("GET /api/gate/setup", SetupAnswers.page(
+            features: [SetupAnswers.feature("mac", "on", needed: true, [SetupAnswers.step("a", "skipped")])]))
+        await t.model.read()
+        #expect(t.model.step == nil)
+        #expect(t.model.title == "1 step left for later")
+        t.model.openLater()
+        #expect(t.model.step?.key == "mac/a")
+        #expect(SetupModel.title(left: 0) == "All set")
+        #expect(SetupModel.title(left: 0, later: 2, settled: true) == "What eido can do")
+    }
+
+    @Test("the new defaults put off in the setup are put off on My day too")
+    func defaultsPutOff() async throws {
+        let signer = SoftwareSigner(hasKey: true)
+        let gate = try SettingsTestGate(signer: signer)
+        gate.answers("GET /api/gate/setup", SetupAnswers.page(
+            features: [SetupAnswers.feature("access", "part", [SetupAnswers.step("defaults"), SetupAnswers.step("b")])],
+            forYou: ["access/defaults", "access/b"]))
+        gate.answers("POST /api/gate/setup/records", "{}")
+        let defaults = try #require(UserDefaults(suiteName: "SetupModelTests.\(UUID().uuidString)"))
+        let memory = DayNoticeMemory(defaults: defaults)
+        let model = SetupModel(session: try settingsTestSession(gate.transport, signer: signer), feature: nil, memory: memory)
+        await model.read()
+        await model.record(try #require(model.step), .skipped)
+        #expect(memory.putOffDefaults == AccessDial.latest)
+        #expect(model.step?.key == "access/b")
     }
 
     @Test("while the part that writes steps down is away, no step looks undone")

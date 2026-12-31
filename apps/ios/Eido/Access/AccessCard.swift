@@ -171,7 +171,7 @@ private struct AccessOverview: View {
             ProblemNote(text: "eido couldn\u{2019}t check your rules, so nothing leaves your Mac and it asks before every step. Set what you want, then sign.", isWarning: true)
         }
         if let note = model.note { AccessNoteView(note: note, model: model) }
-        if !sheet.offers.isEmpty {
+        if sheet.asksForAnswer {
             VStack(alignment: .leading, spacing: 8) {
                 MarkedLine(
                     mark: .waits, text: AccessLeftovers.stopped(sheet.stopped) ?? "New defaults for \(AccessDefaults.names(sheet)) wait for your answer.",

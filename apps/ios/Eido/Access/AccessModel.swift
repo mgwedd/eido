@@ -25,6 +25,9 @@ struct AccessSheet: Equatable, Sendable {
     /// The owner has signed rules of their own, or answered the newest defaults.
     let isChosen: Bool
     let needsReview: Bool
+    /// No assistant is linked and the owner chose nothing: the defaults can be looked at, but nothing
+    /// waits for an answer.
+    let isForNobody: Bool
     let suggestions: [Suggestion]
     let carried: [Carried]
     /// The rules from before something was closed since, when it was.
@@ -35,6 +38,8 @@ struct AccessSheet: Equatable, Sendable {
 
     /// What the newest defaults would open, while the owner has not answered.
     var offers: [AccessOffer] { needsReview && isVerified ? book.offers(isChosen: isChosen) : [] }
+    /// The owner is asked to answer them.
+    var asksForAnswer: Bool { !isForNobody && !offers.isEmpty }
 }
 
 /// What reading the rules came to.
@@ -59,6 +64,7 @@ enum AccessRead: Equatable, Sendable {
         }
         self = .rules(AccessSheet(
             book: book, hash: hash, isVerified: isVerified, isChosen: isChosen, needsReview: review,
+            isForNobody: json["nobody"]?.bool == true,
             suggestions: (json["suggestions"]?.items ?? []).compactMap(Self.suggestion),
             carried: (json["carried"]?.items ?? []).compactMap(Self.carried),
             signed: signed,
