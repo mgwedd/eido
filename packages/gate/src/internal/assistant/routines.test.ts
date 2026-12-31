@@ -7,12 +7,14 @@ import {
 import type { AssistantSurface } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { pendingIntents } from "../intents"
+import { approvedRecipients } from "./email-rules"
+import { pendingIntents, transition } from "../intents"
 import {
   daily,
   GMAIL,
   mailFromRowan,
   rentNote,
+  resultOf,
   routineGate,
 } from "../routines/routine-gate.test-support"
 import type { RoutineGate } from "../routines/routine-gate.test-support"
@@ -23,6 +25,8 @@ import {
   suggestedRoutines,
 } from "../routines/suggestions"
 import { routinesState } from "../routines/table"
+import { fakePeople } from "../stand-ins/reader.test-support"
+import type { FakePeople } from "../stand-ins/reader.test-support"
 import { auditRows } from "../test-fixtures"
 import { createAssistantServer } from "./mcp"
 import { contextOf } from "./rules.test-support"
@@ -38,6 +42,7 @@ beforeEach(() => {
   })
   gate = routineGate()
   ceiling = undefined
+  people = undefined
   open({ email: 1, todos: 1 })
 })
 afterEach(() => {
@@ -70,9 +75,12 @@ function open({ email, todos }: Acts): void {
 
 const SURFACES: readonly AssistantSurface[] = ["proposals"]
 let ceiling: readonly AssistantSurface[] | undefined
+/** The table of stand-ins, when the party has one. */
+let people: FakePeople | undefined
 const context = () =>
   contextOf(gate, {
     ...(ceiling === undefined ? {} : { surfaces: ceiling }),
+    ...(people === undefined ? {} : { people }),
     ...(gate.state.mailSenders === undefined
       ? {}
       : { mailSenders: gate.state.mailSenders }),
@@ -471,4 +479,162 @@ describe("invariant: a remote assistant's suggestion is never in force", () => {
     )
     expect(waiting()[0]?.id).not.toBe(rentNote().id)
   })
+})
+
+/** The approval of a passkey as the ledger keeps it, without the ceremony. */
+function approveAsRecorded(id: string): void {
+  gate.db.exec(
+    "INSERT INTO credentials (credential_id, public_key, sign_count, created_at) VALUES ('c', 'synthetic', 0, 'now')"
+  )
+  gate.db
+    .prepare(
+      "INSERT INTO approval_nonces (nonce, intent_id, issued_at, used_at) VALUES ('n', ?, 'then', 'now')"
+    )
+    .run(id)
+  gate.db
+    .prepare(
+      "INSERT INTO approvals (intent_id, bundle_hash, decision, signature, credential_id, sign_count, nonce, decided_at) SELECT id, payload_hash, 'approved', 'synthetic', 'c', 0, 'n', 'now' FROM intents WHERE id = ?"
+    )
+    .run(id)
+}
+
+describe("invariant: a suggestion that names a person by their stand-in", () => {
+  const ROWAN = { name: "Rowan Hill", address: "rowan@hill.example" }
+  const DANA = { name: "Dana Whitlock", address: "dana@yard.example" }
+  let rowan: string
+  let dana: string
+
+  beforeEach(() => {
+    people = fakePeople([ROWAN, DANA])
+    rowan = people.give(ROWAN)
+    dana = people.give(DANA)
+  })
+
+  const byStandIn = (more: object = {}) =>
+    suggestion({ steps: [email({ account: "gmail", to: [rowan] })], ...more })
+  const written = () => suggestion({ steps: [email({ account: "gmail" })] })
+  const column = (id: string) =>
+    gate.db.prepare("SELECT wording FROM intents WHERE id = ?").get(id)?.[
+      "wording"
+    ]
+
+  it("is shown to the owner with the person in it, and answered like any other", async () => {
+    const answer = await call(
+      byStandIn({
+        name: `Note to ${rowan}`,
+        when: {
+          type: "mail",
+          answers: false,
+          people: { name: dana, match: [dana] },
+        },
+      })
+    )
+    expect(JSON.parse(answer.text)).toMatchObject({ state: "suggested" })
+    expect(answer.text).not.toMatch(/Rowan|Dana|hill|yard/u)
+    const [shown] = suggestedRoutines(gate.db)
+    expect(shown?.routine).toMatchObject({
+      name: "Note to Rowan Hill",
+      when: {
+        people: { name: "Dana Whitlock", match: ["dana@yard.example"] },
+      },
+      steps: [{ to: ["rowan@hill.example"] }],
+    })
+    expect(JSON.stringify(shown?.routine)).not.toContain("[Person")
+    expect(shown?.filledIn).toContain('"Rowan Hill", rowan@hill.example')
+    expect(shown?.filledIn).toContain('"Dana Whitlock", dana@yard.example')
+  })
+
+  it("says nothing about whom it named when the same one is written out", async () => {
+    const first = await call(byStandIn())
+    const guess = await call(written())
+    expect(guess.text).toBe(first.text)
+    expect(guess.text).not.toContain("duplicate")
+    expect(waiting()).toHaveLength(2)
+    // The same words again are the same suggestion.
+    expect((await call(byStandIn())).text).toContain('"duplicate":true')
+  })
+
+  it("answers the same to a right and a wrong guess beside a stand-in", async () => {
+    const both = (other: string) =>
+      call(
+        byStandIn({
+          steps: [email({ account: "gmail", to: [rowan], cc: [other] })],
+        })
+      )
+    const right = await both("rowan@hill.example")
+    const wrong = await both("rowan@other.example")
+    expect(right.text).toBe(wrong.text)
+    expect(right.isError).toBe(false)
+  })
+
+  it("is kept also where the rules close the person, which would say who it is", async () => {
+    const closed = people?.give({ name: "Mal", address: "mal@evil.example" })
+    expect(
+      await call(
+        suggestion({ steps: [email({ account: "gmail", to: [closed] })] })
+      )
+    ).toMatchObject({ isError: false })
+    expect(
+      await call(
+        suggestion({
+          steps: [email({ account: "gmail", to: ["mal@evil.example"] })],
+        })
+      )
+    ).toMatchObject({ isError: true })
+  })
+
+  it.each([
+    ["the subject", (as: string) => ({ subject: `For ${as}` })],
+    ["the text", (as: string) => ({ body: `Hello ${as}` })],
+  ])("takes none in %s, whoever it stands for", async (_, step) => {
+    const answerFor = (as: string) =>
+      call(suggestion({ steps: [email({ account: "gmail", ...step(as) })] }))
+    const given = await answerFor(rowan)
+    expect(given.isError).toBe(true)
+    expect(given.text).toContain("eido puts no name")
+    expect((await answerFor("[Person BCD99]")).text).toBe(given.text)
+    expect(waiting()).toEqual([])
+  })
+
+  it.each([
+    ["the title of a to-do", (as: string) => ({ do: "todo", title: as })],
+    ["a question", (as: string) => ({ do: "ask", question: `Ask ${as}` })],
+  ])("takes none in %s", async (_, step) => {
+    const answer = await call(suggestion({ steps: [step(rowan)] }))
+    expect(answer.text).toContain("eido puts no name")
+    expect(waiting()).toEqual([])
+  })
+
+  it("refuses one eido did not give, in a name or as a recipient", async () => {
+    for (const more of [
+      { name: "[Person BCD99]" },
+      { steps: [email({ account: "gmail", to: ["[Person BCD99]"] })] },
+    ])
+      expect((await call(suggestion(more))).isError).toBe(true)
+    expect(waiting()).toEqual([])
+  })
+
+  it.each([
+    ["by their stand-in", true],
+    ["written out", false],
+  ])(
+    "vouches for nobody with what it sends to someone named %s",
+    async (_, hidden) => {
+      await call(hidden ? byStandIn() : written())
+      const [own] = waiting()
+      if (own === undefined) throw new Error("nothing was suggested")
+      await gate.save([own])
+      vi.setSystemTime(Date.parse("2027-02-01T14:00:00.000Z"))
+      const { id } = resultOf(
+        await gate.propose(own.id, { slot: "2027-02-01", step: 0 })
+      )
+      expect(column(id) !== null).toBe(hidden)
+      approveAsRecorded(id)
+      transition(gate.db, id, "approved", "approver")
+      transition(gate.db, id, "executed", "executor")
+      expect([...approvedRecipients(gate.db)]).toEqual(
+        hidden ? [] : ["rowan@hill.example"]
+      )
+    }
+  )
 })

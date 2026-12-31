@@ -42,6 +42,7 @@ import type { ForbiddenReason, Policy } from "../policy"
 import { mayHaveRun } from "../restored"
 import { atomically } from "../transaction"
 import { stepsHash } from "./behind"
+import { standInRecipients } from "./suggestions"
 import {
   hasProposed,
   lapseEarlier,
@@ -301,7 +302,32 @@ async function inputOf(
   // The executor sends only what reads back as approved, so the owner is not asked for less.
   if (!(await sendsExactly(from.connector, intent)))
     return refused("failed", "it would not be sent exactly as written")
-  return { ok: true, input: { ...about, intent, origin: "task", waits: true } }
+  return {
+    ok: true,
+    input: {
+      ...about,
+      intent,
+      origin: "task",
+      waits: true,
+      ...byStandIn(gate.db, id, intent),
+    },
+  }
+}
+
+/**
+ * An email to somebody whom the assistant that suggested the routine named by a stand-in is marked
+ * as one with a stand-in is (ADR 0025): it makes nobody known as someone the owner writes to, which
+ * would show the assistant their mail.
+ */
+function byStandIn(
+  db: DatabaseSync,
+  routineId: string,
+  { args }: ReturnType<typeof emailOf>
+): Pick<ProposeInput, "wording" | "written"> {
+  const unseen = standInRecipients(db, routineId)
+  return args.to.some((address) => unseen.has(address.toLowerCase()))
+    ? { wording: `routine:${routineId}`, written: [] }
+    : {}
 }
 
 /** What the gate finds out about a text before it stores it, or `unavailable` when nobody can say. */

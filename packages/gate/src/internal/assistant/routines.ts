@@ -14,6 +14,7 @@ import { emailOf, todoOf } from "../routines/words"
 import { ArgumentError, isRecord, onlyKeys } from "./args"
 import type { Args } from "./args"
 import { chosenSender } from "./email"
+import { turnBackRoutine } from "./turn-back"
 import type { AssistantContext, ToolResult } from "./types"
 
 // `propose_routine` (ADR 0028): a routine the assistant thinks the owner would want. It is only ever
@@ -256,11 +257,13 @@ const DATES = { date: "2027-01-01", due: "2027-01-01" }
 function allowed(
   { when, steps, ends }: RoutineContent,
   context: AssistantContext,
-  email: boolean
+  email: boolean,
+  /** Whom the party knows only by a stand-in: the answer must not depend on who that is. */
+  unseen: ReadonlySet<string>
 ): boolean {
   const rules = stepRules(context.db)
   const may = (intent: Intent) =>
-    decideStep(rules, context.party, intent).act > 0
+    decideStep(rules, context.party, intent, unseen).act > 0
   if ((when.type !== "time" || ends?.type === "mail") && !email) return false
   return steps.every((step) => {
     if (step.do === "email")
@@ -292,19 +295,30 @@ export async function proposeRoutine(
   mostEmail: AccessAct
 ): Promise<ToolResult> {
   onlyKeys(args, KEYS)
+  const { args: real, probe, byStandIn } = turnBackRoutine(args, context.people)
   // What the Mac keeps the assistant from, it cannot have eido do for it later either.
   const email = mostEmail > 0 && (context.surfaces?.includes("email") ?? true)
-  const steps = await withAccounts(args["steps"], context, email)
+  const steps = await withAccounts(real["steps"], context, email)
   if (!steps.ok) return steps.result
-  const checked = checkedContent({ ...args, steps: steps.steps })
-  if (!checked.ok) throw new ArgumentError(checked.problem.slice(0, 300))
-  if (!allowed(checked.content, context, email)) return REFUSED
+  const probed = await withAccounts(probe["steps"], context, email)
+  if (!probed.ok) return probed.result
+  const tried = checkedContent({ ...probe, steps: probed.steps })
+  if (!tried.ok) throw new ArgumentError(tried.problem.slice(0, 300))
+  const checked = checkedContent({ ...real, steps: steps.steps })
+  // What is wrong only with the person in it is not told: it would say something about them.
+  if (!checked.ok)
+    throw new ArgumentError("eido cannot suggest this with that stand-in")
+  const unseen = new Set(byStandIn?.addresses)
+  if (!allowed(checked.content, context, email, unseen)) return REFUSED
   const kept = suggest(
     context.db,
     context.party,
     checked.content,
     context.now(),
-    new Set(routinesState(context.db).routines.map(({ routine }) => routine.id))
+    new Set(
+      routinesState(context.db).routines.map(({ routine }) => routine.id)
+    ),
+    byStandIn
   )
   if (!kept.ok) return { outcome: "refused", message: NOT_KEPT[kept.why] }
   return {

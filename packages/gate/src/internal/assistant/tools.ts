@@ -2566,7 +2566,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     afterOwnRules: true,
     title: "Suggest a routine",
     description:
-      "Suggest something eido could do for the owner by itself, at a time that repeats, when mail arrives or before a bill is due: prepare an email, add a to-do, or look something up on the Mac, whose answer only the owner sees. It is a suggestion: it waits in eido, does nothing until the owner turns it on, and every email it prepares still waits for their approval. Subjects, texts, titles, notes and questions may hold {date}, {date+5}, {month}, {next month}, {next 2} for the next 2nd of a month, and for a bill {due}; eido fills them in on the day. Write emails as the owner.",
+      "Suggest something eido could do for the owner by itself, at a time that repeats, when mail arrives or before a bill is due: prepare an email, add a to-do, or look something up on the Mac, whose answer only the owner sees. It is a suggestion: it waits in eido, does nothing until the owner turns it on, and every email it prepares still waits for their approval. Subjects, texts, titles, notes and questions may hold {date}, {date+5}, {month}, {next month}, {next 2} for the next 2nd of a month, and for a bill {due}; eido fills them in on the day. Write emails as the owner. A person's stand-in may be written alone as a recipient or in place of a mail address, and in the name of the routine or of its people; eido puts the real person in for the owner. It goes in no text, title or question of a step.",
     inputSchema: ROUTINE_INPUT_SCHEMA,
     readOnly: false,
     perHour: ROUTINES_PER_HOUR,

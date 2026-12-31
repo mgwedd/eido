@@ -17,6 +17,12 @@
     },
     "routine": {
       "$ref": "gate-routine.schema.json"
+    },
+    "filledIn": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "For the owner: whom eido filled in where the assistant knew a person only by a stand-in (ADR 0025). Absent when it named nobody that way."
     }
   },
   "required": ["id", "at", "routine"],

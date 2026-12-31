@@ -643,6 +643,8 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      at           TEXT NOT NULL,
      answer       TEXT CHECK (answer IN ('on', 'declined')),
      answered_at  TEXT,
+     by_stand_in  TEXT,
+     filled_in    TEXT,
      CHECK ((answer IS NULL) = (answered_at IS NULL))
    ) STRICT;
    DROP INDEX audit_log_control;

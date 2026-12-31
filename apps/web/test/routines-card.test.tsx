@@ -1421,6 +1421,18 @@ describe("a suggestion", () => {
     expect(said()).toBe("Reply to the surveyor is on.")
   })
 
+  test("names for the owner whom Claude knew only by a stand-in", async () => {
+    const filledIn =
+      'Claude knows this person only by a stand-in. eido filled in "Rowan Hill", rowan@hill.example. Check that it is the right person.'
+    serve(
+      routinesView([rentNote], {
+        suggested: [{ ...suggestedRoutine, filledIn }],
+      })
+    )
+    await show({ suggested: suggestedRoutine.id })
+    expect(page.text()).toContain(filledIn)
+  })
+
   test("turned on elsewhere is that routine, with what the owner wrote here", async () => {
     let view = routinesView([plants], { suggested: [suggestedRoutine] })
     const { saves } = serve(undefined, { "/api/gate/routines": () => view })

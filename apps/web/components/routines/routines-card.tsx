@@ -95,6 +95,9 @@ function Suggested({
       <p className="text-sm text-muted-foreground">
         {`Claude suggested this on ${momentInWords(new Date(at), routines.timezone)}. It does nothing until you turn it on.`}
       </p>
+      {suggestion.filledIn === undefined ? null : (
+        <p className="text-sm wrap-anywhere">{suggestion.filledIn}</p>
+      )}
     </UnsavedRoutine>
   )
 }
