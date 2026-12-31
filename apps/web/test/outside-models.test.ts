@@ -76,7 +76,7 @@ describe("what the rules let a model read, in words", () => {
     [
       "all of them",
       ACCESS_AREAS.map((area) => line("openai", `area:${area}`)),
-      "All six areas",
+      "All seven areas",
     ],
   ] as const)("%s", (_, lines, words) => {
     expect(readsWords(rulesWith([...lines]), "openai")).toBe(words)
@@ -157,7 +157,9 @@ describe("one row for each", () => {
 
   test("the dial at its widest opens Apple's model and no other", () => {
     expect(rows([], { dial: 5 })).toMatchObject({
-      apple: "asks: All six areas, from the main dial",
+      // Every area but memories, which no setting of the dial opens.
+      apple:
+        "asks: Email, texts, money, documents, the calendar and to-dos, from the main dial",
       anthropic: "closed: No rule lets it read anything",
     })
   })

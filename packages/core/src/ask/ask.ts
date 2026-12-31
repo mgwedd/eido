@@ -25,6 +25,18 @@ import { withJob } from "../inference/held-job"
 import type { HeldJob } from "../inference/held-job"
 import type { ModelClient } from "../inference/types"
 import type { AskFigure } from "@eido/schemas"
+import {
+  NO_MEMORIES,
+  memoryBlock,
+  memoryBudget,
+  noteUsed,
+} from "../memory/prompt"
+import type { MemoryBlock, PromptMemories } from "../memory/prompt"
+import { askedUntyped, asksToRemember } from "../memory/capture"
+import { stillKnown } from "../memory/known"
+import { memoryText } from "../memory/text"
+import { wantsText, wishesOf } from "../memory/wishes"
+import type { Captured } from "../memory/types"
 import { indexedFollowUps } from "./follow-ups"
 import { foundItems, suspicion } from "./found"
 import {
@@ -60,22 +72,40 @@ import {
   routeRequestContent,
 } from "./route"
 import type {
+  AskChatHandler,
   AskCitation,
   AskDeps,
+  AskMemory,
   AskProposer,
   AskResult,
   AskRoutingDeps,
+  ChatMemories,
+  ChatTopic,
   OutsideAnswer,
   OutsideSource,
   SearchPlan,
 } from "./types"
 import { askSettings, isSettingsQuestion, secretTurn } from "./settings"
+import type { Leanings } from "./capabilities"
+import { runChat } from "./chat"
+import {
+  FORGET_ANSWER,
+  asksAboutMemories,
+  asksToForget,
+  captureAnswer,
+  codeAnswer,
+  remembersIt,
+  withCapture,
+  withoutClaims,
+} from "./memories"
 import { smallTalkTopic } from "./small-talk"
 import { proposeTurn } from "./propose"
+import { queueWith } from "./queue"
 import { readArea, readTurn } from "./read"
 import { createProvisionalStream } from "./stream"
 
 const DEFAULT_SEARCH_LIMIT = 20
+const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
 export const DEFAULT_FOLLOW_UP_RESERVE_TOKENS = 256
 
 /** Stable across requests, so the server's prompt cache keeps it. */
@@ -247,11 +277,9 @@ function factsText(
   ].join("\n")
 }
 
-function conversationParts({
-  conversation: turns,
-  timezone,
-}: AskDeps): PromptPart[] {
-  if (turns === undefined || turns.length === 0) return []
+function conversationParts({ conversation, timezone }: AskDeps): PromptPart[] {
+  const turns = conversation?.() ?? []
+  if (turns.length === 0) return []
   return [
     "Conversation so far (prior turns may help interpret the question):\n",
     ...turns.flatMap((turn) =>
@@ -289,11 +317,42 @@ function questionTail(question: string, suffix: string): PromptPart[] {
   ]
 }
 
-/** The question and reminder that end the answer request. */
-function answerQuestion(question: string, deps: AskDeps): PromptPart[] {
+/** What the owner told eido, the question and the reminder, which end the answer request. */
+function answerQuestion(
+  question: string,
+  deps: AskDeps,
+  { text }: MemoryBlock
+): PromptPart[] {
   return deps.fenceQuestion === true
     ? ["\n\n", ...questionTail(question, `\n\n${ANSWER_REMINDER}`)]
-    : [`\n\nQuestion: ${question}\n\n${ANSWER_REMINDER}`]
+    : [
+        `${text === "" ? "" : `\n\n${text}`}\n\nQuestion: ${question}\n\n${ANSWER_REMINDER}`,
+      ]
+}
+
+/** `deps` for a turn or a prompt that may not hold what the owner told eido. */
+function withoutMemory(deps: AskDeps): AskDeps {
+  const rest = { ...deps }
+  delete rest.memory
+  return rest
+}
+
+/**
+ * The turn's memories, or undefined when the reader may not have them: a remote assistant, a
+ * reader the access rules open documents to, or the assistant role. A spoken turn of the owner's
+ * that is read-only runs as the assistant role, and is still theirs.
+ */
+function memoryOf(deps: AskDeps): AskMemory | undefined {
+  const { memory } = deps
+  if (
+    memory === undefined ||
+    deps.fenceQuestion === true ||
+    deps.access !== undefined
+  )
+    return undefined
+  return memory.spoken === true || deps.settings?.role === "owner"
+    ? memory
+    : undefined
 }
 
 /** Step 1 of a search: the model writes a search plan; code runs it. */
@@ -365,6 +424,13 @@ async function run(
   await whenFresh(deps)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const cap = deps.budgetTokens
+  let block =
+    deps.memory === undefined
+      ? NO_MEMORIES
+      : memoryBlock(deps.memory.known(), memoryBudget(cap), charsPerToken)
+  // The messages and the question come first: with no room for both, the memories go.
+  const again = (): Promise<AskResult> =>
+    run(question, { ...withoutMemory(deps), onFound: undefined }, job, planned)
   const { collectionId, access } = deps
   const period = planPeriod(plan, deps.timezone)
   const query: SearchQuery = {
@@ -408,7 +474,7 @@ async function run(
   const ranked = prepared?.ranked(limit) ?? []
   if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, ranked))
   const hits = opened?.hits ?? ranked
-  const historyParts = conversationParts(deps)
+  let historyParts = conversationParts(deps)
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
   const focused =
@@ -425,7 +491,7 @@ async function run(
       Number.MAX_SAFE_INTEGER,
       zoomable ? ZOOM_FACTS_RESERVE : []
     )}\n\nMessages:\n`,
-    ...answerQuestion(question, deps),
+    ...answerQuestion(question, deps, block),
   ]
   // One cap for the whole answer request: the system prompt, the conversation, the facts and
   // the question, the room kept for a follow-up lookup, and what is left for the messages.
@@ -592,9 +658,11 @@ async function run(
     )
   }
   if (packBudgetTokens <= 0)
-    return tooLongForMac(
-      `the prompt, conversation, question and follow-up reserve need ${String(fixedTokens)} tokens, over the ${String(cap)} ask budget`
-    )
+    return block.used.length > 0
+      ? again()
+      : tooLongForMac(
+          `the prompt, conversation, question and follow-up reserve need ${String(fixedTokens)} tokens, over the ${String(cap)} ask budget`
+        )
   const zoomed =
     zoomable && deps.digest !== undefined && hits[0] !== undefined
       ? await buildZoomedAsk(db, {
@@ -637,9 +705,11 @@ async function run(
   const summaryParts =
     zoomed === undefined || "refused" in zoomed ? [] : zoomed.summaryParts
   if ("refused" in pack)
-    return tooLongForMac(
-      `the top matching message needs ${String(pack.seedTokens)} tokens; the prompt, conversation, question and follow-up reserve leave ${String(pack.budgetTokens)} of ${String(cap)} ask tokens for messages`
-    )
+    return block.used.length > 0
+      ? again()
+      : tooLongForMac(
+          `the top matching message needs ${String(pack.seedTokens)} tokens; the prompt, conversation, question and follow-up reserve leave ${String(pack.budgetTokens)} of ${String(cap)} ask tokens for messages`
+        )
 
   const readPartially = pack.members.filter(
     (m) => m.excerpt !== undefined
@@ -681,6 +751,18 @@ async function run(
     pack.members.map((member) => member.sha256)
   )
 
+  // Packing took time, and the owner may have deleted something meanwhile. Both are read again, and
+  // only ever get shorter, so the request still fits.
+  if (deps.memory !== undefined) {
+    const known = deps.memory.known()
+    block = memoryBlock(
+      { memories: block.used.filter((memory) => stillKnown([memory], known)) },
+      memoryBudget(cap),
+      charsPerToken
+    )
+  }
+  historyParts = conversationParts(deps)
+
   // Step 2: the model answers from the pack.
   const onText = deps.onText
   const stream =
@@ -690,9 +772,8 @@ async function run(
           { ...counts, read: readInFull + readPartially },
           onText
         )
-  let answered
-  try {
-    answered = await client.complete(
+  const answerWith = (memories: MemoryBlock) =>
+    client.complete(
       {
         kind: "ask.answer",
         system: ANSWER_SYSTEM,
@@ -705,14 +786,26 @@ async function run(
               `${facts}\n\nMessages:\n`,
               ...summaryParts,
               ...packParts(pack),
-              ...answerQuestion(question, deps),
+              ...answerQuestion(question, deps, memories),
             ],
           },
         ],
+        ...(memories.used.length > 0 ? { onMac: true } : {}),
         temperature: 0,
       },
       stream === undefined ? undefined : { onText: stream.push }
     )
+  let answered
+  try {
+    try {
+      answered = await answerWith(block)
+    } catch (error) {
+      if (!(error instanceof PromptTooLargeError) || block.used.length === 0)
+        throw error
+      // Not the whole turn again: a reader outside may have had its turn already.
+      block = NO_MEMORIES
+      answered = await answerWith(block)
+    }
   } catch (error) {
     if (!(error instanceof PromptTooLargeError)) throw error
   }
@@ -729,6 +822,7 @@ async function run(
     if (after !== undefined && !lost(after, pack.members))
       return withAlsoAsked(await fromOutside(after, pack.members), outside)
   }
+  if (answered !== undefined) noteUsed(deps.memory, block)
   return withAlsoAsked(
     answered === undefined
       ? refuse("the messages and the question do not fit the model's context")
@@ -761,17 +855,112 @@ export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
     queue: abortable(deps.queue, signal),
   })
   // Stopped in the last moment, or in a step that settles for less when its model call fails. A
-  // change that reached the gate may have run: dropping the turn would invite the owner to ask twice.
-  if ((result.proposalResult?.intents.length ?? 0) === 0)
+  // change that reached the gate may have run: dropping the turn would invite the owner to ask
+  // twice. A memory that was saved is there, so the owner has to hear of it.
+  if (
+    (result.proposalResult?.intents.length ?? 0) === 0 &&
+    result.remembered === undefined
+  )
     signal.throwIfAborted()
   return result
 }
 
-function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
+/**
+ * One turn. On the owner's own turn, what they say about how they like things is saved first, so
+ * the answer to the same message is already written with it. It is read from their message alone.
+ */
+async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
+  const told = memoryOf(given)
+  const captured =
+    told === undefined ? undefined : await capture(question, given, told)
+  const rest = typeof captured === "object" ? captured.rest : undefined
+  const forText = rest !== undefined && wantsText(rest)
+  const memory =
+    told === undefined ? undefined : answeringWith(question, told, forText)
+  const deps =
+    memory === undefined ? withoutMemory(given) : { ...given, memory }
+  if (captured === "forget") return codeAnswer(FORGET_ANSWER)
+  if (captured === undefined) {
+    const answered = await answerTurn(question, deps)
+    return memory === undefined ? answered : withoutClaims(answered, false)
+  }
+  if (captured.only) return captureAnswer(captured)
+  try {
+    // A text for somebody else is written without what the owner only told eido beside it, and
+    // what else the message asks for without a secret that is not kept.
+    const without = forText || captured.withheld === true ? rest : undefined
+    const answered = await answerTurn(without ?? question, {
+      ...deps,
+      // The question says a memory, new or known, or what is not kept: it stays on this Mac.
+      queue: queueWith(deps.queue, { onMac: true }),
+      outside: undefined,
+      ...(memory === undefined
+        ? {}
+        : {
+            memory: {
+              ...memory,
+              ...(remembersIt(captured) ? { kept: true } : {}),
+              ...(without === undefined ? {} : { rest: without }),
+            },
+          }),
+    })
+    return withCapture(withoutClaims(answered, remembersIt(captured)), captured)
+  } catch (error) {
+    // Failing the whole turn would leave a saved memory unsaid.
+    if (captured.remembered.length === 0) throw error
+    return captureAnswer(
+      captured,
+      deps.signal?.aborted === true
+        ? "I stopped before answering the rest."
+        : "I couldn’t answer the rest. Please ask it again."
+    )
+  }
+}
+
+/** What an answer is written with: for a text that others are to read, the wishes alone. */
+const answeringWith = (
+  question: string,
+  memory: AskMemory,
+  forText: boolean
+): AskMemory =>
+  forText || (wantsText(question) && !asksAboutMemories(question))
+    ? { ...memory, known: () => wishesOf(memory.known()) }
+    : memory
+
+/** What was kept from the owner's own message, or that they want something forgotten. */
+async function capture(
+  question: string,
+  deps: AskDeps,
+  memory: AskMemory
+): Promise<Captured | "forget" | undefined> {
+  if (memory.spoken === true) return undefined
+  if (asksToForget(question, memory.known())) return "forget"
+  if (memory.remember === undefined) return askedUntyped(question, memoryText)
+  // A request to set a password or a key is answered by code and never reaches the model.
+  if (
+    deps.settings !== undefined &&
+    isSettingsQuestion(question) &&
+    secretTurn(question) !== null &&
+    !asksToRemember(question)
+  )
+    return undefined
+  const captured = await memory.remember(question, deps.queue)
+  if ((captured?.remembered.length ?? 0) === 0) deps.signal?.throwIfAborted()
+  return captured
+}
+
+function answerTurn(question: string, deps: AskDeps): Promise<AskResult> {
   // A remote assistant's question is always a search: no notes lookup, settings or routing. It
   // waits behind the owner's foreground work, not beside it.
   if (deps.fenceQuestion === true)
     return withJob(deps.queue, "assistant", (job) => run(question, deps, job))
+  const { memory } = deps
+  if (
+    memory !== undefined &&
+    asksAboutMemories(question) &&
+    memory.known().memories.length > 0
+  )
+    return memoryTurn(question, deps, memory)
   // The notes lookup reads every note, so a thread bound to a collection searches instead.
   if (deps.collectionId === undefined && isDirectNoteLookup(question)) {
     return directNoteLookup(question, deps)
@@ -791,6 +980,59 @@ function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
   return routedAsk(question, deps, routing)
 }
 
+/** The reply to a question about the memories themselves: the chat path, which searches nothing. */
+function memoryTurn(
+  question: string,
+  deps: AskDeps,
+  memory: AskMemory
+): Promise<AskResult> {
+  const asked: ChatMemories = { ...chatMemory(memory), asked: true }
+  const chat: AskChatHandler =
+    deps.routing?.chat ??
+    ((text, _topic, client, held) =>
+      runChat(
+        text,
+        {
+          leanings: NO_LEANINGS,
+          timezone: deps.timezone,
+          budgetTokens: deps.budgetTokens,
+          conversation: deps.conversation?.(),
+          charsPerToken: deps.charsPerToken,
+          onText: deps.onText,
+          memory: held,
+        },
+        client
+      ))
+  return deps.queue.run("foreground", async (client) => ({
+    ...(await chat(question, "general", client, asked)),
+    route: "chat",
+  }))
+}
+
+/** What a prompt needs of the turn's memories: never the part that saves one. */
+const promptMemory = ({ known, onUsed }: PromptMemories): PromptMemories => ({
+  known,
+  onUsed,
+})
+
+/** The same for a chat reply, which has to know whether it may say that something was kept. */
+const chatMemory = ({ kept, ...memory }: AskMemory): ChatMemories => ({
+  ...promptMemory(memory),
+  ...(kept === undefined ? {} : { kept }),
+})
+
+/** Calls the chat handler, with the memories only when the turn has some. */
+const chatWith = (
+  chat: AskChatHandler,
+  question: string,
+  topic: ChatTopic,
+  client: ModelClient,
+  memory: AskMemory | undefined
+): Promise<AskResult> =>
+  memory === undefined
+    ? chat(question, topic, client)
+    : chat(question, topic, client, chatMemory(memory))
+
 /**
  * A routed turn. Small talk (`smallTalkTopic`) needs no routing call: its one model call is the
  * reply. A propose route leaves the foreground job before the proposer runs: the proposer
@@ -805,7 +1047,7 @@ async function routedAsk(
   const topic = chat === undefined ? null : smallTalkTopic(question)
   if (chat !== undefined && topic !== null)
     return deps.queue.run("foreground", async (client) => ({
-      ...(await chat(question, topic, client)),
+      ...(await chatWith(chat, question, topic, client, deps.memory)),
       route: "chat",
     }))
   const routed = await withJob(deps.queue, "foreground", (job) =>
@@ -814,7 +1056,11 @@ async function routedAsk(
   if (!("propose" in routed)) return routed
   // The proposal's to-do ids come from the last read of Things.
   await whenFresh(deps)
-  return proposeTurn(question, (text) => routed.propose(text, deps.signal))
+  return proposeTurn(deps.memory?.rest ?? question, routed.propose, {
+    queue: deps.queue,
+    signal: deps.signal,
+    memory: deps.memory === undefined ? undefined : promptMemory(deps.memory),
+  })
 }
 
 const searchRoute = (result: AskResult): AskResult => ({
@@ -844,7 +1090,7 @@ async function routedTurn(
   const content = routeRequestContent(
     todayLine(now, deps.timezone),
     question,
-    routing.history,
+    routing.history?.(),
     deps.budgetTokens,
     charsPerToken,
     deps.timezone
@@ -868,7 +1114,13 @@ async function routedTurn(
   const decision = parsed === null ? null : overrideRoute(parsed, question)
   if (decision?.route === "chat" && routing.chat !== undefined)
     return {
-      ...(await routing.chat(question, decision.topic, client)),
+      ...(await chatWith(
+        routing.chat,
+        question,
+        decision.topic,
+        client,
+        deps.memory
+      )),
       route: "chat",
     }
   if (decision?.route === "read") {
@@ -887,6 +1139,7 @@ async function routedTurn(
             ? {}
             : { charsPerToken: deps.charsPerToken }),
           ...(deps.onText === undefined ? {} : { onText: deps.onText }),
+          memory: deps.memory,
           ...(outside === undefined ? {} : { outside }),
         },
         client

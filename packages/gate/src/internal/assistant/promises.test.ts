@@ -500,11 +500,9 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
   approvals_waiting: [{}],
   reply_tracking: [{}],
   ask_local: [{ question: "What is the wifi password?" }],
-  look: (["email", "texts", "money", "docs"] as const).flatMap((area) => [
-    { area },
-    { area, about: "password" },
-    { area, about: CODE },
-  ]),
+  look: (["email", "texts", "money", "docs", "memories"] as const).flatMap(
+    (area) => [{ area }, { area, about: "password" }, { area, about: CODE }]
+  ),
   changes_since: [{}, { bookmark: "unknown" }],
   things_list: [{ list: "Inbox" }],
   things_due: [{}],

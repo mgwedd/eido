@@ -1,6 +1,5 @@
 import { validateGateThingsTodoItem } from "@eido/schemas"
 import type {
-  AccessArea,
   GateAssistantChanges,
   GateAssistantSource,
   GateAssistantSources,
@@ -47,7 +46,7 @@ const LATE_MS = 1_000
 
 /** The areas each connector's items are in, by the gate's connector name. */
 const CONNECTOR_AREAS: Readonly<
-  Record<string, [AccessArea, ...AccessArea[]] | undefined>
+  Record<string, GateAssistantSource["areas"] | undefined>
 > = {
   gmail: ["email"],
   "proton-mail": ["email"],

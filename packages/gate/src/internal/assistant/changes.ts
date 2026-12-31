@@ -306,6 +306,10 @@ const opens = (context: AssistantContext, area: AccessArea): boolean =>
 const isLookArea = (area: AccessArea): area is LookArea =>
   LOOK_AREAS.some((own) => own === area)
 
+/** An area with a feed of its own: nothing tells of a memory that changed. */
+const isFeedArea = (area: LookArea): area is Exclude<LookArea, "memories"> =>
+  area !== "memories"
+
 /** `work`, or undefined when it takes longer than `ms`. */
 async function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -343,7 +347,7 @@ export async function changesSince(
   // Which conversations are open, for texts: core may hold one the owner has closed since.
   const chosen = choiceInForce(db)
   const areas: FeedArea[] = [
-    ...LOOK_AREAS.filter(
+    ...LOOK_AREAS.filter(isFeedArea).filter(
       (area) =>
         reads("look", area) && (area !== "texts" || chosen !== undefined)
     ),

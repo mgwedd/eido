@@ -86,6 +86,20 @@ describe("the brief of a conversation that only waits", () => {
     expect((await prepare()).requests).toHaveLength(0)
   })
 
+  test("is shaped by no wish of the owner's, and is not made again for one", async () => {
+    await store([remark()])
+    nameMira(db)
+    const wish = { id: "m1", text: "Write my mails in rhyme" }
+    const { prompts } = await prepare(undefined, {
+      memories: () => ({ memories: [wish] }),
+    })
+    expect(prompts[0]).not.toContain("rhyme")
+    const after = await prepare(undefined, {
+      memories: () => ({ memories: [] }),
+    })
+    expect(after.requests).toHaveLength(0)
+  })
+
   test("is made again for a new text or a new name, and the old one stays until then", async () => {
     await store([remark()])
     await prepare()

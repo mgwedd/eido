@@ -9,6 +9,7 @@
     "ask.settings",
     "ask.route",
     "ask.chat",
+    "ask.remember",
     "choice.resolve",
     "clean.names",
     "conversation.compact",

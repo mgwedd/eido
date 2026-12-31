@@ -21,6 +21,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `money`         | Money: transactions by account                                        |
 | `done`          | What eido did, with undo and what did not run                         |
 | `chats`         | Past chats: conversations, search in them, and Leanings               |
+| `memories`      | What eido remembers of what you told it                               |
 | `inbox`         | Clear the inbox: mail in groups, cleared with one approval            |
 | `access`        | Who gets what                                                         |
 | `clean`         | Clean a text: private details out before it is shared, and back in    |

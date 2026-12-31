@@ -54,7 +54,13 @@ import type { WorkJob } from "./work"
 // the parts it lets through, hides in them what the owner hides, and checks the length and the words
 // again.
 
-export const LOOK_AREAS = ["email", "texts", "money", "docs"] as const
+export const LOOK_AREAS = [
+  "email",
+  "texts",
+  "money",
+  "docs",
+  "memories",
+] as const
 export type LookArea = (typeof LOOK_AREAS)[number]
 export type Fact = GateAssistantLookFacts["items"][number]
 export type Text = GateAssistantLookTexts["items"][number]
@@ -106,7 +112,7 @@ export const LOOK_INPUT_SCHEMA = {
       maximum: MOST_DAYS,
       default: DEFAULT_DAYS,
       description:
-        "How far back. Where the owner hides dates from you, it makes no difference",
+        "How far back. It makes no difference for memories, or where the owner hides dates from you",
     },
     owed: {
       type: "boolean",
@@ -300,8 +306,10 @@ function withoutModelText(area: LookArea, text: Text): Text {
     ...(names === undefined ? {} : { names }),
     ...(people === undefined ? {} : { people }),
     ...(when === undefined ? {} : { when }),
-    // A text conversation has no subject, so its line is the model's.
-    ...(about === undefined || area === "texts" ? {} : { about }),
+    // A text conversation and a memory have no subject, so their line is the model's.
+    ...(about === undefined || area === "texts" || area === "memories"
+      ? {}
+      : { about }),
     ...(text.text === undefined ? {} : { text: text.text }),
     ...(length === undefined ? {} : { length }),
   }

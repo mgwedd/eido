@@ -106,10 +106,11 @@ async function proposerDeps(
 }
 
 function handlerFor(deps: ProposalRouteDeps): ApiHandler {
+  const propose = createProposer(deps)
   return createApiHandler({
     profile,
     allowedHosts: ["core.test"],
-    proposeFromText: createProposer(deps),
+    proposeFromText: (text, picks) => propose(text, picks),
   })
 }
 

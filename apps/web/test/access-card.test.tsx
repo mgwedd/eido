@@ -324,6 +324,14 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
 })
 
+test("the way in from the memories opens their rule for Claude, which gets none of them", async () => {
+  openGate(accessView())
+  await show({ thing: "area:memories" })
+  expect(title()).toBe("Memories for Claude")
+  expect(sentence()).toBe("Claude gets nothing from memories about any topic.")
+  expect(cell("area:memories")?.getAttribute("aria-expanded")).toBe("true")
+})
+
 test("a link that names only who opens on the first area that gives them something", async () => {
   openGate(
     accessView({

@@ -1497,7 +1497,7 @@ describe("a reader that would answer in the Mac's place", () => {
     const first = (options: Partial<Options>) =>
       turn({
         layers: [layer([allMail("openai", "first")])],
-        deps: { conversation },
+        deps: { conversation: () => conversation },
         ...options,
       })
     expect((await first({ mac })).sent).toEqual([])
@@ -1522,7 +1522,7 @@ describe("a reader that would answer in the Mac's place", () => {
     ])
     const only = await turn({
       layers: [layer([allMail("openai", "only")])],
-      deps: { conversation },
+      deps: { conversation: () => conversation },
       mac,
     })
     expect(only.sent).toMatchObject([{ question: QUESTION }])

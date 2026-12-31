@@ -9,6 +9,11 @@ import {
 } from "../inference/errors"
 import type { InferenceQueue } from "../inference/queue"
 import type { InferenceResult } from "../inference/types"
+import { NO_MEMORIES, memoryBlock, memoryBudget } from "../memory/prompt"
+import type { MemoryBlock } from "../memory/prompt"
+import { stillKnown } from "../memory/known"
+import { wishesOf } from "../memory/wishes"
+import type { KnownMemories } from "../memory/types"
 import { TEXT_QUIET_MINUTES } from "../obligations/texts"
 import { waitingConversations } from "../texts/waiting"
 import type { WaitingConversation } from "../texts/waiting"
@@ -31,6 +36,7 @@ import type {
 import { findRelated, rareWords } from "./related"
 import type { RelatedItem } from "./related"
 import {
+  dropStalePreparations,
   preparationKey,
   prunePreparations,
   readPreparation,
@@ -67,6 +73,8 @@ export interface PrepareDeps {
   contextTokens: number
   /** The owner's name, for the greeting and voice of a draft. */
   ownerName: string
+  /** What the owner told eido about how they like things, read for each thread. */
+  memories?: () => KnownMemories
   /** The owner's IANA zone, for the times in a text conversation. */
   timezone: string
   /** Patterns for senders whose texts never wait, as for the owed replies. */
@@ -88,7 +96,18 @@ type Made =
 
 type Checked = { ok: true; made: Made } | { ok: false; failures: string[] }
 
-type Generated = { ok: true; made: Made } | { ok: false; reason: FailureReason }
+type Generated = {
+  /** The memories the attempt stands for: another set makes the thread due again. */
+  given: MemoryBlock["used"]
+} & (
+  | {
+      ok: true
+      made: Made
+      /** The memories the reply was written with. */
+      memories: MemoryBlock["used"]
+    }
+  | { ok: false; reason: FailureReason }
+)
 
 /** What one thread is prepared from, and how its prompt is built and its answer checked. */
 interface Material {
@@ -98,47 +117,80 @@ interface Material {
   check: (text: string, prompt: ReplyPrompt) => Checked
 }
 
-/** At most two model calls. A cut reply is asked for shorter, a cut prompt sent smaller. */
+const budgetFor = (deps: PrepareDeps): number =>
+  Math.min(MAX_BUDGET_TOKENS, Math.floor(deps.contextTokens / 2))
+
+/** The wishes a reply is written with. What else is remembered never gets near one. */
+const knownTo = (deps: PrepareDeps): KnownMemories =>
+  wishesOf(deps.memories?.() ?? { memories: [] })
+
+const memoriesFor = (deps: PrepareDeps): MemoryBlock =>
+  memoryBlock(knownTo(deps), memoryBudget(budgetFor(deps)))
+
+/**
+ * At most two model calls. A cut reply is asked for shorter, a cut prompt sent smaller, without the
+ * memories. With `without` there are none from the start.
+ */
 async function generate(
   deps: PrepareDeps,
   material: Material,
-  signal: AbortSignal
+  signal: AbortSignal,
+  without = false
 ): Promise<Generated> {
-  let budgetTokens = Math.min(
-    MAX_BUDGET_TOKENS,
-    Math.floor(deps.contextTokens / 2)
-  )
+  let budgetTokens = budgetFor(deps)
+  let given = NO_MEMORIES
   let short = false
   let refused: readonly string[] = []
   let reason: FailureReason = "cut_short"
   for (let call = 0; call < MAX_CALLS; call++) {
-    const prompt = material.build({ budgetTokens, short, refused })
-    let result: InferenceResult | undefined
+    let written: { prompt: ReplyPrompt; result: InferenceResult } | undefined
+    let memories = NO_MEMORIES
     try {
-      result = await deps.queue.run(
+      written = await deps.queue.run(
         "background",
-        (client) => client.complete(prompt.request, { signal }),
+        async (client) => {
+          // Read when the prompt is built and not before the wait, so a deleted one is not in it.
+          if (!without) given = memories = memoriesFor(deps)
+          const prompt = material.build({
+            budgetTokens,
+            short,
+            refused,
+            memories,
+          })
+          return {
+            prompt,
+            result: await client.complete(prompt.request, { signal }),
+          }
+        },
         { signal }
       )
     } catch (error) {
       if (!(error instanceof PromptTooLargeError)) throw error
     }
-    if (result === undefined || result.truncationSuspected) {
+    if (written === undefined || written.result.truncationSuspected) {
       budgetTokens = Math.floor(budgetTokens / 2)
+      without = true
       reason = "cut_short"
       continue
     }
+    const { prompt, result } = written
     if (result.finishReason === "length") {
       short = true
       reason = "cut_short"
       continue
     }
     const checked = material.check(result.text, prompt)
-    if (checked.ok) return checked
+    if (checked.ok)
+      return {
+        ok: true,
+        made: checked.made,
+        memories: memories.used,
+        given: given.used,
+      }
     refused = checked.failures
     reason = "refused_by_checks"
   }
-  return { ok: false, reason }
+  return { ok: false, reason, given: given.used }
 }
 
 /** The lines of the thread's stored digest, when it covers exactly this text. */
@@ -167,6 +219,8 @@ function currentDigest(
 interface Job {
   fingerprint: string
   material?: () => Material
+  /** It only says what a conversation is about, so no wish of the owner's shapes it. */
+  plain?: true
 }
 
 /** A checked reply as it is stored, with what code decided: who it goes to and what is related. */
@@ -295,6 +349,7 @@ function briefJob(deps: PrepareDeps, waiting: WaitingConversation): Job {
   const texts = conversationTexts(deps.db, conversationKey(waiting))
   return {
     fingerprint: briefFingerprint(texts),
+    plain: true,
     material: () => ({
       sources: documentsOf(texts, []),
       build: (options) => buildBriefPrompt(texts, deps, options),
@@ -320,28 +375,48 @@ async function prepareThread(
   deps: PrepareDeps,
   ref: string,
   material: Material,
-  ids: { key: string; fingerprint: string },
+  fingerprint: string,
+  plain: boolean,
   signal: AbortSignal
-): Promise<FailureReason | undefined> {
-  let generated: Generated
+): Promise<{ reason?: FailureReason; given?: MemoryBlock["used"] }> {
+  const store = ({
+    made,
+    memories,
+    given,
+  }: Extract<Generated, { ok: true }>): Promise<boolean> =>
+    writePreparation(
+      deps.db,
+      ref,
+      {
+        ...made,
+        fingerprint,
+        key: preparationKey(fingerprint, deps.modelId, given),
+      },
+      material.sources,
+      { used: memories, known: () => knownTo(deps) }
+    )
   try {
-    generated = await generate(deps, material, signal)
+    let generated = await generate(deps, material, signal, plain)
+    if (
+      generated.ok &&
+      !(await store(generated)) &&
+      !stillKnown(generated.memories, knownTo(deps))
+    ) {
+      // One was deleted or changed while the model wrote. Without any, none can go again.
+      generated = await generate(deps, material, signal, true)
+      if (generated.ok) await store(generated)
+    }
+    return generated.ok
+      ? {}
+      : { reason: generated.reason, given: generated.given }
   } catch (error) {
     // The model being away or core stopping says nothing about this thread.
     const own =
       error instanceof MaterialMarkerError ||
       (error instanceof InferenceError && error.kind !== "unreachable")
     if (signal.aborted || !own) throw error
-    return "model_error"
+    return { reason: "model_error" }
   }
-  if (!generated.ok) return generated.reason
-  await writePreparation(
-    deps.db,
-    ref,
-    { ...generated.made, ...ids },
-    material.sources
-  )
-  return undefined
 }
 
 /** One thread to look at, read only when its turn comes. */
@@ -402,27 +477,46 @@ export async function prepareReplies(
     ...owedRefs,
     ...waiting.map(({ threadId }) => threadId),
   ])
+  if (deps.memories !== undefined)
+    await dropStalePreparations(db, deps.memories())
   for (const task of tasksOf(deps, owed, waiting, now())) {
     if (run.prepared + run.failed >= MAX_THREADS_PER_RUN) break
     // Reading a thread is synchronous: let the API answer in between.
     await new Promise<void>((resolve) => setImmediate(resolve))
     if (signal.aborted) break
-    const { fingerprint, material } = task.job()
-    const ids = { key: preparationKey(fingerprint, deps.modelId), fingerprint }
+    const { fingerprint, material, plain = false } = task.job()
+    const known = plain ? [] : memoriesFor(deps).used
+    const key = preparationKey(fingerprint, deps.modelId, known)
     const { stored, brief, failure } = readPreparation(db, task.ref)
-    if ((stored ?? brief)?.key === ids.key) continue
+    if ((stored ?? brief)?.key === key) continue
     if (
-      failure?.key === ids.key &&
+      failure?.key === key &&
       (failure.retryAt === null || failure.retryAt > now().toISOString())
     )
       continue
-    const reason =
+    const { reason, given = known } =
       material === undefined
-        ? "no_reply_address"
-        : await prepareThread(deps, task.ref, material(), ids, signal)
+        ? ({ reason: "no_reply_address" } as const)
+        : await prepareThread(
+            deps,
+            task.ref,
+            material(),
+            fingerprint,
+            plain,
+            signal
+          )
     if (reason === undefined) run.prepared += 1
     else {
-      await writeFailure(db, task.ref, { ...ids, reason }, now())
+      await writeFailure(
+        db,
+        task.ref,
+        {
+          key: preparationKey(fingerprint, deps.modelId, given),
+          fingerprint,
+          reason,
+        },
+        now()
+      )
       run.failed += 1
     }
   }

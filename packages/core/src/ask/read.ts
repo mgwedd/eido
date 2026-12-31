@@ -18,6 +18,13 @@ import type { PromptPart } from "../inference/fence"
 import type { ModelClient } from "../inference/types"
 import { tokenize } from "../index/text"
 import {
+  NO_MEMORIES,
+  memoryBlock,
+  memoryBudget,
+  noteUsed,
+} from "../memory/prompt"
+import type { PromptMemories } from "../memory/prompt"
+import {
   checkTags,
   claimsAbsence,
   formatCount,
@@ -185,6 +192,8 @@ export async function readTurn(
     now: string
     charsPerToken?: number
     onText?: (delta: string) => void
+    /** What the owner told eido about how they like things. */
+    memory?: PromptMemories
     outside?: OpenOutside
   },
   client: ModelClient
@@ -254,15 +263,29 @@ export async function readTurn(
       turn
     )
   if (before !== undefined) return fromOutside(before.answer)
-  const content: PromptPart[] = [
+  const charsPerToken = options.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
+  const contentWith = (memories: string): PromptPart[] => [
     `## ${noun} (${formatCount(read.lines.length)} of ${formatCount(read.matched)} match)\n`,
     fence(toMaterial(read.lines.join("\n"), { source: "tool" })),
-    `\n\n${options.now}\nQuestion: ${question}\n\n${READ_REMINDER}`,
+    `${memories === "" ? "" : `\n\n${memories}`}\n\n${options.now}\nQuestion: ${question}\n\n${READ_REMINDER}`,
   ]
-  const charsPerToken = options.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
-  const tokens =
+  const tokensOf = (parts: PromptPart[]): number =>
     estimateTokens(READ_SYSTEM, charsPerToken) +
-    estimateTokens(plainContent(content, ESTIMATE_BOUNDARY), charsPerToken)
+    estimateTokens(plainContent(parts, ESTIMATE_BOUNDARY), charsPerToken)
+  let block =
+    options.memory === undefined
+      ? NO_MEMORIES
+      : memoryBlock(
+          options.memory.known(),
+          memoryBudget(options.budgetTokens),
+          charsPerToken
+        )
+  let content = contentWith(block.text)
+  // The items and the question come first.
+  if (tokensOf(content) > options.budgetTokens) {
+    block = NO_MEMORIES
+    content = contentWith("")
+  }
   /** Too long for the Mac's model, or no answer from it: one outside may have one. */
   const orOutside = async (own: () => AskResult): Promise<AskResult> => {
     const after = await turn?.after()
@@ -272,7 +295,7 @@ export async function readTurn(
     readResult(read, "refused", "", {
       reason: "the items and the question do not fit the model's context",
     })
-  if (tokens > options.budgetTokens) return orOutside(tooLarge)
+  if (tokensOf(content) > options.budgetTokens) return orOutside(tooLarge)
   const stream =
     options.onText === undefined
       ? undefined
@@ -284,6 +307,7 @@ export async function readTurn(
         kind: "ask.answer",
         system: READ_SYSTEM,
         messages: [{ role: "user", content }],
+        ...(block.used.length > 0 ? { onMac: true } : {}),
         temperature: 0,
       },
       stream === undefined ? undefined : { onText: stream.push }
@@ -293,12 +317,14 @@ export async function readTurn(
     throw error
   }
   const { text, truncationSuspected } = answered
-  const own = (): AskResult =>
-    finish(
+  const own = (): AskResult => {
+    noteUsed(options.memory, block)
+    return finish(
       text,
       { inFull: shown, partially: 0 },
       { possiblyTruncated: truncationSuspected }
     )
+  }
   return saysNoMatch(text) || claimsAbsence(text)
     ? orOutside(own)
     : withAlsoAsked(own(), turn)

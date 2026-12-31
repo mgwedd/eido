@@ -45,7 +45,7 @@ export function outsideFor(
       question,
       sources,
       terms,
-      followUp: (deps.conversation?.length ?? 0) > 0,
+      followUp: (deps.conversation?.().length ?? 0) > 0,
       now: (deps.now ?? (() => new Date()))(),
       timezone: deps.timezone,
       signal: deps.signal,

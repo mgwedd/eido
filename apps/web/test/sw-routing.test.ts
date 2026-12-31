@@ -123,6 +123,7 @@ describe("classifyRequest", () => {
       "/api/gate/access",
       "/api/gate/assistant/listening",
       "/api/core/password-notice",
+      "/api/core/memories",
       "/api/core/password-notice/tidy",
     ]) {
       expect(classify(p), p).toBe("network-only")
