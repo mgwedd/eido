@@ -21,7 +21,15 @@ final class AccessibilityTests: XCTestCase {
     }
 
     func testSettingsCards() throws {
-        try auditCards(["Waiting for you", "Who gets what", "Look and alerts", "Set up eido", "Update eido", "Is eido healthy"])
+        try auditCards(["Waiting for you", "Who gets what", "Look and alerts"])
+    }
+
+    func testSetupCards() throws {
+        try auditCards(["Set up eido", "Update eido", "Is eido healthy"])
+    }
+
+    func testNamesCard() throws {
+        try auditCards(["Hidden names"])
     }
 
     /// The audit looks at every card that is still in the chat, so a long chat would run out of its time.

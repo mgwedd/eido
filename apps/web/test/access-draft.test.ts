@@ -362,9 +362,7 @@ describe("a model eido can ask", () => {
           choices.includes(when)
         )
         // It never opens anything, so no choice there takes the passkey.
-        expect(saveStrength({ verified: true, rules }, next)).toBe(
-          "tap"
-        )
+        expect(saveStrength({ verified: true, rules }, next)).toBe("tap")
       }
     }
   })
@@ -372,7 +370,9 @@ describe("a model eido can ask", () => {
   test("a change of when alone is signed when it is asked more, and a tap when less", () => {
     const comesTo = (from: AccessWhen, to: AccessWhen) =>
       changesOf(asked(from), asked(to)).map((change) =>
-        saveStrength({ verified: true, rules: asked(from) }, asked(to), [change])
+        saveStrength({ verified: true, rules: asked(from) }, asked(to), [
+          change,
+        ])
       )
     expect(comesTo("fails", "first")).toEqual(["passkey"])
     // In place of the Mac it is asked every time. Before it, a chat that goes on stays on the Mac.

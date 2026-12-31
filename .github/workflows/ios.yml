@@ -28,7 +28,7 @@ jobs:
   test:
     # Apple silicon runners have waited for hours. The app is the same on an Intel simulator.
     runs-on: macos-26-intel
-    timeout-minutes: 300
+    timeout-minutes: 340
     outputs:
       has-pictures: ${{ steps.pictures.outcome == 'success' }}
     defaults:
@@ -65,13 +65,22 @@ jobs:
         timeout-minutes: 30
         run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
       # Each part by itself, so one that is stuck costs only its own time and pictures.
-      - name: Walk through the demo, light and dark
+      - name: Walk through the demo, light
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 90
+        timeout-minutes: 60
         run: |
           ended=0
           for part in Start Waiting Cards Full; do
             ./scripts/ci-test.sh "light-$part" 'iPhone 17' 25 "EidoUITests/PictureTests/testLight$part" || ended=1
+          done
+          exit $ended
+      - name: Walk through the demo, dark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 60
+        run: |
+          ended=0
+          for part in Start Waiting Cards Full; do
+            ./scripts/ci-test.sh "dark-$part" 'iPhone 17' 25 "EidoUITests/PictureTests/testDark$part" || ended=1
           done
           exit $ended
       - name: Walk through the demo with large text
@@ -85,10 +94,10 @@ jobs:
           exit $ended
       - name: Audit for VoiceOver, contrast and large text
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 80
+        timeout-minutes: 100
         run: |
           ended=0
-          for part in FirstOpen ChatAndCards SettingsCards RuleAndRun Approvals OutsideQuestion LargestText; do
+          for part in FirstOpen ChatAndCards SetupCards NamesCard SettingsCards RuleAndRun Approvals OutsideQuestion LargestText; do
             ./scripts/ci-test.sh "audit-$part" 'iPhone 17' 20 "EidoUITests/AccessibilityTests/test$part" || ended=1
           done
           exit $ended

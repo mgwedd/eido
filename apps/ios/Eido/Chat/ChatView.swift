@@ -163,10 +163,8 @@ struct ChatView: View {
         .accessibilitySortPriority(1)
     }
 
-    /// What the bars stand on. Large words that pass behind a clear one make its own hard to read.
-    private var ground: AnyShapeStyle {
-        typeSize.isAccessibilitySize ? AnyShapeStyle(Palette.background) : AnyShapeStyle(.bar)
-    }
+    /// What the bars stand on. Words that pass behind a clear one make its own hard to read.
+    private var ground: Color { Palette.background }
 
     private var everything: some View {
         Button { session.chat.isEverythingShown = true } label: {

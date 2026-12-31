@@ -157,7 +157,7 @@ struct AccessEntries: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             if let label { Text(verbatim: label).font(.footnote).foregroundStyle(Palette.muted) }
-            Text(verbatim: Self.words(entries, isWhole: showsAll)).font(.subheadline).foregroundStyle(Palette.secondary)
+            AddressText(Self.words(entries, isWhole: showsAll)).font(.subheadline).foregroundStyle(Palette.secondary)
         }
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)

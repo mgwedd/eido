@@ -1,8 +1,5 @@
 import { validateGateOutsideReaders } from "@eido/schemas"
-import type {
-  GateAccessRules,
-  GateOutsideReaders,
-} from "@eido/schemas"
+import type { GateAccessRules, GateOutsideReaders } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Reply } from "../http"
 import { vendorKeyEntry } from "../inference/vendor-key"

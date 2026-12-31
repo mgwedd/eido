@@ -10,12 +10,15 @@ final class PictureTests: XCTestCase {
 
     override func setUp() async throws { continueAfterFailure = true }
 
-    // Each part is short enough to end on the slow Macs of CI, and keeps its own pictures. The light walk
-    // keeps the dark look too: turning the look over takes seconds, and a walk takes many minutes.
+    // Each part is short enough to end on the slow Macs of CI, and keeps its own pictures.
     func testLightStart() throws { try walk(.light, "start") { try start($0) } }
     func testLightWaiting() throws { try walk(.light, "waiting") { try waiting($0) } }
     func testLightCards() throws { try walk(.light, "cards") { try cards($0) } }
     func testLightFull() throws { try walk(.light, "full") { try full($0) } }
+    func testDarkStart() throws { try walk(.dark, "start") { try start($0) } }
+    func testDarkWaiting() throws { try walk(.dark, "waiting") { try waiting($0) } }
+    func testDarkCards() throws { try walk(.dark, "cards") { try cards($0) } }
+    func testDarkFull() throws { try walk(.dark, "full") { try full($0) } }
     func testLargeStart() throws { try walk(.large, "start") { try start($0) } }
     func testLargeWaiting() throws { try walk(.large, "waiting") { try waiting($0) } }
     func testLargeCards() throws { try walk(.large, "cards") { try cards($0) } }
@@ -127,19 +130,30 @@ final class PictureTests: XCTestCase {
     /// The screen, and once more after scrolling when there is more of it.
     private func keepAll(_ name: String, _ demo: DemoApp) throws {
         try keep(name, demo)
-        if try demo.scrollOn(name) { try keep("\(name)-more", demo, inBothLooks: false) }
+        if try demo.scrollOn(name) { try keep("\(name)-more", demo) }
     }
 
-    /// The screen as it stands, which is at rest after every step. The light walk keeps it in dark too.
-    private func keep(_ name: String, _ demo: DemoApp, inBothLooks: Bool = true) throws {
+    /// The screen as it stands, which is at rest after every step.
+    private func keep(_ name: String, _ demo: DemoApp) throws {
         count += 1
-        attach(XCUIScreen.main.screenshot(), look, name)
-        guard look == .light, inBothLooks else { return }
-        XCUIDevice.shared.appearance = .dark
-        try demo.settle("\(name), in dark")
-        attach(XCUIScreen.main.screenshot(), .dark, name)
-        XCUIDevice.shared.appearance = .light
-        try demo.settle("\(name), in light again")
+        let picture = XCUIScreen.main.screenshot()
+        // A dark walk that kept light pictures would pass for one that looked.
+        if look == .dark { XCTAssertLessThan(Self.brightness(picture), 0.5, "\(name) is not dark") }
+        attach(picture, look, name)
+    }
+
+    /// The mean of the whole picture, 0 for black and 1 for white.
+    private static func brightness(_ picture: XCUIScreenshot) -> Double {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { bytes in
+            guard let image = picture.image.cgImage, let context = CGContext(
+                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        // A picture that could not be read counts as black, so it is checked by eye alone.
+        return Double(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / 765
     }
 
     private func attach(_ picture: XCUIScreenshot, _ look: DemoApp.Look, _ name: String) {

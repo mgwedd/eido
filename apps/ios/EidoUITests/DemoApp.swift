@@ -29,7 +29,11 @@ struct DemoApp {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         switch look {
-        case .light, .dark: break
+        case .light: break
+        case .dark:
+            // The simulator's own dark setting did not reach the app on CI, so the app is told its own
+            // choice, the one "Look and alerts" sets.
+            app.launchArguments += ["-appearance", "dark"]
         case .large:
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         case .largest:
@@ -77,6 +81,10 @@ struct DemoApp {
         let row = list.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         try reach(row, "\(title), in Everything", in: list)
         row.tap()
+        // The list slides away over the card, and two pictures taken before it moves look alike.
+        guard app.searchFields["Find anything in eido"].waitForNonExistence(timeout: Self.patience) else {
+            throw Stuck("the Everything list did not go away after \(title)")
+        }
         try settle(title)
     }
 
