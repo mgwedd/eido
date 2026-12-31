@@ -18,7 +18,7 @@ import {
   levelWords,
   repliesSentence,
   ruleSentence,
-  shortLevelWords,
+  seeShort,
   seeWords,
   sentenceText,
   thingWords,
@@ -312,19 +312,16 @@ describe("short words", () => {
   })
 
   it.each([
-    [0, 0, "Nothing"],
-    [0, 1, "Asks"],
-    [0, 2, "Some unasked"],
-    [5, 0, "Count"],
-    [15, 1, "Who and when"],
-    [25, 1, "Who, when, what"],
-    [45, 1, "Short summary"],
-    [60, 0, "Summary"],
-    [85, 1, "Most"],
-    [100, 1, "Every word"],
-    [100, 2, "Some unasked · every word"],
-  ] as const)("says see %i and act %i on a small node", (see, act, words) => {
-    expect(shortLevelWords({ see, act })).toBe(words)
+    [0, "Nothing"],
+    [5, "A count"],
+    [15, "Who and when"],
+    [25, "Who, when, what"],
+    [45, "Short summary"],
+    [60, "Summary"],
+    [85, "Most"],
+    [100, "Every word"],
+  ] as const)("says see %i in a cell of the table", (see, words) => {
+    expect(seeShort(see)).toBe(words)
   })
 
   it("ends a list with one that has an and of its own without a second one", () => {

@@ -67,7 +67,7 @@ const settle = () =>
   })
 async function show(
   params: Record<string, string> = {},
-  size: "card" | "full" = "card"
+  size: "card" | "full" = "full"
 ) {
   act(() => root.render(<AccessCard params={params} size={size} />))
   await settle()
@@ -95,6 +95,22 @@ const turn = (key: string) =>
       .querySelector('input[type="range"]')
       ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
   })
+/** Another stop of the main dial, picked from the list a card has for it. */
+const pickDial = (stop: string) =>
+  act(() => {
+    const select = container.querySelector<HTMLSelectElement>("select")
+    const option = [...(select?.options ?? [])].find(
+      (one) => one.textContent === stop
+    )
+    if (select == null || option === undefined) throw new Error(`no ${stop}`)
+    select.value = option.value
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+const cell = (thing: string, party = "claude") =>
+  container.querySelector<HTMLElement>(`[data-cell="${thing} ${party}"]`)
+/** The name of the rule that is open. */
+const title = () =>
+  container.querySelector('[aria-label="Rule"] h2')?.textContent
 const sentence = () => container.querySelector("[data-sentence]")?.textContent
 
 /** Rules from earlier settings, which the owner never chose: Email opens a little, the rest not. */
@@ -233,7 +249,7 @@ test("invariant: keeping things as they are is a tap, and opens nothing", async 
   expect(document.activeElement?.textContent).toBe("Kept as it was.")
   // Then the rules, as they are now.
   expect(sentence()).toBe(
-    "Claude gets nothing from email, and may change nothing."
+    "Claude gets nothing from email about any topic from anyone, and may change nothing."
   )
 })
 
@@ -311,13 +327,12 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
 test("the way in from the memories opens their rule for Claude, which gets none of them", async () => {
   openGate(accessView())
   await show({ thing: "area:memories" })
-  expect(container.querySelector('[aria-label="Rule"] h2')?.textContent).toBe(
-    "Memories for Claude"
-  )
-  expect(sentence()).toBe("Claude gets nothing from memories.")
+  expect(title()).toBe("Memories for Claude")
+  expect(sentence()).toBe("Claude gets nothing from memories about any topic.")
+  expect(cell("area:memories")?.getAttribute("aria-expanded")).toBe("true")
 })
 
-test("a link that names only who opens on everything they get", async () => {
+test("a link that names only who opens on the first area that gives them something", async () => {
   openGate(
     accessView({
       rules: accessRules({
@@ -327,13 +342,14 @@ test("a link that names only who opens on everything they get", async () => {
       }),
     })
   )
-  const node = (id: string) =>
-    container.querySelector(`[data-node="${id}"]`)?.getAttribute("aria-label")
   await show({ party: "lumo" })
-  // The first area that gives it something, and the graph asks what it gets.
   expect(sentence()).toMatch(/^Proton Lumo gets a short summary of documents/)
-  expect(node("area:docs")).toBe("Documents, A short summary")
-  expect(node("area:email")).toBe("Email, Nothing")
+  expect(cell("area:docs", "lumo")?.getAttribute("aria-label")).toBe(
+    "Documents for Proton Lumo, Short summary, your rule"
+  )
+  expect(cell("area:email", "lumo")?.getAttribute("aria-label")).toBe(
+    "Email for Proton Lumo, Nothing"
+  )
   act(() => root.render(null))
   await show({ party: "gemini" })
   expect(sentence()).toMatch(/^Gemini gets nothing from email/)
@@ -351,11 +367,12 @@ test("a link with only a party shows what it may do with each sender", async () 
     })
   )
   await show({ party: "eido" })
-  const labels = [
-    ...container.querySelectorAll('[data-column="thing"][data-node]'),
-  ].map((node) => node.getAttribute("aria-label"))
-  expect(labels).toContain("Rowan Hale, Changes nothing")
-  expect(labels).toContain("Email, Some without asking")
+  expect(cell("group:rowan-hale", "eido")?.getAttribute("aria-label")).toBe(
+    "Rowan Hale in Email for eido, Every word, your rule"
+  )
+  expect(cell("area:email", "eido")?.getAttribute("aria-label")).toBe(
+    "Email for eido, Every word, Some unasked"
+  )
 })
 
 test.each(["card", "full"] as const)(
@@ -363,7 +380,7 @@ test.each(["card", "full"] as const)(
   async (size) => {
     openGate(due)
     await show({ thing: "area:todos", party: "claude" }, size)
-    expect(sentence()).toMatch(/^Claude gets every word of to-dos/)
+    expect(title()).toBe("To-dos for Claude")
     expect(container.querySelector("li label")).toBeNull()
     const rule = container.querySelector('[aria-label="Rule"]')
     expect(
@@ -373,7 +390,7 @@ test.each(["card", "full"] as const)(
     await press("See the new defaults")
     expect(container.querySelectorAll("li label")).toHaveLength(6)
     await press("See rules")
-    expect(sentence()).toMatch(/^Claude gets every word of to-dos/)
+    expect(title()).toBe("To-dos for Claude")
   }
 )
 
@@ -423,16 +440,11 @@ test("it is a card like any other in the chat, and keeps a draft when it grows",
       await Promise.resolve()
     })
   await chat("card")
-  await waitUntil(() => sentence() !== undefined, "the card never showed")
-  expect(sentence()).toMatch(/^eido works on to-dos/)
+  await waitUntil(() => title() !== undefined, "the card never showed")
+  expect(title()).toBe("To-dos for eido")
   // The chat draws the title.
   expect(container.querySelector("h1")).toBeNull()
-  const dial = container.querySelector('input[type="range"]')
-  act(() => {
-    dial?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })
-    )
-  })
+  pickDial("Guarded")
   await chat("full")
   const bar = container.querySelector("[aria-label=Changes]")
   expect(bar?.textContent).toContain("Balanced to Guarded")
@@ -582,7 +594,7 @@ describe("a draft lives in the tab until it is saved or discarded", () => {
   })
 })
 
-test("a card draws fewer groups than the full size", async () => {
+test("a card has fewer groups than the full size", async () => {
   const groups = Array.from({ length: 20 }, (_, n) => ({
     id: `person-${String(n)}`,
     kind: "person" as const,
@@ -593,20 +605,16 @@ test("a card draws fewer groups than the full size", async () => {
   }))
   openGate(accessView({ rules: accessRules({ groups, lines: [] }) }))
   await show({}, "card")
-  expect(button("19 more")).toBeDefined()
+  expect(button("People and topics, 19 more")).toBeDefined()
   act(() => root.render(null))
   await show({}, "full")
   expect(button("15 more")).toBeDefined()
 })
 
-test("a card that draws every group has only the header's way to full size", async () => {
+test("a card says where people and topics are, also before there are any", async () => {
   openGate(accessView({ rules: accessRules({ groups: [], lines: [] }) }))
   await show({}, "card")
-  expect(
-    [...container.querySelectorAll("button")].filter((one) =>
-      /more$|control/i.test(one.textContent)
-    )
-  ).toEqual([])
+  expect(button("People and topics")).toBeDefined()
 })
 
 describe("in a card", () => {
@@ -616,7 +624,7 @@ describe("in a card", () => {
       (one) => one.textContent === name
     )
 
-  test("the dial, the graph and the rule are there, and the rest is one press away over the same draft", async () => {
+  test("the dial and the table are there, a cell opens its rule, and the rest is one press away over the same draft", async () => {
     openGate(accessView({ suggestions: [relax("b"), relax("c")] }))
     const open = vi.fn()
     const draw = (size: "card" | "full") => {
@@ -630,11 +638,13 @@ describe("in a card", () => {
       return settle()
     }
     await draw("card")
-    expect(container.querySelector('input[type="range"]')).not.toBeNull()
+    expect(container.querySelector("label")?.textContent).toBe("Main dial")
     expect(
-      container.querySelector('[aria-label="Access graph"]')
+      container.querySelector('table[aria-label="Who gets what"]')
     ).not.toBeNull()
-    expect(sentence()).toMatch(/^Claude gets a short summary of email/)
+    expect(title()).toBeUndefined()
+    act(() => cell("area:email")?.click())
+    expect(title()).toBe("Email for Claude")
     expect(
       container.querySelectorAll('[aria-label="Suggestions"] li')
     ).toHaveLength(1)
@@ -651,7 +661,7 @@ describe("in a card", () => {
     // A change made in the card is still waiting at full size.
     await press("Change the rule")
     expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
-    await press("2 more")
+    await press("People and topics, 2 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     await draw("full")
     expect(button("Stop all email for Claude")).toBeDefined()
@@ -661,7 +671,7 @@ describe("in a card", () => {
 
   test("invariant: what a passkey would open is said beside the button", async () => {
     openGate(accessView({ suggestions: [relax("b")] }))
-    await show()
+    await show({}, "card")
     await press("Change the rule")
     const changes = container.querySelector("[aria-label=Changes]")
     expect(changes?.textContent).toContain(
@@ -677,8 +687,8 @@ describe("in a card", () => {
 
   test("invariant: with more to open than the bar has room for, a list of all of it holds the button", async () => {
     openGate(accessView())
-    await show()
-    turn("End")
+    await show({}, "card")
+    pickDial("Relay")
     const signs = () => container.querySelectorAll("[data-strength]")
     expect(signs()).toHaveLength(0)
     await press("See all 6")
@@ -701,7 +711,8 @@ describe("in a card", () => {
   test("what goes on past a closed area is said beside the rule, and can be closed too", async () => {
     const rules = accessRules({ dial: 0 })
     const calls = openGate(accessView({ rules }))
-    await show()
+    await show({}, "card")
+    act(() => cell("area:email")?.click())
     expect(container.textContent).toContain(
       "Claude still gets every word about Garden in email"
     )
@@ -739,10 +750,10 @@ describe("in a card", () => {
       return settle()
     }
     await draw("card")
-    await press("3 more")
+    await press("People and topics, 3 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     const people = () =>
-      container.querySelectorAll('[data-node^="group:person"]').length
+      container.querySelectorAll('[data-thing^="group:person"]').length
     expect(people()).toBe(1)
     await draw("full")
     expect(people()).toBe(4)
@@ -750,7 +761,7 @@ describe("in a card", () => {
 
   test("rules that could not be checked say so", async () => {
     openGate(accessView({ verified: false }))
-    await show()
+    await show({}, "card")
     expect(container.querySelector("[role=alert]")?.textContent).toContain(
       "Your rules could not be checked"
     )

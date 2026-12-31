@@ -76,7 +76,7 @@ describe("what the rules let a model read, in words", () => {
     [
       "all of them",
       ACCESS_AREAS.map((area) => line("openai", `area:${area}`)),
-      "All six areas",
+      "All seven areas",
     ],
   ] as const)("%s", (_, lines, words) => {
     expect(readsWords(rulesWith([...lines]), "openai")).toBe(words)
