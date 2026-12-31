@@ -90,7 +90,6 @@ import {
   launchPlan,
   outsideAllowlist,
   runDataPlane,
-  serveDataPlane,
   startConversationDigestTimer,
   CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
   DEFAULT_CORE_PORT,
@@ -5091,7 +5090,7 @@ describe("runDataPlane routines", () => {
       ...(routineGate === undefined ? {} : { routineGate }),
     }
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       await run(plane, api.port, () => readFileSync(config.logPath, "utf8"))
     } finally {
@@ -5180,6 +5179,75 @@ describe("runDataPlane routines", () => {
     )
   })
 
+  it("invariant: a routine's question never reaches an AI outside eido", async () => {
+    const model = await startStubModelServer({
+      contextTokens: 8192,
+      // One reply for every request, read as the search plan and then as the answer.
+      replies: [
+        { deltas: [JSON.stringify({ terms: ["rent"], wants: "find" })] },
+      ],
+    })
+    const gate = fakeRoutineGate()
+    try {
+      await served(
+        "2027-02-10T14:00:00.000Z",
+        {
+          EIDO_LLAMA_HOST: "127.0.0.1",
+          EIDO_LLAMA_PORT: new URL(model.url).port,
+        },
+        gate,
+        async (plane, port) => {
+          await plane.routines?.whenIdle()
+          const { outside } = plane
+          if (outside === undefined) throw new Error("no way outside to watch")
+          // The way to an outside AI that the owner's own question has.
+          const opened = vi.spyOn(outside, "open")
+          const [entity] = await plane.profile.listEntities()
+          ingestBatch(plane.db, {
+            connector: "gmail",
+            stream: "INBOX",
+            documents: [
+              {
+                sha256: "a".repeat(64),
+                title: "Rent",
+                source: "gmail",
+                sourceRef: "gm-rent",
+                mime: "message/rfc822",
+                entityId: entity?.id ?? "",
+                body: "The rent goes out on the fifth.",
+                headers: { messageId: "rent@example.invalid" },
+              },
+            ],
+            nextCursor: "c1",
+          })
+          gate.routines = [
+            inForce(
+              routine({
+                when: DAILY,
+                steps: [{ do: "ask", question: "When does the rent go out?" }],
+              })
+            ),
+          ]
+          // Nothing says that the syncs have run, so it waits for them as long as it ever does.
+          for (let waited = 0; waited <= HOLD_MS; waited += ROUTINE_TICK_MS) {
+            vi.advanceTimersByTime(ROUTINE_TICK_MS)
+            await plane.routines?.whenIdle()
+          }
+          // It was answered, here.
+          expect((await getJson(port, "/routines")).body).toMatchObject({
+            routines: [{ history: [{ steps: [{ outcome: "done" }] }] }],
+          })
+          expect(JSON.stringify(model.requests)).toContain(
+            "The rent goes out on the fifth."
+          )
+          expect(opened).not.toHaveBeenCalled()
+        }
+      )
+    } finally {
+      await model.close()
+    }
+  })
+
   it("drafts one from a sentence in the chat on the model of this Mac, and saves none", async () => {
     const model = await startStubModelServer({
       contextTokens: 8192,
@@ -5211,15 +5279,22 @@ describe("runDataPlane routines", () => {
           EIDO_LLAMA_PORT: new URL(model.url).port,
         },
         gate,
-        async (_plane, port) => {
-          const response = await fetch(`http://127.0.0.1:${String(port)}/ask`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              question: "Every Monday at 9 add a to-do to water the plants",
-            }),
-          })
+        async (plane, port) => {
+          if (plane.outside === undefined)
+            throw new Error("no way outside to watch")
+          const opened = vi.spyOn(plane.outside, "open")
+          const response = await ownerFetch(
+            `http://127.0.0.1:${String(port)}/ask`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                question: "Every Monday at 9 add a to-do to water the plants",
+              }),
+            }
+          )
           expect(await response.text()).toContain("Water the plants")
+          expect(opened).not.toHaveBeenCalled()
           expect(gate.asked).toBe(0)
           expect((await getJson(port, "/routines")).body).toMatchObject({
             routines: [],
