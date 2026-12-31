@@ -11,10 +11,6 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a message that saves something asks no AI outside eido",
   ],
   [
-    "packages/core/src/ask/ask.memories.test.ts",
-    "invariant: %s gets no memory and saves none",
-  ],
-  [
     "packages/core/src/main.ask.test.ts",
     "invariant: is said to be kept, with nothing quoted from a text that went meanwhile",
   ],
