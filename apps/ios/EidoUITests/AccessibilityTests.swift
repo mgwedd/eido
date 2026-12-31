@@ -28,8 +28,17 @@ final class AccessibilityTests: XCTestCase {
         try auditCards(["Set up eido", "Update eido", "Is eido healthy"])
     }
 
+    /// Measuring the contrast of this card in the chat never ends: Apple's testmanagerd keeps computing while
+    /// the app waits, idle. The same words in the same colours are measured at full size, where it does end.
     func testNamesCard() throws {
-        try auditCards(["Hidden names"])
+        let demo = try DemoApp.launch(.light)
+        try demo.enter()
+        try demo.open("Hidden names")
+        try demo.settle("Hidden names")
+        try audit("Hidden names", demo, for: .all.subtracting(.contrast), isLargest: false)
+        try demo.openFull()
+        try audit("Hidden names, full size", demo)
+        try demo.close()
     }
 
     func testKeptCards() throws {
