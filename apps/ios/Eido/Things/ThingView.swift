@@ -136,6 +136,9 @@ struct ThingScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Palette.background)
                 .demoMark(session.isDemo)
+                // Solid: text that shows through the bar runs under the title.
+                .toolbarBackground(Palette.background, for: .navigationBar)
+                .toolbarBackgroundVisibility(.visible, for: .navigationBar)
                 .onPreferenceChange(ThingTitleKey.self) { [$title] value in $title.wrappedValue = value }
                 .navigationTitle(title ?? Thing.of(ref.kind)?.title ?? "Document")
                 .navigationBarTitleDisplayMode(.inline)

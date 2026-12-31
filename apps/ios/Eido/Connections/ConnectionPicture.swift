@@ -15,7 +15,8 @@ struct ConnectionPicture: View {
                 Text("eido")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Palette.background)
-                    .minimumScaleFactor(0.7)
+                    // Never shrunk to fit: text that shrinks does not grow with the reader's text size.
+                    .fixedSize()
                     .frame(width: hub, height: hub)
                     .background(Palette.ink, in: Circle())
                     .anchorPreference(key: MarkBounds.self, value: .bounds) { [MarkBounds.hub: $0] }
