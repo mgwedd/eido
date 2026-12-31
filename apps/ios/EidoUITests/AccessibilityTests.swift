@@ -151,6 +151,13 @@ final class AccessibilityTests: XCTestCase {
     /// Why a finding is none, or nil. Each entry is one kind of finding on one element, named or told by
     /// where it lies, with the proof. Fix the app before adding to this.
     private static func artefact(_ issue: XCUIAccessibilityAuditIssue, visible: CGRect, isLargest: Bool) -> String? {
+        // On a sheet the audit makes the text larger and looks before it has grown, so it says this of every
+        // line there, and at times without saying of which. TextSizeTests holds that no text in the app has a
+        // size of its own.
+        if issue.auditType == .dynamicType, issue.detailedDescription.contains("will not be able to change") {
+            return "looked before it grew"
+        }
+
         // It names nothing, so nobody can tell what to fix. It comes on pages where a line of text shows
         // through the bar above it, and stays away where none does.
         guard let element = issue.element else {
@@ -160,12 +167,6 @@ final class AccessibilityTests: XCTestCase {
         // What would be cut at larger sizes, guessed from an ordinary one: the foot grows as well, and covers
         // what the page scrolls. The largest size is audited itself, and there every cut counts.
         if issue.auditType == .textClipped, !isLargest { return "judged at the largest size" }
-
-        // On a sheet the audit makes the text larger and looks before it has grown, so it says this of every
-        // line there. TextSizeTests holds that no text in the app has a size of its own.
-        if issue.auditType == .dynamicType, issue.detailedDescription.contains("will not be able to change") {
-            return "looked before it grew"
-        }
 
         // The system draws a button in the navigation bar and stops its growth at the largest ordinary
         // size. A long press shows it large instead.

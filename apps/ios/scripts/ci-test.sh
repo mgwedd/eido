@@ -54,6 +54,25 @@ stop() {
 }
 trap 'stop; exit 1' INT TERM
 
+# Where a test that did not end stands: the main thread of the app, which the log says nothing of, and the
+# end of the log. Call it before the app is stopped. Nothing here may keep the script waiting or end it.
+tell() {
+  local app report="build/$name.sample.txt"
+  app=$(pgrep -x Eido | head -1)
+  if [ -n "$app" ] && within 60 sample "$app" 5 -file "$report" >/dev/null 2>&1; then
+    echo "--- the main thread of the app, over 5 seconds"
+    # Where the stack starts and where it goes deepest, when it is too long to print whole.
+    awk '/Thread_/ { on = /main-thread/ } /^Total number in stack/ { on = 0 } on' "$report" | cut -c1-240 |
+      awk 'NR <= 60 { print; next } { rest[NR] = $0 }
+        END { from = NR - 139; if (from > 61) print "  [...]"; else from = 61; for (i = from; i <= NR; i++) print rest[i] }'
+    sed -n '/^Sort by top of stack/,/^$/p' "$report" | head -25 | cut -c1-240
+  else
+    echo "--- no sample of the app: it is not running, or it could not be taken"
+  fi
+  echo "--- the end of build/$name.log"
+  tail -60 "build/$name.log" | cut -c1-400
+}
+
 # With job control, a command in the background still hears the interrupt.
 set -m
 xcodebuild test-without-building \
@@ -70,6 +89,7 @@ set +m
 while kill -0 "$run" 2>/dev/null; do
   if ((SECONDS > minutes * 60)); then
     echo "error: $name did not end within $minutes minutes"
+    tell || true
     stop
     restart
     exit 1

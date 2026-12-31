@@ -98,7 +98,7 @@ jobs:
         run: |
           ended=0
           for part in FirstOpen ChatAndCards SetupCards NamesCard KeptCards SettingsCards RuleAndRun Approvals OutsideQuestion LargestText; do
-            ./scripts/ci-test.sh "audit-$part" 'iPhone 17' 20 "EidoUITests/AccessibilityTests/test$part" || ended=1
+            ./scripts/ci-test.sh "audit-$part" 'iPhone 17' 12 "EidoUITests/AccessibilityTests/test$part" || ended=1
           done
           exit $ended
       # These need a second simulator, so a pull request makes them only when it has the label.

@@ -2,7 +2,24 @@ import SwiftUI
 
 /// The three weights of button: the one thing to do, the other choice, and a quiet one.
 struct EidoButtonStyle: ButtonStyle {
-    enum Weight { case primary, outline, quiet }
+    enum Weight: CaseIterable {
+        case primary, outline, quiet
+
+        /// The words and the fill of a button that is off are greys of their own, not the ones that are
+        /// on made faint: faint words fall under 4.5 to 1 (PaletteTests holds these).
+        func words(isOn: Bool) -> Color {
+            if !isOn { return Palette.muted }
+            return self == .primary ? Palette.background : Palette.ink
+        }
+
+        func fill(isOn: Bool) -> Color {
+            switch self {
+            case .primary: isOn ? Palette.ink : Palette.well
+            case .outline: isOn ? Palette.control : Palette.well
+            case .quiet: .clear
+            }
+        }
+    }
 
     let weight: Weight
     /// Fills the width it is given, as the buttons at the foot of an approval do.
@@ -14,28 +31,20 @@ struct EidoButtonStyle: ButtonStyle {
         configuration.label
             .font(.body.weight(.medium))
             .multilineTextAlignment(.center)
-            .foregroundStyle(weight == .primary ? Palette.background : Palette.ink)
+            .foregroundStyle(weight.words(isOn: isEnabled))
             .padding(.horizontal, weight == .quiet ? 10 : 16)
             .padding(.vertical, 10)
             .frame(maxWidth: wide ? .infinity : nil, minHeight: 44)
-            .background(fill, in: RoundedRectangle(cornerRadius: 12))
+            .background(weight.fill(isOn: isEnabled), in: RoundedRectangle(cornerRadius: 12))
             .overlay {
-                if weight == .outline {
+                if weight == .outline, isEnabled {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.controlBorder)
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 12))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .opacity(configuration.isPressed ? 0.7 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-
-    private var fill: Color {
-        switch weight {
-        case .primary: Palette.ink
-        case .outline: Palette.control
-        case .quiet: .clear
-        }
     }
 }
 

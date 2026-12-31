@@ -45,4 +45,18 @@ struct PaletteTests {
         #expect(ratio(Palette.background, on: Palette.ink, scheme) >= 4.5)
         #expect(ratio(Palette.background, on: Palette.stopped, scheme) >= 4.5)
     }
+
+    @Test("a button that is off can be read, and is fainter than one that is on", arguments: [ColorScheme.light, .dark])
+    func off(_ scheme: ColorScheme) {
+        for weight in EidoButtonStyle.Weight.allCases {
+            // A quiet button has no fill, so its words stand on what lies behind it.
+            let behind = weight == .quiet ? [Palette.background, Palette.card] : [weight.fill(isOn: false)]
+            let before = weight == .quiet ? [Palette.background, Palette.card] : [weight.fill(isOn: true)]
+            for (off, on) in zip(behind, before) {
+                let faint = ratio(weight.words(isOn: false), on: off, scheme)
+                #expect(faint >= 4.5, "\(weight)")
+                #expect(faint < ratio(weight.words(isOn: true), on: on, scheme), "\(weight)")
+            }
+        }
+    }
 }
