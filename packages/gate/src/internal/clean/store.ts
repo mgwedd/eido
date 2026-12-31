@@ -6,7 +6,13 @@ import type {
   GateCleanSaveRequest,
   GateCleanShare,
 } from "@eido/schemas"
-import { openSealedFile, seal, sealingKey, unseal } from "../sealed"
+import {
+  openSealedFile,
+  seal,
+  sealingKey,
+  unseal,
+  trySealedFile,
+} from "../sealed"
 import { atomically } from "../transaction"
 import type { Vault, VaultKey } from "../vault/vault"
 
@@ -25,7 +31,7 @@ const PREVIEWS = 3
 /** In code points: at most the schema's 80 UTF-16 units. */
 const PREVIEW_LENGTH = 40
 
-const KEY: VaultKey = {
+export const CLEAN_KEY: VaultKey = {
   connector: "eido-clean",
   kind: "api_key",
   client: "none",
@@ -50,6 +56,8 @@ export type CleanStore = {
   /** The list for the owner's screen. Without the key it still says which texts there are. */
   shares(): Promise<GateCleanShare[]>
   gone(): GateCleanGone[]
+  /** How many texts are saved now. Reads no key and changes nothing. */
+  count(): number
   save(request: GateCleanSaveRequest): Promise<void>
   /** False when no saved text has these letters. */
   remove(letters: string): boolean
@@ -97,6 +105,11 @@ const TABLES = `
       ended_at TEXT NOT NULL
     ) STRICT;`
 
+/** An update's trial start (ADR 0029): see `trySealedFile`. */
+export function tryCleanFile(path: string): void {
+  trySealedFile(path, TABLES)
+}
+
 export function openCleanStore(options: {
   path: string
   vault: Vault
@@ -109,7 +122,7 @@ export function openCleanStore(options: {
     Number(db.prepare("SELECT count(*) AS n FROM saved").get()?.["n"] ?? 0)
 
   // When the key is gone for good, the texts run out by themselves and a new one is made then.
-  const key = sealingKey(vault, KEY, () => count() > 0)
+  const key = sealingKey(vault, CLEAN_KEY, () => count() > 0)
 
   const drop = (letters: string, savedAt: string, deletedAt: string) => {
     db.prepare("DELETE FROM saved WHERE letters = ?").run(letters)
@@ -220,6 +233,12 @@ export function openCleanStore(options: {
           savedAt: text(row, "saved_at"),
           deletedAt: text(row, "ended_at"),
         })),
+    count: () =>
+      Number(
+        db
+          .prepare("SELECT count(*) AS n FROM saved WHERE expires_at > ?")
+          .get(now().toISOString())?.["n"] ?? 0
+      ),
     async save(request) {
       const sealing = await key()
       const all = readAll(sealing)

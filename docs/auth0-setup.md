@@ -241,7 +241,7 @@ With sign-ups off on every enabled connection, Universal Login shows no sign-up 
 
 ## 7. Web app environment
 
-Seven variables (plus the optional role-signing key below), in `apps/web/.env.local` (gitignored; keep it mode 600). `apps/web/.env.example` lists them.
+Seven variables (plus the optional role-signing key below), in `apps/web/.env.local` (gitignored; keep it mode 600). The first update moves eido out of the checkout and copies this file to `web.env.local` in the stack directory; edit that one from then on, and run `pnpm stack:update` after a change. `apps/web/.env.example` lists them.
 
 | Variable                | Value                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------- |

@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { main } from "./cli.ts"
 import type { ResticResult, ResticRun } from "./restic.ts"
 import { stableNodePath } from "../node-path.ts"
+import { stableRoot } from "../update/layout.ts"
 
 // A split host's root daemon names restic by absolute path; PATH is only a single-user fallback.
 const env = process.env
@@ -31,6 +32,7 @@ const run: ResticRun = (args, resticEnv) =>
     )
   })
 
+const repoRoot = join(import.meta.dirname, "..", "..")
 const stamp = (line: string) => `${new Date().toISOString()} ${line}`
 
 process.exitCode = await main(process.argv.slice(2), {
@@ -40,8 +42,9 @@ process.exitCode = await main(process.argv.slice(2), {
   log: (line) => console.log(stamp(line)),
   env,
   home: homedir(),
-  repoRoot: join(import.meta.dirname, "..", ".."),
+  repoRoot,
   nodePath: stableNodePath(),
-  binPath: join(import.meta.dirname, "bin.ts"),
+  // The LaunchAgent names it, so never one version's own directory: an update removes it.
+  binPath: join(stableRoot(repoRoot), "infra", "backup", "bin.ts"),
   io: { out: (line) => console.log(line), err: (line) => console.error(line) },
 })

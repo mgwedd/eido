@@ -8,6 +8,7 @@ import { ReachabilityProvider } from "../components/reachability"
 import { ServerFactsProvider } from "../components/things/server-facts"
 import { useReloadAfterUpdate } from "../hooks/use-reload-after-update"
 import { holdUnsaved } from "../lib/unsaved-work"
+import { followHere } from "../lib/update/watch"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -136,4 +137,30 @@ test("never loads again over something that is not saved", async () => {
   letGo()
   expect(reload).not.toHaveBeenCalled()
   expect(container.textContent).toContain("eido was updated.")
+})
+
+test("leaves the page to the card that follows the update", async () => {
+  vi.stubEnv("EIDO_RUNNING_COMMIT", OLD)
+  await show()
+  const done = followHere()
+  await updatedWhileAway()
+  expect(container.textContent).toBe("")
+  // It loads the new app itself. When it did not, the banner offers it.
+  act(done)
+  expect(reload).not.toHaveBeenCalled()
+  expect(container.textContent).toContain("eido was updated.")
+})
+
+test("does not load itself from a version on trial", async () => {
+  vi.stubEnv("EIDO_RUNNING_COMMIT", OLD)
+  await show()
+  vi.stubEnv("EIDO_TRIAL", "1")
+  await updatedWhileAway()
+  expect(reload).not.toHaveBeenCalled()
+  expect(container.textContent).toBe("")
+  // Live, the same version brings the page forward.
+  vi.stubEnv("EIDO_TRIAL", "")
+  await turn("hidden")
+  await turn("visible")
+  expect(reload).toHaveBeenCalledTimes(1)
 })

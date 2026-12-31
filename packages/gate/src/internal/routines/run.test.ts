@@ -1353,6 +1353,22 @@ describe("POST /routines/check", () => {
   })
 })
 
+describe("the audit log", () => {
+  it("holds no name, address or sentence of a routine, saved, run or told of", async () => {
+    gate.state.notifyRoutine = () => Promise.resolve()
+    await gate.save([rentNote({ name: "Rent for Dana", alert: true })])
+    at("2027-02-01T14:00:00.000Z")
+    await gate.propose("rent-note", { slot: FEB, step: 0 })
+    await gate.ask("POST", "/routines/rent-note/alert", {
+      slot: FEB,
+      about: "result",
+    })
+    const rows = gate.db.prepare("SELECT * FROM audit_log").all()
+    expect(rows.map(({ action }) => action)).toContain("routine.proposed")
+    expect(JSON.stringify(rows)).not.toMatch(/dana|rent for|rowan|goes out/i)
+  })
+})
+
 describe("POST /routines/:id/alert", () => {
   let told: string[]
   const alert = (slot: string, about: string, id = "rent-note") =>

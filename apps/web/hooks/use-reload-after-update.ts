@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useNewerBuild } from "@/components/reachability"
 import { unsavedTitles } from "@/lib/unsaved-work"
+import { updateFollowed } from "@/lib/update/watch"
 
 const RELOADED_FOR = "eido.reloaded-for"
 
@@ -20,14 +21,16 @@ function firstTimeFor(build: string): boolean {
 /**
  * Loads the page again when eido was updated while the owner was away and nothing here would be
  * lost or cut off: they come back to the new one. Once they touched the page it stays as it is, and
- * the banner offers it (`components/connection-banner.tsx`).
+ * the banner offers it (`components/connection-banner.tsx`). A card that follows the update brings
+ * the page forward itself, with what is new (`hooks/use-update.ts`), so this leaves it to that.
  */
 export function useReloadAfterUpdate(busy: boolean): void {
   const build = useNewerBuild()
   const untouched = React.useRef(false)
   React.useEffect(() => {
     const away = () => {
-      if (document.visibilityState === "hidden") untouched.current = true
+      if (document.visibilityState === "hidden")
+        untouched.current = !updateFollowed()
     }
     const touched = () => {
       untouched.current = false

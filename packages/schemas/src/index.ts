@@ -339,13 +339,24 @@ export {
   validateAskFound,
   validateAskReader,
   validateCoreApiAskReaders,
-  validateStackDoctorReport,
   validateStackError,
   validateStackJobRequest,
   validateStackJobStatus,
   validateStackLoginItem,
   validateStackLoginItemRequest,
   validateStackModelList,
+  validateGateSetup,
+  validateGateUpdateCompletion,
+  validateGateUpdatePrepare,
+  validateSetupFacts,
+  validateSetupRecordRequest,
+  validateSetupRepairRequest,
+  validateSetupSettingsRequest,
+  validateStackSetup,
+  validateStackTrial,
+  validateStackUpdate,
+  validateStackUpdateStart,
+  validateWhatsNew,
   validateStackModelRequest,
   validateStackSettings,
   validateStackSettingsWrite,
@@ -496,6 +507,12 @@ export {
 } from "./access/stand-ins"
 export type { CleanTable, RestoredText } from "./access/stand-ins"
 export { hasHidden, plainName, withoutHidden } from "./hidden-text"
+export {
+  TRIAL_ENV,
+  trialCommit,
+  trialReply,
+  trialRequested,
+} from "./stack-trial"
 export {
   isListed,
   listedName,
@@ -690,6 +707,7 @@ export {
 export type { Lifetime } from "./lifetimes"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"
+export * from "./setup/index"
 export {
   addDays,
   datesOnEarth,

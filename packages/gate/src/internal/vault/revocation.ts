@@ -15,6 +15,8 @@ export type AuditEntry = {
   action: "grant_revoked"
   target: string
   errorClass: string
+  /** Which of the connector's sign-ins it was: Gmail has one to read and one to write. */
+  client: VaultClient
 }
 export interface AuditLog {
   append(entry: AuditEntry): Promise<void>
@@ -57,16 +59,18 @@ export class UpstreamError extends Error {
  */
 export async function markGrantRevoked(
   connector: string,
+  client: VaultClient,
   errorClass: string,
   deps: RevocationDeps
 ): Promise<void> {
   await deps.connectors.disable(connector)
-  for (const client of CLIENTS) {
-    await deps.vault.delete({ connector, kind: "access_token", client })
+  for (const cached of CLIENTS) {
+    await deps.vault.delete({ connector, kind: "access_token", client: cached })
   }
   await deps.audit.append({
     action: "grant_revoked",
     target: connector,
     errorClass,
+    client,
   })
 }

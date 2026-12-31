@@ -47,6 +47,8 @@ import { createTestCertificate } from "./internal/bridge/test-certificate"
 import type { FakeBridge } from "./internal/bridge/fake-bridge"
 import {
   GateRequestError,
+  call,
+  createHealthClient,
   createIntentClient,
   createAuditClient,
   createProtonMailClient,
@@ -79,7 +81,7 @@ import {
   WEBAUTHN,
 } from "./internal/test-fixtures"
 import { reloadPolicy } from "./internal/runtime"
-import { validateGatePrepareApproval } from "@eido/schemas"
+import { validateGatePrepareApproval, validateSetupFacts } from "@eido/schemas"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
 import { STAND_INS_DB_FILE } from "./internal/stand-ins/store"
 import type { GateAccessInForce } from "@eido/schemas"
@@ -1183,6 +1185,36 @@ describe("runGate", () => {
     expect(broken[0]).toContain('"brokenAtSeq":3')
     expect(logged).not.toContain("evil")
   })
+
+  it("tells the doctor on its control socket what it and core know", async () => {
+    const c = config()
+    await runGate(c)
+    const doctor = async () => {
+      const answer = await call(
+        { socketPath: c.controlSocketPath, timeoutMs: 5_000 },
+        "GET",
+        "/health/facts"
+      )
+      const checked = validateSetupFacts(answer.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value.facts
+    }
+    const before = await doctor()
+    expect(before).toEqual(
+      expect.arrayContaining([
+        { check: "activity.chain", code: "whole" },
+        { check: "passkeys.count", code: "none" },
+        { check: "claude.link", code: "off" },
+        { check: "alerts.sender", code: "off" },
+        { check: "gmail.client", code: "off" },
+        { check: "password-managers.command", code: "off" },
+      ])
+    )
+    const fact = { check: "gmail.sync", code: "failing" }
+    expect(before).not.toContainEqual(fact)
+    await createHealthClient({ socketPath: c.socketPath }).report([fact])
+    expect(await doctor()).toContainEqual(fact)
+  }, 60_000)
 
   it("keeps the stand-ins of hidden people in a file of their own, and starts without one it can't open", async () => {
     const c: GateConfig = {

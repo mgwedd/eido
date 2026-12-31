@@ -10,10 +10,17 @@ function urlOf(input: RequestInfo | URL): string {
   return input.url
 }
 
+/** A recovery that was started, what is left to set up and a newer version: none is known. */
+export const NOT_ANSWERED: ReadonlySet<string> = new Set([
+  "/api/gate/passkey/status",
+  "/api/gate/setup",
+  "/api/gate/update",
+])
+
 /**
- * Answers what the chat asks for on open: the thread list, the main chat's stored conversation and
- * whether a recovery was started (it says no). Everything else goes to `fetcher`. By default core knows no thread and has
- * stored nothing for Main.
+ * Answers what the chat asks for on open: the thread list, the main chat's stored conversation,
+ * and what its lines at the top read, which says nothing. Everything else goes to `fetcher`. By
+ * default core knows no thread and has stored nothing for Main.
  */
 export function withAskThreads(
   fetcher: typeof fetch,
@@ -28,7 +35,7 @@ export function withAskThreads(
     const url = urlOf(input)
     if (url.startsWith("/api/core/conversations?limit="))
       return Promise.resolve(Response.json(list))
-    if (url === "/api/gate/passkey/status")
+    if (NOT_ANSWERED.has(url))
       return Promise.resolve(new Response(null, { status: 404 }))
     const id = /^\/api\/core\/conversations\/([^/?]+)$/.exec(url)?.[1]
     const stored = id === undefined ? undefined : conversations[id]

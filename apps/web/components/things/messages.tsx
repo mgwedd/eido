@@ -35,6 +35,7 @@ export default function MessagesCard({ params, size }: ThingProps) {
       brought={brought}
       size={size}
       onChoose={() => open("messages", params, { full: true })}
+      onSetUp={() => open("setup", { feature: "messages" })}
     />
   )
   if (size === "card") return steps

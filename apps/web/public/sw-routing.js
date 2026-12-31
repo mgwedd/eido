@@ -39,6 +39,8 @@ var SENSITIVE_SEGMENTS = [
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
+  // What runs, what is offered and the signed update (ADR 0029).
+  "update",
   // The routines, with the owner's own words in them (ADR 0028).
   "routines",
   // The text cleaner: private details, and the way back to them.
@@ -62,6 +64,8 @@ var SENSITIVE_SEGMENTS = [
   "enroll",
   "unlock",
   "admin",
+  // What the Mac, the gate and core say of themselves (ADR 0029).
+  "setup",
   // Google's sign-in redirect carries the authorization code (#662).
   "connect",
 ]
@@ -192,6 +196,11 @@ function alertTarget(url) {
 function isCacheableResponse(response) {
   if (response.status !== 200 || response.type !== "basic") return false
   return !/no-store/i.test(response.cacheControl || "")
+}
+
+/** What Tailscale answers for a Mac that is reached while eido's own web server is not running. */
+function isAway(status) {
+  return status === 502 || status === 503 || status === 504
 }
 
 /**

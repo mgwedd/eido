@@ -68,6 +68,7 @@ describe("tool registry refusals", () => {
       "permanent_delete",
       "permission_override_set",
       "stack_control",
+      "update_install",
     ])
   })
 

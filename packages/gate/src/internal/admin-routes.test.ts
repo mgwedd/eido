@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type {
-  StackDoctorReport,
-  StackJobStatus,
-  StackModelList,
-} from "@eido/schemas"
+import type { StackJobStatus, StackModelList, StackSetup } from "@eido/schemas"
 import { adminRoute, supervisorFailure } from "./admin-routes"
 import type { GateRequest, Reply } from "./http"
 import {
@@ -17,7 +13,12 @@ const JOBS: StackJobStatus = {
   tasks: [],
 }
 const MODELS: StackModelList = { active: "small", profiles: [] }
-const DOCTOR: StackDoctorReport = { checks: [] }
+const SETUP: StackSetup = {
+  install: { platform: "darwin", plane: "single" },
+  facts: [],
+  records: [],
+  repaired: [],
+}
 
 const REQUEST: GateRequest = {
   method: "POST",
@@ -41,7 +42,6 @@ function fake(fail?: Error): { client: SupervisorClient; calls: Call[] } {
   return {
     calls,
     client: {
-      doctor: answer("doctor", DOCTOR),
       jobs: answer("jobs", JOBS),
       start: answer("start", JOBS),
       stop: answer("stop", JOBS),
@@ -53,6 +53,18 @@ function fake(fail?: Error): { client: SupervisorClient; calls: Call[] } {
       writeSettings: answer("writeSettings", { sha256: null, settings: {} }),
       loginItem: answer("loginItem", { enabled: false }),
       setLoginItem: answer("setLoginItem", { enabled: true }),
+      update: answer("update", { daily: false, looking: false }),
+      lookForUpdate: answer("lookForUpdate", { daily: false, looking: false }),
+      offerUpdateAgain: answer("offerUpdateAgain", {
+        daily: false,
+        looking: false,
+      }),
+      updateSeen: answer("updateSeen", { daily: false, looking: false }),
+      startUpdate: answer("startUpdate", { daily: false, looking: false }),
+      setup: answer("setup", SETUP),
+      recordSetup: answer("recordSetup", SETUP),
+      changeSettings: answer("changeSettings", SETUP),
+      repair: answer("repair", SETUP),
     },
   }
 }
@@ -78,6 +90,12 @@ describe("supervisorFailure", () => {
       "invalid_request",
     ],
     [new SupervisorRequestError(409, "busy", "x"), 503, "busy"],
+    [
+      new SupervisorRequestError(409, "stale_settings", "x"),
+      409,
+      "invalid_request",
+    ],
+    [new SupervisorRequestError(409, "unavailable", "x"), 503, "unavailable"],
     [
       new SupervisorRequestError(409, "stack_not_running", "x"),
       409,
@@ -127,7 +145,7 @@ describe("adminRoute without a supervisor socket", () => {
   })
 
   it("answers 503 for every other admin route", async () => {
-    const reply = await relay(undefined, "/admin/doctor", "", REQUEST, json({}))
+    const reply = await relay(undefined, "/admin/models", "", REQUEST, json({}))
     expect([reply.status, codeOf(reply)]).toEqual([
       503,
       "supervisor_unavailable",
@@ -160,11 +178,8 @@ describe("adminRoute", () => {
     expect([reply.status, codeOf(reply)]).toEqual([502, "supervisor_failed"])
   })
 
-  it("relays the doctor report and the model list", async () => {
+  it("relays the model list", async () => {
     const { client } = fake()
-    expect(await relay(client, "/admin/doctor", "", REQUEST, json({}))).toEqual(
-      { status: 200, body: DOCTOR }
-    )
     expect(await relay(client, "/admin/models", "", REQUEST, json({}))).toEqual(
       { status: 200, body: MODELS }
     )

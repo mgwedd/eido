@@ -1,39 +1,51 @@
 import {
   validateGateAdminStack,
-  validateStackDoctorReport,
-  validateStackLoginItem,
   validateStackJobStatus,
+  validateStackLoginItem,
 } from "@eido/schemas"
 import type {
-  StackDoctorReport,
+  GateAdminStack,
+  GateSetup,
   StackJobRequest,
   StackJobStatus,
 } from "@eido/schemas"
 import { callGate } from "@/lib/admin/gate"
 import type { GateOutcome } from "@/lib/admin/gate"
 import type { BackupStatus, ChainStatus } from "@/lib/settings"
+import { count } from "@/lib/setup/words"
+
+// The parts of eido that run on the Mac, by what they do for the person. Only the two the
+// supervisor controls can be turned on and off: stopping the gate or the web server would take
+// away the page the button is on.
 
 export type StackProcess = StackJobStatus["processes"][number]
-export type StackCheck = StackDoctorReport["checks"][number]
 
-/** The parts Start, Stop and Restart can act on: the only two the supervisor controls. */
+/** The parts that can be turned on, off and restarted. */
 export type ControlledPart = StackJobRequest["names"][number]
 export type StackVerb = "start" | "stop" | "restart"
 
-/** What the owner calls each part. */
 export const PART_NAMES: Readonly<Record<StackProcess["name"], string>> = {
-  core: "Core",
-  gate: "Gate",
-  llama: "AI model",
-  web: "App",
+  gate: "Approvals and sign-in",
+  web: "This app",
+  core: "Mail, calendar and files",
+  llama: "AI on this Mac",
 }
+
+const ORDER = ["gate", "web", "core", "llama"] as const
+
+export const inOrder = (processes: readonly StackProcess[]): StackProcess[] =>
+  ORDER.flatMap((name) => processes.filter((part) => part.name === name))
 
 const isControlled = (name: StackProcess["name"]): name is ControlledPart =>
   name === "core" || name === "llama"
 
-/** "Core and AI model" */
-export const partList = (names: readonly StackProcess["name"][]): string =>
-  names.map((name) => PART_NAMES[name]).join(" and ")
+/** One part by its name; several by their number, since a name can hold a list of its own. */
+export function partList(names: readonly StackProcess["name"][]): string {
+  const [only] = names
+  return names.length === 1 && only !== undefined
+    ? PART_NAMES[only]
+    : `${String(names.length)} parts`
+}
 
 /** What the owner is without while these parts are off. */
 export const stopEffect = (names: readonly ControlledPart[]): string =>
@@ -41,75 +53,27 @@ export const stopEffect = (names: readonly ControlledPart[]): string =>
     ? "No answers, no sync and nothing new for you until you turn it on"
     : "No answers from the model on your Mac until you turn it on"
 
-export type ChecksState =
-  { kind: "ready"; checks: readonly StackCheck[] } | { kind: "failed" }
-
 export type LoginItemState =
   | { kind: "ready"; enabled: boolean }
   | { kind: "unsupported" }
   | { kind: "failed" }
 
-/** What the Status page shows. `down`: the gate answers but the stack supervisor does not. */
-export type StatusState =
-  | { status: "loading" }
-  | { status: "unreachable" }
-  | { status: "error" }
-  | { status: "down" }
-  | {
-      status: "ready"
-      processes: readonly StackProcess[]
-      checks: ChecksState
-      loginItem: LoginItemState
-    }
+export const loadParts = (
+  signal: AbortSignal
+): Promise<GateOutcome<GateAdminStack>> =>
+  callGate("/admin/stack", validateGateAdminStack, { signal })
 
-export type LoadResult = StatusState | { status: "expired" }
-
-const isDown = (outcome: GateOutcome<unknown>) =>
-  outcome.kind === "refused" && outcome.code === "supervisor_unavailable"
-
-/** Reads the stack, then the checks and the login item when the supervisor answers. */
-export async function loadStatus(signal?: AbortSignal): Promise<LoadResult> {
-  const stack = await callGate("/admin/stack", validateGateAdminStack, {
+export async function loadLoginItem(
+  signal: AbortSignal
+): Promise<LoginItemState> {
+  const login = await callGate("/admin/login-item", validateStackLoginItem, {
     signal,
   })
-  if (stack.kind === "unreachable") return { status: "unreachable" }
-  if (stack.kind === "expired") return { status: "expired" }
-  if (stack.kind !== "ok") return { status: "error" }
-  if (stack.value.supervisor === "unavailable") return { status: "down" }
-  const processes = stack.value.jobs.processes
-  const [doctor, login] = await Promise.all([
-    callGate("/admin/doctor", validateStackDoctorReport, { signal }),
-    callGate("/admin/login-item", validateStackLoginItem, { signal }),
-  ])
-  if (doctor.kind === "expired" || login.kind === "expired")
-    return { status: "expired" }
-  if (isDown(doctor) || isDown(login)) return { status: "down" }
-  return {
-    status: "ready",
-    processes,
-    checks:
-      doctor.kind === "ok"
-        ? { kind: "ready", checks: doctor.value.checks }
-        : { kind: "failed" },
-    loginItem:
-      login.kind === "ok"
-        ? { kind: "ready", enabled: login.value.enabled }
-        : login.kind === "refused" && login.code === "unsupported_platform"
-          ? { kind: "unsupported" }
-          : { kind: "failed" },
-  }
-}
-
-/** Re-reads only the stack's processes, for the poll while a job runs. */
-export async function loadProcesses(
-  signal?: AbortSignal
-): Promise<readonly StackProcess[] | undefined> {
-  const stack = await callGate("/admin/stack", validateGateAdminStack, {
-    signal,
-  })
-  return stack.kind === "ok" && stack.value.supervisor === "available"
-    ? stack.value.jobs.processes
-    : undefined
+  if (login.kind === "ok")
+    return { kind: "ready", enabled: login.value.enabled }
+  return login.kind === "refused" && login.code === "unsupported_platform"
+    ? { kind: "unsupported" }
+    : { kind: "failed" }
 }
 
 export function requestJob(
@@ -137,7 +101,7 @@ const PARTICIPLE: Record<StackVerb, string> = {
   restart: "Restarting",
 }
 
-/** "Restarting Core and AI model…" */
+/** "Restarting AI on this Mac…" */
 export function actingMessage(
   verb: StackVerb,
   names: readonly ControlledPart[]
@@ -156,19 +120,9 @@ export function actable(
   )
 }
 
-/** "Starting Core and AI model…" while the supervisor reports parts on their way, else undefined. */
-export function transitMessage(
-  processes: readonly StackProcess[]
-): string | undefined {
-  const parts = (["starting", "stopping"] as const).flatMap((state) => {
-    const names = processes.filter((p) => p.state === state).map((p) => p.name)
-    if (names.length === 0) return []
-    return [
-      `${state === "starting" ? "Starting" : "Stopping"} ${partList(names)}…`,
-    ]
-  })
-  return parts.length === 0 ? undefined : parts.join(" ")
-}
+/** On its way up or down, so it is read again soon. */
+export const moving = (part: StackProcess): boolean =>
+  part.state === "starting" || part.state === "stopping"
 
 /** Core and the model are both off: nothing is answered, read or sent until they are on. */
 export const isStopped = (processes: readonly StackProcess[]) =>
@@ -176,49 +130,37 @@ export const isStopped = (processes: readonly StackProcess[]) =>
 
 export const STATE_LABEL: Record<StackProcess["state"], string> = {
   running: "Running",
-  starting: "Starting",
-  stopping: "Stopping",
+  starting: "Starting…",
+  stopping: "Stopping…",
   stopped: "Off",
-  unavailable: "Unavailable",
+  unavailable: "Not set up",
 }
 
-/** "11 OK · 1 warning · 1 failed", leaving out any count of zero. */
-export function checksSummary(checks: readonly StackCheck[]): string {
-  const count = (status: StackCheck["status"]) =>
-    checks.filter((c) => c.status === status).length
-  const ok = count("ok")
-  const warn = count("warn")
-  const fail = count("fail")
-  const parts = [
-    ok > 0 ? `${ok} OK` : undefined,
-    warn > 0 ? `${warn} ${warn === 1 ? "warning" : "warnings"}` : undefined,
-    fail > 0 ? `${fail} failed` : undefined,
-  ].filter((part) => part !== undefined)
-  return parts.length === 0 ? "No checks" : parts.join(" · ")
+/** "All parts are running", or how many are not. */
+export function partsLine(processes: readonly StackProcess[]): string {
+  const away = processes.filter(({ state }) => state !== "running")
+  const [only] = away
+  if (only === undefined) return "All parts are running"
+  if (away.length > 1) return `${String(away.length)} parts are not running`
+  const state = {
+    running: "is running",
+    starting: "is starting",
+    stopping: "is stopping",
+    stopped: "is off",
+    unavailable: "is not set up",
+  }[only.state]
+  return `${PART_NAMES[only.name]} ${state}`
 }
 
-/** Failures first, then warnings, each in the order the supervisor listed them; OK checks apart. */
-export function splitChecks(checks: readonly StackCheck[]): {
-  issues: readonly StackCheck[]
-  ok: readonly StackCheck[]
-} {
-  return {
-    issues: [
-      ...checks.filter((c) => c.status === "fail"),
-      ...checks.filter((c) => c.status === "warn"),
-    ],
-    ok: checks.filter((c) => c.status === "ok"),
-  }
-}
-
-/** The message for a Start, Stop or Restart the gate refused. */
+/** The message for a part the gate would not turn on or off. */
 export function jobRefusal(
   verb: StackVerb,
   names: readonly ControlledPart[],
   code: string
 ): string {
+  if (code === "unreachable") return "eido did not answer. Nothing changed."
   if (code === "busy") return "Something else is starting or stopping."
-  if (code === "stack_not_running") return "eido's gate is not running."
+  if (code === "stack_not_running") return "eido is not running on the Mac."
   if (code === "supervisor_unavailable")
     return "eido cannot start or stop its parts right now."
   return `Could not ${verb} ${partList(names)}.`
@@ -226,26 +168,36 @@ export function jobRefusal(
 
 /**
  * The card's title: the worst of what its rows show. Null, the usual title, while everything read
- * so far is well but the backup or the record is not read yet or could not be.
+ * so far is well but the parts, the backup or the record are not read yet or could not be.
  */
 export function healthTitle(
-  status: Extract<StatusState, { status: "ready" }>,
+  setup: GateSetup,
+  processes: readonly StackProcess[] | undefined,
   record: { backup?: BackupStatus; chain?: ChainStatus }
 ): string | null {
-  if (status.processes.some((p) => p.state !== "running"))
-    return "Part of eido is off"
-  const { checks } = status
+  // A part that was never set up is not off: it is one of the things that need a look.
   if (
-    checks.kind === "failed" ||
-    checks.checks.some((check) => check.status === "fail") ||
-    (record.backup !== undefined && record.backup.status !== "fresh") ||
+    setup.mac === "not-answering" ||
+    processes?.some(
+      ({ state }) => state !== "running" && state !== "unavailable"
+    )
+  )
+    return "Part of eido is off"
+  // The doctor knows whether a backup is asked for at all, so only a stale one counts here.
+  if (
+    setup.problems.some(({ level }) => level === "stop") ||
+    record.backup?.status === "stale" ||
     record.chain?.ok === false
   )
     return "eido needs a look"
-  const waiting = checks.checks.filter((check) => check.status === "warn")
-  if (waiting.length > 0)
-    return `eido works, with ${String(waiting.length)} ${waiting.length === 1 ? "thing" : "things"} to look at`
-  return record.backup === undefined || record.chain === undefined
+  const waiting = setup.problems.filter(({ level }) => level === "warn").length
+  if (waiting > 0)
+    return `eido works, with ${count(waiting, "thing").toLowerCase()} to look at`
+  if (processes?.some(({ state }) => state === "unavailable"))
+    return "eido needs a look"
+  return processes === undefined ||
+    record.backup === undefined ||
+    record.chain === undefined
     ? null
     : "eido is healthy"
 }

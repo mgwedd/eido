@@ -97,6 +97,7 @@ function ActionControl({
   control,
   ask,
   onChoose,
+  onSetUp,
   onNames,
   onSending,
   onAgain,
@@ -104,6 +105,7 @@ function ActionControl({
   control: SetupAction["control"]
   ask: AskState
   onChoose: () => void
+  onSetUp: () => void
 } & SetupHandlers) {
   const busy = ask === "asking"
   const press = (label: string, waiting: string, onClick: () => void) => (
@@ -127,6 +129,8 @@ function ActionControl({
           {press("Check again", "Checking…", onAgain)}
         </>
       )
+    case "guide":
+      return press("Set it up", "Set it up", onSetUp)
     case "again":
       return press("Check again", "Checking…", onAgain)
     case "choose":
@@ -147,6 +151,7 @@ function NextStep({
   action: SetupAction
   ask: AskState
   onChoose: () => void
+  onSetUp: () => void
   onSkipNames: () => void
 } & SetupHandlers) {
   return (
@@ -204,6 +209,7 @@ export function MessagesSetup({
   brought,
   size,
   onChoose,
+  onSetUp,
   ...handlers
 }: {
   state: SetupState
@@ -213,6 +219,8 @@ export function MessagesSetup({
   /** At full size whom eido reads stands under it, so it has no line here. */
   size: ThingSize
   onChoose: () => void
+  /** Opens the guided setup at texts, for the steps that are only there. */
+  onSetUp: () => void
 } & SetupHandlers) {
   const [namesSkipped, setNamesSkipped] = React.useState(false)
   if (state.status === "loading")
@@ -250,6 +258,7 @@ export function MessagesSetup({
             action={next}
             ask={ask}
             onChoose={onChoose}
+            onSetUp={onSetUp}
             onSkipNames={() => setNamesSkipped(true)}
             {...handlers}
           />

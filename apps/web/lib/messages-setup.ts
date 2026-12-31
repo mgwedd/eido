@@ -62,6 +62,8 @@ export type SetupAction = {
   text: string
   control:
     | { kind: "command"; command: string }
+    /** A step of the guided setup, which says how it is done. It is said nowhere else. */
+    | { kind: "guide" }
     | { kind: "again" }
     | { kind: "names" }
     | { kind: "choose" }
@@ -79,6 +81,7 @@ export const NAMES_QUESTION =
 
 const READER = { step: "reader", label: "Messages reader" } as const
 const AGAIN = { kind: "again" } as const
+const GUIDE = { kind: "guide" } as const
 
 const READER_FIX: Readonly<
   Record<Exclude<GateMessagesSetup["reader"], "ready">, SetupAction>
@@ -87,8 +90,8 @@ const READER_FIX: Readonly<
     ...READER,
     detail: "Not installed",
     mark: "waits",
-    text: FOLDER,
-    control: { kind: "command", command: INSTALL },
+    text: "eido reads no texts until the reader is on the Mac.",
+    control: GUIDE,
   },
   not_running: {
     ...READER,
@@ -109,8 +112,8 @@ const READER_FIX: Readonly<
     label: "Full Disk Access",
     detail: "Off",
     mark: "waits",
-    text: "On the Mac, open System Settings › Privacy & Security › Full Disk Access and turn on eido-messages-reader.",
-    control: AGAIN,
+    text: "eido reads no texts until the reader has Full Disk Access.",
+    control: GUIDE,
   },
   unknown_layout: {
     ...READER,

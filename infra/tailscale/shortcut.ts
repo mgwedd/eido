@@ -143,6 +143,14 @@ export function parseNodeStatus(text: string): NodeStatus | undefined {
   }
 }
 
+/** Homebrew's `tailscale`, by its opt path, or undefined when it is not installed. */
+export const installedCli = (
+  exists: (path: string) => boolean
+): string | undefined =>
+  BREW_PREFIXES.map((prefix) => `${prefix}/opt/tailscale/bin/tailscale`).find(
+    exists
+  )
+
 /** Homebrew's binaries by their opt path, which works while the formula is unlinked. */
 function brewBinaries(deps: Deps): { cli: string; daemon: string } {
   for (const prefix of BREW_PREFIXES) {

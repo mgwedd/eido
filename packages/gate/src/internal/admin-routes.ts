@@ -13,15 +13,14 @@ import {
 import type { SupervisorClient } from "./supervisor-client"
 
 // The admin routes (#659, ADR 0009 Decisions 4 to 6): the phone listener relays the stack
-// supervisor's doctor, jobs and models over its owner-only socket. Reads and stopping need the
-// session; start, restart, and choosing or fetching a model need a step-up (the route table in
+// supervisor's jobs and models over its owner-only socket. Reads and stopping need the session;
+// start, restart, and choosing or fetching a model need a step-up (the route table in
 // phone-routes.ts gives each its tier). Start at login (#664), on macOS only, is turned off with
 // the session and on with a step-up. The gate adds nothing to what the supervisor answers and
 // passes on no supervisor text it has not schema-checked.
 
 export type AdminPath =
   | "/admin/stack"
-  | "/admin/doctor"
   | "/admin/stack/start"
   | "/admin/stack/stop"
   | "/admin/stack/restart"
@@ -32,7 +31,8 @@ export type AdminPath =
 
 type Body = { ok: true; value: unknown } | { ok: false; reply: Reply }
 
-const UNAVAILABLE = apiError(
+/** The reply when no supervisor answers, or the gate runs outside the stack. */
+export const SUPERVISOR_UNAVAILABLE = apiError(
   503,
   "supervisor_unavailable",
   "the stack supervisor is not answering"
@@ -40,7 +40,7 @@ const UNAVAILABLE = apiError(
 
 /** The gate's reply for a supervisor failure. Its message never carries supervisor text. */
 export function supervisorFailure(error: unknown): Reply {
-  if (error instanceof SupervisorUnavailableError) return UNAVAILABLE
+  if (error instanceof SupervisorUnavailableError) return SUPERVISOR_UNAVAILABLE
   if (!(error instanceof SupervisorRequestError)) throw error
   switch (error.code) {
     case "not_found":
@@ -55,6 +55,10 @@ export function supervisorFailure(error: unknown): Reply {
         "stack_not_running",
         "core and llama are not running"
       )
+    case "stale_settings":
+      return apiError(409, "invalid_request", "that has changed meanwhile")
+    case "unavailable":
+      return apiError(503, "unavailable", "something it needs does not answer")
     case "unsupported":
       return apiError(
         501,
@@ -109,13 +113,11 @@ export async function adminRoute(
     // No socket configured: the gate runs outside the stack, so there is nothing to relay.
     return path === "/admin/stack"
       ? { status: 200, body: { supervisor: "unavailable" } }
-      : UNAVAILABLE
+      : SUPERVISOR_UNAVAILABLE
   }
   switch (path) {
     case "/admin/stack":
       return stackStatus(supervisor)
-    case "/admin/doctor":
-      return relay(() => supervisor.doctor(), 200)
     case "/admin/models":
       return relay(() => supervisor.models(), 200)
     case "/admin/models/:id/use":

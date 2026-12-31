@@ -88,6 +88,18 @@ describe("a routine with a time", () => {
     expect(slots()).toEqual(["2027-02-05 0"])
   })
 
+  test("missed while eido was stopped, as for an update, runs once after the start", async () => {
+    gate.routines = [inForce(routine({ when: DAILY }))]
+    const before = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
+    await before.settled()
+    before.s.stop()
+    // Another process, after the time of two more days had passed.
+    const after = scheduled(db, gate, "2027-02-03T18:00:00.000Z")
+    await after.settled()
+    expect(slots()).toEqual(["2027-02-01 0", "2027-02-03 0"])
+    expect(runsOf(db)[0]).toMatchObject({ slot: "2027-02-03", late: true })
+  })
+
   test("a few minutes late is not missed", async () => {
     gate.routines = [inForce(routine({ when: { ...DAILY, missed: "skip" } }))]
     const h = scheduled(db, gate, "2027-02-04T14:14:00.000Z")

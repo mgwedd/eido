@@ -149,7 +149,6 @@ function supervisorWith(
 ): SupervisorClient {
   const unexpected = () => Promise.reject(new Error("unexpected call"))
   return {
-    doctor: unexpected,
     jobs: unexpected,
     start: unexpected,
     stop: unexpected,
@@ -161,6 +160,15 @@ function supervisorWith(
     writeSettings: unexpected,
     loginItem: unexpected,
     setLoginItem: unexpected,
+    update: unexpected,
+    lookForUpdate: unexpected,
+    offerUpdateAgain: unexpected,
+    updateSeen: unexpected,
+    startUpdate: unexpected,
+    setup: unexpected,
+    recordSetup: unexpected,
+    changeSettings: unexpected,
+    repair: unexpected,
   }
 }
 

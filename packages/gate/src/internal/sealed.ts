@@ -80,13 +80,14 @@ const BROKEN = new Set([11, 26])
 class BrokenFile extends Error {}
 
 function prepareFile(db: DatabaseSync, tables: string): void {
-  // Deleted pages are overwritten, and no log file keeps an older copy of them.
-  db.exec("PRAGMA secure_delete = ON")
-  db.exec("PRAGMA journal_mode = DELETE")
+  // Asked before anything is written: the journal mode is kept in the file.
   const version = Number(
     db.prepare("PRAGMA user_version").get()?.["user_version"] ?? 0
   )
   if (version > 1) throw new Error("a newer eido wrote this file")
+  // Deleted pages are overwritten, and no log file keeps an older copy of them.
+  db.exec("PRAGMA secure_delete = ON")
+  db.exec("PRAGMA journal_mode = DELETE")
   if (version === 0)
     db.exec(`
     BEGIN IMMEDIATE;
@@ -115,6 +116,18 @@ const isBroken = (error: unknown): boolean =>
     "errcode" in error &&
     typeof error.errcode === "number" &&
     BROKEN.has(error.errcode & 0xff))
+
+/**
+ * An update's trial start (ADR 0029): opens the file and brings it up to this version, or throws.
+ * Nothing is swept, and a damaged file is left as it is: a live start puts a new one in its place.
+ */
+export function trySealedFile(path: string, tables: string): void {
+  try {
+    openFile(path, tables).close()
+  } catch (error) {
+    if (!isBroken(error)) throw error
+  }
+}
 
 /**
  * Opens the file that only the gate's user reads, with these tables when it is new. A damaged one

@@ -52,6 +52,7 @@ import { useReachability } from "@/components/reachability"
 import { RecoveryBanner } from "@/components/recovery-banner"
 import type { OnProposed } from "@/components/request-box"
 import { RetryRequest } from "@/components/retry-request"
+import { NoticeLine } from "@/components/setup/notice-line"
 import {
   ShortcutsProvider,
   useOpenLegend,
@@ -112,6 +113,7 @@ import { chatAddress, hashTarget } from "@/lib/old-addresses"
 import { readOpenCards, saveOpenCards, setChatPlace } from "@/lib/open-cards"
 import { REQUEST_MAX_LENGTH } from "@/lib/proposals"
 import { badgeText, type QueueCount } from "@/lib/queue/badge"
+import { firstCard, setupWasShown } from "@/lib/setup/first-card"
 import { serviceWorkers } from "@/lib/service-worker"
 import { ASK_INPUT_ID, isDialogOpen } from "@/lib/shortcuts"
 import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
@@ -692,11 +694,19 @@ export function AskView() {
     anyIs(settings, "signing")
   useReloadAfterUpdate(busy)
 
-  /** Puts a card at the end of the conversation, or over it at full size. */
+  /**
+   * Puts a card at the end of the conversation, or over it at full size. What waits is counted
+   * again, unless it was `counted` just now, as when the chat itself opens.
+   */
   function open(
     kind: ThingKind,
     params: ThingParams = {},
-    options: { full?: boolean; said?: string; unasked?: boolean } = {}
+    options: {
+      full?: boolean
+      said?: string
+      unasked?: boolean
+      counted?: boolean
+    } = {}
   ) {
     if (!canOpen(kind, devPanel)) return
     dispatch({
@@ -709,7 +719,7 @@ export function AskView() {
       unasked: options.unasked,
       elsewhere: inCard.current,
     })
-    recount()
+    if (options.counted !== true) recount()
   }
 
   // The browser's history follows the full-size card: a new entry when one opens, so Back closes it.
@@ -748,6 +758,11 @@ export function AskView() {
   // cards back from this tab instead of opening the same one again.
   const search = useSearchParams()?.toString()
   const started = React.useRef(false)
+  /** Unless the owner opened or asked something while the Mac was answering. */
+  const openFirst = React.useEffectEvent((kind: ThingKind) => {
+    if (log.entries.length === 0 && log.thread === MAIN_THREAD_ID)
+      open(kind, {}, { unasked: true, counted: true })
+  })
   const readChatAddress = React.useEffectEvent(() => {
     const first = !started.current
     started.current = true
@@ -761,8 +776,10 @@ export function AskView() {
         cards,
         full: fullSizeIn(window.history.state),
       })
-      if (thing === null && wanted === null && cards.length === 0)
-        open("day", {}, { unasked: true })
+      if (thing === null && wanted === null && cards.length === 0) {
+        if (setupWasShown()) open("day", {}, { unasked: true })
+        else void firstCard().then(openFirst)
+      }
     }
     if (window.location.search !== "" || window.location.hash !== "")
       cleanAddress()
@@ -1241,6 +1258,7 @@ export function AskView() {
               <ChatHeader onEverything={() => setEverything(true)} />
               <ConnectionBanner />
               <RecoveryBanner open={activeCard(log)?.kind === "recovery"} />
+              <NoticeLine active={activeCard(log)?.kind} />
               <AskScreen
                 log={log}
                 thread={thread}
