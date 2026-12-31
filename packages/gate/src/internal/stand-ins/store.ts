@@ -10,7 +10,13 @@ import {
 } from "@eido/schemas"
 import type { GateStandIns } from "@eido/schemas"
 import { canonicalize } from "../canonical"
-import { openSealedFile, seal, sealingKey, unseal } from "../sealed"
+import {
+  openSealedFile,
+  seal,
+  sealingKey,
+  trySealedFile,
+  unseal,
+} from "../sealed"
 import { atomically } from "../transaction"
 import type { Vault, VaultKey } from "../vault/vault"
 import { MOST_NAME } from "./types"
@@ -29,7 +35,7 @@ const MOST_ADDRESS = 254
 /** The proposals whose texts are kept as a reader wrote them; an older one reads [hidden]. */
 export const MOST_WROTE = 2_000
 
-const KEY: VaultKey = {
+export const STAND_INS_KEY: VaultKey = {
   connector: "eido-stand-ins",
   kind: "api_key",
   client: "none",
@@ -47,6 +53,8 @@ export type StandIns = {
    * that fails. With no reader yet there is nothing to do.
    */
   reset(record: () => void): void
+  /** Whether anybody is behind a stand-in, so that the old key is needed. Says nothing else. */
+  holds(): boolean
   close(): void
 }
 
@@ -144,6 +152,11 @@ function wantedIn(find: string) {
     (person.address?.includes(address) ?? false)
 }
 
+/** An update's trial start (ADR 0029): see `trySealedFile`. */
+export function tryStandInsFile(path: string): void {
+  trySealedFile(path, tables(0))
+}
+
 export function openStandIns(options: {
   path: string
   vault: Vault
@@ -158,11 +171,9 @@ export function openStandIns(options: {
 
   // The key may be gone for good. Then only starting over helps: it leaves nobody to lose, and the
   // next read makes a new one.
-  const key = sealingKey(
-    options.vault,
-    KEY,
-    () => db.prepare("SELECT 1 FROM people LIMIT 1").get() !== undefined
-  )
+  const holds = () =>
+    db.prepare("SELECT 1 FROM people LIMIT 1").get() !== undefined
+  const key = sealingKey(options.vault, STAND_INS_KEY, holds)
   const keys = async (): Promise<Keys> => {
     const secret = await key()
     const from = (use: string) =>
@@ -368,6 +379,7 @@ export function openStandIns(options: {
         record()
       })
     },
+    holds,
     close: () => {
       db.close()
     },

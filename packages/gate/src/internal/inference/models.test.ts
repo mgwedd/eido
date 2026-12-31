@@ -8,6 +8,7 @@ import type { GateInferenceCapabilities, InferenceVendor } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { guardedGate } from "../access/guarded.test-support"
 import type { GuardedGate } from "../access/guarded.test-support"
+import type { VendorAnswer } from "../health/seen"
 import type { GateRequest, Reply } from "../http"
 import { auditRows } from "../test-fixtures"
 import { oldRoutes } from "./ended"
@@ -95,6 +96,23 @@ describe("the model of each provider", () => {
       { actor: "owner", target: "openai" },
       { actor: "owner", target: "openai" },
     ])
+  })
+
+  it("starts with a clean slate for the doctor, of that provider alone", async () => {
+    const vendors = new Map<InferenceVendor, VendorAnswer>([
+      ["openai", "no_such_model"],
+      ["gemini", "failed"],
+    ])
+    await setInferenceModel(
+      posted({ vendor: "openai", model: "example-small" }),
+      {
+        db: gate.db,
+        vendorKey: () => Promise.resolve(KEY),
+        seen: { vendors },
+      },
+      () => Promise.resolve(Response.json({ data: [{ id: "example-small" }] }))
+    )
+    expect([...vendors]).toEqual([["gemini", "failed"]])
   })
 
   it.each([

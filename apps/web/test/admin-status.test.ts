@@ -1,35 +1,28 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
+import type { StackJobStatus } from "@eido/schemas"
 import {
   actable,
   actingMessage,
   healthTitle,
-  checksSummary,
+  inOrder,
+  isStopped,
   jobRefusal,
-  loadProcesses,
-  loadStatus,
+  loadLoginItem,
+  partList,
+  partsLine,
   requestJob,
   setLoginItem,
-  splitChecks,
-  transitMessage,
+  stopEffect,
 } from "../lib/admin/status"
-import {
-  doctorAllOk,
-  doctorMixed,
-  keychainLocked,
-  llamaOnly,
-  running,
-  stackAvailable,
-  stackUnavailable,
-  starting,
-  stopped,
-  stopping,
-} from "./fixtures/admin-status"
+import { llamaOnly, running, starting, stopped } from "./fixtures/admin-status"
 import {
   backupFresh,
+  backupNeverRun,
   backupStale,
   chainBroken,
   chainOk,
 } from "./fixtures/settings"
+import { problem, setup } from "./fixtures/setup"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -54,103 +47,20 @@ function route(table: Record<string, () => Response>) {
   return fetchMock
 }
 
-describe("loadStatus", () => {
-  test("reads the stack, the checks and the login item", async () => {
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => Response.json(doctorMixed),
-      "/admin/login-item": () => Response.json({ enabled: true }),
-    })
-    expect(await loadStatus()).toEqual({
-      status: "ready",
-      processes: running,
-      checks: { kind: "ready", checks: doctorMixed.checks },
-      loginItem: { kind: "ready", enabled: true },
-    })
-  })
+describe("loadLoginItem", () => {
+  const read = () => loadLoginItem(new AbortController().signal)
 
-  test("a supervisor that is down on the stack route is down, without reading the rest", async () => {
-    const fetchMock = route({
-      "/admin/stack": () => Response.json(stackUnavailable),
-    })
-    expect(await loadStatus()).toEqual({ status: "down" })
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  test("a supervisor that goes down between the reads is down", async () => {
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => apiError(503, "supervisor_unavailable"),
-      "/admin/login-item": () => apiError(503, "supervisor_unavailable"),
-    })
-    expect(await loadStatus()).toEqual({ status: "down" })
-  })
-
-  test("a platform without a login item reads as unsupported, checks still shown", async () => {
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => Response.json(doctorMixed),
-      "/admin/login-item": () => apiError(501, "unsupported_platform"),
-    })
-    const result = await loadStatus()
-    expect(result).toMatchObject({
-      status: "ready",
-      loginItem: { kind: "unsupported" },
-      checks: { kind: "ready" },
-    })
-  })
-
-  test("a failed doctor or login read is shown as failed in its own card", async () => {
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => apiError(502, "supervisor_failed"),
-      "/admin/login-item": () => apiError(502, "supervisor_failed"),
-    })
-    expect(await loadStatus()).toMatchObject({
-      status: "ready",
-      checks: { kind: "failed" },
-      loginItem: { kind: "failed" },
-    })
-  })
-
-  test("a gate that does not answer is unreachable", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.reject(new TypeError("network")))
-    )
-    expect(await loadStatus()).toEqual({ status: "unreachable" })
-  })
-
-  test("a 401 is expired, from the stack read and from a later read", async () => {
-    route({ "/admin/stack": () => apiError(401, "unauthenticated") })
-    expect(await loadStatus()).toEqual({ status: "expired" })
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => apiError(401, "unauthenticated"),
-      "/admin/login-item": () => Response.json({ enabled: false }),
-    })
-    expect(await loadStatus()).toEqual({ status: "expired" })
-  })
-
-  test("an error or a malformed stack answer is an error", async () => {
-    route({ "/admin/stack": () => apiError(500, "internal") })
-    expect(await loadStatus()).toEqual({ status: "error" })
-    route({ "/admin/stack": () => Response.json({ supervisor: "maybe" }) })
-    expect(await loadStatus()).toEqual({ status: "error" })
-  })
-})
-
-describe("loadProcesses", () => {
-  test("returns the processes while the supervisor answers", async () => {
-    route({ "/admin/stack": () => Response.json(stackAvailable(starting)) })
-    expect(await loadProcesses()).toEqual(starting)
-  })
-
-  test("returns nothing when the supervisor is down or the read fails", async () => {
-    route({ "/admin/stack": () => Response.json(stackUnavailable) })
-    expect(await loadProcesses()).toBeUndefined()
-    route({ "/admin/stack": () => apiError(500, "internal") })
-    expect(await loadProcesses()).toBeUndefined()
+  test.each([
+    [
+      () => Response.json({ enabled: true }),
+      { kind: "ready" as const, enabled: true },
+    ],
+    [() => apiError(501, "unsupported_platform"), { kind: "unsupported" }],
+    [() => apiError(502, "supervisor_failed"), { kind: "failed" }],
+    [() => Response.json({ enabled: "yes" }), { kind: "failed" }],
+  ])("%s", async (answer, item) => {
+    route({ "/admin/login-item": answer })
+    expect(await read()).toEqual(item)
   })
 })
 
@@ -182,26 +92,16 @@ describe("requests", () => {
   })
 })
 
-describe("messages", () => {
-  test("acting names the verb and the parts", () => {
-    expect(actingMessage("start", ["core"])).toBe("Starting Core…")
-    expect(actingMessage("stop", ["llama"])).toBe("Stopping AI model…")
-    expect(actingMessage("restart", ["core", "llama"])).toBe(
-      "Restarting Core and AI model…"
+describe("the words", () => {
+  test("one part goes by its name, more by their number", () => {
+    expect(partList(["core"])).toBe("Mail, calendar and files")
+    expect(partList(["core", "llama"])).toBe("2 parts")
+    expect(actingMessage("start", ["core"])).toBe(
+      "Starting Mail, calendar and files…"
     )
-  })
-
-  test("transit names only the parts on their way", () => {
-    expect(transitMessage(starting)).toBe("Starting Core and AI model…")
-    expect(transitMessage(stopping)).toBe("Stopping Core and AI model…")
-    expect(transitMessage(running)).toBeUndefined()
-    expect(transitMessage(stopped)).toBeUndefined()
-    expect(
-      transitMessage([
-        { name: "core", state: "starting", controllable: true },
-        { name: "llama", state: "stopping", controllable: true },
-      ])
-    ).toBe("Starting Core… Stopping AI model…")
+    expect(actingMessage("restart", ["core", "llama"])).toBe(
+      "Restarting 2 parts…"
+    )
   })
 
   test("refusals have their own words, others fall back to the verb and the part", () => {
@@ -209,14 +109,42 @@ describe("messages", () => {
       "Something else is starting or stopping."
     )
     expect(jobRefusal("start", ["core"], "stack_not_running")).toBe(
-      "eido's gate is not running."
+      "eido is not running on the Mac."
     )
     expect(jobRefusal("start", ["core"], "supervisor_unavailable")).toBe(
       "eido cannot start or stop its parts right now."
     )
-    expect(jobRefusal("restart", ["core", "llama"], "supervisor_failed")).toBe(
-      "Could not restart Core and AI model."
+    expect(jobRefusal("stop", ["core"], "unreachable")).toBe(
+      "eido did not answer. Nothing changed."
     )
+    expect(jobRefusal("restart", ["llama"], "supervisor_failed")).toBe(
+      "Could not restart AI on this Mac."
+    )
+  })
+
+  test("turning the model off costs less than turning the reader off", () => {
+    expect(stopEffect(["llama"])).not.toContain("sync")
+    expect(stopEffect(["core", "llama"])).toContain("no sync")
+  })
+
+  test("the line says what is not running, and counts from two", () => {
+    const only = (
+      name: "core" | "web",
+      state: StackJobStatus["processes"][number]["state"]
+    ) => partsLine([{ name, state, controllable: false }])
+    expect(partsLine(running)).toBe("All parts are running")
+    expect(partsLine(stopped)).toBe("2 parts are not running")
+    expect(only("web", "stopping")).toBe("This app is stopping")
+    expect(only("core", "stopped")).toBe("Mail, calendar and files is off")
+  })
+
+  test("the parts come in one order, whatever order the Mac lists them in", () => {
+    expect(inOrder([...running].reverse()).map(({ name }) => name)).toEqual([
+      "gate",
+      "web",
+      "core",
+      "llama",
+    ])
   })
 })
 
@@ -238,76 +166,61 @@ describe("what can be turned on or off", () => {
       ])
     ).toEqual(["llama"])
   })
+
+  test("only both parts off leave eido without any answer", () => {
+    expect(isStopped(stopped)).toBe(true)
+    expect(isStopped(llamaOnly)).toBe(false)
+  })
 })
 
 describe("the title", () => {
-  const status = (
-    processes = running,
-    checks = doctorAllOk.checks
-  ): Parameters<typeof healthTitle>[0] => ({
-    status: "ready",
-    processes,
-    checks: { kind: "ready", checks },
-    loginItem: { kind: "unsupported" },
-  })
+  const whole = { backup: backupFresh, chain: chainOk }
 
-  test("healthy needs every part on, no failed check, a fresh backup and a whole record", () => {
-    expect(healthTitle(status(), { backup: backupFresh, chain: chainOk })).toBe(
-      "eido is healthy"
+  test("healthy needs every part on, no problem, a backup that is not old and a whole record", () => {
+    expect(healthTitle(setup(), running, whole)).toBe("eido is healthy")
+    expect(healthTitle(setup(), stopped, whole)).toBe("Part of eido is off")
+    // A model that was never set up is something to do, not something that went off.
+    expect(healthTitle(setup(), llamaOnly, whole)).toBe("eido needs a look")
+    expect(
+      healthTitle(setup({ problems: [problem()] }), llamaOnly, whole)
+    ).toBe("eido works, with one thing to look at")
+    expect(healthTitle(setup({ mac: "not-answering" }), undefined, whole)).toBe(
+      "Part of eido is off"
     )
-    expect(healthTitle(status(llamaOnly), {})).toBe("Part of eido is off")
-    expect(healthTitle(status(running, doctorMixed.checks), {})).toBe(
+    expect(
+      healthTitle(setup({ problems: [problem({ level: "stop" })] }), running, {
+        ...whole,
+      })
+    ).toBe("eido needs a look")
+    expect(healthTitle(setup(), running, { backup: backupStale })).toBe(
       "eido needs a look"
     )
-    expect(healthTitle({ ...status(), checks: { kind: "failed" } }, {})).toBe(
-      "eido needs a look"
-    )
-    expect(healthTitle(status(), { backup: backupStale })).toBe(
-      "eido needs a look"
-    )
-    expect(healthTitle(status(), { chain: chainBroken })).toBe(
+    expect(healthTitle(setup(), running, { chain: chainBroken })).toBe(
       "eido needs a look"
     )
   })
 
   test("something that waits is in the title, so it never stands beside healthy", () => {
-    const record = { backup: backupFresh, chain: chainOk }
-    expect(healthTitle(status(running, [keychainLocked]), record)).toBe(
-      "eido works, with 1 thing to look at"
+    expect(healthTitle(setup({ problems: [problem()] }), running, whole)).toBe(
+      "eido works, with one thing to look at"
     )
     expect(
-      healthTitle(status(running, [keychainLocked, keychainLocked]), record)
-    ).toBe("eido works, with 2 things to look at")
+      healthTitle(setup({ problems: [problem(), problem()] }), running, whole)
+    ).toBe("eido works, with two things to look at")
   })
 
-  test("nothing is called healthy before the backup and the record are read", () => {
-    expect(healthTitle(status(), {})).toBeNull()
-    expect(healthTitle(status(), { backup: backupFresh })).toBeNull()
-    expect(healthTitle(status(), { chain: chainOk })).toBeNull()
-  })
-})
-
-describe("checks", () => {
-  test("the summary counts each status and leaves out zeros", () => {
-    expect(checksSummary(doctorMixed.checks)).toBe(
-      "3 OK · 2 warnings · 1 failed"
-    )
+  test("a note, or a backup nobody set up, does not make it unwell", () => {
     expect(
-      checksSummary(doctorMixed.checks.filter((c) => c.status === "warn"))
-    ).toBe("2 warnings")
-    expect(
-      checksSummary(doctorMixed.checks.filter((c) => c.id === "keychain"))
-    ).toBe("1 warning")
-    expect(checksSummary([])).toBe("No checks")
+      healthTitle(setup({ problems: [problem({ level: "note" })] }), running, {
+        backup: backupNeverRun,
+        chain: chainOk,
+      })
+    ).toBe("eido is healthy")
   })
 
-  test("failures come before warnings, each keeping its order, and OK checks are apart", () => {
-    const { issues, ok } = splitChecks(doctorMixed.checks)
-    expect(issues.map((c) => c.id)).toEqual([
-      "llama-health",
-      "keychain",
-      "tailscale",
-    ])
-    expect(ok.map((c) => c.id)).toEqual(["node", "vault", "ports"])
+  test("nothing is called healthy before the parts, the backup and the record are read", () => {
+    expect(healthTitle(setup(), undefined, whole)).toBeNull()
+    expect(healthTitle(setup(), running, { backup: backupFresh })).toBeNull()
+    expect(healthTitle(setup(), running, { chain: chainOk })).toBeNull()
   })
 })

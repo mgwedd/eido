@@ -8,6 +8,7 @@ import type {
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { canonicalize, payloadHash } from "../canonical"
+import { createSeen } from "../health/seen"
 import type { GateRequest, Reply } from "../http"
 import {
   auditRows,
@@ -56,6 +57,7 @@ let state: DriveRouteState
 let opened: DriveLink[]
 let fails: DriveFailure | undefined
 let closed: number
+let listing: typeof LISTING
 
 beforeEach(() => {
   env = setup()
@@ -63,6 +65,7 @@ beforeEach(() => {
   opened = []
   fails = undefined
   closed = 0
+  listing = LISTING
   const answer = <T>(link: DriveLink, value: T): Promise<T> => {
     opened.push(link)
     return fails === undefined
@@ -70,7 +73,7 @@ beforeEach(() => {
       : Promise.reject(new DriveError(fails))
   }
   const drive: DriveReader = {
-    list: (link) => answer(link, LISTING),
+    list: (link) => answer(link, listing),
     read: (link) => answer(link, "aGVsbG8="),
     close: () => {
       closed += 1
@@ -321,6 +324,40 @@ describe("a signed folder", () => {
       ["data-plane", "drive.read", "trips"],
       ["approver", "drive.list", "trips"],
     ])
+  })
+
+  it("keeps how the folder's last read went, and nothing of one file's trouble", async () => {
+    const seen = createSeen()
+    state.seen = seen
+    const list = () => data("list", { folder: "trips" })
+    await list()
+    expect(seen.drive.get("trips")).toEqual({
+      outcome: "ok",
+      times: 1,
+      partly: false,
+    })
+    fails = "unreadable"
+    await data("read", { folder: "trips", file: FILE.id })
+    expect(seen.drive.get("trips")?.outcome).toBe("ok")
+    fails = "reader_failed"
+    await list()
+    await list()
+    expect(seen.drive.get("trips")).toMatchObject({
+      outcome: "reader_failed",
+      times: 2,
+    })
+    fails = undefined
+    listing = { ...LISTING, unreadable: 1 }
+    await list()
+    await data("read", { folder: "trips", file: FILE.id })
+    // Reading a file well does not make the listing whole.
+    expect(seen.drive.get("trips")).toMatchObject({
+      outcome: "ok",
+      partly: true,
+    })
+    listing = LISTING
+    await list()
+    expect(seen.drive.get("trips")?.partly).toBe(false)
   })
 
   it("says in plain words why it could not be read, and audits that too", async () => {

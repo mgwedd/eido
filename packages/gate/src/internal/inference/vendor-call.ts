@@ -1,4 +1,5 @@
 import type { InferenceVendor } from "@eido/schemas"
+import type { VendorAnswer } from "../health/seen"
 import {
   HeadroomTimeout,
   HeadroomUnreachable,
@@ -31,7 +32,35 @@ type Exchange =
   | { kind: "error" }
 
 type Interpreted =
-  { ok: true; reply: VendorReply } | { ok: false; reason: FailureReason }
+  | { ok: true; reply: VendorReply }
+  | {
+      ok: false
+      reason: FailureReason
+      /** Set when only the owner can put it right with the vendor, or by picking another model. */
+      owner?: OwnerMustAct
+    }
+
+type OwnerMustAct = Exclude<VendorAnswer, "ok" | "failed">
+
+/**
+ * Whether a refusal is about the money behind the owner's key or the model they picked. The
+ * vendors say "no credit" differently: a 402, a 429 with `insufficient_quota`, or a 400 whose
+ * message names the credit balance. The text is only looked at for those words; it is never kept
+ * or logged.
+ */
+function ownerMustAct({
+  status,
+  text,
+}: Extract<Exchange, { kind: "reply" }>): OwnerMustAct | undefined {
+  if (
+    status === 402 ||
+    (status === 429 && text.includes("insufficient_quota")) ||
+    (status === 400 && text.includes("credit balance is too low"))
+  )
+    return "no_credit"
+  // The address of a request is fixed in code, so the model's name is all that can be unknown.
+  return status === 404 ? "no_such_model" : undefined
+}
 
 export type VendorOutcome = {
   result: Interpreted
@@ -109,7 +138,15 @@ export function bodyOf(
 
 function interpret(vendor: InferenceVendor, answer: Exchange): Interpreted {
   const read = bodyOf(answer)
-  if (!read.ok) return read
+  if (!read.ok) {
+    const owner =
+      read.reason === "key_refused"
+        ? read.reason
+        : answer.kind === "reply"
+          ? ownerMustAct(answer)
+          : undefined
+    return owner === undefined ? read : { ...read, owner }
+  }
   const reply = parseVendorReply(vendor, read.body)
   return reply === undefined
     ? { ok: false, reason: "invalid_reply" }

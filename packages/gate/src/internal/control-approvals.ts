@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateDecisionRequest } from "@eido/schemas"
 import { chainHolds } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
+import { checkControlAssertion } from "./control-assertion"
 import {
   approvalRefHash,
   controlChallenge,
@@ -15,14 +16,6 @@ import {
 import { apiError } from "./http"
 import type { Reply } from "./http"
 import { CHALLENGE_TTL_MS } from "./nonces"
-import {
-  assertionType,
-  checkCeremony,
-  fromBase64url,
-  parseAuthenticatorData,
-  parseClientData,
-  verifyAssertionSignature,
-} from "./webauthn"
 import type { WebAuthnConfig } from "./webauthn"
 
 export type ControlPurpose = "manifest.pin" | "policy.set"
@@ -199,53 +192,30 @@ export function withControlApproval<T>(
     if (Math.abs(age) > CHALLENGE_TTL_MS)
       throw new ControlApprovalStale("too old")
     const assertion = signed.assertion
-    const authBytes = fromBase64url(assertion.authenticatorData)
-    const clientBytes = fromBase64url(assertion.clientDataJSON)
-    const signature = fromBase64url(assertion.signature)
-    const auth =
-      authBytes === undefined ? undefined : parseAuthenticatorData(authBytes)
-    const client =
-      clientBytes === undefined ? undefined : parseClientData(clientBytes)
-    if (
-      authBytes === undefined ||
-      clientBytes === undefined ||
-      signature === undefined ||
-      auth === undefined ||
-      client === undefined ||
-      fromBase64url(assertion.credentialId) === undefined
-    )
-      return refused()
     const credential = db
       .prepare(
         "SELECT public_key, sign_count, revoked_at, kind FROM credentials WHERE credential_id = ?"
       )
       .get(assertion.credentialId)
-    if (
-      credential === undefined ||
-      credential["revoked_at"] !== null ||
-      checkCeremony(
-        authorization.config,
-        assertionType(credential["kind"]),
-        client,
-        auth
-      ) !== undefined
-    )
+    if (credential === undefined || credential["revoked_at"] !== null)
       return refused()
+    const checked = checkControlAssertion({
+      webAuthn: authorization.config,
+      purpose,
+      target,
+      payloadHash: hash,
+      approvalId: signed.id,
+      nonce: signed.nonce,
+      assertion,
+      credential: {
+        publicKey: String(credential["public_key"]),
+        kind: credential["kind"],
+      },
+    })
+    if (!checked.ok) return refused()
+    const { signCount } = checked
     const storedCount = Number(credential["sign_count"])
-    if (
-      !(
-        auth.signCount > storedCount ||
-        (storedCount === 0 && auth.signCount === 0)
-      ) ||
-      client.challenge !==
-        controlChallenge(purpose, target, signed.id, hash, signed.nonce) ||
-      !verifyAssertionSignature(
-        Buffer.from(String(credential["public_key"]), "base64url"),
-        authBytes,
-        clientBytes,
-        signature
-      )
-    )
+    if (!(signCount > storedCount || (storedCount === 0 && signCount === 0)))
       return refused()
     const credentialHash = hexDigest(assertion.credentialId)
     const signatureHash = hexDigest(assertion.signature)
@@ -256,14 +226,14 @@ export function withControlApproval<T>(
       payloadHash: hash,
       credentialHash,
       signatureHash,
-      signCount: auth.signCount,
+      signCount,
       nonce: signed.nonce,
     })
     const changed = db
       .prepare(
         "UPDATE credentials SET sign_count = ? WHERE credential_id = ? AND sign_count = ? AND revoked_at IS NULL"
       )
-      .run(auth.signCount, assertion.credentialId, storedCount)
+      .run(signCount, assertion.credentialId, storedCount)
     if (Number(changed.changes) !== 1) return refused()
     const outcome = mutate(approvalRef, signed.id)
     const consumed = db
@@ -275,7 +245,7 @@ export function withControlApproval<T>(
         approvalRef,
         credentialHash,
         signatureHash,
-        auth.signCount,
+        signCount,
         outcome.auditSeq,
         signed.id
       )
@@ -291,7 +261,7 @@ export function withControlApproval<T>(
       nonce: signed.nonce,
       approvalRefHash: approvalRef,
       credentialId: assertion.credentialId,
-      signCount: auth.signCount,
+      signCount,
       auditSeq: outcome.auditSeq,
       assertion: {
         authenticatorData: assertion.authenticatorData,

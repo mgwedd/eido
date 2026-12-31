@@ -11,10 +11,11 @@ import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
 import type { SendingCheck } from "../messages/sending-check"
-import type { AssistantSurface } from "@eido/schemas"
+import type { AssistantSurface, Fact } from "@eido/schemas"
 import type { CleanStore } from "../clean/store"
 import type { PassReaders } from "../pass/reader"
 import type { PassCommandStates } from "../pass/routes"
+import type { Seen } from "../health/seen"
 import type { DriveReader } from "../proton-drive/reader"
 import type { ConversationCheck } from "../conversation"
 import type { MailSorts } from "../mail-sort/run"
@@ -74,6 +75,10 @@ export type PhoneState = {
   passCommands?: PassCommandStates
   /** Reads the owner's signed Proton Drive folders (ADR 0022). */
   drive?: DriveReader
+  /** What the gate has met since it started, for the doctor (ADR 0029). */
+  seen?: Seen
+  /** The gate's facts and core's, for the guided setup and the doctor. */
+  facts?: () => Promise<readonly Fact[]>
   /** Who the stand-ins of hidden people stand for (ADR 0025); undefined without a gate vault. */
   standIns?: StandIns
   /** The text cleaner's saved way back; undefined without a gate vault to seal it. */

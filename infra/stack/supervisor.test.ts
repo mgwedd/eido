@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 import {
-  validateStackDoctorReport,
   validateStackError,
   validateStackJobStatus,
   validateStackModelList,
@@ -62,6 +61,15 @@ function setup(
       written.push({ path, text })
       w.files.set(path, text)
       h.files[path] = text
+    },
+    updates: {
+      handle: (method, path) =>
+        Promise.resolve(
+          method === "GET" && path === "/update"
+            ? { status: 200, body: "the update view" }
+            : undefined
+        ),
+      settled: () => Promise.resolve(),
     },
     log: (line) => log.push(line),
   }
@@ -412,7 +420,7 @@ describe("models", () => {
     expect(written).toEqual([
       {
         path: LLAMA_SETTINGS,
-        text: "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n",
+        text: "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n# END\n",
       },
     ])
     // The CLI's own non-atomic writer is never used.
@@ -621,7 +629,7 @@ describe("settings", () => {
       })
     )
     const next =
-      "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_WEB_PORT=9443\n"
+      "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_WEB_PORT=9443\n# END\n"
     expect(written).toEqual([{ path: SETTINGS, text: next }])
     expect(reply).toEqual({
       status: 200,
@@ -812,31 +820,44 @@ describe("start at login (#664)", () => {
   })
 })
 
-describe("GET /doctor", () => {
-  it("returns the quick checks in the report shape", async () => {
-    const { supervisor } = setup()
-    const reply = await supervisor.handle("GET", "/doctor", "")
-    expect(reply.status).toBe(200)
-    const checked = validateStackDoctorReport(reply.body)
-    if (!checked.ok) throw new Error(checked.errors.join("; "))
-    const ids = checked.value.checks.map((c) => c.id)
-    expect(ids).toContain("node")
-    expect(ids).toContain("keychain")
-    expect(ids).toContain("update")
-  })
-})
-
 describe("source", () => {
   it("never touches the vault, the control plane or the keychain", () => {
     for (const file of [
       "supervisor.ts",
       "supervisor-server.ts",
       "supervisor-main.ts",
+      "setup-routes.ts",
     ]) {
       const text = readFileSync(new URL(`./${file}`, import.meta.url), "utf8")
       expect(text).not.toMatch(
         /vault|eido-control|CONTROL_DB|gate-control|CONTROL_SOCKET|controlSocket|keychain/i
       )
     }
+  })
+})
+
+describe("the update card's routes", () => {
+  it("are answered by the update's own part, and nothing beside them", async () => {
+    const { supervisor } = setup()
+    expect(await supervisor.handle("GET", "/update", "")).toEqual({
+      status: 200,
+      body: "the update view",
+    })
+    for (const path of ["/update/install", "/update/start/", "/trial"])
+      expect((await supervisor.handle("POST", path, "{}")).status).toBe(404)
+  })
+
+  it("start, stop and restart are busy while an update runs", async () => {
+    const { supervisor, w } = setup({ stack: { updateTurn: "go" } })
+    for (const kind of ["start", "stop", "restart"]) {
+      const reply = await supervisor.handle(
+        "POST",
+        `/jobs/${kind}`,
+        JSON.stringify({ names: ["core"] })
+      )
+      expect(reply.status).toBe(409)
+      expect(errorOf(reply).error).toBe("busy")
+    }
+    expect(w.procs).toEqual([])
   })
 })

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 
+import { CREATE_SCRIPT, STORE_SCRIPT } from "./keychain-unlock.ts"
 import type { RunResult } from "./ports.ts"
 import {
   parseStackSettings,
-  SETTING_KEYS,
   type FileStat,
   type StackSettings,
 } from "./settings.ts"
@@ -23,9 +23,11 @@ function fake(
     platform?: SetupDeps["platform"]
     home?: string
     env?: SetupDeps["env"]
-    keychain?: "missing" | "locked" | "unlocked"
-    answers?: string[]
-    gitEmail?: string
+    keychain?: "missing" | "there"
+    /** The mode of the keychain that is there. */
+    mode?: number
+    /** A passphrase is stored for it. */
+    stored?: boolean
     interactiveCode?: number
   } = {}
 ) {
@@ -34,52 +36,41 @@ function fake(
   const modes: [string, number][] = []
   const dirs: string[] = []
   const interactive: Interactive[] = []
-  const questions: string[] = []
   const out: string[] = []
   const err: string[] = []
-  const answers = [...(options.answers ?? [])]
-  const keychain = options.keychain ?? "unlocked"
-  if (keychain !== "missing")
-    stats.set(KEYCHAIN, { isFile: true, mode: 0o100600, size: 1 })
+  if (options.keychain !== "missing")
+    stats.set(KEYCHAIN, {
+      isFile: true,
+      mode: options.mode ?? 0o100600,
+      size: 1,
+    })
   const deps: SetupDeps = {
     platform: options.platform ?? "darwin",
     env: options.env ?? {},
     home: options.home ?? "/home/u",
     exec: (command, args): Promise<RunResult> => {
-      const line = [command, ...args].join(" ")
-      if (line === `security show-keychain-info ${KEYCHAIN}`)
-        return Promise.resolve({
-          code: keychain === "locked" ? 36 : 0,
-          stdout: "",
-          stderr: "",
-        })
-      if (line === "git config user.email")
-        return Promise.resolve({
-          code: options.gitEmail === undefined ? 1 : 0,
-          stdout: options.gitEmail === undefined ? "" : `${options.gitEmail}\n`,
-          stderr: "",
-        })
-      return Promise.resolve({ code: 127, stdout: "", stderr: "" })
+      const asked = [command, ...args].join(" ")
+      const stored =
+        options.stored !== false &&
+        asked.startsWith("security find-generic-password ")
+      return Promise.resolve({ code: stored ? 0 : 44, stdout: "", stderr: "" })
     },
     interactive: (command, args, runOptions) => {
       interactive.push({ command, args, options: runOptions })
-      if (args[0] === "create-keychain")
-        stats.set(KEYCHAIN, { isFile: true, mode: 0o100644, size: 1 })
       return Promise.resolve(options.interactiveCode ?? 0)
-    },
-    ask: (question) => {
-      questions.push(question)
-      return Promise.resolve(answers.shift() ?? "")
     },
     files: {
       read: (path) => texts.get(path),
       stat: (path) => stats.get(path),
-      write: (path, text) => {
+      replace: (path, text) => {
         texts.set(path, text)
         stats.set(path, { isFile: true, mode: 0o100600, size: text.length })
       },
       ensurePrivateDir: (path) => dirs.push(path),
-      setMode: (path, mode) => modes.push([path, mode]),
+      setMode: (path, mode) => {
+        modes.push([path, mode])
+        stats.set(path, { isFile: true, mode: 0o100000 | mode, size: 1 })
+      },
     },
     out: (line) => out.push(line),
     err: (line) => err.push(line),
@@ -89,7 +80,6 @@ function fake(
   return {
     deps,
     interactive,
-    questions,
     modes,
     dirs,
     out,
@@ -99,47 +89,48 @@ function fake(
   }
 }
 
+/** The keychain's own folder, as realpath would say it. */
+const directoryOf = (path: string) => path.slice(0, path.lastIndexOf("/"))
+const scriptOf = ({ args }: Interactive) => args[2]
+
 describe("runSetup", () => {
-  it("creates and unlocks the keychain with the terminal, never passing a password", async () => {
+  it("creates the keychain at its own place, asking for the password in the terminal alone", async () => {
     const f = fake({ keychain: "missing" })
     expect(await runSetup(f.deps, PATH, {})).toBe(0)
-    expect(f.interactive).toEqual([
-      {
-        command: "security",
-        args: ["create-keychain", KEYCHAIN],
-        options: undefined,
-      },
-      {
-        command: "security",
-        args: ["unlock-keychain", KEYCHAIN],
-        options: undefined,
-      },
-    ])
     expect(f.dirs[0]).toBe("/home/u/Library/Keychains/eido")
-    expect(f.modes).toEqual([[KEYCHAIN, 0o600]])
-    expect(f.written().EIDO_GATE_KEYCHAIN_PATH).toBe(KEYCHAIN)
+    expect(f.interactive).toHaveLength(1)
+    expect(f.interactive.map(scriptOf)).toEqual([CREATE_SCRIPT])
+    expect(f.interactive[0]?.args).toContain(KEYCHAIN)
+    expect(f.written()).toEqual({ EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN })
+    expect(f.out[0]).toMatch(/Choose a new password/)
   })
 
-  it("unlocks an existing locked keychain and creates nothing", async () => {
-    const f = fake({ keychain: "locked" })
-    await runSetup(f.deps, PATH, {})
-    expect(f.interactive.map((i) => i.args)).toEqual([
-      ["unlock-keychain", KEYCHAIN],
-    ])
-  })
-
-  it("leaves an unlocked keychain alone", async () => {
+  it("asks nothing when eido opens its keychain by itself already", async () => {
     const f = fake()
-    await runSetup(f.deps, PATH, {})
+    expect(await runSetup(f.deps, PATH, {})).toBe(0)
     expect(f.interactive).toEqual([])
+    expect(f.modes).toEqual([])
   })
 
-  it("stops when security fails", async () => {
-    const f = fake({ keychain: "missing", interactiveCode: 1 })
-    expect(await runSetup(f.deps, PATH, {})).toBe(1)
-    expect(f.err).toEqual(["FAIL: security create-keychain did not finish"])
-    expect(f.texts.size).toBe(0)
+  it("makes an older keychain private and stores its password, once", async () => {
+    const f = fake({ mode: 0o100644, stored: false })
+    expect(await runSetup(f.deps, PATH, {}, directoryOf)).toBe(0)
+    expect(f.modes).toEqual([[KEYCHAIN, 0o600]])
+    expect(f.interactive.map(scriptOf)).toEqual([STORE_SCRIPT])
   })
+
+  it.each([
+    ["the keychain is not made", { keychain: "missing" as const }],
+    ["its password is not stored", { stored: false }],
+  ])(
+    "writes nothing when %s, and says it can go on",
+    async (_name, options) => {
+      const f = fake({ ...options, interactiveCode: 1 })
+      expect(await runSetup(f.deps, PATH, {}, directoryOf)).toBe(1)
+      expect(f.err).toEqual(["Run this again to go on from here."])
+      expect(f.texts.size).toBe(0)
+    }
+  )
 
   it("does not create a keychain at a custom path it was not asked to make", async () => {
     const f = fake({
@@ -148,140 +139,29 @@ describe("runSetup", () => {
     })
     expect(await runSetup(f.deps, PATH, {})).toBe(1)
     expect(f.interactive).toEqual([])
+    expect(f.err[0]).toContain("/elsewhere/k.keychain-db")
   })
 
-  it("asks for each unset setting, offering mailto: plus the owner address", async () => {
-    const f = fake({
-      gitEmail: "owner@example.invalid",
-      answers: [
-        "",
-        "send.example.invalid",
-        "read.example.invalid",
-        "drive.example.invalid",
-      ],
-    })
-    expect(await runSetup(f.deps, PATH, {})).toBe(0)
-    expect(f.questions).toEqual([
-      "EIDO_PUSH_VAPID_SUBJECT [mailto:owner@example.invalid]: ",
-      "EIDO_GMAIL_CLIENT_ID: ",
-      "EIDO_GMAIL_READ_CLIENT_ID: ",
-      "EIDO_DRIVE_CLIENT_ID: ",
-    ])
-    expect(f.written()).toEqual({
-      EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
-      EIDO_PUSH_VAPID_SUBJECT: "mailto:owner@example.invalid",
-      EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
-      EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
-      EIDO_DRIVE_CLIENT_ID: "drive.example.invalid",
-    })
-  })
-
-  it("skips what the environment or the file already sets, and keeps the file's keys", async () => {
-    const f = fake({
-      env: {
-        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
-        EIDO_PUSH_VAPID_SUBJECT: "mailto:a@example.invalid",
-        EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
-      },
-      answers: ["", ""],
-    })
+  it("keeps the file's keys, and does not write down what the environment sets", async () => {
+    const f = fake({ env: { EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN } })
     await runSetup(f.deps, PATH, {
       EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
       EIDO_WEB_PORT: "3001",
     })
-    expect(f.questions).toEqual([
-      "EIDO_GMAIL_READ_CLIENT_ID: ",
-      "EIDO_DRIVE_CLIENT_ID: ",
-    ])
-    expect(f.out).toContain("EIDO_GMAIL_READ_CLIENT_ID: left unset")
-    expect(f.out).toContain("EIDO_DRIVE_CLIENT_ID: left unset")
     expect(f.written()).toEqual({
       EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
       EIDO_WEB_PORT: "3001",
     })
   })
 
-  it("skips the Gmail and Drive client id prompts when EIDO_GOOGLE_CLIENT_ID is set in env, and says it covers them", async () => {
-    const f = fake({
-      env: {
-        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
-        EIDO_PUSH_VAPID_SUBJECT: "mailto:a@example.invalid",
-        EIDO_GOOGLE_CLIENT_ID: "google.example.invalid",
-      },
-      answers: [],
-    })
-    await runSetup(f.deps, PATH, {})
-    expect(f.questions).toEqual([])
-    expect(f.out).toContain(
-      "EIDO_DRIVE_CLIENT_ID: covered by EIDO_GOOGLE_CLIENT_ID"
-    )
-  })
-
-  it("skips the Drive prompt when EIDO_GOOGLE_CLIENT_ID is in stack.env, and writes no Drive client id", async () => {
-    const f = fake({
-      env: {
-        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
-        EIDO_PUSH_VAPID_SUBJECT: "mailto:a@example.invalid",
-      },
-      answers: [],
-    })
-    await runSetup(f.deps, PATH, {
-      EIDO_GOOGLE_CLIENT_ID: "google.example.invalid",
-    })
-    expect(f.questions).toEqual([])
-    expect(f.written()).not.toHaveProperty("EIDO_DRIVE_CLIENT_ID")
-  })
-
-  it("asks for the Drive client id alone when the Gmail ones are set", async () => {
-    const f = fake({
-      env: {
-        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
-        EIDO_PUSH_VAPID_SUBJECT: "mailto:a@example.invalid",
-        EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
-        EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
-      },
-      answers: ["drive.example.invalid"],
-    })
-    await runSetup(f.deps, PATH, {})
-    expect(f.questions).toEqual(["EIDO_DRIVE_CLIENT_ID: "])
-    expect(f.written().EIDO_DRIVE_CLIENT_ID).toBe("drive.example.invalid")
-  })
-
-  it("refuses an invalid answer and leaves the key unset", async () => {
-    const f = fake({ answers: ["not-a-contact", "", "", ""] })
-    await runSetup(f.deps, PATH, {})
-    expect(f.err).toEqual([
-      "EIDO_PUSH_VAPID_SUBJECT must be a mailto: address or an https: URL; left unset",
-    ])
-    expect(f.written()).not.toHaveProperty("EIDO_PUSH_VAPID_SUBJECT")
-  })
-
-  it("writes only allowlisted keys", async () => {
+  it("in split mode writes the settings alone", async () => {
     const f = fake({
       keychain: "missing",
-      gitEmail: "owner@example.invalid",
-      answers: [
-        "",
-        "a.example.invalid",
-        "b.example.invalid",
-        "c.example.invalid",
-      ],
+      env: { EIDO_STACK_PLANE: "split" },
     })
-    await runSetup(f.deps, PATH, {})
-    const keys: readonly string[] = SETTING_KEYS
-    const lines = (f.texts.get(PATH) ?? "")
-      .split("\n")
-      .filter((line) => line !== "" && !line.startsWith("#"))
-    expect(lines.map((line) => line.split("=")[0])).toEqual([
-      "EIDO_GATE_KEYCHAIN_PATH",
-      "EIDO_PUSH_VAPID_SUBJECT",
-      "EIDO_GMAIL_CLIENT_ID",
-      "EIDO_GMAIL_READ_CLIENT_ID",
-      "EIDO_DRIVE_CLIENT_ID",
-    ])
-    expect(lines.every((line) => keys.includes(line.split("=")[0] ?? ""))).toBe(
-      true
-    )
+    expect(await runSetup(f.deps, PATH, { EIDO_STACK_PLANE: "split" })).toBe(0)
+    expect(f.interactive).toEqual([])
+    expect(f.written()).toEqual({ EIDO_STACK_PLANE: "split" })
   })
 })
 
@@ -296,7 +176,6 @@ describe("runSetup off macOS", () => {
       platform: "win32",
       home: WIN_HOME,
       env: { LOCALAPPDATA: WIN_LOCAL },
-      answers: ["", "", "", ""],
     })
     expect(await runSetup(f.deps, WIN_PATH, {})).toBe(0)
     expect(f.interactive).toEqual([])
@@ -322,7 +201,6 @@ describe("runSetup off macOS", () => {
         EIDO_DEV_VAULT: "1",
         EIDO_GATE_VAULT_FILE: "D:\\vault.json",
       },
-      answers: ["", "", "", ""],
     })
     await runSetup(f.deps, WIN_PATH, {})
     expect(f.written(WIN_PATH)).toEqual({})
@@ -331,7 +209,7 @@ describe("runSetup off macOS", () => {
 
   it("uses the XDG data dir on Linux", async () => {
     const path = "/home/u/.local/share/eido-dev/stack.env"
-    const f = fake({ platform: "linux", answers: ["", "", "", ""] })
+    const f = fake({ platform: "linux" })
     await runSetup(f.deps, path, {})
     expect(f.written(path)).toEqual({
       EIDO_DEV_VAULT: "1",

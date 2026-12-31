@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WhatsNew",
+  "description": "One file in whats-new/: a change people notice, in plain words. Shown before an update is approved and after it is in.",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["new", "better", "fixed"]
+    }
+  },
+  "required": ["title", "text", "kind"],
+  "additionalProperties": false
+}

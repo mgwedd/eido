@@ -21,6 +21,7 @@ import {
   type GateLauncherInput,
 } from "./gate-launcher.ts"
 import type { DaemonSpec } from "./plane-base.ts"
+import { zshTests } from "../zsh.test-support.ts"
 
 const base: GateLauncherInput = {
   user: "_eidogate",
@@ -156,7 +157,7 @@ describe("launcherSteps", () => {
 
 // Runs the generated script under the real zsh, with fakes for security and chroot (which need
 // root) and a fake gate that records what it was given.
-describe.runIf(existsSync("/bin/zsh"))("the launcher under zsh", () => {
+describe.runIf(zshTests)("the launcher under zsh", () => {
   let dir = ""
   let cwd = ""
   let script = ""

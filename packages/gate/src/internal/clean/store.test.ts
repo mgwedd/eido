@@ -202,12 +202,15 @@ describe("opening the file", () => {
     expect(store.gone()).toMatchObject([{ letters: "WXV" }])
   })
 
-  it("leaves a file from a newer eido alone", () => {
+  it("writes nothing into a file from a newer eido", () => {
     store.close()
     const newer = new DatabaseSync(path)
+    newer.exec("PRAGMA journal_mode = WAL")
     newer.exec("PRAGMA user_version = 2")
     newer.close()
+    const before = readFileSync(path)
     expect(() => open()).toThrow("newer")
+    expect(readFileSync(path).equals(before)).toBe(true)
     const again = new DatabaseSync(path)
     again.exec("PRAGMA user_version = 1")
     again.close()

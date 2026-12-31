@@ -88,6 +88,8 @@ export type EnrolResult =
       ok: false
       reason: "offline" | "cancelled" | "rejected"
       message: string
+      /** Another code may help. */
+      needsCode?: true
     }
 
 const UNREADABLE = "eido's answer could not be read."
@@ -119,6 +121,19 @@ async function refusal(response: Response): Promise<EnrolResult> {
   return rejected(`eido could not do this (${response.status}).`)
 }
 
+/** The gate says nothing of why, so the words name every cause a person can do something about. */
+const CODE_REFUSED: EnrolResult = {
+  ok: false,
+  reason: "rejected",
+  message:
+    "That code did not work. It may be mistyped, already used or too old. Check it, or make a new one.",
+  needsCode: true,
+}
+
+/** A code of the wrong length is refused before it is looked up; to a person that is the same. */
+const refusesCode = ({ status }: Response): boolean =>
+  status === 400 || status === 403
+
 /**
  * Enrols this device: asks the gate for a challenge (this consumes nothing), creates the
  * passkey, and posts the registration with the code. Nothing is retried. The
@@ -133,6 +148,7 @@ export async function enrol(code: string, rpId: string): Promise<EnrolResult> {
   if (optionsResponse === null) {
     return { ok: false, reason: "offline", message: "" }
   }
+  if (refusesCode(optionsResponse)) return CODE_REFUSED
   if (!optionsResponse.ok) return refusal(optionsResponse)
   let options: GateEnrolOptions
   try {
@@ -170,6 +186,8 @@ export async function enrol(code: string, rpId: string): Promise<EnrolResult> {
     registration,
   })
   if (response === null) return { ok: false, reason: "offline", message: "" }
+  // It can run out, or be used on another device, while this one makes the passkey.
+  if (response.status === 403) return CODE_REFUSED
   if (!response.ok) return refusal(response)
   try {
     const parsed = validateGateEnrolled(await response.json())

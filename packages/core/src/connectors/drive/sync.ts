@@ -504,7 +504,7 @@ function remember(
 const forget = (db: DatabaseSync, id: string) =>
   db.prepare("DELETE FROM drive_files WHERE file_id = ?").run(id)
 
-function waitingFiles(db: DatabaseSync): number {
+export function waitingFiles(db: DatabaseSync): number {
   const row = db
     .prepare(
       "SELECT count(*) AS n FROM drive_files WHERE read_revision IS NOT revision"

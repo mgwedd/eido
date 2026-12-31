@@ -143,12 +143,6 @@ export function sessionUnavailable(connector: Connector): boolean {
   return connector.enabled && connector.unavailable === "session_unavailable"
 }
 
-export function healthLabel(connector: Connector): string {
-  if (!connector.enabled) return "Disabled"
-  if (sessionUnavailable(connector)) return "Unavailable"
-  return connector.health === "healthy" ? "Healthy" : "Paused"
-}
-
 /** The breaker follows the gate's health: healthy is closed, degraded backs off, open refuses reads. */
 export function breakerLabel(health: Health): string {
   return { healthy: "Closed", degraded: "Backing off", open: "Open" }[health]
@@ -209,18 +203,6 @@ export function isSetUp(
   connector: Connector | undefined
 ): connector is Connector {
   return connector !== undefined && connector.credentialStored !== false
-}
-
-/** "A, B and C come back when you sign in on the Mac."; null when no connector waits on the session. */
-export function sessionNotice(connectors: readonly Connector[]): string | null {
-  const names = connectors
-    .filter(sessionUnavailable)
-    .map((c) => displayName(c.name))
-  const last = names.at(-1)
-  if (last === undefined) return null
-  if (names.length === 1)
-    return `${last} comes back when you sign in on the Mac.`
-  return `${names.slice(0, -1).join(", ")} and ${last} come back when you sign in on the Mac.`
 }
 
 /** True for the calendar row while Bridge is not healthy: invitations wait. */
@@ -309,14 +291,4 @@ export async function loadSyncStatus(signal: AbortSignal): Promise<SyncStatus> {
   } catch {
     return []
   }
-}
-
-/** What a failed sync reads as, by the fixed code core reports. */
-export function syncFailureMessage(
-  reason: Extract<SyncOutcome, { outcome: "failed" }>["reason"]
-): string {
-  return {
-    entity_required: "Choose what these accounts count as.",
-    run_failed: "The last sync failed.",
-  }[reason]
 }

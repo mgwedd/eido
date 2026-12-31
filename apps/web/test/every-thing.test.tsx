@@ -18,7 +18,7 @@ import { listeningView } from "./fixtures/assistant-listening"
 import { chainOk, entry, intentRow } from "./fixtures/activity"
 import { modelList } from "./fixtures/admin-model"
 import { memory } from "./fixtures/memories"
-import { doctorMixed, running, stackAvailable } from "./fixtures/admin-status"
+import { running, stackAvailable } from "./fixtures/admin-status"
 import { listOf, mainListed } from "./fixtures/ask-threads"
 import { existingCollections, member } from "./fixtures/collections"
 import { connector, driveSet, passSet } from "./fixtures/connections"
@@ -52,6 +52,7 @@ import {
   deviceKey,
   revokedPasskey,
 } from "./fixtures/settings"
+import { fresh, offer, update } from "./fixtures/setup"
 import { AVERY, DANA, standIns } from "./fixtures/names"
 import { briefWith } from "./fixtures/today"
 import {
@@ -233,7 +234,8 @@ const ANSWERS: Answers = {
     passkeys: [activePasskey, currentPasskey, deviceKey, revokedPasskey],
   },
   "/api/gate/push/subscriptions": { subscriptions: [] },
-  "/api/gate/admin/doctor": doctorMixed,
+  "/api/gate/setup": fresh,
+  "/api/gate/update": update({ offer: offer() }),
   "/api/gate/admin/login-item": { enabled: true },
   "/api/gate/backup/status": backupFresh,
   "/dev/diagnostics": server({ gate: gateLog, core: coreLog, web: webLog }),
@@ -323,7 +325,9 @@ const SHOWS: Readonly<
   model: { shows: "Gemma 4 26B A4B" },
   devices: { shows: "iPhone app" },
   look: { shows: "Dark" },
-  health: { shows: "Core Running" },
+  setup: { shows: "Do phone" },
+  update: { shows: "A newer eido is ready" },
+  health: { shows: "Everything works", full: "Start at login" },
   dev: { shows: "Web, gate and core are answering." },
   recovery: { shows: "No recovery is under way" },
 }
@@ -435,7 +439,7 @@ const MORE: readonly [ThingKind, string][] = [
   ["model", "All models on your Mac"],
   ["devices", "Alerts, recovery and revoked keys"],
   ["look", "23 more shortcuts"],
-  ["health", "all checks and version"],
+  ["health", "Start at login and version"],
   ["dev", "Services, logs and config"],
 ]
 

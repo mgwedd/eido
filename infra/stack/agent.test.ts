@@ -31,6 +31,14 @@ describe("agentEnv", () => {
       })
     ).toEqual({ PATH: "/usr/bin" })
   })
+
+  it("leaves out what pnpm puts on the PATH for one checkout", () => {
+    expect(
+      agentEnv({
+        PATH: "/dev/eido/infra/node_modules/.bin:/dev/eido/node_modules/.bin/:/opt/bin:/usr/lib/node_modules/corepack/shims:/bin",
+      })
+    ).toEqual({ PATH: "/opt/bin:/usr/lib/node_modules/corepack/shims:/bin" })
+  })
 })
 
 describe("buildAgentPlist", () => {

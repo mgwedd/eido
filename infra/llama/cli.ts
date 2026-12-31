@@ -5,7 +5,7 @@
 //   fetch [--model ID] [--build-only]
 //                          download the pinned build and a profile's model (default: the active
 //                          one) from the lock's URLs, verify them, and install them; with
-//                          --build-only, the build alone (the model comes from the Admin page)
+//                          --build-only, the build alone (the model comes from the AI model card)
 //   list                   each profile: on disk or not, verified or not, added, default, active,
 //                          small
 //   add REPO FILE [--revision SHA] [--id ID] [--marker TEXT] [--kwargs JSON]
@@ -1124,7 +1124,7 @@ async function restoreSmall(
 function coreRestart(deps: Deps): string {
   return planeOf(stackEnv(deps)) === "split"
     ? 'run the plane plan again and apply it (infra/plane-split.md, "Update")'
-    : "restart core (Restart both on the health card, or pnpm stack:stop, then pnpm stack:prod --background)"
+    : "restart core (Restart both on the health card, or pnpm stack:reload)"
 }
 
 async function useSmall(deps: Deps, base: Base, id: string): Promise<number> {

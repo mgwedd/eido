@@ -2,12 +2,15 @@ import type {
   GateFileRoots,
   GatePassView,
   GateProtonDriveView,
+  SetupActionView,
 } from "@eido/schemas"
 import {
-  connectorProblem,
+  connectorTrouble,
+  connectorWorks,
   macOffline,
   unreachable,
-} from "@/lib/connector-problem"
+  type ConnectorStandings,
+} from "@/lib/connector-trouble"
 import {
   awaitsUpdate,
   catalogRows,
@@ -15,9 +18,7 @@ import {
   isBuiltIn,
   isSetUp,
   statusTime,
-  syncFailureMessage,
   type Connector,
-  type ConnectorsLoad,
   type SyncStatus,
 } from "@/lib/connectors"
 import type { ViewLoad } from "@/lib/owner-settings"
@@ -41,8 +42,12 @@ type Standing = {
   needsYou: boolean
   /** The word or time under its name in the graph. */
   status: string
-  /** What is wrong and what fixes it, in plain words. */
+  /** What is wrong and what it means, in plain words. */
   why?: string
+  /** What fixes it, where that is not on the connection's own card. */
+  fix?: SetupActionView
+  /** When eido tries again by itself. */
+  nextTry?: string
 }
 
 /** One node of the graph: a service, whatever number of gate connectors read it. */
@@ -57,7 +62,7 @@ export type Connection = Standing & {
 
 /** What the connections are read from. */
 export type ConnectionsData = {
-  gate: Extract<ConnectorsLoad, { status: "ready" }>
+  gate: Extract<ConnectorStandings, { status: "ready" }>
   sync: SyncStatus
   /** The signed folders, or null when they could not be read. */
   roots: GateFileRoots["roots"] | null
@@ -115,45 +120,34 @@ const works = (status: string): Standing => ({
   status,
 })
 
-/** Why Messages is not read, by what the gate's reader answers; ready says nothing. */
-const MESSAGES_REASONS: Readonly<
-  Record<NonNullable<ConnectionsData["gate"]["messagesReader"]>, string>
-> = {
-  not_configured: "The Messages reader is not installed on the Mac.",
-  unreachable: "The Messages reader on the Mac is not answering.",
-  no_full_disk_access:
-    "The Messages reader has no Full Disk Access on the Mac.",
-  ready: "",
-}
-
-/** How one connector stands, from the gate's row and core's last sync. */
+/** How one connector stands, from the gate's row and what the Mac says is wrong. */
 function connectorStanding(
   connector: Connector,
   { gate, sync }: ConnectionsData,
   now: Date,
   offline: boolean
 ): Standing {
-  const problem = connectorProblem(connector, now)
-  if (problem !== null)
-    // The line above the graph already says that the Mac is offline.
-    return offline && unreachable(connector)
-      ? stopped(undefined, false)
-      : stopped(`${problem.why} ${problem.step}`, problem.needsOwner)
-  if (
-    connector.name === "messages" &&
-    gate.messagesReader !== undefined &&
-    gate.messagesReader !== "ready"
+  const trouble = connectorTrouble(connector, gate.problems, now)
+  // Whose these accounts are is asked on this very card.
+  const asked = sync.some(
+    (last) =>
+      last.name === connector.name &&
+      last.outcome === "failed" &&
+      last.reason === "entity_required"
   )
-    return stopped(
-      MESSAGES_REASONS[gate.messagesReader],
-      gate.messagesReader === "no_full_disk_access"
-    )
+  if (asked && connectorWorks(connector)) return waits(trouble?.why)
+  if (trouble !== null) {
+    // The line above the graph already says that the Mac is offline.
+    if (offline && unreachable(connector)) return stopped(undefined, false)
+    const { why, needsOwner, fix, nextTry } = trouble
+    const onItsCard = fix?.kind === "open" && fix.thing === "connections"
+    return {
+      ...(connectorWorks(connector) ? waits(why) : stopped(why, needsOwner)),
+      ...(fix === undefined || onItsCard ? {} : { fix }),
+      ...(nextTry === undefined ? {} : { nextTry }),
+    }
+  }
   if (awaitsUpdate(connector)) return waits()
-  const last = sync.find((outcome) => outcome.name === connector.name)
-  if (last?.outcome === "failed")
-    return last.reason === "entity_required"
-      ? waits(syncFailureMessage(last.reason))
-      : stopped(syncFailureMessage(last.reason), false)
   return works(
     connector.lastSuccessAt === undefined
       ? "Working"
@@ -210,15 +204,6 @@ function driveStanding(load: ConnectionsData["drive"]): Standing {
   return works(count(settings.folders.length, "folder", "folders"))
 }
 
-/** What a service with no connector set up, or nothing to read, says. */
-function notConnected(id: string, { gate }: ConnectionsData): Standing {
-  const why =
-    id === "messages" && gate.messagesReader !== undefined
-      ? MESSAGES_REASONS[gate.messagesReader]
-      : ""
-  return why === "" ? NOT_CONNECTED : { ...NOT_CONNECTED, why }
-}
-
 /**
  * Every connection there is or could be, always in the same order: the built-in ones, Proton's two,
  * then any the gate reports that this app does not know.
@@ -242,7 +227,7 @@ export function connectionsFrom(
     const standing =
       connectors
         .map((connector) => connectorStanding(connector, data, now, offline))
-        .sort((a, b) => urgency(a) - urgency(b))[0] ?? notConnected(id, data)
+        .sort((a, b) => urgency(a) - urgency(b))[0] ?? NOT_CONNECTED
     const lastWorkedAt = connectors
       .flatMap(({ lastSuccessAt }) => lastSuccessAt ?? [])
       .sort()
