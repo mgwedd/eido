@@ -1140,7 +1140,8 @@ describe("the list of real names", () => {
     expect(opensAccess([after, before], [after], parties)).toBe(true)
   })
 
-  it("invariant: whatever the list was and becomes, opening is a name that shows and did not, or a group that stands for more", () => {
+  // Opening is also a group that comes to stand for more, which takes the passkey too.
+  it("invariant: whatever the list was and becomes, opening is a name that shows and did not", () => {
     const next = random(23)
     const pick = <T>(list: readonly T[]): T => {
       const one = list[next(list.length)]
