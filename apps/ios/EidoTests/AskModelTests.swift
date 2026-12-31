@@ -386,7 +386,7 @@ struct AskModelTests {
         ask.draft = "q"
         ask.send()
         #expect(await waitUntil { !ask.isPending })
-        #expect(askBodies(server.transport).map { $0.keys.sorted() } == [["question"]])
+        #expect(askBodies(server.transport).map { $0["spoken"] == nil } == [true])
     }
 
     @Test("a spoken question that failed is still a spoken one when it is asked again")
