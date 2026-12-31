@@ -557,7 +557,8 @@ export async function createRehearsal() {
     slowTailscale: (seconds: number) => {
       const path = join(bin, "tailscale")
       const text = readFileSync(path, "utf8").replace(/^sleep .*\n/m, "")
-      write(path, text.replace("\n", `\nsleep ${String(seconds)}\n`), 0o755)
+      // After its first line, which says what runs it.
+      write(path, text.replace(/^.*\n/, `$&sleep ${String(seconds)}\n`), 0o755)
     },
     /** The phase the journal of an update is in. */
     phase: (): string | undefined => {
