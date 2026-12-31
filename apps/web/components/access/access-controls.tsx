@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { EyeOff } from "lucide-react"
 
 import {
   ACCESS_HIDES,
@@ -8,8 +9,10 @@ import {
   actShort,
   actWords,
   HIDE_WORDS,
+  hideInWords,
   isModelParty,
   LEAST_TO_ASK,
+  seeInWords,
   seeWords,
   WHEN_WORDS,
   type AccessAct,
@@ -18,9 +21,11 @@ import {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Slider } from "@eido/ui/components/slider"
-import { Toggle } from "@eido/ui/components/toggle"
-import { cn } from "@eido/ui/lib/utils"
-import type { AccessSelection } from "@/components/access/access-graph"
+import {
+  ChoiceItems,
+  MenuRow,
+  TickItems,
+} from "@/components/access/access-menu"
 import { InfoTip } from "@/components/info-tip"
 import {
   actLimit,
@@ -30,7 +35,6 @@ import {
   placeOf,
   readLimit,
   resetPart,
-  sameLevel,
   setAct,
   setReading,
   setWhen,
@@ -38,7 +42,13 @@ import {
   whenLimit,
   type AccessPair,
 } from "@/lib/access/draft"
-import { isNamed } from "@/lib/access/sentence"
+import {
+  isNamed,
+  LAST_STOP,
+  moveTo,
+  stopIndex,
+  type ShownPair,
+} from "@/lib/access/sentence"
 
 /**
  * Puts edited rules in the draft. Edits with the same `hold` are one step to undo. `pair` is the
@@ -54,254 +64,243 @@ export type EditRules = (
 export const CHIP =
   "min-h-11 px-3.5 font-normal text-muted-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
 
-function isAct(value: number): value is AccessAct {
-  return value === 0 || value === 1 || value === 2
-}
+const ACTS = [0, 1, 2] as const satisfies readonly AccessAct[]
 
-/** Where a setting comes from when that is not the main dial, and the way back to it when it was set here. */
-function Source({
-  words,
-  own,
-  label,
-  onReset,
+const capital = (words: string): string =>
+  words.charAt(0).toUpperCase() + words.slice(1)
+
+/** How much gets through, as the bar of the cell made large enough to set by hand. */
+function Gets({
+  draft,
+  selection,
+  onEdit,
+  onRelease,
 }: {
-  /** Null when it is as the main dial says. */
-  words: string | null
-  own: boolean
-  label: string
-  onReset: () => void
+  draft: GateAccessRules
+  selection: ShownPair
+  onEdit: EditRules
+  onRelease: () => void
 }) {
-  if (words === null) return <div aria-hidden className="h-3" />
+  const id = React.useId()
+  /** The rules a drag began at. */
+  const from = React.useRef<GateAccessRules | null>(null)
+  const { area } = placeOf(draft, selection.thing, selection.area)
+  const { see, readFrom } = levelAt(
+    draft,
+    placeOf(draft, selection.thing, selection.area),
+    selection.party
+  )
+  const source = sourceWords(draft, readFrom, selection.thing)
+  const own = lineOf(draft, selection)?.see !== undefined
+  // A kind of sender anyone can be never gets more than there is without its rule.
+  const most = readLimit(draft, selection, selection.area)?.see ?? 100
   return (
-    <div className="flex min-h-11 items-center justify-between gap-2 text-xs text-muted-foreground">
-      <span>{words}</span>
-      {own ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="min-h-11"
-          aria-label={`Reset ${label}`}
-          onClick={onReset}
-        >
-          Reset
-        </Button>
-      ) : null}
+    <div className="border-b pb-2">
+      <div className="flex min-h-11 items-center gap-3 text-sm">
+        <span id={id} className="w-22 shrink-0 text-muted-foreground">
+          Gets
+        </span>
+        <span aria-hidden data-gets className="min-w-0 flex-1 font-medium">
+          {seeWords(see, area)}
+        </span>
+        {source === null ? null : (
+          <span className="text-xs text-muted-foreground">{source}</span>
+        )}
+        {own ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-mr-2 min-h-11"
+            aria-label={
+              isModelParty(selection.party)
+                ? "Reset what it gets, hides and when it’s asked"
+                : "Reset what it gets and hides"
+            }
+            onClick={() => onEdit(resetPart(draft, selection, "reading"))}
+          >
+            Reset
+          </Button>
+        ) : null}
+      </div>
+      <Slider
+        aria-labelledby={id}
+        valueText={seeWords(see, area)}
+        min={0}
+        max={LAST_STOP}
+        value={stopIndex(see)}
+        onValueChange={(to) => {
+          from.current ??= draft
+          onEdit(moveTo(from.current, selection, to), "gets")
+        }}
+        onValueCommitted={() => {
+          from.current = null
+          onRelease()
+        }}
+      />
+      <div
+        aria-hidden
+        className="flex justify-between text-xs text-muted-foreground"
+      >
+        <span>Nothing</span>
+        <span>
+          {most === 100 ? "Every word" : `At most ${seeInWords(most, area)}`}
+        </span>
+      </div>
     </div>
   )
 }
 
 /**
- * How much one party gets of one thing, what is hidden from it, and what it may do. A model eido can
- * ask does nothing by itself, so for one it is when it is asked.
+ * How much one party gets of one thing, what is hidden from it, and what it may do: a line each, so
+ * that what is set now is all there is to read. A model eido can ask does nothing by itself, so for
+ * one it is when it is asked.
  */
 export function AccessControls({
-  saved,
   draft,
   selection,
   party,
   onEdit,
   onRelease,
 }: {
-  saved: GateAccessRules
   draft: GateAccessRules
-  selection: AccessSelection
+  selection: ShownPair
   party: AccessParty
   onEdit: EditRules
-  /** The slider was let go, so the next move is a new step to undo. */
+  /** The bar was let go, so the next move is a new step to undo. */
   onRelease: () => void
 }) {
-  const id = React.useId()
   const place = placeOf(draft, selection.thing, selection.area)
   const level = levelAt(draft, place, party.id)
-  const changed = !sameLevel(level, levelAt(saved, place, party.id))
   const line = lineOf(draft, selection)
-  const most = actLimit(draft, selection, selection.area)
-  // A kind of sender anyone can be only takes away, so its scale ends at what there is without it.
+  const topAct = actLimit(draft, selection, selection.area)
+  // A kind of sender anyone can be only takes away, so it ends at what there is without it.
   const limit = readLimit(draft, selection, selection.area)
   const { choices: whens, why } = whenLimit(draft, selection, selection.area)
   const askable = level.see >= LEAST_TO_ASK
-  const act = actWords(
-    party.id,
-    place.area,
-    level.act,
-    isNamed(partsOf(draft, selection.thing) ?? {})
-  )
-  const value = cn("text-right font-medium", changed && "text-wait")
+  const when = level.when ?? "fails"
+  const named = isNamed(partsOf(draft, selection.thing) ?? {})
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col">
       {party.reads ? (
-        <>
-          <div role="group" aria-labelledby={`${id}-gets`}>
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span id={`${id}-gets`}>Gets</span>
-              <span className={value}>{seeWords(level.see, place.area)}</span>
-            </div>
-            <Slider
-              aria-labelledby={`${id}-gets`}
-              valueText={seeWords(level.see, place.area)}
-              max={Math.max(limit?.see ?? 100, 1)}
-              disabled={limit?.see === 0}
-              value={level.see}
-              onValueChange={(see) =>
-                onEdit(
-                  setReading(
-                    draft,
-                    selection,
-                    { see, hide: level.hide },
-                    selection.area
-                  ),
-                  `see ${selection.thing} ${selection.party}`
-                )
-              }
-              onValueCommitted={onRelease}
-            />
-            <Source
-              words={sourceWords(draft, level.readFrom, selection.thing)}
-              own={line?.see !== undefined}
-              label="what it gets"
-              onReset={() => onEdit(resetPart(draft, selection, "reading"))}
-            />
-          </div>
-          {/* Where nothing gets through there is nothing to hide. */}
-          {level.see === 0 ? null : (
-            <div
-              role="group"
-              aria-labelledby={`${id}-hides`}
-              className="flex flex-col gap-2 pb-3"
-            >
-              <span className="flex items-center gap-1 text-sm">
-                <span id={`${id}-hides`}>Hides</span>
-                {place.area === "calendar" || place.area === "todos" ? (
-                  <InfoTip label="About sensitive subjects here">
-                    In the calendar and to-dos, sensitive subjects go by a fixed
-                    list of words.
-                  </InfoTip>
-                ) : null}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {ACCESS_HIDES.map((kind) => {
-                  const hidden = level.hide.includes(kind)
-                  const chip = (
-                    <Toggle
-                      key={kind}
-                      variant="outline"
-                      pressed={hidden}
-                      disabled={limit?.hide.includes(kind) === true}
-                      onPressedChange={() =>
-                        onEdit(
-                          setReading(
-                            draft,
-                            selection,
-                            {
-                              see: level.see,
-                              hide: hidden
-                                ? level.hide.filter((one) => one !== kind)
-                                : [...level.hide, kind],
-                            },
-                            selection.area
-                          )
-                        )
-                      }
-                      className={CHIP}
-                    >
-                      {HIDE_WORDS[kind]}
-                    </Toggle>
-                  )
-                  return kind === "people" ? (
-                    <span key={kind} className="flex items-center gap-1">
-                      {chip}
-                      <InfoTip label="About names">
-                        eido finds names by how they are written, so some in
-                        titles can still show.
-                      </InfoTip>
-                    </span>
-                  ) : (
-                    chip
-                  )
-                })}
-              </div>
-            </div>
-          )}
-        </>
+        <Gets
+          draft={draft}
+          selection={selection}
+          onEdit={onEdit}
+          onRelease={onRelease}
+        />
       ) : null}
-      {isModelParty(party.id) ? (
-        <div
-          role="group"
-          aria-labelledby={`${id}-when`}
-          aria-describedby={
-            askable && why === undefined ? undefined : `${id}-why`
+      {/* Where nothing gets through there is nothing to hide. */}
+      {!party.reads || level.see === 0 ? null : (
+        <MenuRow
+          label="Hides"
+          value={
+            level.hide.length === 0
+              ? "Nothing"
+              : capital(hideInWords(level.hide))
           }
-          className="flex flex-col gap-2"
+          {...(level.hide.length === 0
+            ? {}
+            : {
+                icon: <EyeOff aria-hidden className="mt-0.5 size-4 shrink-0" />,
+              })}
+          tip={
+            <InfoTip label="About what is hidden">
+              {place.area === "calendar" || place.area === "todos"
+                ? "eido finds names by how they are written, so some in titles can still show. In the calendar and to-dos, sensitive subjects go by a fixed list of words."
+                : "eido finds names by how they are written, so some in titles can still show."}
+            </InfoTip>
+          }
         >
-          <div className="flex items-center gap-1 text-sm">
-            <span id={`${id}-when`}>Asked</span>
+          <TickItems
+            options={ACCESS_HIDES.map((kind) => ({
+              value: kind,
+              text: HIDE_WORDS[kind],
+            }))}
+            picked={level.hide}
+            locked={limit?.hide ?? []}
+            onChange={(hide) =>
+              onEdit(
+                setReading(
+                  draft,
+                  selection,
+                  { see: level.see, hide },
+                  selection.area
+                )
+              )
+            }
+          />
+        </MenuRow>
+      )}
+      {isModelParty(party.id) ? (
+        <MenuRow
+          label="Asked"
+          value={askable ? WHEN_WORDS[when] : "Never"}
+          note={
+            askable ? null : "To answer, it has to get at least who and when."
+          }
+          disabled={!askable}
+          tip={
             <InfoTip label={`When eido asks ${party.name}`}>
               Only to answer a question of yours, never in the background. It
               reads for that one question and can’t change anything.
             </InfoTip>
-          </div>
-          {askable && why === undefined ? null : (
-            <p id={`${id}-why`} className="text-sm text-muted-foreground">
-              {askable
-                ? why
-                : "Not asked. To answer, it has to get at least who and when."}
-            </p>
-          )}
-          <div className="flex flex-col items-start gap-1.5">
-            {ACCESS_WHENS.map((when) => (
-              <Toggle
-                key={when}
-                variant="outline"
-                pressed={askable && (level.when ?? "fails") === when}
-                disabled={!askable || !whens.includes(when)}
-                onPressedChange={() =>
-                  onEdit(setWhen(draft, selection, when, selection.area))
-                }
-                className={cn(
-                  CHIP,
-                  "h-auto max-w-full py-2 text-left whitespace-normal"
-                )}
-              >
-                {WHEN_WORDS[when]}
-              </Toggle>
-            ))}
-          </div>
-        </div>
-      ) : most === 0 && line?.act === undefined ? (
-        <p className="text-sm text-muted-foreground">
+          }
+        >
+          <ChoiceItems
+            label="Asked"
+            value={when}
+            choices={ACCESS_WHENS.map((one) => ({
+              value: one,
+              text: WHEN_WORDS[one],
+              disabled: !whens.includes(one),
+            }))}
+            {...(why === undefined ? {} : { why })}
+            onPick={(value) => {
+              const next = ACCESS_WHENS.find((one) => one === value)
+              if (next !== undefined)
+                onEdit(setWhen(draft, selection, next, selection.area))
+            }}
+          />
+        </MenuRow>
+      ) : topAct === 0 && line?.act === undefined ? (
+        <p className="py-3 text-sm text-muted-foreground">
           {party.name} can’t change anything here.
         </p>
       ) : (
-        <div role="group" aria-labelledby={`${id}-act`}>
-          <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span id={`${id}-act`} className="shrink-0">
-              May change
-            </span>
-            <span className={value}>{actShort(level.act)}</span>
-          </div>
-          <Slider
-            aria-labelledby={`${id}-act`}
-            valueText={act}
-            min={0}
-            max={Math.max(most, 1)}
-            value={level.act}
-            disabled={most === 0}
-            onValueChange={(to) => {
-              if (isAct(to))
-                onEdit(
-                  setAct(draft, selection, to, selection.area),
-                  `act ${selection.thing} ${selection.party}`
-                )
+        <MenuRow
+          label="May change"
+          value={actShort(level.act)}
+          note={[
+            // Which ones run unasked is what the owner has to know of it.
+            level.act === 2
+              ? `${actWords(party.id, place.area, level.act, named)}.`
+              : "",
+            sourceWords(draft, level.actFrom, selection.thing) ?? "",
+          ]
+            .filter((part) => part !== "")
+            .join(" ")}
+          {...(line?.act === undefined
+            ? {}
+            : {
+                reset: {
+                  text: "Reset what it may change",
+                  run: () => onEdit(resetPart(draft, selection, "act")),
+                },
+              })}
+        >
+          <ChoiceItems
+            label="May change"
+            value={String(level.act)}
+            choices={ACTS.filter((to) => to <= Math.max(topAct, level.act)).map(
+              (to) => ({ value: String(to), text: actShort(to) })
+            )}
+            onPick={(value) => {
+              const to = ACTS.find((one) => String(one) === value)
+              if (to !== undefined)
+                onEdit(setAct(draft, selection, to, selection.area))
             }}
-            onValueCommitted={onRelease}
           />
-          <Source
-            words={sourceWords(draft, level.actFrom, selection.thing)}
-            own={line?.act !== undefined}
-            label="what it may do"
-            onReset={() => onEdit(resetPart(draft, selection, "act"))}
-          />
-        </div>
+        </MenuRow>
       )}
     </div>
   )
