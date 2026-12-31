@@ -54,20 +54,61 @@ stop() {
 }
 trap 'stop; exit 1' INT TERM
 
-# Where a test that did not end stands: the main thread of the app, which the log says nothing of, and the
-# end of the log. Call it before the app is stopped. Nothing here may keep the script waiting or end it.
+# Where a test that did not end stands. Call it before anything is stopped. Each question has its own time
+# and its own bound, and nothing here may keep the script waiting or end it.
+
+# The processes that take part, with what they use of the Mac.
+processes() {
+  within 20 ps -axo pid=,%cpu=,rss=,state=,time=,comm= >"build/$name.ps.txt" 2>/dev/null
+  awk '{ path = $0; sub(/^ *([^ ]+ +)([^ ]+ +)([^ ]+ +)([^ ]+ +)([^ ]+ +)/, "", path); sub(/.*\//, "", path) }
+    path ~ /^(Eido|EidoUITests-Runner|testmanagerd|ax[a-z]*d)$|[Aa]ccessibility|^AX/ { print $1, $2 "%", $3 "K", $4, $5, path }' \
+    "build/$name.ps.txt" | head -30
+}
+# Where its stack starts and where it goes deepest, when it is too long to print whole.
+ends() {
+  cut -c1-240 | awk 'NR <= 60 { print; next } { rest[NR] = $0 }
+    END { from = NR - 139; if (from > 61) print "  [...]"; else from = 61; for (i = from; i <= NR; i++) print rest[i] }'
+}
+# The main thread of one process: from sample, and where that gives nothing from whichever else can.
+main_thread() {
+  local who=$1 pid=$2 report="build/$name.$1"
+  echo "--- the main thread of $who ($pid)"
+  within 150 sample "$pid" 1 10 -mayDie -file "$report.sample.txt" >/dev/null 2>&1
+  if [ -s "$report.sample.txt" ]; then
+    awk '/Thread_/ { on = /main-thread/ } /^Total number in stack/ { on = 0 } on' "$report.sample.txt" | ends
+    sed -n '/^Sort by top of stack/,/^$/p' "$report.sample.txt" | head -25 | cut -c1-240
+    return
+  fi
+  echo "sample gave nothing"
+  # Only where root is to be had without a password.
+  if within 5 sudo -n true 2>/dev/null; then
+    within 90 sudo -n spindump "$pid" 1 10 -file "$report.spindump.txt" >/dev/null 2>&1
+    if [ -s "$report.spindump.txt" ]; then
+      awk '/^ *Thread 0x/ { on = /main-thread/ } /^ *Binary Images/ { on = 0 } on' "$report.spindump.txt" | ends
+      return
+    fi
+    echo "spindump gave nothing"
+  fi
+  within 90 lldb --batch -p "$pid" -o "bt 60" >"$report.lldb.txt" 2>&1
+  head -80 "$report.lldb.txt" | cut -c1-240
+}
 tell() {
-  local app report="build/$name.sample.txt"
+  local app runner busy
+  echo "--- processes: pid, cpu, memory, state, cpu time"
+  processes
+  sleep 3
+  echo "--- and 3 seconds later"
+  processes
   app=$(pgrep -x Eido | head -1)
-  if [ -n "$app" ] && within 60 sample "$app" 5 -file "$report" >/dev/null 2>&1; then
-    echo "--- the main thread of the app, over 5 seconds"
-    # Where the stack starts and where it goes deepest, when it is too long to print whole.
-    awk '/Thread_/ { on = /main-thread/ } /^Total number in stack/ { on = 0 } on' "$report" | cut -c1-240 |
-      awk 'NR <= 60 { print; next } { rest[NR] = $0 }
-        END { from = NR - 139; if (from > 61) print "  [...]"; else from = 61; for (i = from; i <= NR; i++) print rest[i] }'
-    sed -n '/^Sort by top of stack/,/^$/p' "$report" | head -25 | cut -c1-240
+  runner=$(pgrep -f 'EidoUITests-Runner\.app/EidoUITests-Runner' | head -1)
+  if [ -n "$app" ]; then
+    busy=$(ps -o %cpu= -p "$app" | tr -d ' ')
+    main_thread Eido "$app"
+    # An app that does nothing waits for the tests, or they for something else.
+    if [ -n "$runner" ] && awk -v cpu="${busy:-0}" 'BEGIN { exit !(cpu < 1) }'; then main_thread Runner "$runner"; fi
   else
-    echo "--- no sample of the app: it is not running, or it could not be taken"
+    echo "--- the app is not running"
+    if [ -n "$runner" ]; then main_thread Runner "$runner"; fi
   fi
   echo "--- the end of build/$name.log"
   tail -60 "build/$name.log" | cut -c1-400
