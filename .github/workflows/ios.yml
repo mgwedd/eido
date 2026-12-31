@@ -70,7 +70,7 @@ jobs:
         timeout-minutes: 60
         run: |
           ended=0
-          for part in Start Waiting Cards Full; do
+          for part in Start Waiting Cards Settings Kept Full; do
             ./scripts/ci-test.sh "light-$part" 'iPhone 17' 25 "EidoUITests/PictureTests/testLight$part" || ended=1
           done
           exit $ended
@@ -79,7 +79,7 @@ jobs:
         timeout-minutes: 60
         run: |
           ended=0
-          for part in Start Waiting Cards Full; do
+          for part in Start Waiting Cards Settings Kept Full; do
             ./scripts/ci-test.sh "dark-$part" 'iPhone 17' 25 "EidoUITests/PictureTests/testDark$part" || ended=1
           done
           exit $ended
@@ -88,7 +88,7 @@ jobs:
         timeout-minutes: 60
         run: |
           ended=0
-          for part in Start Waiting Cards Full; do
+          for part in Start Waiting Cards Settings Kept Full; do
             ./scripts/ci-test.sh "large-$part" 'iPhone 17' 20 "EidoUITests/PictureTests/testLarge$part" || ended=1
           done
           exit $ended
@@ -97,7 +97,7 @@ jobs:
         timeout-minutes: 100
         run: |
           ended=0
-          for part in FirstOpen ChatAndCards SetupCards NamesCard SettingsCards RuleAndRun Approvals OutsideQuestion LargestText; do
+          for part in FirstOpen ChatAndCards SetupCards NamesCard KeptCards SettingsCards RuleAndRun Approvals OutsideQuestion LargestText; do
             ./scripts/ci-test.sh "audit-$part" 'iPhone 17' 20 "EidoUITests/AccessibilityTests/test$part" || ended=1
           done
           exit $ended
