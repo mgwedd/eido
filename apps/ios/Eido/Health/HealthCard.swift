@@ -140,7 +140,8 @@ private struct ProblemRow: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if let means = problem.means { Text(verbatim: means).foregroundStyle(Palette.secondary) }
                     if let fix = problem.fix {
-                        SetupActionView(action: fix, session: session, isPrimary: isUrgent, taken: taken)
+                        SetupActionView(
+                            action: fix, session: session, feature: problem.feature, isPrimary: isUrgent, taken: taken)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

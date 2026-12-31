@@ -4,10 +4,23 @@ import Foundation
 enum SetupActionWords {
     static let onMac = "Open this in eido on your Mac."
 
-    /// The card an `open` action names, or nil for one this app does not have.
-    static func card(_ thing: String, _ params: [String: String]) -> ThingRef? {
+    /// The card an `open` action of `feature` names, or nil for one this app does not have. Alerts of a
+    /// browser are turned on beside its passkeys; those of this iPhone are with its look.
+    static func card(_ thing: String, _ params: [String: String], of feature: String? = nil) -> ThingRef? {
+        if feature == alerts, thing == ThingKind.devices.rawValue { return ThingRef(.look) }
         guard let kind = ThingKind(rawValue: thing), Thing.of(kind) != nil else { return nil }
         return ThingRef(kind, params)
+    }
+
+    private static let alerts = "alerts"
+
+    /// How a step is done, where the button does not say it all. Alerts of this app need no Home
+    /// Screen icon of the web app.
+    static func how(_ at: StepAt) -> String? {
+        if case .open(label: _, thing: ThingKind.devices.rawValue, params: _) = at.step.action, at.feature.id == alerts {
+            return nil
+        }
+        return at.step.how
     }
 
     private static let privacy = "Privacy & Security"

@@ -5,6 +5,8 @@ import SwiftUI
 struct SetupActionView: View {
     let action: SetupAction
     let session: Session
+    /// The feature the step or the problem belongs to.
+    let feature: String
     var isPrimary = true
     /// Runs once the Mac took something, to look again. A part of eido may start again for it.
     let taken: () -> Void
@@ -15,7 +17,7 @@ struct SetupActionView: View {
     var body: some View {
         switch action {
         case .open(let label, let thing, let params):
-            if let card = SetupActionWords.card(thing, params) {
+            if let card = SetupActionWords.card(thing, params, of: feature) {
                 Button(label) { session.chat.show(card) }.buttonStyle(style)
             } else {
                 DoneOnMac(label: label, text: SetupActionWords.onMac)

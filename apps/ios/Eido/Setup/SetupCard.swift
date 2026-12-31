@@ -73,12 +73,13 @@ private struct StepView: View {
                 if let tip = step.tip { Tip(about: "About this step: \(step.title)", text: tip) }
             }
             if let changed = step.changed { Text(verbatim: changed).foregroundStyle(Palette.ink) }
-            if let how = step.how, !isDone { Text(verbatim: how).font(.subheadline).foregroundStyle(Palette.muted) }
+            if let how = SetupActionWords.how(at), !isDone { Text(verbatim: how).font(.subheadline).foregroundStyle(Palette.muted) }
             if let undone = model.putBack(for: step) {
                 ProblemNote(text: undone.says, detail: undone.means)
             }
             if let opens = step.opens, !opens.isEmpty { BeforeYouPress(lines: opens) }
-            SetupActionView(action: step.action, session: session, isPrimary: !isDone, taken: model.taken)
+            SetupActionView(
+                action: step.action, session: session, feature: at.feature.id, isPrimary: !isDone, taken: model.taken)
             state
             buttons
         }

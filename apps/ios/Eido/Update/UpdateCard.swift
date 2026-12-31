@@ -123,7 +123,7 @@ private struct UpdateEnding: View {
             }
             // A next step that opens this very card is none.
             if let fix = problem?.fix, !fix.opensUpdate {
-                SetupActionView(action: fix, session: session, taken: model.readNow)
+                SetupActionView(action: fix, session: session, feature: "updates", taken: model.readNow)
             }
             // Of a version that is not in, nothing is new here.
             if last.result == "installed" { NewsList(news: last.news, size: size) }
@@ -204,7 +204,7 @@ private struct UpdateStanding: View {
     private func why(_ blocked: String) -> some View {
         if let problem = model.problem(blocking: blocked) {
             MarkedLine(mark: .waits, text: problem.says, detail: problem.means, isHeadline: false)
-            if let fix = problem.fix { SetupActionView(action: fix, session: session, taken: model.readNow) }
+            if let fix = problem.fix { SetupActionView(action: fix, session: session, feature: "updates", taken: model.readNow) }
         } else {
             MarkedLine(mark: .waits, text: "Your Mac can't install updates by itself now.", isHeadline: false)
         }

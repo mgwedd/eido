@@ -86,6 +86,23 @@ struct SetupPageTests {
         #expect(SetupActionWords.card("document", ["id": "a"]) == nil, "it needs a document, so no step opens it")
     }
 
+    @Test("alerts are turned on where this app has them, without the web app's Home Screen icon")
+    func alerts() throws {
+        #expect(SetupActionWords.card("devices", [:], of: "alerts") == ThingRef(.look))
+        #expect(SetupActionWords.card("devices", [:], of: "passkeys") == ThingRef(.devices))
+        let page = try SetupAnswers.decoded(#"""
+            {"mac":"answering","problems":[],"forYou":[],"repaired":[],"settled":true,"features":[{"id":"alerts","title":"Alerts",
+            "group":"start","needed":false,"tip":"What it is.","state":"off","steps":[{"id":"device","version":1,"title":"Turn on alerts",
+            "state":"todo","how":"Add eido to the Home Screen first.","optional":false,"ticks":false,
+            "action":{"kind":"open","label":"Turn on alerts here","thing":"devices"}},{"id":"drive","version":1,"title":"Connect a drive",
+            "state":"todo","how":"Name it first.","optional":false,"ticks":false,
+            "action":{"kind":"terminal","label":"Run","command":"true"}}]}]}
+            """#)
+        let device = try #require(page.step("alerts/device")), drive = try #require(page.step("alerts/drive"))
+        #expect(SetupActionWords.how(device) == nil)
+        #expect(SetupActionWords.how(drive) == "Name it first.")
+    }
+
     @Test("only a plain https page of a site eido sends people to is opened", arguments: [
         ("https://claude.ai/settings/connectors", true), ("https://github.com/mgwedd/mac-mcp-relay", true),
         ("http://claude.ai/", false), ("https://claude.ai.example.com/", false), ("https://example.com/claude.ai", false),
