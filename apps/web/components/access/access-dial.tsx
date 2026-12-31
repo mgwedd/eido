@@ -4,6 +4,10 @@ import * as React from "react"
 
 import type { GateAccessRules } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@eido/ui/components/native-select"
 import { Slider } from "@eido/ui/components/slider"
 import { cn } from "@eido/ui/lib/utils"
 import type { EditRules } from "@/components/access/access-controls"
@@ -73,7 +77,7 @@ export function AccessDial({
 }: {
   saved: GateAccessRules
   draft: GateAccessRules
-  /** In a card: where it stands and the slider, and nothing else. */
+  /** In a card: where it stands as a list to pick from, and how many rules differ. */
   compact?: boolean
   onEdit: EditRules
   onRelease: () => void
@@ -89,15 +93,38 @@ export function AccessDial({
     onEdit({ ...draft, dial: to }, hold)
   const { held, further } = React.useMemo(() => besideDial(draft), [draft])
   const beside = { draft, onSelect, onMore }
+  if (compact) {
+    const own = held.length + further.length
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 pb-3 text-sm">
+        <label htmlFor={id}>Main dial</label>
+        <NativeSelect
+          id={id}
+          className={cn(
+            "[&_select]:h-11",
+            draft.dial !== saved.dial && "text-wait"
+          )}
+          value={String(draft.dial)}
+          onChange={({ target }) => turn(Number(target.value))}
+        >
+          {dial.map((stop, at) => (
+            <NativeSelectOption key={stop.name} value={String(at)}>
+              {stop.name}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        {own === 0 ? null : (
+          <span className="text-muted-foreground">
+            and {own === 1 ? "1 rule" : `${String(own)} rules`} of yours
+          </span>
+        )}
+      </div>
+    )
+  }
   return (
     <section
       aria-labelledby={id}
-      className={cn(
-        "grid items-center",
-        compact
-          ? "grid-cols-[6rem_minmax(0,1fr)] gap-x-3 border-b px-4 pb-1"
-          : "gap-x-8 gap-y-1 border-y px-4 py-3.5 @2xl/access:grid-cols-[minmax(13rem,20rem)_minmax(0,1fr)] @2xl/access:px-6"
-      )}
+      className="grid items-center gap-x-8 gap-y-1 border-y px-4 py-3.5 @2xl/access:grid-cols-[minmax(13rem,20rem)_minmax(0,1fr)] @2xl/access:px-6"
     >
       <div>
         <h2 id={id} className="sr-only">
@@ -111,9 +138,7 @@ export function AccessDial({
         >
           {name}
         </p>
-        {compact ? null : (
-          <p className="text-sm text-muted-foreground">{tick?.says}</p>
-        )}
+        <p className="text-sm text-muted-foreground">{tick?.says}</p>
       </div>
       <div>
         <Slider
@@ -126,12 +151,7 @@ export function AccessDial({
           onValueCommitted={onRelease}
         />
         {/* The slider says all of this to a screen reader and is worked by the arrow keys. */}
-        <div
-          aria-hidden
-          className={
-            compact ? "hidden" : "hidden justify-between @2xl/access:flex"
-          }
-        >
+        <div aria-hidden className="hidden justify-between @2xl/access:flex">
           {dial.map((stop, at) => (
             <button
               key={stop.name}
@@ -148,12 +168,8 @@ export function AccessDial({
           ))}
         </div>
       </div>
-      {compact ? null : (
-        <>
-          <Beside label="less" pairs={held} {...beside} />
-          <Beside label="more" pairs={further} {...beside} />
-        </>
-      )}
+      <Beside label="less" pairs={held} {...beside} />
+      <Beside label="more" pairs={further} {...beside} />
     </section>
   )
 }
