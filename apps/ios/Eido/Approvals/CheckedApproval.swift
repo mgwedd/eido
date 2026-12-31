@@ -5,6 +5,11 @@ struct InjectionFlag: Decodable, Equatable, Sendable {
     let reasons: [String]
 }
 
+struct RepliesMost: Decodable, Equatable, Sendable {
+    let see: Int
+    let hide: [String]
+}
+
 /// A proposal the gate prepared for the owner to decide (`GatePrepareApproval`): the exact payload,
 /// its hash and a single-use nonce. Preparing again replaces the nonce.
 struct PreparedApproval: Decodable, Equatable, Sendable {
@@ -30,10 +35,16 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     var confirm: String?
     /// What the gate knows of it beside the payload. Never part of what is hashed or signed.
     var about: ApprovalAbout?
+    /// When it lapses if nobody decides it.
+    var lapsesAt: String? = nil
+    /// The most the owner's rules let through of a reply, when the email asks to hear them and the
+    /// rules allow less than all. Display-only.
+    var repliesMost: RepliesMost? = nil
 
     /// Whether the gate says the same beside the payload: what it is about, and what warns of it.
     func isTold(as other: PreparedApproval) -> Bool {
         about == other.about && warnings == other.warnings && injection == other.injection
+            && repliesMost == other.repliesMost
     }
 }
 

@@ -39,6 +39,16 @@ final class ApprovalScriptGate: @unchecked Sendable {
     private var original: (status: Int, body: String) = (503, "{}")
     private var waiting: String?
     private var _nonces = 0
+    private var sort: (status: Int, body: String) = (503, "{}")
+    private var senderPage = ""
+
+    /// What the gate reads from the list of an `email.sort`, and the next page of its senders.
+    func answerSort(_ status: Int, _ body: String, next: String = "") {
+        lock.withLock {
+            sort = (status, body)
+            senderPage = next
+        }
+    }
 
     /// What the list answers with, each as its id and the id it was edited from. Unset, it can't be read.
     func waits(_ items: [(id: String, editedFrom: String?)]) {
@@ -76,6 +86,8 @@ final class ApprovalScriptGate: @unchecked Sendable {
             return (decision.status, Data(decision.body.utf8))
         }
         if parts == ["api", "gate", "approvals"], let waiting { return (200, Data(waiting.utf8)) }
+        if parts.last == "senders" { return (200, Data(senderPage.utf8)) }
+        if parts.dropLast() == ["api", "gate", "mail", "sort"] { return (sort.status, Data(sort.body.utf8)) }
         if parts.last == "thread" { return (original.status, Data(original.body.utf8)) }
         guard parts.last == "nonce", parts.count == 5 else { return (404, Data()) }
         if let failure = prepareFails {
@@ -114,6 +126,8 @@ struct ApprovalModelTests {
         model = ApprovalModel(
             intentId: "intent-1", approver: approver, changed: { changes.increment() }, refused: { false },
             original: { id in try await ApprovalReads.original(id, core: CoreClient(api: api)) },
+            sort: { id in try await ApprovalReads.sort(id, gate: api) },
+            senders: { id, group, offset in try await ApprovalReads.senders(id, group: group, offset: offset, gate: api) },
             clock: { ApprovalFixture.clock }, pause: pause)
     }
 
@@ -382,6 +396,60 @@ struct ApprovalModelTests {
         await t.model.original?.refresh()
         #expect(t.model.original?.value?.text == "The plan")
         #expect(t.model.canApprove)
+    }
+
+    static let sorting =
+        #"{"args":{"count":3,"groups":[{"change":{"read":true,"to":"archive"},"count":3,"name":"News"}],"listSha256":"x"},"connector":"gmail","kind":"email.sort"}"#
+
+    static func sorted(name: String = "News", connector: String = "gmail", senders: String? = nil) -> String {
+        let listed = senders ?? #"[{"address":"a@example.com","count":2}]"#
+        return #"{"intentId":"intent-1","connector":"\#(connector)","groups":[{"name":"\#(name)","count":3,"change":{"to":"archive","read":true},"senders":\#(listed),"senderCount":2,"starred":1}]}"#
+    }
+
+    @Test("clearing an inbox can be approved only once it says who the mail is from")
+    func sortWaitsForSenders() async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.sort", payload: Self.sorting))
+        await t.model.open()
+        await t.model.sort?.refresh()
+        #expect(t.model.sort?.problem == .failed)
+        #expect(!t.model.canApprove)
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+        #expect(t.model.canTurnDown)
+
+        t.gate.answerSort(200, Self.sorted())
+        await t.model.sort?.refresh()
+        #expect(t.model.canApprove)
+        #expect(t.model.sort?.value?.groups.first?.senders.map(\.address) == ["a@example.com"])
+    }
+
+    @Test("senders of a list other than the one on screen never open Approve", arguments: [
+        ApprovalModelTests.sorted(name: "Receipts"), ApprovalModelTests.sorted(connector: "proton"),
+        ApprovalModelTests.sorted(senders: "[]"),
+    ])
+    func sortAboutSomethingElse(answer: String) async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.sort", payload: Self.sorting))
+        t.gate.answerSort(200, answer)
+        await t.model.open()
+        await t.model.sort?.refresh()
+        #expect(t.model.sort?.value == nil)
+        #expect(!t.model.canApprove)
+    }
+
+    @Test("more senders are added under those on screen")
+    func moreSenders() async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.sort", payload: Self.sorting))
+        t.gate.answerSort(200, Self.sorted(), next: #"{"senders":[{"address":"","count":1}],"next":null}"#)
+        await t.model.open()
+        await t.model.sort?.refresh()
+        await t.model.moreSenders(group: 0)
+        let group = try #require(t.model.sort?.value?.groups.first)
+        #expect(group.senders.map(ApprovalSort.line) == ["a@example.com \u{00B7} 2 emails", "No sender \u{00B7} 1 email"])
+        let asked = t.gate.transport.requests.last?.url?.query
+        #expect(asked == "group=0&offset=1")
     }
 
     @Test("the email a forward passes on has to be on screen for a moment before it can go")

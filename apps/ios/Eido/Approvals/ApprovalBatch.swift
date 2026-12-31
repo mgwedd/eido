@@ -111,8 +111,8 @@ enum BatchRules {
     static let least = 2
     static let most = 10
 
-    /// The gate says which may be approved together. Oldest first. Clearing an inbox can't be approved
-    /// here at all (`ApprovalFacts`).
+    /// The gate says which may be approved together. Oldest first. Clearing an inbox is read and
+    /// approved on its own, with who its mail is from.
     static func eligible(_ items: [WaitingItem]) -> [WaitingItem] {
         WaitingQueue.ordered(items).filter { $0.batchEligible == true && $0.kind != "email.sort" }
     }

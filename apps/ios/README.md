@@ -146,7 +146,9 @@ The gate decides what an approval needs; the phone never lowers it.
 
 Approve, Edit, Turn down and Skip stay off for a second after another proposal comes on screen, so a second quick tap decides nothing unread. Install stays off as long after an update is offered or the offer changes, and Allow after a connection's new rules come up. A forward can be approved only once the email it passes on has loaded, and a second after that: it is eido's own copy from core, not part of the signed payload, and the screen says that it can't be checked against the one that is sent.
 
-Clearing an inbox (`email.sort`) can only be turned down here. Whose mail it is stands only in the list the gate holds, which this app does not read, so Approve stays off and the owner approves it in a browser.
+Clearing an inbox (`email.sort`) names its list of messages by hash, so who the mail is from is read from that list (`GET /api/gate/mail/sort/:id`, with more senders from `/senders`) and drawn under the payload. Approve stays off until it is there, and stays off when the gate's account of the groups, their counts or their changes is not the signed one.
+
+A proposal says when it lapses. Those that lapsed lately stand folded under what waits, and "Propose again" (`POST /api/gate/approvals/:id/again`) asks the gate for a new proposal with the same change, which waits and is approved like any other. On an email that asks to hear its replies, the screen says when the owner's rules let less through than it asks (`repliesMost`); that sentence is not part of what is signed.
 
 A decision is sent once. When no answer comes back, or a 5xx, the screen says that it may or may not have happened, and opens What eido did. Turning something down needs no Face ID. An edit is stored by the gate as a new proposal, which is shown again and approved like any other.
 

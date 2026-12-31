@@ -124,8 +124,6 @@ struct ApprovalFacts: Equatable, Sendable {
         if held == nil, !Self.isNamed(prepared.kind, about) {
             held = switch prepared.kind {
             case "email.trash": "eido can't say which email this is."
-            // Only the list the gate holds says whose mail it is, and this app does not read that.
-            case "email.sort": "Only eido in a browser can show whose mail this is."
             default: "eido can't say which event this is."
             }
         }
@@ -143,7 +141,6 @@ struct ApprovalFacts: Equatable, Sendable {
         case "calendar.edit": about?.event?.now != nil && about?.event?.sent != nil
         case "calendar.delete": about?.event?.now != nil
         case "email.trash": about?.emails.isEmpty == false
-        case "email.sort": false
         default: true
         }
     }

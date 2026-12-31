@@ -51,6 +51,10 @@ struct WaitingRows: View {
                     NothingWaits()
                 }
             }
+            if only == nil {
+                if let problem = waiting.againProblem { ProblemNote(text: problem) }
+                if !waiting.lapsed.isEmpty { LapsedFold(waiting: waiting, open: review) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .settles(on: items.map(\.id))

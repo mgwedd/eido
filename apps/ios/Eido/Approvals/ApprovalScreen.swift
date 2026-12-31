@@ -170,7 +170,14 @@ private struct ApprovalPane: View {
                 original: model.original
             ) { reading = $0 }
                 .environment(\.flowIsDrawn, !isStillRunning)
+            if let sort = model.sort {
+                ApprovalSortView(loader: sort) { group in Task { await model.moreSenders(group: group) } }
+                    .id(model.version)
+            }
             if let facts = model.facts { ApprovalFactsView(facts: facts) { reading = $0 } }
+            if let line = ApprovalLapse.line(approval.prepared.lapsesAt, clock: .device) {
+                Text(verbatim: line).font(.subheadline).foregroundStyle(Palette.muted)
+            }
             ApprovalOrigin(approval: approval, waited: waited, session: session)
         }
     }

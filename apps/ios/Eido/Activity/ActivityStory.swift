@@ -174,7 +174,7 @@ enum ActivityHistoryWords {
     private static let restored = "eido was put back from a backup, so this was let go"
 
     /// Why its time was up.
-    private static let lapses = [
+    static let lapses = [
         "lapsed_waited": "It waited too long, so eido let it go",
         "lapsed_event_began": "The event has begun, so eido let it go",
         "lapsed_moved_on": "The conversation moved on, so eido let it go",

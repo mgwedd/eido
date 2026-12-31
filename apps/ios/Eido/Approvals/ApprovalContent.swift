@@ -111,7 +111,8 @@ struct ApprovalContent: Equatable, Sendable {
         guard Self.hasItsParts(kind, args) else { return nil }
         let party = AccessParty.known.first { $0.id == approval.prepared.party }?.name
             ?? ApprovalText.line(approval.prepared.party)
-        var parts = Parts(kind: kind, args: args, beside: members, clock: clock, party: party)
+        var parts = Parts(
+            kind: kind, args: args, beside: members, clock: clock, party: party, most: approval.prepared.repliesMost)
 
         self.kind = kind
         heading = ApprovalWords.describe(kind)
@@ -284,9 +285,15 @@ struct ApprovalContent: Equatable, Sendable {
         let clock: ApprovalClock
         /// Who asked for it, as the owner knows them.
         let party: String
+        /// The most the rules let through of a reply.
+        let most: RepliesMost?
 
-        init(kind: String, args: [String: JSONValue], beside: [String: JSONValue], clock: ApprovalClock, party: String) {
+        init(
+            kind: String, args: [String: JSONValue], beside: [String: JSONValue], clock: ApprovalClock, party: String,
+            most: RepliesMost?
+        ) {
             self.party = party
+            self.most = most
             self.kind = kind
             self.args = args
             self.beside = beside.filter { $0.key != "kind" && $0.key != "args" }
@@ -478,7 +485,9 @@ struct ApprovalContent: Equatable, Sendable {
             fields += cleared()
             for key in beside.keys.sorted() {
                 guard let value = beside[key], let text = ApprovalText.plain(value) else { return nil }
-                fields.append(besideField(key, value, text))
+                var field = besideField(key, value, text)
+                if key == "replies" { field.remark = repliesLess(value) }
+                fields.append(field)
             }
             return fields
         }
@@ -526,14 +535,33 @@ struct ApprovalContent: Equatable, Sendable {
 
         /// How much of the replies to an email whoever asked for it hears. The owner signs that with it.
         private func repliesHeard(_ value: JSONValue) -> String? {
+            guard let choice = Self.repliesChoice(value) else { return nil }
+            return heard(choice.see, choice.hide, days: choice.days)
+        }
+
+        /// What the owner's rules make of that choice, when it is less than it says. Not part of what
+        /// is signed.
+        private func repliesLess(_ value: JSONValue) -> String? {
+            guard let most, let choice = Self.repliesChoice(value) else { return nil }
+            let allowed = Set(most.hide.compactMap(AccessHide.init(rawValue:)))
+            guard choice.see != 0, choice.see > most.see || !allowed.isSubset(of: choice.hide) else { return nil }
+            let less = heard(min(choice.see, most.see), choice.hide.union(allowed), days: choice.days)
+            return "Your rules allow less. \(less)"
+        }
+
+        private static func repliesChoice(_ value: JSONValue) -> (see: Int, hide: Set<AccessHide>, days: Int)? {
             guard let members = value.members, members.count == 3, let see = members["see"]?.number,
                   let days = members["days"]?.number, let named = members["hide"]?.strings else { return nil }
             let hide = named.compactMap(AccessHide.init(rawValue:))
             guard hide.count == named.count, let amount = Int(exactly: see), let length = Int(exactly: days) else { return nil }
-            let gets = "\(party) gets \(AccessWords.see(amount, .email))"
-            if amount <= 0 { return "\(gets) from the replies." }
-            let hidden = amount <= 10 || hide.isEmpty ? "" : ", with \(AccessWords.hidden(Set(hide))) hidden"
-            return "\(gets) of the replies, for \(length) days after it is sent\(hidden)."
+            return (amount, Set(hide), length)
+        }
+
+        private func heard(_ see: Int, _ hide: Set<AccessHide>, days: Int) -> String {
+            let gets = "\(party) gets \(AccessWords.see(see, .email))"
+            if see <= 0 { return "\(gets) from the replies." }
+            let hidden = see <= 10 || hide.isEmpty ? "" : ", with \(AccessWords.hidden(hide)) hidden"
+            return "\(gets) of the replies, for \(days) days after it is sent\(hidden)."
         }
 
         private func besideField(_ key: String, _ value: JSONValue, _ text: String) -> ApprovalField {

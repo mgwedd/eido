@@ -39,6 +39,13 @@ final class WaitingList {
     private(set) var items: [WaitingItem] = []
     private(set) var hasLoaded = false
     private(set) var problem: LoadProblem?
+    /// Those that lapsed lately and were not put up again, newest first.
+    private(set) var lapsed: [LapsedItem] = []
+    /// The one being proposed again.
+    private(set) var proposing: String?
+    private(set) var againProblem: String?
+    /// The one that `againProblem` is about.
+    private(set) var againFailed: String?
 
     /// How many wait in all: more than are listed when the gate cut the list.
     var count: Int { max(total, items.count) }
@@ -64,6 +71,7 @@ final class WaitingList {
             guard current == generation else { return }
             items = page.intents
             total = page.total ?? 0
+            lapsed = page.lapsed ?? []
             hasLoaded = true
             problem = nil
         } catch is CancellationError {
@@ -75,9 +83,34 @@ final class WaitingList {
             if found == .refused {
                 items = []
                 total = 0
+                lapsed = []
                 hasLoaded = false
                 await sessionRefused()
             }
+        }
+    }
+
+    /// Asks the gate to put a lapsed proposal up again. The new one waits like any other, and its id is
+    /// the answer. Nil when it did not work, and `againProblem` says why.
+    func proposeAgain(_ id: String) async -> String? {
+        guard proposing == nil else { return nil }
+        proposing = id
+        againProblem = nil
+        againFailed = nil
+        defer { proposing = nil }
+        do {
+            let made = try await gate.proposeAgain(id)
+            await refresh()
+            return made
+        } catch is CancellationError {
+            return nil
+        } catch {
+            againProblem = ApprovalLapse.againFailure(error)
+            againFailed = id
+            if case APIError.http(401, _) = error { await sessionRefused() }
+            // It may be gone from the list for good.
+            await refresh()
+            return nil
         }
     }
 }
@@ -86,9 +119,18 @@ final class WaitingList {
 struct WaitingPage: Decodable, Sendable {
     let intents: [WaitingItem]
     let total: Int?
+    /// Absent from a gate that does not send it.
+    var lapsed: [LapsedItem]? = nil
 }
 
 extension GateClient {
     func waitingPage() async throws -> WaitingPage { try await api.get("/api/gate/approvals") }
     func waitingApprovals() async throws -> [WaitingItem] { try await waitingPage().intents }
+
+    /// Puts a lapsed proposal up again and answers with the new one's id.
+    func proposeAgain(_ id: String) async throws -> String {
+        struct Made: Decodable { let intentId: String }
+        let made: Made = try await api.post("/api/gate/approvals/\(CoreClient.encode(id))/again", body: [String: String]())
+        return made.intentId
+    }
 }

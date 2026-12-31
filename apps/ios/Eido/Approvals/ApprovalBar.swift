@@ -63,6 +63,9 @@ struct ApprovalBar: View {
             ApprovalReach(text: facts.reach(content))
         }
         if model.waitsForOriginal, !model.isSpent { original }
+        if model.waitsForSort, !model.isSpent {
+            Text("Approve opens once you can see who the mail is from").font(.subheadline).foregroundStyle(Palette.muted)
+        }
         if model.isSpent, model.work == nil {
             if model.isSlow { LoadingNote(isSlow: true) }
             RowOrStack(stackAlignment: .center, lastOnTop: true) {
@@ -164,6 +167,10 @@ struct ApprovalBar: View {
         if problem == .closed, let approval = model.approval,
            let rule = ActivityIssue.rule(kind: approval.kind, party: approval.prepared.party) {
             ActivityRuleLink(session: session, rule: rule)
+        }
+        if problem == .lapsed {
+            if session.waiting.againFailed == model.intentId, let said = session.waiting.againProblem { note(said, state: .stopped, isProblem: true) }
+            ProposeAgainButton(waiting: session.waiting, intentId: model.intentId, weight: .outline, open: open)
         }
         if let edited = session.waiting.items.first(where: { $0.editedFrom == model.intentId }) {
             Button("Open the edited one") { open(edited.id) }.buttonStyle(.primaryWide)

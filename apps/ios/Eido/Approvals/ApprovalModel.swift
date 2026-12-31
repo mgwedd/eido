@@ -49,6 +49,9 @@ final class ApprovalModel {
     /// The email that a reply answers or a forward passes on, as the Mac has it.
     private(set) var original: Loader<ApprovalReads.Original>?
     private var originalId: String?
+    /// Whose mail an `email.sort` clears, read from the list it names.
+    private(set) var sort: Loader<ApprovalSort>?
+    private var sortHash: String?
     private let pause: ApprovalPause
 
     private let approver: Approver
@@ -56,6 +59,8 @@ final class ApprovalModel {
     private let changed: @MainActor () -> Void
     private let refused: @MainActor () async -> Bool
     private let readOriginal: @MainActor (String) async throws -> ApprovalReads.Original
+    private let readSort: @MainActor (String) async throws -> ApprovalSort
+    private let readSenders: @MainActor (String, Int, Int) async throws -> ApprovalSenderPage
     private let slowAfter: Duration
     private var generation = 0
 
@@ -63,6 +68,8 @@ final class ApprovalModel {
         intentId: String, approver: Approver, changed: @escaping @MainActor () -> Void,
         refused: @escaping @MainActor () async -> Bool,
         original: @escaping @MainActor (String) async throws -> ApprovalReads.Original,
+        sort: @escaping @MainActor (String) async throws -> ApprovalSort,
+        senders: @escaping @MainActor (String, Int, Int) async throws -> ApprovalSenderPage,
         clock: @escaping @MainActor () -> ApprovalClock = { .device }, slowAfter: Duration = .seconds(3),
         pause: Duration = ApprovalPause.usual
     ) {
@@ -71,6 +78,8 @@ final class ApprovalModel {
         self.changed = changed
         self.refused = refused
         readOriginal = original
+        readSort = sort
+        readSenders = senders
         self.clock = clock
         self.slowAfter = slowAfter
         self.pause = ApprovalPause(pause)
@@ -80,7 +89,11 @@ final class ApprovalModel {
         self.init(
             intentId: intentId, approver: session.approver, changed: { session.changed() },
             refused: session.refused,
-            original: { id in try await ApprovalReads.original(id, core: session.core) })
+            original: { id in try await ApprovalReads.original(id, core: session.core) },
+            sort: { id in try await ApprovalReads.sort(id, gate: session.gate.api) },
+            senders: { id, group, offset in
+                try await ApprovalReads.senders(id, group: group, offset: offset, gate: session.gate.api)
+            })
     }
 
     var isConfirm: Bool { approval?.kind == "confirm.field" }
@@ -89,13 +102,16 @@ final class ApprovalModel {
         step == .ready && content != nil && !isConfirm && work == nil && !isSpent && hasKey
     }
 
-    var canApprove: Bool { canEdit && !waitsForOriginal && facts?.held == nil && isPressable }
+    var canApprove: Bool { canEdit && !waitsForOriginal && !waitsForSort && facts?.held == nil && isPressable }
 
     /// False while another proposal has only just come on screen, for every button under it.
     var isPressable: Bool { step != .ready || pause.isOver }
 
     /// What a forward passes on is not in the proposal, so it has to be on screen before it can go.
     var waitsForOriginal: Bool { content?.kind == "email.forward" && original?.value == nil }
+
+    /// Whose mail an `email.sort` clears has to be on screen before it can be approved.
+    var waitsForSort: Bool { content?.kind == "email.sort" && sort?.value == nil }
 
     /// Turning down needs only the id, so it works for a payload that can't be shown too.
     var canTurnDown: Bool {
@@ -165,6 +181,7 @@ final class ApprovalModel {
         facts = ApprovalFacts(fresh.prepared, clock: clock())
         content = fresh.kind == "confirm.field" ? nil : ApprovalContent(fresh, clock: clock())
         followOriginal()
+        followSort()
         pause.start()
         isSpent = false
         self.notice = isAnother
@@ -190,6 +207,33 @@ final class ApprovalModel {
         }
     }
 
+    /// The senders are read once for each payload. An answer about anything else is a failure.
+    private func followSort() {
+        let wanted = content?.kind == "email.sort" ? approval : nil
+        guard wanted?.payloadHash != sortHash else { return }
+        sortHash = wanted?.payloadHash
+        guard let wanted else {
+            sort = nil
+            return
+        }
+        sort = Loader(onRefused: refused) { [weak self, readSort] in
+            let found = try await readSort(wanted.intentId)
+            guard found.describes(wanted) else { throw ApprovalProblem.changed }
+            // It can be approved from here on, and not before it was seen for a moment.
+            self?.pause.start()
+            return found
+        }
+    }
+
+    /// The next senders of a group, added under those on screen. A read that fails leaves them.
+    func moreSenders(group: Int) async {
+        guard let loader = sort, var found = loader.value, found.groups.indices.contains(group),
+              let page = try? await readSenders(found.intentId, group, found.groups[group].senders.count),
+              loader === sort, loader.value == found else { return }
+        found.groups[group].senders += page.senders
+        loader.set(found)
+    }
+
     /// A forward can be approved once its email is there, and that has to be read first.
     private func originalArrived() {
         if waitsForOriginal { pause.start() }
@@ -207,6 +251,7 @@ final class ApprovalModel {
             approval = nil
             content = nil
             facts = nil
+            followSort()
             step = .blocked(problem)
         default:
             if problem == .refused, await refused() { return }
