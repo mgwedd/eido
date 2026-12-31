@@ -23,7 +23,7 @@ import {
 } from "./routines.test-support"
 import type { FakeRoutineGate, Letter } from "./routines.test-support"
 import type { RoutineSchedulerDeps } from "./schedule"
-import { history } from "./store"
+import { dropStaleAnswers, endStep, history } from "./store"
 
 let db: DatabaseSync
 let entityId: string
@@ -414,6 +414,37 @@ describe("with the owner’s memories", () => {
     })
     const [step] = (await ran(using, { memories })) ?? []
     expect(step?.answer).toBe("It leaks [M1].")
+  })
+
+  test("a stored answer stays until the memory it was written with says something else", async () => {
+    mail("m1", "The roof leaks.")
+    const { held, memories } = remembering(FACT)
+    await ran(model("It leaks [M1]."), { memories })
+    const answer = () => history(db, "rent-note")[0]?.steps[0]?.answer
+    await dropStaleAnswers(db, memories)
+    expect(answer()).toBe("It leaks [M1].")
+    held.memories = [{ ...FACT, text: "I am not allergic to walnuts" }]
+    await dropStaleAnswers(db, memories)
+    expect(answer()).toBeUndefined()
+  })
+
+  test("an answer whose memory went just before it is stored is not kept", async () => {
+    mail("m1", "The roof leaks.")
+    await ran(model("It leaks [M1]."))
+    const slot = history(db, "rent-note")[0]?.slot ?? ""
+    await endStep(
+      db,
+      "rent-note",
+      slot,
+      0,
+      { outcome: "done", answer: "No walnuts.", memories: [FACT] },
+      () => ({ memories: [] })
+    )
+    expect(history(db, "rent-note")[0]?.steps[0]).toEqual({
+      do: "ask",
+      words: expect.any(String) as string,
+      outcome: "done",
+    })
   })
 
   test("a sentence that says what to remember is only the question it is", async () => {

@@ -387,10 +387,14 @@ export async function endStep(
   known: () => KnownMemories = () => ({ memories: [] })
 ): Promise<void> {
   await writeQueueFor(db).run(() => {
-    const { answer, documentIds, memories, ...bare } = result
-    const gone =
-      memories !== undefined && !standing(memories.map(memoryKey), known())
-    putResult(db, id, slot, step, gone ? bare : result)
+    const stored = { ...result }
+    const { memories } = stored
+    if (memories !== undefined && !standing(memories.map(memoryKey), known())) {
+      delete stored.answer
+      delete stored.documentIds
+      delete stored.memories
+    }
+    putResult(db, id, slot, step, stored)
   })
 }
 
