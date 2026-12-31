@@ -33,6 +33,11 @@ enum UpdateWords {
         }
     }
 
+    /// What it cost, where the Mac's own words for it are not there. Nil when nothing was lost.
+    static func cost(_ last: EidoUpdate.Last) -> String? {
+        last.lost == true ? "What you asked, added or changed in the app while the new version ran was not kept." : nil
+    }
+
     static func mark(_ result: String) -> SetupMark {
         switch result {
         case "installed", "nothing_changed": .so
@@ -93,6 +98,7 @@ enum UpdateWords {
             "Your Mac prepared something other than what was shown, so nothing was signed. Check what is shown now, then try again."
         case .cancelled: "Not approved. Nothing was installed."
         case .refused("not_found"): "Your Mac no longer offers this version. Look again."
+        case .refused("stale"): "The approval waited too long, or another one was asked for. Nothing was installed. Try again."
         case .refused("busy"): "An update or a restart is already running on your Mac."
         case .refused("unsupported_platform"): "eido can't update itself from here on this Mac."
         case .refused("supervisor_unavailable"):

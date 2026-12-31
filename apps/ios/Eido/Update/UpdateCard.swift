@@ -116,7 +116,8 @@ private struct UpdateEnding: View {
         VStack(alignment: .leading, spacing: 14) {
             MarkedLine(
                 mark: problem.map { SetupMark($0.level) } ?? UpdateWords.mark(last.result),
-                text: problem?.says ?? UpdateWords.ending(last.result), detail: problem?.means)
+                text: problem?.says ?? UpdateWords.ending(last.result),
+                detail: problem?.means ?? UpdateWords.cost(last))
             if last.result == "installed" {
                 Text(verbatim: "From \(UpdateWords.short(last.from)) to \(UpdateWords.short(last.commit))").modifier(Aside())
             }
@@ -124,7 +125,8 @@ private struct UpdateEnding: View {
             if let fix = problem?.fix, !fix.opensUpdate {
                 SetupActionView(action: fix, session: session, taken: model.readNow)
             }
-            NewsList(news: last.news, size: size)
+            // Of a version that is not in, nothing is new here.
+            if last.result == "installed" { NewsList(news: last.news, size: size) }
         }
     }
 }
@@ -241,7 +243,7 @@ private struct UpdateStanding: View {
     }
 }
 
-/// What the newer version changes, what is left to do on the Mac after it, and what to know first.
+/// What the newer version changes, what is left for the owner to do after it, and what to know first.
 private struct UpdateOffer: View {
     let offer: EidoUpdate.Offer
     let size: ThingSize
@@ -272,7 +274,7 @@ private struct UpdateOffer: View {
 
     private var afterwards: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Afterwards, on your Mac")
+            Text("Afterwards, for you")
                 .font(.subheadline)
                 .foregroundStyle(Palette.muted)
                 .accessibilityAddTraits(.isHeader)

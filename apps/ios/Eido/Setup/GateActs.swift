@@ -86,7 +86,14 @@ struct GateActs {
         await send("/api/gate/admin/stack/\(verb.rawValue)", ["names": [part]], elevating: reason)
     }
 
-    func lookForUpdate() async -> ActAnswer { await send("/api/gate/update/look", NoFields()) }
+    /// Asks for a look at once. `isLooking` is false when the Mac looked less than a minute ago and
+    /// answers with what it found then.
+    func lookForUpdate() async -> (answer: ActAnswer, isLooking: Bool) {
+        struct Standing: Decodable { let looking: Bool }
+        let (answer, body) = await exchange("/api/gate/update/look", NoFields())
+        let standing = try? JSONDecoder().decode(Standing.self, from: body)
+        return (answer, standing?.looking ?? true)
+    }
 
     /// Offers the version eido went back from once more. Installing it is signed like any other.
     func offerUpdateAgain() async -> ActAnswer { await send("/api/gate/update/again", NoFields()) }
@@ -97,6 +104,12 @@ struct GateActs {
     /// Sends `body` once. Where the gate wants a fresh Face ID match first, it has changed nothing
     /// yet, so the same request goes again after one.
     private func send(_ path: String, _ body: some Encodable, elevating reason: String? = nil) async -> ActAnswer {
+        await exchange(path, body, elevating: reason).answer
+    }
+
+    private func exchange(
+        _ path: String, _ body: some Encodable, elevating reason: String? = nil
+    ) async -> (answer: ActAnswer, body: Data) {
         do {
             let sent = try JSONEncoder().encode(body)
             var answer = try await api.exchange(.post, path, body: sent, timeout: 30)
@@ -104,12 +117,12 @@ struct GateActs {
                 try await stepUp(reason)
                 answer = try await api.exchange(.post, path, body: sent, timeout: 30)
             }
-            return await read(answer.status, answer.body)
+            return (await read(answer.status, answer.body), answer.body)
         } catch let problem as ControlProblem {
             if problem == .sessionEnded { _ = await refused() }
-            return .stopped(problem.message)
+            return (.stopped(problem.message), Data())
         } catch {
-            return .unclear
+            return (.unclear, Data())
         }
     }
 

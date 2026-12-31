@@ -147,9 +147,12 @@ final class UpdateModel {
         note = nil
         // How the last one ended was read by now.
         if !watch.isFollowing { watch = .none }
-        let answer = await acts.lookForUpdate()
+        let (answer, isLooking) = await acts.lookForUpdate()
         work = nil
         note = answer.problem.map { Note(text: $0, isProblem: true) }
+        if answer == .taken, !isLooking {
+            note = Note(text: "eido looked less than a minute ago. Try again in a minute.", isProblem: false)
+        }
         readNow()
     }
 
@@ -205,6 +208,8 @@ final class UpdateModel {
                 "/api/gate/update/prepare", body: Wanted(commit: offer.commit), expected: offer.expected)
             let _: Taken = try await control.submit(
                 checked, to: "/api/gate/update/complete", reason: "Install eido \(UpdateWords.short(offer.commit))",
+                // The gate waits up to 45 seconds for the update to start before it answers.
+                timeout: 60,
                 body: { Approval(payload: checked.payloadText, authorization: $0) })
             follow(isSure: true, lastAt: lastAt)
         } catch {
@@ -215,7 +220,7 @@ final class UpdateModel {
             }
             note = Note(text: UpdateWords.failure(problem), isProblem: problem != .cancelled)
             if problem == .sessionEnded { _ = await acts.refused() }
-            if problem == .different || problem == .refused("not_found") { readNow() }
+            if problem == .different || problem == .refused("not_found") || problem == .refused("stale") { readNow() }
         }
     }
 
