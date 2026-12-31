@@ -64,6 +64,8 @@ export function world(
     serve?: ServeConfig
     foreign?: Record<number, string>
     failToStart?: string
+    /** Core runs, and its health check answers 503 with this. */
+    coreSays?: string
     buildCode?: number
     /** Copying the finished web build fails with this message, as it does on a full disk. */
     stageFails?: string
@@ -345,7 +347,7 @@ export function world(
         return Promise.resolve(new Response(null, { status: 200 }))
       for (const [name, port, path] of [
         ["gate", 8791, "/passkey/status"],
-        ["core", 8789, "/connectors/health"],
+        ["core", 8789, "/healthz"],
       ] as const)
         if (
           options.plane !== undefined &&
@@ -368,6 +370,13 @@ export function world(
               revoked: false,
               sessionExpiresAt: null,
             })
+          )
+        )
+      if (proc.spec.name === "core" && options.coreSays !== undefined)
+        return Promise.resolve(
+          Response.json(
+            { error: { code: "gate_unavailable", message: options.coreSays } },
+            { status: 503 }
           )
         )
       return Promise.resolve(

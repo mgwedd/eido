@@ -35,6 +35,7 @@ import {
   formatIngestedDate,
   isLocalFile,
   loadPendingTrashKeys,
+  originalHref,
   parseFileLocation,
   proposeMoveToTrash,
 } from "@/lib/documents"
@@ -515,7 +516,7 @@ export function DocumentViewer({
             <TrashButton doc={doc} />
             {full ? (
               <a
-                href={`/api/core/documents/${doc.sha256}/blob`}
+                href={originalHref(doc.sha256)}
                 download
                 className={buttonVariants({
                   variant: "outline",

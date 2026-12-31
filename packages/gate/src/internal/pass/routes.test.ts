@@ -314,6 +314,16 @@ describe("the settings ceremony", () => {
     expect(status(await getPass(state))).toBe(503)
   })
 
+  it("invariant: a token removed while a new one is being stored stays removed", async () => {
+    const forget = vault.delete.bind(vault)
+    vi.spyOn(vault, "delete").mockImplementationOnce(async (key) => {
+      passSettings.narrow(env.db, { token: "remove", keys: [] })
+      await forget(key)
+    })
+    expect(status(await sign(SET, FAKE_TOKEN))).toBe(200)
+    expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
+  })
+
   it("removes the token and its session, after which nothing is read", async () => {
     await sign(SET, FAKE_TOKEN)
     await vendorKey(state, "lumo")

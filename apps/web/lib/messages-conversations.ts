@@ -220,6 +220,7 @@ export const MESSAGES_FAILURES = {
     "A conversation on the list is no longer on this Mac. Go back and review again.",
   mismatch: "eido prepared another list, so nothing was signed.",
   cannotCheck: "eido can't check the signature right now. Nothing changed.",
+  late: "This list waited too long, or the setting changed since. Nothing changed. Review it again.",
 } as const
 
 const failure = (message: string): MessagesFailure => ({
@@ -382,9 +383,11 @@ export async function signAllowlist(
   const complete = await post(COMPLETE_URL, completion, (code, status) =>
     code === "already_decided"
       ? "refused"
-      : status === 503
-        ? failure(MESSAGES_FAILURES.cannotCheck)
-        : failure(MESSAGES_FAILURES.unknownConversation)
+      : code === "stale"
+        ? failure(MESSAGES_FAILURES.late)
+        : status === 503
+          ? failure(MESSAGES_FAILURES.cannotCheck)
+          : failure(MESSAGES_FAILURES.unknownConversation)
   )
   if (!complete.ok)
     return complete.outcome === "refused"

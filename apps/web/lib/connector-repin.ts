@@ -41,6 +41,7 @@ const MESSAGES = {
     "eido prepared something else than what is shown. Nothing was signed.",
   refused: "eido did not take the approval. Nothing was changed.",
   stale: "Changed. This is how it is now. Nothing was signed.",
+  late: "That waited too long to be signed, or it changed since. This is how it is now. Nothing was changed.",
   unavailable: "This cannot be approved right now. Nothing was changed.",
 } as const
 
@@ -210,7 +211,10 @@ export async function repinConnector(
     assertion,
   }
   const decided = await post(`${repinUrl(connector)}/decision`, request, signal)
-  if (!decided.ok) return decided.outcome
+  if (!decided.ok)
+    return "stale" in decided.outcome
+      ? { ...decided.outcome, message: MESSAGES.late }
+      : decided.outcome
   const result = validateGateRepinResult(decided.json)
   return result.ok &&
     result.value.connector === connector &&

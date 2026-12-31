@@ -203,6 +203,18 @@ unix("createSettingsClient", () => {
     ).rejects.toBeInstanceOf(GateRequestError)
   })
 
+  test("asks whether a web session still runs", async () => {
+    const good = await gate((_entry, res) => json(res, 200, { live: false }))
+    expect(
+      await createSettingsClient({
+        socketPath: good.socketPath,
+      }).webSessionLive("a.b.c")
+    ).toEqual({ live: false })
+    expect(good.seen).toMatchObject([
+      { method: "POST", path: "/web-session/live" },
+    ])
+  })
+
   test("rejects a view that carries a field outside the contract", async () => {
     const { socketPath } = await gate((_entry, res) =>
       json(res, 200, {

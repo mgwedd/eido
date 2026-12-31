@@ -226,6 +226,7 @@ export async function repinDecision(
     { config: state.webAuthn, request: checked.value }
   )
   if (!result.ok) {
+    if (result.code === "stale") return apiError(409, "stale", result.message)
     if (result.code === "refused")
       return apiError(403, "verification_failed", "the re-pin was refused")
     const [status, code, message] = REPIN_REFUSALS[result.code]
