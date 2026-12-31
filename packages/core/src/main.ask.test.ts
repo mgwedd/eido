@@ -621,12 +621,31 @@ describe("what the owner told eido", () => {
 
   it("invariant: is said to be kept, with nothing quoted from a text that went meanwhile", async () => {
     await serve([kept("I like tea", true), SEARCH, "Paid [M1]."])
+    const words = "I paid the invoice, the invoice is done."
+    const sha256 = createHash("sha256").update(words).digest("hex")
+    ingestBatch(plane.db, {
+      connector: "messages",
+      stream: "messages",
+      documents: [
+        {
+          sha256,
+          source: "messages",
+          sourceRef: "text-1",
+          mime: "application/x-eido-message",
+          entityId: "entity-test",
+          body: words,
+          occurredAt: "2030-01-05T00:00:00.000Z",
+        },
+      ],
+      heads: [{ source: "messages", sourceRef: "text-1", sha256 }],
+      nextCursor: "{}",
+    })
     const store = plane.conversation
     if (store === undefined) throw new Error("no conversation store")
     const append = store.appendTurn.bind(store)
     vi.spyOn(store, "appendTurn").mockImplementation((...turn) => {
       if (turn[1].role === "assistant")
-        purgeSourceRef(plane.db, "gmail", "gm-1")
+        purgeSourceRef(plane.db, "messages", "text-1")
       return append(...turn)
     })
     const response = await post("/ask", {

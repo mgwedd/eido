@@ -1268,8 +1268,15 @@ describe("AI models eido can ask", () => {
     const open = everywhere.filter(
       ({ area, ...rules }) => dialLevel(rules, area, "apple").see > 0
     )
-    expect(open.map(({ edition, dial }) => [edition, dial])).toEqual(
-      ACCESS_AREAS.map(() => [2, 5])
+    expect(
+      open.map(({ area, edition, dial }) => [area, edition, dial])
+    ).toEqual(
+      // Memories are closed at every setting of the dial (ADR 0027).
+      ACCESS_AREAS.filter((area) => area !== "memories").map((area) => [
+        area,
+        2,
+        5,
+      ])
     )
     for (const { area, ...rules } of open)
       expect(dialLevel(rules, area, "apple").hide).toContain("sensitive")
