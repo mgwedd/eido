@@ -1,3 +1,4 @@
+import { sep } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
 import type { Deps } from "../stack/cli.ts"
@@ -245,7 +246,7 @@ describe("a trial", () => {
     })
     expect(databasesIn("checked: all good")).toEqual({})
     expect(databasesIn('databases: {"gate":"/a/../b//g.db"}')).toEqual({
-      gate: "/b/g.db",
+      gate: ["", "b", "g.db"].join(sep),
     })
     expect(() => databasesIn('databases: {"gate":"g.db"}')).toThrow(
       "needs a whole path"
