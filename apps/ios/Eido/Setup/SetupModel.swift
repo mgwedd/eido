@@ -88,14 +88,16 @@ final class SetupModel {
 
     var title: String? {
         guard let page, loader.problem == nil || restart.note != nil else { return nil }
-        return Self.title(left: page.forPerson.count)
+        return Self.title(left: page.forPerson.count, settled: page.settled == true)
     }
 
-    nonisolated static func title(left: Int) -> String {
+    /// To an owner of long standing it is what waits for them, not a setup to finish.
+    nonisolated static func title(left: Int, settled: Bool = false) -> String {
+        if settled { return left == 0 ? "What eido can do" : left == 1 ? "1 thing to look at" : "\(left) things to look at" }
         switch left {
-        case 0: "All set"
-        case 1: "1 step left"
-        default: "\(left) steps left"
+        case 0: return "All set"
+        case 1: return "1 step left"
+        default: return "\(left) steps left"
         }
     }
 }

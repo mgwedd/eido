@@ -141,3 +141,19 @@ struct KeptDemoTests {
         }
     }
 }
+
+struct SetupAndUpdateRouteTests {
+    @Test("a version eido went back from is said to be so, and is not called up to date")
+    func wentBack() throws {
+        let text = #"{"daily":true,"looking":false,"lookedAt":"2026-12-30T08:00:00.000Z","wentBackFrom":"abc"}"#
+        let update = try JSONDecoder().decode(EidoUpdate.self, from: Data(text.utf8))
+        #expect(UpdateModel.standing(update) == .wentBack)
+    }
+
+    @Test("once eido is set up, what is left is something to look at, not a step of the setup")
+    func settled() {
+        #expect(SetupModel.title(left: 2, settled: true) == "2 things to look at")
+        #expect(SetupModel.title(left: 0, settled: true) == "What eido can do")
+        #expect(SetupModel.title(left: 2) == "2 steps left")
+    }
+}

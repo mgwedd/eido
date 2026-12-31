@@ -152,8 +152,10 @@ private struct UpdateStanding: View {
             if model.watch == .notStarted {
                 ProblemNote(text: "The update did not start. Your Mac shows none running.")
             }
+            if let again = UpdateWords.lastTime(update) { Text(verbatim: again).foregroundStyle(Palette.ink) }
             if let offer = update.offer { UpdateOffer(offer: offer, size: size) }
             if let blocked = update.blocked { why(blocked) }
+            if update.offer == nil, let wentBackFrom = update.wentBackFrom { wentBack(wentBackFrom) }
             if let offer = update.offer, update.blocked == nil { approve(offer) } else { look }
             if let note = model.note {
                 if note.isProblem { ProblemNote(text: note.text) } else { Text(verbatim: note.text).modifier(Aside()) }
@@ -217,9 +219,21 @@ private struct UpdateStanding: View {
         .task(id: offer.id) { await model.renew(offer) }
     }
 
+    private func wentBack(_ commit: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: "eido went back from version \(UpdateWords.short(commit)), so it is not offered again by itself. A newer one will be.")
+                .modifier(Aside())
+            Button("Try it again") { Task { await model.offerAgain() } }
+                .buttonStyle(.outline)
+                .disabled(isLooking || model.work != nil)
+        }
+    }
+
     private var look: some View {
         WorkButton(
-            title: update.lookedAt == nil ? "Look for updates" : "Look again", isWorking: isLooking, style: .outline
+            title: update.wentBackFrom != nil && update.offer == nil
+                ? "Look for a newer one" : update.lookedAt == nil ? "Look for updates" : "Look again",
+            isWorking: isLooking, style: .outline
         ) {
             Task { await model.look() }
         }

@@ -58,6 +58,13 @@ enum UpdateWords {
         problems.first { $0.check == check && $0.code == code.replacingOccurrences(of: "_", with: "-") }
     }
 
+    /// That this very version did not work here before. Nil when it did not.
+    static func lastTime(_ update: EidoUpdate) -> String? {
+        guard let offer = update.offer else { return nil }
+        let known = update.last.map { $0.commit == offer.commit && $0.result == "went_back" } ?? false
+        return known || update.wentBackFrom == offer.commit ? "eido went back from this version last time." : nil
+    }
+
     /// The news in its three groups, without the empty ones. A kind this app does not know comes last.
     static func groups(_ news: [EidoUpdate.News]) -> [(title: String, items: [EidoUpdate.News])] {
         let known = [("new", "New"), ("better", "Better"), ("fixed", "Fixed")]

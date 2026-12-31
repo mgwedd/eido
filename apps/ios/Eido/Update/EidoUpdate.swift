@@ -53,6 +53,8 @@ struct EidoUpdate: Decodable, Equatable, Sendable {
     let offer: Offer?
     let run: Run?
     let last: Last?
+    /// The version eido went back from. It is not offered again by itself.
+    var wentBackFrom: String? = nil
 }
 
 extension EidoUpdate.Offer {

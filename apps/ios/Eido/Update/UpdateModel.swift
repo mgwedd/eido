@@ -153,6 +153,18 @@ final class UpdateModel {
         readNow()
     }
 
+    /// Asks for the version eido went back from to be offered once more.
+    func offerAgain() async {
+        guard work == nil else { return }
+        work = .looking
+        note = nil
+        if !watch.isFollowing { watch = .none }
+        let answer = await acts.offerUpdateAgain()
+        work = nil
+        note = answer.problem.map { Note(text: $0, isProblem: true) }
+        readNow()
+    }
+
     /// Something else changed that may matter here: a repair, or an offer that ran out.
     func readNow() {
         wordTries = 0
@@ -215,7 +227,7 @@ final class UpdateModel {
     // MARK: In words
 
     enum Standing: Equatable, Sendable {
-        case ready, looking, upToDate
+        case ready, looking, upToDate, wentBack
         case problem(String)
     }
 
@@ -224,6 +236,7 @@ final class UpdateModel {
         if update.offer != nil { return .ready }
         if update.looking { return .looking }
         if let problem = update.lookProblem { return .problem(UpdateWords.lookProblem(problem)) }
+        if update.wentBackFrom != nil { return .wentBack }
         // Blocked, the Mac makes no offer even when it found a newer version.
         return update.lookedAt == nil || update.blocked != nil ? nil : .upToDate
     }
@@ -235,6 +248,7 @@ final class UpdateModel {
         switch standing {
         case .ready: return "A newer eido is ready"
         case .upToDate: return "eido is up to date"
+        case .wentBack: return "The newest eido did not work on your Mac"
         case .looking, .problem: return nil
         }
     }

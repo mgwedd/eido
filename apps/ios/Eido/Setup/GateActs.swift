@@ -85,6 +85,9 @@ struct GateActs {
 
     func lookForUpdate() async -> ActAnswer { await send("/api/gate/update/look", NoFields()) }
 
+    /// Offers the version eido went back from once more. Installing it is signed like any other.
+    func offerUpdateAgain() async -> ActAnswer { await send("/api/gate/update/again", NoFields()) }
+
     /// The owner has read how the last update ended.
     func updateSeen() async -> ActAnswer { await send("/api/gate/update/seen", NoFields()) }
 

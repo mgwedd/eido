@@ -15,6 +15,8 @@ struct SetupPage: Decodable, Equatable, Sendable {
     /// The steps that need this person, as `<feature>/<step>`.
     let forYou: [String]
     let repaired: [Repaired]
+    /// Eido is set up, and what is left is what a later change asks of its owner.
+    var settled: Bool? = nil
 
     /// The part that keeps eido running does not answer. What was done is written down there, so the
     /// steps can't be shown, and some checks are missing.
@@ -55,6 +57,8 @@ struct SetupStep: Decodable, Equatable, Identifiable, Sendable {
     let title: String
     let state: State
     let tip: String?
+    /// How it is done, where the button does not say it all.
+    var how: String? = nil
     /// What the step lets eido, Claude or a company read or do. Always on screen beside the button.
     let opens: [String]?
     /// Why a step that was done has to be looked at again.

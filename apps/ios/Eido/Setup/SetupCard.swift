@@ -73,6 +73,7 @@ private struct StepView: View {
                 if let tip = step.tip { Tip(about: "About this step: \(step.title)", text: tip) }
             }
             if let changed = step.changed { Text(verbatim: changed).foregroundStyle(Palette.ink) }
+            if let how = step.how, !isDone { Text(verbatim: how).font(.subheadline).foregroundStyle(Palette.muted) }
             if let opens = step.opens, !opens.isEmpty { BeforeYouPress(lines: opens) }
             SetupActionView(action: step.action, session: session, isPrimary: !isDone, taken: model.taken)
             state
