@@ -77,16 +77,15 @@ private struct ActivityFoldButton: View {
                 Image(systemName: isOpen ? "chevron.up" : "chevron.down")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
             }
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
+        // The button stays the element of its own words, so what is said of them names it.
         .accessibilityLabel(title)
         .accessibilityValue(isOpen ? "Open" : "Folded")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { toggle() }
     }
 }
 
