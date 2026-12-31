@@ -401,7 +401,7 @@ struct ApprovalModelTests {
     static let sorting =
         #"{"args":{"count":3,"groups":[{"change":{"read":true,"to":"archive"},"count":3,"name":"News"}],"listSha256":"x"},"connector":"gmail","kind":"email.sort"}"#
 
-    static func sorted(name: String = "News", connector: String = "gmail", senders: String? = nil) -> String {
+    nonisolated static func sorted(name: String = "News", connector: String = "gmail", senders: String? = nil) -> String {
         let listed = senders ?? #"[{"address":"a@example.com","count":2}]"#
         return #"{"intentId":"intent-1","connector":"\#(connector)","groups":[{"name":"\#(name)","count":3,"change":{"to":"archive","read":true},"senders":\#(listed),"senderCount":2,"starred":1}]}"#
     }
