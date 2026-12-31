@@ -51,7 +51,7 @@ export const contentOf = ({
 
 /** What a suggestion that named people by their stand-ins is kept with (ADR 0025). */
 export type ByStandIn = {
-  wording?: string
+  wording: string
   addresses: readonly string[]
   filledIn: readonly KnownPerson[]
 }

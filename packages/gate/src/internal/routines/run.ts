@@ -315,7 +315,7 @@ async function inputOf(
 }
 
 /**
- * An email to somebody whom the assistant that suggested the routine named by a stand-in is marked
+ * An email that goes, or is copied, to somebody whom the assistant that suggested the routine named by a stand-in is marked
  * as one with a stand-in is (ADR 0025): it makes nobody known as someone the owner writes to, which
  * would show the assistant their mail.
  */
@@ -325,7 +325,9 @@ function byStandIn(
   { args }: ReturnType<typeof emailOf>
 ): Pick<ProposeInput, "wording" | "written"> {
   const unseen = standInRecipients(db, routineId)
-  return args.to.some((address) => unseen.has(address.toLowerCase()))
+  return [...args.to, ...(args.cc ?? [])].some((address) =>
+    unseen.has(address.toLowerCase())
+  )
     ? { wording: `routine:${routineId}`, written: [] }
     : {}
 }
