@@ -2890,14 +2890,17 @@ export function allowedTools(
     if (tool.groups === true) return [{ tool, unasked: undefined }]
     if (!available(tool)) return []
     if (tool.gathers !== undefined) {
+      // Nothing tells of a memory that changed.
+      const followed = (part: AssistantTool) =>
+        readable(part).filter((area) => area !== "memories")
       const parts = tools.filter(
         (part) =>
           tool.gathers?.includes(part.name) === true &&
           available(part) &&
-          readable(part).length > 0
+          followed(part).length > 0
       )
       const areas = ACCESS_AREAS.filter((area) =>
-        parts.some((part) => readable(part).includes(area))
+        parts.some((part) => followed(part).some((own) => own === area))
       )
       const gathers = parts.map((part) => part.name)
       const run: AssistantTool["run"] = (args, context) =>
