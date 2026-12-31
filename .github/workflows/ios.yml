@@ -59,6 +59,19 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/derived CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep --line-buffered -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
+      # Temporary, to be reverted: the audit of the Hidden names card hangs, so it is taken apart first.
+      - name: Find where the names audit hangs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          ended=0
+          for part in DynamicType TextClipped Contrast HitRegion ElementDetection SufficientElementDescription Trait FullSize; do
+            # Booted before the part's own 4 minutes start, also after a part that ended with a restart.
+            xcrun simctl bootstatus 'iPhone 17' -b >/dev/null || true
+            ./scripts/ci-test.sh "probe-$part" 'iPhone 17' 4 "EidoUITests/NamesProbe/test$part" || ended=1
+          done
+          exit $ended
       # The script ends its tests by itself some minutes before the step does, and keeps what they made.
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
