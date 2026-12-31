@@ -59,27 +59,14 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/derived CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep --line-buffered -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
-      # Temporary, to be reverted: the audit of the Hidden names card hangs, so it is taken apart first.
-      # Everything after it waits for the next run, so that this one answers soon.
-      - name: Find where the names audit hangs
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 45
-        run: |
-          ended=0
-          for part in DynamicType TextClipped Contrast HitRegion ElementDetection SufficientElementDescription Trait FullSize; do
-            # Booted before the part's own 4 minutes start, also after a part that ended with a restart.
-            xcrun simctl bootstatus 'iPhone 17' -b >/dev/null || true
-            ./scripts/ci-test.sh "probe-$part" 'iPhone 17' 4 "EidoUITests/NamesProbe/test$part" || true
-          done
-          echo "The probe is over. This run ends here on purpose."; exit 1
       # The script ends its tests by itself some minutes before the step does, and keeps what they made.
       - name: Test
-        if: ${{ !cancelled() && steps.build.outcome == 'probed' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
         run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
       # Each part by itself, so one that is stuck costs only its own time and pictures.
       - name: Walk through the demo, light
-        if: ${{ !cancelled() && steps.build.outcome == 'probed' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 60
         run: |
           ended=0
@@ -88,7 +75,7 @@ jobs:
           done
           exit $ended
       - name: Walk through the demo, dark
-        if: ${{ !cancelled() && steps.build.outcome == 'probed' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 60
         run: |
           ended=0
@@ -97,7 +84,7 @@ jobs:
           done
           exit $ended
       - name: Walk through the demo with large text
-        if: ${{ !cancelled() && steps.build.outcome == 'probed' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 60
         run: |
           ended=0
@@ -106,7 +93,7 @@ jobs:
           done
           exit $ended
       - name: Audit for VoiceOver, contrast and large text
-        if: ${{ !cancelled() && steps.build.outcome == 'probed' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 100
         run: |
           ended=0
@@ -117,16 +104,16 @@ jobs:
       # These need a second simulator, so a pull request makes them only when it has the label.
       - name: Take the App Store pictures
         if: >-
-          ${{ !cancelled() && steps.build.outcome == 'probed' &&
+          ${{ !cancelled() && steps.build.outcome == 'success' &&
           (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'store pictures')) }}
         timeout-minutes: 30
         run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' 25 EidoUITests/StorePictureTests
       - name: Gather the pictures
-        if: ${{ !cancelled() && steps.build.outcome == 'probed' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ./scripts/ci-pictures.sh
       - name: Keep the pictures and the logs
         id: pictures
-        if: ${{ !cancelled() && steps.build.outcome == 'probed' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: iphone-pictures
